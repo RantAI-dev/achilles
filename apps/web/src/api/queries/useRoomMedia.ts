@@ -11,8 +11,10 @@ import {
   reorderRoomMedia,
   type RoomMedia,
   type RoomMediaPage,
+  type RoomMediaVariant,
 } from '../clients/roomMedia';
 import { checkRoomMediaFile } from '../../lib/roomMediaLimits';
+import { makeRoomThumbnail } from '../../lib/roomMediaThumbnail';
 import { calKeys, useCalendarQueryClient } from './calendarKeys';
 import { createMediaObjectUrl, holdObjectUrl } from './objectUrls';
 import { RoomMediaRejectedError, readVideoDuration, sniffRoomMediaType } from './roomMediaUpload';
@@ -43,7 +45,9 @@ export function useRoomMedia(roomId: string | null) {
 /**
  * Uploads a photo or video, then attaches it. The browser reads the type from the first 64 bytes, checks
  * the count, the size, the type and (for a video) the length, and throws a RoomMediaRejectedError before
- * any upload when a rule fails. The upload declares the detected type, never the file's own.
+ * any upload when a rule fails. The upload declares the detected type, never the file's own. A photo also
+ * gets a small copy (makeRoomThumbnail), uploaded and attached with it; a copy that cannot be made or
+ * uploaded is skipped, and the photo still attaches.
  */
 export function useAddRoomMedia(roomId: string) {
   const transport = useFeatureTransport('calendar.settings');
@@ -66,13 +70,32 @@ export function useAddRoomMedia(roomId: string) {
           throw new RoomMediaRejectedError(reason ?? 'type');
         }
         const external = runtime.router.external('calendar.settings');
+        const thumbnail = detectedType?.startsWith('image/') ? await makeRoomThumbnail(file) : null;
         const blob: BlobResource = await uploadFile(transport, external, {
           name: file.name,
           type: detectedType,
           size: file.size,
           arrayBuffer: () => file.arrayBuffer(),
         });
-        return attachRoomMedia(transport, roomId, blob.id);
+        let thumbnailBlobId: string | undefined;
+        if (thumbnail !== null) {
+          try {
+            // The type is read from the copy's bytes, as for the photo.
+            const thumbnailType = await sniffRoomMediaType(thumbnail);
+            if (thumbnailType !== null) {
+              const thumbnailBlob: BlobResource = await uploadFile(transport, external, {
+                name: file.name,
+                type: thumbnailType,
+                size: thumbnail.size,
+                arrayBuffer: () => thumbnail.arrayBuffer(),
+              });
+              thumbnailBlobId = thumbnailBlob.id;
+            }
+          } catch {
+            thumbnailBlobId = undefined;
+          }
+        }
+        return attachRoomMedia(transport, roomId, blob.id, thumbnailBlobId);
       },
       onSuccess: () => {
         void queryClient.invalidateQueries({ queryKey: calKeys.media(epoch, roomId) });
@@ -117,24 +140,29 @@ export function useRemoveRoomMedia(roomId: string) {
 }
 
 /**
- * The media as an object URL, fetched once per media id and kept for 240 s after the last view, so
- * reopening the gallery does not download again. Null while the bytes load or when `enabled` is false.
+ * The media as an object URL, fetched once per media id and variant and kept for 240 s after the last
+ * view, so reopening the gallery does not download again. The type comes from the download response.
+ * Null while the bytes load, when `enabled` is false, or when `mediaId` is null.
  */
 export function useRoomMediaUrl(
   roomId: string,
-  media: { id: string; contentType: string } | null,
-  enabled = true
+  mediaId: string | null,
+  enabled = true,
+  variant?: RoomMediaVariant
 ): { url: string | null; isLoading: boolean; isError: boolean } {
   const transport = useFeatureTransport('calendar.settings');
   const runtime = useRuntime();
   const { canAccess } = useAccess();
   const epoch = useSessionEpoch();
   const queryClient = useCalendarQueryClient();
-  const mediaId = media?.id ?? '';
-  const contentType = media?.contentType ?? '';
+  const id = mediaId ?? '';
+  const resolvedVariant = variant ?? 'original';
   // Memoized on what the URL depends on: a new key or callback on every render would re-run the
   // hold effect below, releasing and re-taking the object URL on every render.
-  const queryKey = useMemo(() => calKeys.mediaUrl(epoch, mediaId), [epoch, mediaId]);
+  const queryKey = useMemo(
+    () => calKeys.mediaUrl(epoch, id, resolvedVariant),
+    [epoch, id, resolvedVariant]
+  );
   // A refetch may have cached a newer URL by the time an older one is revoked; that one stays.
   const dropCachedUrl = useCallback(
     (revoked: string) => {
@@ -147,16 +175,16 @@ export function useRoomMediaUrl(
     {
       queryKey,
       queryFn: async () => {
-        const { download } = await getRoomMediaDownload(transport, roomId, mediaId);
+        const { download, blob } = await getRoomMediaDownload(transport, roomId, id, variant);
         const bytes = await fetchDownload(runtime.router.external('calendar.settings'), download.url);
-        const url = createMediaObjectUrl(bytes, contentType);
+        const url = createMediaObjectUrl(bytes, blob.contentType);
         // Registered and released at once, so the grace timer runs from now: a view that mounts within
         // the grace takes its own hold and stops the timer; if every view unmounted while the download
         // was in flight, the URL is revoked when the grace ends instead of leaking.
         holdObjectUrl(url, { graceMs: ROOM_MEDIA_STALE_MS, onRevoked: () => dropCachedUrl(url) })();
         return url;
       },
-      enabled: enabled && media !== null && canAccess('calendar.settings'),
+      enabled: enabled && mediaId !== null && canAccess('calendar.settings'),
       staleTime: ROOM_MEDIA_STALE_MS,
       gcTime: ROOM_MEDIA_GC_MS,
     },

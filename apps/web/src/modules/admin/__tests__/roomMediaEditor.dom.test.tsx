@@ -130,7 +130,9 @@ function failAttach(code: string, status: number) {
 describe('RoomMediaEditor upload failures', () => {
   it('shows plain text for an unknown failure, never the server message', async () => {
     const user = userEvent.setup();
-    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, failAttach('internal', 500));
+    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, {
+      override: failAttach('internal', 500),
+    });
     await screen.findByText('2 of 10');
 
     await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, pngFile('lobby.png'));
@@ -145,7 +147,7 @@ describe('RoomMediaEditor upload failures', () => {
     const user = userEvent.setup();
     const { container } = renderOnDemo(
       <RoomMediaEditor room={demoRoomA()} />,
-      failAttach('room_media_limit_reached', 409)
+      { override: failAttach('room_media_limit_reached', 409) }
     );
     await screen.findByText('2 of 10');
 
@@ -158,7 +160,9 @@ describe('RoomMediaEditor upload failures', () => {
 
   it('says why a conflict blocks the upload instead of asking to retry', async () => {
     const user = userEvent.setup();
-    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, failAttach('conflict', 409));
+    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, {
+      override: failAttach('conflict', 409),
+    });
     await screen.findByText('2 of 10');
 
     await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, pngFile('lobby.png'));
@@ -176,7 +180,7 @@ describe('RoomMediaEditor upload failures', () => {
             { status: 500 }
           )
         : null;
-    renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, failRemove);
+    renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, { override: failRemove });
     await screen.findByText('2 of 10');
 
     await user.click(screen.getByRole('button', { name: 'Remove photo 2' }));

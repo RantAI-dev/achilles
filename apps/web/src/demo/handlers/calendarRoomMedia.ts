@@ -31,7 +31,9 @@ import { MAX_ROOM_IMAGE_BYTES, MAX_ROOM_MEDIA, MAX_ROOM_VIDEO_BYTES, roomMediaKi
 import type { RequestContext } from './auth';
 import { issueDemoBlobDownload } from './blobs';
 
-const ADD_KEYS = new Set(['blobId']);
+const ADD_KEYS = new Set(['blobId', 'thumbnailBlobId']);
+// The server's limit for the small copy (MAX_THUMBNAIL_BYTES in achilles-calendar).
+const MAX_THUMBNAIL_BYTES = 262_144;
 const REORDER_KEYS = new Set(['mediaIds']);
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -167,6 +169,15 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
   } else {
     blobId = parseUuid(obj.blobId) ?? '';
   }
+  // Absent or null means no thumbnail.
+  let thumbnailBlobId: string | null = null;
+  if (obj.thumbnailBlobId !== undefined && obj.thumbnailBlobId !== null) {
+    if (typeof obj.thumbnailBlobId !== 'string' || parseUuid(obj.thumbnailBlobId) === null) {
+      errors.push(fieldError('/thumbnailBlobId', 'invalid_format', 'Must be a valid UUID.'));
+    } else {
+      thumbnailBlobId = parseUuid(obj.thumbnailBlobId);
+    }
+  }
   if (errors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
@@ -177,6 +188,15 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
   const blob = ctx.store.chat.blobs.get(blobId);
   if (!blob || blob.orgId !== auth.caller.orgId || blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('not_found', ctx.requestId);
+  }
+  const thumbnail = thumbnailBlobId === null ? null : ctx.store.chat.blobs.get(thumbnailBlobId);
+  if (thumbnailBlobId !== null && (!thumbnail || thumbnail.orgId !== auth.caller.orgId || thumbnail.ownerUserId !== auth.caller.userId)) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (thumbnailBlobId !== null && thumbnailBlobId === blobId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('/thumbnailBlobId', 'invalid', 'The thumbnail must be a different upload from the photo.')],
+    });
   }
 
   const room = roomById(ctx, auth.caller.orgId, roomIdRes.id);
@@ -200,6 +220,21 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
   if (blob.sizeBytes > sizeLimit) {
     return errorResponse('payload_too_large', ctx.requestId);
   }
+  if (thumbnail && thumbnailBlobId !== null) {
+    if (kind === 'video') {
+      return errorResponse('invalid_request', ctx.requestId, {
+        errors: [fieldError('/thumbnailBlobId', 'invalid', 'A video cannot have a thumbnail.')],
+      });
+    }
+    // The thumbnail is checked like the photo: ready, an image type equal to its declared type, and small.
+    const thumbKind = thumbnail.detectedType === null ? null : roomMediaKindOf(thumbnail.detectedType);
+    if (thumbnail.status !== 'ready' || thumbKind !== 'image' || thumbnail.contentType !== thumbnail.detectedType) {
+      return errorResponse('unsupported_media_type', ctx.requestId);
+    }
+    if (thumbnail.sizeBytes > MAX_THUMBNAIL_BYTES) {
+      return errorResponse('payload_too_large', ctx.requestId);
+    }
+  }
 
   if (current.some((i) => i.blobId === blobId)) {
     return errorResponse('conflict', ctx.requestId, { message: 'That photo or video is already in this room.' });
@@ -211,6 +246,7 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
     orgId: auth.caller.orgId,
     roomId: room.id,
     blobId,
+    thumbnailBlobId,
     kind,
     contentType: blob.contentType,
     sizeBytes: blob.sizeBytes,
@@ -292,16 +328,27 @@ export function handleRemoveRoomMedia(ctx: RequestContext): Response {
   return noContentResponse(ctx.requestId);
 }
 
+// Each download, thumbnail or not, writes one blob.download_issued row, like chat attachments
+// (issueDemoBlobDownload).
 export function handleDownloadRoomMedia(ctx: RequestContext): Response {
   const auth = requireCalendarCaller(ctx);
   if (!auth.ok) return auth.response;
+  // absent or original: the photo or video; thumbnail: its small copy when it has one, else the photo.
+  const query = parseRawQuery(ctx.rawQuery);
+  const variant = query.values.get('variant') ?? 'original';
+  if (query.invalidKeys.has('variant') || (variant !== 'original' && variant !== 'thumbnail')) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('variant', 'invalid', 'Use original or thumbnail.')],
+    });
+  }
   const roomRes = roomFor(ctx, auth.caller.orgId);
   if (!roomRes.ok) return roomRes.response;
   const mediaRes = mediaFor(ctx, auth.caller.orgId, roomRes.room.id);
   if (!mediaRes.ok) return mediaRes.response;
 
   // Any member who can see the room may read its media; the room check is the authorization.
-  const blob = ctx.store.chat.blobs.get(mediaRes.item.blobId);
+  const wanted = variant === 'thumbnail' && mediaRes.item.thumbnailBlobId !== null ? mediaRes.item.thumbnailBlobId : mediaRes.item.blobId;
+  const blob = ctx.store.chat.blobs.get(wanted);
   if (!blob) return errorResponse('not_found', ctx.requestId);
   return issueDemoBlobDownload(ctx, auth.caller.orgId, blob);
 }

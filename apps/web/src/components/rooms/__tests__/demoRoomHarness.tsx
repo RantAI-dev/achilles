@@ -6,6 +6,7 @@ import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { createAppRuntime } from '../../../api/runtime';
 import type { DemoFetch } from '../../../api/demoRuntimeTypes';
 import { createDemoRuntime } from '../../../demo';
+import type { TransportRequest } from '../../../api/http';
 
 /** Room A of the demo seed; it has two photos (demo/fixtures/room-media.json). */
 export const DEMO_ROOM_A_ID = 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4';
@@ -17,11 +18,15 @@ export const DEMO_ROOM_A_NAME = 'Room A · Boardroom';
  */
 export type DemoOverride = (path: string, init?: RequestInit) => Response | null;
 
-/**
- * Renders `ui` on the demo door, as the demo's owner, with the calendar settings module on.
- * `override` lets a test fail chosen requests.
- */
-export function renderOnDemo(ui: ReactNode, override?: DemoOverride) {
+export interface DemoRenderOptions {
+  /** Fails chosen demo HTTP requests. */
+  override?: DemoOverride;
+  /** Sees every JSON request the feature transports send (method, path, body), before the demo answers it. */
+  onRequest?: (req: TransportRequest) => void;
+}
+
+/** Renders `ui` on the demo door, as the demo's owner, with the calendar settings module on. */
+export function renderOnDemo(ui: ReactNode, { override, onRequest }: DemoRenderOptions = {}) {
   const demo = createDemoRuntime();
   if (override) {
     const base = demo.fetch;
@@ -30,6 +35,19 @@ export function renderOnDemo(ui: ReactNode, override?: DemoOverride) {
     demo.fetch = Object.assign(wrapped, { reset: base.reset, setActingUser: base.setActingUser }) as DemoFetch;
   }
   const runtime = createAppRuntime({ mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' }, demo);
+  if (onRequest) {
+    const { router } = runtime;
+    const forFeature = router.forFeature.bind(router);
+    router.forFeature = (key) => {
+      const transport = forFeature(key);
+      return {
+        request: (req) => {
+          onRequest(req);
+          return transport.request(req);
+        },
+      };
+    };
+  }
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
