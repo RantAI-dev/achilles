@@ -499,7 +499,7 @@ sudo bash -c '. /opt/achilles-staging/bin/lib.sh && new="$(stg_release_sha)" \
   && stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $new ok"' _ "$OLD"
 ```
 
-Both blocks need `OLD` in the shell; in a new one, load it first with
+The state block needs `OLD` in the shell; in a new one, load it first with
 `eval "$(sudo cat /root/network-change.txt)"`. With the check in `deploy.sh` this is no longer
 needed. Use it only when step 8 fails with `migrate failed`, `release.env` names the new release
 (`sudo cat /opt/achilles-staging/state/release.env`), and `recreate-network.sh --check` reports a
