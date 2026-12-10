@@ -13,6 +13,7 @@ import {
   type MediaTrackSource,
   type MeetingReaction,
 } from './mediaSession';
+import { createPresenceHints, PRESENCE_TTL_MS } from './roomPresence';
 
 type LiveKitModule = typeof import('livekit-client');
 type AnyParticipant = Room['localParticipant'] | NonNullable<ReturnType<Room['remoteParticipants']['get']>>;
@@ -113,6 +114,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const listeners = new Set<() => void>();
       const handRaisedByIdentity = new Set<string>();
       const reactionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+      const presence = createPresenceHints();
+      const announcedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+      const leftTimers = new Map<string, ReturnType<typeof setTimeout>>();
       let reactions: MediaReactionEvent[] = [];
       let reactionSeq = 0;
       let connection: MediaConnectionState = 'connecting';
@@ -135,6 +139,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           ),
         ];
         for (const remote of room.remoteParticipants.values()) {
+          if (presence.hasLeft(remote.identity)) continue;
           participants.push(
             participantState(
               remote,
@@ -144,6 +149,19 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
               handRaisedByIdentity
             )
           );
+        }
+        for (const hint of presence.liveAnnounced()) {
+          if (room.remoteParticipants.has(hint.identity)) continue;
+          participants.push({
+            identity: hint.identity,
+            userId: hint.userId,
+            isLocal: false,
+            micOn: false,
+            cameraOn: false,
+            screenSharing: false,
+            isSpeaking: false,
+            handRaised: false,
+          });
         }
         return {
           connection,
@@ -168,6 +186,33 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           clearTimeout(timer);
         }
         reactionTimers.clear();
+      }
+
+      function clearPresenceTimers(): void {
+        for (const timer of [...announcedTimers.values(), ...leftTimers.values()]) {
+          clearTimeout(timer);
+        }
+        announcedTimers.clear();
+        leftTimers.clear();
+      }
+
+      // One timer per hint so an expired hint disappears on its own, without another room event.
+      function schedulePresenceExpiry(timers: Map<string, ReturnType<typeof setTimeout>>, identity: string): void {
+        const existing = timers.get(identity);
+        if (existing) clearTimeout(existing);
+        timers.set(
+          identity,
+          setTimeout(() => {
+            timers.delete(identity);
+            emit();
+          }, PRESENCE_TTL_MS)
+        );
+      }
+
+      function clearPresenceTimer(timers: Map<string, ReturnType<typeof setTimeout>>, identity: string): void {
+        const timer = timers.get(identity);
+        if (timer) clearTimeout(timer);
+        timers.delete(identity);
       }
 
       function pushReaction(identity: string, userId: string, reaction: MeetingReaction): void {
@@ -195,12 +240,16 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.Disconnected, (reason) => {
+        clearPresenceTimers();
         connection = 'disconnected';
         disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
         emit();
       });
 
       room.on(lk.RoomEvent.ParticipantConnected, (participant) => {
+        // The server's own update supersedes the announced hint; a left hint stays until it expires.
+        presence.forgetAnnounced(participant.identity);
+        clearPresenceTimer(announcedTimers, participant.identity);
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
           void room.localParticipant
@@ -228,6 +277,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
+        presence.forget(participant.identity);
+        clearPresenceTimer(announcedTimers, participant.identity);
+        clearPresenceTimer(leftTimers, participant.identity);
         handRaisedByIdentity.delete(participant.identity);
         emit();
       });
@@ -297,7 +349,41 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       room.on(
         lk.RoomEvent.DataReceived,
-        (payload, participant, _kind, topic) => {
+        (payload, participant, _kind, topic, _encryptionType, participantIdentity) => {
+          if (topic === MEDIA_TOPICS.presence) {
+            // The sender may not be in remoteParticipants yet, when participant is undefined but
+            // the asserted identity still arrives as the sixth argument.
+            const senderIdentity = participant?.identity ?? participantIdentity;
+            if (!senderIdentity || senderIdentity === room.localParticipant.identity) return;
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(decoder.decode(payload));
+            } catch {
+              return;
+            }
+            if (!parsed || typeof parsed !== 'object') return;
+            const state = (parsed as { state?: unknown }).state;
+            if (state === 'joined') {
+              const userId = (parsed as { userId?: unknown }).userId;
+              if (typeof userId !== 'string' || userId.length === 0) return;
+              if (room.remoteParticipants.has(senderIdentity)) {
+                presence.forgetLeft(senderIdentity);
+                clearPresenceTimer(leftTimers, senderIdentity);
+              } else {
+                presence.recordJoined(senderIdentity, userId);
+                clearPresenceTimer(leftTimers, senderIdentity);
+                schedulePresenceExpiry(announcedTimers, senderIdentity);
+              }
+            } else if (state === 'left') {
+              presence.recordLeft(senderIdentity);
+              clearPresenceTimer(announcedTimers, senderIdentity);
+              schedulePresenceExpiry(leftTimers, senderIdentity);
+            } else {
+              return;
+            }
+            emit();
+            return;
+          }
           if (!participant) return;
           const senderIdentity = participant.identity;
 
@@ -337,6 +423,15 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       await room.connect(options.serverUrl, options.token);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
+
+      // Announce before enabling devices: a guest with both off would otherwise reach the host
+      // only on the server's 3 s batched update. Fire and forget so a slow send cannot delay tracks.
+      void room.localParticipant
+        .publishData(encoder.encode(JSON.stringify({ state: 'joined', userId: options.userId })), {
+          reliable: true,
+          topic: MEDIA_TOPICS.presence,
+        })
+        .catch(() => {});
 
       // A refused or missing device must not cost the join: the user stays in with it off, and the
       // snapshot shows it off, which the UI turns into a notice.
@@ -425,6 +520,21 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           leftByUser = true;
           leaving = true;
           clearReactionTimers();
+          clearPresenceTimers();
+          // Say goodbye while still connected; bounded so a stuck send never blocks the leave.
+          try {
+            await Promise.race([
+              room.localParticipant.publishData(
+                encoder.encode(JSON.stringify({ state: 'left' })),
+                { reliable: true, topic: MEDIA_TOPICS.presence }
+              ),
+              new Promise<void>((resolve) => {
+                setTimeout(resolve, 300);
+              }),
+            ]);
+          } catch {
+            // A failed goodbye only costs the host the server's batched disconnect.
+          }
           try {
             await room.disconnect();
           } finally {
