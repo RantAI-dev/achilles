@@ -63,7 +63,7 @@ pub trait ObjectStore: Send + Sync {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>>;
 
-    /// Deletes `key`.
+    /// Deletes `key`. A key that does not exist is `StoreError::Missing`.
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
 }
 
@@ -293,6 +293,8 @@ impl ObjectStore for S3ObjectStore {
             let status = res.status();
             if status.is_success() {
                 Ok(())
+            } else if status == StatusCode::NOT_FOUND {
+                Err(StoreError::Missing)
             } else {
                 Err(StoreError::Upstream(format!("DELETE returned {status}")))
             }

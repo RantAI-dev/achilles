@@ -13,6 +13,7 @@ pg-tests = []
 
 [dependencies]
 achilles-audit.workspace = true
+achilles-db.workspace = true
 achilles-core.workspace = true
 achilles-perm.workspace = true
 base64ct.workspace = true
