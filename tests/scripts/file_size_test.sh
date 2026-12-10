@@ -4,6 +4,9 @@
 #
 #   tests/scripts/file_size_test.sh      exit 0 when every case passes
 set -uo pipefail
+# A git hook exports GIT_DIR and GIT_INDEX_FILE. With them set, `git -C <tmp> init` re-initializes the
+# repository running the hook (and sets core.bare there) instead of making a new one.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../scripts/file-size.sh"
 work="$(mktemp -d)"
@@ -74,6 +77,17 @@ check "second batch is counted (.rs)" 1 "$(grep -c $'^21\tr510.rs$' <<<"$out")"
 rs_only="$(mktemp -d)"; git -C "$rs_only" init -q; xs 3 > "$rs_only/README.md"
 check "no stderr without source files" "" "$(cd "$rs_only" && bash "$script" --list 2>&1 >/dev/null)"
 rm -rf "$big" "$rs_only"
+
+# Run under the environment of a hook in a linked worktree: the main repository must stay non-bare.
+if [ -z "${FILE_SIZE_TEST_NESTED:-}" ]; then
+  host="$(mktemp -d)"; git -C "$host" init -q main
+  git -C "$host/main" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+  git -C "$host/main" worktree add -q "$host/wt"
+  gd="$host/main/.git/worktrees/wt"
+  GIT_DIR="$gd" GIT_INDEX_FILE="$gd/index" FILE_SIZE_TEST_NESTED=1 bash "$0" >/dev/null 2>&1
+  check "a hook's repository stays non-bare" false "$(git -C "$host/main" config core.bare)"
+  rm -rf "$host"
+fi
 
 if [ "$failures" -gt 0 ]; then echo "file_size_test: $failures failed, $passed passed"; exit 1; fi
 echo "file_size_test: $passed passed"
