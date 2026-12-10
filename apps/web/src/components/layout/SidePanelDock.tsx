@@ -42,8 +42,8 @@ interface SidePanelDockProps {
 /**
  * The right inset panel. It pushes the work panel instead of covering it. Its left edge is the
  * divider: a click closes the panel, a drag resizes it, and the arrow keys resize it from the keyboard.
- * Below 768px there is no room to push the page, so the panel becomes a sheet over it (below the
- * top bar, whose toggle still closes it), and Esc closes it.
+ * Below 768px there is no room to push the page, so the panel becomes a sheet from the bottom over
+ * everything but the status bar; its own close button and Esc close it.
  */
 export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, label, storageKey, children }) => {
   const [width, setWidth] = useState(() => readStoredWidth(storageKey));
@@ -109,8 +109,8 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
   if (sheet) {
     return (
       <div
-        className={`fixed inset-x-0 bottom-0 top-12 z-40 p-2 transition-[opacity,transform] duration-[240ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${
-          open ? 'opacity-100 translate-y-0' : 'pointer-events-none opacity-0 translate-y-3'
+        className={`fixed inset-x-0 bottom-0 top-[calc(env(safe-area-inset-top)+12px)] z-50 transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${
+          open ? 'opacity-100 translate-y-0' : 'pointer-events-none opacity-0 translate-y-full'
         }`}
         inert={!open}
         onKeyDown={(e) => {
@@ -120,7 +120,7 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
         {present && (
           <section
             aria-label={label}
-            className="h-full flex flex-col overflow-hidden rounded-2xl bg-background shadow-[0_0_0_1px_var(--panel-ring),0_16px_40px_-16px_rgb(16_24_64/0.25)]"
+            className="h-full flex flex-col overflow-hidden rounded-t-[22px] bg-background pb-[env(safe-area-inset-bottom)] shadow-[0_0_0_1px_var(--panel-ring),0_-12px_40px_-16px_rgb(16_24_64/0.3)]"
           >
             {children}
           </section>

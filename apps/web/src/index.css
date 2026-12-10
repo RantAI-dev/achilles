@@ -580,3 +580,23 @@ input[type='number']::-webkit-outer-spin-button {
   --ce-bg: color-mix(in oklab, var(--ce-bar) 24%, var(--card));
   --ce-text: color-mix(in oklab, var(--ce-bar) 52%, #ffffff);
 }
+
+/* iPhone Safari zooms into any text field under 16 px when it is tapped. Unlayered, so it wins over
+   the size utilities on each field without !important. */
+@media (max-width: 767px) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: 16px;
+  }
+
+  /* Pages scroll on under the floating tab bar; this spacer lets their last row clear it. */
+  [data-phone-tabbar] main :is(.overflow-y-auto, .overflow-auto)::after {
+    content: '';
+    display: block;
+    flex-shrink: 0;
+    grid-column: 1 / -1;
+    height: var(--phone-tab-clear);
+  }
+}
