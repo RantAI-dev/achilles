@@ -37,6 +37,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-audit",
  "achilles-core",
+ "achilles-db",
  "achilles-perm",
  "base64ct",
  "bytes",
@@ -65,6 +66,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-audit",
  "achilles-auth",
+ "achilles-blobs",
  "achilles-contacts",
  "achilles-core",
  "achilles-db",
