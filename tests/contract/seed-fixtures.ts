@@ -142,11 +142,52 @@ export async function snapshot(databaseUrl: string): Promise<Record<string, stri
   return out;
 }
 
-/** Starts a server on a free port against `databaseUrl`; returns its base URL and a stop function. */
-export async function startServer(databaseUrl: string): Promise<{ base: string; stop: () => void }> {
+/** A port the OS says is free right now. Between this and a bind the port can be taken again;
+ * callers that must survive that race wait for proof of the bind (startServer). */
+export function freePort(): number {
   const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
   const port = probe.port;
   probe.stop(true);
+  return port;
+}
+
+export interface StartServerOpts {
+  /** Bind exactly this port, with no retry. Default: a fresh free port per attempt. */
+  port?: number;
+  /** Extra environment variables for the server process, over the suite defaults. */
+  env?: Record<string, string>;
+}
+
+/** Starts a server against `databaseUrl` on a port and returns its base URL and a stop function
+ * once the process itself proves it owns the port: its startup log names this port, /health on it
+ * answers 200, and it has not exited. A /health answer alone is not proof: when two suites pick the
+ * same port, the loser exits at the bind while the winner answers the loser's poll, and the test
+ * silently talks to the wrong server and database. */
+export async function startServer(
+  databaseUrl: string,
+  opts: StartServerOpts = {},
+): Promise<{ base: string; stop: () => void }> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < (opts.port === undefined ? 3 : 1); attempt++) {
+    try {
+      return await spawnServer(databaseUrl, opts.port ?? freePort(), opts.env);
+    } catch (error) {
+      // Only an unbound free port is worth trying again; an explicit port must fail loudly.
+      if (opts.port !== undefined || !(error instanceof Error) || !error.message.includes("failed to bind listener")) {
+        throw error;
+      }
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+/** One start attempt: spawns the binary and waits up to 15 s for all three proofs of ownership. */
+async function spawnServer(
+  databaseUrl: string,
+  port: number,
+  extraEnv: Record<string, string> | undefined,
+): Promise<{ base: string; stop: () => void }> {
   const proc = Bun.spawn([BIN], {
     env: {
       PATH: process.env.PATH ?? "",
@@ -155,21 +196,57 @@ export async function startServer(databaseUrl: string): Promise<{ base: string; 
       ACHILLES_WEB_ORIGIN: WEB_ORIGIN,
       ACHILLES_HOST: "127.0.0.1",
       PORT: String(port),
+      ...extraEnv,
     },
-    stdout: "ignore",
-    stderr: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 150; i++) {
-    try {
-      if ((await fetch(`${base}/health`)).ok) return { base, stop: () => proc.kill() };
-    } catch {
-      // not up yet
+  // The pipes must be drained for the server's whole lifetime or a full pipe buffer would block it.
+  let output = "";
+  const drain = async (stream: ReadableStream<Uint8Array>, decoder: TextDecoder) => {
+    const reader = stream.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      output += decoder.decode(value);
+    }
+  };
+  const drained = Promise.all([drain(proc.stdout, new TextDecoder()), drain(proc.stderr, new TextDecoder())]);
+  let exited = false;
+  const exitCode = proc.exited.then((code) => {
+    exited = true;
+    return code;
+  });
+  const started = (): boolean =>
+    output.split("\n").some((line) => {
+      try {
+        const log = JSON.parse(line) as { msg?: string; port?: number };
+        return log.msg === "server started" && log.port === port;
+      } catch {
+        return false;
+      }
+    });
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (exited) {
+      await drained;
+      throw new Error(`achilles-server exited with code ${await exitCode} before it was ready. Its output:\n${output}`);
+    }
+    if (started()) {
+      let healthy = false;
+      try {
+        healthy = (await fetch(`${base}/health`)).ok;
+      } catch {
+        healthy = false;
+      }
+      if (healthy && proc.exitCode === null) return { base, stop: () => proc.kill() };
     }
     await Bun.sleep(100);
   }
   proc.kill();
-  throw new Error("the seed-dev test server did not answer /health within 15 s");
+  await drained;
+  throw new Error(`achilles-server did not prove it owns port ${port} within 15 s. Its output:\n${output}`);
 }
 
 export async function login(base: string, email: string): Promise<{ status: number; cookie: string; body: unknown }> {
