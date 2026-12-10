@@ -448,12 +448,17 @@ describeContract("calendar.settings", (target) => {
     await expectErrorEnvelope(await attachWith(await photo(), pdf), "unsupported_media_type");
     const foreign = await upload(other.admin, bytesOf("image/webp"), "image/webp", "thumb.webp");
     await expectErrorEnvelope(await attachWith(await photo(), foreign), "not_found");
+    // Only the uploader may publish a blob, so a colleague's upload in the same org is 404 too.
+    const colleagues = await upload(org.member, bytesOf("image/webp"), "image/webp", "thumb.webp");
+    await expectErrorEnvelope(await attachWith(await photo(), colleagues), "not_found");
     await expectErrorEnvelope(await attachWith(await photo(), Bun.randomUUIDv7()), "not_found");
 
     const fieldOf = async (res: Response) => (await expectErrorEnvelope(res, "invalid_request")).error.errors?.map((e) => e.field);
     const same = await photo();
     expect(await fieldOf(await attachWith(same, same))).toEqual(["/thumbnailBlobId"]);
     expect(await fieldOf(await attachWith(await photo(), "not-a-uuid"))).toEqual(["/thumbnailBlobId"]);
+    // A malformed thumbnail id is a 400 before the photo is looked up.
+    expect(await fieldOf(await attachWith(Bun.randomUUIDv7(), "not-a-uuid"))).toEqual(["/thumbnailBlobId"]);
     const video = await upload(org.admin, bytesOf("video/mp4"), "video/mp4", "tour.mp4");
     const smallThumb = await upload(org.admin, bytesOf("image/webp"), "image/webp", "thumb.webp");
     expect(await fieldOf(await attachWith(video, smallThumb))).toEqual(["/thumbnailBlobId"]);
