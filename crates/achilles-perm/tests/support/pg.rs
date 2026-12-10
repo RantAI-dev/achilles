@@ -66,14 +66,13 @@ impl TestDb {
 
 /// A database with every migration applied, named for a digest of the migrations' names and
 /// contents, built once and copied by every test: applying the migrations took about 5 s per
-/// test, a copy takes under 1 s. Test processes start at once, so an advisory lock lets one build
-/// it under a temporary name and rename it when done; nobody ever copies a half-built template.
-/// The lock is per database, so every process must reach the server through the same
-/// TEST_DATABASE_URL database. A migration that stores `pg_current_xact_id()` (the notify
-/// consumer's cursor) keeps the xid of the template build; a copy starts with no outbox rows, so
-/// every row a test writes is still above it. A template left by older migrations stays until
-/// someone drops it, like a database a panicking test leaves.
-async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String {
+/// test, a copy takes under 1 s. Test processes start at once, so each builder builds under a
+/// name of its own and renames it when done; nobody ever copies a half-built template (see
+/// `build_template`). A migration that stores `pg_current_xact_id()` (the notify consumer's
+/// cursor) keeps the xid of the template build; a copy starts with no outbox rows, so every row a
+/// test writes is still above it. A template left by older migrations stays until someone drops
+/// it, like a database a panicking test leaves; `scripts/test-db-clean.sh` lists and drops them.
+pub async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String {
     let files = migrations();
     let mut text = String::new();
     for (file, sql) in &files {
@@ -88,7 +87,22 @@ async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String
         .await
         .expect("digest the migrations");
     let name = format!("achilles_tmpl_{digest}");
-    let building = format!("{name}_building");
+    build_template(admin, options, &name, files).await
+}
+
+/// Builds the template `name` from `files` unless it exists, and returns `name`.
+///
+/// Each builder builds under `<name>_b_<8 random hex>`, so no builder ever drops another's build,
+/// whichever database its TEST_DATABASE_URL names. The advisory lock is per database: it stops
+/// builders that share a database from doing the work twice. When two builders on different
+/// databases finish, the first rename wins; the second finds `name` taken (SQLSTATE 42P04),
+/// drops its own build and uses the template that exists.
+pub async fn build_template(
+    admin: &PgPool,
+    options: &PgConnectOptions,
+    name: &str,
+    files: Vec<(String, String)>,
+) -> String {
     // A session lock, so lock, check, build and unlock must use one connection. A panic needs no
     // explicit unlock: the admin pool belongs to this call, and closing its session releases it.
     let mut conn = admin.acquire().await.expect("acquire the admin connection");
@@ -98,21 +112,18 @@ async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String
         .expect("take the template lock");
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
-            .bind(&name)
+            .bind(name)
             .fetch_one(&mut *conn)
             .await
             .expect("look for the template");
     if !exists {
-        // A process that died mid-build leaves this behind.
-        for sql in [
-            format!("DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"),
-            format!("CREATE DATABASE \"{building}\""),
-        ] {
-            sqlx::raw_sql(AssertSqlSafe(sql))
-                .execute(&mut *conn)
-                .await
-                .expect("start building the template");
-        }
+        // The suffix is random, so this name is new: a leftover from a killed build never matches.
+        let suffix = Uuid::now_v7().simple().to_string();
+        let building = format!("{name}_b_{}", &suffix[24..]);
+        sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{building}\"")))
+            .execute(&mut *conn)
+            .await
+            .expect("start building the template");
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .connect_with(options.clone().database(&building))
@@ -134,21 +145,38 @@ async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String
         .execute(&mut *conn)
         .await
         .expect("end the template's connections");
-        for sql in [
-            format!("ALTER DATABASE \"{building}\" ALLOW_CONNECTIONS false"),
-            format!("ALTER DATABASE \"{building}\" RENAME TO \"{name}\""),
-        ] {
-            sqlx::raw_sql(AssertSqlSafe(sql))
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "ALTER DATABASE \"{building}\" ALLOW_CONNECTIONS false"
+        )))
+        .execute(&mut *conn)
+        .await
+        .expect("close the template to connections");
+        let renamed = sqlx::raw_sql(AssertSqlSafe(format!(
+            "ALTER DATABASE \"{building}\" RENAME TO \"{name}\""
+        )))
+        .execute(&mut *conn)
+        .await;
+        match renamed {
+            Ok(_) => {}
+            // Another builder on another database published `name` first; use its template.
+            Err(err)
+                if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P04") =>
+            {
+                sqlx::raw_sql(AssertSqlSafe(format!(
+                    "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
+                )))
                 .execute(&mut *conn)
                 .await
-                .expect("publish the template");
+                .expect("drop the template build that lost the race");
+            }
+            Err(err) => panic!("publish the template {name}: {err}"),
         }
     }
     sqlx::query("SELECT pg_advisory_unlock(hashtext('achilles_tmpl'))")
         .execute(&mut *conn)
         .await
         .expect("release the template lock");
-    name
+    name.to_owned()
 }
 
 /// Every `YYYYMMDDHHMMSS_name.sql` in the repository's `migrations/`, sorted by name.
