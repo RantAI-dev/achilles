@@ -1,6 +1,6 @@
-//! Photos and short videos of a meeting room: attach a ready blob, list, reorder, remove, and the
-//! lookup a download needs. Every write locks the room row first (`lock_room`), so the item limit
-//! and the gap-free positions hold under concurrent writers.
+//! Photos and short videos of a meeting room: attach a ready blob, list, reorder and remove. The
+//! lookup a download needs is in `room_media_thumbnail`. Every write locks the room row first
+//! (`lock_room`), so the item limit and the gap-free positions hold under concurrent writers.
 
 use std::collections::HashSet;
 
@@ -11,7 +11,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::room_media_thumbnail::{DownloadVariant, check_thumbnail, thumbnail_field_error};
+use crate::room_media_thumbnail::{check_thumbnail, thumbnail_field_error};
 use crate::rooms::lock_room;
 
 /// At most this many photos and videos per room; the next add is `room_media_limit_reached`.
@@ -134,7 +134,7 @@ impl MediaPageRequest {
 /// Room media reads and writes. Writes need the org admin role; reads need any non-guest.
 #[derive(Clone)]
 pub struct RoomMediaService {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl RoomMediaService {
@@ -467,34 +467,6 @@ impl RoomMediaService {
             .await?;
         tx.commit().await?;
         Ok(())
-    }
-
-    /// The blob behind one of a room's media items, for the download route. The thumbnail variant
-    /// falls back to the photo when the item has none. The room check is the authorization.
-    /// Guests are rejected.
-    pub async fn blob_for_download(
-        &self,
-        caller: &Caller,
-        room_id: Uuid,
-        media_id: Uuid,
-        variant: DownloadVariant,
-    ) -> Result<Uuid, ContactsError> {
-        caller.require_not_guest()?;
-        let (blob_id, thumbnail_blob_id): (Uuid, Option<Uuid>) = sqlx::query_as(
-            "SELECT m.blob_id, m.thumbnail_blob_id FROM meeting_room_media m \
-             JOIN meeting_rooms r ON r.org_id = m.org_id AND r.id = m.room_id \
-             WHERE m.org_id = $1 AND m.room_id = $2 AND m.id = $3",
-        )
-        .bind(caller.org_id)
-        .bind(room_id)
-        .bind(media_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(ContactsError::NotFound)?;
-        Ok(match (variant, thumbnail_blob_id) {
-            (DownloadVariant::Thumbnail, Some(thumbnail)) => thumbnail,
-            _ => blob_id,
-        })
     }
 }
 
