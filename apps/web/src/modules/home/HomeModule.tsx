@@ -49,6 +49,7 @@ import { CopilotMessageList } from '../../components/overlays/CopilotMessageList
 import { cn } from '../../lib/cn';
 import { useMeetingsList } from '../../api/queries/useMeetings';
 import { isListedMeeting } from '../meetings/state/listedMeetings';
+import { isEnterToSend } from '../../lib/enterToSend';
 import {
   canViewAgent,
   canViewAsset,
@@ -373,7 +374,7 @@ export const HomeModule: React.FC = () => {
   };
 
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isEnterToSend(e)) {
       e.preventDefault();
       handleSendPrompt();
     }
