@@ -80,6 +80,8 @@ async function fetchFixtureBytes(url: string): Promise<Uint8Array | null> {
 async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
+  // Rejects bare on purpose: the browser client hashes before create and fails with the same
+  // secure-context error first, so a UI user never reaches this handler to see the raw throw.
   const digest = await requireSubtle().digest('SHA-256', copy.buffer);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
