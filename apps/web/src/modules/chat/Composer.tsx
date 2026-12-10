@@ -366,15 +366,24 @@ export const Composer: React.FC<ComposerProps> = ({
                   {formatFileSize(att.file.size)}
                 </span>
                 {att.status === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() => handleRetryUpload(att.localId)}
-                    aria-label={`Retry upload ${att.file.name}`}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/15 cursor-pointer"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Retry
-                  </button>
+                  <>
+                    {/* The error text is the user-facing reason, e.g. the secure-context HTTPS message. */}
+                    <span
+                      className="max-w-[220px] truncate text-rose-700 dark:text-rose-300"
+                      title={att.error}
+                    >
+                      {att.error}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRetryUpload(att.localId)}
+                      aria-label={`Retry upload ${att.file.name}`}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/15 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Retry
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
