@@ -62,8 +62,9 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
   <>
   <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 overflow-x-auto">
     {/* The toolbar content is wider than a phone page; scrolling here keeps focus from sliding the
-        whole page sideways inside main's overflow-hidden box. */}
-    <div className="flex items-center gap-3 min-w-0">
+        whole page sideways inside main's overflow-hidden box. Below md the left group keeps its
+        width, so the date buttons scroll with the header instead of sliding under the view switcher. */}
+    <div className="flex items-center gap-3 min-w-0 max-md:shrink-0">
       <div className="flex items-center gap-1 shrink-0">
         <Button
           variant="outline"
