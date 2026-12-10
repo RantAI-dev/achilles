@@ -3820,7 +3820,7 @@
     "/v1/calendar/rooms/{roomId}/media/{mediaId}/download": {
       "get": {
         "tags": [],
-        "summary": "Issues a short-lived download URL for one photo or video. The response is `no-store`.",
+        "summary": "Issues a short-lived download URL for one photo or video, or for its thumbnail with\n`variant=thumbnail`. Each download, thumbnail or not, writes one `blob.download_issued` audit\nrow, like chat attachments. The response is `no-store`.",
         "operationId": "download_media",
         "parameters": [
           {
@@ -3837,6 +3837,15 @@
             "in": "path",
             "description": "Room media id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "description": "original (default) or thumbnail",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -3862,7 +3871,7 @@
             }
           },
           "400": {
-            "description": "Invalid path id",
+            "description": "Invalid path id or variant",
             "content": {
               "application/json": {
                 "schema": {
@@ -11143,6 +11152,13 @@
         "properties": {
           "blobId": {
             "type": "string"
+          },
+          "thumbnailBlobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A small copy of the photo, made by the browser. Null or absent means none."
           }
         },
         "additionalProperties": false
@@ -14916,6 +14932,7 @@
           "sizeBytes",
           "position",
           "isCover",
+          "hasThumbnail",
           "createdAt",
           "updatedAt"
         ],
@@ -14928,6 +14945,10 @@
           },
           "createdAt": {
             "type": "string"
+          },
+          "hasThumbnail": {
+            "type": "boolean",
+            "description": "True when the browser uploaded a small copy; `variant=thumbnail` downloads it."
           },
           "id": {
             "type": "string"
