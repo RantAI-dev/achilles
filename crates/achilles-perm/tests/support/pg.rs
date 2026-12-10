@@ -127,7 +127,7 @@ pub async fn build_template(
         // Every failure after the CREATE DATABASE is this builder's own, and the `_b_` name is
         // owned by nobody else, so drop the build (best effort) before panicking instead of
         // leaving a half-built database for the next run to trip over.
-        if let Err(msg) = apply_and_publish(&mut *conn, options, name, &building, files).await {
+        if let Err(msg) = apply_and_publish(&mut conn, options, name, &building, files).await {
             let _ = sqlx::raw_sql(AssertSqlSafe(format!(
                 "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
             )))
