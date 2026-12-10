@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { registerStoreReset } from '../../store/resetRegistry';
 import { InvitePage } from '../InvitePage';
@@ -208,19 +208,22 @@ describe('Auth page accessibility and extra branches', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
     await tick(20);
 
+    // A response renders after the tick only on an idle machine, so wait for each result.
+    const nameErr = await screen.findByText('Name is too long.');
     const nameInput = screen.getByLabelText('Name (optional)');
-    const nameErr = screen.getByText('Name is too long.');
     expect(nameInput.getAttribute('aria-describedby')).toBe(nameErr.id);
 
     await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
     await tick(20);
-    expect(screen.getByRole('alert').textContent).toContain('Too many attempts. Try again in 12 seconds.');
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('Too many attempts. Try again in 12 seconds.')
+    );
 
     await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
     await tick(20);
-    await userEvent.click(screen.getByRole('link', { name: /sign in/i }));
+    await userEvent.click(await screen.findByRole('link', { name: /sign in/i }));
     expect(nav).toEqual(['/login']);
-  });
+  }, 15000); // userEvent.type renders once per key; three fields took over 5 s at load 30.
 
   it('handles /password field errors, 429 without Retry-After, and generic 400 on ResetPasswordPage', async () => {
     let attempt = 0;

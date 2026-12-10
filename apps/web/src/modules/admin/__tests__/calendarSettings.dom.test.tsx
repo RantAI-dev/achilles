@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
@@ -193,8 +193,8 @@ describe('CalendarSettingsCard', () => {
 
     // Delete the holiday.
     await user.click(screen.getByRole('button', { name: 'Remove Annual Retreat' }));
-    expect(calls.some((c) => c.key === 'DELETE /v1/calendar/holidays/hol-1')).toBe(true);
-  });
+    await waitFor(() => expect(calls.some((c) => c.key === 'DELETE /v1/calendar/holidays/hol-1')).toBe(true));
+  }, 15000); // userEvent.type renders once per key; the three forms took over 5 s at load 30.
 
   it('renders read-only for members and hides the section when calendar.settings is disabled', async () => {
     const view = setup({
