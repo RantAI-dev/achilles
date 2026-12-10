@@ -30,20 +30,35 @@ describe('seeded recurring event on the demo transport', () => {
 
     const res = await fetch(`/v1/calendar/events?${WINDOW}`, { headers: { cookie } });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: { startAt: string; title: string }[] };
+    const body = (await res.json()) as {
+      data: { startAt: string; endAt: string; title: string }[];
+    };
     const rows = body.data
       .filter((e) => e.title.startsWith('Leadership weekly sync'))
-      .map((e) => ({ startAt: e.startAt, title: e.title }))
+      .map((e) => ({ startAt: e.startAt, endAt: e.endAt, title: e.title }))
       .sort((a, b) => a.startAt.localeCompare(b.startAt));
 
     expect(rows).toEqual([
-      { startAt: '2026-12-07T02:30:00.000Z', title: 'Leadership weekly sync' },
-      { startAt: '2026-12-14T02:30:00.000Z', title: 'Leadership weekly sync' },
+      {
+        startAt: '2026-12-07T02:30:00.000Z',
+        endAt: '2026-12-07T03:00:00.000Z',
+        title: 'Leadership weekly sync',
+      },
+      {
+        startAt: '2026-12-14T02:30:00.000Z',
+        endAt: '2026-12-14T03:00:00.000Z',
+        title: 'Leadership weekly sync',
+      },
       {
         startAt: '2026-12-21T06:00:00.000Z',
+        endAt: '2026-12-21T06:30:00.000Z',
         title: 'Leadership weekly sync (moved for the release review)',
       },
-      { startAt: '2026-12-28T02:30:00.000Z', title: 'Leadership weekly sync' },
+      {
+        startAt: '2026-12-28T02:30:00.000Z',
+        endAt: '2026-12-28T03:00:00.000Z',
+        title: 'Leadership weekly sync',
+      },
     ]);
   });
 });

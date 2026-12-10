@@ -158,11 +158,11 @@ async fn seeded_weekly_sync_lists_its_monday_occurrences_and_the_moved_one() {
     .expect("the window parses");
     let page = service.list(&caller, query).await.expect("list events");
 
-    let mut rows: Vec<(String, String)> = page
+    let mut rows: Vec<(String, String, String)> = page
         .data
         .iter()
         .filter(|e| e.title.starts_with("Leadership weekly sync"))
-        .map(|e| (e.start_at.clone(), e.title.clone()))
+        .map(|e| (e.start_at.clone(), e.end_at.clone(), e.title.clone()))
         .collect();
     rows.sort();
 
@@ -171,18 +171,22 @@ async fn seeded_weekly_sync_lists_its_monday_occurrences_and_the_moved_one() {
         vec![
             (
                 "2026-12-07T02:30:00.000Z".to_owned(),
+                "2026-12-07T03:00:00.000Z".to_owned(),
                 "Leadership weekly sync".to_owned()
             ),
             (
                 "2026-12-14T02:30:00.000Z".to_owned(),
+                "2026-12-14T03:00:00.000Z".to_owned(),
                 "Leadership weekly sync".to_owned()
             ),
             (
                 "2026-12-21T06:00:00.000Z".to_owned(),
+                "2026-12-21T06:30:00.000Z".to_owned(),
                 "Leadership weekly sync (moved for the release review)".to_owned()
             ),
             (
                 "2026-12-28T02:30:00.000Z".to_owned(),
+                "2026-12-28T03:00:00.000Z".to_owned(),
                 "Leadership weekly sync".to_owned()
             ),
         ]
