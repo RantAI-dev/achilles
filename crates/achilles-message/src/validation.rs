@@ -347,6 +347,31 @@ pub(crate) fn compute_buzz_request_hash(
     Ok(digest)
 }
 
+/// Computes `sha256` over the canonicalized channel create: `(name, description, isExternal, the
+/// distinct memberIds sorted)`. A member id that is not a UUID is kept as sent; validation has
+/// already refused it before this runs.
+pub(crate) fn compute_channel_request_hash(
+    name: &str,
+    description: &str,
+    is_external: bool,
+    member_ids: &[String],
+) -> Result<[u8; 32], MessageError> {
+    let mut ids: Vec<String> = member_ids
+        .iter()
+        .map(|raw| {
+            Uuid::parse_str(raw).map_or_else(|_| raw.clone(), |id| id.hyphenated().to_string())
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let encoded =
+        serde_json::to_vec(&("channel", name, description, is_external, ids)).map_err(|err| {
+            MessageError::Internal(format!("channel hash serialization failed: {err}"))
+        })?;
+    let digest: [u8; 32] = Sha256::digest(&encoded).into();
+    Ok(digest)
+}
+
 /// Parses a target `userId` for DM / ext_dm creation, validating format and non-self.
 pub(crate) fn parse_dm_target(
     raw_user_id: Option<&str>,
