@@ -585,7 +585,12 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .into_iter()
         .filter(|db: &String| db.starts_with(&prefix))
         .collect();
-    // The drops run before every assert and resume_unwind, so even a failing run leaves nothing.
+    assert!(
+        leftovers.is_empty(),
+        "build databases left behind: {leftovers:?}"
+    );
+    // The drops run before the later asserts and resume_unwind, so a failing run leaves nothing
+    // but the databases the assert above already named.
     for leftover in &leftovers {
         sqlx::raw_sql(AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
@@ -617,10 +622,6 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
     assert!(
         has_table,
         "the template holds the table from the first migration"
-    );
-    assert!(
-        leftovers.is_empty(),
-        "build databases left behind: {leftovers:?}"
     );
 }
 
