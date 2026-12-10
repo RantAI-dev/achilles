@@ -434,6 +434,8 @@ describe('createLiveKitAdapter', () => {
     jest.advanceTimersByTime(4000);
     expect(session.getSnapshot().reactions).toHaveLength(0);
 
+    // leave() pauses on a real timer so the goodbye packet can flush.
+    jest.useRealTimers();
     await session.leave();
   });
 
