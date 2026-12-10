@@ -11158,7 +11158,7 @@
               "string",
               "null"
             ],
-            "description": "A small copy of the photo, made by the browser. Null or absent means none."
+            "description": "A small copy of the photo, made by the browser. Null or absent means none. Read as text so\na bad id is a field error on `/thumbnailBlobId`."
           }
         },
         "additionalProperties": false

@@ -111,9 +111,10 @@ impl From<RoomMediaPage> for RoomMediaPageResponse {
 pub(crate) struct AttachMediaRequest {
     #[schema(value_type = String)]
     pub blob_id: Uuid,
-    /// A small copy of the photo, made by the browser. Null or absent means none.
+    /// A small copy of the photo, made by the browser. Null or absent means none. Read as text so
+    /// a bad id is a field error on `/thumbnailBlobId`.
     #[schema(value_type = Option<String>)]
-    pub thumbnail_blob_id: Option<Uuid>,
+    pub thumbnail_blob_id: Option<String>,
 }
 
 /// Request body to reorder a room's media: every current id, in the new order.
@@ -301,18 +302,24 @@ pub(crate) async fn attach_media(
     {
         return ApiError::from(err).into_response();
     }
-    if let Some(thumbnail_blob_id) = request.thumbnail_blob_id {
-        if let Err(err) = blobs
+    let thumbnail_blob_id = match request.thumbnail_blob_id.as_deref().map(Uuid::parse_str) {
+        None => None,
+        Some(Ok(id)) => Some(id),
+        Some(Err(_)) => {
+            return media_field_error("/thumbnailBlobId", "Must be a valid UUID.").into_response();
+        }
+    };
+    if let Some(thumbnail_blob_id) = thumbnail_blob_id
+        && let Err(err) = blobs
             .get_owned(&blob_caller(&caller), thumbnail_blob_id)
             .await
-        {
-            return ApiError::from(err).into_response();
-        }
+    {
+        return ApiError::from(err).into_response();
     }
 
     let service = RoomMediaService::new(state.pool().clone());
     match service
-        .add_with_thumbnail(&caller, room_id, request.blob_id, request.thumbnail_blob_id)
+        .add_with_thumbnail(&caller, room_id, request.blob_id, thumbnail_blob_id)
         .await
     {
         Ok(media) => (StatusCode::CREATED, Json(RoomMediaResponse::from(media))).into_response(),
