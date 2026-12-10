@@ -480,9 +480,14 @@ Then sign in at `https://192.168.18.171:8443` from a LAN machine and open a chat
 **10. Start the timer again,** only after every check in step 9 passed.
 
 ```bash
-sudo systemctl start achilles-staging-deploy.timer
+[ "$(sudo cat /opt/achilles-staging/state/current-sha)" != "$OLD" ] \
+  && sudo /opt/achilles-staging/bin/recreate-network.sh --check >/dev/null \
+  && sudo systemctl start achilles-staging-deploy.timer
 systemctl list-timers 'achilles-staging-*'
 ```
+
+The timer starts only when the deploy moved `current-sha` and the network matches the plan. After a
+failed step 8 it stays stopped: run the rollback instead.
 
 **Rollback trigger.** Roll back if step 8 does not end in `ok`, or if a check in step 9 fails and is
 not fixed within 15 minutes.
