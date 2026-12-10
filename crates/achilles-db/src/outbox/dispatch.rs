@@ -88,10 +88,12 @@ pub async fn process_one_outbox_row(
 /// order, and commits once. Returns how many rows it claimed.
 ///
 /// A delivered row is marked `published`. A handler error schedules the row's retry in the same
-/// transaction, so the rest of the batch still commits. A panic drops the whole transaction,
-/// because the connection may be in the middle of a query: every row of the batch stays `pending`
-/// and is delivered again (at least once). The panicking row's retry, and the retries of the rows
-/// before it that failed, are then recorded on their own. Rows after it were never sent.
+/// transaction, so the rest of the batch still commits. A panic, or an error that leaves the
+/// transaction unusable, drops the whole transaction: every row of the batch stays `pending` and
+/// is delivered again (at least once). The failing row's retry, and the retries and fail-closed
+/// marks the rollback undid, are then recorded on their own, so a row that always fails still
+/// reaches the attempt limit instead of stopping every batch behind it. Rows after it were never
+/// sent.
 pub async fn process_outbox_batch(
     pool: &PgPool,
     router: &OutboxRouter,
@@ -104,10 +106,21 @@ pub async fn process_outbox_batch(
         return Ok(0);
     }
 
-    let mut retried: Vec<(&ClaimedOutboxRow, OutboxError)> = Vec::new();
+    let mut recorded: Vec<Outcome<'_>> = Vec::new();
     for row in &rows {
-        let outcome = match CatchUnwind::wrap(deliver(&mut tx, row, router, fanout)).await {
-            Ok(result) => result,
+        let failure = match CatchUnwind::wrap(deliver(&mut tx, row, router, fanout)).await {
+            Ok(Ok(())) => continue,
+            Ok(Err(DeliverError::Row(err))) => err,
+            Ok(Err(DeliverError::Aborted(err))) => {
+                tracing::warn!(
+                    outbox_id = %row.id,
+                    event_type = %row.event_type,
+                    error = %err,
+                    "outbox delivery broke the batch transaction; scheduling retry"
+                );
+                abandon_batch(pool, tx, recorded, Outcome::Retry(row, err)).await?;
+                return Ok(rows.len());
+            }
             Err(panic_msg) => {
                 tracing::error!(
                     outbox_id = %row.id,
@@ -115,47 +128,85 @@ pub async fn process_outbox_batch(
                     panic_msg = %panic_msg,
                     "outbox delivery panicked; scheduling retry"
                 );
-                drop(tx);
-                // The rollback undid the retries already recorded in this batch; without them a
-                // failing row would come back at once and never count towards the attempt limit.
-                retried.push((row, OutboxError::HandlerPanicked(panic_msg)));
-                for (row, err) in &retried {
-                    record_outbox_retry(pool, row, err).await?;
-                }
+                let outcome = Outcome::Retry(row, OutboxError::HandlerPanicked(panic_msg));
+                abandon_batch(pool, tx, recorded, outcome).await?;
                 return Ok(rows.len());
             }
         };
 
-        match outcome {
-            Ok(()) => {}
-            Err(OutboxError::UnknownAggregate(aggregate_type)) => {
-                // Fail closed: nobody receives a row no handler can route, and a retry cannot help
-                // because handlers are registered once at boot. Marked in the claiming transaction,
-                // so no other dispatcher sees the row pending in between.
-                tracing::error!(
-                    outbox_id = %row.id,
-                    event_type = %row.event_type,
-                    aggregate_type = %aggregate_type,
-                    "outbox event has no handler for its aggregate type; failed closed"
-                );
+        let outcome = if let OutboxError::UnknownAggregate(aggregate_type) = &failure {
+            // Fail closed: nobody receives a row no handler can route, and a retry cannot help
+            // because handlers are registered once at boot. Marked in the claiming transaction,
+            // so no other dispatcher sees the row pending in between.
+            tracing::error!(
+                outbox_id = %row.id,
+                event_type = %row.event_type,
+                aggregate_type = %aggregate_type,
+                "outbox event has no handler for its aggregate type; failed closed"
+            );
+            Outcome::FailedClosed(row)
+        } else {
+            Outcome::Retry(row, failure)
+        };
+        if outcome.record(&mut *tx).await.is_err() {
+            abandon_batch(pool, tx, recorded, outcome).await?;
+            return Ok(rows.len());
+        }
+        recorded.push(outcome);
+    }
+
+    tx.commit().await?;
+    Ok(rows.len())
+}
+
+/// A row the batch did not publish, and what the batch wrote for it.
+enum Outcome<'a> {
+    Retry(&'a ClaimedOutboxRow, OutboxError),
+    FailedClosed(&'a ClaimedOutboxRow),
+}
+
+impl Outcome<'_> {
+    async fn record(&self, executor: impl PgExecutor<'_>) -> Result<(), OutboxError> {
+        match self {
+            Self::Retry(row, err) => record_outbox_retry(executor, row, err).await,
+            Self::FailedClosed(row) => {
                 sqlx::query(
                     "UPDATE outbox_events \
                      SET attempts = attempts + 1, status = 'failed', updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(row.id)
-                .execute(&mut *tx)
+                .execute(executor)
                 .await?;
-            }
-            Err(err) => {
-                record_outbox_retry(&mut *tx, row, &err).await?;
-                retried.push((row, err));
+                Ok(())
             }
         }
     }
+}
 
-    tx.commit().await?;
-    Ok(rows.len())
+/// Rolls the batch back and records, outside it, what the rollback undid plus `last`.
+async fn abandon_batch(
+    pool: &PgPool,
+    tx: Transaction<'_, Postgres>,
+    mut recorded: Vec<Outcome<'_>>,
+    last: Outcome<'_>,
+) -> Result<(), OutboxError> {
+    drop(tx);
+    recorded.push(last);
+    for outcome in &recorded {
+        outcome.record(pool).await?;
+    }
+    Ok(())
+}
+
+/// How a row's delivery failed: `Row` leaves the batch's transaction usable, `Aborted` does not.
+enum DeliverError {
+    Row(OutboxError),
+    Aborted(OutboxError),
+}
+
+fn aborted(err: impl Into<OutboxError>) -> DeliverError {
+    DeliverError::Aborted(err.into())
 }
 
 async fn claim(
@@ -213,28 +264,30 @@ async fn deliver(
     row: &ClaimedOutboxRow,
     router: &OutboxRouter,
     fanout: &dyn Fanout,
-) -> Result<(), OutboxError> {
+) -> Result<(), DeliverError> {
     let deliveries = match row.delivery_mode {
         DeliveryMode::Aggregate => {
-            let handler = router
-                .handler(&row.aggregate_type)
-                .ok_or_else(|| OutboxError::UnknownAggregate(row.aggregate_type.clone()))?;
-            let mut savepoint = (&mut **tx).begin().await?;
+            let handler = router.handler(&row.aggregate_type).ok_or_else(|| {
+                DeliverError::Row(OutboxError::UnknownAggregate(row.aggregate_type.clone()))
+            })?;
+            let mut savepoint = (&mut **tx).begin().await.map_err(aborted)?;
             match handler.deliveries(&mut savepoint, row).await {
                 Ok(deliveries) => {
-                    savepoint.commit().await?;
+                    savepoint.commit().await.map_err(aborted)?;
                     deliveries
                 }
                 Err(err) => {
-                    savepoint.rollback().await?;
-                    return Err(err);
+                    savepoint.rollback().await.map_err(aborted)?;
+                    return Err(DeliverError::Row(err));
                 }
             }
         }
         DeliveryMode::Targeted => {
-            let (org_id, user_id) = row
-                .target
-                .ok_or(OutboxError::InvalidEvent("a targeted event needs a target"))?;
+            let (org_id, user_id) =
+                row.target
+                    .ok_or(DeliverError::Row(OutboxError::InvalidEvent(
+                        "a targeted event needs a target",
+                    )))?;
             vec![Delivery {
                 org_id,
                 user_id,
@@ -259,6 +312,7 @@ async fn deliver(
         );
     }
 
+    // Outside any savepoint: a failure here aborts the batch's transaction.
     sqlx::query(
         "UPDATE outbox_events \
          SET status = 'published', published_at = now(), updated_at = now() \
@@ -266,7 +320,8 @@ async fn deliver(
     )
     .bind(row.id)
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map_err(aborted)?;
     Ok(())
 }
 
