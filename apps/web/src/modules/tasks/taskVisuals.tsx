@@ -79,8 +79,8 @@ export const PriorityIcon: React.FC<{ priority: TaskPriority; className?: string
     return (
       <svg viewBox="0 0 14 14" className={cn('cal-tone-red shrink-0', className)} aria-hidden="true">
         <rect x="1" y="1" width="12" height="12" rx="3" fill="var(--ce-bar)" />
-        <rect x="6.25" y="3.5" width="1.5" height="4.5" rx=".75" fill="#fff" />
-        <circle cx="7" cy="10" r=".9" fill="#fff" />
+        <rect x="6.25" y="3.5" width="1.5" height="4.5" rx=".75" fill="var(--badge-foreground)" />
+        <circle cx="7" cy="10" r=".9" fill="var(--badge-foreground)" />
       </svg>
     );
   }

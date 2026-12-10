@@ -66,7 +66,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
           >
             <span>{content}</span>
             {shortcut && (
-              <kbd className="rounded bg-[rgb(127_127_127/0.22)] px-1 py-0.5 text-[11px] leading-none opacity-85">
+              <kbd className="rounded bg-tip-foreground/12 px-1 py-0.5 text-[11px] leading-none opacity-85">
                 {shortcut}
               </kbd>
             )}
