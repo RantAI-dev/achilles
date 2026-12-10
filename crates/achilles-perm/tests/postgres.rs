@@ -585,6 +585,15 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .into_iter()
         .filter(|db: &String| db.starts_with(&prefix))
         .collect();
+    // The drops run before every assert and resume_unwind, so even a failing run leaves nothing.
+    for leftover in &leftovers {
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
+        )))
+        .execute(&admin_a)
+        .await
+        .expect("drop a build database left behind");
+    }
     sqlx::raw_sql(AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
     )))
@@ -655,6 +664,15 @@ async fn a_builder_whose_migration_fails_drops_its_own_build_database() {
         .into_iter()
         .filter(|db: &String| db.starts_with(&name))
         .collect();
+    // The drops run before every assert, so even a failing run leaves nothing behind.
+    for leftover in &leftovers {
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
+        )))
+        .execute(&admin)
+        .await
+        .expect("drop a build database left behind");
+    }
     sqlx::raw_sql(AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
     )))
