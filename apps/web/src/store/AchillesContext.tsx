@@ -159,6 +159,7 @@ import type {
 import { resetAllStores } from './resetRegistry';
 import { initCalendarUiStore, useCalendarUiStore } from './calendarUiStore';
 import { initUiStore, useUiStore } from './uiStore';
+import { setThemePreference, useApplyTheme } from './themePreference';
 import { useMeetingsCalendarBridge } from '../modules/meetings/state/calendarBridge';
 import { seedMeetingNotes } from '../modules/meetings/state/meetingNotes';
 
@@ -391,14 +392,7 @@ export const AchillesProvider: React.FC<{
     setCopilotFocusTick((n) => n + 1);
   }, []);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [darkMode]);
+  useApplyTheme(darkMode, setDarkMode);
 
   const showToast = useCallback((title: string, description?: string, tone: 'info' | 'success' | 'ai' = 'success') => {
     if (tone === 'success') {
@@ -450,7 +444,7 @@ export const AchillesProvider: React.FC<{
     [users]
   );
 
-  const toggleDarkMode = useCallback(() => setDarkMode((d) => !d), []);
+  const toggleDarkMode = useCallback(() => setThemePreference(useUiStore.getState().darkMode ? 'light' : 'dark'), []);
   const toggleNavExpanded = useCallback(() => setNavExpanded((prev) => !prev), []);
 
   const setActiveModule = useCallback(
