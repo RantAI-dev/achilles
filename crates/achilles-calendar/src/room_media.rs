@@ -378,7 +378,7 @@ impl RoomMediaService {
         .bind(media_id)
         .execute(&mut *tx)
         .await?;
-        achilles_blobs::schedule_blob_reclaim(&mut *tx, caller.org_id, blob_id).await?;
+        achilles_blobs::schedule_blob_reclaim(&mut tx, caller.org_id, blob_id).await?;
         sqlx::query(
             "UPDATE meeting_room_media SET position = position - 1, updated_at = now() \
              WHERE org_id = $1 AND room_id = $2 AND position > $3",
