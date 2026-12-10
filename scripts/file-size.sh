@@ -40,7 +40,8 @@ while IFS=$'\t' read -r n f; do [ -n "${f:-}" ] && lines["$f"]="$n"; done < <(
     | xargs -0 -r -n 500 sh -c 'wc -l -- "$@" /dev/null' _ \
     | awk 'skip { skip = 0; next } { n = $1; sub(/^[[:space:]]*[0-9]+ /, "") } $0 == "/dev/null" { skip = 1; next } { print n "\t" $0 }')
 # Rust files: lines up to the inline `#[cfg(test)]` module. An empty file prints nothing and keeps
-# length 0 below. The ./ prefix stops awk from reading a name like a=b.rs as a variable assignment.
+# length 0 below. The ./ prefix stops awk from reading a name like a=b.rs as a variable assignment;
+# substr(FILENAME, 3) strips it again, so change both together.
 while IFS=$'\t' read -r n f; do [ -n "${f:-}" ] && lines["$f"]="$n"; done < <(
   printf '%s\n' "$files_present" | grep '\.rs$' | sed 's|^|./|' | tr '\n' '\0' \
     | xargs -0 -r -n 500 awk '

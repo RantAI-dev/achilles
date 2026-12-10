@@ -62,11 +62,13 @@ check "exempt: list drops it" 0 "$(run --list | grep -c 'src/over.ts')"
 lines 25 "$work/a=b.rs"
 check "a=b.rs is counted" 1 "$(run --list | grep -c $'^25\ta=b.rs$')"
 
-# More files than one xargs batch (500): the over-limit file in the second batch is still found.
+# More files than one xargs batch (500): the over-limit files sort last, so they are in the second batch.
 big="$(mktemp -d)"; git -C "$big" init -q
-for i in $(seq 510); do printf 'x\n' > "$big/f$i.ts"; done
-xs 11 > "$big/f509.ts"
-check "second batch is counted" 1 "$(cd "$big" && FILE_MAX_LINES=10 bash "$script" --list 2>&1 | grep -c $'^11\tf509.ts$')"
+for i in $(seq -w 510); do printf 'x\n' > "$big/f$i.ts"; printf 'x\n' > "$big/r$i.rs"; done
+xs 11 > "$big/f510.ts"; xs 21 > "$big/r510.rs"
+out="$(cd "$big" && FILE_MAX_LINES=10 FILE_MAX_LINES_RS=20 bash "$script" --list 2>&1)"
+check "second batch is counted (.ts)" 1 "$(grep -c $'^11\tf510.ts$' <<<"$out")"
+check "second batch is counted (.rs)" 1 "$(grep -c $'^21\tr510.rs$' <<<"$out")"
 
 # A repository with no source files prints nothing on stderr.
 rs_only="$(mktemp -d)"; git -C "$rs_only" init -q; xs 3 > "$rs_only/README.md"
