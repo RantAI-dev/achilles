@@ -168,6 +168,11 @@ describe('MeetingParticipantsPanel presence', () => {
     expect(statusOf(jordan)).toBe('Invited');
   });
 
+  it('shows a host who left the viewer\'s room as Not joined before the meeting detail catches up', () => {
+    panel(meeting(), { isHost: false, snapshot: roomSnapshot('connected', [JORDAN_ID]) });
+    expect(statusOf(getUserById(ALEX_ID).name)).toBe('Not joined');
+  });
+
   it('uses the meeting detail while the host\'s room is not connected', () => {
     panel(meeting(), { isHost: true, snapshot: roomSnapshot('reconnecting', [ALEX_ID, JORDAN_ID]) });
     expect(statusOf(jordan)).toBe('Invited');
