@@ -11,8 +11,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use achilles_auth::{AuthService, AuthSettings, LogOnly};
+use achilles_blobs::{BlobService, S3ObjectStore};
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
+use achilles_perm::PgPermissionService;
 use sqlx::Connection;
 use sqlx::postgres::PgConnectOptions;
 
@@ -87,6 +89,15 @@ async fn execute_seed(
     config: &Config,
     validated: &fixtures::ValidatedFixtures,
 ) -> Result<(usize, usize), String> {
+    // Checked before any connection or write, so a missing store never leaves a partial seed.
+    if !validated.room_media.is_empty() && config.s3.is_none() {
+        return Err(
+            "room photos (room-media.json) need blob storage: ACHILLES_S3_ENDPOINT is not set; \
+             set ACHILLES_S3_ENDPOINT, ACHILLES_S3_BUCKET, ACHILLES_S3_ACCESS_KEY_ID and \
+             ACHILLES_S3_SECRET_ACCESS_KEY"
+                .to_owned(),
+        );
+    }
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
         DbError::InvalidUrl => ServerError::InvalidDatabaseUrl.to_string(),
         other => ServerError::Db(other).to_string(),
@@ -135,7 +146,19 @@ async fn run_locked(
             Arc::new(LogOnly),
             AuthSettings::from_config(&config.auth, &config.web),
         ));
-        apply::execute(db.pool(), auth, validated, &seed_plan).await?;
+        let blobs = match &config.s3 {
+            Some(s3) => {
+                let store = S3ObjectStore::new(s3).map_err(|err| err.to_string())?;
+                Some(BlobService::new(
+                    db.pool().clone(),
+                    Arc::new(PgPermissionService::new(db.pool().clone())),
+                    Arc::new(store),
+                    s3.clone(),
+                ))
+            }
+            None => None,
+        };
+        apply::execute(db.pool(), auth, blobs.as_ref(), validated, &seed_plan).await?;
     }
 
     Ok(counts)
