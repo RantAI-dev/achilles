@@ -26,10 +26,14 @@ interface EventFixture {
   durationMinutes?: number;
   startOn?: string;
   endOn?: string;
+  rrule?: string;
+  exceptions?: { originalStartLocal: string; startLocal?: string; title?: string }[];
 }
 
 const CALENDAR = fixture<{ events: EventFixture[]; [key: string]: unknown }>("calendar.json");
 const EVENTS = CALENDAR.events;
+// An exception is its own calendar_events row (series_id set) with a copy of the attendees.
+const EXCEPTIONS = EVENTS.flatMap((e) => (e.exceptions ?? []).map(() => e));
 const dirs: string[] = [];
 
 function fixturesWith(edit: (calendar: typeof CALENDAR) => void): string {
@@ -81,7 +85,7 @@ describe("seed-dev calendar events (server binary)", () => {
               to_char(start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS start_at,
               to_char(end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS end_at,
               start_on::text AS start_on, end_on::text AS end_on, cancelled_at
-       FROM calendar_events ORDER BY id`,
+       FROM calendar_events WHERE series_id IS NULL ORDER BY id`,
     );
     expect(rows.map((r) => r.id)).toEqual(EVENTS.map((e) => e.id).sort());
     for (const r of rows) expect(r.org_id).toBe(ORG.id);
@@ -96,7 +100,8 @@ describe("seed-dev calendar events (server binary)", () => {
 
     const attendees = await query<{ event_id: string; user_id: string; rsvp: string }>(
       db,
-      "SELECT event_id::text, user_id::text, rsvp FROM calendar_event_attendees ORDER BY event_id, user_id",
+      `SELECT event_id::text, user_id::text, rsvp FROM calendar_event_attendees
+       WHERE event_id IN (SELECT id FROM calendar_events WHERE series_id IS NULL) ORDER BY event_id, user_id`,
     );
     const expected = EVENTS.flatMap((e) => [
       { event_id: e.id, user_id: e.organizerId, rsvp: "accepted" },
@@ -113,6 +118,12 @@ describe("seed-dev calendar events (server binary)", () => {
       EVENTS.filter((e) => e.roomId).map((e) => [e.id, e.roomId]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     );
     for (const h of holds) expect((h as Record<string, unknown>).recurrence_instance_start).toBeNull();
+
+    const exceptionRows = await query<{ series_id: string }>(
+      db,
+      "SELECT series_id::text FROM calendar_events WHERE series_id IS NOT NULL ORDER BY series_id",
+    );
+    expect(exceptionRows.map((r) => r.series_id)).toEqual(EXCEPTIONS.map((e) => e.id).sort());
   }, SLOW);
 
   test("without an events key the rest of calendar.json still loads, and adding it later loads the events", async () => {
@@ -125,8 +136,13 @@ describe("seed-dev calendar events (server binary)", () => {
     const [rooms] = await query<{ n: number }>(db, "SELECT count(*)::int AS n FROM meeting_rooms");
     expect(rooms.n).toBeGreaterThan(0);
     expectQuietSuccess(seed(db));
-    const attendeeRows = EVENTS.reduce((n, e) => n + 1 + (e.attendeeIds?.length ?? 0), 0);
-    expect(await eventTableCounts(db)).toEqual([EVENTS.length, attendeeRows, EVENTS.filter((e) => e.roomId).length]);
+    const attendeesOf = (e: EventFixture) => 1 + (e.attendeeIds?.length ?? 0);
+    const attendeeRows = [...EVENTS, ...EXCEPTIONS].reduce((n, e) => n + attendeesOf(e), 0);
+    expect(await eventTableCounts(db)).toEqual([
+      EVENTS.length + EXCEPTIONS.length,
+      attendeeRows,
+      EVENTS.filter((e) => e.roomId).length,
+    ]);
     const before = await snapshot(db);
     expectQuietSuccess(seed(db));
     expect(await snapshot(db)).toEqual(before);
