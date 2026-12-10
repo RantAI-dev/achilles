@@ -1,6 +1,7 @@
 import { ApiError } from '../errors';
 import type { FetchLike, Transport } from '../http';
 import type { components } from '../schema.gen';
+import { requireSubtle } from '../../lib/subtleCrypto';
 
 export type BlobResource = components['schemas']['BlobResource'];
 export type CreateBlobResponse = components['schemas']['CreateBlobResponse'];
@@ -27,7 +28,7 @@ function createAbortError(): Error {
 }
 
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const digest = await requireSubtle().digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
