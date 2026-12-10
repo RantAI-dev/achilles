@@ -9,6 +9,7 @@ import type { CopilotScope } from '../../types/achilles';
 import { ComposerAskMenu } from './ComposerAskMenu';
 import { HOME_CHIP, HistoryMenu, useViewableAgents } from './HomeComposerMenus';
 import type { ComponentProps } from 'react';
+import { isEnterToSend } from '../../lib/enterToSend';
 
 const STARTERS: { label: string; scope: CopilotScope }[] = [
   { label: 'Summarize my unread inbox', scope: 'comms' },
@@ -83,7 +84,7 @@ export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onS
           aria-label="Ask Copilot"
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (isEnterToSend(e)) {
               e.preventDefault();
               onSend();
             }

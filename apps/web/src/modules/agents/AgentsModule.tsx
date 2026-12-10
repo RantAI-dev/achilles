@@ -48,6 +48,7 @@ import { Switch } from '../../components/ui/switch';
 import { Tooltip } from '../../components/ui/tooltip';
 import { CopilotMessageList } from '../../components/overlays/CopilotMessageList';
 import { cn } from '../../lib/cn';
+import { isEnterToSend } from '../../lib/enterToSend';
 
 const VISIBILITY_LABELS: Record<AgentVisibility, string> = {
   organization: 'Organization',
@@ -407,7 +408,7 @@ export const AgentsModule: React.FC = () => {
   };
 
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isEnterToSend(e)) {
       e.preventDefault();
       handlePlaygroundSubmit();
     }
