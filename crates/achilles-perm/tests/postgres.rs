@@ -540,22 +540,23 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         ),
     ];
     // Spawned, so one builder's panic cannot drop the other mid-build, and the cleanup below
-    // always runs before the panics are reported.
+    // always runs before the panics are reported. Both handles are created before either is
+    // awaited: awaiting the first spawn would run builder A to completion before B starts, and
+    // B would only see the finished template.
     let a = tokio::spawn({
         let admin = admin_a.clone();
         let options = options.clone();
         let name = name.clone();
         let files = files.clone();
         async move { build_template(&admin, &options, &name, files).await }
-    })
-    .await;
+    });
     let b = tokio::spawn({
         let admin = admin_b.clone();
         let options = other.clone();
         let name = name.clone();
         async move { build_template(&admin, &options, &name, files).await }
-    })
-    .await;
+    });
+    let (a, b) = (a.await, b.await);
     let mut has_table = false;
     if a.is_ok() && b.is_ok() {
         // Read the template before dropping it: a template accepts no connections until it is opened.
