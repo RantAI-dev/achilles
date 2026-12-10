@@ -10,9 +10,10 @@
 #
 # scripts/check.sh runs the rust phase beside its other parts and the suite phase alone afterwards.
 #
-# It also runs the Rust PostgreSQL tests: the `postgres` test target of every crate in
-# PG_TEST_CRATES, built with that crate's `pg-tests` feature, plus clippy over them. Those need
-# only TEST_DATABASE_URL. The test binaries run CONTRACT_PG_JOBS at a time (default 2).
+# It also runs the Rust PostgreSQL tests: every test target whose required-features name
+# `pg-tests`, read from `cargo metadata`, built with its crate's `pg-tests` feature, plus clippy over
+# those crates. Those need only TEST_DATABASE_URL. The test binaries run CONTRACT_PG_JOBS at a time
+# (default 2).
 #
 # Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
 # "check: contract skipped" and passes, except under CI=true, where it fails: CI must run it.
@@ -36,9 +37,6 @@ case "${1:-}" in
 esac
 case "$phase" in all|rust|suite) ;; *) echo "contract: --phase must be rust or suite" >&2; exit 2 ;; esac
 
-# A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
-PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-calendar achilles-db achilles-meetings achilles-message achilles-notify achilles-perm achilles-server)
-
 required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
 missing=()
 for name in "${required[@]}"; do [ -n "${!name:-}" ] || missing+=("$name"); done
@@ -49,30 +47,44 @@ fi
 
 pg_ran=0
 if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
-  pg_args=(); pg_features=()
-  for crate in "${PG_TEST_CRATES[@]}"; do pg_args+=(-p "$crate"); pg_features+=("$crate/pg-tests"); done
+  command -v jq >/dev/null || { echo "contract: jq is needed to list the PostgreSQL test targets"; exit 1; }
+  pg_tmp="$(mktemp -d)"
+  trap 'rm -rf "$pg_tmp"' EXIT
+  # The targets come from Cargo.toml through cargo, never from a list here: a hand list left
+  # seed_dev_calendar_pg out, so it never ran.
+  cargo metadata --quiet --no-deps --locked --format-version 1 >"$pg_tmp/metadata.json" \
+    || { echo "contract: cargo metadata failed"; exit 1; }
+  mapfile -t pg_unmarked < <(contract_pg_unmarked "$pg_tmp/metadata.json")
+  if [ "${#pg_unmarked[@]}" -gt 0 ]; then
+    echo "contract: these test targets gate code on the pg-tests feature but do not declare it, so"
+    echo "contract: no gate step runs them. Give each a [[test]] with required-features = [\"pg-tests\"]:"
+    printf '  %s\n' "${pg_unmarked[@]}"
+    exit 1
+  fi
+  mapfile -t pg_targets < <(contract_pg_targets "$pg_tmp/metadata.json")
+  [ "${#pg_targets[@]}" -gt 0 ] || { echo "contract: cargo metadata lists no pg-tests test targets"; exit 1; }
+  pg_args=(); pg_features=(); pg_tests=()
+  while IFS= read -r crate; do pg_args+=(-p "$crate"); pg_features+=("$crate/pg-tests"); done \
+    < <(printf '%s\n' "${pg_targets[@]}" | cut -f1 | sort -u)
+  while IFS= read -r name; do pg_tests+=(--test "$name"); done \
+    < <(printf '%s\n' "${pg_targets[@]}" | cut -f2 | sort -u)
   features="$(IFS=,; echo "${pg_features[*]}")"
   # Compiling runs under nice, the tests at normal priority (see rust_full in scripts/check.sh).
   nice -n 10 cargo clippy --quiet --locked "${pg_args[@]}" --features "$features" --all-targets -- -D warnings \
     || { echo "contract: clippy failed on the PostgreSQL tests"; exit 1; }
   # One build of every PostgreSQL target with one feature set, so nothing is compiled twice. Each
   # test makes its own database, so the binaries run side by side, CONTRACT_PG_JOBS at a time.
-  # attachment_download is a blobs PostgreSQL target that no gate step ran before.
-  command -v jq >/dev/null || { echo "contract: jq is needed to list the PostgreSQL test binaries"; exit 1; }
-  pg_tmp="$(mktemp -d)"
-  trap 'rm -rf "$pg_tmp"' EXIT
   nice -n 10 cargo test --quiet --locked "${pg_args[@]}" --features "$features" --no-run --message-format=json \
-    --test postgres --test seed_dev_chat_pg --test notifications_chat_pg --test notifications_history_pg \
-    --test meetings_pg --test attachment_download >"$pg_tmp/build.json" || {
+    "${pg_tests[@]}" >"$pg_tmp/build.json" || {
       jq -r 'select(.reason == "compiler-message") | .message.rendered' "$pg_tmp/build.json" | tail -n 40
       echo "contract: the Rust PostgreSQL tests did not build"; exit 1
     }
   contract_pg_binaries "$pg_tmp/build.json" >"$pg_tmp/bins.tsv" \
     || { echo "contract: could not read cargo's list of test binaries"; exit 1; }
   mapfile -t pg_bins <"$pg_tmp/bins.tsv"
-  # One `postgres` target per crate, plus the five other PostgreSQL targets above: the server's
-  # four and achilles-blobs' attachment_download.
-  pg_want=$(( ${#PG_TEST_CRATES[@]} + 5 ))
+  # One binary per target. More means a target name also matched a target without pg-tests in
+  # another of these crates; fewer means cargo skipped one.
+  pg_want=${#pg_targets[@]}
   [ "${#pg_bins[@]}" -eq "$pg_want" ] \
     || { echo "contract: cargo built ${#pg_bins[@]} PostgreSQL test binaries, expected $pg_want"; exit 1; }
   # Two at a time: only the web checks before the unit tests (sync-docs, schema, typecheck) run

@@ -47,6 +47,31 @@ check "pg binaries" "$(printf '/r/crates/a\t/t/debug/deps/postgres-11\n/r/crates
   "$(contract_pg_binaries "$work/build.json")"
 check "runner lists binaries with the helper" 1 "$(grep -c 'contract_pg_binaries "\$pg_tmp/build.json"' "$root/scripts/contract.sh")"
 
+# The PostgreSQL targets come from cargo metadata: every test target whose required-features name
+# pg-tests, in any package; a target that gates on the feature without declaring it is reported.
+mkdir -p "$work/src"
+printf '#[cfg(feature = "pg-tests")]\nmod pg_suite {}\n' > "$work/src/gated.rs"
+printf '#[test]\nfn plain() {}\n' > "$work/src/plain.rs"
+cat > "$work/metadata.json" <<JSON
+{"packages":[
+ {"name":"achilles-server","targets":[
+  {"kind":["test"],"name":"postgres","required-features":["pg-tests"],"src_path":"$work/src/plain.rs"},
+  {"kind":["test"],"name":"seed_dev_calendar_pg","required-features":["pg-tests"],"src_path":"$work/src/plain.rs"},
+  {"kind":["test"],"name":"auth_router","src_path":"$work/src/plain.rs"},
+  {"kind":["lib"],"name":"achilles_server","required-features":["pg-tests"],"src_path":"$work/src/plain.rs"}]},
+ {"name":"achilles-blobs","targets":[
+  {"kind":["test"],"name":"attachment_download","src_path":"$work/src/gated.rs"},
+  {"kind":["test"],"name":"both","required-features":["s3","pg-tests"],"src_path":"$work/src/gated.rs"}]}
+]}
+JSON
+check "pg targets" "$(printf 'achilles-blobs\tboth\nachilles-server\tpostgres\nachilles-server\tseed_dev_calendar_pg')" \
+  "$(contract_pg_targets "$work/metadata.json")"
+check "pg-gated target without required-features" "$work/src/gated.rs" "$(contract_pg_unmarked "$work/metadata.json")"
+check "runner lists targets with the helper" 1 "$(grep -c 'contract_pg_targets "\$pg_tmp/metadata.json"' "$root/scripts/contract.sh")"
+check "runner fails on unmarked targets" 1 "$(grep -c 'contract_pg_unmarked "\$pg_tmp/metadata.json"' "$root/scripts/contract.sh")"
+# A hand list of targets in contract.sh is how seed_dev_calendar_pg was left out.
+check "runner names no test target by hand" 0 "$(grep -Ec -- '--test [a-z_]+' "$root/scripts/contract.sh")"
+
 # contract.sh must use the helpers, so a revert to an inline grep fails here.
 check "runner classifies with the helper" 1 "$(grep -c 'if contract_is_solo "\$f"' "$root/scripts/contract.sh")"
 check "runner counts with the helper" 1 "$(grep -c 'contract_count_fails "\$out.log"' "$root/scripts/contract.sh")"

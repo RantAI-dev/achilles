@@ -40,5 +40,9 @@ webpki-roots.workspace = true
 name = "postgres"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "attachment_download"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

@@ -72,3 +72,26 @@ contract_start_server() {
     echo "contract: achilles-server exited before it proved it owns port $port. Its log:"; tail -n 40 "$log"; return 1
   done
 }
+
+# The PostgreSQL test targets come from `cargo metadata --no-deps --format-version 1` (in <file>),
+# so a new `[[test]]` with `required-features = ["pg-tests"]` runs without a second list to update.
+
+# contract_pg_targets <file>: "<package><TAB><test target>" for every test target whose
+# required-features name pg-tests, sorted.
+contract_pg_targets() {
+  jq -r '.packages[] | .name as $p | .targets[]
+    | select(.kind == ["test"] and ((.["required-features"] // []) | index("pg-tests")))
+    | "\($p)\t\(.name)"' "$1" | sort
+}
+
+# contract_pg_unmarked <file>: the source of every other test target whose root file gates code
+# on the pg-tests feature. cargo builds such a target without the feature as an empty binary, and
+# the list above leaves it out, so its tests would never run: it must declare required-features.
+contract_pg_unmarked() {
+  local src
+  jq -r '.packages[].targets[]
+    | select(.kind == ["test"] and (((.["required-features"] // []) | index("pg-tests")) | not))
+    | .src_path' "$1" | while IFS= read -r src; do
+    if grep -Eq 'feature *= *"pg-tests"' "$src"; then printf '%s\n' "$src"; fi
+  done
+}
