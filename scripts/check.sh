@@ -301,8 +301,10 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
     if bash tests/hooks/commit_msg_test.sh >"$log" 2>&1; then echo "check: hooks ok"; else cat "$log"; failed+=("hooks"); fi
     ran+=("hooks")
   fi
-  # The contract runner's file checks. No -f guard: a deleted test must fail the gate.
-  if bash tests/scripts/contract_files_test.sh >"$log" 2>&1; then echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
+  # The contract runner's file checks and the size check's own cases. No -f guard: a deleted test
+  # must fail the gate.
+  if bash tests/scripts/contract_files_test.sh >"$log" 2>&1 && bash tests/scripts/file_size_test.sh >>"$log" 2>&1; then
+    echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
   ran+=("scripts")
 
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
