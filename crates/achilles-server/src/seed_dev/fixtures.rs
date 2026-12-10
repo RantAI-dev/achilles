@@ -670,3 +670,7 @@ fn validate_bounded_text(
 #[cfg(test)]
 #[path = "fixtures_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fixtures_room_media_tests.rs"]
+mod room_media_tests;
