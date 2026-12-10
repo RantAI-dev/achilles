@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { desktopAlerts } from '../../../lib/notifications/desktopAlerts';
 import type { NotificationResponse } from '../../clients/notifications';
 import { createFakeBrowserWs, tick } from '../../__tests__/fakeSocket';
+import { calKeys } from '../calendarKeys';
 import { notificationKeys } from '../notificationKeys';
 import { createNotificationSync, type NotificationPagesData } from '../notificationSync';
 
@@ -30,6 +31,15 @@ function makeNotification(overrides: Partial<NotificationResponse> = {}): Notifi
   };
 }
 
+/** Stand-in OS notification so the desktop-alert path (`desktopAlerts.track`) really runs. */
+class FakeNotification {
+  closed = false;
+  onclose: (() => void) | null = null;
+  close(): void {
+    this.closed = true;
+  }
+}
+
 interface Harness {
   qc: QueryClient;
   socket: ReturnType<Awaited<ReturnType<typeof createFakeBrowserWs>['connectAndOpen']>>;
@@ -37,6 +47,8 @@ interface Harness {
   sync: ReturnType<typeof createNotificationSync>;
   notifyCalls: number;
   listInvalidations: number;
+  trackCalls: string[];
+  invalidations: unknown[][];
   closeWhereCalls: string[];
   restoreCloseWhere: () => void;
 }
@@ -57,8 +69,10 @@ async function setup(seed: {
 
   let notifyCalls = 0;
   let listInvalidations = 0;
+  const invalidations: unknown[][] = [];
   const originalInvalidate = qc.invalidateQueries.bind(qc);
   qc.invalidateQueries = (filters, options) => {
+    invalidations.push(filters?.queryKey ?? []);
     if (JSON.stringify(filters?.queryKey) === JSON.stringify(notificationKeys.lists(EPOCH))) {
       listInvalidations += 1;
     }
@@ -76,7 +90,7 @@ async function setup(seed: {
     onOpenNotification: () => {},
     notify: () => {
       notifyCalls += 1;
-      return null;
+      return new FakeNotification() as unknown as Notification;
     },
   });
   sync.start();
@@ -84,10 +98,16 @@ async function setup(seed: {
   await tick();
 
   const closeWhereCalls: string[] = [];
+  const trackCalls: string[] = [];
   const originalCloseWhere = desktopAlerts.closeWhere;
   desktopAlerts.closeWhere = (userId, shouldClose) => {
     closeWhereCalls.push(userId);
     originalCloseWhere(userId, shouldClose);
+  };
+  const originalTrack = desktopAlerts.track;
+  desktopAlerts.track = (userId, stackKey, alert) => {
+    trackCalls.push(`${userId}:${stackKey}`);
+    originalTrack(userId, stackKey, alert);
   };
   return {
     qc,
@@ -100,9 +120,16 @@ async function setup(seed: {
     get listInvalidations() {
       return listInvalidations;
     },
+    get trackCalls() {
+      return trackCalls;
+    },
+    get invalidations() {
+      return invalidations;
+    },
     closeWhereCalls,
     restoreCloseWhere: () => {
       desktopAlerts.closeWhere = originalCloseWhere;
+      desktopAlerts.track = originalTrack;
     },
   };
 }
@@ -113,6 +140,10 @@ interface Snapshot {
   unreadOnlyIds: string[];
   notifyCalls: number;
   listInvalidations: number;
+  trackCalls: string[];
+  calendarInvalidations: number;
+  /** Every invalidateQueries queryKey, so run B cannot hide an extra invalidation of any key. */
+  allInvalidations: string[];
   closeWhereCalls: string[];
 }
 
@@ -128,6 +159,11 @@ function observe(h: Harness): Snapshot {
     ).map((n) => n.id),
     notifyCalls: h.notifyCalls,
     listInvalidations: h.listInvalidations,
+    trackCalls: [...h.trackCalls],
+    calendarInvalidations: h.invalidations.filter(
+      (k) => JSON.stringify(k) === JSON.stringify(calKeys.eventsAll(EPOCH))
+    ).length,
+    allInvalidations: h.invalidations.map((k) => JSON.stringify(k)),
     closeWhereCalls: [...h.closeWhereCalls],
   };
 }
@@ -178,6 +214,25 @@ const CASES: ResentCase[] = [
       expect(snap.all).toEqual([{ id: 'n-1', preview: 'Hey there', isRead: false }]);
       expect(snap.unreadOnlyIds).toEqual(['n-1']);
       expect(snap.notifyCalls).toBe(1);
+    },
+  },
+  {
+    type: 'notification.created',
+    seed: { unreadCount: 0, all: [], unreadOnly: [] },
+    data: {
+      notification: makeNotification({
+        kind: 'calendar_rsvp',
+        source: 'calendar',
+        target: { type: 'calendar_event', id: 'evt-1', parentId: null },
+      }),
+      unreadCount: 1,
+    },
+    check: (snap) => {
+      expect(snap.unreadCount).toBe(1);
+      // notificationSync refreshes calendar event reads for a calendar-source notification.
+      expect(snap.calendarInvalidations).toBe(1);
+      // The desktop-alert path tracks the OS notification it showed.
+      expect(snap.trackCalls).toEqual([`${USER}:n-1`]);
     },
   },
   {
