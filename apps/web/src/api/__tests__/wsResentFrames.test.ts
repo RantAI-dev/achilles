@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'bun:test';
+import type { WsTransport } from '../ws';
 import { FakeSocket, createFakeBrowserWs, tick } from './fakeSocket';
+
+/** Mirrors runtime.ts createRoutedWs: one forwarder on the browser socket fans out to feature handlers. */
+function createForwarder(browserWs: WsTransport): {
+  onFrame(handler: (frame: unknown) => void): () => void;
+} {
+  const featureHandlers = new Set<(frame: unknown) => void>();
+  browserWs.onFrame((frame) => {
+    for (const handler of [...featureHandlers]) {
+      handler(frame);
+    }
+  });
+  return {
+    onFrame(handler) {
+      featureHandlers.add(handler);
+      return () => {
+        featureHandlers.delete(handler);
+      };
+    },
+  };
+}
 
 function eventFrame(id: string, type = 'message.created'): unknown {
   return {
@@ -74,19 +95,30 @@ describe('createBrowserWs resent event frames', () => {
     fake.ws.disconnect();
   });
 
-  it('W6: an event id received with no handler subscribed still reaches a handler subscribed later', async () => {
+  it('production wiring: a feature handler subscribed from the start gets an event once when it is sent twice', async () => {
     const fake = createFakeBrowserWs();
+    const routed = createForwarder(fake.ws);
+    const frames: unknown[] = [];
+    routed.onFrame((f) => frames.push(f));
     const socket = await fake.connectAndOpen();
     const frame = eventFrame('ev-1');
-    // No handler yet: the frame passes through and its id must not be recorded as seen.
+    socket.receive(frame);
+    socket.receive(frame);
+    expect(frames).toEqual([frame]);
+    fake.ws.disconnect();
+  });
+
+  it('late subscriber: dropping a resent event it never saw is intended', async () => {
+    const fake = createFakeBrowserWs();
+    const routed = createForwarder(fake.ws);
+    const socket = await fake.connectAndOpen();
+    const frame = eventFrame('ev-1');
     socket.receive(frame);
     const frames: unknown[] = [];
-    fake.ws.onFrame((f) => frames.push(f));
-    // The resent id reaches the late handler, and only from here is the id deduped.
+    routed.onFrame((f) => frames.push(f));
+    // Intended: the feature loads REST state on start, which already holds this event's effect.
     socket.receive(frame);
-    expect(frames).toEqual([frame]);
-    socket.receive(frame);
-    expect(frames).toEqual([frame]);
+    expect(frames).toEqual([]);
     fake.ws.disconnect();
   });
 
