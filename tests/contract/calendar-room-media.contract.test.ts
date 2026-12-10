@@ -230,6 +230,12 @@ describeContract("calendar.settings", (target) => {
       "invalid_request",
     );
     expect(extra.error.errors?.map((e) => e.field)).toEqual(["/extra"]);
+    // docs/conventions.md: every bad field is reported, not only the first.
+    const twoUnknown = await expectErrorEnvelope(
+      await call(org.admin, "POST", `/v1/calendar/rooms/${room.id}/media/reorder`, { mediaIds: [b.id, a.id], extra: true, other: 1 }),
+      "invalid_request",
+    );
+    expect(twoUnknown.error.errors?.map((e) => e.field).sort()).toEqual(["/extra", "/other"]);
     expect((await list(org.member, room.id)).map((m) => m.id)).toEqual([a.id, b.id]);
   });
 
@@ -330,8 +336,26 @@ describeContract("calendar.settings", (target) => {
     const blocked = (await auditRows(target(), org.orgId)).slice(before).filter((row) => row.action === BLOCKED);
     // Each row names the room it was about, never the media item; the unparseable room id records none.
     expect(blocked.map((row) => row.objectId)).toEqual([...attempts.slice(0, -1).map(() => room.id), null]);
+    expect(blocked.map((row) => row.objectType)).toEqual(attempts.map(() => "meeting_room"));
     await expectErrorEnvelope(await call(org.admin, "PUT", base, {}), "method_not_allowed");
     await expectErrorEnvelope(await call(org.admin, "GET", `${base}/${media.id}/x`), "not_found");
+  });
+
+  test("add, reorder and remove audit rows name the room as a meeting_room on both doors", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const before = (await auditRows(target(), org.orgId)).length;
+    const a = await addMedia(org.admin, room.id);
+    const b = await addMedia(org.admin, room.id, "image/png");
+    await json(await call(org.admin, "POST", `/v1/calendar/rooms/${room.id}/media/reorder`, { mediaIds: [b.id, a.id] }), 200);
+    expect((await call(org.admin, "DELETE", `/v1/calendar/rooms/${room.id}/media/${a.id}`)).status).toBe(204);
+    const rows = (await auditRows(target(), org.orgId)).slice(before).filter((row) => row.action.startsWith("calendar.room_media_"));
+    expect(rows.map((row) => [row.action, row.objectType, row.objectId])).toEqual([
+      ["calendar.room_media_added", "meeting_room", room.id],
+      ["calendar.room_media_added", "meeting_room", room.id],
+      ["calendar.room_media_reordered", "meeting_room", room.id],
+      ["calendar.room_media_removed", "meeting_room", room.id],
+    ]);
   });
 
   test("delete: 204, positions close the gap, the cover moves, audited; a second delete is 404", async () => {

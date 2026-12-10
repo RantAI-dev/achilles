@@ -10,7 +10,7 @@ import {
   utcDate, utcWallClock,
 } from "./calendar-events-fixtures.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
-import { allPages, api, auditActions, json, orgWithRoles, person } from "./org-fixtures.ts";
+import { allPages, api, auditActions, auditRows, json, orgWithRoles, person } from "./org-fixtures.ts";
 
 setDefaultTimeout(30_000);
 
@@ -171,6 +171,7 @@ describeContract("calendar.events", (target) => {
     const mine = await createEvent(org.guest, timed("2026-12-14T09:00:00"));
     await createEvent(org.guest, { attendeeIds: [org.guest.userId], ...timed("2026-12-14T11:00:00") });
     const blockedBefore = count(await auditActions(target(), org.orgId), BLOCKED);
+    const rowsBefore = (await auditRows(target(), org.orgId)).length;
     const roomAttempts: [string, string, unknown][] = [
       ["POST", "/v1/calendar/events", { title: "Partner sync", roomId: room.id, ...timed("2026-12-15T09:00:00") }],
       ["POST", "/v1/calendar/events", { title: "Partner sync", roomId: Bun.randomUUIDv7(), ...timed("2026-12-15T09:00:00") }],
@@ -188,6 +189,11 @@ describeContract("calendar.events", (target) => {
       await expectErrorEnvelope(await call(org.guest, method, path, body), "permission_denied");
     }
     expect(count(await auditActions(target(), org.orgId), BLOCKED) - blockedBefore).toBe(roomAttempts.length);
+    // Both doors name the room a valid event body books, as a meeting_room.
+    const blocked = (await auditRows(target(), org.orgId)).slice(rowsBefore).filter((row) => row.action === BLOCKED);
+    expect(blocked.map((row) => row.objectType)).toEqual(roomAttempts.map(() => "meeting_room"));
+    expect(blocked[0].objectId).toBe(room.id);
+    expect(blocked[4].objectId).toBe(room.id);
     await expectErrorEnvelope(await call(org.guest, "POST", "/v1/calendar/events", { title: "x", layer: "team", teamId, ...timed("2026-12-15T09:00:00") }), "permission_denied");
     await expectErrorEnvelope(await call(org.guest, "POST", "/v1/calendar/events", { title: "x", attendeeIds: [org.member.userId], ...timed("2026-12-15T09:00:00") }), "permission_denied");
     await expectErrorEnvelope(await call(org.guest, "PATCH", `/v1/calendar/events/${mine.id}`, { attendeeIds: [org.member.userId] }), "permission_denied");
