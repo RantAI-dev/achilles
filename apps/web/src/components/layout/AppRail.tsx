@@ -2,7 +2,6 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { PanelLeft } from 'lucide-react';
 import { AchillesLogo } from '../ui/AchillesLogo';
 import { MotionConfig, Reorder } from 'motion/react';
-import { useConversations } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ModuleId } from '../../types/achilles';
 import { Tooltip } from '../ui/tooltip';
@@ -10,6 +9,7 @@ import { ProfileMenu } from './ProfileMenu';
 import { RailAppsMenu } from './RailAppsMenu';
 import { DEFAULT_RAIL_ORDER, RAIL_ITEMS, type RailItem } from './railItems';
 import { mergeShownOrder, moduleAfterHiding, moveShownApp, useRailPrefs } from './railPrefs';
+import { useAppUnread } from './useAppUnread';
 import { useModuleMenu } from './useModuleMenu';
 import { useShellModules } from './useShellModules';
 
@@ -27,14 +27,12 @@ export const AppRail: React.FC = () => {
     setActiveModule,
     setAppMode,
     setHomeInConversation,
-    unreadMailCount,
     currentUser,
   } = useAchilles();
   const shellModules = useShellModules();
   // The mark doubles as the module-menu toggle wherever a module menu exists; on Home it goes home.
   const menu = useModuleMenu();
-  const { data: conversations = [] } = useConversations();
-  const unreadChatCount = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
+  const getUnread = useAppUnread();
 
   const showAdmin = shellModules.includes('admin');
   const rail = useRailPrefs(currentUser.id, DEFAULT_RAIL_ORDER.filter((id) => shellModules.includes(id)));
@@ -71,13 +69,6 @@ export const AppRail: React.FC = () => {
       setActiveModule(target);
       if (target === 'home') setHomeInConversation(false);
     },
-  };
-
-  // Only unread messages earn a rail badge; open tasks and approvals are counted in their module menu.
-  const getUnread = (id: ModuleId): number => {
-    if (id === 'chat') return unreadChatCount;
-    if (id === 'mail') return unreadMailCount;
-    return 0;
   };
 
   const goHome = () => {

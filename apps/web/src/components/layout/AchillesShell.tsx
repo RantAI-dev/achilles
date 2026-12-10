@@ -21,6 +21,9 @@ import { ContextSidebar } from './ContextSidebar';
 import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { CalendarPhoneScrim, useCalendarPhoneMenu } from './CalendarPhoneMenu';
+import { useIsPhone } from '../../lib/phone';
+import { PhoneCopilotButton } from './phone/PhoneCopilotButton';
+import { usePhoneComposing } from './phone/usePhoneComposing';
 import { mobilePaneClasses } from './mobilePanes';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
@@ -136,6 +139,8 @@ export const AchillesShell: React.FC = () => {
     meetingOpen: activeMeetingId !== null,
   });
   const onPhoneCalendar = useCalendarPhoneMenu(effectiveModule, sidebarOpen, setSidebarOpen);
+  const isPhone = useIsPhone();
+  const composing = usePhoneComposing();
   // The expanded call view portals into this element (see CallStageHostContext).
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
 
@@ -149,20 +154,21 @@ export const AchillesShell: React.FC = () => {
         <MeetingRosterSync />
         <CallsProvider>
           {/* Rail and top bar sit on the tinted canvas; work sits on inset panels (direction C). */}
-          <div className="h-screen w-screen overflow-hidden flex bg-canvas text-foreground">
+          <div className="h-dvh w-screen overflow-hidden flex bg-canvas text-foreground">
             <AppRail />
             <div className="flex-1 min-w-0 flex flex-col">
               <TopBar />
               <div className="flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0">
                 {/* A real border, not an outer ring: the rail and top bar stack above the panel and hid
                     an outer ring's straight edges, leaving only the corner curve visible. `relative`
-                    anchors the calendar phone drawer, which floats over the page below `md`. */}
+                    anchors the calendar phone drawer and the Copilot button, which float over the page below `md`. */}
                 <div className="relative flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
                   {effectiveAppMode === 'prototype' ? (
                     <>
                       {onPhoneCalendar && sidebarOpen && <CalendarPhoneScrim onClose={() => setSidebarOpen(false)} />}
                       <ContextSidebar className={panes.sidebar} />
                       <SidebarEdgeToggle />
+                      {isPhone && canCopilot && !composing && <PhoneCopilotButton />}
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
                         {effectiveModule === null ? (
                           <EmptyWorkspaceState />

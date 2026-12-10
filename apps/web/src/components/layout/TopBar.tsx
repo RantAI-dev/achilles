@@ -82,7 +82,7 @@ export const TopBar: React.FC = () => {
                 setCopilotOpen(!copilotOpen);
               }
             }}
-            className={`ml-1 h-8 shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 max-sm:px-0 max-sm:w-8 text-[13.5px] font-medium text-foreground transition-[background-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`ml-1 h-8 shrink-0 max-md:hidden inline-flex items-center justify-center gap-1.5 rounded-lg px-3 max-sm:px-0 max-sm:w-8 text-[13.5px] font-medium text-foreground transition-[background-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               copilotPressed
                 ? 'bg-ai-soft hover:bg-ai-soft'
                 : 'hover:bg-canvas-hover'
