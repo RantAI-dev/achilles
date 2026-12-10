@@ -192,6 +192,33 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 
+  it('renders only one row when two hints claim the same absent userId', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'guest-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'guest-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-2'
+    );
+    const matches = session.getSnapshot().participants.filter((p) => p.userId === 'guest-user-1');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].identity).toBe('guest-1');
+    await session.leave();
+  });
+
   it('has exactly one entry after the real ParticipantConnected arrives', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
     const room = FakeRoom.lastInstance!;
