@@ -585,7 +585,8 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .into_iter()
         .filter(|db: &String| db.starts_with(&prefix))
         .collect();
-    // Drop everything before any assert or resume_unwind, so a failing run leaves no database.
+    // Drop everything before the leftover assert and resume_unwind, so a failing builder or a
+    // leftover build database leaves nothing behind.
     for leftover in &leftovers {
         sqlx::raw_sql(AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
