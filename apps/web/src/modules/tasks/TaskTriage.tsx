@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, CheckCircle2, Clock, Copy, Inbox, Layers, Lock, XCircle } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Clock, Copy, Inbox, Layers, Lock, Plus, XCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import type { CalendarHolidayMarker } from '../../components/ui/calendar';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -78,6 +78,29 @@ export const TriageQueue: React.FC<{
       </ul>
     )}
   </div>
+);
+
+/** The queue's empty state: what is clear, and the two ways on (back to every project, or report one). */
+export const TriageEmpty: React.FC<{ projectName?: string; onShowAll: () => void; onReport: () => void }> = ({
+  projectName,
+  onShowAll,
+  onReport,
+}) => (
+  <span className="inline-flex flex-col items-center gap-2">
+    <CheckCircle2 className="h-6 w-6 opacity-60" />
+    {projectName ? `Nothing waiting in ${projectName}.` : 'Nothing waiting. The queue is clear.'}
+    <span className="flex items-center gap-1 pt-1">
+      {projectName && (
+        <Button variant="ghost" size="sm" onClick={onShowAll}>
+          Show all projects
+        </Button>
+      )}
+      <Button variant="outline" size="sm" onClick={onReport}>
+        <Plus className="h-3.5 w-3.5" />
+        Report issue
+      </Button>
+    </span>
+  </span>
 );
 
 export interface TriageReviewProps {

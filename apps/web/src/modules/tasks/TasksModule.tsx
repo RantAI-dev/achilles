@@ -3,7 +3,6 @@ import {
   AlertCircle,
   Bug,
   Calendar,
-  CheckCircle2,
   GitBranch,
   Kanban,
   Layers,
@@ -22,11 +21,12 @@ import { MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSepa
 import { PageHeader, PageMoreMenu } from '../../components/layout/PageHeader';
 import { TaskFilterMenu } from './TaskFilterMenu';
 import { TaskListTable } from './TaskListTable';
+import { countOpenProjectIssues, provenanceColumn } from './taskProvenance';
 import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskBoard } from './TaskBoard';
 import { SprintBar, TaskBacklog } from './TaskSprints';
 import { TaskTimeline } from './TaskTimeline';
-import { TriageIdle, TriageQueue, TriageReview } from './TaskTriage';
+import { TriageEmpty, TriageIdle, TriageQueue, TriageReview } from './TaskTriage';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
 import {
@@ -751,7 +751,9 @@ export const TasksModule: React.FC = () => {
               ? allTriageIssues.length
               : taskScope === 'reported'
                 ? reportedByMeIssues.length
-                : filteredTasks.length
+                : taskScope === 'project'
+                  ? countOpenProjectIssues(tasks, resolvedActiveProjectId)
+                  : filteredTasks.length
         }
         leading={
           taskScope === 'project' && activeProject ? (
@@ -875,10 +877,11 @@ export const TasksModule: React.FC = () => {
               selectedId={selectedTriageIssue?.id ?? null}
               onSelect={setSelectedTaskId}
               empty={
-                <span className="inline-flex flex-col items-center gap-2">
-                  <CheckCircle2 className="h-6 w-6 opacity-60" />
-                  {scopedProject ? `Nothing waiting in ${scopedProject.name}.` : 'Nothing waiting. The queue is clear.'}
-                </span>
+                <TriageEmpty
+                  projectName={scopedProject?.name}
+                  onShowAll={() => setActiveProjectScope(null)}
+                  onReport={() => openReportIssueDialog()}
+                />
               }
             />
             <div className="min-w-0 flex-1 overflow-y-auto">
@@ -918,7 +921,11 @@ export const TasksModule: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="flex-1 overflow-y-auto px-6 py-4 pb-24 space-y-4">
+            <div
+              className={`flex-1 px-6 py-4 pb-24 space-y-4 ${
+                taskScope === 'project' && projectView === 'timeline' ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto'
+              }`}
+            >
               {/* REPORTED BY ME VIEW */}
               {taskScope === 'reported' && (
                 <TaskListTable
@@ -930,6 +937,7 @@ export const TasksModule: React.FC = () => {
                   onOpen={setSelectedTaskId}
                   onToggle={toggleTask}
                   showDone={false}
+                  extraColumns={[provenanceColumn(projects, getUserById)]}
                   empty={
                     scopedProject ? (
                       <span className="inline-flex flex-col items-center gap-2">
