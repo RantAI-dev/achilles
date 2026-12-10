@@ -206,8 +206,9 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
 
           {unlinked.length > 0 && (
             <div role="rowgroup">
-              <div role="row" className="flex h-9 items-end">
-                <div role="rowheader" className="sticky left-0 z-20 shrink-0 bg-background pb-1.5 pl-1 text-xs font-medium text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
+              <div role="row" className="flex h-9">
+                {/* Full row height, or the day grid behind shows through above the label once scrolled sideways. */}
+                <div role="rowheader" className="sticky left-0 z-20 flex shrink-0 items-end bg-background pb-1.5 pl-1 text-xs font-medium text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
                   No epic
                 </div>
               </div>
