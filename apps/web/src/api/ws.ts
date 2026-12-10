@@ -154,13 +154,9 @@ export function createBrowserWs(options: BrowserWsOptions): WsTransport {
       } catch {
         return;
       }
-      // At-least-once delivery: a batch resent after a crash repeats its event ids in full. An id
-      // counts as seen only once a frame handler takes the frame, so a frame that arrives before
-      // any handler subscribed does not consume its id and its resend still reaches that handler.
-      if (frameHandlers.size > 0) {
-        const eventId = eventFrameId(frame);
-        if (eventId !== null && seenEventIds.seen(eventId)) return;
-      }
+      // A late subscriber does not need a resend: it loads REST state on start.
+      const eventId = eventFrameId(frame);
+      if (eventId !== null && seenEventIds.seen(eventId)) return;
       if (isResyncFrame(frame)) {
         for (const handler of [...resyncHandlers]) {
           handler();
