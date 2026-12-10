@@ -13,6 +13,7 @@ mod types;
 
 use std::sync::Arc;
 
+use crate::body_limit::MAX_BODY_BYTES;
 use achilles_auth::OrgRole;
 use achilles_core::error::ApiError;
 use achilles_notify::{Caller, NotificationPublisher, NotificationRegistry, NotificationService};
@@ -45,8 +46,6 @@ pub fn chat_source_for_test(
 }
 
 use crate::auth::{AuthState, Session};
-
-const MAX_NOTIFY_BODY_BYTES: usize = 16 * 1024;
 
 /// Shared state for `/v1/notifications*` and `/v1/notification-settings`.
 #[derive(Clone)]
@@ -110,7 +109,7 @@ impl FromRequestParts<NotificationsState> for NotifyCaller {
 
 /// All `/v1/notifications*` and `/v1/notification-settings` routes with a 16 KiB body limit.
 pub(crate) fn router() -> Router<NotificationsState> {
-    handlers::router().layer(DefaultBodyLimit::max(MAX_NOTIFY_BODY_BYTES))
+    handlers::router().layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
 /// OpenAPI paths and schemas for notification endpoints.

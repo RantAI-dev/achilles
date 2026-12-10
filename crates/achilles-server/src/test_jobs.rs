@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::body_limit::MAX_BODY_BYTES;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_db::BoxFuture;
@@ -25,7 +26,6 @@ use uuid::Uuid;
 const ADVANCE_JOBS_PATH: &str = "/internal/test/scheduled-jobs/advance";
 const MAX_ADVANCE_SECONDS: i64 = 31_536_000;
 const MAX_ORG_JOBS_PER_CALL: u32 = 100;
-const MAX_TEST_JOBS_BODY_BYTES: usize = 16 * 1024;
 
 /// Shared state for the test-only scheduled-jobs endpoint.
 #[derive(Clone)]
@@ -125,7 +125,7 @@ struct AdvanceJobsResponse {
 pub(crate) fn router() -> Router<TestJobsState> {
     Router::new()
         .route(ADVANCE_JOBS_PATH, post(advance_scheduled_jobs))
-        .layer(DefaultBodyLimit::max(MAX_TEST_JOBS_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
 async fn advance_scheduled_jobs(

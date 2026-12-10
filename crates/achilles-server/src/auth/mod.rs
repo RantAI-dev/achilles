@@ -10,6 +10,7 @@ pub(crate) mod handlers;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::body_limit::MAX_BODY_BYTES;
 use achilles_auth::AuthService;
 use achilles_core::config::WebConfig;
 use achilles_realtime::gateway::Gateway;
@@ -83,10 +84,6 @@ impl AuthState {
         self
     }
 }
-
-/// The largest `/v1/auth/*` request body. These endpoints carry small JSON documents; the limit
-/// keeps a huge body from being read, parsed or hashed at all.
-pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// The auth routes, still carrying `AuthState`; `router.rs` supplies the state and the layers.
 pub(crate) fn router() -> Router<AuthState> {

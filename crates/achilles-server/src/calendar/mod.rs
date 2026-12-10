@@ -20,10 +20,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::Uri;
 
+use crate::body_limit::MAX_BODY_BYTES;
 use crate::org::OrgState;
-
-/// The same body limit as `/v1/auth/*` and `/v1/admin/*`.
-const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// All calendar routes, still carrying `OrgState`; `router.rs` supplies the state and layers.
 pub(crate) fn router() -> Router<OrgState> {
