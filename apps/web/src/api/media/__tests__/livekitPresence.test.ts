@@ -260,6 +260,29 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 
+  it('shows a rejoined guest again when ParticipantConnected clears a stale left hint', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1', JSON.stringify({ userId: 'guest-user-1' }));
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'left' }),
+      guest,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(false);
+    // The guest rejoins under the same identity but the joined packet is lost.
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
+    await session.leave();
+  });
+
   it('publishes joined on connect before enabling the microphone', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
     const room = FakeRoom.lastInstance!;
