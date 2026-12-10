@@ -1,3 +1,5 @@
+import { requireSubtle } from '../lib/subtleCrypto';
+
 export const DEMO_LIVEKIT_KEY = 'contract-livekit-key';
 export const DEMO_LIVEKIT_SECRET = 'contract-livekit-secret-0123456789abcdef';
 export const DEMO_LIVEKIT_URL = 'ws://127.0.0.1:7880';
@@ -13,7 +15,7 @@ let cachedVerifyKey: Promise<CryptoKey> | null = null;
 function getHmacKey(usage: 'sign' | 'verify'): Promise<CryptoKey> {
   if (usage === 'sign') {
     if (!cachedSignKey) {
-      cachedSignKey = crypto.subtle.importKey(
+      cachedSignKey = requireSubtle().importKey(
         'raw',
         utf8Encoder.encode(DEMO_LIVEKIT_SECRET),
         { name: 'HMAC', hash: 'SHA-256' },
@@ -24,7 +26,7 @@ function getHmacKey(usage: 'sign' | 'verify'): Promise<CryptoKey> {
     return cachedSignKey;
   }
   if (!cachedVerifyKey) {
-    cachedVerifyKey = crypto.subtle.importKey(
+    cachedVerifyKey = requireSubtle().importKey(
       'raw',
       utf8Encoder.encode(DEMO_LIVEKIT_SECRET),
       { name: 'HMAC', hash: 'SHA-256' },
@@ -122,7 +124,7 @@ export async function signJoinToken(
   );
   const signingInput = `${headerB64}.${claimsB64}`;
   const key = await getHmacKey('sign');
-  const sigBuf = await crypto.subtle.sign('HMAC', key, utf8Encoder.encode(signingInput));
+  const sigBuf = await requireSubtle().sign('HMAC', key, utf8Encoder.encode(signingInput));
   const sigB64 = encodeBase64Url(new Uint8Array(sigBuf));
   return {
     token: `${signingInput}.${sigB64}`,
@@ -165,7 +167,7 @@ export async function verifyLiveKitWebhook(
   const key = await getHmacKey('verify');
   const sigCopy = new Uint8Array(sigBytes.length);
   sigCopy.set(sigBytes);
-  const validSig = await crypto.subtle.verify(
+  const validSig = await requireSubtle().verify(
     'HMAC',
     key,
     sigCopy,
@@ -196,6 +198,6 @@ export async function verifyLiveKitWebhook(
   if (!claimedDigest) return false;
   const bodyCopy = new Uint8Array(bodyBytes.length);
   bodyCopy.set(bodyBytes);
-  const actualBuf = await crypto.subtle.digest('SHA-256', bodyCopy);
+  const actualBuf = await requireSubtle().digest('SHA-256', bodyCopy);
   return constantTimeEqual(claimedDigest, new Uint8Array(actualBuf));
 }

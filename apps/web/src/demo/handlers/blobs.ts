@@ -18,6 +18,7 @@ import { detectMediaType } from '../../lib/mediaSniff';
 import { type RequestContext, resolveCaller } from './auth';
 import { isPlainObject, parseChatJsonBody } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
+import { requireSubtle } from '../../lib/subtleCrypto';
 
 const MAX_FILENAME_CHARS = 255;
 const MAX_SIZE_BYTES = 26_214_400;
@@ -79,7 +80,7 @@ async function fetchFixtureBytes(url: string): Promise<Uint8Array | null> {
 async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  const digest = await requireSubtle().digest('SHA-256', copy.buffer);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
