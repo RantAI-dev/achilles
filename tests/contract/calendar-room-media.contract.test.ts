@@ -27,6 +27,7 @@ interface RoomMedia {
   sizeBytes: number;
   position: number;
   isCover: boolean;
+  hasThumbnail: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,10 +37,11 @@ interface Downloaded {
   download: { method: string; url: string; expiresAt: string };
 }
 
-const MEDIA_KEYS = ["blobId", "contentType", "createdAt", "id", "isCover", "kind", "position", "roomId", "sizeBytes", "updatedAt"];
+const MEDIA_KEYS = ["blobId", "contentType", "createdAt", "hasThumbnail", "id", "isCover", "kind", "position", "roomId", "sizeBytes", "updatedAt"];
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const BLOCKED = "calendar.room_booking_blocked";
 const MAX_IMAGE_BYTES = 10_485_760;
+const MAX_THUMBNAIL_BYTES = 262_144;
 
 // Signatures only; the server reads the first bytes and nothing decodes the rest.
 const SIGNATURES: Record<string, number[]> = {
@@ -133,7 +135,7 @@ describeContract("calendar.settings", (target) => {
     const media = await json<RoomMedia>(await attach(org.admin, room.id, blobId), 201);
     expect(Object.keys(media).sort()).toEqual(MEDIA_KEYS);
     expectCamelCaseKeys(media);
-    expect(media).toMatchObject({ roomId: room.id, blobId, kind: "image", contentType: "image/jpeg", sizeBytes: bytes.length, position: 0, isCover: true });
+    expect(media).toMatchObject({ roomId: room.id, blobId, kind: "image", contentType: "image/jpeg", sizeBytes: bytes.length, position: 0, isCover: true, hasThumbnail: false });
     expect(media.createdAt).toMatch(ISO);
     expect(media.updatedAt).toMatch(ISO);
 
@@ -373,6 +375,68 @@ describeContract("calendar.settings", (target) => {
     await expectErrorEnvelope(await call(org.member, "GET", `/v1/calendar/rooms/${otherRoom.id}/media/${media.id}/download`), "not_found");
     await expectErrorEnvelope(await call(org.admin, "DELETE", `/v1/calendar/rooms/${otherRoom.id}/media/${media.id}`), "not_found");
     await expectErrorEnvelope(await call(org.member, "GET", `/v1/calendar/rooms/${room.id}/media/${Bun.randomUUIDv7()}/download`), "not_found");
+  });
+
+  // Thumbnails: the browser uploads a small copy of a photo next to it, and the cover thumbnails
+  // in room lists download that copy. A photo without one serves the full image.
+
+  test("a photo with a thumbnail: hasThumbnail, the thumbnail variant downloads the small blob, the default the full one", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const fullBytes = bytesOf("image/jpeg", 300_000);
+    const blobId = await upload(org.admin, fullBytes, "image/jpeg", "boardroom.jpg");
+    const thumbBytes = bytesOf("image/webp", 4096);
+    const thumbnailBlobId = await upload(org.admin, thumbBytes, "image/webp", "boardroom-thumb.webp");
+    const media = await json<RoomMedia>(await call(org.admin, "POST", `/v1/calendar/rooms/${room.id}/media`, { blobId, thumbnailBlobId }), 201);
+    expect(Object.keys(media).sort()).toEqual(MEDIA_KEYS);
+    expect(media).toMatchObject({ blobId, kind: "image", sizeBytes: fullBytes.length, isCover: true, hasThumbnail: true });
+    expect((await list(org.member, room.id))[0].hasThumbnail).toBe(true);
+
+    const base = `/v1/calendar/rooms/${room.id}/media/${media.id}/download`;
+    const full = await json<Downloaded>(await call(org.member, "GET", base), 200);
+    expect(full.blob).toMatchObject({ id: blobId, contentType: "image/jpeg", sizeBytes: fullBytes.length });
+    expect(await json<Downloaded>(await call(org.member, "GET", `${base}?variant=original`), 200)).toMatchObject({ blob: { id: blobId } });
+    const thumbRes = await call(org.member, "GET", `${base}?variant=thumbnail`);
+    expect(thumbRes.headers.get("cache-control")).toBe("no-store");
+    const thumb = await json<Downloaded>(thumbRes, 200);
+    expect(thumb.blob).toMatchObject({ id: thumbnailBlobId, contentType: "image/webp", sizeBytes: thumbBytes.length });
+    const fetched = await target().external(thumb.download.url);
+    expect(new Uint8Array(await fetched.arrayBuffer())).toEqual(thumbBytes);
+
+    const plain = await addMedia(org.admin, room.id, "image/png");
+    expect(plain.hasThumbnail).toBe(false);
+    const fallback = await json<Downloaded>(await call(org.member, "GET", `/v1/calendar/rooms/${room.id}/media/${plain.id}/download?variant=thumbnail`), 200);
+    expect(fallback.blob.id).toBe(plain.blobId);
+    await expectErrorEnvelope(await call(org.member, "GET", `${base}?variant=huge`), "invalid_request");
+  });
+
+  test("a bad thumbnail is refused with the photo, and nothing is attached", async () => {
+    const org = await orgWithRoles(target());
+    const other = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const photo = () => upload(org.admin, bytesOf("image/jpeg"), "image/jpeg");
+    const attachWith = async (blobId: string, thumbnailBlobId: unknown) =>
+      call(org.admin, "POST", `/v1/calendar/rooms/${room.id}/media`, { blobId, thumbnailBlobId });
+
+    const tooBig = await upload(org.admin, bytesOf("image/webp", MAX_THUMBNAIL_BYTES + 1), "image/webp", "thumb.webp");
+    await expectErrorEnvelope(await attachWith(await photo(), tooBig), "payload_too_large");
+    const pdf = await upload(org.admin, bytesOf("application/pdf"), "application/pdf", "thumb.pdf");
+    await expectErrorEnvelope(await attachWith(await photo(), pdf), "unsupported_media_type");
+    const foreign = await upload(other.admin, bytesOf("image/webp"), "image/webp", "thumb.webp");
+    await expectErrorEnvelope(await attachWith(await photo(), foreign), "not_found");
+    await expectErrorEnvelope(await attachWith(await photo(), Bun.randomUUIDv7()), "not_found");
+
+    const fieldOf = async (res: Response) => (await expectErrorEnvelope(res, "invalid_request")).error.errors?.map((e) => e.field);
+    const same = await photo();
+    expect(await fieldOf(await attachWith(same, same))).toEqual(["/thumbnailBlobId"]);
+    expect(await fieldOf(await attachWith(await photo(), "not-a-uuid"))).toEqual(["/thumbnailBlobId"]);
+    const video = await upload(org.admin, bytesOf("video/mp4"), "video/mp4", "tour.mp4");
+    const smallThumb = await upload(org.admin, bytesOf("image/webp"), "image/webp", "thumb.webp");
+    expect(await fieldOf(await attachWith(video, smallThumb))).toEqual(["/thumbnailBlobId"]);
+
+    expect(await list(org.member, room.id)).toEqual([]);
+    // A null thumbnail is the same as none.
+    expect(await json<RoomMedia>(await attachWith(await photo(), null), 201)).toMatchObject({ hasThumbnail: false });
   });
 
   test("archiving keeps media listable and downloadable; attach is 409, reorder and delete still work", async () => {
