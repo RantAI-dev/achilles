@@ -21,30 +21,17 @@ import {
   requireConversationMember,
 } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
+import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
 
-const MAX_IDEMPOTENCY_KEY_LEN = 128;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
 const CARD_BODY_KEYS = new Set(['cardType', 'input']);
 const CARD_ACTION_KEYS = new Set(['actionId', 'value']);
 
 function parseIdempotencyKey(ctx: RequestContext, errors: FieldError[]): string {
   const rawKey = new Headers(ctx.init.headers).get('idempotency-key');
-  if (
-    rawKey !== null &&
-    rawKey.length >= 1 &&
-    rawKey.length <= MAX_IDEMPOTENCY_KEY_LEN &&
-    IDEMPOTENCY_KEY_RE.test(rawKey) &&
-    !rawKey.startsWith('sys.')
-  ) {
+  if (rawKey !== null && isValidIdempotencyKey(rawKey)) {
     return rawKey;
   }
-  errors.push(
-    fieldError(
-      'Idempotency-Key',
-      'invalid',
-      'Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters not starting with sys..'
-    )
-  );
+  errors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
   return '';
 }
 
