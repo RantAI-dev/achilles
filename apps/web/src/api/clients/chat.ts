@@ -1,3 +1,4 @@
+import { randomUuid } from '../../lib/randomUuid';
 import type { Transport } from '../http';
 import type { components } from '../schema.gen';
 import { fetchAllPages } from './pages';
@@ -43,9 +44,18 @@ export function getConversation(t: Transport, id: string, signal?: AbortSignal):
   return t.request<Conversation>({ method: 'GET', path: `/v1/conversations/${enc(id)}`, signal });
 }
 
-/** Creates a channel, or opens the caller's dm or ext_dm with `userId` (201 new, 200 existing). */
-export function createConversation(t: Transport, body: CreateConversationRequest): Promise<Conversation> {
-  return t.request<Conversation>({ method: 'POST', path: '/v1/conversations', body });
+/**
+ * Creates a channel, or opens the caller's dm or ext_dm with `userId` (201 new, 200 existing). A channel
+ * sends an `Idempotency-Key`: a fresh one per call, or `idempotencyKey` when a caller retries the same
+ * action, so a repeat returns the first channel (W3-32). The key is ignored for dm and ext_dm.
+ */
+export function createConversation(
+  t: Transport,
+  body: CreateConversationRequest,
+  idempotencyKey?: string
+): Promise<Conversation> {
+  const headers = body.kind === 'channel' ? { 'Idempotency-Key': idempotencyKey ?? randomUuid() } : undefined;
+  return t.request<Conversation>({ method: 'POST', path: '/v1/conversations', headers, body });
 }
 
 export function listMembers(t: Transport, id: string, signal?: AbortSignal): Promise<Member[]> {

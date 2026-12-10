@@ -19,6 +19,7 @@ import {
 } from '../http';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { publishConversationCreated } from './chatEvents';
+import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
 import {
   resolveExternalCreatorIds,
   type ExternalMemberAddition,
@@ -212,6 +213,17 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     errors.push(fieldError('/name', 'invalid', 'Use 1 to 80 characters without control characters.'));
   }
 
+  // Optional (W3-32): absent keeps today's behaviour; a malformed key is a field error.
+  const rawRequestKey = new Headers(ctx.init.headers).get('idempotency-key');
+  let requestKey: string | null = null;
+  if (rawRequestKey !== null) {
+    if (isValidIdempotencyKey(rawRequestKey)) {
+      requestKey = rawRequestKey;
+    } else {
+      errors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
+    }
+  }
+
   const rawDescription = (obj.description as string | null | undefined) ?? '';
   const description = trimWhitespace(rawDescription);
   if (charLength(description) > MAX_DESCRIPTION_LEN || hasControlChars(description)) {
@@ -247,6 +259,15 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
 
   if (errors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+
+  // A repeat of a key this creator already used returns the first channel and writes nothing.
+  if (requestKey !== null) {
+    const firstId = ctx.store.chat.getChannelByRequestKey(caller.orgId, caller.userId, requestKey);
+    const first = firstId === undefined ? undefined : ctx.store.chat.conversations.get(firstId);
+    if (first !== undefined) {
+      return jsonResponse(renderConversation(ctx.store, first, caller.orgId, caller.userId), 201, ctx.requestId);
+    }
   }
 
   const now = ctx.store.nowIso();
@@ -304,6 +325,9 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
 
   ctx.store.chat.conversations.set(conv.id, conv);
   ctx.store.chat.messagesByConversation.set(conv.id, []);
+  if (requestKey !== null) {
+    ctx.store.chat.setChannelByRequestKey(caller.orgId, caller.userId, requestKey, conv.id);
+  }
   publishConversationCreated(ctx.store, conv);
 
   return jsonResponse(renderConversation(ctx.store, conv, caller.orgId, caller.userId), 201, ctx.requestId);
