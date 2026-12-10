@@ -708,7 +708,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes one photo or video. The blob stays; the remaining items close the gap in positions. */
+        /**
+         * Removes one photo or video. The remaining items close the gap in positions.
+         * @description The file is deleted 24 hours later unless something else uses it.
+         */
         delete: operations["remove_media"];
         options?: never;
         head?: never;

@@ -3747,7 +3747,8 @@
     "/v1/calendar/rooms/{roomId}/media/{mediaId}": {
       "delete": {
         "tags": [],
-        "summary": "Removes one photo or video. The blob stays; the remaining items close the gap in positions.",
+        "summary": "Removes one photo or video. The remaining items close the gap in positions.",
+        "description": "The file is deleted 24 hours later unless something else uses it.",
         "operationId": "remove_media",
         "parameters": [
           {
