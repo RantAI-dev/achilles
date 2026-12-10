@@ -89,15 +89,15 @@ async fn execute_seed(
     config: &Config,
     validated: &fixtures::ValidatedFixtures,
 ) -> Result<(usize, usize), String> {
-    // Checked before any connection or write, so a missing store never leaves a partial seed.
-    if !validated.room_media.is_empty() && config.s3.is_none() {
-        return Err(
-            "room photos (room-media.json) need blob storage: ACHILLES_S3_ENDPOINT is not set; \
-             set ACHILLES_S3_ENDPOINT, ACHILLES_S3_BUCKET, ACHILLES_S3_ACCESS_KEY_ID and \
-             ACHILLES_S3_SECRET_ACCESS_KEY"
-                .to_owned(),
-        );
-    }
+    // Without blob storage the photos are skipped with a warning; the rest of the seed still runs.
+    let skip_room_media = match room_media_warning(validated.room_media.len(), config.s3.is_some())
+    {
+        Some(warning) => {
+            eprintln!("{warning}");
+            true
+        }
+        None => false,
+    };
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
         DbError::InvalidUrl => ServerError::InvalidDatabaseUrl.to_string(),
         other => ServerError::Db(other).to_string(),
@@ -121,7 +121,7 @@ async fn execute_seed(
         .await
         .map_err(|err| ServerError::Db(DbError::Query(err)).to_string())?;
 
-    let result = run_locked(&db, config, validated).await;
+    let result = run_locked(&db, config, validated, skip_room_media).await;
 
     let _ = sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
         .bind(SEED_DEV_LOCK_KEY)
@@ -132,12 +132,25 @@ async fn execute_seed(
     result
 }
 
+/// The warning printed when room photos are skipped, or `None` when they are seeded.
+fn room_media_warning(photo_count: usize, blob_storage_configured: bool) -> Option<String> {
+    if photo_count == 0 || blob_storage_configured {
+        return None;
+    }
+    Some(
+        "seed-dev warning: room photos were skipped: ACHILLES_S3_ENDPOINT, ACHILLES_S3_BUCKET, \
+         ACHILLES_S3_ACCESS_KEY_ID and ACHILLES_S3_SECRET_ACCESS_KEY are not set"
+            .to_owned(),
+    )
+}
+
 async fn run_locked(
     db: &Db,
     config: &Config,
     validated: &fixtures::ValidatedFixtures,
+    skip_room_media: bool,
 ) -> Result<(usize, usize), String> {
-    let seed_plan = plan::build(db.pool(), validated).await?;
+    let seed_plan = plan::build(db.pool(), validated, skip_room_media).await?;
     let counts = (seed_plan.created_count(), seed_plan.skipped_count());
 
     if seed_plan.has_writes() {
@@ -174,6 +187,25 @@ fn failed(err: impl std::fmt::Display) -> ExitCode {
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_photos_are_skipped_with_a_warning_only_without_blob_storage() {
+        assert_eq!(room_media_warning(0, false), None);
+        assert_eq!(room_media_warning(2, true), None);
+        let warning = room_media_warning(2, false).expect("warning when photos are skipped");
+        assert!(warning.starts_with("seed-dev warning: "), "{warning}");
+        assert!(!warning.starts_with("seed-dev error: "), "{warning}");
+        assert!(warning.contains("room photos were skipped"), "{warning}");
+        for name in [
+            "ACHILLES_S3_ENDPOINT",
+            "ACHILLES_S3_BUCKET",
+            "ACHILLES_S3_ACCESS_KEY_ID",
+            "ACHILLES_S3_SECRET_ACCESS_KEY",
+        ] {
+            assert!(warning.contains(name), "{warning}");
+        }
+        assert!(!warning.contains('\n'), "{warning}");
+    }
 
     fn os(items: &[&str]) -> Vec<OsString> {
         items.iter().map(OsString::from).collect()

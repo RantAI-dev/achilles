@@ -542,18 +542,35 @@ async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing()
     let migrate = db.run(&["migrate"]);
     assert_eq!(migrate.status.code(), Some(0), "{}", text(&migrate.stderr));
 
-    // Without blob storage the run refuses before it writes anything.
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&db.url())
+        .await
+        .expect("connect to the test database");
+
+    // Without blob storage the rest of the seed runs, the photos are skipped, and one warning line
+    // says so: no photo row and no blob is written.
     let without_s3 = db.run(&["seed-dev", &dir_str]);
     assert_eq!(
         without_s3.status.code(),
-        Some(1),
+        Some(0),
+        "{}",
+        text(&without_s3.stderr)
+    );
+    let warnings: Vec<String> = text(&without_s3.stderr)
+        .lines()
+        .filter(|line| line.starts_with("seed-dev warning: "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(warnings.len(), 1, "{}", text(&without_s3.stderr));
+    assert!(
+        warnings[0].contains("ACHILLES_S3_ENDPOINT"),
         "{}",
         text(&without_s3.stderr)
     );
     assert!(
-        text(&without_s3.stderr).contains("ACHILLES_S3_ENDPOINT"),
-        "{}",
-        text(&without_s3.stderr)
+        room_media_rows(&pool).await.is_empty(),
+        "no photo is attached without blob storage"
     );
 
     let vars = test_s3_vars();
@@ -563,12 +580,6 @@ async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing()
         .collect();
     let first = db.run_with_env(&["seed-dev", &dir_str], &env);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&db.url())
-        .await
-        .expect("connect to the test database");
 
     let raw = std::fs::read_to_string(dir.join("room-media.json")).expect("read room-media.json");
     let fixture: serde_json::Value = serde_json::from_str(&raw).expect("parse room-media.json");
