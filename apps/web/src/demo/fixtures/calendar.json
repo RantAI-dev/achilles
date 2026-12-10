@@ -173,11 +173,11 @@
     {
       "id": "7d3a9c15-4b8e-5f21-9a6c-2e0f58b1d904",
       "organizerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
-      "title": "Platform team weekly sync",
+      "title": "Leadership weekly sync",
       "layer": "team",
       "teamId": "060fe011-e65b-5c47-831c-9af081816bd7",
       "color": "emerald",
-      "description": "Status round and blockers for the platform team.",
+      "description": "Status round and blockers for the leadership team.",
       "attendeeIds": [
         "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
         "d4cc8050-8209-5c02-b950-b6469d957f36",
@@ -192,7 +192,7 @@
         {
           "originalStartLocal": "2026-12-21T09:30:00",
           "startLocal": "2026-12-21T13:00:00",
-          "title": "Platform team weekly sync (moved for the release review)"
+          "title": "Leadership weekly sync (moved for the release review)"
         }
       ]
     }
