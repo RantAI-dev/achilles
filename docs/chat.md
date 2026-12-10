@@ -48,6 +48,13 @@ control character is `400` on `/body`, and length over 4,000 characters is `400`
    `description` is at most `500` characters without control characters. `memberIds` defaults to
    `[]` (max `499`); duplicates and the caller's own id are ignored, and each other entry must be
    an active member of the caller's org (guests allowed), otherwise `400` on `/memberIds/<i>`.
+   Header `Idempotency-Key` is optional: `1..=128` chars of `[A-Za-z0-9._-]`, not starting with `sys.`;
+   a malformed key is `400` with field `Idempotency-Key`, alongside the other field errors. With a key,
+   the same creator repeating it in the same org gets `201` with the first channel, and nothing is
+   written, no outbox event is sent and no notification is sent. The repeat's body is not compared
+   yet. The `409 conflict` for the same key with another body (as in route 8) is pending: it needs a
+   request-hash column, which the migration does not have yet. The header is ignored for `dm` and
+   `ext_dm`.
 3. `POST /v1/conversations` with `{ kind: "dm", userId }` -> `201` (new) or `200` (existing) `Conversation`
    `userId` missing, malformed, or equal to caller -> `400 /userId`; nil or non-member -> `404`.
    A guest caller may start a DM only with an active non-guest member of the same org who already
