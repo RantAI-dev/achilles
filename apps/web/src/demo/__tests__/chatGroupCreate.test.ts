@@ -43,7 +43,13 @@ describe('demo group create with Idempotency-Key (W3-32)', () => {
     expect(first.status).toBe(201);
     const firstConv = (await first.json()) as { id: string };
 
-    const again = await createChannel(fetchFn, alice, 'Something else', 'retry-key-1');
+    // Another body under the same key is a conflict and creates nothing.
+    const other = await createChannel(fetchFn, alice, 'Something else', 'retry-key-1');
+    expect(other.status).toBe(409);
+    expect(((await other.json()) as { error: { code: string } }).error.code).toBe('conflict');
+
+    // The same body replays the first channel.
+    const again = await createChannel(fetchFn, alice, 'Quarterly planning', 'retry-key-1');
     expect(again.status).toBe(201);
     const repeat = (await again.json()) as { id: string; name: string };
     expect(repeat.id).toBe(firstConv.id);
