@@ -205,6 +205,8 @@ async fn apply_and_publish(
             if !published {
                 return Err(format!("publish the template {name}: {err}"));
             }
+            // The rename error is not returned here, so leave a trace for a real failure.
+            eprintln!("lost the template rename race for {name}: {err}");
             sqlx::raw_sql(AssertSqlSafe(format!(
                 "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
             )))
