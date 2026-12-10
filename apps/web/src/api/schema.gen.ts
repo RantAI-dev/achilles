@@ -7496,7 +7496,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Idempotency-Key reused with another channel request, or a DM/ext_dm conflict */
+            /** @description Idempotency-Key reused with another channel request body */
             409: {
                 headers: {
                     [name: string]: unknown;
