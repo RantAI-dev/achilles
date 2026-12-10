@@ -246,27 +246,27 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         </div>
                         <div className="mt-1.5 flex items-center gap-2">
                           <RoomCoverThumb room={room} size={40} />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs text-muted-foreground truncate">{room.floor}</p>
-                            {isTodayDuringWorkHours && (
-                              <span
-                                className={`inline-flex items-center gap-1 text-[11px] font-medium shrink-0 ${
-                                  isRoomInUseNow
-                                    ? 'text-amber-700 dark:text-amber-400'
-                                    : 'text-emerald-700 dark:text-emerald-400'
-                                }`}
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                                    isRoomInUseNow ? 'bg-amber-500' : 'bg-emerald-500'
-                                  }`}
-                                />
-                                {isRoomInUseNow ? 'In use' : 'Available now'}
-                              </span>
-                            )}
-                          </div>
+                          <p className="min-w-0 flex-1 text-xs text-muted-foreground truncate">{room.floor}</p>
                           <RoomPhotosButton room={room} onOpen={() => setGalleryRoom(room)} />
                         </div>
+                        {/* Its own line: beside the cover and the photos button, the 160 px phone
+                            column left it about 44 px, so "Available now" wrapped and clipped. */}
+                        {isTodayDuringWorkHours && (
+                          <span
+                            className={`mt-1 inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
+                              isRoomInUseNow
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                isRoomInUseNow ? 'bg-amber-500' : 'bg-emerald-500'
+                              }`}
+                            />
+                            {isRoomInUseNow ? 'In use' : 'Available now'}
+                          </span>
+                        )}
                       </div>
                       <div className="hidden flex-wrap gap-1 sm:flex">
                         {room.equipment.slice(0, 3).map((eq) => (

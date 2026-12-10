@@ -20,6 +20,7 @@ import { AppRail } from './AppRail';
 import { ContextSidebar } from './ContextSidebar';
 import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
+import { CalendarPhoneScrim, useCalendarPhoneMenu } from './CalendarPhoneMenu';
 import { mobilePaneClasses } from './mobilePanes';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
@@ -97,7 +98,7 @@ const PageEnter: React.FC<{ pageKey: string; children: React.ReactNode }> = ({ p
 };
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser } =
+  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen } =
     useAchilles();
   const { canAccess } = useAccess();
   const { activeConversationId } = useChatNav();
@@ -134,6 +135,7 @@ export const AchillesShell: React.FC = () => {
     chatConversationOpen: Boolean(activeConversationId),
     meetingOpen: activeMeetingId !== null,
   });
+  const onPhoneCalendar = useCalendarPhoneMenu(effectiveModule, sidebarOpen, setSidebarOpen);
   // The expanded call view portals into this element (see CallStageHostContext).
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
 
@@ -158,6 +160,7 @@ export const AchillesShell: React.FC = () => {
                 <div className="relative flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
                   {effectiveAppMode === 'prototype' ? (
                     <>
+                      {onPhoneCalendar && sidebarOpen && <CalendarPhoneScrim onClose={() => setSidebarOpen(false)} />}
                       <ContextSidebar className={panes.sidebar} />
                       <SidebarEdgeToggle />
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
