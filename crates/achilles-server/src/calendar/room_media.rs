@@ -295,13 +295,7 @@ pub(crate) async fn attach_media(
         Err(err) => return err.into_response(),
     };
 
-    // Only the uploader may publish a blob: anyone else, and a blob that does not exist, is 404.
-    if let Err(err) = blobs
-        .get_owned(&blob_caller(&caller), request.blob_id)
-        .await
-    {
-        return ApiError::from(err).into_response();
-    }
+    // A malformed body is a 400 before any lookup, as on the demo door.
     let thumbnail_blob_id = match request.thumbnail_blob_id.as_deref().map(Uuid::parse_str) {
         None => None,
         Some(Ok(id)) => Some(id),
@@ -309,6 +303,13 @@ pub(crate) async fn attach_media(
             return media_field_error("/thumbnailBlobId", "Must be a valid UUID.").into_response();
         }
     };
+    // Only the uploader may publish a blob: anyone else, and a blob that does not exist, is 404.
+    if let Err(err) = blobs
+        .get_owned(&blob_caller(&caller), request.blob_id)
+        .await
+    {
+        return ApiError::from(err).into_response();
+    }
     if let Some(thumbnail_blob_id) = thumbnail_blob_id
         && let Err(err) = blobs
             .get_owned(&blob_caller(&caller), thumbnail_blob_id)
