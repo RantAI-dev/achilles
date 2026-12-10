@@ -51,7 +51,7 @@ const ProvenanceText: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-/** The "Where it stands" column of the Reported by me list. */
+/** The Progress column of the Reported by me list. It names the assignee, so that list drops Assignee. */
 export const provenanceColumn = (
   projects: TaskProject[],
   getUser: (id: string) => UserProfile
@@ -61,7 +61,7 @@ export const provenanceColumn = (
   return {
     id: 'provenance',
     header: 'Progress',
-    width: 200,
+    width: 240,
     sortValue: (t) => textOf(t).toLowerCase(),
     cell: (t) => <ProvenanceText text={textOf(t)} />,
   };
