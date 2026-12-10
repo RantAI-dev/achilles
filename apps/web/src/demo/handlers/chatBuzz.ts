@@ -6,6 +6,7 @@ import {
   type MessageRecord,
 } from '../chatStore';
 import type { BuzzRecord, BuzzRecipientRecord } from '../chatStoreBuzz';
+import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
 import {
   buildEventPreview,
   findActiveEligibleMember,
@@ -45,8 +46,6 @@ import { randomUuid } from '../../lib/randomUuid';
 const MAX_BUZZES_PER_MESSAGE = 5;
 const MAX_BUZZ_RECIPIENTS = 499;
 const MAX_PENDING_BUZZ_LIMIT = 100;
-const MAX_IDEMPOTENCY_KEY_LEN = 128;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
 const BUZZ_BODY_KEYS = new Set(['recipientIds', 'isAll']);
 const PENDING_CURSOR_KEYS = new Set(['v', 'order', 'id']);
 
@@ -174,22 +173,10 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
 
   const rawKey = new Headers(ctx.init.headers).get('idempotency-key');
   let idempotencyKey = '';
-  if (
-    rawKey !== null &&
-    rawKey.length >= 1 &&
-    rawKey.length <= MAX_IDEMPOTENCY_KEY_LEN &&
-    IDEMPOTENCY_KEY_RE.test(rawKey) &&
-    !rawKey.startsWith('sys.')
-  ) {
+  if (rawKey !== null && isValidIdempotencyKey(rawKey)) {
     idempotencyKey = rawKey;
   } else {
-    errors.push(
-      fieldError(
-        'Idempotency-Key',
-        'invalid',
-        'Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters not starting with sys..'
-      )
-    );
+    errors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
   }
 
   const hasRecipientField =

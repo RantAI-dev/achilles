@@ -51,13 +51,12 @@ import {
   sameStringArray,
 } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
+import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
 
 const MAX_MESSAGE_LIMIT = 100;
 const MAX_MESSAGE_BODY_LEN = 4000;
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
-const MAX_IDEMPOTENCY_KEY_LEN = 128;
 
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 const MESSAGE_KEYS = new Set([
   'body',
@@ -177,22 +176,10 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   const errors: FieldError[] = [];
   const rawKey = new Headers(ctx.init.headers).get('idempotency-key');
   let idempotencyKey = '';
-  if (
-    rawKey !== null &&
-    rawKey.length >= 1 &&
-    rawKey.length <= MAX_IDEMPOTENCY_KEY_LEN &&
-    IDEMPOTENCY_KEY_RE.test(rawKey) &&
-    !rawKey.startsWith('sys.')
-  ) {
+  if (rawKey !== null && isValidIdempotencyKey(rawKey)) {
     idempotencyKey = rawKey;
   } else {
-    errors.push(
-      fieldError(
-        'Idempotency-Key',
-        'invalid',
-        'Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters not starting with sys..'
-      )
-    );
+    errors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
   }
 
   const rawAttIds = (parsed.value.attachmentIds as string[] | null | undefined) ?? [];
