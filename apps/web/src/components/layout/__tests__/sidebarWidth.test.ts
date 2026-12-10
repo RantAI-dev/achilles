@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, isSidebarSnapPoint, snapSidebarWidth } from '../sidebarWidth';
+import { SIDEBAR_DEFAULT, SIDEBAR_KEY_STEP, SIDEBAR_MAX, SIDEBAR_MIN, isSidebarSnapPoint, snapSidebarWidth, stepSidebarWidth } from '../sidebarWidth';
 
 describe('module menu width', () => {
   test('a width close to a snap point lands on it', () => {
@@ -16,5 +16,17 @@ describe('module menu width', () => {
   test('the width never leaves the allowed range', () => {
     expect(snapSidebarWidth(40)).toBe(SIDEBAR_MIN);
     expect(snapSidebarWidth(900)).toBe(SIDEBAR_MAX);
+  });
+
+  test('arrow keys stop at the minimum and maximum instead of stepping past them', () => {
+    expect(stepSidebarWidth(SIDEBAR_MAX, 1)).toBe(SIDEBAR_MAX);
+    expect(stepSidebarWidth(SIDEBAR_MAX - 4, 1)).toBe(SIDEBAR_MAX);
+    expect(stepSidebarWidth(SIDEBAR_MIN, -1)).toBe(SIDEBAR_MIN);
+    expect(stepSidebarWidth(SIDEBAR_MIN + 4, -1)).toBe(SIDEBAR_MIN);
+  });
+
+  test('arrow keys step past a snap point instead of sticking to it', () => {
+    expect(stepSidebarWidth(SIDEBAR_DEFAULT, 1)).toBe(SIDEBAR_DEFAULT + SIDEBAR_KEY_STEP);
+    expect(stepSidebarWidth(320, -1)).toBe(320 - SIDEBAR_KEY_STEP);
   });
 });

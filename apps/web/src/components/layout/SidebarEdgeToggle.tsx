@@ -8,13 +8,13 @@ import {
   setSidebarDrag,
   setSidebarWidth,
   snapSidebarWidth,
+  stepSidebarWidth,
   useSidebarWidth,
 } from './sidebarWidth';
 import { useModuleMenu } from './useModuleMenu';
 
 // Drag distance before a press on the edge counts as a resize instead of a click (which toggles).
 const DRAG_THRESHOLD = 3;
-const KEY_STEP = 16;
 
 /**
  * The module menu's right edge. A click hides or shows the menu, like the rail mark; a drag resizes
@@ -88,9 +88,7 @@ export const SidebarEdgeToggle: React.FC = () => {
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    const next = snapSidebarWidth(width + (e.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP));
-    // Keys step past a snap point instead of sticking to it.
-    setSidebarWidth(next === width ? width + (e.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP) : next, true);
+    setSidebarWidth(stepSidebarWidth(width, e.key === 'ArrowRight' ? 1 : -1), true);
   };
 
   const lineTone = collapsing ? 'bg-brand/30' : resizing ? (snapped ? 'bg-brand' : 'bg-brand/50') : 'bg-transparent';

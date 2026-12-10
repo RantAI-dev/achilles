@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useChatActions, useConversations } from '../chat/state/useChat';
+import { mentionsName } from '../../lib/mentions';
 import { canViewEmail } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
@@ -65,7 +66,7 @@ export function useHomeInbox(): InboxItem[] {
 
   return useMemo(() => {
     const now = Date.now();
-    const first = currentUser.name.split(' ')[0].toLowerCase();
+    const first = currentUser.name.split(' ')[0];
     const items: InboxItem[] = [];
 
     for (const c of conversations) {
@@ -73,7 +74,7 @@ export function useHomeInbox(): InboxItem[] {
       if (!m || c.archivedAt || m.senderId === currentUser.id) continue;
       const isDm = c.kind !== 'channel';
       const body = m.body.trim() || m.attachmentPreview || 'Sent an attachment';
-      const mentioned = !isDm && m.body.toLowerCase().includes(`@${first}`);
+      const mentioned = !isDm && mentionsName(m.body, first);
       if (!isDm && !mentioned) continue;
       const at = Date.parse(m.createdAt);
       items.push({

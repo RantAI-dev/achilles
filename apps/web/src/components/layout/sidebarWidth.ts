@@ -24,6 +24,19 @@ export function snapSidebarWidth(raw: number): number {
   return near ?? w;
 }
 
+/** How far one arrow key press moves the edge. */
+export const SIDEBAR_KEY_STEP = 16;
+
+/**
+ * The width after one arrow key press (`dir` 1 widens, -1 narrows). It snaps like a drag but steps
+ * past a snap point instead of sticking to it, and never leaves the allowed range.
+ */
+export function stepSidebarWidth(width: number, dir: 1 | -1): number {
+  const raw = width + dir * SIDEBAR_KEY_STEP;
+  const next = snapSidebarWidth(raw);
+  return next === width ? clamp(raw) : next;
+}
+
 export const isSidebarSnapPoint = (w: number) => SNAP_POINTS.includes(w);
 
 interface State {
