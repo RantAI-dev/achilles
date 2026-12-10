@@ -5,7 +5,9 @@
 //! chat attachment path, so the room check is the only authorization.
 
 use achilles_blobs::Caller as BlobCaller;
-use achilles_calendar::{Caller, MediaPageRequest, RoomMedia, RoomMediaPage, RoomMediaService};
+use achilles_calendar::{
+    Caller, DownloadVariant, MediaPageRequest, RoomMedia, RoomMediaPage, RoomMediaService,
+};
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
@@ -61,6 +63,8 @@ pub(crate) struct RoomMediaResponse {
     pub size_bytes: i64,
     pub position: i32,
     pub is_cover: bool,
+    /// True when the browser uploaded a small copy; `variant=thumbnail` downloads it.
+    pub has_thumbnail: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -76,6 +80,7 @@ impl From<RoomMedia> for RoomMediaResponse {
             size_bytes: m.size_bytes,
             position: m.position,
             is_cover: m.is_cover,
+            has_thumbnail: m.has_thumbnail,
             created_at: m.created_at,
             updated_at: m.updated_at,
         }
@@ -106,6 +111,9 @@ impl From<RoomMediaPage> for RoomMediaPageResponse {
 pub(crate) struct AttachMediaRequest {
     #[schema(value_type = String)]
     pub blob_id: Uuid,
+    /// A small copy of the photo, made by the browser. Null or absent means none.
+    #[schema(value_type = Option<String>)]
+    pub thumbnail_blob_id: Option<Uuid>,
 }
 
 /// Request body to reorder a room's media: every current id, in the new order.
@@ -259,9 +267,20 @@ pub(crate) async fn attach_media(
     {
         return ApiError::from(err).into_response();
     }
+    if let Some(thumbnail_blob_id) = request.thumbnail_blob_id {
+        if let Err(err) = blobs
+            .get_owned(&blob_caller(&caller), thumbnail_blob_id)
+            .await
+        {
+            return ApiError::from(err).into_response();
+        }
+    }
 
     let service = RoomMediaService::new(state.pool().clone());
-    match service.add(&caller, room_id, request.blob_id).await {
+    match service
+        .add_with_thumbnail(&caller, room_id, request.blob_id, request.thumbnail_blob_id)
+        .await
+    {
         Ok(media) => (StatusCode::CREATED, Json(RoomMediaResponse::from(media))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -401,18 +420,21 @@ pub(crate) async fn remove_media(
     }
 }
 
-/// Issues a short-lived download URL for one photo or video. The response is `no-store`.
+/// Issues a short-lived download URL for one photo or video, or for its thumbnail with
+/// `variant=thumbnail`. Each download, thumbnail or not, writes one `blob.download_issued` audit
+/// row, like chat attachments. The response is `no-store`.
 #[utoipa::path(
     get,
     path = "/v1/calendar/rooms/{roomId}/media/{mediaId}/download",
     params(
         ("roomId" = String, Path, description = "Meeting room id"),
         ("mediaId" = String, Path, description = "Room media id"),
+        ("variant" = Option<String>, Query, description = "original (default) or thumbnail"),
     ),
     responses(
         (status = 200, description = "Download URL for the photo or video", body = DownloadBlobResponse,
             headers(("Cache-Control" = String, description = "Always no-store"))),
-        (status = 400, description = "Invalid path id", body = ErrorEnvelope),
+        (status = 400, description = "Invalid path id or variant", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Guests cannot access meeting rooms", body = ErrorEnvelope),
         (status = 404, description = "Meeting room or media not found", body = ErrorEnvelope),
@@ -444,13 +466,23 @@ pub(crate) async fn download_media(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
+    let variant = match query_param(&uri, "variant").as_deref() {
+        None | Some("original") => DownloadVariant::Original,
+        Some("thumbnail") => DownloadVariant::Thumbnail,
+        Some(_) => {
+            return media_field_error("variant", "Use original or thumbnail.").into_response();
+        }
+    };
     let blobs = match blob_service(&state) {
         Ok(blobs) => blobs,
         Err(err) => return err.into_response(),
     };
 
     let service = RoomMediaService::new(state.pool().clone());
-    let blob_id = match service.blob_for_download(&caller, room_id, media_id).await {
+    let blob_id = match service
+        .blob_for_download(&caller, room_id, media_id, variant)
+        .await
+    {
         Ok(blob_id) => blob_id,
         Err(err) => return ApiError::from(err).into_response(),
     };
