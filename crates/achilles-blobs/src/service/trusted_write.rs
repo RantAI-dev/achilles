@@ -1,0 +1,165 @@
+//! Trusted server-side writes: a blob the server itself stores, such as seed-dev's room photos.
+//! A child of `service`, so it reaches the service's private helpers without widening them.
+
+use super::*;
+
+impl BlobService {
+    /// Stores `bytes` as a ready blob under `id`, for trusted server-side writes such as seed-dev.
+    /// The bytes go to a new final key first. The row then goes in as `ready`, with the type the
+    /// first bytes announce, owner and viewer tuples for `caller`, and a `blob.uploaded` audit row,
+    /// all in one transaction. An existing ready blob with this id is returned without a write, and
+    /// an existing blob in any other state is a conflict.
+    pub async fn create_ready(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        filename: &str,
+        content_type: &str,
+        bytes: Bytes,
+    ) -> Result<Blob, BlobError> {
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let actor = caller.actor()?;
+        let audit_ctx = caller.audit_context()?;
+
+        match self.load_row(caller.org_id, id).await {
+            Ok(row) if row.status == BlobStatus::Ready => return row.into_blob(),
+            Ok(_) => return Err(BlobError::Conflict),
+            Err(BlobError::NotFound) => {}
+            Err(err) => return Err(err),
+        }
+
+        let size_bytes = i64::try_from(bytes.len()).map_err(|_| BlobError::TooLarge)?;
+        let sha256: [u8; 32] = Sha256::digest(&bytes).into();
+        let validated = validation::validate_new_blob(
+            NewBlob {
+                filename: filename.to_owned(),
+                content_type: content_type.to_owned(),
+                size_bytes,
+                sha256: hex::encode(sha256),
+            },
+            self.config.max_size_bytes,
+        )?;
+        let detected_type = sniff::detect(&bytes);
+        let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
+            .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
+
+        let key = final_key(caller.org_id, id, Uuid::now_v7());
+        match tokio::time::timeout(
+            self.config.timeout,
+            self.store.put(&key, bytes, &validated.content_type),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => return Err(BlobError::Upstream(err.to_string())),
+            Err(_elapsed) => return Err(BlobError::Timeout),
+        }
+
+        let mut tx = match self.pool.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                self.best_effort_delete(&key).await;
+                return Err(err.into());
+            }
+        };
+        let inserted = sqlx::query(
+            "INSERT INTO blobs \
+             (id, org_id, sha256, size, content_type, filename, uploaded_by, status, storage_key, \
+              detected_type, uploaded_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9, now(), \
+              now() + ($10 * interval '1 second')) \
+             ON CONFLICT (id) DO NOTHING \
+             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
+               trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
+               trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
+               trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
+               false AS is_expired",
+        )
+        .bind(id)
+        .bind(caller.org_id)
+        .bind(sha256.as_slice())
+        .bind(size_bytes)
+        .bind(&validated.content_type)
+        .bind(&validated.filename)
+        .bind(caller.user_id)
+        .bind(&key)
+        .bind(detected_type)
+        .bind(upload_ttl_secs)
+        .fetch_optional(&mut *tx)
+        .await;
+
+        let inserted = match inserted {
+            Ok(row) => row,
+            Err(err) => {
+                drop(tx);
+                self.best_effort_delete(&key).await;
+                return Err(BlobError::from(err));
+            }
+        };
+        let Some(row) = inserted else {
+            // A row with this id appeared after the lookup: keep its state, drop this copy.
+            drop(tx);
+            self.best_effort_delete(&key).await;
+            return self.load_row(caller.org_id, id).await?.into_blob();
+        };
+        let stored = match row_to_stored(&row) {
+            Ok(stored) => stored,
+            Err(err) => {
+                drop(tx);
+                self.best_effort_delete(&key).await;
+                return Err(err);
+            }
+        };
+
+        let blob_ref = blob_object_ref(id)?;
+        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+        let tuples = [
+            Tuple {
+                object: blob_ref.clone(),
+                relation: owner_rel,
+                subject: TupleSubject::Subject(subject),
+            },
+            Tuple {
+                object: blob_ref,
+                relation: viewer_rel,
+                subject: TupleSubject::Subject(subject),
+            },
+        ];
+        let tuples_written = PgTupleWriter::write(&mut tx, org, &audit_ctx, &tuples)
+            .await
+            .map_err(BlobError::from);
+        let audited = match tuples_written {
+            Ok(()) => achilles_audit::record(
+                &mut tx,
+                &AuditEvent {
+                    org_id: Some(caller.org_id),
+                    actor,
+                    request_id: caller.request_id.clone(),
+                    action: "blob.uploaded".to_owned(),
+                    object_type: Some("blob".to_owned()),
+                    object_id: Some(id),
+                    outcome: Outcome::Succeeded,
+                    metadata: json!({
+                        "storageKey": key,
+                        "sizeBytes": stored.size_bytes,
+                    }),
+                },
+            )
+            .await
+            .map_err(BlobError::from),
+            Err(err) => Err(err),
+        };
+        if let Err(err) = audited {
+            drop(tx);
+            self.best_effort_delete(&key).await;
+            return Err(err);
+        }
+        if let Err(err) = tx.commit().await {
+            self.best_effort_delete(&key).await;
+            return Err(BlobError::from(err));
+        }
+        stored.into_blob()
+    }
+}

@@ -12,7 +12,9 @@ use achilles_perm::{
     SubjectType, Tuple, TupleSubject,
 };
 use base64ct::{Base64, Encoding};
+use bytes::Bytes;
 use serde_json::json;
+use sha2_011::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -21,6 +23,9 @@ use crate::sigv4::{self, Credentials};
 use crate::sniff;
 use crate::store::{ObjectStore, StoreError};
 use crate::validation::{self, content_disposition};
+
+#[path = "service/trusted_write.rs"]
+mod trusted_write;
 
 const BEST_EFFORT_DELETE_CAP: Duration = Duration::from_secs(2);
 
