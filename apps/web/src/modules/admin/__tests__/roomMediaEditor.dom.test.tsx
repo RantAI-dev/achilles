@@ -115,6 +115,47 @@ describe('RoomMediaEditor', () => {
   });
 });
 
+/** Fails the attach step with `code`, and a message no user should see. */
+function failAttach(code: string, status: number) {
+  return (path: string, init?: RequestInit) =>
+    init?.method === 'POST' && path === `/v1/calendar/rooms/${DEMO_ROOM_A_ID}/media`
+      ? Response.json(
+          { error: { code, message: 'pq: insert into meeting_room_media failed (SQLSTATE 23505)', requestId: 'r1' } },
+          { status }
+        )
+      : null;
+}
+
+describe('RoomMediaEditor upload failures', () => {
+  it('shows plain text for an unknown failure, never the server message', async () => {
+    const user = userEvent.setup();
+    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, failAttach('internal', 500));
+    await screen.findByText('2 of 10');
+
+    await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, pngFile('lobby.png'));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could not add this file. Try again.');
+    expect(alert.textContent).not.toContain('SQLSTATE');
+    expect(screen.getByText('2 of 10')).toBeTruthy();
+  });
+
+  it('picks the text by code when the room is full on the server', async () => {
+    const user = userEvent.setup();
+    const { container } = renderOnDemo(
+      <RoomMediaEditor room={demoRoomA()} />,
+      failAttach('room_media_limit_reached', 409)
+    );
+    await screen.findByText('2 of 10');
+
+    await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, pngFile('lobby.png'));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('A room can have up to 10 photos and videos.');
+    expect(alert.textContent).not.toContain('SQLSTATE');
+  });
+});
+
 describe('RoomsFormDialog media section', () => {
   it('says to add photos after the room exists when creating a room', async () => {
     renderOnDemo(<RoomsFormDialog room={null} onOpenChange={() => {}} />);

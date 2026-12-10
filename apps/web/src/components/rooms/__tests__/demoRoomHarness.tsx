@@ -4,18 +4,29 @@ import { render } from '@testing-library/react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { createAppRuntime } from '../../../api/runtime';
+import type { DemoFetch } from '../../../api/demoRuntimeTypes';
 import { createDemoRuntime } from '../../../demo';
 
 /** Room A of the demo seed; it has two photos (demo/fixtures/room-media.json). */
 export const DEMO_ROOM_A_ID = 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4';
 export const DEMO_ROOM_A_NAME = 'Room A · Boardroom';
 
-/** Renders `ui` on the demo door, as the demo's owner, with the calendar settings module on. */
-export function renderOnDemo(ui: ReactNode) {
-  const runtime = createAppRuntime(
-    { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
-    createDemoRuntime()
-  );
+/** Answers a demo request itself, or returns null to let the demo answer it. */
+export type DemoOverride = (path: string, init?: RequestInit) => Response | null;
+
+/**
+ * Renders `ui` on the demo door, as the demo's owner, with the calendar settings module on.
+ * `override` lets a test fail chosen requests.
+ */
+export function renderOnDemo(ui: ReactNode, override?: DemoOverride) {
+  const demo = createDemoRuntime();
+  if (override) {
+    const base = demo.fetch;
+    const wrapped = (path: string, init?: RequestInit) =>
+      Promise.resolve(override(path, init) ?? base(path, init));
+    demo.fetch = Object.assign(wrapped, { reset: base.reset, setActingUser: base.setActingUser }) as DemoFetch;
+  }
+  const runtime = createAppRuntime({ mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' }, demo);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
