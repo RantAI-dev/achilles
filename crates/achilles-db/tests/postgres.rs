@@ -10,6 +10,8 @@ mod jobs;
 mod outbox_batch;
 #[path = "postgres/outbox_panic.rs"]
 mod outbox_panic;
+#[path = "postgres/outbox_set_aside.rs"]
+mod outbox_set_aside;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
