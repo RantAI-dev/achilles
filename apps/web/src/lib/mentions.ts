@@ -7,5 +7,6 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function mentionsName(body: string, name: string): boolean {
   const n = name.trim();
   if (!n) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}_.@-])@${escape(n)}(?![\\p{L}\\p{N}_-])`, 'iu').test(body);
+  // A consumed prefix rather than a lookbehind, which Safari before 16.4 cannot parse.
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}_.@-])@${escape(n)}(?![\\p{L}\\p{N}_-])`, 'iu').test(body);
 }
