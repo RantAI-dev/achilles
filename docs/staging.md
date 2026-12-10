@@ -374,6 +374,7 @@ OLD="$(sudo cat /opt/achilles-staging/state/current-sha)"; echo "OLD=$OLD"
 sudo ls /opt/achilles-staging/state/      # neither pinned nor failed-sha may be there
 sudo docker network inspect achilles-staging_achilles --format '{{json .IPAM.Config}}'
 sudo docker ps --format '{{.Names}} {{.Status}}'
+sudo docker inspect achilles-staging-caddy-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}'
 sudo /opt/achilles-staging/bin/firewall.sh --check
 ```
 
@@ -428,15 +429,26 @@ sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh   # no --start: th
 sudo /opt/achilles-staging/bin/firewall.sh --check
 ```
 
-The stack is down here, so LiveKit's ports are never open without a filter: the old jumps for `.240`
-go away while nothing listens there, and the jumps for `.11` exist before LiveKit starts.
+The stack is down here, so on the way forward LiveKit's ports are never open without a filter: the
+old jumps for `.240` go away while nothing listens there, and the jumps for `.11` exist before LiveKit
+starts. The one exception is a failed step 8, below.
 
 **8. Deploy (downtime ends).**
 
 ```bash
 sudo systemctl start achilles-staging-deploy.service    # returns when the deploy is done
-sudo cat /opt/achilles-staging/state/last-deploy        # "<time> $TARGET ok"
+sudo cat /opt/achilles-staging/state/last-deploy        # "<time> <sha> ok"
+sudo cat /opt/achilles-staging/state/current-sha        # must not be $OLD
 ```
+
+The deploy took effect only when `current-sha` moved away from `$OLD`: an old `ok` line stays in
+`last-deploy` when the deploy stops early. The sha may be a main commit newer than `$TARGET` if main
+moved after step 2; that is fine, it contains this change.
+
+If the service failed or `current-sha` is still `$OLD`, start the rollback at once. When `deploy.sh`
+fails before `migrate`, it brings `OLD`'s stack back up by itself, with LiveKit on `.240`, and the
+firewall from step 7 does not filter `.240`: LiveKit's media ports are open to every source until the
+rollback's `install.sh` line runs.
 
 `deploy.sh` runs as on any tick. It starts PostgreSQL on `OLD`'s `compose.yaml`, takes the pre-deploy
 dump, then starts PostgreSQL on `TARGET`'s `compose.yaml`, which recreates the network with the plan
@@ -467,7 +479,7 @@ not fixed within 15 minutes.
 
 ```bash
 sudo git -C /opt/achilles-staging/repo checkout --detach "$OLD"
-sudo /opt/achilles-staging/bin/recreate-network.sh              # down again, against OLD's compose.yaml
+sudo /opt/achilles-staging/bin/recreate-network.sh              # down, unless the stack already runs OLD's plan
 sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh   # OLD's scripts: the firewall back on .240
 sudo /opt/achilles-staging/bin/rollback.sh "$OLD"
 sudo /opt/achilles-staging/bin/recreate-network.sh --check      # every line "ok" for OLD's plan
@@ -482,5 +494,8 @@ keeps any migration `TARGET` ran; see "Roll back" for when to restore the pre-de
 desk, which reopens the ticket.
 
 **After the change.** Every later deploy uses a `compose.yaml` with the same plan, so `deploy.sh`
-needs nothing special. A rollback to a commit from before this change is a network change too: use
+needs nothing special. The `down` in step 6 leaves the old Caddy container's anonymous volumes
+behind: its image declares `VOLUME /data /config`, which this stack does not use (Caddy's CA is in
+`caddy-data`). They are the names from step 1 other than `achilles-staging_caddy-data` and
+`achilles-staging_caddy-config`, and `sudo docker volume rm <name>` removes them once step 9 passed. A rollback to a commit from before this change is a network change too: use
 the rollback above, not `rollback.sh` alone. The backup timer kept running through the window.
