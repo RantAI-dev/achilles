@@ -143,11 +143,6 @@ bin="${CARGO_TARGET_DIR:-target}/debug/achilles-server"
 env -i PATH="$PATH" HOME="${HOME:-/tmp}" DATABASE_URL="$TEST_DATABASE_URL" "$bin" migrate \
   || { echo "contract: achilles-server migrate failed"; exit 1; }
 
-# PORT=0 is rejected by the server's config, so ask the OS for a free port first. Another process
-# could take it before the server binds; the server then exits and the log below says so.
-port="$(bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true);')" \
-  || { echo "contract: could not find a free port"; exit 1; }
-
 log="$(mktemp)"; pid=""
 cleanup() {
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -173,32 +168,24 @@ server_db_url="${TEST_DATABASE_URL}${sep}options=-c%20synchronous_commit%3Doff"
 # blob routes at the test bucket; presigned URLs name the same endpoint the tests reach (W1-5).
 # ACHILLES_ENV=test mounts the test-only scheduled-job endpoint (W3-0a).
 # The meetings contract test signs webhooks with these LiveKit noop keys.
-env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
-  DATABASE_URL="$server_db_url" ACHILLES_HOST=127.0.0.1 PORT="$port" ACHILLES_ENV=test \
-  ACHILLES_WEB_ORIGIN=http://web.allowed.test \
-  ACHILLES_CORS_ALLOWED_ORIGINS=http://cors.allowed.test \
-  ACHILLES_TRUSTED_PROXIES=127.0.0.1/32,::1/128 \
-  ACHILLES_S3_ENDPOINT="$TEST_S3_ENDPOINT" ACHILLES_S3_PUBLIC_ENDPOINT="$TEST_S3_ENDPOINT" \
-  ACHILLES_S3_BUCKET="$TEST_S3_BUCKET" ACHILLES_S3_ACCESS_KEY_ID="$TEST_S3_ACCESS_KEY_ID" \
-  ACHILLES_S3_SECRET_ACCESS_KEY="$TEST_S3_SECRET_ACCESS_KEY" \
-  ACHILLES_MEDIA_PLANE=noop \
-  ACHILLES_LIVEKIT_API_KEY=contract-livekit-key \
-  ACHILLES_LIVEKIT_API_SECRET=contract-livekit-secret-0123456789abcdef \
-  "$bin" >"$log" 2>&1 &
-pid=$!
-
-base="http://127.0.0.1:$port"
-up=0
-for _ in $(seq 150); do
-  if ! kill -0 "$pid" 2>/dev/null; then
-    echo "contract: achilles-server exited before it answered /health. Its log:"; tail -n 40 "$log"; exit 1
-  fi
-  if curl -fsS -o /dev/null --max-time 1 "$base/health" 2>/dev/null; then
-    up=1; break
-  fi
-  sleep 0.1
-done
-[ "$up" -eq 1 ] || { echo "contract: achilles-server did not answer /health within 15 s. Its log:"; tail -n 40 "$log"; exit 1; }
+# exec, so the pid contract_start_server records is the server and the cleanup above stops it.
+launch_server() {
+  exec env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
+    DATABASE_URL="$server_db_url" ACHILLES_HOST=127.0.0.1 PORT="$1" ACHILLES_ENV=test \
+    ACHILLES_WEB_ORIGIN=http://web.allowed.test \
+    ACHILLES_CORS_ALLOWED_ORIGINS=http://cors.allowed.test \
+    ACHILLES_TRUSTED_PROXIES=127.0.0.1/32,::1/128 \
+    ACHILLES_S3_ENDPOINT="$TEST_S3_ENDPOINT" ACHILLES_S3_PUBLIC_ENDPOINT="$TEST_S3_ENDPOINT" \
+    ACHILLES_S3_BUCKET="$TEST_S3_BUCKET" ACHILLES_S3_ACCESS_KEY_ID="$TEST_S3_ACCESS_KEY_ID" \
+    ACHILLES_S3_SECRET_ACCESS_KEY="$TEST_S3_SECRET_ACCESS_KEY" \
+    ACHILLES_MEDIA_PLANE=noop \
+    ACHILLES_LIVEKIT_API_KEY=contract-livekit-key \
+    ACHILLES_LIVEKIT_API_SECRET=contract-livekit-secret-0123456789abcdef \
+    "$bin"
+}
+# PORT=0 is rejected by the server's config, so the helper picks a free port and waits until this
+# process proves it owns it; a /health answer alone could come from whatever else took the port.
+contract_start_server "$log" launch_server || exit 1
 
 # bun's own test file patterns, found on disk, so a new file runs before it is committed.
 mapfile -t files < <(find tests/contract -type f -regextype posix-extended \

@@ -159,6 +159,7 @@ export interface StartServerOpts {
 }
 
 /** Starts a server against `databaseUrl` on a port and returns its base URL and a stop function
+ * (which resolves with the exit code)
  * once the process itself proves it owns the port: its startup log names this port, /health on it
  * answers 200, and it has not exited. A /health answer alone is not proof: when two suites pick the
  * same port, the loser exits at the bind while the winner answers the loser's poll, and the test
@@ -166,7 +167,7 @@ export interface StartServerOpts {
 export async function startServer(
   databaseUrl: string,
   opts: StartServerOpts = {},
-): Promise<{ base: string; stop: () => void }> {
+): Promise<{ base: string; stop: () => Promise<number> }> {
   let lastError: unknown;
   for (let attempt = 0; attempt < (opts.port === undefined ? 3 : 1); attempt++) {
     try {
@@ -187,7 +188,7 @@ async function spawnServer(
   databaseUrl: string,
   port: number,
   extraEnv: Record<string, string> | undefined,
-): Promise<{ base: string; stop: () => void }> {
+): Promise<{ base: string; stop: () => Promise<number> }> {
   const proc = Bun.spawn([BIN], {
     env: {
       PATH: process.env.PATH ?? "",
@@ -240,7 +241,15 @@ async function spawnServer(
       } catch {
         healthy = false;
       }
-      if (healthy && proc.exitCode === null) return { base, stop: () => proc.kill() };
+      if (healthy && proc.exitCode === null) {
+        return {
+          base,
+          stop: () => {
+            proc.kill();
+            return exitCode;
+          },
+        };
+      }
     }
     await Bun.sleep(100);
   }
