@@ -104,12 +104,12 @@ describe('a guest booking a room records the room the body names', () => {
     const guestCookie = await login(fetch, guest.email, guest.password);
     const room = await createRoom(fetch, adminCookie);
 
-    const blocked: [string, unknown][] = [
-      [{ title: 'Partner sync', roomId: room.id, ...TIMED }],
-      [{ title: 'Partner sync', roomId: 'not-a-uuid', ...TIMED }],
-      [{ title: 'Partner sync', layer: 'rooms', ...TIMED }],
+    const blocked: Record<string, unknown>[] = [
+      { title: 'Partner sync', roomId: room.id, ...TIMED },
+      { title: 'Partner sync', roomId: 'not-a-uuid', ...TIMED },
+      { title: 'Partner sync', layer: 'rooms', ...TIMED },
     ];
-    for (const [body] of blocked) {
+    for (const body of blocked) {
       const res = await call(fetch, guestCookie, 'POST', '/v1/calendar/events', body);
       expect(res.status).toBe(403);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe('permission_denied');
