@@ -472,7 +472,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
       nowSecs
     );
   } catch (err) {
-    // Without a secure context the browser has no crypto.subtle, so the token cannot be signed.
+    // Without a secure context the browser exposes no Web Crypto, so the token cannot be signed.
     if (isSecureContextError(err)) {
       return errorResponse('invalid_request', ctx.requestId, { message: SECURE_CONTEXT_MESSAGE });
     }
