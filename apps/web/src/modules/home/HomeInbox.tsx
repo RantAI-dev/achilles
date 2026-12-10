@@ -101,7 +101,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
             {i.user ? (
               <UserAvatar user={i.user} size="sm" className="[&>div]:h-8 [&>div]:w-8 [&>div]:text-xs" />
             ) : (
-              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--ce-bar)_30%,#fff)] text-xs font-semibold text-[var(--ce-text)] ${toneClass(toneForSeed(i.sender))}`}>{i.initials}</span>
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--ce-bar)_30%,var(--card))] text-xs font-semibold text-[var(--ce-text)] ${toneClass(toneForSeed(i.sender))}`}>{i.initials}</span>
             )}
             <div className="min-w-0 flex-1">
               {/* Unread reads bold, read reads regular and quieter, as in Gmail. */}
