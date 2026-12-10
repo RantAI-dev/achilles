@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
+import type { MediaConnectionState, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import type { UserProfile } from '../../../types/achilles';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { MeetingParticipantsPanel } from '../MeetingParticipantsPanel';
@@ -35,13 +36,21 @@ function meeting(over: Partial<MeetingDetail> = {}): MeetingDetail {
   } as MeetingDetail;
 }
 
-function panel(m: MeetingDetail, props: { isHost: boolean; onAddPeople?: () => void; onOpenCalendarEvent?: () => void }) {
+function panel(
+  m: MeetingDetail,
+  props: {
+    isHost: boolean;
+    onAddPeople?: () => void;
+    onOpenCalendarEvent?: () => void;
+    snapshot?: MediaSessionSnapshot | null;
+  }
+) {
   return render(
     <MeetingParticipantsPanel
       meeting={m}
       isHost={props.isHost}
       isBusy={false}
-      snapshot={null}
+      snapshot={props.snapshot ?? null}
       getUserById={getUserById}
       onAdmit={() => {}}
       onDeny={() => {}}
@@ -112,5 +121,55 @@ describe('MeetingParticipantsPanel roster status', () => {
     panel(meeting(), { isHost: true, onAddPeople: () => {} });
     expect(screen.getByText('Connected')).toBeTruthy();
     expect(screen.queryByText('Not joined')).toBeNull();
+  });
+});
+
+function roomSnapshot(connection: MediaConnectionState, userIds: string[]): MediaSessionSnapshot {
+  return {
+    connection,
+    participants: userIds.map((userId, i) => ({
+      identity: `p-${userId}`,
+      userId,
+      isLocal: i === 0,
+      micOn: false,
+      cameraOn: false,
+      screenSharing: false,
+      isSpeaking: false,
+      handRaised: false,
+    })),
+    reactions: [],
+    mutedByHost: false,
+    disconnectReason: null,
+  };
+}
+
+function statusOf(name: string): string | null {
+  const row = screen.getByText(name, { exact: false }).parentElement;
+  return row?.querySelector('p.text-xs')?.textContent ?? null;
+}
+
+describe('MeetingParticipantsPanel presence', () => {
+  const jordan = getUserById(JORDAN_ID).name;
+
+  it('shows a person in the host\'s room as Connected before the meeting detail catches up', () => {
+    panel(meeting(), { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]) });
+    expect(statusOf(jordan)).toBe('Connected');
+    expect(screen.queryByText('Invited')).toBeNull();
+  });
+
+  it('shows a person who left the host\'s room as Invited before the meeting detail catches up', () => {
+    const m = meeting({
+      participants: [
+        { userId: ALEX_ID, role: 'host', admissionState: 'admitted', isConnected: true },
+        { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', isConnected: true },
+      ],
+    } as Partial<MeetingDetail>);
+    panel(m, { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID]) });
+    expect(statusOf(jordan)).toBe('Invited');
+  });
+
+  it('uses the meeting detail while the host\'s room is not connected', () => {
+    panel(meeting(), { isHost: true, snapshot: roomSnapshot('reconnecting', [ALEX_ID, JORDAN_ID]) });
+    expect(statusOf(jordan)).toBe('Invited');
   });
 });
