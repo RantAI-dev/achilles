@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ApiError } from '../../../api/errors';
+import { ApiError, GENERIC_ERROR_TEXT } from '../../../api/errors';
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
 import { resetAllStores } from '../../../store/resetRegistry';
 import {
@@ -11,8 +11,6 @@ import {
   setDraftUploadDeps,
   stageFiles,
 } from '../state/composerDrafts';
-
-const GENERIC_UPLOAD_FALLBACK = 'Something went wrong. Try again.';
 
 const AT = '2026-12-04T08:30:00.000Z';
 
@@ -149,7 +147,7 @@ describe('composerDrafts store', () => {
     await new Promise((r) => setTimeout(r, 20));
     const att = getDraftSnapshot('c1').attachments[0];
     expect(att.status).toBe('failed');
-    expect(att.error).toBe(GENERIC_UPLOAD_FALLBACK);
+    expect(att.error).toBe(GENERIC_ERROR_TEXT);
     expect(att.error).not.toContain('livekit');
   });
 
@@ -165,5 +163,12 @@ describe('composerDrafts store', () => {
     const att = getDraftSnapshot('c1').attachments[0];
     expect(att.status).toBe('failed');
     expect(att.error).toBe('Storage refused the upload.');
+  });
+
+  it('shows the generic fallback, not transport jargon, when no upload transport is available', () => {
+    stageFiles('c1', [makeFile('nodeps.txt')]);
+    const att = getDraftSnapshot('c1').attachments[0];
+    expect(att.status).toBe('failed');
+    expect(att.error).toBe(GENERIC_ERROR_TEXT);
   });
 });
