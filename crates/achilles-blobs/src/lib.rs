@@ -2,6 +2,7 @@
 //! the S3 client. Chat attachments use it in W1; Track E reuses it for raw `.eml` files.
 
 mod error;
+mod reclaim;
 mod service;
 pub mod sigv4;
 pub mod sniff;
@@ -9,6 +10,10 @@ mod store;
 mod validation;
 
 pub use error::BlobError;
+pub use reclaim::{
+    BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, register_job_handlers,
+    schedule_blob_reclaim,
+};
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadTarget, NewBlob,
     OwnedBlob, UploadTarget, final_key, staging_key,

@@ -1,0 +1,303 @@
+//! Deletes a blob that nothing references any more: its `blobs` row, its permission tuples and its
+//! S3 object. Scheduled as `blob.reclaim` by whoever removes the last reference, with a grace
+//! period of [`BLOB_RECLAIM_GRACE_SECS`] from that removal. Any foreign key that still points at
+//! the blob keeps it: the handler names no other table.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_audit::{Actor, AuditContext, AuditError, AuditEvent, Outcome};
+use achilles_db::BoxFuture;
+use achilles_db::jobs::{
+    DueJob, JobContext, JobError, JobRegistry, JobRegistryError, NewScheduledJob,
+    ScheduledJobHandler, schedule_job,
+};
+use achilles_perm::{
+    ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Subject, SubjectType, Tuple,
+    TupleSubject,
+};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::store::{ObjectStore, StoreError};
+
+/// The scheduled job kind that deletes an unreferenced blob.
+pub const BLOB_RECLAIM_JOB: &str = "blob.reclaim";
+/// How long after the last removal the blob is deleted, in seconds (24 hours).
+pub const BLOB_RECLAIM_GRACE_SECS: i64 = 86_400;
+
+/// The whole run, including the database work. The S3 call below gets less, so a slow store
+/// returns a retry before the sweeper drops the run.
+const HANDLER_TIMEOUT: Duration = Duration::from_secs(10);
+const OBJECT_DELETE_TIMEOUT: Duration = Duration::from_secs(5);
+const FOREIGN_KEY_VIOLATION: &str = "23503";
+
+/// Schedules `blob.reclaim` for `blob_id` at the database's `now()` plus
+/// [`BLOB_RECLAIM_GRACE_SECS`], in the caller's transaction.
+///
+/// The job has no dedupe key on purpose. A keyed `schedule_job` waits on a pending row that a
+/// runner holds, and the caller holds the room and media row locks that the runner's foreign key
+/// check needs: that would deadlock. A plain insert never waits.
+pub async fn schedule_blob_reclaim(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&mut *conn)
+        .await?;
+    schedule_job(
+        conn,
+        &NewScheduledJob {
+            id: Uuid::now_v7(),
+            org_id,
+            kind: BLOB_RECLAIM_JOB.to_owned(),
+            run_at_ms: now_ms.saturating_add(BLOB_RECLAIM_GRACE_SECS.saturating_mul(1000)),
+            payload: json!({ "blobId": blob_id }),
+            dedupe_key: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Registers [`BlobReclaimHandler`] on `registry`, deleting objects from `store`.
+pub fn register_job_handlers(
+    registry: JobRegistry,
+    store: Arc<dyn ObjectStore>,
+) -> Result<JobRegistry, JobRegistryError> {
+    registry.register(Arc::new(BlobReclaimHandler::new(store)))
+}
+
+/// Runs one `blob.reclaim` job inside its claiming transaction.
+pub struct BlobReclaimHandler {
+    store: Arc<dyn ObjectStore>,
+}
+
+impl BlobReclaimHandler {
+    #[must_use]
+    pub fn new(store: Arc<dyn ObjectStore>) -> Self {
+        Self { store }
+    }
+}
+
+impl ScheduledJobHandler for BlobReclaimHandler {
+    fn kind(&self) -> &'static str {
+        BLOB_RECLAIM_JOB
+    }
+
+    fn timeout(&self) -> Duration {
+        HANDLER_TIMEOUT
+    }
+
+    fn run<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        job: &'a DueJob,
+        _ctx: &'a JobContext,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async move {
+            let blob_id = blob_id_from_payload(&job.payload).ok_or_else(|| {
+                JobError::Permanent("blob.reclaim payload must be {\"blobId\": <uuid>}".to_owned())
+            })?;
+            let org_id = job.org_id;
+
+            // A later pending job for the same blob owns the grace period: a blob removed from
+            // two places waits 24 hours after the last removal.
+            let superseded: bool = sqlx::query_scalar(
+                "SELECT EXISTS ( \
+                     SELECT 1 FROM scheduled_jobs me \
+                     JOIN scheduled_jobs other ON other.org_id = me.org_id \
+                     WHERE me.id = $1 \
+                       AND other.kind = $2 AND other.status = 'pending' \
+                       AND other.id <> me.id \
+                       AND other.payload->>'blobId' = $3 \
+                       AND other.run_at > me.run_at)",
+            )
+            .bind(job.id)
+            .bind(BLOB_RECLAIM_JOB)
+            .bind(blob_id.to_string())
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(retry)?;
+            if superseded {
+                return Ok(());
+            }
+
+            // Locks the row before the delete, so an attach that holds the row's share lock
+            // finishes first and the foreign key check below sees its new reference.
+            let row: Option<Option<String>> = sqlx::query_scalar(
+                "SELECT storage_key FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(org_id)
+            .bind(blob_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(retry)?;
+            let Some(storage_key) = row else {
+                return Ok(());
+            };
+
+            // Read the tuples first: the writer deletes only named tuples. Guests upload too, so
+            // the uploader's user tuples alone would miss some.
+            let tuples = blob_tuples(&mut *conn, org_id, blob_id).await?;
+
+            if !delete_row_unless_referenced(&mut *conn, org_id, blob_id).await? {
+                return Ok(());
+            }
+
+            if !tuples.is_empty() {
+                let org = OrgId::new(org_id)
+                    .map_err(|err| JobError::Permanent(format!("invalid org: {err}")))?;
+                let ctx = AuditContext {
+                    actor: Actor::system(),
+                    request_id: None,
+                };
+                PgTupleWriter::delete(&mut *conn, org, &ctx, &tuples)
+                    .await
+                    .map_err(|err| JobError::Retry(err.to_string()))?;
+            }
+
+            achilles_audit::record(
+                &mut *conn,
+                &AuditEvent {
+                    org_id: Some(org_id),
+                    actor: Actor::system(),
+                    request_id: None,
+                    action: "blob.deleted".to_owned(),
+                    object_type: Some("blob".to_owned()),
+                    object_id: Some(blob_id),
+                    outcome: Outcome::Succeeded,
+                    metadata: json!({ "reason": "unreferenced" }),
+                },
+            )
+            .await
+            .map_err(audit_error)?;
+
+            // Last, so a failure before here rolls the row back and the object is still there.
+            // A failure after it leaves the row, and the retry finds the object missing: harmless.
+            if let Some(key) = storage_key {
+                match tokio::time::timeout(OBJECT_DELETE_TIMEOUT, self.store.delete(&key)).await {
+                    Ok(Ok(()) | Err(StoreError::Missing)) => {}
+                    Ok(Err(err)) => {
+                        return Err(JobError::Retry(format!(
+                            "deleting the object failed: {err}"
+                        )));
+                    }
+                    Err(_elapsed) => {
+                        return Err(JobError::Retry("deleting the object timed out".to_owned()));
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Deletes the blob row inside a savepoint. Returns `false` when a foreign key still names the
+/// blob, after rolling the savepoint back.
+async fn delete_row_unless_referenced(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, JobError> {
+    sqlx::raw_sql("SAVEPOINT blob_reclaim_delete")
+        .execute(&mut *conn)
+        .await
+        .map_err(retry)?;
+    let deleted = sqlx::query("DELETE FROM blobs WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(blob_id)
+        .execute(&mut *conn)
+        .await;
+    match deleted {
+        Ok(_) => {
+            sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
+                .execute(&mut *conn)
+                .await
+                .map_err(retry)?;
+            Ok(true)
+        }
+        Err(err) if is_foreign_key_violation(&err) => {
+            sqlx::raw_sql("ROLLBACK TO SAVEPOINT blob_reclaim_delete")
+                .execute(&mut *conn)
+                .await
+                .map_err(retry)?;
+            sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
+                .execute(&mut *conn)
+                .await
+                .map_err(retry)?;
+            Ok(false)
+        }
+        Err(err) => Err(retry(err)),
+    }
+}
+
+/// Every permission tuple whose object is the blob, read before the blob row goes.
+async fn blob_tuples(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<Vec<Tuple>, JobError> {
+    let object = ObjectRef::new(
+        ObjectType::new("blob").map_err(|err| JobError::Permanent(err.to_string()))?,
+        blob_id,
+    )
+    .map_err(|err| JobError::Permanent(err.to_string()))?;
+    let rows: Vec<(String, String, Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT relation, subject_type, subject_id, subject_relation FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'blob' AND object_id = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(retry)?;
+
+    rows.into_iter()
+        .map(|(relation, subject_type, subject_id, subject_relation)| {
+            if subject_relation.is_some() {
+                return Err(JobError::Permanent(
+                    "a blob has a userset tuple, which this job does not expect".to_owned(),
+                ));
+            }
+            let kind = SubjectType::parse(&subject_type).ok_or_else(|| {
+                JobError::Permanent("a blob tuple has an unknown subject type".to_owned())
+            })?;
+            let subject = Subject::new(kind, subject_id)
+                .map_err(|err| JobError::Permanent(err.to_string()))?;
+            Ok(Tuple {
+                object: object.clone(),
+                relation: Relation::new(&relation)
+                    .map_err(|err| JobError::Permanent(err.to_string()))?,
+                subject: TupleSubject::Subject(subject),
+            })
+        })
+        .collect()
+}
+
+fn blob_id_from_payload(payload: &Value) -> Option<Uuid> {
+    let object = payload.as_object()?;
+    if object.len() != 1 {
+        return None;
+    }
+    Uuid::parse_str(object.get("blobId")?.as_str()?).ok()
+}
+
+fn is_foreign_key_violation(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .and_then(|db_err| db_err.code())
+        .is_some_and(|code| code == FOREIGN_KEY_VIOLATION)
+}
+
+fn retry(err: sqlx::Error) -> JobError {
+    JobError::Retry(err.to_string())
+}
+
+fn audit_error(err: AuditError) -> JobError {
+    match err {
+        AuditError::InvalidInput(rule) => JobError::Permanent(rule.to_owned()),
+        AuditError::Storage(cause) => JobError::Retry(cause),
+    }
+}

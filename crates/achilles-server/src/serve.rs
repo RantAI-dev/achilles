@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
-use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
+use achilles_blobs::{BlobError, BlobService, ObjectStore, S3ObjectStore};
 use achilles_core::config::{AppEnv, Config, MediaPlaneMode};
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
@@ -136,18 +136,16 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     )
     .with_gateway(Arc::clone(&gateway))
     .with_capabilities(capabilities);
-    let blobs = match config.s3 {
+    // The object store is kept beside the blob service: the blob reclaim job deletes through it.
+    let (blobs, blob_store) = match config.s3 {
         Some(s3_config) => {
             let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
             let store = Arc::new(S3ObjectStore::new(&s3_config)?);
-            Some(Arc::new(BlobService::new(
-                db.pool().clone(),
-                perm,
-                store,
-                s3_config,
-            )))
+            let blob_store: Arc<dyn ObjectStore> = store.clone();
+            let blobs = Arc::new(BlobService::new(db.pool().clone(), perm, store, s3_config));
+            (Some(blobs), Some(blob_store))
         }
-        None => None,
+        None => (None, None),
     };
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(db.pool().clone()));
@@ -243,6 +241,11 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let job_registry = achilles_meetings::register_job_handlers(job_registry, media.clone())?;
     let job_registry = register_call_job_handlers(job_registry, media)?;
     let job_registry = achilles_calendar::reminders::register_job_handlers(job_registry)?;
+    // Without object storage there are no blobs to reclaim, so the job is not registered.
+    let job_registry = match blob_store {
+        Some(store) => achilles_blobs::register_job_handlers(job_registry, store)?,
+        None => job_registry,
+    };
     let job_registry = Arc::new(job_registry);
     let test_jobs = (config.env == AppEnv::Test).then(|| {
         TestJobsState::new(

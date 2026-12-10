@@ -344,8 +344,8 @@ impl RoomMediaService {
         })
     }
 
-    /// Removes one photo or video and closes the gap in positions. The blob and its object stay.
-    /// Archived rooms allow it.
+    /// Removes one photo or video and closes the gap in positions. The blob and its object are
+    /// deleted 24 hours later, unless something else still uses the blob. Archived rooms allow it.
     pub async fn remove(
         &self,
         caller: &Caller,
@@ -378,6 +378,7 @@ impl RoomMediaService {
         .bind(media_id)
         .execute(&mut *tx)
         .await?;
+        achilles_blobs::schedule_blob_reclaim(&mut *tx, caller.org_id, blob_id).await?;
         sqlx::query(
             "UPDATE meeting_room_media SET position = position - 1, updated_at = now() \
              WHERE org_id = $1 AND room_id = $2 AND position > $3",

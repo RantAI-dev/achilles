@@ -347,7 +347,8 @@ pub(crate) async fn reorder_media(
     }
 }
 
-/// Removes one photo or video. The blob stays; the remaining items close the gap in positions.
+/// Removes one photo or video. The remaining items close the gap in positions. The file is
+/// deleted 24 hours later unless something else uses it.
 #[utoipa::path(
     delete,
     path = "/v1/calendar/rooms/{roomId}/media/{mediaId}",

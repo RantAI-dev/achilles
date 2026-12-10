@@ -32,6 +32,9 @@ mod rsvp;
 #[path = "postgres/room_media.rs"]
 mod room_media;
 
+#[path = "postgres/room_media_reclaim.rs"]
+mod room_media_reclaim;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
