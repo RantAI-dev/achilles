@@ -7,7 +7,7 @@ import { cn } from '../../lib/cn';
 import { SCENES, backgroundBehind, drawScene, type Scene } from './homeArt';
 import { SIZE_COLS, TEMPLATES, sameLayout, type PlacedWidget, type TemplateId, type WidgetId } from './homeLayout';
 import type { HomeArt } from './homePrefs';
-import { shrinkImage } from './homePrefs';
+import { applyUpload } from './homeImage';
 
 export const OUTLINE_BTN = cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-8 gap-1.5 px-3 text-[13px]');
 /** Header buttons next to the one primary action; a menu's button stays lit while its menu is open. */
@@ -113,14 +113,7 @@ export const BackgroundMenu: React.FC<{
   };
 
   const upload = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      if (!setImage(await shrinkImage(file))) throw new Error('quota');
-      setArt('custom');
-      toast('Background updated');
-    } catch {
-      toast('That image could not be used. Try a smaller one.');
-    }
+    if (file) await applyUpload(file, { setImage, notify: (m) => toast(m) });
   };
 
   const tiles: { id: HomeArt; label: string; preview: React.ReactNode }[] = [
