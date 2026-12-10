@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
-import { formatMutationError } from '../../api/errors';
+import { isApiError } from '../../api/errors';
 import {
   useAddRoomMedia,
   useRemoveRoomMedia,
@@ -28,9 +28,24 @@ interface UploadFailure {
   message: string;
 }
 
-function uploadErrorText(err: unknown): string {
-  return err instanceof RoomMediaRejectedError ? REJECTION_TEXT[err.reason] : formatMutationError(err);
+// The server's message can carry detail meant for logs, so the editor picks its text by code.
+const CODE_TEXT: Partial<Record<string, string>> = {
+  unsupported_media_type: REJECTION_TEXT.type,
+  payload_too_large: REJECTION_TEXT.size,
+  room_media_limit_reached: REJECTION_TEXT.count,
+  permission_denied: 'Only an org admin can change room photos and videos.',
+  not_found: 'This room or photo no longer exists. Reload the page.',
+  rate_limited: 'Too many changes at once. Wait a moment and try again.',
+  upstream_failed: 'The file did not reach storage. Try again.',
+};
+
+function mediaErrorText(err: unknown, fallback: string): string {
+  if (err instanceof RoomMediaRejectedError) return REJECTION_TEXT[err.reason];
+  return (isApiError(err) && CODE_TEXT[err.code]) || fallback;
 }
+
+const uploadErrorText = (err: unknown) => mediaErrorText(err, 'Could not add this file. Try again.');
+const actionErrorText = (err: unknown) => mediaErrorText(err, 'Could not save the change. Try again.');
 
 interface RoomMediaEditorProps {
   room: RoomResponse;
@@ -80,7 +95,7 @@ export const RoomMediaEditor: React.FC<RoomMediaEditorProps> = ({ room }) => {
 
   const reorder = (ids: string[]) => {
     setActionError(null);
-    reorderMedia.mutate(ids, { onError: (err) => setActionError(formatMutationError(err)) });
+    reorderMedia.mutate(ids, { onError: (err) => setActionError(actionErrorText(err)) });
   };
 
   const ids = items.map((item) => item.id);
@@ -142,7 +157,7 @@ export const RoomMediaEditor: React.FC<RoomMediaEditorProps> = ({ room }) => {
                 setActionError(null);
                 removeMedia.mutate(item.id, {
                   onSuccess: () => setConfirmingId(null),
-                  onError: (err) => setActionError(formatMutationError(err)),
+                  onError: (err) => setActionError(actionErrorText(err)),
                 });
               }}
               onCancelRemove={() => setConfirmingId(null)}
