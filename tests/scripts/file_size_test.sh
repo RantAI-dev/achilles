@@ -6,7 +6,8 @@
 set -uo pipefail
 # A git hook exports GIT_DIR and GIT_INDEX_FILE. With them set, `git -C <tmp> init` re-initializes the
 # repository running the hook (and sets core.bare there) instead of making a new one.
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+# shellcheck disable=SC2046 # one name per word is the point
+unset $(git rev-parse --local-env-vars) GIT_PREFIX
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../scripts/file-size.sh"
 work="$(mktemp -d)"
@@ -84,9 +85,11 @@ if [ -z "${FILE_SIZE_TEST_NESTED:-}" ]; then
   git -C "$host/main" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
   git -C "$host/main" worktree add -q "$host/wt"
   gd="$host/main/.git/worktrees/wt"
-  GIT_DIR="$gd" GIT_INDEX_FILE="$gd/index" FILE_SIZE_TEST_NESTED=1 bash "$0" >/dev/null 2>&1
+  trap 'rm -rf "$work" "$host"' EXIT
+  nested="$(GIT_DIR="$gd" GIT_INDEX_FILE="$gd/index" GIT_CONFIG_PARAMETERS="'user.name'='hook'" \
+    FILE_SIZE_TEST_NESTED=1 bash "$0" 2>&1 | tail -n 1)"
+  check "under a hook's git variables every case passes" 1 "$(grep -c '^file_size_test: [0-9]* passed$' <<<"$nested")"
   check "a hook's repository stays non-bare" false "$(git -C "$host/main" config core.bare)"
-  rm -rf "$host"
 fi
 
 if [ "$failures" -gt 0 ]; then echo "file_size_test: $failures failed, $passed passed"; exit 1; fi
