@@ -407,8 +407,8 @@ impl RoomMediaService {
         })
     }
 
-    /// Removes one photo or video and closes the gap in positions. The blob and its object are
-    /// deleted 24 hours later, unless something else still uses the blob. Archived rooms allow it.
+    /// Removes one photo or video and closes the gap in positions. The blob, its thumbnail and
+    /// their objects are deleted 24 hours later, unless something else still uses them. Archived rooms allow it.
     pub async fn remove(
         &self,
         caller: &Caller,
@@ -422,8 +422,8 @@ impl RoomMediaService {
             .await?
             .ok_or(ContactsError::NotFound)?;
 
-        let (position, blob_id): (i32, Uuid) = sqlx::query_as(
-            "SELECT position, blob_id FROM meeting_room_media \
+        let (position, blob_id, thumbnail_blob_id): (i32, Uuid, Option<Uuid>) = sqlx::query_as(
+            "SELECT position, blob_id, thumbnail_blob_id FROM meeting_room_media \
              WHERE org_id = $1 AND room_id = $2 AND id = $3 FOR UPDATE",
         )
         .bind(caller.org_id)
@@ -442,6 +442,9 @@ impl RoomMediaService {
         .execute(&mut *tx)
         .await?;
         achilles_blobs::schedule_blob_reclaim(&mut tx, caller.org_id, blob_id).await?;
+        if let Some(thumbnail) = thumbnail_blob_id {
+            achilles_blobs::schedule_blob_reclaim(&mut tx, caller.org_id, thumbnail).await?;
+        }
         sqlx::query(
             "UPDATE meeting_room_media SET position = position - 1, updated_at = now() \
              WHERE org_id = $1 AND room_id = $2 AND position > $3",
