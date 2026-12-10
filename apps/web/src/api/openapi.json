@@ -5224,8 +5224,22 @@
       },
       "post": {
         "tags": [],
-        "summary": "Creates a `channel`, or creates/fetches a `dm` or `ext_dm`.",
+        "summary": "Creates a `channel`, or creates/fetches a `dm` or `ext_dm`. A `channel` may carry an\n`Idempotency-Key`: a repeat from the same creator returns the first channel.",
         "operationId": "create_conversation",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional, for kind channel only: 1-128 chars of [A-Za-z0-9._-] not starting with sys. The same key from the same creator returns the first channel. Ignored for dm and ext_dm.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -5248,7 +5262,7 @@
             }
           },
           "201": {
-            "description": "Conversation created",
+            "description": "Conversation created, or the first channel for a repeated Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -5258,7 +5272,7 @@
             }
           },
           "400": {
-            "description": "Invalid request body or fields",
+            "description": "Invalid request body, fields, or Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
