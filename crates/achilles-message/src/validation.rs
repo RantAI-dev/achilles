@@ -689,6 +689,36 @@ mod quote_hash_tests {
     }
 
     #[test]
+    fn channel_hash_ignores_member_order_duplicates_and_uuid_case() {
+        let lower = "0f0e0d0c-0b0a-0908-0706-050403020100".to_string();
+        let upper = "0F0E0D0C-0B0A-0908-0706-050403020100".to_string();
+        let other = "aabbccdd-0000-4000-8000-000000000001".to_string();
+
+        let base =
+            compute_channel_request_hash("Roadmap", "", false, &[lower.clone(), other.clone()])
+                .unwrap();
+        let reordered =
+            compute_channel_request_hash("Roadmap", "", false, &[other.clone(), lower.clone()])
+                .unwrap();
+        let duplicated = compute_channel_request_hash(
+            "Roadmap",
+            "",
+            false,
+            &[other.clone(), lower.clone(), other.clone()],
+        )
+        .unwrap();
+        let upper_case =
+            compute_channel_request_hash("Roadmap", "", false, &[upper, other.clone()]).unwrap();
+        assert_eq!(base, reordered);
+        assert_eq!(base, duplicated);
+        assert_eq!(base, upper_case);
+
+        let renamed =
+            compute_channel_request_hash("Roadmap B", "", false, &[lower, other]).unwrap();
+        assert_ne!(base, renamed);
+    }
+
+    #[test]
     fn reply_to_message_id_rejects_nil_and_non_uuid() {
         let mut errors = Vec::new();
         assert_eq!(parse_reply_to_message_id(None, &mut errors), None);
