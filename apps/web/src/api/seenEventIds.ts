@@ -6,8 +6,9 @@ export interface SeenEventIds {
 const DEFAULT_CAPACITY = 1_000;
 
 /**
- * The last `capacity` event ids, oldest forgotten first. A server that crashes mid-batch resends
- * the batch (at most 99 rows), so 1,000 remembered ids cover a resend with room to spare.
+ * The last `capacity` event ids, oldest forgotten first. The server claims at most one batch of
+ * `DISPATCH_BATCH_LIMIT = 100` rows per transaction (crates/achilles-db/src/outbox/dispatch.rs),
+ * so a crash resends at most one batch; 1,000 remembered ids cover it.
  */
 export function createSeenEventIds(capacity: number = DEFAULT_CAPACITY): SeenEventIds {
   const remembered = new Set<string>();
