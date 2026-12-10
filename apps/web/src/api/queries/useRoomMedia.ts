@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useAccess } from '../AccessProvider';
 import { useRuntime, useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import { fetchDownload, uploadFile, type BlobResource } from '../clients/blobs';
@@ -132,11 +132,16 @@ export function useRoomMediaUrl(
   const queryClient = useCalendarQueryClient();
   const mediaId = media?.id ?? '';
   const contentType = media?.contentType ?? '';
-  const queryKey = calKeys.mediaUrl(epoch, mediaId);
+  // Memoized on what the URL depends on: a new key or callback on every render would re-run the
+  // hold effect below, releasing and re-taking the object URL on every render.
+  const queryKey = useMemo(() => calKeys.mediaUrl(epoch, mediaId), [epoch, mediaId]);
   // A refetch may have cached a newer URL by the time an older one is revoked; that one stays.
-  const dropCachedUrl = (revoked: string) => {
-    if (queryClient.getQueryData(queryKey) === revoked) queryClient.removeQueries({ queryKey, exact: true });
-  };
+  const dropCachedUrl = useCallback(
+    (revoked: string) => {
+      if (queryClient.getQueryData(queryKey) === revoked) queryClient.removeQueries({ queryKey, exact: true });
+    },
+    [queryClient, queryKey]
+  );
 
   const query = useQuery<string>(
     {

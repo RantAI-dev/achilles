@@ -1,14 +1,27 @@
 // The object URL a room media download creates is held as soon as it is created, so a consumer that
 // unmounts before the download resolves cannot leak an unregistered, unrevocable URL.
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act, cleanup } from '@testing-library/react';
 import type { QueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import * as objectUrls from './objectUrls';
 import { useRoomMediaUrl } from './useRoomMedia';
 import { useCalendarQueryClient } from './calendarKeys';
-import { resetObjectUrlRefCounts } from './objectUrls';
 import { DEMO_ROOM_A_ID, renderOnDemo, stubMediaBrowser } from '../../components/rooms/__tests__/demoRoomHarness';
 
 const COVER_ID = '50462df5-f23f-5970-98b9-0044a184f844';
+
+// Counts every hold the hook takes, through the module seam (Bun patches the live binding for
+// every importer); the original keeps working underneath.
+const realHold = objectUrls.holdObjectUrl;
+const holds: string[] = [];
+mock.module('./objectUrls', () => ({
+  ...objectUrls,
+  holdObjectUrl: (url: string, options?: object) => {
+    holds.push(url);
+    return realHold(url, options as never);
+  },
+}));
 
 const created: string[] = [];
 const revoked: string[] = [];
@@ -17,8 +30,18 @@ const realRevoke = URL.revokeObjectURL;
 let restoreMedia: () => void = () => {};
 
 let seenClient: QueryClient | null = null;
+let bumpConsumer: (() => void) | null = null;
 
 function Consumer() {
+  seenClient = useCalendarQueryClient();
+  useRoomMediaUrl(DEMO_ROOM_A_ID, { id: COVER_ID, contentType: 'image/webp' });
+  return null;
+}
+
+/** The same consumer, with a way to re-render it under the same providers. */
+function SelfRerenderingConsumer() {
+  const [, setN] = useState(0);
+  bumpConsumer = () => setN((v) => v + 1);
   seenClient = useCalendarQueryClient();
   useRoomMediaUrl(DEMO_ROOM_A_ID, { id: COVER_ID, contentType: 'image/webp' });
   return null;
@@ -32,6 +55,7 @@ function cachedUrl(client: QueryClient): unknown {
 beforeEach(() => {
   created.length = 0;
   revoked.length = 0;
+  holds.length = 0;
   restoreMedia = stubMediaBrowser();
   let n = 0;
   URL.createObjectURL = (() => {
@@ -47,7 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetObjectUrlRefCounts();
+  objectUrls.resetObjectUrlRefCounts();
   restoreMedia();
   URL.createObjectURL = realCreate;
   URL.revokeObjectURL = realRevoke;
@@ -64,7 +88,7 @@ describe('useRoomMediaUrl object URL lifetime', () => {
     }
     expect(created).toHaveLength(1);
 
-    resetObjectUrlRefCounts();
+    objectUrls.resetObjectUrlRefCounts();
     expect(revoked).toEqual(created);
   });
 
@@ -93,6 +117,34 @@ describe('useRoomMediaUrl object URL lifetime', () => {
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
+  });
+
+  it('takes the hold once across re-renders of the same media', async () => {
+    bumpConsumer = null;
+    renderOnDemo(<SelfRerenderingConsumer />);
+    // Let the download resolve and the effect take its hold.
+    for (let i = 0; i < 100 && holds.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const heldOnLoad = holds.length;
+    expect(heldOnLoad).toBeGreaterThan(0);
+    expect(created).toHaveLength(1);
+
+    // The same media, re-rendered under the same providers: the effect must not let go and re-take.
+    const bump = bumpConsumer!;
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        bump();
+      });
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(holds.length).toBe(heldOnLoad);
+    expect(revoked).toEqual([]);
   });
 
   it('keeps a newer URL in the cache when the grace of the URL it replaced ends', async () => {
