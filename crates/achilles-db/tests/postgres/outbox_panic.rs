@@ -294,6 +294,8 @@ async fn a_handler_panic_is_logged_with_the_row_and_message_but_not_the_payload(
     // With one live dispatcher, tracing-core computes a callsite's interest from the default of
     // whichever test thread hits it first, which is a no-op here, and caches `never`. A second
     // live dispatcher moves it to the registered-dispatchers path; the rebuild clears old entries.
+    // This relies on tracing-core 0.1 internals (`callsite::dispatchers`). The binding must stay
+    // named: `let _ =` drops the dispatcher at once and the test goes back to missing events.
     let _second_dispatch = tracing::Dispatch::new(LogSink::default());
     tracing::callsite::rebuild_interest_cache();
 
