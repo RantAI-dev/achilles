@@ -122,6 +122,18 @@ describe('createBrowserWs resent event frames', () => {
     fake.ws.disconnect();
   });
 
+  it('no subscriber: an id that arrived with no handler is still recorded, so its resend is dropped', async () => {
+    const fake = createFakeBrowserWs();
+    const socket = await fake.connectAndOpen();
+    const frame = eventFrame('ev-1');
+    socket.receive(frame);
+    const frames: unknown[] = [];
+    fake.ws.onFrame((f) => frames.push(f));
+    socket.receive(frame);
+    expect(frames).toEqual([]);
+    fake.ws.disconnect();
+  });
+
   it('W5: after 1,000 newer distinct ids, the oldest id is delivered again', async () => {
     const fake = createFakeBrowserWs();
     const frames: unknown[] = [];
