@@ -220,6 +220,8 @@ run_step() {
   prev_rc="$(cat "$work/$part.rc" 2>/dev/null || echo 0)"
   prev_secs="$(cat "$work/$part.secs" 2>/dev/null || echo 0)"
   echo "$((prev_secs + SECONDS - start))" >"$work/$part.secs"
+  # Each half's seconds, so a SLOW line points at the half that took the time.
+  printf '%s %ss\n' "${fn#"${part}_"}" "$((SECONDS - start))" >>"$work/$part.steps"
   if [ "$prev_rc" != 0 ]; then rc="$prev_rc"; fi
   echo "$rc" >"$work/$part.rc"
 }
@@ -265,6 +267,9 @@ ran=(); failed=()
 for part in "${selected[@]}"; do
   secs="$(cat "$work/$part.secs" 2>/dev/null || echo "?")"
   rc="$(cat "$work/$part.rc" 2>/dev/null || echo missing)"
+  # A split part also names each half's seconds: "contract ok (358s; early 166s, late 192s)".
+  steps="$(paste -sd, "$work/$part.steps" 2>/dev/null | sed 's/,/, /g')"
+  case "$steps" in full\ *|fast\ *) steps="" ;; esac
   # CI uploads these as artifacts: the whole log of each part, not only the tail printed below.
   if [ -n "${CHECK_LOG_DIR:-}" ]; then
     mkdir -p "$CHECK_LOG_DIR" && cp "$work/$part.log" "$CHECK_LOG_DIR/$part.log" 2>/dev/null
@@ -273,9 +278,9 @@ for part in "${selected[@]}"; do
     if grep -Eq "^check: ${part} skipped" "$work/$part.log"; then
       cat "$work/$part.log"; continue  # a skipped part did nothing, so it stays out of the PASS line
     fi
-    echo "check: $part ok (${secs}s)"
+    echo "check: $part ok (${secs}s${steps:+; $steps})"
   else
-    echo "check: $part FAILED (${secs}s, exit $rc) — last $TAIL_LINES lines:"
+    echo "check: $part FAILED (${secs}s${steps:+; $steps}, exit $rc) — last $TAIL_LINES lines:"
     tail -n "$TAIL_LINES" "$work/$part.log" 2>/dev/null
     failed+=("$part")
   fi
