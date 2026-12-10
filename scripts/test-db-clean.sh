@@ -33,7 +33,17 @@ done
 DROP="$drop" MATCH="$match" bun -e '
 const { SQL } = require("bun");
 const drop = process.env.DROP === "1";
-const pattern = new RegExp(process.env.MATCH);
+// bun -e swallows a synchronous error thrown outside any handler (exit 0, no output), so the
+// regex must be built inside a try: a bad --match is a usage error, like the other exit-2 paths.
+let pattern;
+try {
+  pattern = new RegExp(process.env.MATCH);
+} catch (err) {
+  console.error(
+    "test-db-clean: --match " + JSON.stringify(process.env.MATCH) + " is not a valid regex: " + err.message
+  );
+  process.exit(2);
+}
 const sql = new SQL(process.env.TEST_DATABASE_URL);
 (async () => {
   try {
