@@ -324,7 +324,7 @@ export async function handleCreateRoom(ctx: RequestContext): Promise<Response> {
     updatedAt: now,
   };
   ctx.store.calendar.rooms.set(room.id, room);
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_created', 'room', room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_created', 'meeting_room', room.id);
   return jsonResponse(toRoomResponse(room, ctx.store.calendar), 201, ctx.requestId);
 }
 
@@ -400,7 +400,7 @@ export async function handlePatchRoom(ctx: RequestContext): Promise<Response> {
   room.isApprovalRequired = validated.isApprovalRequired;
   room.notes = validated.notes;
   room.updatedAt = ctx.store.nowIso();
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_updated', 'room', room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_updated', 'meeting_room', room.id);
   return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }
 
@@ -427,7 +427,7 @@ export function handleArchiveRoom(ctx: RequestContext): Response {
   const now = ctx.store.nowIso();
   room.archivedAt = now;
   room.updatedAt = now;
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_archived', 'room', room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_archived', 'meeting_room', room.id);
   return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }
 
@@ -457,6 +457,6 @@ export function handleUnarchiveRoom(ctx: RequestContext): Response {
 
   room.archivedAt = null;
   room.updatedAt = ctx.store.nowIso();
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_unarchived', 'room', room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_unarchived', 'meeting_room', room.id);
   return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }
