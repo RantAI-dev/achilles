@@ -1,9 +1,10 @@
 //! Applies the room photos of `room-media.json`: stores each missing blob through the blob
-//! service, then inserts the `meeting_room_media` row with the fixture's ids and position.
+//! service, then attaches the photo through the calendar service with the fixture's ids and position.
 
 use std::collections::HashMap;
 
 use achilles_blobs::{BlobService, Caller};
+use achilles_calendar::{Caller as CalendarCaller, RoomMediaService};
 use bytes::Bytes;
 use sqlx::PgPool;
 use sqlx::types::Uuid;
@@ -48,21 +49,16 @@ pub(super) async fn apply_room_media(
                 .map_err(|err| format!("failed to store room photo {}: {err}", item.id))?;
         }
 
-        sqlx::query(
-            "INSERT INTO meeting_room_media \
-               (id, org_id, room_id, blob_id, kind, position, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(item.id)
-        .bind(item.org_id)
-        .bind(item.room_id)
-        .bind(item.blob_id)
-        .bind(item.kind.as_str())
-        .bind(item.position)
-        .bind(owner.id)
-        .execute(pool)
-        .await
-        .map_err(|err| format!("failed to attach room photo {}: {err}", item.id))?;
+        let caller = CalendarCaller {
+            org_id: owner.org_id,
+            user_id: owner.id,
+            role: owner.role,
+            request_id: None,
+        };
+        RoomMediaService::new(pool.clone())
+            .seed_with_id(&caller, item.id, item.room_id, item.blob_id, item.position)
+            .await
+            .map_err(|err| format!("failed to attach room photo {}: {err}", item.id))?;
     }
     Ok(())
 }
