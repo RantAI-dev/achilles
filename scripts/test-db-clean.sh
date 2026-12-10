@@ -5,8 +5,8 @@
 #
 #   scripts/test-db-clean.sh                 list what --drop would remove
 #   scripts/test-db-clean.sh --drop          drop each listed database (DROP ... WITH (FORCE))
-#   scripts/test-db-clean.sh --match REGEX   list or drop the databases whose names match REGEX
-#                                            instead of ^achilles_tmpl_
+#   scripts/test-db-clean.sh --match REGEX   list or drop the achilles_tmpl_ databases whose
+#                                            names also match REGEX
 #
 # Run it only while no test gate uses that PostgreSQL server: a running test that copies a
 # template fails when its template is dropped. The next test run rebuilds the current template in
@@ -38,9 +38,13 @@ const sql = new SQL(process.env.TEST_DATABASE_URL);
 (async () => {
   try {
     const rows = await sql`SELECT datname::text AS name FROM pg_database ORDER BY datname`;
-    const names = rows.map((row) => row.name).filter((name) => pattern.test(name));
+    // A selected name always starts with achilles_tmpl_: --match only narrows inside this set,
+    // so no --drop can reach postgres, template0, template1 or a test database.
+    const names = rows
+      .map((row) => row.name)
+      .filter((name) => name.startsWith("achilles_tmpl_") && pattern.test(name));
     if (names.length === 0) {
-      console.log("test-db-clean: no database matches " + process.env.MATCH);
+      console.log("test-db-clean: no achilles_tmpl_ database matches " + process.env.MATCH);
       return;
     }
     for (const name of names) {
