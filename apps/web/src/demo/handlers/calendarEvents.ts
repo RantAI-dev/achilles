@@ -54,7 +54,11 @@ function checkGuestEventGuard(
 ): Response | null {
   if (caller.role !== 'guest') return null;
   if (('roomId' in obj && obj.roomId !== null) || obj.layer === 'rooms') {
-    ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'room', ZERO_UUID);
+    // As the server (events/service.rs): the room the body books when it is a valid, non-nil UUID,
+    // the nil id (no object; the fixtures read it as null) otherwise.
+    const parsed = typeof obj.roomId === 'string' ? parseUuid(obj.roomId) : null;
+    const objectId = parsed !== null && parsed !== ZERO_UUID ? parsed : ZERO_UUID;
+    ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', objectId);
     return errorResponse('permission_denied', ctx.requestId);
   }
   if (obj.layer === 'team' || ('teamId' in obj && obj.teamId !== null)) {
