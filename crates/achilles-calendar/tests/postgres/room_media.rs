@@ -3,7 +3,8 @@
 
 use achilles_auth::OrgRole;
 use achilles_calendar::{
-    Caller, ContactsError, CreateRoom, MediaKind, MediaPageRequest, RoomMediaService, RoomService,
+    Caller, ContactsError, CreateRoom, DownloadVariant, MediaKind, MediaPageRequest,
+    RoomMediaService, RoomService,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -13,6 +14,7 @@ use super::setup_org_and_users;
 
 const IMAGE: &str = "image/png";
 const VIDEO: &str = "video/mp4";
+const WEBP: &str = "image/webp";
 
 async fn room(pool: &PgPool, owner: &Caller) -> Uuid {
     RoomService::new(pool.clone())
@@ -297,7 +299,7 @@ async fn members_list_but_cannot_write_and_archived_rooms_refuse_only_new_media(
     assert_eq!(all(&media, &member, room_id).await, vec![kept.id]);
     assert_eq!(
         media
-            .blob_for_download(&member, room_id, kept.id)
+            .blob_for_download(&member, room_id, kept.id, DownloadVariant::Original)
             .await
             .unwrap(),
         kept.blob_id
@@ -316,5 +318,121 @@ async fn members_list_but_cannot_write_and_archived_rooms_refuse_only_new_media(
     ));
     media.remove(&owner, room_id, kept.id).await.unwrap();
     assert!(all(&media, &owner, room_id).await.is_empty());
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn thumbnail_is_stored_and_the_thumbnail_variant_downloads_it() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let media = RoomMediaService::new(db.pool.clone());
+    let room_id = room(&db.pool, &owner).await;
+    let photo = ready_image(&db.pool, org_id).await;
+    let thumb = blob(&db.pool, org_id, WEBP, Some(WEBP), 4096, true).await;
+
+    let added = media
+        .add_with_thumbnail(&owner, room_id, photo, Some(thumb))
+        .await
+        .unwrap();
+    assert!(added.has_thumbnail);
+    assert_eq!(
+        media
+            .blob_for_download(&owner, room_id, added.id, DownloadVariant::Thumbnail)
+            .await
+            .unwrap(),
+        thumb
+    );
+    assert_eq!(
+        media
+            .blob_for_download(&owner, room_id, added.id, DownloadVariant::Original)
+            .await
+            .unwrap(),
+        photo
+    );
+
+    let plain = media
+        .add_with_thumbnail(&owner, room_id, ready_image(&db.pool, org_id).await, None)
+        .await
+        .unwrap();
+    assert!(!plain.has_thumbnail);
+    let fallback = media
+        .blob_for_download(&owner, room_id, plain.id, DownloadVariant::Thumbnail)
+        .await
+        .unwrap();
+    assert_eq!(fallback, plain.blob_id);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_bad_thumbnail_refuses_the_photo_too() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let media = RoomMediaService::new(db.pool.clone());
+    let room_id = room(&db.pool, &owner).await;
+
+    let too_big = blob(&db.pool, org_id, WEBP, Some(WEBP), 262_145, true).await;
+    assert!(matches!(
+        media
+            .add_with_thumbnail(
+                &owner,
+                room_id,
+                ready_image(&db.pool, org_id).await,
+                Some(too_big)
+            )
+            .await,
+        Err(ContactsError::PayloadTooLarge)
+    ));
+    let pdf = blob(&db.pool, org_id, WEBP, Some("application/pdf"), 2048, true).await;
+    assert!(matches!(
+        media
+            .add_with_thumbnail(
+                &owner,
+                room_id,
+                ready_image(&db.pool, org_id).await,
+                Some(pdf)
+            )
+            .await,
+        Err(ContactsError::UnsupportedMediaType)
+    ));
+    let unready = blob(&db.pool, org_id, WEBP, Some(WEBP), 2048, false).await;
+    assert!(matches!(
+        media
+            .add_with_thumbnail(
+                &owner,
+                room_id,
+                ready_image(&db.pool, org_id).await,
+                Some(unready)
+            )
+            .await,
+        Err(ContactsError::UnsupportedMediaType)
+    ));
+    let photo = ready_image(&db.pool, org_id).await;
+    assert!(matches!(
+        media
+            .add_with_thumbnail(&owner, room_id, photo, Some(photo))
+            .await,
+        Err(ContactsError::Invalid(_))
+    ));
+    let video = blob(&db.pool, org_id, VIDEO, Some(VIDEO), 4096, true).await;
+    let small = blob(&db.pool, org_id, WEBP, Some(WEBP), 2048, true).await;
+    assert!(matches!(
+        media
+            .add_with_thumbnail(&owner, room_id, video, Some(small))
+            .await,
+        Err(ContactsError::Invalid(_))
+    ));
+    assert!(all(&media, &owner, room_id).await.is_empty());
+
+    let exact = blob(&db.pool, org_id, WEBP, Some(WEBP), 262_144, true).await;
+    let kept = media
+        .add_with_thumbnail(
+            &owner,
+            room_id,
+            ready_image(&db.pool, org_id).await,
+            Some(exact),
+        )
+        .await
+        .unwrap();
+    assert!(kept.has_thumbnail);
     db.finish().await;
 }

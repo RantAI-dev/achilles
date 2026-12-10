@@ -11,6 +11,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::room_media_thumbnail::{DownloadVariant, check_thumbnail, thumbnail_field_error};
 use crate::rooms::lock_room;
 
 /// At most this many photos and videos per room; the next add is `room_media_limit_reached`.
@@ -73,6 +74,7 @@ pub struct RoomMedia {
     pub size_bytes: i64,
     pub position: i32,
     pub is_cover: bool,
+    pub has_thumbnail: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -191,17 +193,31 @@ impl RoomMediaService {
         Ok(RoomMediaPage { data, next_cursor })
     }
 
-    /// Appends a ready blob to a room as its next photo or video. The blob must be ready, its
-    /// detected type must be accepted and equal its declared type, and it must fit the limit for
-    /// its kind. Archived rooms reject new media with `conflict`. The caller checks that it owns
-    /// the blob before calling.
+    /// Appends a ready blob to a room as its next photo or video, with no thumbnail.
     pub async fn add(
         &self,
         caller: &Caller,
         room_id: Uuid,
         blob_id: Uuid,
     ) -> Result<RoomMedia, ContactsError> {
-        self.attach(caller, room_id, blob_id, None).await
+        self.add_with_thumbnail(caller, room_id, blob_id, None)
+            .await
+    }
+
+    /// Appends a ready blob to a room as its next photo or video. The blob must be ready, its
+    /// detected type must be accepted and equal its declared type, and it must fit the limit for
+    /// its kind. A thumbnail is checked the same way (`check_thumbnail`) and needs a photo; it
+    /// must differ from the photo. Archived rooms reject new media with `conflict`. The caller
+    /// checks that it owns both blobs before calling.
+    pub async fn add_with_thumbnail(
+        &self,
+        caller: &Caller,
+        room_id: Uuid,
+        blob_id: Uuid,
+        thumbnail_blob_id: Option<Uuid>,
+    ) -> Result<RoomMedia, ContactsError> {
+        self.attach(caller, room_id, blob_id, thumbnail_blob_id, None)
+            .await
     }
 
     /// Attaches an already stored ready blob under a deterministic id and position (for `seed-dev`
@@ -214,7 +230,7 @@ impl RoomMediaService {
         blob_id: Uuid,
         position: i32,
     ) -> Result<RoomMedia, ContactsError> {
-        self.attach(caller, room_id, blob_id, Some((id, position)))
+        self.attach(caller, room_id, blob_id, None, Some((id, position)))
             .await
     }
 
@@ -223,9 +239,15 @@ impl RoomMediaService {
         caller: &Caller,
         room_id: Uuid,
         blob_id: Uuid,
+        thumbnail_blob_id: Option<Uuid>,
         fixed: Option<(Uuid, i32)>,
     ) -> Result<RoomMedia, ContactsError> {
         caller.require_org_admin()?;
+        if thumbnail_blob_id == Some(blob_id) {
+            return Err(thumbnail_field_error(
+                "The thumbnail must be a different upload from the photo.",
+            ));
+        }
         let mut tx = self.pool.begin().await?;
         caller.recheck(&mut tx).await?;
 
@@ -270,6 +292,12 @@ impl RoomMediaService {
         if size_bytes > kind.max_bytes() {
             return Err(ContactsError::PayloadTooLarge);
         }
+        if let Some(thumbnail) = thumbnail_blob_id {
+            if kind == MediaKind::Video {
+                return Err(thumbnail_field_error("A video cannot have a thumbnail."));
+            }
+            check_thumbnail(&mut tx, caller.org_id, thumbnail).await?;
+        }
 
         // Gap-free positions under the room lock: the next position is the current count.
         let (id, position) = match fixed {
@@ -281,8 +309,8 @@ impl RoomMediaService {
         };
         sqlx::query(
             "INSERT INTO meeting_room_media \
-               (id, org_id, room_id, blob_id, kind, position, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+               (id, org_id, room_id, blob_id, kind, position, created_by, thumbnail_blob_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(id)
         .bind(caller.org_id)
@@ -291,6 +319,7 @@ impl RoomMediaService {
         .bind(kind.as_str())
         .bind(position)
         .bind(caller.user_id)
+        .bind(thumbnail_blob_id)
         .execute(&mut *tx)
         .await
         .map_err(map_media_db_error)?;
@@ -302,7 +331,12 @@ impl RoomMediaService {
                 "calendar.room_media_added",
                 "meeting_room",
                 room_id,
-                json!({ "mediaId": id, "blobId": blob_id, "kind": kind.as_str() }),
+                json!({
+                    "mediaId": id,
+                    "blobId": blob_id,
+                    "kind": kind.as_str(),
+                    "thumbnailBlobId": thumbnail_blob_id,
+                }),
             )
             .await?;
         tx.commit().await?;
@@ -431,17 +465,19 @@ impl RoomMediaService {
         Ok(())
     }
 
-    /// The blob behind one of a room's media items, for the download route. The room check is
-    /// the authorization. Guests are rejected.
+    /// The blob behind one of a room's media items, for the download route. The thumbnail variant
+    /// falls back to the photo when the item has none. The room check is the authorization.
+    /// Guests are rejected.
     pub async fn blob_for_download(
         &self,
         caller: &Caller,
         room_id: Uuid,
         media_id: Uuid,
+        variant: DownloadVariant,
     ) -> Result<Uuid, ContactsError> {
         caller.require_not_guest()?;
-        sqlx::query_scalar(
-            "SELECT m.blob_id FROM meeting_room_media m \
+        let (blob_id, thumbnail_blob_id): (Uuid, Option<Uuid>) = sqlx::query_as(
+            "SELECT m.blob_id, m.thumbnail_blob_id FROM meeting_room_media m \
              JOIN meeting_rooms r ON r.org_id = m.org_id AND r.id = m.room_id \
              WHERE m.org_id = $1 AND m.room_id = $2 AND m.id = $3",
         )
@@ -450,13 +486,18 @@ impl RoomMediaService {
         .bind(media_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(ContactsError::NotFound)
+        .ok_or(ContactsError::NotFound)?;
+        Ok(match (variant, thumbnail_blob_id) {
+            (DownloadVariant::Thumbnail, Some(thumbnail)) => thumbnail,
+            _ => blob_id,
+        })
     }
 }
 
 /// The media columns. `is_cover` is derived: the image with the lowest position in its room.
 const MEDIA_SELECT: &str = "SELECT m.id, m.room_id, m.blob_id, m.kind, b.content_type, \
        b.size AS size_bytes, m.position, \
+       (m.thumbnail_blob_id IS NOT NULL) AS has_thumbnail, \
        (m.kind = 'image' AND m.position = (\
           SELECT min(c.position) FROM meeting_room_media c \
           WHERE c.org_id = m.org_id AND c.room_id = m.room_id AND c.kind = 'image')) AS is_cover, \
@@ -532,6 +573,7 @@ struct MediaRow {
     content_type: String,
     size_bytes: i64,
     position: i32,
+    has_thumbnail: bool,
     is_cover: bool,
     created_at: String,
     updated_at: String,
@@ -552,6 +594,7 @@ impl MediaRow {
             content_type: self.content_type,
             size_bytes: self.size_bytes,
             position: self.position,
+            has_thumbnail: self.has_thumbnail,
             is_cover: self.is_cover,
             created_at: self.created_at,
             updated_at: self.updated_at,
