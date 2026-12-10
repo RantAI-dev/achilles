@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 use uuid::Uuid;
 
-pub use dispatch::{process_one_outbox_row, run_dispatcher};
+pub use dispatch::{process_one_outbox_row, process_outbox_batch, run_dispatcher};
 pub use router::{
     ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxRouter, OutboxRouterError,
 };

@@ -1,0 +1,310 @@
+//! Batched outbox commits (W3-15): the dispatcher claims up to 100 rows in one transaction and
+//! commits once. Every row is still delivered at least once and in id order, a failing row is
+//! retried alone, and a panic or a crash before the commit leaves every row of the batch pending,
+//! so the next batch delivers them again.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use achilles_db::BoxFuture;
+use achilles_db::outbox::{
+    ClaimedOutboxRow, Delivery, DeliveryMode, NewOutboxEvent, OutboxAggregateHandler, OutboxError,
+    OutboxRouter, process_outbox_batch,
+};
+use serde_json::json;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::pg::TestDb;
+use crate::{RecordingFanout, event, insert, row_state, widget_router};
+
+/// Panics inside `deliveries`, like a handler with a bug.
+struct PanickingHandler;
+
+impl OutboxAggregateHandler for PanickingHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "panic_widget"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async { panic!("boom") })
+    }
+}
+
+/// Sends its backend pid, then never finishes: the dispatcher is stuck mid-batch until the test
+/// kills the session, as a crash of the server process would.
+struct StallingHandler(Mutex<Option<mpsc::Sender<i32>>>);
+
+impl OutboxAggregateHandler for StallingHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "stalling_widget"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *conn)
+                .await?;
+            let sender = self.0.lock().unwrap().take();
+            if let Some(sender) = sender {
+                sender.send(pid).await.unwrap();
+            }
+            std::future::pending().await
+        })
+    }
+}
+
+/// The same aggregate type after the restart: sends the row to the user in its payload.
+struct CalmHandler;
+
+impl OutboxAggregateHandler for CalmHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "stalling_widget"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            let user_id: Uuid = serde_json::from_value(row.payload["user"].clone()).unwrap();
+            Ok(vec![Delivery {
+                org_id: row.org_id.unwrap(),
+                user_id,
+                data: row.payload.clone(),
+            }])
+        })
+    }
+}
+
+fn targeted(org: Uuid, user: Uuid, stream: Uuid, seq: usize) -> NewOutboxEvent {
+    let mut ev = event(
+        DeliveryMode::Targeted,
+        "widget",
+        org,
+        Some((org, user)),
+        json!({ "seq": seq }),
+    );
+    ev.aggregate_id = stream;
+    ev
+}
+
+fn sent_ids(fanout: &RecordingFanout) -> Vec<Uuid> {
+    fanout.take().into_iter().map(|(_, _, e)| e.id).collect()
+}
+
+async fn drain(pool: &PgPool, router: &OutboxRouter, fanout: &RecordingFanout) {
+    while process_outbox_batch(pool, router, fanout, 100)
+        .await
+        .unwrap()
+        > 0
+    {}
+}
+
+async fn distinct_published_at(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT published_at) FROM outbox_events WHERE status = 'published'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_burst_is_delivered_once_each_in_id_order_with_one_commit_per_batch() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let streams = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
+    let mut ids = Vec::new();
+    for seq in 0..250 {
+        let ev = targeted(org, user, streams[seq % 3], seq);
+        insert(&db.pool, &ev).await;
+        ids.push(ev.id);
+    }
+    let fanout = RecordingFanout::default();
+
+    drain(&db.pool, &OutboxRouter::new(), &fanout).await;
+
+    // The whole sequence matches, so each stream kept its order and no row was sent twice.
+    assert_eq!(sent_ids(&fanout), ids);
+    let published: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox_events WHERE status = 'published'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(published, 250);
+    // `published_at` is `now()`, the start of the claiming transaction: 250 rows in batches of 100
+    // took three transactions, where one commit per row took 250.
+    assert_eq!(distinct_published_at(&db.pool).await, 3);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_failing_row_mid_batch_is_retried_alone_and_the_rest_of_the_batch_commits() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let before = targeted(org, user, stream, 0);
+    insert(&db.pool, &before).await;
+    let failing = event(
+        DeliveryMode::Aggregate,
+        "widget",
+        org,
+        None,
+        json!({ "fail": true }),
+    );
+    insert(&db.pool, &failing).await;
+    let after = targeted(org, user, stream, 2);
+    insert(&db.pool, &after).await;
+    let fanout = RecordingFanout::default();
+
+    let claimed = process_outbox_batch(&db.pool, &widget_router(), &fanout, 100)
+        .await
+        .unwrap();
+
+    assert_eq!(claimed, 3);
+    assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
+    assert_eq!(row_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(row_state(&db.pool, after.id).await.0, "published");
+    assert_eq!(
+        row_state(&db.pool, failing.id).await,
+        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+    );
+    assert_eq!(distinct_published_at(&db.pool).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_panic_mid_batch_leaves_the_batch_pending_and_the_next_batch_redelivers_it() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let before = targeted(org, user, stream, 0);
+    insert(&db.pool, &before).await;
+    let panicking = event(
+        DeliveryMode::Aggregate,
+        "panic_widget",
+        org,
+        None,
+        json!({}),
+    );
+    insert(&db.pool, &panicking).await;
+    let after = targeted(org, user, stream, 2);
+    insert(&db.pool, &after).await;
+    let router = OutboxRouter::new()
+        .register(Arc::new(PanickingHandler))
+        .unwrap();
+    let fanout = RecordingFanout::default();
+
+    let claimed = process_outbox_batch(&db.pool, &router, &fanout, 100)
+        .await
+        .unwrap();
+
+    assert_eq!(claimed, 3);
+    assert_eq!(sent_ids(&fanout), vec![before.id]);
+    assert_eq!(
+        row_state(&db.pool, before.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false)
+    );
+    assert_eq!(
+        row_state(&db.pool, panicking.id).await,
+        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+    );
+    assert_eq!(
+        row_state(&db.pool, after.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false)
+    );
+
+    drain(&db.pool, &router, &fanout).await;
+
+    // `before` reaches its user a second time; the stream's order holds.
+    assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
+    assert_eq!(row_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(row_state(&db.pool, after.id).await.0, "published");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_crash_mid_batch_leaves_the_batch_pending_and_a_restart_redelivers_it() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let before = targeted(org, user, stream, 0);
+    insert(&db.pool, &before).await;
+    let mut stalling = event(
+        DeliveryMode::Aggregate,
+        "stalling_widget",
+        org,
+        None,
+        json!({ "user": user }),
+    );
+    stalling.aggregate_id = stream;
+    insert(&db.pool, &stalling).await;
+    let after = targeted(org, user, stream, 2);
+    insert(&db.pool, &after).await;
+    let (pid_tx, mut pid_rx) = mpsc::channel(1);
+    let router = Arc::new(
+        OutboxRouter::new()
+            .register(Arc::new(StallingHandler(Mutex::new(Some(pid_tx)))))
+            .unwrap(),
+    );
+    let fanout = RecordingFanout::default();
+    let task = {
+        let (pool, router, fanout) = (db.pool.clone(), Arc::clone(&router), fanout.clone());
+        tokio::spawn(async move { process_outbox_batch(&pool, &router, &fanout, 100).await })
+    };
+
+    let pid = tokio::time::timeout(Duration::from_secs(5), pid_rx.recv())
+        .await
+        .expect("the dispatcher reached the stalling row")
+        .unwrap();
+    assert_eq!(sent_ids(&fanout), vec![before.id]);
+    // The crash: the session dies before the batch commits, then the process goes away.
+    let terminated: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1)")
+        .bind(pid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(terminated);
+    task.abort();
+    let _ = task.await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let alive: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)")
+                .bind(pid)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        if !alive {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the killed session went away");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    for id in [before.id, stalling.id, after.id] {
+        assert_eq!(row_state(&db.pool, id).await.0, "pending");
+        assert_eq!(row_state(&db.pool, id).await.1, 0);
+    }
+
+    let restarted = OutboxRouter::new().register(Arc::new(CalmHandler)).unwrap();
+    drain(&db.pool, &restarted, &fanout).await;
+
+    // Every row arrives after the restart, in the stream's order; `before` arrives twice in all.
+    assert_eq!(sent_ids(&fanout), vec![before.id, stalling.id, after.id]);
+    for id in [before.id, stalling.id, after.id] {
+        assert_eq!(row_state(&db.pool, id).await.0, "published");
+    }
+    db.finish().await;
+}

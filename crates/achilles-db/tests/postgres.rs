@@ -6,6 +6,8 @@
 
 #[path = "postgres/jobs.rs"]
 mod jobs;
+#[path = "postgres/outbox_batch.rs"]
+mod outbox_batch;
 #[path = "postgres/outbox_panic.rs"]
 mod outbox_panic;
 #[path = "../../achilles-perm/tests/support/pg.rs"]

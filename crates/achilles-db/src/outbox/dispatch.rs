@@ -1,11 +1,15 @@
-//! The outbox dispatcher: claims one committed pending row per transaction, delivers it by its
-//! `delivery_mode`, and retries a failed delivery with backoff.
+//! The outbox dispatcher: claims up to 100 committed pending rows in one transaction, delivers
+//! each by its `delivery_mode` in id order, retries a failed delivery with backoff, and commits the
+//! batch once.
+//!
+//! One commit per row cost a WAL flush per event, and on a busy disk the dispatcher fell many seconds
+//! behind (W3-15: 40 to 95 rows/s on staging under disk load, most of the time in COMMIT).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_core::time::system_time_from_epoch_ms;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{Acquire, PgExecutor, PgPool, Postgres, Row, Transaction};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
@@ -20,9 +24,10 @@ const MAX_OUTBOX_ATTEMPTS: i32 = 10;
 
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
-/// Wakes on `wake` or every 1 second, draining batches of up to 100 rows per wake while pending
-/// rows remain. Each claimed row, whatever its mode, also wakes `claimed`, which the notification
-/// consumer waits on: a row the dispatcher can claim is committed, so the consumer can read it too.
+/// Wakes on `wake` or every 1 second, and processes batches of up to 100 rows, one transaction
+/// each, while full batches keep coming. Each batch that claimed a row, whatever its mode, also
+/// wakes `claimed`, which the notification consumer waits on: a row the dispatcher can claim is
+/// committed, so the consumer can read it too.
 pub async fn run_dispatcher(
     pool: PgPool,
     router: Arc<OutboxRouter>,
@@ -36,27 +41,20 @@ pub async fn run_dispatcher(
             break;
         }
 
-        let mut drained_full_batch = false;
-        for _ in 0..DISPATCH_BATCH_LIMIT {
-            if *shutdown.borrow() {
-                return;
-            }
-            match process_one_outbox_row(&pool, &router, fanout.as_ref()).await {
-                Ok(true) => {
-                    claimed.notify_one();
-                    drained_full_batch = true;
-                }
-                Ok(false) => {
-                    drained_full_batch = false;
-                    break;
+        let drained_full_batch =
+            match process_outbox_batch(&pool, &router, fanout.as_ref(), DISPATCH_BATCH_LIMIT).await
+            {
+                Ok(count) => {
+                    if count > 0 {
+                        claimed.notify_one();
+                    }
+                    count == DISPATCH_BATCH_LIMIT
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "outbox dispatcher batch error");
-                    drained_full_batch = false;
-                    break;
+                    false
                 }
-            }
-        }
+            };
 
         if drained_full_batch {
             continue;
@@ -83,82 +81,108 @@ pub async fn process_one_outbox_row(
     router: &OutboxRouter,
     fanout: &dyn Fanout,
 ) -> Result<bool, OutboxError> {
+    Ok(process_outbox_batch(pool, router, fanout, 1).await? > 0)
+}
+
+/// Claims up to `limit` due pending rows in id order in one transaction, processes each in that
+/// order, and commits once. Returns how many rows it claimed.
+///
+/// Each row runs inside a savepoint. A delivered row is marked `published`; a handler error rolls
+/// back to the savepoint and schedules the row's retry in the same transaction, so the rest of the
+/// batch still commits. A panic drops the whole transaction, because the connection may be in the
+/// middle of a query: every row of the batch stays `pending` and is delivered again (at least once),
+/// and the panicking row's retry is recorded on its own. Rows after it were never sent.
+pub async fn process_outbox_batch(
+    pool: &PgPool,
+    router: &OutboxRouter,
+    fanout: &dyn Fanout,
+    limit: usize,
+) -> Result<usize, OutboxError> {
     let mut tx = pool.begin().await?;
-    let Some(row) = claim(&mut tx).await? else {
-        return Ok(false);
-    };
+    let rows = claim(&mut tx, limit).await?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
 
-    let outcome = match CatchUnwind::wrap(deliver(&mut tx, &row, router, fanout)).await {
-        Ok(result) => result,
-        Err(panic_msg) => {
-            tracing::error!(
-                outbox_id = %row.id,
-                event_type = %row.event_type,
-                panic_msg = %panic_msg,
-                "outbox delivery panicked; scheduling retry"
-            );
-            Err(OutboxError::HandlerPanicked(panic_msg))
-        }
-    };
+    for row in &rows {
+        let mut savepoint = (&mut *tx).begin().await?;
+        let outcome = match CatchUnwind::wrap(deliver(&mut savepoint, row, router, fanout)).await {
+            Ok(result) => result,
+            Err(panic_msg) => {
+                tracing::error!(
+                    outbox_id = %row.id,
+                    event_type = %row.event_type,
+                    panic_msg = %panic_msg,
+                    "outbox delivery panicked; scheduling retry"
+                );
+                drop(savepoint);
+                drop(tx);
+                record_outbox_retry(pool, row, &OutboxError::HandlerPanicked(panic_msg)).await?;
+                return Ok(rows.len());
+            }
+        };
 
-    match outcome {
-        Ok(()) => {
-            tx.commit().await?;
-        }
-        Err(OutboxError::UnknownAggregate(aggregate_type)) => {
-            // Fail closed: nobody receives a row no handler can route, and a retry cannot help
-            // because handlers are registered once at boot. Marked in the claiming transaction, so
-            // no other dispatcher sees the row pending in between.
-            tracing::error!(
-                outbox_id = %row.id,
-                event_type = %row.event_type,
-                aggregate_type = %aggregate_type,
-                "outbox event has no handler for its aggregate type; failed closed"
-            );
-            sqlx::query(
-                "UPDATE outbox_events \
-                 SET attempts = attempts + 1, status = 'failed', updated_at = now() \
-                 WHERE id = $1",
-            )
-            .bind(row.id)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-        }
-        Err(err) => {
-            // Roll back the row's transaction so its lock releases cleanly, then record the retry
-            // in an independent statement without affecting any other row.
-            drop(tx);
-            record_outbox_retry(pool, &row, &err).await?;
+        match outcome {
+            Ok(()) => savepoint.commit().await?,
+            Err(OutboxError::UnknownAggregate(aggregate_type)) => {
+                savepoint.rollback().await?;
+                // Fail closed: nobody receives a row no handler can route, and a retry cannot help
+                // because handlers are registered once at boot. Marked in the claiming transaction,
+                // so no other dispatcher sees the row pending in between.
+                tracing::error!(
+                    outbox_id = %row.id,
+                    event_type = %row.event_type,
+                    aggregate_type = %aggregate_type,
+                    "outbox event has no handler for its aggregate type; failed closed"
+                );
+                sqlx::query(
+                    "UPDATE outbox_events \
+                     SET attempts = attempts + 1, status = 'failed', updated_at = now() \
+                     WHERE id = $1",
+                )
+                .bind(row.id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            Err(err) => {
+                // Undo whatever the handler did for this row only, then schedule its retry in the
+                // batch's transaction without affecting any other row.
+                savepoint.rollback().await?;
+                record_outbox_retry(&mut *tx, row, &err).await?;
+            }
         }
     }
 
-    Ok(true)
+    tx.commit().await?;
+    Ok(rows.len())
 }
 
 async fn claim(
     tx: &mut Transaction<'_, Postgres>,
-) -> Result<Option<ClaimedOutboxRow>, OutboxError> {
-    let maybe_row = sqlx::query(
+    limit: usize,
+) -> Result<Vec<ClaimedOutboxRow>, OutboxError> {
+    let rows = sqlx::query(
         "SELECT id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, \
                 target_org_id, target_user_id, payload, attempts, thread_seq, quoted_thread_seq, \
                 trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
          FROM outbox_events \
          WHERE status = 'pending' AND available_at <= now() \
          ORDER BY id ASC \
-         LIMIT 1 \
+         LIMIT $1 \
          FOR UPDATE SKIP LOCKED",
     )
-    .fetch_optional(&mut **tx)
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+    .fetch_all(&mut **tx)
     .await?;
 
-    let Some(row) = maybe_row else {
-        return Ok(None);
-    };
+    rows.iter().map(claimed_row).collect()
+}
+
+fn claimed_row(row: &sqlx::postgres::PgRow) -> Result<ClaimedOutboxRow, OutboxError> {
     let mode: String = row.try_get("delivery_mode")?;
     let target_org_id: Option<Uuid> = row.try_get("target_org_id")?;
     let target_user_id: Option<Uuid> = row.try_get("target_user_id")?;
-    Ok(Some(ClaimedOutboxRow {
+    Ok(ClaimedOutboxRow {
         id: row.try_get("id")?,
         org_id: row.try_get("org_id")?,
         event_type: row.try_get("event_type")?,
@@ -173,7 +197,7 @@ async fn claim(
         created_at_ms: row.try_get("created_at_ms")?,
         thread_seq: row.try_get("thread_seq")?,
         quoted_thread_seq: row.try_get("quoted_thread_seq")?,
-    }))
+    })
 }
 
 /// Resolves the row's deliveries, calls `Fanout` for each while the row is still `pending`, then
@@ -232,7 +256,7 @@ async fn deliver(
 }
 
 async fn record_outbox_retry(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     row: &ClaimedOutboxRow,
     err: &OutboxError,
 ) -> Result<(), OutboxError> {
@@ -254,7 +278,7 @@ async fn record_outbox_retry(
         )
         .bind(row.id)
         .bind(next_attempts)
-        .execute(pool)
+        .execute(executor)
         .await?;
     } else {
         tracing::warn!(
@@ -275,7 +299,7 @@ async fn record_outbox_retry(
         .bind(row.id)
         .bind(next_attempts)
         .bind(backoff_secs)
-        .execute(pool)
+        .execute(executor)
         .await?;
     }
 
