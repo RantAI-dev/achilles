@@ -89,9 +89,12 @@ async fn execute_seed(
     config: &Config,
     validated: &fixtures::ValidatedFixtures,
 ) -> Result<(usize, usize), String> {
-    // Without blob storage the photos are skipped with a warning; the rest of the seed still runs.
-    let skip_room_media = match room_media_warning(validated.room_media.len(), config.s3.is_some())
-    {
+    // Photos that cannot load are skipped with one warning; the rest of the seed still runs.
+    let skip_room_media = match room_media_warning(
+        validated.room_media_requested,
+        validated.calendar.is_some(),
+        config.s3.is_some(),
+    ) {
         Some(warning) => {
             eprintln!("{warning}");
             true
@@ -132,16 +135,30 @@ async fn execute_seed(
     result
 }
 
-/// The warning printed when room photos are skipped, or `None` when they are seeded.
-fn room_media_warning(photo_count: usize, blob_storage_configured: bool) -> Option<String> {
-    if photo_count == 0 || blob_storage_configured {
+/// The warning for skipped room photos, or `None` when none are skipped. Photos need the calendar
+/// rooms and blob storage. The warning names each missing reason on one line.
+fn room_media_warning(
+    requested: usize,
+    calendar_present: bool,
+    blob_storage_configured: bool,
+) -> Option<String> {
+    let mut reasons = Vec::new();
+    if requested > 0 && !calendar_present {
+        reasons.push("calendar.json is not present");
+    }
+    if requested > 0 && !blob_storage_configured {
+        reasons.push(
+            "ACHILLES_S3_ENDPOINT, ACHILLES_S3_BUCKET, ACHILLES_S3_ACCESS_KEY_ID and \
+             ACHILLES_S3_SECRET_ACCESS_KEY are not set",
+        );
+    }
+    if reasons.is_empty() {
         return None;
     }
-    Some(
-        "seed-dev warning: room photos were skipped: ACHILLES_S3_ENDPOINT, ACHILLES_S3_BUCKET, \
-         ACHILLES_S3_ACCESS_KEY_ID and ACHILLES_S3_SECRET_ACCESS_KEY are not set"
-            .to_owned(),
-    )
+    Some(format!(
+        "seed-dev warning: room photos were skipped: {}",
+        reasons.join("; ")
+    ))
 }
 
 async fn run_locked(
@@ -189,22 +206,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn room_photos_are_skipped_with_a_warning_only_without_blob_storage() {
-        assert_eq!(room_media_warning(0, false), None);
-        assert_eq!(room_media_warning(2, true), None);
-        let warning = room_media_warning(2, false).expect("warning when photos are skipped");
-        assert!(warning.starts_with("seed-dev warning: "), "{warning}");
-        assert!(!warning.starts_with("seed-dev error: "), "{warning}");
-        assert!(warning.contains("room photos were skipped"), "{warning}");
+    fn room_photos_are_skipped_with_one_warning_line_when_they_cannot_load() {
+        // Nothing to skip: no photos, or photos that load.
+        assert_eq!(room_media_warning(0, false, false), None);
+        assert_eq!(room_media_warning(2, true, true), None);
+
+        // Blob storage missing: one line naming the four variables, not the calendar.
+        let no_s3 = room_media_warning(2, true, false).expect("warning without blob storage");
+        assert!(no_s3.starts_with("seed-dev warning: "), "{no_s3}");
+        assert!(!no_s3.starts_with("seed-dev error: "), "{no_s3}");
+        assert!(no_s3.contains("room photos were skipped"), "{no_s3}");
         for name in [
             "ACHILLES_S3_ENDPOINT",
             "ACHILLES_S3_BUCKET",
             "ACHILLES_S3_ACCESS_KEY_ID",
             "ACHILLES_S3_SECRET_ACCESS_KEY",
         ] {
-            assert!(warning.contains(name), "{warning}");
+            assert!(no_s3.contains(name), "{no_s3}");
         }
-        assert!(!warning.contains('\n'), "{warning}");
+        assert!(!no_s3.contains("calendar.json"), "{no_s3}");
+
+        // Calendar absent: one line naming calendar.json, not the variables.
+        let no_calendar = room_media_warning(2, false, true).expect("warning without calendar");
+        assert!(
+            no_calendar.starts_with("seed-dev warning: "),
+            "{no_calendar}"
+        );
+        assert!(
+            no_calendar.contains("calendar.json is not present"),
+            "{no_calendar}"
+        );
+        assert!(!no_calendar.contains("ACHILLES_S3"), "{no_calendar}");
+
+        // Both missing: still one line, with both reasons.
+        let both = room_media_warning(2, false, false).expect("warning for both reasons");
+        assert!(both.contains("calendar.json is not present"), "{both}");
+        assert!(both.contains("ACHILLES_S3_ENDPOINT"), "{both}");
+        assert!(!both.contains('\n'), "{both}");
     }
 
     fn os(items: &[&str]) -> Vec<OsString> {

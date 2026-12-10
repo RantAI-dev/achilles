@@ -967,3 +967,13 @@ fn room_media_must_name_a_seeded_room() {
     assert!(message.contains("/items/0/roomId"), "{message}");
     assert!(message.contains("not a seeded meeting room"), "{message}");
 }
+
+#[test]
+fn room_media_without_calendar_json_loads_no_photos_and_counts_the_skip() {
+    let dir = fixture_copy("nocalendar");
+    std::fs::remove_file(dir.join("calendar.json")).unwrap();
+    let validated = load(&dir).expect("photos are skipped, not refused, without calendar.json");
+    assert!(validated.calendar.is_none());
+    assert!(validated.room_media.is_empty());
+    assert_eq!(validated.room_media_requested, 8);
+}

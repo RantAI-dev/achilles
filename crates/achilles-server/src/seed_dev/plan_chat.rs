@@ -189,6 +189,7 @@ mod tests {
             groups: Vec::new(),
             calendar: None,
             room_media: Vec::new(),
+            room_media_requested: 0,
             conversations: vec![ConversationSpec {
                 id: conv_id,
                 org_id: Some(org_id),
