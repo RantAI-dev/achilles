@@ -534,6 +534,21 @@ async fn room_media_rows(pool: &PgPool) -> Vec<RoomMediaRow> {
     .expect("read the room photos")
 }
 
+fn str_of_item(item: &serde_json::Value, key: &str) -> String {
+    item[key].as_str().expect("fixture string").to_owned()
+}
+
+/// The `mediaId` of every `calendar.room_media_added` audit row, sorted.
+async fn room_media_audit_ids(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT metadata->>'mediaId' FROM audit_logs \
+         WHERE action = 'calendar.room_media_added' ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read room media audit rows")
+}
+
 #[tokio::test]
 async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing() {
     let db = TestDb::new().await;
@@ -623,6 +638,15 @@ async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing()
         );
     }
 
+    // Each photo leaves one audit row, written with its row.
+    let mut fixture_ids: Vec<String> = items.iter().map(|item| str_of_item(item, "id")).collect();
+    fixture_ids.sort();
+    let audited = room_media_audit_ids(&pool).await;
+    assert_eq!(
+        audited, fixture_ids,
+        "one calendar.room_media_added row per photo"
+    );
+
     // A second run finds every row and blob in place: no new rows, and no blob re-uploaded.
     let second = db.run_with_env(&["seed-dev", &dir_str], &env);
     assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
@@ -630,6 +654,11 @@ async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing()
         room_media_rows(&pool).await,
         rows,
         "a second run leaves the rows and blobs unchanged"
+    );
+    assert_eq!(
+        room_media_audit_ids(&pool).await,
+        fixture_ids,
+        "a second run adds no audit row"
     );
 
     pool.close().await;
