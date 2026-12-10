@@ -318,6 +318,11 @@ async fn a_blob_attached_again_to_the_same_room_within_the_grace_is_kept() {
     assert!(blob_exists(&db.pool, blob_id).await);
     assert!(store.deleted_keys().is_empty());
     assert_eq!(media_in_room(&db.pool, &owner, room_id).await.len(), 1);
+    // Kept by the foreign key on the first run, not by a failed attempt waiting for a retry.
+    assert_eq!(
+        reclaim_jobs(&db.pool, org_id, blob_id).await,
+        vec![("completed".to_owned(), 0)]
+    );
     db.finish().await;
 }
 
