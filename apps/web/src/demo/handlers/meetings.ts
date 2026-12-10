@@ -24,6 +24,7 @@ import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { extDmPairError } from './calls';
 import { requireConversationMember } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
+import { isSecureContextError, SECURE_CONTEXT_MESSAGE } from '../../lib/subtleCrypto';
 
 type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
 type MeetingPageResponse = components['schemas']['MeetingPageResponse'];
@@ -459,15 +460,24 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
       ? { meetingId: meeting.id, userId: auth.caller.userId }
       : { meetingId: meeting.id, userId: auth.caller.userId, orgId: auth.caller.orgId }
   );
-  const signed = await signJoinToken(
-    meeting.livekitRoomName,
-    {
-      identity: participant.id,
-      name: auth.caller.user.displayName,
-      metadata,
-    },
-    nowSecs
-  );
+  let signed: Awaited<ReturnType<typeof signJoinToken>>;
+  try {
+    signed = await signJoinToken(
+      meeting.livekitRoomName,
+      {
+        identity: participant.id,
+        name: auth.caller.user.displayName,
+        metadata,
+      },
+      nowSecs
+    );
+  } catch (err) {
+    // Without a secure context the browser has no crypto.subtle, so the token cannot be signed.
+    if (isSecureContextError(err)) {
+      return errorResponse('invalid_request', ctx.requestId, { message: SECURE_CONTEXT_MESSAGE });
+    }
+    throw err;
+  }
 
   const response: JoinMeetingResponse = {
     token: signed.token,
