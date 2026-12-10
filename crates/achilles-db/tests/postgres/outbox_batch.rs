@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
-use crate::{RecordingFanout, event, insert, row_state, widget_router};
+use crate::{RecordingFanout, WidgetHandler, event, insert, row_state, widget_router};
 
 /// Panics inside `deliveries`, like a handler with a bug.
 struct PanickingHandler;
@@ -33,6 +33,37 @@ impl OutboxAggregateHandler for PanickingHandler {
         _row: &'a ClaimedOutboxRow,
     ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
         Box::pin(async { panic!("boom") })
+    }
+}
+
+/// Read-only like the production handlers; on the row marked `probe` it records how many
+/// subtransaction ids its own session holds at that moment.
+struct SubxactProbe(Arc<Mutex<Option<(i32, bool)>>>);
+
+impl OutboxAggregateHandler for SubxactProbe {
+    fn aggregate_type(&self) -> &'static str {
+        "probe_widget"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            if row.payload["probe"] == json!(true) {
+                let seen: (i32, bool) = sqlx::query_as(
+                    "SELECT s.subxact_count, s.subxact_overflowed \
+                     FROM pg_stat_get_backend_subxact(( \
+                         SELECT b FROM pg_stat_get_backend_idset() b \
+                         WHERE pg_stat_get_backend_pid(b) = pg_backend_pid())) s",
+                )
+                .fetch_one(&mut *conn)
+                .await?;
+                *self.0.lock().unwrap() = Some(seen);
+            }
+            Ok(Vec::new())
+        })
     }
 }
 
@@ -305,6 +336,76 @@ async fn a_crash_mid_batch_leaves_the_batch_pending_and_a_restart_redelivers_it(
     assert_eq!(sent_ids(&fanout), vec![before.id, stalling.id, after.id]);
     for id in [before.id, stalling.id, after.id] {
         assert_eq!(row_state(&db.pool, id).await.0, "published");
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_batch_of_read_only_handlers_takes_no_subtransaction_ids() {
+    let db = TestDb::new().await;
+    let org = Uuid::now_v7();
+    for seq in 0..100 {
+        let ev = event(
+            DeliveryMode::Aggregate,
+            "probe_widget",
+            org,
+            None,
+            json!({ "probe": seq == 99 }),
+        );
+        insert(&db.pool, &ev).await;
+    }
+    let seen = Arc::new(Mutex::new(None));
+    let router = OutboxRouter::new()
+        .register(Arc::new(SubxactProbe(Arc::clone(&seen))))
+        .unwrap();
+
+    let claimed = process_outbox_batch(&db.pool, &router, &RecordingFanout::default(), 100)
+        .await
+        .unwrap();
+
+    assert_eq!(claimed, 100);
+    // 99 rows were already marked published in this transaction when the last one ran. A
+    // subtransaction id per row would overflow PostgreSQL's 64-entry cache and slow the snapshots
+    // of every other session until the batch commits.
+    assert_eq!(*seen.lock().unwrap(), Some((0, false)));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_panic_keeps_the_retries_recorded_earlier_in_the_batch() {
+    let db = TestDb::new().await;
+    let org = Uuid::now_v7();
+    let failing = event(
+        DeliveryMode::Aggregate,
+        "widget",
+        org,
+        None,
+        json!({ "fail": true }),
+    );
+    insert(&db.pool, &failing).await;
+    let panicking = event(
+        DeliveryMode::Aggregate,
+        "panic_widget",
+        org,
+        None,
+        json!({}),
+    );
+    insert(&db.pool, &panicking).await;
+    let router = OutboxRouter::new()
+        .register(Arc::new(WidgetHandler))
+        .unwrap()
+        .register(Arc::new(PanickingHandler))
+        .unwrap();
+
+    process_outbox_batch(&db.pool, &router, &RecordingFanout::default(), 100)
+        .await
+        .unwrap();
+
+    for id in [failing.id, panicking.id] {
+        assert_eq!(
+            row_state(&db.pool, id).await,
+            ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+        );
     }
     db.finish().await;
 }

@@ -87,11 +87,11 @@ pub async fn process_one_outbox_row(
 /// Claims up to `limit` due pending rows in id order in one transaction, processes each in that
 /// order, and commits once. Returns how many rows it claimed.
 ///
-/// Each row runs inside a savepoint. A delivered row is marked `published`; a handler error rolls
-/// back to the savepoint and schedules the row's retry in the same transaction, so the rest of the
-/// batch still commits. A panic drops the whole transaction, because the connection may be in the
-/// middle of a query: every row of the batch stays `pending` and is delivered again (at least once),
-/// and the panicking row's retry is recorded on its own. Rows after it were never sent.
+/// A delivered row is marked `published`. A handler error schedules the row's retry in the same
+/// transaction, so the rest of the batch still commits. A panic drops the whole transaction,
+/// because the connection may be in the middle of a query: every row of the batch stays `pending`
+/// and is delivered again (at least once). The panicking row's retry, and the retries of the rows
+/// before it that failed, are then recorded on their own. Rows after it were never sent.
 pub async fn process_outbox_batch(
     pool: &PgPool,
     router: &OutboxRouter,
@@ -104,9 +104,9 @@ pub async fn process_outbox_batch(
         return Ok(0);
     }
 
+    let mut retried: Vec<(&ClaimedOutboxRow, OutboxError)> = Vec::new();
     for row in &rows {
-        let mut savepoint = (&mut *tx).begin().await?;
-        let outcome = match CatchUnwind::wrap(deliver(&mut savepoint, row, router, fanout)).await {
+        let outcome = match CatchUnwind::wrap(deliver(&mut tx, row, router, fanout)).await {
             Ok(result) => result,
             Err(panic_msg) => {
                 tracing::error!(
@@ -115,17 +115,20 @@ pub async fn process_outbox_batch(
                     panic_msg = %panic_msg,
                     "outbox delivery panicked; scheduling retry"
                 );
-                drop(savepoint);
                 drop(tx);
-                record_outbox_retry(pool, row, &OutboxError::HandlerPanicked(panic_msg)).await?;
+                // The rollback undid the retries already recorded in this batch; without them a
+                // failing row would come back at once and never count towards the attempt limit.
+                retried.push((row, OutboxError::HandlerPanicked(panic_msg)));
+                for (row, err) in &retried {
+                    record_outbox_retry(pool, row, err).await?;
+                }
                 return Ok(rows.len());
             }
         };
 
         match outcome {
-            Ok(()) => savepoint.commit().await?,
+            Ok(()) => {}
             Err(OutboxError::UnknownAggregate(aggregate_type)) => {
-                savepoint.rollback().await?;
                 // Fail closed: nobody receives a row no handler can route, and a retry cannot help
                 // because handlers are registered once at boot. Marked in the claiming transaction,
                 // so no other dispatcher sees the row pending in between.
@@ -145,10 +148,8 @@ pub async fn process_outbox_batch(
                 .await?;
             }
             Err(err) => {
-                // Undo whatever the handler did for this row only, then schedule its retry in the
-                // batch's transaction without affecting any other row.
-                savepoint.rollback().await?;
                 record_outbox_retry(&mut *tx, row, &err).await?;
+                retried.push((row, err));
             }
         }
     }
@@ -203,6 +204,10 @@ fn claimed_row(row: &sqlx::postgres::PgRow) -> Result<ClaimedOutboxRow, OutboxEr
 /// Resolves the row's deliveries, calls `Fanout` for each while the row is still `pending`, then
 /// marks the row `published`. The caller commits afterwards: a failure or a crash between Fanout
 /// and the commit leaves the row `pending`, so the event is re-sent (at least once), never lost.
+///
+/// Only the handler runs in a savepoint, so its error leaves the batch's transaction usable. A
+/// read-only savepoint takes no subtransaction id; one that wrote for each of 100 rows would pass
+/// the 64 PostgreSQL caches per backend and slow every other session's snapshots until the commit.
 async fn deliver(
     tx: &mut Transaction<'_, Postgres>,
     row: &ClaimedOutboxRow,
@@ -214,7 +219,17 @@ async fn deliver(
             let handler = router
                 .handler(&row.aggregate_type)
                 .ok_or_else(|| OutboxError::UnknownAggregate(row.aggregate_type.clone()))?;
-            handler.deliveries(tx, row).await?
+            let mut savepoint = (&mut **tx).begin().await?;
+            match handler.deliveries(&mut savepoint, row).await {
+                Ok(deliveries) => {
+                    savepoint.commit().await?;
+                    deliveries
+                }
+                Err(err) => {
+                    savepoint.rollback().await?;
+                    return Err(err);
+                }
+            }
         }
         DeliveryMode::Targeted => {
             let (org_id, user_id) = row
