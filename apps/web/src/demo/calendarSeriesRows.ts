@@ -28,6 +28,31 @@ export interface TimeWindow {
   toMs: number;
 }
 
+/**
+ * The stored record of an exception: a copy of its master with the series fields cleared, naming the
+ * occurrence it replaces. Both the `this` edit and the seeded fixture exceptions build records this way.
+ */
+export function exceptionRecordOf(
+  master: CalendarEventRecord,
+  instantKey: string | null,
+  id: string,
+  slotSeq: string,
+  now: string,
+): CalendarEventRecord {
+  return {
+    ...master,
+    id,
+    slotSeq,
+    attendees: master.attendees.map((a) => ({ ...a })),
+    conference: master.conference ? { ...master.conference } : null,
+    createdAt: now,
+    updatedAt: now,
+    rrule: null,
+    seriesId: master.id,
+    recurrenceInstanceStart: instantKey,
+  };
+}
+
 /** A record without the series fields reads as a single event. */
 export function hasRule<T extends { rrule?: string | null }>(ev: T): ev is T & { rrule: string } {
   return typeof ev.rrule === 'string';
