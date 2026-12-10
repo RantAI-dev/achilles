@@ -1,5 +1,7 @@
 //! Fixture tests for `room-media.json`: the digests, the seeded-room rule, and the skip when
 //! `calendar.json` is absent. Split from `fixtures_tests.rs` to keep that file under the size limit.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
