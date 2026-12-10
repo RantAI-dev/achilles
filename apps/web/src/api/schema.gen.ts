@@ -725,7 +725,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Issues a short-lived download URL for one photo or video. The response is `no-store`. */
+        /**
+         * Issues a short-lived download URL for one photo or video, or for its thumbnail with
+         *     `variant=thumbnail`. Each download, thumbnail or not, writes one `blob.download_issued` audit
+         *     row, like chat attachments. The response is `no-store`.
+         */
         get: operations["download_media"];
         put?: never;
         post?: never;
@@ -1966,6 +1970,8 @@ export interface components {
         /** @description Request body to attach a ready upload to a room. */
         AttachMediaRequest: {
             blobId: string;
+            /** @description A small copy of the photo, made by the browser. Null or absent means none. */
+            thumbnailBlobId?: string | null;
         };
         /** @description Attachment metadata on a message. */
         AttachmentResponse: {
@@ -3000,6 +3006,8 @@ export interface components {
             blobId: string;
             contentType: string;
             createdAt: string;
+            /** @description True when the browser uploaded a small copy; `variant=thumbnail` downloads it. */
+            hasThumbnail: boolean;
             id: string;
             isCover: boolean;
             /** @example image */
@@ -6291,7 +6299,10 @@ export interface operations {
     };
     download_media: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description original (default) or thumbnail */
+                variant?: string;
+            };
             header?: never;
             path: {
                 /** @description Meeting room id */
@@ -6314,7 +6325,7 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadBlobResponse"];
                 };
             };
-            /** @description Invalid path id */
+            /** @description Invalid path id or variant */
             400: {
                 headers: {
                     [name: string]: unknown;
