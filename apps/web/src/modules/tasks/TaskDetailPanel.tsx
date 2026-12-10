@@ -8,6 +8,7 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import { WORKSPACE_TODAY_ISO, addDaysIso, isTaskOverdue } from '../../lib/taskDates';
+import { isEnterToSend } from '../../lib/enterToSend';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskIssueType, TaskItem, TaskPriority, TaskSprint, TaskStatus } from '../../types/achilles';
 import { GrowingText, Person, Prop, Section } from './taskDetailParts';
@@ -374,7 +375,7 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (isEnterToSend(e)) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
                 }

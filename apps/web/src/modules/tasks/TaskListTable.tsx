@@ -193,8 +193,10 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
       id: 'due',
       header: 'Due',
       width: 88,
-      // Undated tasks sort last.
-      sortValue: (t) => t.dueDate || '9999',
+      sortValue: (t) => t.dueDate,
+      // Undated tasks stay last both ways; the same day falls back to priority, most urgent first.
+      sortLast: (t) => !t.dueDate,
+      sortThen: (t) => PRIORITY_RANK[t.priority],
       cell: (t) => {
         const late = isTaskOverdue(t.dueDate, t.completed, t.status);
         return (

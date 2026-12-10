@@ -48,6 +48,41 @@ describe('DataTable', () => {
     expect(screen.queryByRole('button', { name: 'Pick' })).toBeNull();
   });
 
+  it('reads digits inside strings as numbers, keeps sortLast rows last both ways and breaks ties with sortThen', async () => {
+    type Item = { id: string; key: string; day: string; rank: number };
+    const items: Item[] = [
+      { id: '1', key: 'WEB-10', day: '2026-12-12', rank: 2 },
+      { id: '2', key: 'WEB-9', day: '', rank: 0 },
+      { id: '3', key: 'WEB-2', day: '2026-12-11', rank: 1 },
+      { id: '4', key: 'WEB-100', day: '2026-12-12', rank: 0 },
+    ];
+    const cols: DataColumn<Item>[] = [
+      { id: 'key', header: 'Key', sortValue: (r) => r.key, cell: (r) => r.key },
+      { id: 'day', header: 'Day', sortValue: (r) => r.day, sortLast: (r) => !r.day, sortThen: (r) => r.rank, cell: (r) => r.day },
+    ];
+    const user = userEvent.setup();
+    render(<DataTable ariaLabel="Items" rows={items} columns={cols} rowKey={(r) => r.id} />);
+
+    const key = screen.getByRole('button', { name: /Key/ });
+    await user.click(key);
+    expect(names()).toEqual(['WEB-2', 'WEB-9', 'WEB-10', 'WEB-100']);
+    await user.click(key);
+    expect(names()).toEqual(['WEB-100', 'WEB-10', 'WEB-9', 'WEB-2']);
+    await user.click(key);
+
+    const day = screen.getByRole('button', { name: /Day/ });
+    await user.click(day);
+    expect(names()).toEqual(['WEB-2', 'WEB-100', 'WEB-10', 'WEB-9']);
+    await user.click(day);
+    expect(names()).toEqual(['WEB-100', 'WEB-10', 'WEB-2', 'WEB-9']);
+  });
+
+  it('keeps the labels of a headerless table for screen readers but out of the tab order', () => {
+    render(<DataTable ariaLabel="Things" rows={rows} columns={columns} rowKey={(r) => r.id} headerless />);
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toBeTruthy();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
   it('shows the empty message when there are no rows', () => {
     render(<DataTable ariaLabel="Things" rows={[]} columns={columns} rowKey={(r) => r.id} empty="Nothing here" />);
     expect(screen.getByText('Nothing here')).toBeTruthy();
