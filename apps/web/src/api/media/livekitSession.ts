@@ -20,6 +20,8 @@ type AnyParticipant = Room['localParticipant'] | NonNullable<ReturnType<Room['re
 
 const REACTION_TTL_MS = 4000;
 const MAX_REACTIONS = 20;
+const LEAVE_FLUSH_MS = 150;
+const LEAVE_GOODBYE_BUDGET_MS = 450;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -522,14 +524,18 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           clearReactionTimers();
           clearPresenceTimers();
           // Say goodbye while still connected; bounded so a stuck send never blocks the leave.
+          // publishData resolves once the packet is queued, and the leave request on the signal
+          // socket can reach the server first and drop it, so give the data channel a moment.
           try {
             await Promise.race([
-              room.localParticipant.publishData(
-                encoder.encode(JSON.stringify({ state: 'left' })),
-                { reliable: true, topic: MEDIA_TOPICS.presence }
-              ),
+              room.localParticipant
+                .publishData(encoder.encode(JSON.stringify({ state: 'left' })), {
+                  reliable: true,
+                  topic: MEDIA_TOPICS.presence,
+                })
+                .then(() => new Promise<void>((resolve) => setTimeout(resolve, LEAVE_FLUSH_MS))),
               new Promise<void>((resolve) => {
-                setTimeout(resolve, 300);
+                setTimeout(resolve, LEAVE_GOODBYE_BUDGET_MS);
               }),
             ]);
           } catch {
