@@ -261,3 +261,84 @@ async fn concurrent_requests_with_one_key_and_other_bodies_make_one_group() {
     assert_eq!(rows, 1);
     f.finish().await;
 }
+
+fn group_with(name: &str, member: Uuid) -> CreateChannelInput {
+    CreateChannelInput {
+        name: name.to_owned(),
+        description: String::new(),
+        member_ids: vec![member.to_string()],
+        is_external: false,
+    }
+}
+
+#[tokio::test]
+async fn a_replay_after_the_creator_left_is_not_found_and_makes_no_group() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let bob = f.create_user(org_id, "member", "Bob").await;
+    let ca = caller(org_id, alice, OrgRole::Member);
+
+    let first = f
+        .service
+        .create_channel_with_key(&ca, group_with("Leave replay", bob), Some("leave-key-1"))
+        .await
+        .unwrap();
+    let group_id = id_of(&first);
+
+    f.service
+        .leave_conversation_with_handover(&ca, group_id, Some(bob))
+        .await
+        .unwrap();
+
+    let replay = f
+        .service
+        .create_channel_with_key(&ca, group_with("Leave replay", bob), Some("leave-key-1"))
+        .await;
+    assert!(
+        matches!(replay, Err(MessageError::NotFound)),
+        "got {replay:?}"
+    );
+    assert_eq!(rows_named(&f, org_id, "Leave replay").await, 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_replay_after_the_group_was_dissolved_is_not_found_and_makes_no_group() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let bob = f.create_user(org_id, "member", "Bob").await;
+    let ca = caller(org_id, alice, OrgRole::Member);
+
+    let first = f
+        .service
+        .create_channel_with_key(
+            &ca,
+            group_with("Dissolve replay", bob),
+            Some("dissolve-key-1"),
+        )
+        .await
+        .unwrap();
+    let group_id = id_of(&first);
+
+    f.service
+        .dissolve_conversation(&ca, group_id)
+        .await
+        .unwrap();
+
+    let replay = f
+        .service
+        .create_channel_with_key(
+            &ca,
+            group_with("Dissolve replay", bob),
+            Some("dissolve-key-1"),
+        )
+        .await;
+    assert!(
+        matches!(replay, Err(MessageError::NotFound)),
+        "got {replay:?}"
+    );
+    assert_eq!(rows_named(&f, org_id, "Dissolve replay").await, 1);
+    f.finish().await;
+}
