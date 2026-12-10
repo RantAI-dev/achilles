@@ -199,6 +199,7 @@ async function runOnce(
 
 interface ResentCase {
   type: string;
+  label?: string;
   seed: Seed;
   data: Record<string, unknown>;
   check: (snap: Snapshot) => void;
@@ -218,6 +219,7 @@ const CASES: ResentCase[] = [
   },
   {
     type: 'notification.created',
+    label: 'notification.created (calendar source)',
     seed: { unreadCount: 0, all: [], unreadOnly: [] },
     data: {
       notification: makeNotification({
@@ -277,7 +279,7 @@ const CASES: ResentCase[] = [
 
 describe('notification resent frames (same event.id twice changes nothing)', () => {
   for (const c of CASES) {
-    it(`${c.type}: sent twice has the same effect as sent once`, async () => {
+    it(`${c.label ?? c.type}: sent twice has the same effect as sent once`, async () => {
       const once = await runOnce(c.seed, c.type, c.data, 1);
       const twice = await runOnce(c.seed, c.type, c.data, 2);
       expect(twice).toEqual(once);
