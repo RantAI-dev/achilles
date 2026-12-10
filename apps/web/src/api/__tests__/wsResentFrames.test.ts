@@ -74,6 +74,22 @@ describe('createBrowserWs resent event frames', () => {
     fake.ws.disconnect();
   });
 
+  it('W6: an event id received with no handler subscribed still reaches a handler subscribed later', async () => {
+    const fake = createFakeBrowserWs();
+    const socket = await fake.connectAndOpen();
+    const frame = eventFrame('ev-1');
+    // No handler yet: the frame passes through and its id must not be recorded as seen.
+    socket.receive(frame);
+    const frames: unknown[] = [];
+    fake.ws.onFrame((f) => frames.push(f));
+    // The resent id reaches the late handler, and only from here is the id deduped.
+    socket.receive(frame);
+    expect(frames).toEqual([frame]);
+    socket.receive(frame);
+    expect(frames).toEqual([frame]);
+    fake.ws.disconnect();
+  });
+
   it('W5: after 1,000 newer distinct ids, the oldest id is delivered again', async () => {
     const fake = createFakeBrowserWs();
     const frames: unknown[] = [];
