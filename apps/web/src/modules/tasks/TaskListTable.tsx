@@ -23,6 +23,8 @@ export interface TaskListTableProps {
   showProject?: boolean;
   /** Columns added after Points, such as the backlog's sprint. */
   extraColumns?: DataColumn<TaskItem>[];
+  /** Column ids to leave out, for a list where another column already says the same thing. */
+  omitColumns?: string[];
   /** For a table stacked under another with the same columns (backlog sections). */
   headerless?: boolean;
   ariaLabel?: string;
@@ -64,7 +66,7 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
 };
 
 /** Tasks as one-line rows on the shared table: Key · Title · Project · Type · Status · Priority · Assignee · Due · Points. */
-export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], headerless, ariaLabel = 'Tasks', showDone = true }) => {
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], headerless, ariaLabel = 'Tasks', showDone = true }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
@@ -80,7 +82,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
       cell: (t) => <CompleteCheck checked={t.completed} label={t.title} onToggle={() => onToggle(t.id)} />,
     };
 
-  const columns: DataColumn<TaskItem>[] = [
+  const allColumns: DataColumn<TaskItem>[] = [
     ...(showDone ? [doneColumn] : []),
     {
       id: 'key',
@@ -220,6 +222,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
     },
     ...extraColumns,
   ];
+  const columns = allColumns.filter((c) => !omitColumns.includes(c.id));
 
   return (
     <div ref={box}>

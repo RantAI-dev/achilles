@@ -938,6 +938,7 @@ export const TasksModule: React.FC = () => {
                   onToggle={toggleTask}
                   showDone={false}
                   extraColumns={[provenanceColumn(projects, getUserById)]}
+                  omitColumns={['assignee', 'points']}
                   empty={
                     scopedProject ? (
                       <span className="inline-flex flex-col items-center gap-2">
