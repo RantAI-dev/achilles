@@ -148,7 +148,12 @@ pub async fn process_outbox_batch(
         } else {
             Outcome::Retry(row, failure)
         };
-        if outcome.record(&mut *tx).await.is_err() {
+        if let Err(err) = outcome.record(&mut *tx).await {
+            tracing::warn!(
+                outbox_id = %row.id,
+                error = %err,
+                "recording an outbox retry broke the batch transaction"
+            );
             abandon_batch(pool, tx, recorded, outcome).await?;
             return Ok(rows.len());
         }
@@ -166,6 +171,12 @@ enum Outcome<'a> {
 }
 
 impl Outcome<'_> {
+    fn row(&self) -> &ClaimedOutboxRow {
+        match self {
+            Self::Retry(row, _) | Self::FailedClosed(row) => row,
+        }
+    }
+
     async fn record(&self, executor: impl PgExecutor<'_>) -> Result<(), OutboxError> {
         match self {
             Self::Retry(row, err) => record_outbox_retry(executor, row, err).await,
@@ -193,10 +204,19 @@ async fn abandon_batch(
 ) -> Result<(), OutboxError> {
     drop(tx);
     recorded.push(last);
+    // Every write is tried: one failure must not leave the rows after it without their attempt.
+    let mut first_err = None;
     for outcome in &recorded {
-        outcome.record(pool).await?;
+        if let Err(err) = outcome.record(pool).await {
+            tracing::error!(
+                outbox_id = %outcome.row().id,
+                error = %err,
+                "could not record an outbox retry after the batch rolled back"
+            );
+            first_err.get_or_insert(err);
+        }
     }
-    Ok(())
+    first_err.map_or(Ok(()), Err)
 }
 
 /// How a row's delivery failed: `Row` leaves the batch's transaction usable, `Aborted` does not.
