@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { PanelLeft } from 'lucide-react';
 import { AchillesLogo } from '../ui/AchillesLogo';
 import { MotionConfig, Reorder } from 'motion/react';
@@ -9,7 +9,7 @@ import { Tooltip } from '../ui/tooltip';
 import { ProfileMenu } from './ProfileMenu';
 import { RailAppsMenu } from './RailAppsMenu';
 import { DEFAULT_RAIL_ORDER, RAIL_ITEMS, type RailItem } from './railItems';
-import { mergeShownOrder, useRailPrefs } from './railPrefs';
+import { mergeShownOrder, moduleAfterHiding, moveShownApp, useRailPrefs } from './railPrefs';
 import { useModuleMenu } from './useModuleMenu';
 import { useShellModules } from './useShellModules';
 
@@ -42,6 +42,36 @@ export const AppRail: React.FC = () => {
   // A drag that ends on an icon must not also open that module.
   const draggingRef = useRef(false);
   const railRef = useRef<HTMLElement>(null);
+  // Alt+Arrow reorder: the icon keeps focus after it moves, and the new place is announced.
+  const focusIdRef = useRef<ModuleId | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  useLayoutEffect(() => {
+    const id = focusIdRef.current;
+    if (!id) return;
+    focusIdRef.current = null;
+    railRef.current?.querySelector<HTMLElement>(`[data-rail-app="${id}"]`)?.focus();
+  });
+
+  const moveByKey = (id: ModuleId, delta: number) => {
+    const next = moveShownApp(rail.shown, id, delta);
+    if (!next) return;
+    focusIdRef.current = id;
+    rail.setOrder(mergeShownOrder(rail.order, rail.hidden, next));
+    setAnnouncement(`${RAIL_ITEMS[id].label} moved to position ${next.indexOf(id) + 1} of ${next.length}`);
+  };
+
+  // Hiding the open app would leave its page open with nothing lit in the rail, so leave it.
+  const menuRail: typeof rail = {
+    ...rail,
+    setShown: (id, show) => {
+      rail.setShown(id, show);
+      if (show || appMode !== 'prototype' || activeModule !== id) return;
+      const target = moduleAfterHiding(id, shellModules, rail.shown);
+      if (!target) return;
+      setActiveModule(target);
+      if (target === 'home') setHomeInConversation(false);
+    },
+  };
 
   // Only unread messages earn a rail badge; open tasks and approvals are counted in their module menu.
   const getUnread = (id: ModuleId): number => {
@@ -61,7 +91,7 @@ export const AppRail: React.FC = () => {
     }
   };
 
-  const renderNavItem = ({ id, label, Icon }: RailItem) => {
+  const renderNavItem = ({ id, label, Icon }: RailItem, reorderable = false) => {
     const active = appMode === 'prototype' && activeModule === id;
     const unread = getUnread(id);
     return (
@@ -71,6 +101,17 @@ export const AppRail: React.FC = () => {
           onClick={() => {
             if (!draggingRef.current) setActiveModule(id);
           }}
+          data-rail-app={id}
+          onKeyDown={
+            reorderable
+              ? (e) => {
+                  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                  e.preventDefault();
+                  moveByKey(id, e.key === 'ArrowUp' ? -1 : 1);
+                }
+              : undefined
+          }
+          aria-keyshortcuts={reorderable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
           aria-label={unread > 0 ? `${label}, ${numberFormat.format(unread)} unread` : label}
           aria-current={active ? 'page' : undefined}
           className="group h-10 w-11 shrink-0 grid place-items-center rounded-xl outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
@@ -171,7 +212,7 @@ export const AppRail: React.FC = () => {
                 whileDrag={{ scale: 1.08, zIndex: 1 }}
                 className="relative cursor-grab active:cursor-grabbing"
               >
-                {renderNavItem(RAIL_ITEMS[id])}
+                {renderNavItem(RAIL_ITEMS[id], true)}
               </Reorder.Item>
             ))}
           </Reorder.Group>
@@ -180,7 +221,7 @@ export const AppRail: React.FC = () => {
           <RailAppsMenu
             open={appsOpen}
             onOpenChange={setAppsOpen}
-            rail={rail}
+            rail={menuRail}
             onOpenApp={(id) => {
               setAppMode('prototype');
               setActiveModule(id);
@@ -192,6 +233,10 @@ export const AppRail: React.FC = () => {
         <div className="flex-1 min-h-2" />
         {showAdmin && renderNavItem(RAIL_ITEMS.admin)}
       </nav>
+
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
 
       <ProfileMenu />
     </aside>
