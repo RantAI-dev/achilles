@@ -80,8 +80,8 @@ const Row: React.FC<{
 };
 
 /**
- * Settings → Bottom bar, a page of its own over the side drawer: how many entries fit, their order
- * and which are shown, with a preview drawn by the bar itself. "‹ Settings" returns to the drawer.
+ * You → Bottom bar, a page of its own over the profile page: how many entries fit, their order
+ * and which are shown, with a preview drawn by the bar itself. "‹ You" returns to the profile.
  */
 export const PhoneBarSettings: React.FC<{
   open: boolean;
@@ -124,7 +124,7 @@ export const PhoneBarSettings: React.FC<{
     <PhonePage
       open={open}
       onOpenChange={onOpenChange}
-      back="Settings"
+      back="You"
       title="Bottom bar"
       description="Choose how many apps fit on the bar, their order and which ones show"
       openerRef={openerRef}

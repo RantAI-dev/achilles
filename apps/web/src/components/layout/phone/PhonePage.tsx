@@ -2,22 +2,25 @@ import React from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { Drawer } from 'vaul';
 import { usePhoneBack } from '../../../lib/usePhoneBack';
+import { ignoreTapsAbove } from './overSheets';
 
 /**
- * A full page that slides in from the right over the side drawer (Bottom bar). "‹ back", a swipe
- * right, Esc or browser back returns to the drawer, which is still open underneath.
+ * A full page that slides in from the right over the side drawer (You, Bottom bar). "‹ back", a
+ * swipe right, Esc or browser back returns to whatever opened it, which is still open underneath.
  */
 export const PhonePage: React.FC<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Where the back button returns to, e.g. "Settings". */
+  /** Where the back button returns to, e.g. "Menu". */
   back: string;
   title: string;
+  /** The page shows its title another way (the profile's name), so the heading is for screen readers only. */
+  titleHidden?: boolean;
   description: string;
   /** The row that opened the page, which gets focus back. */
   openerRef: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
-}> = ({ open, onOpenChange, back, title, description, openerRef, children }) => {
+}> = ({ open, onOpenChange, back, title, titleHidden = false, description, openerRef, children }) => {
   usePhoneBack(open, () => onOpenChange(false));
 
   return (
@@ -26,6 +29,7 @@ export const PhonePage: React.FC<{
         {/* Radix hangs the scroll lock on the overlay: without one the sidebar's lock stays on top and eats every scroll here. */}
         <Drawer.Overlay className="fixed inset-0 z-50 bg-transparent" />
         <Drawer.Content
+          onPointerDownOutside={ignoreTapsAbove}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
             // A pick on the page may already have focus where it led, such as the search field.
@@ -41,7 +45,9 @@ export const PhonePage: React.FC<{
               <ChevronLeft aria-hidden="true" className="h-5 w-5" />
               {back}
             </Drawer.Close>
-            <Drawer.Title className="mt-1 mb-4 text-[24px] font-semibold tracking-tight text-foreground">{title}</Drawer.Title>
+            <Drawer.Title className={titleHidden ? 'sr-only' : 'mt-1 mb-4 text-[24px] font-semibold tracking-tight text-foreground'}>
+              {title}
+            </Drawer.Title>
             <Drawer.Description className="sr-only">{description}</Drawer.Description>
             {children}
           </div>

@@ -177,6 +177,8 @@ export const TasksSidebarSection: React.FC = () => {
                     <span
                       className={cn(
                         'ml-auto shrink-0 text-xs tabular-nums text-fg-3 transition-opacity duration-150',
+                        // Touch has no hover, so the gear stays shown: the count steps left of it instead of under it.
+                        canManage && '[@media(hover:none)]:mr-7',
                         canManage && 'group-hover:opacity-0 group-focus-within:opacity-0'
                       )}
                     >
