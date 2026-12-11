@@ -6,7 +6,8 @@ import { PHONE_QUERY } from '../../../lib/phone';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../ui/tooltip';
 import { AchillesShell } from '../AchillesShell';
-import { isTextEntry } from '../phone/usePhoneComposing';
+import { isTextEntry, usePhoneComposing } from '../phone/usePhoneComposing';
+import { setActiveConversationId } from '../../../modules/chat/state/chatNav';
 
 const originalMatchMedia = window.matchMedia;
 const MODULES = ['home', 'calendar', 'chat', 'mail', 'tasks', 'copilot', 'search'];
@@ -38,13 +39,24 @@ function mountShell(path: string) {
   );
 }
 
-/** The floating button; the top bar's own Copilot button is hidden by CSS below `md`. */
-const floatingCopilot = () =>
-  screen.queryAllByRole('button', { name: 'Copilot' }).find((b) => b.className.includes('absolute')) ?? null;
+/** The floating button; the top bar's own Copilot button ("Copilot") is hidden by CSS below `md`. */
+const floatingCopilot = () => screen.queryByRole('button', { name: 'Open Copilot' });
 
 afterEach(() => {
+  act(() => setActiveConversationId(null));
   window.matchMedia = originalMatchMedia;
 });
+
+/** Renders a field the test can remove while it has focus, next to the hook's answer. */
+function ComposingProbe({ field }: { field: boolean }) {
+  const composing = usePhoneComposing();
+  return (
+    <>
+      {field && <input aria-label="Reply" />}
+      <output aria-label="composing">{String(composing)}</output>
+    </>
+  );
+}
 
 describe('phone Copilot button', () => {
   it('floats on every app page on a phone, Home included', () => {
@@ -72,6 +84,44 @@ describe('phone Copilot button', () => {
     act(() => search.blur());
     fireEvent.focusOut(search);
     await waitFor(() => expect(floatingCopilot()).not.toBeNull());
+  });
+
+  it('steps aside inside a chat conversation and while composing mail', async () => {
+    setPhone(true);
+    const { unmount } = mountShell('/chat');
+    expect(floatingCopilot()).not.toBeNull();
+    act(() => setActiveConversationId('conv-under-test'));
+    await waitFor(() => expect(floatingCopilot()).toBeNull());
+    act(() => setActiveConversationId(null));
+    await waitFor(() => expect(floatingCopilot()).not.toBeNull());
+    unmount();
+
+    mountShell('/mail');
+    fireEvent.click((await screen.findAllByRole('button', { name: /Compose/ }, { timeout: 4000 }))[0]);
+    await waitFor(() => expect(floatingCopilot()).toBeNull());
+  });
+
+  it('comes back when the focused field is removed, which fires no focusout in WebKit', async () => {
+    const wrap = (field: boolean) => (
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <ComposingProbe field={field} />
+      </AchillesProvider>
+    );
+    const { rerender } = render(wrap(true));
+    act(() => screen.getByRole('textbox', { name: 'Reply' }).focus());
+    await waitFor(() => expect(screen.getByRole('status', { name: 'composing' }).textContent).toBe('true'));
+    rerender(wrap(false));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'composing' }).textContent).toBe('false'));
+  });
+
+  it('opens the Copilot sheet and moves focus into it', async () => {
+    setPhone(true);
+    mountShell('/tasks');
+    const button = floatingCopilot()!;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(button);
+    const sheet = await screen.findByRole('region', { name: 'Copilot' });
+    await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
   });
 
   it('counts text fields and editors as keyboard entry, not checkboxes or buttons', () => {

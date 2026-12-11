@@ -154,7 +154,7 @@ export const AchillesShell: React.FC = () => {
         <MeetingRosterSync />
         <CallsProvider>
           {/* Rail and top bar sit on the tinted canvas; work sits on inset panels (direction C). */}
-          <div className="h-dvh w-screen overflow-hidden flex bg-canvas text-foreground">
+          <div className="h-dvh w-screen overflow-hidden flex bg-canvas text-foreground pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:pb-[env(safe-area-inset-bottom)]">
             <AppRail />
             <div className="flex-1 min-w-0 flex flex-col">
               <TopBar />

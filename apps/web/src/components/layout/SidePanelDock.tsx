@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useMediaQuery } from '../../lib/useMediaQuery';
+import { useIsPhone } from '../../lib/phone';
 import { Tooltip } from '../ui/tooltip';
 
 const MIN_WIDTH = 320;
@@ -51,7 +51,8 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
   // Keeps the content mounted while the panel slides shut, then drops it.
   const [present, setPresent] = useState(open);
   const drag = useRef<{ x0: number; w0: number; moved: boolean } | null>(null);
-  const sheet = useMediaQuery('(max-width: 767px)');
+  const sheet = useIsPhone();
+  const sheetRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -61,6 +62,23 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
     const t = window.setTimeout(() => setPresent(false), SLIDE_MS);
     return () => window.clearTimeout(t);
   }, [open]);
+
+  // A sheet covers the page and whatever opened it, so focus moves into it (its first field, or the
+  // sheet itself) and goes back to the opener when it closes, for Esc and screen readers.
+  useEffect(() => {
+    if (!sheet || !open) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = requestAnimationFrame(() => {
+      const el = sheetRef.current;
+      if (!el || el.contains(document.activeElement)) return;
+      const field = el.querySelector<HTMLElement>('textarea:not([disabled]), input:not([type="hidden"]):not([disabled])');
+      (field ?? el).focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (opener?.isConnected && sheetRef.current?.contains(document.activeElement)) opener.focus({ preventScroll: true });
+    };
+  }, [sheet, open]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -119,8 +137,10 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
       >
         {present && (
           <section
+            ref={sheetRef}
+            tabIndex={-1}
             aria-label={label}
-            className="h-full flex flex-col overflow-hidden rounded-t-[22px] bg-background pb-[env(safe-area-inset-bottom)] shadow-[0_0_0_1px_var(--panel-ring),0_-12px_40px_-16px_rgb(16_24_64/0.3)]"
+            className="h-full flex flex-col overflow-hidden rounded-t-[22px] outline-none bg-background pb-[env(safe-area-inset-bottom)] shadow-(--sheet-shadow)"
           >
             {children}
           </section>

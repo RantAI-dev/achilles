@@ -9,8 +9,10 @@ export const PhoneCopilotButton: React.FC = () => {
   return (
     <button
       type="button"
+      aria-label="Open Copilot"
+      aria-expanded={copilotOpen}
       onClick={() => setCopilotOpen(true)}
-      className="absolute right-4 bottom-[calc(var(--phone-tab-clear,18px)-2px)] z-30 h-11 inline-flex items-center gap-1.5 rounded-full bg-background pl-3.5 pr-4 text-[15px] font-medium text-ai shadow-[0_0_0_1px_var(--border),0_8px_24px_-8px_rgb(16_24_64/0.28)] transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="absolute right-4 bottom-[calc(var(--phone-tab-clear,calc(env(safe-area-inset-bottom)+18px))-2px)] z-30 h-11 inline-flex items-center gap-1.5 rounded-full bg-background pl-3.5 pr-4 text-[15px] font-medium text-ai shadow-(--float-shadow) transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Sparkles aria-hidden="true" className="h-[18px] w-[18px]" />
       Copilot

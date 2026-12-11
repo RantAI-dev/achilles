@@ -6,7 +6,7 @@ const TEXT_INPUTS = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'numbe
 
 /** Whether this element brings up the on-screen keyboard when focused. */
 export function isTextEntry(el: Element | null): boolean {
-  if (!el) return false;
+  if (!el || !el.isConnected) return false;
   if (el instanceof HTMLTextAreaElement) return !el.readOnly;
   if (el instanceof HTMLInputElement) return TEXT_INPUTS.has(el.getAttribute('type') ?? '') && !el.readOnly;
   return el instanceof HTMLElement && el.isContentEditable;
@@ -33,6 +33,23 @@ export function usePhoneComposing(): boolean {
       document.removeEventListener('focusout', onOut);
     };
   }, []);
+
+  // Removing a focused field fires no focusout in WebKit, and on iOS tapping a button does not move
+  // focus, so leaving a conversation or sending mail can strand `typing`. Read focus again when the
+  // screen changes, and while a field has focus, whenever it leaves the page.
+  useEffect(() => {
+    setTyping(isTextEntry(document.activeElement));
+  }, [activeModule, activeConversationId, composeMailOpen]);
+
+  useEffect(() => {
+    if (!typing) return;
+    const field = document.activeElement;
+    const observer = new MutationObserver(() => {
+      if (!field?.isConnected) setTyping(isTextEntry(document.activeElement));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [typing]);
 
   const inConversation = activeModule === 'chat' && Boolean(activeConversationId);
   return typing || inConversation || composeMailOpen;
