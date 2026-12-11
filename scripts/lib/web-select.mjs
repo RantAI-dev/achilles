@@ -20,7 +20,8 @@
 //     (through the import graph of apps/web/src, relative imports, dynamic imports and
 //     the tsconfig `@/` alias included);
 //   - any other file that can affect the web tests (shared code under apps/web/, the
-//     gate scripts under scripts/, the two docs the web part syncs) selects ALL;
+//     gate scripts under scripts/, the gate config under .github/, .agents/ and
+//     .githooks/, the two docs the web part syncs) selects ALL;
 //   - a file that cannot affect the web tests through imports is ignored here, which
 //     is safe only because of the next rule;
 //   - additionally, every test file that reads files from disk (it scans apps/web/src
@@ -96,6 +97,8 @@ for (const f of changed) {
   }
   if (f.startsWith('apps/web/')) all(`${f} is outside a module`);
   if (f.startsWith('scripts/')) all(`${f} is a gate script`);
+  // check.sh runs every part for these, so the web part must not select no tests.
+  if (f.startsWith('.github/') || f.startsWith('.agents/') || f.startsWith('.githooks/')) all(`${f} is gate configuration`);
   if (f === 'docs/REQUIREMENTS.md' || f === 'docs/ARCHITECTURE.md') all(`${f} is synced into the web tests`);
   // Anything else (Rust, contracts, docs, deploy) reaches no web test through an
   // import. It can still reach one by path: the disk-reading tests selected below
