@@ -12,6 +12,8 @@ mod outbox_batch;
 mod outbox_panic;
 #[path = "postgres/outbox_set_aside.rs"]
 mod outbox_set_aside;
+#[path = "postgres/outbox_two_dispatchers.rs"]
+mod outbox_two_dispatchers;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
