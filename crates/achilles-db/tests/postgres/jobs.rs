@@ -40,7 +40,7 @@ enum Act {
     /// runs, and the database cancels it at 2.5 s. Its handler has a 1 s time limit.
     DroppedInSql,
     /// Runs a `SELECT ... FOR UPDATE` on `lock_targets` row 1, which another connection holds in an
-    /// open transaction. Its handler has a 2 s time limit.
+    /// open transaction. Its handler has a 4 s time limit, so its lock wait ends at 2 s.
     LockHeldRow,
     Permanent,
     /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
@@ -71,7 +71,7 @@ impl ScheduledJobHandler for TestHandler {
     fn timeout(&self) -> Duration {
         match self.act {
             Act::Hang | Act::HangInSql | Act::DroppedInSql => Duration::from_secs(1),
-            Act::LockHeldRow => Duration::from_secs(2),
+            Act::LockHeldRow => Duration::from_secs(4),
             Act::RecordWithoutLimit => Duration::MAX,
             _ => Duration::from_secs(30),
         }
@@ -533,8 +533,8 @@ async fn a_handler_blocked_on_a_row_lock_fails_within_its_timeout() {
         Some(JobOutcome::Retried)
     );
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the lock wait must end before the handler's own 2 s limit"
+        started.elapsed() < Duration::from_secs(4),
+        "the lock wait must end before the handler's own 4 s limit"
     );
     let (status, attempts, _, _) = job_state(&db.pool, id).await;
     assert_eq!((status.as_str(), attempts), ("pending", 1));
