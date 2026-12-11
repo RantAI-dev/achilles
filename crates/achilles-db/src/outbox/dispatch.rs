@@ -5,9 +5,11 @@
 //! A row whose outcome cannot be recorded even outside the batch is set aside in memory and
 //! skipped by `claim` until its hold expires, so the rows behind it still go out. The hold backs
 //! off from 60s to 600s; when it passes, the owed attempt is stored first and only then is the
-//! row sent again, and after ten refusals by the database the row is closed in this process
-//! instead of being sent again. It stays `pending` in the database, so a restart tries it
-//! again.
+//! row sent again. The first set-aside of a row counts whatever caused it. After that only a
+//! refusal by the database (SQLSTATE classes 22, 23, 27 and P0) moves the row toward closing,
+//! and a row that reaches its tenth set-aside is closed in this process instead of being sent
+//! again. Any other error holds the row without counting it toward closing, and never closes
+//! it. It stays `pending` in the database, so a restart tries it again.
 //!
 //! Every UPDATE the dispatcher makes is guarded by `status = 'pending'`, so an outcome recorded
 //! after a rolled-back batch cannot overwrite a row another dispatcher has since published,
@@ -441,9 +443,9 @@ fn refuses_outcome(err: &OutboxError) -> bool {
 /// Rolls the batch back and records, outside it, what the rollback undid plus `last`.
 ///
 /// The writes are guarded by `status = 'pending'`: a row another dispatcher settled after this
-/// batch rolled back matches no row, which is logged at info and not set aside — it is settled,
-/// not stuck. A write that fails even here sets its row aside in `set_aside` and is logged once
-/// at error: PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and
+/// batch rolled back matches no row. That is logged at info and not set aside, because the row
+/// is settled, not stuck. A write that fails even here sets its row aside in `set_aside` and is
+/// logged once at error: PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and
 /// returning the error would leave the row first in every later claim, stalling the rows behind
 /// it. A refusal by the database counts as a set-aside (see
 /// [`SetAside::set_aside_outcome_failed`]). On a row already held, any other failure is one more
