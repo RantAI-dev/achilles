@@ -113,6 +113,34 @@ async fn drop_refuse_every_update_read_only_of(pool: &PgPool) {
     .unwrap();
 }
 
+/// Makes the outcome writes of `id` fail with SQLSTATE 25006 but lets the owed-attempt write
+/// through while attempts stay below the limit, like [`refuse_outcome_updates_of`] with a
+/// failover answer instead of a row refusal.
+async fn refuse_outcome_updates_read_only_of(pool: &PgPool, id: Uuid) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_read_only_outcome_update() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'outcome read only' USING ERRCODE = 'read_only_sql_transaction'; END $$; \
+         CREATE TRIGGER refuse_read_only_outcome_updates BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = '{id}' AND (NEW.available_at IS DISTINCT FROM OLD.available_at \
+                                     OR NEW.status <> OLD.status)) \
+         EXECUTE FUNCTION refuse_read_only_outcome_update();"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Drops the trigger and function [`refuse_outcome_updates_read_only_of`] created.
+async fn drop_refuse_outcome_updates_read_only_of(pool: &PgPool) {
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS refuse_read_only_outcome_updates ON outbox_events; \
+         DROP FUNCTION IF EXISTS refuse_read_only_outcome_update();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// A clock the test advances by storing seconds into the returned counter.
 fn fake_clock() -> (Clock, Arc<AtomicU64>) {
     let start = Instant::now();
@@ -930,6 +958,102 @@ async fn a_read_only_failover_during_owed_writes_does_not_close_a_set_aside_row(
         row_state(&db.pool, stuck.id).await,
         ("published".to_owned(), 1, "targeted".to_owned(), false),
         "X is published with its one owed attempt, never failed by the failover"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_read_only_outcome_failure_counts_each_send_without_closing_the_row() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    // Outcome writes fail with 25006; owed writes land while attempts stay below 10, so every
+    // resend reaches the abandon path as a non-refusal on an already held row.
+    refuse_outcome_updates_read_only_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+    let (dispatch, sink, _second_dispatch) = log_dispatches();
+
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0, "the first outcome write was refused");
+    assert_eq!(sent_ids(&fanout), vec![stuck.id], "first send");
+    assert_eq!(row_state(&db.pool, stuck.id).await.1, 0);
+
+    // Each resend: the owed attempt of the previous send is stored first, then X is sent and
+    // its outcome fails as a non-refusal, which owes one more attempt without advancing the
+    // repeat that closes the row. The hold therefore stays at the 60 s of repeat 1.
+    let mut last_batch_at = 0_u64;
+    for cycle in 1..=9_u32 {
+        let due_at = last_batch_at + 60;
+        set_secs(&secs, due_at + 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .with_subscriber(dispatch.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.claimed, 1,
+            "cycle {cycle}: claimed after the owed write"
+        );
+        assert_eq!(
+            outcome.progressed, 1,
+            "cycle {cycle}: only the owed write recorded"
+        );
+        assert_eq!(sent_ids(&fanout), vec![stuck.id], "cycle {cycle}: resent");
+        assert_eq!(
+            row_state(&db.pool, stuck.id).await,
+            (
+                "pending".to_owned(),
+                cycle as i32,
+                "targeted".to_owned(),
+                false
+            ),
+            "cycle {cycle}: attempts stored equal the counted sends so far"
+        );
+        last_batch_at = due_at + 1;
+    }
+    // Ten sends counted (nine stored, one still owed), still pending, and never closed: a
+    // closed row would not have been resent above and would have been logged at the close.
+    let lines = sink.0.lock().unwrap().clone();
+    assert!(
+        !lines.iter().any(|line| line.contains("ERROR")
+            && line.contains("outbox row closed")
+            && line.contains(&stuck.id.to_string())),
+        "the row is not closed by non-refusals: {lines:?}"
+    );
+
+    // With the trigger gone the last owed attempt lands and the database limit fails the row:
+    // attempts reach MAX_OUTBOX_ATTEMPTS in the owed write itself, with no send and no close.
+    drop_refuse_outcome_updates_read_only_of(&db.pool).await;
+    set_secs(&secs, last_batch_at + 61);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 0, "the failed row is not claimed");
+    assert_eq!(outcome.progressed, 1, "the last owed attempt is stored");
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "the failed row is not sent again"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("failed".to_owned(), 10, "targeted".to_owned(), false),
+        "the database attempt limit fails the row"
+    );
+    let lines = sink.0.lock().unwrap().clone();
+    assert!(
+        !lines.iter().any(|line| line.contains("ERROR")
+            && line.contains("outbox row closed")
+            && line.contains(&stuck.id.to_string())),
+        "the row failed by the limit, not by closing: {lines:?}"
     );
     db.finish().await;
 }
