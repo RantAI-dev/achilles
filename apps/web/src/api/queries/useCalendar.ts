@@ -9,6 +9,7 @@ import {
   cancelEvent,
   proposeEventTime,
   removeEventConference,
+  removeEventFromCalendar,
   rsvpEvent,
   type ProposeTimeRequest,
   type RsvpAnswer,
@@ -105,16 +106,20 @@ export function useRooms(options?: { enabled?: boolean; includeArchived?: boolea
   );
 }
 
-/** The caller's own and invited events overlapping the window. */
-export function useCalendarEvents(window: CalendarWindow, options?: { enabled?: boolean }) {
+/**
+ * The caller's own and invited events overlapping the window. `includeCancelled` rides in the
+ * cache key, so a live-only consumer on the same window never gets the cancelled-inclusive list.
+ */
+export function useCalendarEvents(window: CalendarWindow, options?: { enabled?: boolean; includeCancelled?: boolean }) {
   const transport = useFeatureTransport('calendar');
   const { canAccess } = useAccess();
   const epoch = useSessionEpoch();
   const queryClient = useCalendarQueryClient();
+  const includeCancelled = options?.includeCancelled ?? false;
   return useQuery<EventResponse[]>(
     {
-      queryKey: calKeys.events(epoch, window.fromAt, window.toAt),
-      queryFn: ({ signal }) => listEvents(transport, window, signal),
+      queryKey: calKeys.events(epoch, window.fromAt, window.toAt, includeCancelled),
+      queryFn: ({ signal }) => listEvents(transport, { ...window, includeCancelled }, signal),
       enabled: (options?.enabled ?? true) && canAccess('calendar'),
     },
     queryClient
@@ -306,6 +311,16 @@ export function useCancelEvent() {
       mutationFn: ({ id, scope }: { id: string; scope?: CancelScope }) => cancelEvent(transport, id, scope),
       onSuccess: () => invalidate(),
     },
+    useCalendarQueryClient()
+  );
+}
+
+/** Hides a cancelled event from the caller's own calendar; the event list refetches on success. */
+export function useRemoveEventFromCalendar() {
+  const transport = useFeatureTransport('calendar');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    { mutationFn: (id: string) => removeEventFromCalendar(transport, id), onSuccess: () => invalidate() },
     useCalendarQueryClient()
   );
 }
