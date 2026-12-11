@@ -830,6 +830,38 @@ async fn lobby_toggle_emits_roster_only_when_admission_changes() {
     .unwrap();
     assert_roster_frames_to_all(&db, mid).await;
 
+    // Lobby on with an admitted, not-connected Bob: Bob flips to pending, frames to host and Bob.
+    let lobby_on = create_meeting(&svc, &host_c, "scheduled", "LobbyOn", &[bob], false).await;
+    let before_admission: String = sqlx::query_scalar(
+        "SELECT admission_state FROM meeting_participants WHERE meeting_id = $1 AND user_id = $2",
+    )
+    .bind(lobby_on)
+    .bind(bob)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(before_admission, "admitted");
+    svc.update_settings(
+        &host_c,
+        lobby_on,
+        UpdateMeetingSettingsInput {
+            is_locked: None,
+            is_lobby_enabled: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+    let admission: String = sqlx::query_scalar(
+        "SELECT admission_state FROM meeting_participants WHERE meeting_id = $1 AND user_id = $2",
+    )
+    .bind(lobby_on)
+    .bind(bob)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(admission, "pending");
+    assert_roster_frames_to_all(&db, lobby_on).await;
+
     // Host-only meeting: turning the lobby on flips nobody, so no roster frame.
     let solo = create_meeting(&svc, &host_c, "scheduled", "Solo", &[], false).await;
     svc.update_settings(
