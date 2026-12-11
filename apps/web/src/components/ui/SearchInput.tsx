@@ -11,6 +11,7 @@ export interface SearchInputProps {
   className?: string;
   inputClassName?: string;
   ariaLabel?: string;
+  autoFocus?: boolean;
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
 }
 
@@ -22,6 +23,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
   className,
   inputClassName,
   ariaLabel,
+  autoFocus,
   onKeyDown,
 }) => {
   return (
@@ -37,6 +39,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
+        autoFocus={autoFocus}
         placeholder={placeholder}
         aria-label={ariaLabel ?? placeholder}
         className={cn(
