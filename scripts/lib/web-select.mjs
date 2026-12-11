@@ -13,18 +13,26 @@
 // run every file without asking.
 //
 // The rule, per changed file:
-//   - a test file under apps/web/ selects itself;
+//   - a test file under apps/web/ selects itself, and every test file of its module
+//     when it sits under apps/web/src/modules/<name>/;
 //   - a file under apps/web/src/modules/<name>/ selects every test file in that module,
 //     plus every test file that imports the changed file, directly or transitively
 //     (through the import graph of apps/web/src, relative imports, dynamic imports and
 //     the tsconfig `@/` alias included);
 //   - any other file that can affect the web tests (shared code under apps/web/, the
 //     gate scripts under scripts/, the two docs the web part syncs) selects ALL;
-//   - a file that cannot affect the web tests is ignored.
+//   - a file that cannot affect the web tests through imports is ignored here, which
+//     is safe only because of the next rule;
+//   - additionally, every test file that reads files from disk (it scans apps/web/src
+//     or reads a repository file by path, as the parity tests for the Rust crates do)
+//     is always selected, because no import edge reaches it.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 const TEST_RE = /([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
+// A test file whose text touches the filesystem APIs below can break on any change,
+// imported or not (source scans, parity fixtures read by path), so it always runs.
+const DISK_RE = /\breadFileSync\b|\breaddirSync\b|\bBun\.file\s*\(|\bBun\.Glob\b|\bglobSync\b|\bglob\s*\(|\bfrom\s+['"](?:node:)?fs['"]/;
 const SCRIPT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage']);
 const PROBE_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.d.ts', '.json', '.css'];
@@ -69,14 +77,19 @@ function none(reason) {
 const modules = new Set();
 const changedTests = [];
 const seeds = [];
+let webTouched = false;
 for (const f of changed) {
   const onDisk = existsSync(path.join(root, f));
   if (TEST_RE.test(f) && f.startsWith('apps/web/')) {
+    webTouched = true;
+    const tm = f.match(/^apps\/web\/src\/modules\/([^/]+)\//);
+    if (tm) modules.add(tm[1]);
     if (onDisk) { changedTests.push(f); seeds.push(f); }
     continue;
   }
   const mod = f.match(/^apps\/web\/src\/modules\/([^/]+)\/(.+)$/);
   if (mod) {
+    webTouched = true;
     modules.add(mod[1]);
     if (onDisk) seeds.push(f);
     continue;
@@ -84,9 +97,11 @@ for (const f of changed) {
   if (f.startsWith('apps/web/')) all(`${f} is outside a module`);
   if (f.startsWith('scripts/')) all(`${f} is a gate script`);
   if (f === 'docs/REQUIREMENTS.md' || f === 'docs/ARCHITECTURE.md') all(`${f} is synced into the web tests`);
-  // Anything else (Rust, contracts, docs, deploy) cannot change a web unit test.
+  // Anything else (Rust, contracts, docs, deploy) reaches no web test through an
+  // import. It can still reach one by path: the disk-reading tests selected below
+  // read Rust sources and fixtures by path, so they run whenever the web part runs.
 }
-if (modules.size === 0 && changedTests.length === 0) none('no web-affecting change');
+if (modules.size === 0 && changedTests.length === 0 && !webTouched) none('no web-affecting change');
 
 // --- the path aliases, from the tsconfig the typechecker uses -------------------
 let aliases;
@@ -175,7 +190,21 @@ for (const rel of allFiles) {
   }
 }
 
-// --- select: the modules' own tests, the changed tests, transitive importers ----
+// --- select: module tests, changed tests, transitive importers, disk readers ---
+// Disk-reading tests are found by their text, so a new one is covered with no list
+// to keep. They run whenever the web part runs in --changed mode (this selector is
+// only asked then), because a change outside the import graph can break them.
+const diskTests = [];
+for (const rel of allFiles) {
+  if (!TEST_RE.test(rel)) continue;
+  let text;
+  try {
+    text = readFileSync(path.join(root, rel), 'utf8');
+  } catch {
+    continue;
+  }
+  if (DISK_RE.test(text)) diskTests.push(rel);
+}
 const selected = new Set(changedTests);
 for (const mod of modules) {
   const dir = `apps/web/src/modules/${mod}/`;
@@ -192,10 +221,12 @@ for (let i = 0; i < queue.length; i++) {
     if (TEST_RE.test(importer)) { selected.add(importer); importerTests.add(importer); }
   }
 }
+for (const f of diskTests) selected.add(f);
 
 const why = [];
 if (modules.size > 0) why.push(`module(s) ${[...modules].sort().join(', ')}`);
 if (changedTests.length > 0) why.push(`${changedTests.length} changed test file(s)`);
 if (importerTests.size > 0) why.push(`${importerTests.size} transitive importer test file(s)`);
+if (diskTests.length > 0) why.push(`${diskTests.length} disk-reading test file(s)`);
 console.error(`web-select: ${why.join('; ')}; ${selected.size} file(s) selected`);
 for (const f of [...selected].sort()) console.log(f);
