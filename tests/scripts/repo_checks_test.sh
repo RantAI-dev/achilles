@@ -140,6 +140,12 @@ add_mig "$fix" 1_a.sql
 run_migrations "$fix" origin/main
 check "main with no migrations passes a first new file" 0 "$mig_rc"
 
+fix="$work/f12"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_é.sql; commit_main "$fix"
+add_mig "$fix" 20260102_ü.sql
+run_migrations "$fix" origin/main
+check "a later file beside a non-ASCII base file passes" 0 "$mig_rc"
+
 # ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
 sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
 sed -n '/^report_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/report_repo_checks.sh"
