@@ -278,15 +278,74 @@ run_step() {
   echo "$rc" >"$work/$part.rc"
 }
 split_part() { [ "$mode" != staged ] && declare -F "$1_early" >/dev/null && declare -F "$1_late" >/dev/null; }
+# The whole-repository checks (file size, error codes, hooks, the script tests, the ratchet and
+# the target-directory guard). Each step's output and exit status land in $work/repo-<name>.log/.rc
+# and its name in $work/repo.ran, in the order they have always printed; report_repo_checks prints
+# them (see below), so a failure still fails the gate with its output exactly as before.
+run_repo_checks() {
+  local rc
+  : >"$work/repo.ran"
+  # File size: a source file over the limit fails; one already over it may only shrink. Always runs.
+  if [ -x scripts/file-size.sh ]; then
+    scripts/file-size.sh >"$work/repo-size.log" 2>&1; rc=$?
+    echo "$rc" >"$work/repo-size.rc"; echo size >>"$work/repo.ran"
+  fi
+  # Error codes: the registry is valid, published codes are unchanged, generated files are current.
+  if [ -x scripts/error-codes.sh ] && [ -f .agents/error-codes.tsv ]; then
+    scripts/error-codes.sh >"$work/repo-errors.log" 2>&1; rc=$?
+    echo "$rc" >"$work/repo-errors.rc"; echo errors >>"$work/repo.ran"
+  fi
+  # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.
+  if [ -f tests/hooks/commit_msg_test.sh ]; then
+    bash tests/hooks/commit_msg_test.sh >"$work/repo-hooks.log" 2>&1; rc=$?
+    echo "$rc" >"$work/repo-hooks.rc"; echo hooks >>"$work/repo.ran"
+  fi
+  # The contract runner's file checks, the size check's own cases and the rust and web parts'
+  # paths. No -f guard: a deleted test must fail the gate.
+  bash tests/scripts/contract_files_test.sh >"$work/repo-scripts.log" 2>&1 \
+    && bash tests/scripts/file_size_test.sh >>"$work/repo-scripts.log" 2>&1 \
+    && bash tests/scripts/web_select_test.sh >>"$work/repo-scripts.log" 2>&1 \
+    && bash tests/scripts/web_reads_test.sh >>"$work/repo-scripts.log" 2>&1 \
+    && bash tests/scripts/rust_reads_test.sh >>"$work/repo-scripts.log" 2>&1
+  rc=$?; echo "$rc" >"$work/repo-scripts.rc"; echo scripts >>"$work/repo.ran"
+  # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
+  if [ "$mode" != staged ] && [ -x scripts/ratchet.sh ] && grep -qEv '^[[:space:]]*(#|$)' .agents/ratchet.tsv 2>/dev/null; then
+    scripts/ratchet.sh >"$work/repo-ratchet.log" 2>&1; rc=$?
+    echo "$rc" >"$work/repo-ratchet.rc"; echo ratchet >>"$work/repo.ran"
+  fi
+  # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
+  bash tests/scripts/target_dir_test.sh >"$work/repo-target.log" 2>&1; rc=$?
+  echo "$rc" >"$work/repo-target.rc"; echo target >>"$work/repo.ran"
+}
+report_repo_checks() {
+  local name rc
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    ran+=("$name")
+    rc="$(cat "$work/repo-$name.rc" 2>/dev/null || echo missing)"
+    if [ "$rc" = 0 ]; then echo "check: $name ok"; else cat "$work/repo-$name.log"; failed+=("$name"); fi
+  done <"$work/repo.ran"
+}
 # The parts share no files, so they run side by side; each part's lines are printed together, in
 # PARTS order, once all have finished. A part with _early and _late halves runs its early half in
 # that group and its late half alone afterwards, only if the early half passed and was not skipped. CHECK_PARALLEL=0
 # runs every part's _full (or _fast) one after another.
+# The whole-repository checks run beside the parts from here, in the background: run after the
+# parts they added their whole time to every gate. The parallel group's bare `wait` below reaps
+# them before the late halves start, so they never run beside the timeout-sensitive late tests;
+# the serial branch waits for them after its loop. report_repo_checks prints their results where
+# the block used to print them, after the part results, in the same order.
+repo_pid=""
+if [ -z "$only" ] || [ "$only" = repo ]; then
+  if [ -n "$gate_lock" ]; then run_repo_checks {gate_lock}>&- & else run_repo_checks & fi
+  repo_pid=$!
+fi
 if [ "${CHECK_PARALLEL:-1}" = 0 ]; then
   for part in "${selected[@]}"; do
     fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"
     run_step "$part" "$fn"
   done
+  [ -n "$repo_pid" ] && wait "$repo_pid" 2>/dev/null
 else
   # Runs a part's first half, then every selected part whose <name>_after names it.
   run_chain() {
@@ -339,41 +398,10 @@ for part in "${selected[@]}"; do
   ran+=("$part")
 done
 
-# The checks for the whole repository: always, unless one other part was asked for.
+# The checks for the whole repository: always, unless one other part was asked for. They ran
+# beside the parts above; this only prints their results, in the order they always printed.
 if [ -z "$only" ] || [ "$only" = repo ]; then
-  # File size: a source file over the limit fails; one already over it may only shrink. Always runs.
-  if [ -x scripts/file-size.sh ]; then
-    if scripts/file-size.sh >"$log" 2>&1; then echo "check: size ok"; else cat "$log"; failed+=("size"); fi
-    ran+=("size")
-  fi
-
-  # Error codes: the registry is valid, published codes are unchanged, generated files are current.
-  if [ -x scripts/error-codes.sh ] && [ -f .agents/error-codes.tsv ]; then
-    if scripts/error-codes.sh >"$log" 2>&1; then echo "check: errors ok"; else cat "$log"; failed+=("errors"); fi
-    ran+=("errors")
-  fi
-
-  # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.
-  if [ -f tests/hooks/commit_msg_test.sh ]; then
-    if bash tests/hooks/commit_msg_test.sh >"$log" 2>&1; then echo "check: hooks ok"; else cat "$log"; failed+=("hooks"); fi
-    ran+=("hooks")
-  fi
-  # The contract runner's file checks, the size check's own cases and the rust and web parts'
-  # paths. No -f guard: a deleted test must fail the gate.
-  if bash tests/scripts/contract_files_test.sh >"$log" 2>&1 && bash tests/scripts/file_size_test.sh >>"$log" 2>&1 \
-    && bash tests/scripts/web_select_test.sh >>"$log" 2>&1 && bash tests/scripts/web_reads_test.sh >>"$log" 2>&1 \
-    && bash tests/scripts/rust_reads_test.sh >>"$log" 2>&1; then
-    echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
-  ran+=("scripts")
-
-  # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
-  if [ "$mode" != staged ] && [ -x scripts/ratchet.sh ] && grep -qEv '^[[:space:]]*(#|$)' .agents/ratchet.tsv 2>/dev/null; then
-    if scripts/ratchet.sh >"$log" 2>&1; then echo "check: ratchet ok"; else cat "$log"; failed+=("ratchet"); fi
-    ran+=("ratchet")
-  fi
-  # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
-  if bash tests/scripts/target_dir_test.sh >"$log" 2>&1; then echo "check: target ok"; else cat "$log"; failed+=("target"); fi
-  ran+=("target")
+  report_repo_checks
 fi
 
 if [ "${#ran[@]}" -eq 0 ]; then echo "check: nothing to run ($mode)"; exit 0; fi
