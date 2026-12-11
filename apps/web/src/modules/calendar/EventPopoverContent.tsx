@@ -13,9 +13,10 @@ import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { canViewAsset } from '../../lib/permissions';
-import { formatHour, formatShortDate } from '../../lib/schedule';
+import { formatHour, formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { EventAttendeeList } from './EventAttendeeList';
 import { EventRsvpBar } from './EventRsvpBar';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
@@ -99,6 +100,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   const removeMutation = useRemoveEventFromCalendar();
   const recurrenceOn = useRecurrenceEnabled();
   const rsvpOn = useRsvpEnabled();
+  const viewerZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { canAccess } = useAccess();
   const [scopeOpen, setScopeOpen] = useState(false);
   const callerId = useActingCaller().id;
@@ -182,7 +184,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
           : `${formatShortDate(ev.date)} · ${formatHour(ev.startHour)}–${formatHour(endHour)} (${Number(ev.durationHours.toFixed(1))}h)`}
       </p>
       {cancelled && (
-        <p className="mt-1 text-xs font-medium text-muted-foreground">{cancelledByLine(ev)}</p>
+        <p className="mt-1 text-xs font-medium text-muted-foreground">{cancelledByLine(ev, viewerZone)}</p>
       )}
       {isSeriesOccurrence(ev) && (
         <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">

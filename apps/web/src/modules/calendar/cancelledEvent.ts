@@ -1,4 +1,5 @@
 import { formatShortDate } from '../../lib/schedule';
+import { instantToWallClock } from '../../lib/zonedTime';
 
 /** The cancellation fields a wire event or view event may carry; both by-fields are null on a live event. */
 export interface CancelledFields {
@@ -17,10 +18,13 @@ export function liveEvents<T extends Pick<CancelledFields, 'cancelledAt'>>(event
   return events.filter((event) => !isCancelledEvent(event));
 }
 
-/** "Cancelled by {name} on {date}", or "Cancelled on {date}" when no name was recorded. */
-export function cancelledByLine(event: CancelledFields): string | null {
+/**
+ * "Cancelled by {name} on {date}", or "Cancelled on {date}" when no name was recorded. The date is the
+ * day in `viewerTimeZone`: a cancel at 23:30 UTC is already the next day in Jakarta.
+ */
+export function cancelledByLine(event: CancelledFields, viewerTimeZone: string): string | null {
   if (event.cancelledAt === null) return null;
-  const on = formatShortDate(event.cancelledAt.slice(0, 10));
+  const on = formatShortDate(instantToWallClock(event.cancelledAt, viewerTimeZone).slice(0, 10));
   return event.cancelledByDisplayName
     ? `Cancelled by ${event.cancelledByDisplayName} on ${on}`
     : `Cancelled on ${on}`;
