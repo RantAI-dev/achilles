@@ -34,7 +34,6 @@ enum Entry {
         owed: i32,
     },
     Closed {
-        repeats: u32,
         next_try: Instant,
     },
 }
@@ -158,13 +157,7 @@ impl SetAside {
             repeats,
             "outbox row closed: its outcome could not be recorded"
         );
-        self.entries.insert(
-            id,
-            Entry::Closed {
-                repeats,
-                next_try: now,
-            },
-        );
+        self.entries.insert(id, Entry::Closed { next_try: now });
     }
 
     /// Marks the owed attempts of `id` stored: it no longer owes the database anything.
@@ -176,8 +169,9 @@ impl SetAside {
 
     /// Schedules the next closing try for `id` one max hold from now.
     pub(crate) fn defer_closing(&mut self, id: Uuid) {
-        if let Some(Entry::Closed { next_try, .. }) = self.entries.get_mut(&id) {
-            *next_try = self.now() + self.max;
+        let next_try = self.now() + self.max;
+        if let Some(Entry::Closed { next_try: due, .. }) = self.entries.get_mut(&id) {
+            *due = next_try;
         }
     }
 
@@ -260,15 +254,15 @@ mod tests {
         secs.store(value, Ordering::SeqCst);
     }
 
-    /// `(repeats, until, owed)` of a held entry.
-    fn held(set_aside: &SetAside, id: Uuid) -> (u32, Instant, i32) {
+    /// `(repeats, until, owed)` of a held entry, or `None` if it is closed or absent.
+    fn held(set_aside: &SetAside, id: Uuid) -> Option<(u32, Instant, i32)> {
         match set_aside.entries.get(&id) {
             Some(Entry::Held {
                 repeats,
                 until,
                 owed,
-            }) => (*repeats, *until, *owed),
-            other => panic!("expected a held entry for {id}, found {other:?}"),
+            }) => Some((*repeats, *until, *owed)),
+            _ => None,
         }
     }
 
@@ -313,7 +307,7 @@ mod tests {
         set_aside.set_aside(id);
         assert_eq!(
             held(&set_aside, id),
-            (1, start + Duration::from_secs(60), 1)
+            Some((1, start + Duration::from_secs(60), 1))
         );
         assert!(set_aside.is_held(id));
 
@@ -329,7 +323,7 @@ mod tests {
             set_aside.rehold(id);
             assert_eq!(
                 held(&set_aside, id),
-                (repeats, start + Duration::from_secs(at + hold), 1),
+                Some((repeats, start + Duration::from_secs(at + hold), 1)),
                 "repeat {repeats} holds for {hold}s and still owes its one attempt"
             );
         }
@@ -349,7 +343,7 @@ mod tests {
 
         assert_eq!(
             held(&set_aside, id),
-            (2, start + Duration::from_secs(120), 2)
+            Some((2, start + Duration::from_secs(120), 2))
         );
     }
 
@@ -361,20 +355,16 @@ mod tests {
         let id = Uuid::from_u128(42);
         set_aside.set_aside(id);
 
-        // Nine failed owed writes: repeats 2..=10, the last one closes the entry.
-        for at in [60_u64, 180, 420, 900, 1500, 2100, 2700, 3300, 3900] {
+        // Nine failed owed writes: repeats 2..=10, and only the tenth repeat closes it.
+        for at in [60_u64, 180, 420, 900, 1500, 2100, 2700, 3300] {
             set_secs(&secs, at);
             set_aside.rehold(id);
+            assert!(!is_closed(&set_aside, id), "still held at {at}s");
         }
+        set_secs(&secs, 3900);
+        set_aside.rehold(id);
 
-        assert!(is_closed(&set_aside, id));
-        assert_eq!(
-            match &set_aside.entries[&id] {
-                Entry::Closed { repeats, .. } => *repeats,
-                Entry::Held { .. } => panic!("expected a closed entry"),
-            },
-            10
-        );
+        assert!(is_closed(&set_aside, id), "closed at the tenth repeat");
         set_secs(&secs, 400_000_000);
         assert!(set_aside.is_held(id), "a closed row is never released");
         assert_eq!(
