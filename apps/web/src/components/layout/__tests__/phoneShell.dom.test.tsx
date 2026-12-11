@@ -56,10 +56,11 @@ describe('phone shell', () => {
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
     const tabs = within(tabBar() as HTMLElement).getAllByRole('button');
     expect(tabs[0].getAttribute('aria-label')).toBe('Home');
+    expect(tabs.at(-2)?.getAttribute('aria-label')).toBe('Search');
     expect(tabs.at(-1)?.getAttribute('aria-label')).toBe('More apps');
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(6);
     expect(screen.getByRole('heading', { level: 1, name: 'Calendar' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Search or jump to…' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open Copilot' })).toBeTruthy();
   });
 
   it('keeps the desktop rail and breadcrumb, with no tab bar, above the phone width', () => {
@@ -70,15 +71,16 @@ describe('phone shell', () => {
     expect(screen.queryByLabelText('More apps')).toBeNull();
   });
 
-  it('opens a side drawer from the menu button with the profile and the app menu', async () => {
+  it('opens a side drawer from the menu button with the profile, the app menu and the settings', async () => {
     setPhone(true);
     mountShell('/mail');
     const opener = screen.getByRole('button', { name: /^Open menu/ });
     expect(opener.getAttribute('aria-expanded')).toBe('false');
     await userEvent.click(opener);
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByRole('button', { name: 'Profile, theme and persona switcher' })).toBeTruthy();
     expect(within(drawer).getByText('Folders')).toBeTruthy();
+    const settings = within(drawer).getByRole('region', { name: 'Settings' });
+    expect(within(settings).getByRole('group', { name: 'Theme' })).toBeTruthy();
   });
 
   it('picking a folder in the drawer closes it', async () => {
@@ -133,8 +135,7 @@ describe('phone shell', () => {
     const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
     fireEvent.click(opener());
     const drawer = await screen.findByRole('dialog');
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Profile, theme and persona switcher' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Requirements & Architecture' }));
     await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
     fireEvent.click(opener());
     expect(await screen.findByRole('dialog')).toBeTruthy();
@@ -148,7 +149,6 @@ describe('phone shell', () => {
     fireEvent.click(opener());
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).queryByText('Folders') !== null).toBe(true);
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Profile, theme and persona switcher' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
     await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
     fireEvent.click(opener());
@@ -217,6 +217,62 @@ describe('phone shell', () => {
     expect(tabBar() !== null).toBe(true);
     expect(screen.queryByPlaceholderText(/Search conversations/) !== null).toBe(true);
     act(() => setActiveConversationId(null));
+  });
+
+  it('stays open for theme and presence, and closes when a persona is picked', async () => {
+    setPhone(true);
+    mountShell('/mail', MODULES, 'demo');
+    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
+    fireEvent.click(opener());
+    const drawer = within(await screen.findByRole('dialog'));
+    fireEvent.click(drawer.getByRole('button', { name: 'Dark' }));
+    fireEvent.click(drawer.getByRole('button', { name: 'Busy' }));
+    fireEvent.click(drawer.getByRole('button', { name: /^Switch persona/ }));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(opener().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(drawer.getByRole('button', { name: /Jordan Lee/ }));
+    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
+  });
+
+  it('asks for a second tap before it resets the demo data', async () => {
+    setPhone(true);
+    mountShell('/mail', MODULES, 'demo');
+    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
+    fireEvent.click(opener());
+    const drawer = within(await screen.findByRole('dialog'));
+    fireEvent.click(drawer.getByRole('button', { name: 'Reset Demo Data' }));
+    const armed = drawer.getByRole('button', { name: 'Tap again to erase your changes' });
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(opener().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(armed);
+    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
+  });
+
+  it('the Search tab searches mail in Mail and opens the global search elsewhere', async () => {
+    setPhone(true);
+    const { unmount } = mountShell('/mail');
+    // Compose steps aside while the search pill is open; the field itself is only hidden with CSS.
+    const mailField = () => screen.queryByRole('button', { name: 'Compose' }) === null;
+    await screen.findByRole('button', { name: 'Compose' }, { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Search mail' }));
+    await waitFor(() => expect(mailField()).toBe(true));
+    const field = screen.getByRole('textbox', { name: 'Search mail...' });
+    act(() => field.blur());
+    fireEvent.focusOut(field);
+    fireEvent.click(await screen.findByRole('button', { name: 'Search mail' }));
+    expect(document.activeElement === field).toBe(true);
+    unmount();
+    mountShell('/tasks');
+    fireEvent.click(within(tabBar() as HTMLElement).getByRole('button', { name: 'Search' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('the desktop profile popup closes after a presence is picked', async () => {
+    setPhone(false);
+    mountShell('/mail', [...MODULES, 'presence']);
+    fireEvent.click(screen.getByRole('button', { name: 'Profile, theme and persona switcher' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Busy' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Busy' }) === null).toBe(true));
   });
 
   it('New Space closes the drawer and leaves its dialog on the page', async () => {

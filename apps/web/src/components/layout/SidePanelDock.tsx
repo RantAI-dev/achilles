@@ -65,8 +65,9 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
 
   // A sheet covers the page and whatever opened it, so focus moves into it (its first field, or the
   // sheet itself) and goes back to the opener when it closes, for Esc and screen readers.
+  // Waits for `present`: the content mounts a render after `open`.
   useEffect(() => {
-    if (!sheet || !open) return;
+    if (!sheet || !open || !present) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const frame = requestAnimationFrame(() => {
       const el = sheetRef.current;
@@ -78,7 +79,7 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({ open, onClose, lab
       cancelAnimationFrame(frame);
       if (opener?.isConnected && sheetRef.current?.contains(document.activeElement)) opener.focus({ preventScroll: true });
     };
-  }, [sheet, open]);
+  }, [sheet, open, present]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;

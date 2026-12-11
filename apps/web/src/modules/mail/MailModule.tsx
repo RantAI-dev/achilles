@@ -10,7 +10,7 @@ import { MailReader } from './MailReader';
 import { MailSenderAvatar } from './MailSenderAvatar';
 import { MAIL_FOLDER_LABEL } from './mailFolders';
 import { setMailReaderOpen, useMailReaderOpen } from './mailReaderState';
-import { setMailSearchOpen, useMailSearchOpen } from './mailSearchState';
+import { MAIL_SEARCH_ID, setMailSearchOpen, useMailSearchOpen } from './mailSearchState';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
 import { canViewEmail } from '../../lib/permissions';
@@ -175,7 +175,7 @@ export const MailModule: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 max-md:flex-1 max-md:min-w-0">
+        <div id={MAIL_SEARCH_ID} className="flex items-center gap-2 shrink-0 max-md:flex-1 max-md:min-w-0">
           <SearchInput
             value={listSearch}
             onChange={setListSearch}
