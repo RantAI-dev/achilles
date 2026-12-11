@@ -141,6 +141,7 @@ async fn a_handler_panic_retries_the_row_like_a_handler_error() {
         process_one_outbox_row(&db.pool, &panic_router(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
     assert!(fanout.take().is_empty());
     assert_eq!(
@@ -177,6 +178,7 @@ async fn a_handler_panic_fails_the_row_at_the_attempt_limit() {
         process_one_outbox_row(&db.pool, &panic_router(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
     assert_eq!(
         row_state(&db.pool, ev.id).await,
@@ -202,6 +204,7 @@ async fn a_fanout_panic_retries_the_row_the_same_way() {
         process_one_outbox_row(&db.pool, &OutboxRouter::new(), &PanickingFanout)
             .await
             .unwrap()
+            .progressed()
     );
     assert_eq!(
         row_state(&db.pool, ev.id).await,
@@ -303,7 +306,7 @@ async fn a_handler_panic_is_logged_with_the_row_and_message_but_not_the_payload(
         .with_subscriber(dispatch)
         .await
         .unwrap();
-    assert!(outcome);
+    assert!(outcome.progressed());
 
     let lines = sink.0.lock().unwrap().clone();
     let id_text = ev.id.to_string();
@@ -353,11 +356,13 @@ async fn the_pool_stays_usable_after_a_handler_panic() {
         process_one_outbox_row(&db.pool, &router, &fanout)
             .await
             .unwrap()
+            .progressed()
     );
     assert!(
         process_one_outbox_row(&db.pool, &router, &fanout)
             .await
             .unwrap()
+            .progressed()
     );
 
     assert_eq!(row_state(&db.pool, ordinary.id).await.0, "published");

@@ -139,6 +139,7 @@ async fn an_aggregate_row_goes_to_the_recipients_its_handler_returns() {
         process_one_outbox_row(&db.pool, &widget_router(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
 
     let sent = fanout.take();
@@ -175,6 +176,7 @@ async fn a_targeted_row_goes_to_its_target_only_without_any_handler() {
         process_one_outbox_row(&db.pool, &OutboxRouter::new(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
 
     let sent = fanout.take();
@@ -243,6 +245,7 @@ async fn an_aggregate_row_without_a_handler_fails_closed_at_once() {
         process_one_outbox_row(&db.pool, &widget_router(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
     assert!(fanout.take().is_empty());
     assert_eq!(row_state(&db.pool, ev.id).await.0, "failed");
@@ -252,6 +255,7 @@ async fn an_aggregate_row_without_a_handler_fails_closed_at_once() {
         !process_one_outbox_row(&db.pool, &widget_router(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
     db.finish().await;
 }
@@ -274,6 +278,7 @@ async fn a_handler_error_schedules_a_retry_and_sends_nothing() {
         process_one_outbox_row(&db.pool, &widget_router(), &fanout)
             .await
             .unwrap()
+            .progressed()
     );
     assert!(fanout.take().is_empty());
     assert_eq!(

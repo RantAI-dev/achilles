@@ -3,8 +3,10 @@
 //! batch once.
 //!
 //! A row whose outcome cannot be recorded even outside the batch is set aside in memory and
-//! skipped by `claim` until its hold expires, so the rows behind it still go out. It stays
-//! `pending`, so a restart or the expiry tries it again.
+//! skipped by `claim` until its hold expires, so the rows behind it still go out. The hold backs
+//! off from 60s to 600s; when it passes, the owed attempt is stored first and only then is the
+//! row sent again, and after ten set-asides the row is closed in this process instead of being
+//! sent again. It stays `pending` in the database, so a restart tries it again.
 //!
 //! Every UPDATE the dispatcher makes is guarded by `status = 'pending'`, so an outcome recorded
 //! after a rolled-back batch cannot overwrite a row another dispatcher has since published,
@@ -30,8 +32,28 @@ use crate::retry::retry_backoff_secs;
 
 const DISPATCH_BATCH_LIMIT: usize = 100;
 const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
-const MAX_OUTBOX_ATTEMPTS: i32 = 10;
-const SET_ASIDE_FOR: Duration = Duration::from_secs(600);
+pub(crate) const MAX_OUTBOX_ATTEMPTS: i32 = 10;
+const SET_ASIDE_BASE: Duration = Duration::from_secs(60);
+const SET_ASIDE_MAX: Duration = Duration::from_secs(600);
+
+/// What one batch did: how many rows it claimed, and how many of them it made progress on.
+///
+/// `progressed` counts the outcome writes that landed (`Marked`: published, retry scheduled,
+/// failed) plus the owed attempts stored at the start of the batch. A batch can claim a row and
+/// make no progress at all, when the row is sent but nothing about it can be recorded; drain
+/// loops must stop on `progressed`, not on `claimed`, or they spin on such a row forever.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BatchOutcome {
+    pub claimed: usize,
+    pub progressed: usize,
+}
+
+impl BatchOutcome {
+    /// Whether the batch recorded anything: an outcome write landed or an owed attempt stored.
+    pub fn progressed(&self) -> bool {
+        self.progressed > 0
+    }
+}
 
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
@@ -47,7 +69,8 @@ pub async fn run_dispatcher(
     fanout: Arc<dyn Fanout>,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let mut set_aside = SetAside::new(SET_ASIDE_FOR);
+    let mut set_aside =
+        SetAside::with_backoff(SET_ASIDE_BASE, SET_ASIDE_MAX, Arc::new(Instant::now));
     loop {
         if *shutdown.borrow() {
             break;
@@ -62,11 +85,11 @@ pub async fn run_dispatcher(
         )
         .await
         {
-            Ok(count) => {
-                if count > 0 {
+            Ok(outcome) => {
+                if outcome.claimed > 0 {
                     claimed.notify_one();
                 }
-                count == DISPATCH_BATCH_LIMIT
+                outcome.claimed == DISPATCH_BATCH_LIMIT && outcome.progressed > 0
             }
             Err(err) => {
                 tracing::warn!(error = %err, "outbox dispatcher batch error");
@@ -92,15 +115,16 @@ pub async fn run_dispatcher(
 
 /// Claims and processes a single due pending row in its own transaction.
 ///
-/// Returns `Ok(true)` if a row was claimed (delivered, scheduled for retry, failed closed, or
-/// set aside with nothing recorded because its outcome could not be written), or `Ok(false)` when
-/// no pending row is currently due.
+/// Returns the batch outcome: `claimed` says a row was taken (delivered, scheduled for retry,
+/// failed closed, or set aside with nothing recorded because its outcome could not be written),
+/// and `progressed()` says something was actually recorded for it. They differ for a row no
+/// UPDATE can mark, which is claimed and sent but records nothing.
 pub async fn process_one_outbox_row(
     pool: &PgPool,
     router: &OutboxRouter,
     fanout: &dyn Fanout,
-) -> Result<bool, OutboxError> {
-    Ok(process_outbox_batch(pool, router, fanout, 1).await? > 0)
+) -> Result<BatchOutcome, OutboxError> {
+    process_outbox_batch(pool, router, fanout, 1).await
 }
 
 /// Claims up to `limit` due pending rows in id order in one transaction, processes each in that
@@ -116,14 +140,15 @@ pub async fn process_one_outbox_row(
 ///
 /// A row whose outcome cannot be recorded even outside the batch is set aside for this call only:
 /// it stays `pending` with nothing recorded, and the next call claims it first again like any
-/// other row. Callers that keep one `SetAside` across calls (as `run_dispatcher` does) skip it
-/// until its hold expires instead, so it cannot stall the rows behind it.
+/// other row. Only a caller that keeps one `SetAside` across calls (`run_dispatcher`) stores
+/// set-asides as attempts: here the set-aside is dropped when the call returns, so nothing is
+/// owed, held or remembered for the next call.
 pub async fn process_outbox_batch(
     pool: &PgPool,
     router: &OutboxRouter,
     fanout: &dyn Fanout,
     limit: usize,
-) -> Result<usize, OutboxError> {
+) -> Result<BatchOutcome, OutboxError> {
     process_outbox_batch_with(
         pool,
         router,
@@ -136,25 +161,42 @@ pub async fn process_outbox_batch(
 
 /// Like [`process_outbox_batch`], but rows held in `set_aside` are excluded from the claim until
 /// their hold expires, and a row whose outcome cannot be recorded outside the batch is set aside
-/// in it. Expired entries are dropped at the start of the batch.
+/// in it. At the start of the batch, before `claim`, the attempts owed for rows whose hold has
+/// passed are stored on the pool (a row is sent again only after its owed attempt lands), and
+/// closed rows get their one closing write per max hold. Stale entries are dropped here too.
 pub async fn process_outbox_batch_with(
     pool: &PgPool,
     router: &OutboxRouter,
     fanout: &dyn Fanout,
     limit: usize,
     set_aside: &mut SetAside,
-) -> Result<usize, OutboxError> {
-    let excluded = set_aside.active_ids(Instant::now());
+) -> Result<BatchOutcome, OutboxError> {
+    let now = set_aside.now();
+    let owed_progressed = write_owed_attempts(pool, set_aside, now).await;
+    write_closing_failures(pool, set_aside, now).await;
+    let excluded = set_aside.active_ids(now);
     let mut tx = pool.begin().await?;
     let rows = claim(&mut tx, limit, &excluded).await?;
     if rows.is_empty() {
-        return Ok(0);
+        return Ok(BatchOutcome {
+            claimed: 0,
+            progressed: owed_progressed,
+        });
     }
+    let claimed = rows.len();
 
+    let mut published_ids: Vec<Uuid> = Vec::new();
     let mut recorded: Vec<Outcome<'_>> = Vec::new();
     for row in &rows {
         let failure = match CatchUnwind::wrap(deliver(&mut tx, row, router, fanout)).await {
-            Ok(Ok(())) => continue,
+            Ok(Ok(true)) => {
+                published_ids.push(row.id);
+                continue;
+            }
+            Ok(Ok(false)) => {
+                set_aside.remove(row.id);
+                continue;
+            }
             Ok(Err(DeliverError::Row(err))) => err,
             Ok(Err(DeliverError::Aborted(err))) => {
                 tracing::warn!(
@@ -163,8 +205,12 @@ pub async fn process_outbox_batch_with(
                     error = %err,
                     "outbox delivery broke the batch transaction; scheduling retry"
                 );
-                abandon_batch(pool, tx, recorded, Outcome::Retry(row, err), set_aside).await?;
-                return Ok(rows.len());
+                let marked =
+                    abandon_batch(pool, tx, recorded, Outcome::Retry(row, err), set_aside).await?;
+                return Ok(BatchOutcome {
+                    claimed,
+                    progressed: owed_progressed + marked,
+                });
             }
             Err(panic_msg) => {
                 tracing::error!(
@@ -174,8 +220,11 @@ pub async fn process_outbox_batch_with(
                     "outbox delivery panicked; scheduling retry"
                 );
                 let outcome = Outcome::Retry(row, OutboxError::HandlerPanicked(panic_msg));
-                abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
-                return Ok(rows.len());
+                let marked = abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
+                return Ok(BatchOutcome {
+                    claimed,
+                    progressed: owed_progressed + marked,
+                });
             }
         };
 
@@ -203,6 +252,7 @@ pub async fn process_outbox_batch_with(
                     event_type = %row.event_type,
                     "outbox row already settled while its batch held it; skipping its outcome"
                 );
+                set_aside.remove(row.id);
             }
             Err(err) => {
                 tracing::warn!(
@@ -210,14 +260,107 @@ pub async fn process_outbox_batch_with(
                     error = %err,
                     "recording an outbox retry broke the batch transaction"
                 );
-                abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
-                return Ok(rows.len());
+                let marked = abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
+                return Ok(BatchOutcome {
+                    claimed,
+                    progressed: owed_progressed + marked,
+                });
             }
         }
     }
 
     tx.commit().await?;
-    Ok(rows.len())
+    for id in &published_ids {
+        set_aside.remove(*id);
+    }
+    for outcome in &recorded {
+        set_aside.remove(outcome.row().id);
+    }
+    Ok(BatchOutcome {
+        claimed,
+        progressed: owed_progressed + published_ids.len() + recorded.len(),
+    })
+}
+
+/// Stores the attempts owed for held rows whose hold has passed, on the pool and outside any
+/// transaction, in one guarded statement each. Returns how many owed writes landed.
+///
+/// A row still pending after its owed write is claimable again in this batch; a row the write
+/// fails permanently is logged once and dropped from the set-aside; a row another dispatcher
+/// settled matches no row and is dropped too. A write that fails re-holds the row with the next
+/// doubled hold and the same number still owed, so the row is not sent again until its attempt
+/// is stored.
+async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Instant) -> usize {
+    let mut progressed = 0;
+    for (id, owed) in set_aside.due_owed(now) {
+        let written = sqlx::query_as(
+            "UPDATE outbox_events \
+             SET attempts = attempts + $2, \
+                 status = CASE WHEN attempts + $2 >= $3 THEN 'failed' ELSE 'pending' END, \
+                 updated_at = now() \
+             WHERE id = $1 AND status = 'pending' \
+             RETURNING attempts, status",
+        )
+        .bind(id)
+        .bind(owed)
+        .bind(MAX_OUTBOX_ATTEMPTS)
+        .fetch_optional(pool)
+        .await;
+        match written {
+            Ok(Some((attempts, status))) if status == "failed" => {
+                tracing::error!(
+                    outbox_id = %id,
+                    attempts,
+                    "outbox event permanently failed"
+                );
+                set_aside.remove(id);
+                progressed += 1;
+            }
+            Ok(Some(_)) => {
+                set_aside.record_owed(id);
+                progressed += 1;
+            }
+            Ok(None) => set_aside.remove(id),
+            Err(err) => {
+                tracing::warn!(
+                    outbox_id = %id,
+                    error = %err,
+                    "storing an owed outbox attempt failed; holding the row again"
+                );
+                set_aside.rehold(id);
+            }
+        }
+    }
+    progressed
+}
+
+/// Tries the closing write for each closed row due one, once per max hold: the first try is
+/// right when the row closed. One or zero rows written both drop the entry — the row is failed
+/// or settled elsewhere — and a failed write is logged and tried again after the max hold. A
+/// closed row is excluded from every claim by [`SetAside::active_ids`] until this succeeds, so
+/// this process never sends it again.
+async fn write_closing_failures(pool: &PgPool, set_aside: &mut SetAside, now: Instant) {
+    for id in set_aside.due_closing(now) {
+        let written = sqlx::query(
+            "UPDATE outbox_events \
+             SET status = 'failed', updated_at = now() \
+             WHERE id = $1 AND status = 'pending'",
+        )
+        .bind(id)
+        .execute(pool)
+        .await;
+        match written {
+            Ok(_) => set_aside.remove(id),
+            Err(err) => {
+                tracing::warn!(
+                    outbox_id = %id,
+                    error = %err,
+                    "closing a set-aside outbox row failed; will try again after the max hold"
+                );
+                set_aside.defer_closing(id);
+            }
+        }
+    }
 }
 
 /// Whether an outcome write landed: `Marked` wrote the row, `AlreadySettled` matched no row
@@ -274,25 +417,31 @@ impl Outcome<'_> {
 /// returning the error would leave the row first in every later claim, stalling the rows behind
 /// it. Every failed write here leads to a set-aside, so this returns `Ok` and the caller carries
 /// on with the next batch; the set-aside row stays `pending`, so a restart or its hold expiring
-/// tries it again.
+/// tries it again. Returns how many of the writes landed (`Marked`): rows this batch delivered,
+/// rolled back and unable to record are not progress, the re-recorded ones are.
 async fn abandon_batch(
     pool: &PgPool,
     tx: Transaction<'_, Postgres>,
     mut recorded: Vec<Outcome<'_>>,
     last: Outcome<'_>,
     set_aside: &mut SetAside,
-) -> Result<(), OutboxError> {
+) -> Result<usize, OutboxError> {
     drop(tx);
     recorded.push(last);
+    let mut marked = 0;
     // Every write is tried: one failure must not leave the rows after it without their attempt.
     for outcome in &recorded {
         match outcome.record(pool).await {
-            Ok(Written::Marked) => {}
+            Ok(Written::Marked) => {
+                marked += 1;
+                set_aside.remove(outcome.row().id);
+            }
             Ok(Written::AlreadySettled) => {
                 tracing::info!(
                     outbox_id = %outcome.row().id,
                     "outbox row already settled by another dispatcher; skipping its recorded outcome"
                 );
+                set_aside.remove(outcome.row().id);
             }
             Err(err) => {
                 let id = outcome.row().id;
@@ -301,11 +450,11 @@ async fn abandon_batch(
                     error = %err,
                     "outbox row set aside: its outcome could not be recorded"
                 );
-                set_aside.set_aside(id, Instant::now());
+                set_aside.set_aside(id);
             }
         }
     }
-    Ok(())
+    Ok(marked)
 }
 
 /// How a row's delivery failed: `Row` leaves the batch's transaction usable, `Aborted` does not.
@@ -371,12 +520,13 @@ fn claimed_row(row: &sqlx::postgres::PgRow) -> Result<ClaimedOutboxRow, OutboxEr
 /// Only the handler runs in a savepoint, so its error leaves the batch's transaction usable. A
 /// read-only savepoint takes no subtransaction id; one that wrote for each of 100 rows would pass
 /// the 64 PostgreSQL caches per backend and slow every other session's snapshots until the commit.
+/// Returns whether the publish write marked the row.
 async fn deliver(
     tx: &mut Transaction<'_, Postgres>,
     row: &ClaimedOutboxRow,
     router: &OutboxRouter,
     fanout: &dyn Fanout,
-) -> Result<(), DeliverError> {
+) -> Result<bool, DeliverError> {
     let deliveries = match row.delivery_mode {
         DeliveryMode::Aggregate => {
             let handler = router.handler(&row.aggregate_type).ok_or_else(|| {
@@ -448,8 +598,9 @@ async fn deliver(
             outbox_id = %row.id,
             "outbox row already settled before it could be marked published"
         );
+        return Ok(false);
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Records a failed delivery in one guarded statement: attempts are incremented in SQL from the

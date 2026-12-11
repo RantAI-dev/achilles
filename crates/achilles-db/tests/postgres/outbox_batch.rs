@@ -152,7 +152,7 @@ async fn drain(pool: &PgPool, router: &OutboxRouter, fanout: &RecordingFanout) {
     while process_outbox_batch(pool, router, fanout, 100)
         .await
         .unwrap()
-        > 0
+        .progressed()
     {}
 }
 
@@ -213,11 +213,11 @@ async fn a_failing_row_mid_batch_is_retried_alone_and_the_rest_of_the_batch_comm
     insert(&db.pool, &after).await;
     let fanout = RecordingFanout::default();
 
-    let claimed = process_outbox_batch(&db.pool, &widget_router(), &fanout, 100)
+    let outcome = process_outbox_batch(&db.pool, &widget_router(), &fanout, 100)
         .await
         .unwrap();
 
-    assert_eq!(claimed, 3);
+    assert_eq!(outcome.claimed, 3);
     assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
     assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
     assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
@@ -251,11 +251,11 @@ async fn a_panic_mid_batch_leaves_the_batch_pending_and_the_next_batch_redeliver
         .unwrap();
     let fanout = RecordingFanout::default();
 
-    let claimed = process_outbox_batch(&db.pool, &router, &fanout, 100)
+    let outcome = process_outbox_batch(&db.pool, &router, &fanout, 100)
         .await
         .unwrap();
 
-    assert_eq!(claimed, 3);
+    assert_eq!(outcome.claimed, 3);
     assert_eq!(sent_ids(&fanout), vec![before.id]);
     assert_eq!(
         retry_state(&db.pool, before.id).await,
@@ -373,11 +373,11 @@ async fn a_batch_of_read_only_handlers_takes_no_subtransaction_ids() {
         .register(Arc::new(SubxactProbe(Arc::clone(&seen))))
         .unwrap();
 
-    let claimed = process_outbox_batch(&db.pool, &router, &RecordingFanout::default(), 100)
+    let outcome = process_outbox_batch(&db.pool, &router, &RecordingFanout::default(), 100)
         .await
         .unwrap();
 
-    assert_eq!(claimed, 100);
+    assert_eq!(outcome.claimed, 100);
     // 99 rows were already marked published in this transaction when the last one ran. A
     // subtransaction id per row would overflow PostgreSQL's 64-entry cache and slow the snapshots
     // of every other session until the batch commits.
