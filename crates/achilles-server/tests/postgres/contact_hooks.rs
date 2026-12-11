@@ -15,7 +15,7 @@ use uuid::Uuid;
 #[path = "../../../achilles-perm/tests/support/db_guard.rs"]
 mod db_guard;
 
-use db_guard::DbGuard;
+use db_guard::{DbGuard, finish_all};
 
 struct TempDb {
     admin: PgPool,
@@ -54,10 +54,8 @@ impl TempDb {
     async fn finish(self) {
         self.pool.close().await;
         let mut guard = self.guard;
-        let failures = guard.drop_all(&self.admin).await;
-        guard.disarm();
+        finish_all(&mut guard, &self.admin).await;
         self.admin.close().await;
-        assert!(failures.is_empty(), "drop the test database: {failures:?}");
     }
 }
 
