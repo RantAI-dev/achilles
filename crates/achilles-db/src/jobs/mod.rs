@@ -66,6 +66,7 @@ pub trait ScheduledJobHandler: Send + Sync {
 
     /// How long one run may take. A statement that runs longer is cancelled by the database, and a
     /// run still going a second after the limit is dropped. Either way the job is retried.
+    /// A lock wait inside the handler is bounded to min(timeout / 2, 5 s).
     fn timeout(&self) -> Duration {
         DEFAULT_JOB_HANDLER_TIMEOUT
     }

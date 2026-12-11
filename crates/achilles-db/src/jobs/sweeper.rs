@@ -379,6 +379,11 @@ async fn execute_claimed_job(
         .bind(statement_timeout(limit))
         .execute(&mut *tx)
         .await?;
+    // statement_timeout restarts per statement, so a lock wait must fail with 55P03 before the Tokio deadline.
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(lock_timeout(limit))
+        .execute(&mut *tx)
+        .await?;
     sqlx::raw_sql("SAVEPOINT scheduled_job_run")
         .execute(&mut *tx)
         .await?;
@@ -475,11 +480,20 @@ async fn execute_claimed_job(
     }
 }
 
-/// `limit` as a `statement_timeout` value: at least 1 ms (0 would turn it off) and at most
+/// `d` as a PostgreSQL `*_timeout` value: at least 1 ms (0 would turn it off) and at most
 /// `i32::MAX` ms, the largest value PostgreSQL accepts.
-fn statement_timeout(limit: Duration) -> String {
-    let ms = limit.as_millis().clamp(1, i32::MAX as u128);
+fn pg_ms(d: Duration) -> String {
+    let ms = d.as_millis().clamp(1, i32::MAX as u128);
     format!("{ms}ms")
+}
+
+fn statement_timeout(limit: Duration) -> String {
+    pg_ms(limit)
+}
+
+/// `limit` as a `lock_timeout` value: half of it, at most 5 s.
+fn lock_timeout(limit: Duration) -> String {
+    pg_ms((limit / 2).min(Duration::from_secs(5)))
 }
 
 /// Rolls back what the handler wrote, keeping the claim and its lock.
@@ -565,6 +579,14 @@ mod tests {
         assert_eq!(statement_timeout(Duration::from_secs(30)), "30000ms");
         assert_eq!(statement_timeout(Duration::ZERO), "1ms");
         assert_eq!(statement_timeout(Duration::MAX), "2147483647ms");
+    }
+
+    #[test]
+    fn lock_timeout_is_half_the_limit_at_most_five_seconds() {
+        assert_eq!(lock_timeout(Duration::from_secs(30)), "5000ms");
+        assert_eq!(lock_timeout(Duration::from_secs(2)), "1000ms");
+        assert_eq!(lock_timeout(Duration::ZERO), "1ms");
+        assert_eq!(lock_timeout(Duration::MAX), "5000ms");
     }
 
     #[test]
