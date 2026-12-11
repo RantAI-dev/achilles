@@ -14,8 +14,8 @@ export function isTextEntry(el: Element | null): boolean {
 
 /**
  * True while the user is writing on a phone: composing mail, or a text field has focus (the on-screen
- * keyboard is up). The tab bar and the Copilot button step aside then, as in Slack and Teams, so
- * neither covers a composer or its send button.
+ * keyboard is up). The tab bar steps aside then, as in Slack and Teams, so it never covers a
+ * composer or its send button.
  */
 export function usePhoneComposing(): boolean {
   const { activeModule, composeMailOpen } = useAchilles();

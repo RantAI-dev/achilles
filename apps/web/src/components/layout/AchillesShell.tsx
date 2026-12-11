@@ -19,7 +19,6 @@ import { ContextSidebar } from './ContextSidebar';
 import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { useIsPhone } from '../../lib/phone';
-import { PhoneCopilotButton } from './phone/PhoneCopilotButton';
 import { PhoneDrawer } from './phone/PhoneDrawer';
 import { PHONE_LIST_MODULES, usePhoneModuleMenu } from './phone/phoneModuleMenu';
 import { PhoneTabBar } from './phone/PhoneTabBar';
@@ -189,8 +188,7 @@ export const AchillesShell: React.FC = () => {
               {isPhone ? !phoneDetail && <PhoneTitleBar module={effectiveModule} drawerOpen={drawerOpen} onOpenDrawer={() => setDrawerOpen(true)} openerRef={menuButtonRef} /> : <TopBar />}
               <div className={`flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0 ${floatingTop ? 'max-md:pt-[calc(env(safe-area-inset-top)+56px)]' : ''}`}>
                 {/* A real border, not an outer ring: the rail and top bar stack above the panel and hid
-                    an outer ring's straight edges, leaving only the corner curve visible. `relative`
-                    anchors the Copilot button that floats over the page on a phone. */}
+                    an outer ring's straight edges, leaving only the corner curve visible. */}
                 <div {...swipe} className="relative flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
                   {/* Outside the mode switch: Docs, opened from the drawer, must not unmount it while it is open. */}
                   {isPhone && <PhoneDrawer open={drawerOpen} onOpenChange={setDrawerOpen} openerRef={menuButtonRef} />}
@@ -198,7 +196,6 @@ export const AchillesShell: React.FC = () => {
                     <>
                       {menuInRow && <ContextSidebar className={panes.sidebar} />}
                       {!isPhone && <SidebarEdgeToggle />}
-                      {isPhone && canCopilot && !composing && !phoneDetail && <PhoneCopilotButton />}
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
                         {effectiveModule === null ? (
                           <EmptyWorkspaceState />
@@ -232,7 +229,7 @@ export const AchillesShell: React.FC = () => {
                 </div>
                 {canCopilot && <CopilotDrawer />}
               </div>
-              {showTabBar && <PhoneTabBar />}
+              {isPhone && !phoneDetail && <PhoneTabBar hidden={composing} />}
             </div>
 
             {canSearch && <CommandPalette />}

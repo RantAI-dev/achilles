@@ -3,6 +3,8 @@ import { Menu } from '@base-ui/react/menu';
 import { ArrowUp, History, Lock, Sparkles, SquarePen, Trash2, X } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
+import { useIsPhone } from '../../lib/phone';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import { canViewAsset, canViewCopilotSession, canViewProject } from '../../lib/permissions';
 import { Tooltip } from '../ui/tooltip';
 import { SidePanelDock } from '../layout/SidePanelDock';
@@ -11,7 +13,7 @@ import { CopilotMessageList } from './CopilotMessageList';
 const iconBtnClass =
   'size-8 rounded-lg text-fg-2 hover:bg-hover hover:text-foreground inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-/** Copilot docked as the right inset panel. The top-bar button and ⌘J are its only entry points. */
+/** Copilot docked as the right inset panel, or a full-height sheet on a phone. */
 export const CopilotDrawer: React.FC = () => {
   const {
     appMode,
@@ -76,9 +78,13 @@ export const CopilotDrawer: React.FC = () => {
     [assets, currentUser, spaces, teams]
   );
 
+  const isPhone = useIsPhone();
+  usePhoneBack(isPhone && copilotOpen, () => setCopilotOpen(false));
+
   // Home shows Copilot inline only when Home itself is reachable; otherwise the drawer stands in.
+  // A phone has its Copilot button on Home too, so the sheet opens there like anywhere else.
   const homeIsVisible = activeModule === 'home' && canAccess('home');
-  const isHomeInline = appMode === 'prototype' && homeIsVisible;
+  const isHomeInline = !isPhone && appMode === 'prototype' && homeIsVisible;
 
   useEffect(() => {
     if (copilotOpen && !isHomeInline) {
@@ -265,7 +271,11 @@ export const CopilotDrawer: React.FC = () => {
           messages={copilotMessages}
           onConfirmAction={confirmCopilotAction}
           onDismissAction={dismissCopilotAction}
-          onNavigate={navigateToEntity}
+          onNavigate={(module, entityId) => {
+            // The sheet covers the page the source opens on.
+            if (isPhone) setCopilotOpen(false);
+            navigateToEntity(module, entityId);
+          }}
           variant="drawer"
           scrollEndRef={messagesEndRef}
         />

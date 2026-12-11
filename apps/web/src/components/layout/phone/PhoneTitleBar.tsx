@@ -1,9 +1,8 @@
 import React from 'react';
-import { Menu, Search } from 'lucide-react';
+import { Menu, Sparkles } from 'lucide-react';
 import { useAccess } from '../../../api/AccessProvider';
 import { useUnreadNotificationCount } from '../../../api/queries/useNotifications';
 import { MAIL_FOLDER_LABEL } from '../../../modules/mail/mailFolders';
-import { setMailSearchOpen } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { MODULE_TITLES, ProjectScopeMenu } from '../ProjectScopeMenu';
@@ -12,13 +11,14 @@ import { useShellModules } from '../useShellModules';
 /** Pages that follow the project scope; elsewhere the picker would only crowd the bar. */
 const SCOPED: ModuleId[] = ['tasks', 'workspace'];
 
-/** Floating round buttons, as on iOS: a frosted fill so they read over the Home art and over content. */
+/** Floating round buttons, as on iOS: a frosted fill so they read over the Home art and over content. Colour comes from each button. */
 const FLOAT_BUTTON =
-  'pointer-events-auto relative h-11 w-11 shrink-0 grid place-items-center rounded-full bg-background/80 text-foreground backdrop-blur-xl shadow-(--float-shadow-sm) transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.92] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'pointer-events-auto relative h-11 w-11 shrink-0 grid place-items-center rounded-full bg-background/80 backdrop-blur-xl shadow-(--float-shadow-sm) transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.92] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /**
  * The phone's top controls, with no bar behind them: the menu button (side drawer: profile,
- * notifications, the app's menu) on the left, search on the right, and the page title between.
+ * notifications, the app's menu) on the left, Copilot on the right, and the page title between.
+ * Search lives in the tab bar.
  * They float over the page; Home's greeting is its heading, so Home shows no title here.
  */
 export const PhoneTitleBar: React.FC<{
@@ -32,7 +32,7 @@ export const PhoneTitleBar: React.FC<{
   onOpenDrawer,
   openerRef,
 }) => {
-  const { appMode, mailFolder, setSearchOpen } = useAchilles();
+  const { appMode, copilotOpen, mailFolder, setCopilotOpen } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const canNotify = canAccess('notifications');
@@ -53,7 +53,7 @@ export const PhoneTitleBar: React.FC<{
           aria-expanded={drawerOpen}
           aria-haspopup="dialog"
           aria-label={canNotify && unread > 0 ? `Open menu, ${unread} unread notifications` : 'Open menu'}
-          className={FLOAT_BUTTON}
+          className={`${FLOAT_BUTTON} text-foreground`}
         >
           <Menu aria-hidden="true" className="h-5 w-5" />
           {canNotify && unread > 0 && (
@@ -70,15 +70,15 @@ export const PhoneTitleBar: React.FC<{
             <ProjectScopeMenu />
           </div>
         )}
-        {canAccess('search') && (
+        {canAccess('copilot') && (
           <button
             type="button"
-            // In Mail, search searches mail, as Gmail's does; elsewhere it opens the app-wide search.
-            onClick={() => (inMail ? setMailSearchOpen(true) : setSearchOpen(true))}
-            aria-label={inMail ? 'Search mail' : 'Search or jump to…'}
-            className={FLOAT_BUTTON}
+            onClick={() => setCopilotOpen(true)}
+            aria-label="Open Copilot"
+            aria-expanded={copilotOpen}
+            className={`${FLOAT_BUTTON} text-ai`}
           >
-            <Search aria-hidden="true" className="h-5 w-5" />
+            <Sparkles aria-hidden="true" className="h-5 w-5" />
           </button>
         )}
       </div>
