@@ -149,6 +149,7 @@ describe('calendar demo parity with the Rust server', () => {
       endOn: null,
       attendees: [{ userId: ALEX.id, rsvp: 'accepted' as const }],
       cancelledAt: null,
+      cancelledBy: null,
       createdAt: now,
       updatedAt: now,
     };

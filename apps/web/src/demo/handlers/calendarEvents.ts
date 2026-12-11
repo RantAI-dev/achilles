@@ -178,6 +178,7 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
     endOn: v.endOn,
     attendees,
     cancelledAt: null,
+    cancelledBy: null,
     rrule: ruleText,
     seriesId: null,
     recurrenceInstanceStart: null,
@@ -383,6 +384,7 @@ function deleteEvent(ctx: RequestContext): Response {
 
   const now = ctx.store.nowIso();
   event.cancelledAt = now;
+  event.cancelledBy = auth.caller.userId;
   event.updatedAt = now;
   ctx.store.audit(auth.caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
   return noContentResponse(ctx.requestId);
