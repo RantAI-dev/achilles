@@ -5,7 +5,9 @@ import { useUnreadNotificationCount } from '../../../api/queries/useNotification
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { MODULE_TITLES, ProjectScopeMenu } from '../ProjectScopeMenu';
+import { useAppUnread } from '../useAppUnread';
 import { useShellModules } from '../useShellModules';
+import { useMyPhoneBar } from './PhoneTabBar';
 
 /** Pages that follow the project scope; elsewhere the picker would only crowd the bar. */
 const SCOPED: ModuleId[] = ['tasks', 'workspace'];
@@ -26,6 +28,11 @@ export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => 
   const shellModules = useShellModules();
   const canNotify = canAccess('notifications');
   const unread = useUnreadNotificationCount({ enabled: canNotify }).data?.unreadCount ?? 0;
+  const bar = useMyPhoneBar();
+  const getUnread = useAppUnread();
+  // An app the user took off the bar has nowhere else to show its unread count, so ☰ carries it.
+  const hiddenUnread = [...bar.hidden].some((id) => id !== 'search' && getUnread(id) > 0);
+  const dot = (canNotify && unread > 0) || hiddenUnread;
   const onPage = appMode === 'prototype' && shellModules.includes(activeModule);
   const title = onPage ? MODULE_TITLES[activeModule] : 'Docs';
 
@@ -36,11 +43,17 @@ export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => 
           type="button"
           onClick={onOpenDrawer}
           aria-expanded={drawerOpen}
-          aria-label={canNotify && unread > 0 ? `Open menu, ${unread} unread notifications` : 'Open menu'}
+          aria-label={
+            canNotify && unread > 0
+              ? `Open menu, ${unread} unread notifications`
+              : hiddenUnread
+                ? 'Open menu, a hidden app has unread messages'
+                : 'Open menu'
+          }
           className={FLOAT_BUTTON}
         >
           <Menu aria-hidden="true" className="h-5 w-5" />
-          {canNotify && unread > 0 && (
+          {dot && (
             <span aria-hidden="true" className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-badge ring-2 ring-background" />
           )}
         </button>
