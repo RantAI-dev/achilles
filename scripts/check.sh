@@ -28,7 +28,10 @@ BUDGET_STAGED="${CHECK_BUDGET_STAGED:-15}"
 # start with, later one crate or package group each, so a change rebuilds and tests only its part.
 # For each name in PARTS define <name>_paths (an extended regex over repository paths), <name>_full
 # and <name>_fast.
-web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$'
+# body_limit.rs and time-zones.txt are read by path from web tests (bodyLimitParity, timeZones),
+# outside every import. tests/scripts/web_reads_test.sh fails when a web test starts reading
+# another file outside apps/web that this list does not name.
+web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$|^crates/achilles-server/src/body_limit\.rs$|^crates/achilles-contacts/data/time-zones\.txt$'
 web_full() { web_early && web_late; }
 web_early() {
   (cd apps/web && bun run sync-docs) && \
@@ -355,10 +358,11 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
     if bash tests/hooks/commit_msg_test.sh >"$log" 2>&1; then echo "check: hooks ok"; else cat "$log"; failed+=("hooks"); fi
     ran+=("hooks")
   fi
-  # The contract runner's file checks, the size check's own cases and the rust part's paths. No -f
-  # guard: a deleted test must fail the gate.
+  # The contract runner's file checks, the size check's own cases and the rust and web parts'
+  # paths. No -f guard: a deleted test must fail the gate.
   if bash tests/scripts/contract_files_test.sh >"$log" 2>&1 && bash tests/scripts/file_size_test.sh >>"$log" 2>&1 \
-    && bash tests/scripts/web_select_test.sh >>"$log" 2>&1 && bash tests/scripts/rust_reads_test.sh >>"$log" 2>&1; then
+    && bash tests/scripts/web_select_test.sh >>"$log" 2>&1 && bash tests/scripts/web_reads_test.sh >>"$log" 2>&1 \
+    && bash tests/scripts/rust_reads_test.sh >>"$log" 2>&1; then
     echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
   ran+=("scripts")
 
