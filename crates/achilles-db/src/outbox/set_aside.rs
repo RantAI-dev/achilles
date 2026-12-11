@@ -38,6 +38,13 @@ impl SetAside {
         self.until.retain(|_, until| *until > now);
         self.until.keys().copied().collect()
     }
+
+    /// True while `id` is set aside and its hold has not passed by now.
+    pub fn is_held(&self, id: Uuid) -> bool {
+        self.until
+            .get(&id)
+            .is_some_and(|&until| until > Instant::now())
+    }
 }
 
 #[cfg(test)]
@@ -51,6 +58,8 @@ mod tests {
         let id = Uuid::from_u128(42);
         set_aside.set_aside(id, start);
 
+        assert!(set_aside.is_held(id));
+        assert!(!set_aside.is_held(Uuid::from_u128(43)));
         assert_eq!(
             set_aside.active_ids(start + Duration::from_secs(599)),
             vec![id]
@@ -66,5 +75,14 @@ mod tests {
                 .active_ids(start + Duration::from_secs(601))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_zero_hold_is_not_held() {
+        let mut set_aside = SetAside::new(Duration::ZERO);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id, Instant::now());
+
+        assert!(!set_aside.is_held(id));
     }
 }
