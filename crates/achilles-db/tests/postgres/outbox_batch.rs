@@ -270,12 +270,26 @@ async fn a_panic_mid_batch_leaves_the_batch_pending_and_the_next_batch_redeliver
         ("pending".to_owned(), 0, "targeted".to_owned(), false)
     );
 
+    // The retry is due 1 s after the panic; a loaded machine can pass that before `drain`. Then
+    // the poison row panics again and its dropped batch resends `before`, which the at-least-once
+    // contract allows. Holding it back leaves exactly one redelivery of the dropped batch to check.
+    sqlx::query("UPDATE outbox_events SET available_at = now() + interval '1 hour' WHERE id = $1")
+        .bind(panicking.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
     drain(&db.pool, &router, &fanout).await;
 
     // `before` reaches its user a second time; the stream's order holds.
     assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
     assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
     assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
+    // `drain` never claimed the poison row again.
+    assert_eq!(
+        retry_state(&db.pool, panicking.id).await,
+        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+    );
     db.finish().await;
 }
 
