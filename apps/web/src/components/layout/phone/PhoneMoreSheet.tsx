@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { Drawer } from 'vaul';
+import { focusMailSearch } from '../../../modules/mail/mailSearchState';
 import type { BarItem } from '../railPrefs';
 import { barItemMeta, UnreadBadge, unreadLabel } from './PhoneBarPill';
 
@@ -17,9 +18,9 @@ export const PhoneMoreSheet: React.FC<{
   // A search puts focus in its own field, which the closing sheet would take back to More.
   const searching = useRef(false);
   const pick = (id: BarItem) => {
+    searching.current = id === 'search';
     onOpenChange(false);
-    if (id === 'search') searching.current = true;
-    else onPick(id);
+    onPick(id);
   };
 
   return (
@@ -32,7 +33,7 @@ export const PhoneMoreSheet: React.FC<{
             if (!searching.current) return;
             searching.current = false;
             e.preventDefault();
-            onPick('search');
+            focusMailSearch();
           }}
           className="fixed inset-x-0 bottom-0 z-50 flex max-h-[86dvh] flex-col rounded-t-[22px] bg-background pb-[max(env(safe-area-inset-bottom),16px)] outline-none"
         >
