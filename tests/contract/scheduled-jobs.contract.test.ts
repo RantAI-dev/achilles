@@ -60,7 +60,16 @@ describeContract("scheduled-jobs", (target) => {
 
       // Org B's job is due within the same window, but nobody asked for org B.
       expect(await statusOf(jobB)).toBe("pending");
-      await Bun.sleep(300);
+      // Sentinel through the same job and targeted-delivery path: asking for org B now
+      // delivers its ping, after everything the first advance published, so a frame the
+      // first advance wrongly sent to B, or a duplicate to A, would still be buffered.
+      expect(await target().fixtures.advanceScheduledJobs({ orgId: b.orgId, advanceSeconds: HOUR + 60 })).toEqual({
+        processed: 1,
+        succeeded: 1,
+        failed: 0,
+        retried: 0,
+      });
+      await socketB.next(pinged(jobB), 5000);
       expect(socketB.frames.filter((f) => f.type === "event")).toEqual([]);
       expect(socketA.frames.filter(pinged(jobA))).toEqual([]);
     } finally {

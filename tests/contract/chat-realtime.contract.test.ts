@@ -12,6 +12,7 @@ import { api, json, orgWithRoles } from "./org-fixtures.ts";
 import {
   type Conversation,
   createChannel,
+  deliverSentinel,
   externalPair,
   INSTANT,
   key,
@@ -53,9 +54,9 @@ async function nextEvent(socket: Socket, type: string, pred?: (data: Record<stri
   return event;
 }
 
-/** Waits `ms` and returns every recorded event frame that mentions `needle`. */
-async function quietFor(socket: Socket, needle: string, ms = 1500): Promise<Frame[]> {
-  await Bun.sleep(ms);
+/** Every recorded event frame that mentions `needle`. Callers await a sentinel on the same
+ * socket first, so an empty result means the dispatcher already passed the rows under test. */
+function received(socket: Socket, needle: string): Frame[] {
   return socket.frames.filter((f) => f.type === "event" && JSON.stringify(f).includes(needle));
 }
 
@@ -81,7 +82,8 @@ describe("chat realtime (server)", () => {
         expect(event.tenantId).toBe(org.orgId);
         expect(event.data).toEqual({ conversationId: room.id, message: sent });
       }
-      expect(await quietFor(o, room.id)).toEqual([]);
+      await deliverSentinel(target(), org.owner, o);
+      expect(received(o, room.id)).toEqual([]);
     });
   });
 
@@ -105,7 +107,9 @@ describe("chat realtime (server)", () => {
       await json(await send(target(), org.member, room.id, { body: "once" }, k), 201);
       await expectErrorEnvelope(await send(target(), org.member, room.id, { body: "twice" }, k), "conflict");
       expect(((await nextEvent(a, "message.created")).data.message as Message).id).toBe(first.id);
-      expect(await quietFor(a, "message.created")).toEqual([]);
+      const again = await say(target(), org.member, room.id, "again");
+      await nextEvent(a, "message.created", (d) => (d.message as Message).id === again.id);
+      expect(received(a, "message.created")).toEqual([]);
     });
   });
 
@@ -119,10 +123,13 @@ describe("chat realtime (server)", () => {
       expect((mine.data.conversation as Conversation).peer?.userId).toBe(org.admin.userId);
       expect((theirs.data.conversation as Conversation).peer?.userId).toBe(org.member.userId);
       expect(Object.keys(mine.data)).toEqual(["conversation"]);
-      expect(await quietFor(o, dm.id)).toEqual([]);
+      await deliverSentinel(target(), org.owner, o);
+      expect(received(o, dm.id)).toEqual([]);
       // Reopening the dm (200) writes no event.
       await json(await openDm(target(), org.admin, "dm", org.member.userId), 200);
-      expect(await quietFor(m, "conversation.created")).toEqual([]);
+      const again = await say(target(), org.admin, dm.id, "again");
+      await nextEvent(m, "message.created", (d) => (d.message as Message).id === again.id);
+      expect(received(m, "conversation.created")).toEqual([]);
     });
   });
 
@@ -146,7 +153,9 @@ describe("chat realtime (server)", () => {
         await api(target(), "POST", `/v1/conversations/${room.id}/members`, { cookie: org.member.cookie, body: { userIds: [org.owner.userId] } }),
         200,
       );
-      expect(await quietFor(m, "conversation.members_added")).toEqual([]);
+      const again = await say(target(), org.member, room.id, "again");
+      await nextEvent(m, "message.created", (d) => (d.message as Message).id === again.id);
+      expect(received(m, "conversation.members_added")).toEqual([]);
     });
   });
 
@@ -160,8 +169,12 @@ describe("chat realtime (server)", () => {
         expect((await nextEvent(socket, "conversation.read")).data).toEqual({ conversationId: room.id, lastReadSeq: 2, unreadCount: 1 });
       }
       await json(await markRead(target(), org.admin, room.id, 1), 200);
-      expect(await quietFor(a1, "conversation.read")).toEqual([]);
-      expect(await quietFor(m, "conversation.read", 0)).toEqual([]);
+      const again = await say(target(), org.member, room.id, "again");
+      for (const socket of [a1, m]) {
+        await nextEvent(socket, "message.created", (d) => (d.message as Message).id === again.id);
+      }
+      expect(received(a1, "conversation.read")).toEqual([]);
+      expect(received(m, "conversation.read")).toEqual([]);
     });
   });
 
