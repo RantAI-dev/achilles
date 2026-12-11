@@ -91,7 +91,7 @@ function shiftedBase(ev: CalendarEventRecord, rule: Rule, start: SeriesStart, ke
 
 /** Whether nothing changed against `base`: a no-op edit returns the existing view with no audit row. */
 function validatedMatches(base: CalendarEventRecord, v: ValidatedEventData): boolean {
-  const attendees = new Set([...base.attendees.filter((a) => a.userId !== base.organizerId).map((a) => a.userId)]);
+  const attendees = nonOrganizerAttendeeIds(base);
   const next = new Set(v.attendeeIds);
   return (
     base.reminderMinutes === v.reminderMinutes &&
@@ -113,8 +113,7 @@ function validatedMatches(base: CalendarEventRecord, v: ValidatedEventData): boo
     base.durationMinutes === v.durationMinutes &&
     base.startOn === v.startOn &&
     base.endOn === v.endOn &&
-    attendees.size === next.size &&
-    [...next].every((id) => attendees.has(id))
+    sameIds(attendees, next)
   );
 }
 
@@ -144,9 +143,11 @@ function cancelWholeSeries(events: Map<string, CalendarEventRecord>, master: Cal
   }
 }
 
-function nonOrganizerAttendeeKey(ev: CalendarEventRecord): string {
-  return [...new Set(ev.attendees.filter((a) => a.userId !== ev.organizerId).map((a) => a.userId))].sort().join(',');
-}
+/** The non-organizer attendee user ids of a record, as a set. */
+const nonOrganizerAttendeeIds = (ev: CalendarEventRecord): Set<string> =>
+  new Set(ev.attendees.filter((a) => a.userId !== ev.organizerId).map((a) => a.userId));
+
+const sameIds = (a: Set<string>, b: Set<string>): boolean => a.size === b.size && [...b].every((id) => a.has(id));
 
 /**
  * Gives every cancelled occurrence of `master` the master's attendees, as the server does: a user the
@@ -368,10 +369,10 @@ export function handleSeriesPatch(
       }
     }
     event.rrule = next?.ok ? next.text : null;
-    const attendeesBefore = nonOrganizerAttendeeKey(event);
+    const attendeesBefore = nonOrganizerAttendeeIds(event);
     applyValidated(event, v, now);
     // Like the server, tombstones follow the series only when its non-organizer attendee set changed.
-    if (nonOrganizerAttendeeKey(event) !== attendeesBefore) syncTombstoneAttendees(events, event);
+    if (!sameIds(nonOrganizerAttendeeIds(event), attendeesBefore)) syncTombstoneAttendees(events, event);
     ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
     return respond(event);
   }
