@@ -61,9 +61,9 @@ impl BatchOutcome {
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
 /// Wakes on `wake` or every 1 second, and processes batches of up to 100 rows, one transaction
-/// each, while full batches keep making progress. Each batch that claimed a row, whatever its mode, also
-/// wakes `claimed`, which the notification consumer waits on: a row the dispatcher can claim is
-/// committed, so the consumer can read it too.
+/// each, while full batches keep making progress. Each batch that claimed a row, whatever its
+/// mode, also wakes `claimed`, which the notification consumer waits on: a row the dispatcher
+/// can claim is committed, so the consumer can read it too.
 pub async fn run_dispatcher(
     pool: PgPool,
     router: Arc<OutboxRouter>,
@@ -380,7 +380,11 @@ async fn write_closing_failures(pool: &PgPool, set_aside: &mut SetAside, now: In
                         "closing a set-aside outbox row failed; will try again after the max hold"
                     );
                 } else {
-                    tracing::debug!(outbox_id = %id, error = %err, "closing a set-aside outbox row failed again");
+                    tracing::debug!(
+                        outbox_id = %id,
+                        error = %err,
+                        "closing a set-aside outbox row failed again"
+                    );
                 }
                 if !refuses_row(&err) {
                     break;
@@ -445,14 +449,14 @@ fn refuses_outcome(err: &OutboxError) -> bool {
 /// The writes are guarded by `status = 'pending'`: a row another dispatcher settled after this
 /// batch rolled back matches no row. That is logged at info and not set aside, because the row
 /// is settled, not stuck. A write that fails even here sets its row aside in `set_aside` and is
-/// logged once at error: PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and
-/// returning the error would leave the row first in every later claim, stalling the rows behind
-/// it. A refusal by the database counts as a set-aside (see
-/// [`SetAside::set_aside_outcome_failed`]). On a row already held, any other failure is one more
-/// owed attempt at its current repeat, held again for that repeat's hold, so an outage cannot
-/// close a row the database never refused. Every failed write here leads to a hold, so this
-/// returns `Ok` and the caller carries on with the next
-/// batch; the held row stays `pending`, so a restart or its hold expiring tries it again.
+/// logged once at error: PostgreSQL cannot store anything about a row no UPDATE of which
+/// succeeds, and returning the error would leave the row first in every later claim, stalling
+/// the rows behind it. A refusal by the database counts as a set-aside (see
+/// [`SetAside::set_aside_outcome_failed`]). On a row already held, any other failure is one
+/// more owed attempt at its current repeat, held again for that repeat's hold, so an outage
+/// cannot close a row the database never refused. Every failed write here leads to a hold, so
+/// this returns `Ok` and the caller carries on with the next batch; the held row stays
+/// `pending`, so a restart or its hold expiring tries it again.
 /// Returns how many of the writes landed (`Marked`): rows this batch delivered, rolled back
 /// and unable to record are not progress, the re-recorded ones are.
 async fn abandon_batch(
