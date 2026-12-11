@@ -129,4 +129,25 @@ mod tests {
         // Other tickets add migrations beside this one, so check membership, not the whole list.
         assert!(versions.contains(&20261203100000), "{versions:?}");
     }
+
+    #[test]
+    fn no_two_migrations_share_a_version() {
+        // Two files with one version each pass on their own branch, and the second insert into
+        // _sqlx_migrations then fails on every fresh migrate (scripts/check.sh checks this too).
+        let migrator = sqlx::migrate!("../../migrations");
+        let mut files: std::collections::BTreeMap<i64, Vec<String>> = Default::default();
+        for m in migrator.iter() {
+            let name = format!("{}_{}.sql", m.version, m.description.replace(' ', "_"));
+            files.entry(m.version).or_default().push(name);
+        }
+        let clashes: Vec<String> = files
+            .into_iter()
+            .filter(|(_, names)| names.len() > 1)
+            .map(|(version, names)| format!("version {version}: {}", names.join(", ")))
+            .collect();
+        assert!(
+            clashes.is_empty(),
+            "two migrations share a version: {clashes:?}"
+        );
+    }
 }
