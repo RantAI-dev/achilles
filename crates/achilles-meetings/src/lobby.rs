@@ -50,8 +50,9 @@ impl MeetingService {
         let next_locked = input.is_locked.unwrap_or(cur_locked);
         let next_lobby = input.is_lobby_enabled.unwrap_or(cur_lobby);
 
+        let mut admission_changed = false;
         if !cur_lobby && next_lobby {
-            sqlx::query(
+            let flipped = sqlx::query(
                 "UPDATE meeting_participants \
                  SET admission_state = 'pending', updated_at = now() \
                  WHERE meeting_id = $1 \
@@ -62,8 +63,9 @@ impl MeetingService {
             .bind(meeting_id)
             .execute(&mut *tx)
             .await?;
+            admission_changed = flipped.rows_affected() > 0;
         } else if cur_lobby && !next_lobby {
-            sqlx::query(
+            let flipped = sqlx::query(
                 "UPDATE meeting_participants \
                  SET admission_state = 'admitted', updated_at = now() \
                  WHERE meeting_id = $1 \
@@ -73,6 +75,7 @@ impl MeetingService {
             .bind(meeting_id)
             .execute(&mut *tx)
             .await?;
+            admission_changed = flipped.rows_affected() > 0;
         }
 
         if next_locked != cur_locked || next_lobby != cur_lobby {
@@ -86,6 +89,10 @@ impl MeetingService {
             .bind(next_lobby)
             .execute(&mut *tx)
             .await?;
+        }
+
+        if admission_changed {
+            crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
 
         let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
@@ -159,6 +166,8 @@ impl MeetingService {
             .execute(&mut *tx)
             .await?;
         }
+
+        crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
 
         let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
@@ -236,6 +245,8 @@ impl MeetingService {
             .execute(&mut *tx)
             .await?;
         }
+
+        crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
 
         let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?

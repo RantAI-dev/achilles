@@ -251,6 +251,8 @@ impl CallService {
             }
         }
 
+        crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
+
         let call_id = Uuid::now_v7();
         let now_ms: i64 = if is_ringing {
             sqlx::query_scalar(
