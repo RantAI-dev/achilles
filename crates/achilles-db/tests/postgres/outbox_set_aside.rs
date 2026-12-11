@@ -593,8 +593,8 @@ async fn a_row_set_aside_ten_times_is_closed_and_then_failed() {
     );
     assert_eq!(
         row_state(&db.pool, stuck.id).await,
-        ("failed".to_owned(), 0, "targeted".to_owned(), false),
-        "the closing write marks the row failed"
+        ("failed".to_owned(), 1, "targeted".to_owned(), false),
+        "the closing write marks the row failed and stores the one attempt it still owed"
     );
     assert!(
         !set_aside.is_held(stuck.id),
