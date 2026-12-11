@@ -141,15 +141,16 @@ pub async fn build_template(
         // The suffix is random, so this name is new: a leftover from a killed build never matches.
         let suffix = Uuid::now_v7().simple().to_string();
         let building = format!("{name}_b_{}", &suffix[24..]);
+        // Tracked before the CREATE, so a panic anywhere below (the CREATE included)
+        // drops the build while unwinding; `IF EXISTS` makes a failed CREATE harmless.
+        // The explicit drop on the error path below stays as the first attempt (on this
+        // builder's own connection); the guard retries if it failed.
+        let mut guard = DbGuard::new(options.clone());
+        guard.track(building.clone());
         sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{building}\"")))
             .execute(&mut *conn)
             .await
             .expect("start building the template");
-        // The guard owns the build from here: a panic inside `apply_and_publish` drops it
-        // while unwinding. The explicit drop on the error path below stays as the first
-        // attempt (on this builder's own connection); the guard retries if it failed.
-        let mut guard = DbGuard::new(options.clone());
-        guard.track(building.clone());
         // Every failure after the CREATE DATABASE is this builder's own, and the `_b_` name is
         // owned by nobody else, so drop the build (best effort) before panicking instead of
         // leaving a half-built database for the next run to trip over.
