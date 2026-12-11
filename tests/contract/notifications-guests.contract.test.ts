@@ -15,6 +15,7 @@ import {
   listAllNotifications,
   markAllRead,
   markOneRead,
+  nextNotificationById,
   nextNotificationEvent,
   notificationFrames,
   putSettings,
@@ -46,10 +47,17 @@ describeContract("notifications", (target) => {
       expect(event.data.notification).toMatchObject({ recipientId: org.guest.userId, kind: "chat_dm", actorId: org.member.userId });
       // Same-consumer sentinel: a DM to the admin makes a notification through the same
       // consumer, later in its cursor order than the guest's row, so its frame on this
-      // socket proves any frame for the guest DM would already have arrived.
+      // socket proves any frame for the guest DM would already have arrived. The wait
+      // matches the sentinel's own id, so a leaked frame stays buffered for the assertion.
       const adminDm = await json<Conversation>(await openDm(target(), org.member, "dm", org.admin.userId), 201);
       await say(target(), org.member, adminDm.id, "sentinel");
-      await nextNotificationEvent(adminSocket, "notification.created");
+      const notes = await waitForNotifications(target(), org.admin, (l) =>
+        l.some((n) => n.kind === "chat_dm" && n.target?.id === adminDm.id),
+      );
+      const sentinelNote = notes.find((n) => n.kind === "chat_dm" && n.target?.id === adminDm.id);
+      if (!sentinelNote) throw new Error("sentinel notification not found");
+      await nextNotificationById(adminSocket, sentinelNote.id);
+      expect(notificationFrames(adminSocket)).toEqual([]);
     } finally {
       guestSocket.close();
       adminSocket.close();
