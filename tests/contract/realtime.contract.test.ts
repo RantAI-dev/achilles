@@ -294,9 +294,12 @@ describe("realtime socket (server)", () => {
         admin.close();
         await watcher.next(changed(org.admin.userId, "offline"), OFFLINE_WAIT_MS);
         unwatched.close();
-        // No fixed wait: the admin offline frame awaited above is this socket's sentinel,
-        // published after the unwatched user connected, so an unwanted owner frame would
-        // already be buffered here.
+        // Exception: no same-path sentinel exists for this absence. Presence reaches a
+        // socket through a separate forwarder task per watched user
+        // (crates/achilles-realtime/src/socket/presence_watch.rs), with no FIFO across
+        // users, and subscribing to the owner to observe its forwarder would change what
+        // is tested. The admin transitions above are the existing barrier; unlike the
+        // chat sentinels they do not prove cross-user ordering.
         expect(watcher.frames.filter((f) => f.userId === org.owner.userId)).toEqual([]);
         watcher.close();
       },
@@ -311,8 +314,9 @@ describe("realtime socket (server)", () => {
       const admin = await connect(server, org.admin);
       const owner = await connect(server, org.owner);
       await watcher.next(changed(org.owner.userId, "online"));
-      // The owner online frame just awaited is this socket's sentinel for the admin's
-      // earlier connect, so no fixed wait is needed here either.
+      // Same exception as above: the admin's forwarder was replaced by the new watch, so
+      // no frame through it can bound this absence, and the owner's forwarder is a
+      // different task with no cross-user FIFO.
       expect(watcher.frames.filter((f) => f.userId === org.admin.userId)).toEqual([]);
       admin.close();
       owner.close();
