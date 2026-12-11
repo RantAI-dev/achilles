@@ -39,8 +39,8 @@ function mountShell(path: string) {
   );
 }
 
-/** The floating button; the top bar's own Copilot button ("Copilot") is hidden by CSS below `md`. */
-const floatingCopilot = () => screen.queryByRole('button', { name: 'Open Copilot' });
+/** The phone's Copilot button, at the top right of the title bar. */
+const phoneCopilot = () => screen.queryByRole('button', { name: 'Open Copilot' });
 
 afterEach(() => {
   act(() => setActiveConversationId(null));
@@ -59,46 +59,19 @@ function ComposingProbe({ field }: { field: boolean }) {
 }
 
 describe('phone Copilot button', () => {
-  it('floats on every app page on a phone, Home included', () => {
+  it('sits at the top right on every app page on a phone, Home included', () => {
     setPhone(true);
     const { unmount } = mountShell('/home');
-    expect(floatingCopilot()).not.toBeNull();
+    expect(phoneCopilot()).not.toBeNull();
     unmount();
     mountShell('/tasks');
-    expect(floatingCopilot()).not.toBeNull();
+    expect(phoneCopilot()).not.toBeNull();
   });
 
   it('is not there above the phone width', () => {
     setPhone(false);
     mountShell('/tasks');
-    expect(floatingCopilot()).toBeNull();
-  });
-
-  it('steps aside while a text field has focus, so it never covers a composer', async () => {
-    setPhone(true);
-    mountShell('/chat');
-    expect(floatingCopilot()).not.toBeNull();
-    const search = screen.getByPlaceholderText(/Search conversations/);
-    act(() => search.focus());
-    await waitFor(() => expect(floatingCopilot()).toBeNull());
-    act(() => search.blur());
-    fireEvent.focusOut(search);
-    await waitFor(() => expect(floatingCopilot()).not.toBeNull());
-  });
-
-  it('steps aside inside a chat conversation and while composing mail', async () => {
-    setPhone(true);
-    const { unmount } = mountShell('/chat');
-    expect(floatingCopilot()).not.toBeNull();
-    act(() => setActiveConversationId('conv-under-test'));
-    await waitFor(() => expect(floatingCopilot()).toBeNull());
-    act(() => setActiveConversationId(null));
-    await waitFor(() => expect(floatingCopilot()).not.toBeNull());
-    unmount();
-
-    mountShell('/mail');
-    fireEvent.click((await screen.findAllByRole('button', { name: /Compose/ }, { timeout: 4000 }))[0]);
-    await waitFor(() => expect(floatingCopilot()).toBeNull());
+    expect(phoneCopilot()).toBeNull();
   });
 
   it('comes back when the focused field is removed, which fires no focusout in WebKit', async () => {
@@ -117,7 +90,7 @@ describe('phone Copilot button', () => {
   it('opens the Copilot sheet and moves focus into it', async () => {
     setPhone(true);
     mountShell('/tasks');
-    const button = floatingCopilot()!;
+    const button = phoneCopilot()!;
     expect(button.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(button);
     const sheet = await screen.findByRole('region', { name: 'Copilot' });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, Search } from 'lucide-react';
+import { Menu, Sparkles } from 'lucide-react';
 import { useAccess } from '../../../api/AccessProvider';
 import { useUnreadNotificationCount } from '../../../api/queries/useNotifications';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -16,11 +16,12 @@ const FLOAT_BUTTON =
 
 /**
  * The phone's top controls, with no bar behind them: the menu button (side drawer: profile,
- * notifications, the app's menu) on the left, search on the right, and the page title between.
+ * notifications, the app's menu) on the left, Copilot on the right, and the page title between.
+ * Search lives in the tab bar.
  * They float over the page; Home's greeting is its heading, so Home shows no title here.
  */
 export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => void }> = ({ drawerOpen, onOpenDrawer }) => {
-  const { appMode, activeModule, setSearchOpen } = useAchilles();
+  const { appMode, activeModule, copilotOpen, setCopilotOpen } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const canNotify = canAccess('notifications');
@@ -53,9 +54,15 @@ export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => 
             <ProjectScopeMenu />
           </div>
         )}
-        {canAccess('search') && (
-          <button type="button" onClick={() => setSearchOpen(true)} aria-label="Search or jump to…" className={FLOAT_BUTTON}>
-            <Search aria-hidden="true" className="h-5 w-5" />
+        {canAccess('copilot') && (
+          <button
+            type="button"
+            onClick={() => setCopilotOpen(true)}
+            aria-label="Open Copilot"
+            aria-expanded={copilotOpen}
+            className={FLOAT_BUTTON.replace('text-foreground', 'text-ai')}
+          >
+            <Sparkles aria-hidden="true" className="h-5 w-5" />
           </button>
         )}
       </div>
