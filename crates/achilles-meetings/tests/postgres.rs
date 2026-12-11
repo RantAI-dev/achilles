@@ -16,6 +16,8 @@ mod invite;
 mod pg;
 #[path = "postgres/service_tests.rs"]
 mod service_tests;
+#[path = "postgres/status_events.rs"]
+mod status_events;
 #[path = "postgres/support.rs"]
 mod support;
 #[path = "postgres/webhook_and_jobs.rs"]
