@@ -1240,3 +1240,85 @@ async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch(
     );
     db.finish().await;
 }
+
+#[tokio::test]
+async fn one_batch_with_many_due_closing_rows_stops_after_a_connection_failure() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let mut rows = Vec::new();
+    for seq in 0..20_usize {
+        rows.push(targeted(org, user, stream, seq));
+    }
+    for row in &rows {
+        insert(&db.pool, row).await;
+    }
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    refuse_every_update_of_many(&db.pool, &ids).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+
+    // One batch sets aside only its first row (the aborted publish ends the batch), so run
+    // batches until every row is held: twenty sends, nothing recorded.
+    for _ in 0..20 {
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.progressed, 0,
+            "no outcome write lands while refused"
+        );
+    }
+    assert_eq!(sent_ids(&fanout).len(), 20, "each row was sent once");
+
+    // Nine refused owed writes each: the first set-aside plus these nine make ten repeats,
+    // which closes every row. A refusal does not stop the owed loop, so every batch moves all
+    // twenty rows one repeat, along the same doubling holds as the single-row test.
+    let mut last_batch_at = 0_u64;
+    for hold in [60_u64, 120, 240, 480, 600, 600, 600, 600, 600] {
+        set_secs(&secs, last_batch_at + hold + 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(outcome.progressed, 0, "no owed write lands while refused");
+        assert!(
+            sent_ids(&fanout).is_empty(),
+            "a held or closed row is never sent again"
+        );
+        last_batch_at += hold + 1;
+    }
+
+    // All twenty rows are now closed with their closing writes due at once, against a pool
+    // that cannot connect. The batch must stop at the first connection failure instead of
+    // paying the acquire timeout once per closed row.
+    set_secs(&secs, last_batch_at + 601);
+    let dead = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(300))
+        .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/outbox_outage")
+        .unwrap();
+    let returned = tokio::time::timeout(
+        Duration::from_secs(3),
+        process_outbox_batch_with(&dead, &router, &fanout, 100, &mut set_aside),
+    )
+    .await;
+    dead.close().await;
+    assert!(
+        returned.is_ok(),
+        "one batch returns within 3 seconds instead of trying every due closing row"
+    );
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent without a database"
+    );
+    for id in &ids {
+        assert_eq!(
+            row_state(&db.pool, *id).await,
+            ("pending".to_owned(), 0, "targeted".to_owned(), false),
+            "the outage stored nothing for {id}"
+        );
+    }
+    db.finish().await;
+}
