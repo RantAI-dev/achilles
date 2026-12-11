@@ -128,15 +128,15 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
         const hasConference = ev && !cancelled ? achillesConferenceOf(ev.conference) !== null : false;
         const displayTitle = busy ? `Busy · ${busy.ownerDisplayName}` : ev!.title;
         const titleNode = (
-          <>
-            {ev && <SeriesMark row={ev} />}
-            {cancelled ? (
-              <span className="line-through decoration-muted-foreground">{displayTitle}</span>
-            ) : (
-              displayTitle
-            )}
-            {cancelled && <CancelledEventBadge className="ml-1 align-[-1px]" />}
-          </>
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            {ev && <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />}
+            <span
+              className={`min-w-0 truncate ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
+            >
+              {displayTitle}
+            </span>
+            {cancelled && <CancelledEventBadge />}
+          </span>
         );
 
         return (
@@ -175,9 +175,9 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                         {formatHour(clampedSlot.startHour)} –{' '}
                         {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
                       </span>
-                      <span className="text-xs font-semibold truncate inline-flex items-center gap-1 min-w-0 leading-none">
+                      <span className="flex min-w-0 flex-1 items-center gap-1 text-xs font-semibold leading-none">
                         {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                        <span className="truncate">{titleNode}</span>
+                        {titleNode}
                       </span>
                     </div>
                     {ev && (
@@ -216,7 +216,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                         </div>
                         <div className="flex items-center gap-1.5 mt-1 min-w-0">
                           {isBusyOnly && <Lock className="h-3.5 w-3.5 shrink-0 opacity-75" />}
-                          <span className="text-sm font-semibold truncate leading-snug">
+                          <span className="flex min-w-0 flex-1 items-center text-sm font-semibold leading-snug">
                             {titleNode}
                           </span>
                         </div>
@@ -282,9 +282,9 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                         )}
                       </div>
                       <div className="flex items-center gap-2 mt-0.5 min-w-0">
-                        <span className="text-sm font-semibold truncate leading-snug inline-flex items-center gap-1.5 min-w-0">
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold leading-snug">
                           {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                          <span className="truncate">{titleNode}</span>
+                          {titleNode}
                         </span>
                         {ev && !room && ev.location && (
                           <span className="text-xs opacity-75 truncate leading-snug hidden sm:inline">
@@ -297,9 +297,9 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                 )
               ) : isShortCard ? (
                 <div className="h-full flex items-center justify-between gap-1.5 min-w-0">
-                  <span className="text-xs font-semibold truncate inline-flex items-center gap-1 min-w-0 leading-none">
+                  <span className="flex min-w-0 flex-1 items-center gap-1 text-xs font-semibold leading-none">
                     {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                    <span className="truncate">{titleNode}</span>
+                    {titleNode}
                   </span>
                   <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
                     {formatHour(clampedSlot.startHour)}
@@ -309,9 +309,9 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                 <div className="h-full flex flex-col justify-between gap-1 min-w-0">
                   <div className="min-w-0">
                     <div className="flex items-center justify-between gap-1 min-w-0">
-                      <span className="text-xs font-semibold truncate inline-flex items-center gap-1 leading-tight min-w-0">
+                      <span className="flex min-w-0 flex-1 items-center gap-1 text-xs font-semibold leading-tight">
                         {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                        <span className="truncate">{titleNode}</span>
+                        {titleNode}
                       </span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5 text-[11px] opacity-75 truncate tabular-nums leading-tight">

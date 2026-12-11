@@ -211,6 +211,65 @@ describe('cancelled events in the calendar views', () => {
     expect(screen.getByRole('button', { name: 'Remove from my calendar' })).toBeTruthy();
   });
 
+  it('keeps the cancelled marker visible beside a truncated long title in every view', async () => {
+    const longTitle = 'Quarterly planning retrospective cancellation drill for the whole platform team';
+    await setupCancelled({
+      events: () => [
+        eventRow({ title: longTitle }),
+        eventRow({
+          id: '0193b2c4-0000-7000-8000-0000000000e3',
+          title: 'All-day retrospective cancellation drill for the whole platform',
+          isAllDay: true,
+          startAt: '2026-12-07T00:00:00.000Z',
+          endAt: '2026-12-08T00:00:00.000Z',
+          startLocal: null,
+          timeZone: null,
+          durationMinutes: null,
+          startOn: '2026-12-07',
+          endOn: '2026-12-07',
+        }),
+      ],
+    });
+
+    // Week timed chip: the title truncates itself (min-w-0) and the marker is a
+    // non-shrinking sibling, never part of the truncated text.
+    const title = await screen.findByText(longTitle);
+    expect(title.className).toContain('truncate');
+    expect(title.className).toContain('min-w-0');
+    const weekChip = title.closest('button');
+    const badge = screen.getAllByText('Cancelled').find((b) => weekChip?.contains(b));
+    expect(badge).toBeTruthy();
+    expect(title.contains(badge!)).toBe(false);
+    expect(badge!.closest('.truncate')).toBeNull();
+    expect(badge!.parentElement?.className).toContain('shrink-0');
+
+    const user = userEvent.setup();
+
+    // Month chip: at narrow cell widths the time yields (container query) so the
+    // title and marker keep their space instead of the marker replacing the title.
+    await user.click(screen.getByRole('button', { name: 'Month' }));
+    const monthTitle = await screen.findByText(longTitle);
+    const monthChip = monthTitle.closest('button');
+    expect(monthChip?.className).toContain('@container');
+    expect(screen.getByText('10:00').className).toContain('@max-[8rem]:hidden');
+    const monthBadge = screen.getAllByText('Cancelled').find((b) => monthChip?.contains(b));
+    expect(monthBadge).toBeTruthy();
+    expect(monthTitle.contains(monthBadge!)).toBe(false);
+    expect(monthBadge!.parentElement?.className).toContain('shrink-0');
+
+    // Day all-day chip: bounded by the row width, title truncates, marker stays.
+    await user.click(screen.getByRole('button', { name: 'Day' }));
+    const allDayTitle = await screen.findByText('All-day retrospective cancellation drill for the whole platform');
+    expect(allDayTitle.className).toContain('truncate');
+    expect(allDayTitle.className).toContain('min-w-0');
+    const allDayChip = allDayTitle.closest('button');
+    expect(allDayChip?.className).toContain('max-w-full');
+    expect(allDayChip?.className).toContain('min-w-0');
+    const allDayBadge = screen.getByText('Cancelled');
+    expect(allDayTitle.contains(allDayBadge)).toBe(false);
+    expect(allDayBadge.parentElement?.className).toContain('shrink-0');
+  });
+
   it('labels a cancelled event in the month view and a cancelled all-day chip in the day view', async () => {
     await setupCancelled({
       events: () => [

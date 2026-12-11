@@ -163,6 +163,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
           </div>
           <div className="px-3 py-1.5 flex flex-wrap gap-1.5">
             {allDayEvents.map((ev) => {
+              const cancelled = isCancelledEvent(ev);
               const triggerKey = `day-allday-${occurrenceKey(ev)}`;
               return (
                 <Popover.Root
@@ -171,13 +172,13 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                   onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                 >
                   <Popover.Trigger
-                    className={`rounded-[5px] border px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors duration-150 ${isCancelledEvent(ev) ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
+                    className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded-[5px] border px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors duration-150 ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                   >
-                    <SeriesMark row={ev} />
-                    <span className={isCancelledEvent(ev) ? 'line-through decoration-muted-foreground' : undefined}>
+                    <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />
+                    <span className={`min-w-0 truncate ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}>
                       {ev.title}
                     </span>
-                    {isCancelledEvent(ev) && <CancelledEventBadge className="ml-1 align-[-1px]" />}
+                    {cancelled && <CancelledEventBadge />}
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Positioner side="bottom" sideOffset={6} align="start" className="z-40">

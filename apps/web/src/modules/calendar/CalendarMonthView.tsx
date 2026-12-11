@@ -171,12 +171,16 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                     >
                       <Popover.Trigger
                         onClick={(e) => e.stopPropagation()}
-                        className={`w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
+                        className={`@container w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                       >
+                        {!cancelled && (
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${COLOR_BAR[ev.color]}`}
+                          />
+                        )}
                         <span
-                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${cancelled ? 'bg-muted-foreground' : COLOR_BAR[ev.color]}`}
-                        />
-                        <span className="text-[10px] opacity-75 shrink-0 tabular-nums">
+                          className={`text-[10px] opacity-75 tabular-nums ${cancelled ? 'shrink-0 @max-[8rem]:hidden' : 'shrink-0'}`}
+                        >
                           {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
                         </span>
                         <span
