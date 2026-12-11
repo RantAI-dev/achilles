@@ -915,12 +915,23 @@ async fn a_maintenance_outage_does_not_close_a_set_aside_row() {
     let blocked = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(500))
         .connect_lazy_with(options);
-    for step in 1..=15_u64 {
-        set_secs(&secs, step * 601);
-        let _ = process_outbox_batch_with(&blocked, &router, &fanout, 100, &mut set_aside).await;
-    }
-    blocked.close().await;
-    let sent_during = sent_ids(&fanout);
+    // The loop runs detached so the restore below runs even when a batch panics: the database
+    // must not stay unreachable for the rest of the run, and only then is the panic resumed.
+    let joined = tokio::spawn({
+        let blocked = blocked.clone();
+        let fanout = fanout.clone();
+        let router = router.clone();
+        let secs = Arc::clone(&secs);
+        async move {
+            for step in 1..=15_u64 {
+                set_secs(&secs, step * 601);
+                let _ = process_outbox_batch_with(&blocked, &router, &fanout, 100, &mut set_aside)
+                    .await;
+            }
+            (set_aside, blocked)
+        }
+    })
+    .await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true"
     )))
@@ -928,7 +939,13 @@ async fn a_maintenance_outage_does_not_close_a_set_aside_row() {
     .await
     .unwrap();
     admin.close().await;
-    assert!(sent_during.is_empty(), "nothing is sent during maintenance");
+    let (mut set_aside, blocked) =
+        joined.unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    blocked.close().await;
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent during maintenance"
+    );
 
     drop_refuse_every_update_of(&db.pool).await;
     set_secs(&secs, 15 * 601 + 601);
