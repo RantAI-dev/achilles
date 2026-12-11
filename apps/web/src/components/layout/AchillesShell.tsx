@@ -28,6 +28,7 @@ import { usePhoneComposing } from './phone/usePhoneComposing';
 import { usePhoneOpenItem } from './phone/usePhoneOpenItem';
 import { usePhoneSwipeOpen } from './phone/usePhoneSwipeOpen';
 import { mobilePaneClasses } from './mobilePanes';
+import { useMailReaderOpen } from '../../modules/mail/mailReaderState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
 import { TopBar } from './TopBar';
@@ -140,11 +141,14 @@ export const AchillesShell: React.FC = () => {
   const isPhone = useIsPhone();
   usePhoneModuleMenu(isPhone, effectiveModule, sidebarOpen, setSidebarOpen);
   const composing = usePhoneComposing();
-  // An open conversation or meeting is a full-screen page on a phone with its own back button.
+  const mailReaderOpen = useMailReaderOpen();
+  // An open conversation, meeting or email is a full-screen page on a phone with its own back button.
   const inDocs = effectiveAppMode === 'docs';
   const phoneDetail =
     !inDocs &&
-    ((effectiveModule === 'chat' && openItem.chatConversationOpen) || (effectiveModule === 'meetings' && openItem.meetingOpen));
+    ((effectiveModule === 'chat' && openItem.chatConversationOpen) ||
+      (effectiveModule === 'meetings' && openItem.meetingOpen) ||
+      (effectiveModule === 'mail' && mailReaderOpen));
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
   // The phone's top buttons float over the page; every page but Home's overview (whose art runs under them) starts below.
   const floatingTop = isPhone && !phoneDetail && (inDocs || effectiveModule !== 'home' || homeInConversation);
