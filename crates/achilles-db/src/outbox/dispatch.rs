@@ -294,7 +294,9 @@ pub async fn process_outbox_batch_with(
 /// [`refuses_row`]) re-holds the row with the next doubled hold and the same number still owed,
 /// so the row is not sent again until its attempt is stored. Any other failure, such as a
 /// connection failure, re-holds the row for its current repeat's hold with repeats and owed
-/// unchanged: the database never refused this row, so an outage must not move it toward closing.
+/// unchanged: the database never refused this row, so an outage must not move it toward
+/// closing. That failure also stops the loop for this batch: the rows it did not try stay due,
+/// and [`SetAside::active_ids`] keeps them out of the claim until their attempt lands.
 async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Instant) -> usize {
     let mut progressed = 0;
     for (id, owed) in set_aside.due_owed(now) {
@@ -336,6 +338,9 @@ async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Insta
                     set_aside.rehold(id);
                 } else {
                     set_aside.rehold_unchanged(id);
+                    // Stop here: the database did not answer for this row, and every further try
+                    // would wait out the acquire timeout again. The rows not tried stay due.
+                    break;
                 }
             }
         }
@@ -346,9 +351,12 @@ async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Insta
 /// Tries the closing write for each closed row due one, once per max hold: the first try is
 /// right when the row closed. The write also stores the attempts the row still owes, so a
 /// closed row ends `failed` with those attempts counted instead of dropped. One or zero rows
-/// written both drop the entry — the row is failed or settled elsewhere — and a failed write
-/// is logged and tried again after the max hold. A closed row is excluded from every claim by
-/// [`SetAside::active_ids`] until this succeeds, so this process never sends it again.
+/// written both drop the entry: the row is failed or settled elsewhere. A failed write is
+/// logged at warn for the row's first failure and at debug after that, and tried again after
+/// the max hold; a failure that is not a refusal ends this batch's closing writes, so an outage
+/// does not wait out the acquire timeout once per closed row. A closed row is excluded from
+/// every claim by [`SetAside::active_ids`] until this succeeds, so this process never sends it
+/// again.
 async fn write_closing_failures(pool: &PgPool, set_aside: &mut SetAside, now: Instant) {
     for (id, owed) in set_aside.due_closing(now) {
         let written = sqlx::query(
@@ -363,12 +371,18 @@ async fn write_closing_failures(pool: &PgPool, set_aside: &mut SetAside, now: In
         match written {
             Ok(_) => set_aside.remove(id),
             Err(err) => {
-                tracing::warn!(
-                    outbox_id = %id,
-                    error = %err,
-                    "closing a set-aside outbox row failed; will try again after the max hold"
-                );
-                set_aside.defer_closing(id);
+                if set_aside.defer_closing(id) {
+                    tracing::warn!(
+                        outbox_id = %id,
+                        error = %err,
+                        "closing a set-aside outbox row failed; will try again after the max hold"
+                    );
+                } else {
+                    tracing::debug!(outbox_id = %id, error = %err, "closing a set-aside outbox row failed again");
+                }
+                if !refuses_row(&err) {
+                    break;
+                }
             }
         }
     }
