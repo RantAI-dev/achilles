@@ -1,4 +1,5 @@
 import type { NotificationResponse } from '../../api/clients/notifications';
+import { asRecord } from '../frameRecord';
 
 export type NotificationWsFrame =
   | { kind: 'ready' }
@@ -11,12 +12,6 @@ export type NotificationWsFrame =
       upToOccurredAt: string | null;
       unreadCount: number;
     };
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function isNotificationPayload(value: unknown): value is NotificationResponse {
   const rec = asRecord(value);

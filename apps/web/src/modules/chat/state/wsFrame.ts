@@ -1,4 +1,5 @@
 import type { Conversation, Message } from '../../../api/clients/chat';
+import { asRecord } from '../../../lib/frameRecord';
 import type {
   MessageBuzzAcknowledgedEvent,
   MessageBuzzedEvent,
@@ -32,10 +33,6 @@ export type ChatWsFrame =
       conversationId: string;
       historyVisibleToNewMembers: boolean;
     };
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-}
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
