@@ -85,6 +85,7 @@ run_migrations "$fix" origin/main
 check "a new file with a main file's version fails" 1 "$mig_rc"
 check "the same-version clash names the new file" 1 "$(named "$mig_out" "20260101_z.sql")"
 check "the same-version clash names the main file" 1 "$(named "$mig_out" "20260101_a.sql")"
+check "the same-version clash also reports the ordering problem" 1 "$(named "$mig_out" "20260101_z.sql is not on origin/main and does not sort after its newest migration")"
 
 fix="$work/f5"; copy_mig_base a "$fix"
 add_mig "$fix" 20260103_a.sql; add_mig "$fix" 20260103_b.sql
@@ -164,6 +165,17 @@ fix="$work/f12"; copy_mig_base h "$fix"
 add_mig "$fix" 20260103_ü.sql
 run_migrations "$fix" origin/main
 check "a later file beside a non-ASCII base file passes" 0 "$mig_rc"
+
+# Every problem is reported, not only the first: the no-prefix line comes from the
+# first loop and the clash line only after it, so an early return there hides the clash.
+fix="$work/f13"; copy_mig_base a "$fix"
+add_mig "$fix" readme_migration.sql; add_mig "$fix" 20260101_z.sql
+run_migrations "$fix" origin/main
+check "a no-prefix file alongside a clash fails" 1 "$mig_rc"
+check "the no-prefix file alongside a clash is reported with its missing prefix" 1 "$(named "$mig_out" "readme_migration.sql has no numeric version prefix")"
+check "the clash alongside a no-prefix file is reported" 1 "$(named "$mig_out" "version 20260101 is used by")"
+check "the clash alongside a no-prefix file names the main file" 1 "$(named "$mig_out" "20260101_a.sql")"
+check "the clash alongside a no-prefix file names the new file" 1 "$(named "$mig_out" "20260101_z.sql")"
 
 # ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
 sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
