@@ -1,14 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Drawer } from 'vaul';
 import { useAccess } from '../../../api/AccessProvider';
+import { focusMailSearch } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import { PortalContainerContext } from '../../ui/portalContainer';
 import { ContextSidebar } from '../ContextSidebar';
 import { UserAvatar } from '../../ui/UserAvatar';
 import { ProfileMenuItems } from '../ProfileMenuItems';
 import { SidebarCreateSpaceDialog } from '../SidebarCreateSpaceDialog';
+import type { BarItem } from '../railPrefs';
 import { TopBarNotificationCenter } from '../TopBarNotificationCenter';
+import { useAppUnread } from '../useAppUnread';
 import { opensMenuAsSheet } from './phoneModuleMenu';
+import { UnreadCount } from './PhoneBarPill';
+import { PhoneBarSettings } from './PhoneBarSettings';
+import { useMyPhoneBar, useOpenBarItem } from './useMyPhoneBar';
 
 /**
  * A tap on one of these picks something, so the drawer closes; toggles and disclosure rows keep it
@@ -35,6 +42,24 @@ export const PhoneDrawer: React.FC<{
   openerRef: React.RefObject<HTMLButtonElement | null>;
 }> = ({ open, onOpenChange, openerRef }) => {
   const { appMode, activeModule, currentUser } = useAchilles();
+  const bar = useMyPhoneBar();
+  const getUnread = useAppUnread();
+  const openItem = useOpenBarItem();
+  const [barPageOpen, setBarPageOpen] = useState(false);
+  // The page lives over the drawer: whatever closes the drawer, such as browser back, closes it too.
+  useEffect(() => {
+    if (!open) setBarPageOpen(false);
+  }, [open]);
+  const barRowRef = useRef<HTMLButtonElement>(null);
+  const searching = useRef(false);
+  const openEntry = (id: BarItem) => {
+    searching.current = id === 'search';
+    setBarPageOpen(false);
+    onOpenChange(false);
+    openItem(id);
+  };
+  const barApps = bar.tabs.filter((id) => id !== 'search').length;
+  const hiddenUnread = [...bar.hidden].reduce((sum, id) => sum + (id === 'search' ? 0 : getUnread(id)), 0);
   const { canAccess } = useAccess();
   // Popovers inside portal here: the drawer is modal, so a popup portalled to <body> could not be clicked.
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -52,6 +77,8 @@ export const PhoneDrawer: React.FC<{
             ref={setContainer}
             onCloseAutoFocus={(e) => {
               e.preventDefault();
+              if (searching.current) focusMailSearch();
+              searching.current = false;
               if (document.activeElement !== document.body) return;
               // A dialog the menu opened (New Space, New project) could not take focus from the modal drawer.
               const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -88,10 +115,28 @@ export const PhoneDrawer: React.FC<{
                   <ContextSidebar sheet onNewSpace={() => setNewSpaceOpen(true)} className="!h-auto !w-full [&>aside]:!h-auto [&>aside]:!w-full [&>aside]:border-r-0" />
                 )}
                 <section aria-label="Settings" className={`px-2 py-2 ${hasMenu ? 'border-t border-border' : ''}`}>
-                  <ProfileMenuItems size="drawer" />
+                  <ProfileMenuItems
+                    size="drawer"
+                    afterPresence={
+                      <button
+                        ref={barRowRef}
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => setBarPageOpen(true)}
+                        className="w-full h-12 flex items-center gap-3 rounded-xl pl-3 pr-2 text-left text-[15px] text-foreground transition-colors duration-100 active:bg-canvas-hover cursor-pointer outline-none focus-visible:bg-canvas-hover"
+                      >
+                        <span className="flex-1">Bottom bar</span>
+                        {/* The dot on the menu button leads here: a hidden app has unread messages. */}
+                        <UnreadCount count={hiddenUnread} label="unread in hidden apps" />
+                        <span className="text-[14px] text-fg-3 tabular-nums">{barApps === 1 ? '1 app' : `${barApps} apps`}</span>
+                        <ChevronRight aria-hidden="true" className="h-[18px] w-[18px] text-fg-3" />
+                      </button>
+                    }
+                  />
                 </section>
               </div>
             </PortalContainerContext.Provider>
+            <PhoneBarSettings open={barPageOpen} onOpenChange={setBarPageOpen} onOpenEntry={openEntry} openerRef={barRowRef} />
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
