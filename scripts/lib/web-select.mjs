@@ -156,7 +156,20 @@ function probe(base) {
   return null;
 }
 
-const IMPORT_RE = /(?:\bimport\s+(?:[^'"]*?\sfrom\s*)?|\bexport\s+[^'"]*?\sfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)(['"])((?:(?!\1).)+)\1/g;
+// The clause between `import` and `from` may hold comments, and a comment may hold an
+// apostrophe (`// the value isn't a string`), so comments are consumed as part of the
+// clause instead of stopping the match at their quote. The clause still stops at a
+// quote or semicolon, so it cannot run past the statement.
+const GAP = String.raw`(?:\s|//[^\n]*|/\*[\s\S]*?\*/)*`;
+const CLAUSE = String.raw`(?:[^'";]|//[^\n]*|/\*[\s\S]*?\*/)*?`;
+const IMPORT_RE = new RegExp(
+  String.raw`(?:\bimport\b${GAP}(?:${CLAUSE}${GAP}\bfrom\b${GAP})?|\bexport\b${GAP}${CLAUSE}${GAP}\bfrom\b${GAP}|\bimport\s*\(\s*|\brequire\s*\(\s*)(['"])((?:(?!\1).)+)\1`,
+  'g',
+);
+// A cruder net under the same matches: every `import`/`export ... from '...'` shape in
+// the file must have been matched above, or the edge is lost silently (a clause with a
+// string-literal name, say). More declarations than matches fails closed to ALL.
+const FROM_DECL_RE = /\b(?:import|export)\b[^;]*?\bfrom\s*['"]/g;
 const DYNAMIC_EXPR_RE = /\b(?:import|require)\s*\(\s*(?!['"])/;
 const importers = new Map(); // imported file -> files that import it
 for (const rel of allFiles) {
@@ -174,7 +187,10 @@ for (const rel of allFiles) {
   // modules/ or lib/, a module change would need an edge through it, so
   // tests/scripts/web_select_test.sh fails on that today.
   if (!rel.startsWith('apps/web/src/test/') && DYNAMIC_EXPR_RE.test(source)) all(`a dynamic import in ${rel} is not a string literal`);
+  const decls = source.match(FROM_DECL_RE)?.length ?? 0;
+  let fromMatches = 0;
   for (const match of source.matchAll(IMPORT_RE)) {
+    if (/\bfrom\b/.test(match[0])) fromMatches++;
     // Vite suffixes (`?raw`, `?url`) name the same file. A leading `#` is a package
     // import, which this selector does not resolve, so it fails closed below on the
     // unstripped specifier.
@@ -194,6 +210,7 @@ for (const rel of allFiles) {
     if (!importers.has(target)) importers.set(target, []);
     importers.get(target).push(rel);
   }
+  if (decls > fromMatches) all(`an import or export in ${rel} could not be parsed`);
 }
 
 // --- select: module tests, changed tests, transitive importers, disk readers ---
