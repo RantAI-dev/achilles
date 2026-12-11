@@ -8,6 +8,7 @@ import { api, json, orgWithRoles } from "./org-fixtures.ts";
 import {
   type Conversation,
   contactRowId,
+  deliverSentinel,
   createChannel,
   externalPair,
   fields,
@@ -216,6 +217,8 @@ describeContract("chat", (target) => {
       await outboxSettled(room.id);
       const sentinel = await say(target(), org.member, room.id, "sentinel");
       await nextEvent(sender, "message.created", room.id, sentinel.id);
+      // The sender's sentinel does not bound the leaver's socket; give the leaver its own.
+      await deliverSentinel(target(), org.owner, leaver);
       expect(seen(sender, "message.replied", room.id, sent.id)).toEqual([]);
       expect(leaver.frames.filter((f) => JSON.stringify(f).includes(sent.id))).toEqual([]);
     } finally {

@@ -147,7 +147,8 @@ describeContract("chat", (target) => {
     try {
       const again = await json<Message>(await vote(target(), org.admin, room.id, card, "A"), 200);
       expect(again.rev).toBe(first.rev);
-      await Bun.sleep(300);
+      const sentinel = await say(target(), org.admin, room.id, "sentinel");
+      await nextEvent(watcher, "message.created", room.id, sentinel.id);
       expect(seen(watcher, "message.updated", room.id, card.id)).toEqual([]);
     } finally {
       watcher.close();
