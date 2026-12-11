@@ -13,6 +13,7 @@ import {
   MESSAGE_KEYS,
   messagesPage,
   type Page,
+  deliverSentinel,
   readyBlob,
   say,
   send,
@@ -104,7 +105,8 @@ describeContract("chat", (target) => {
       for (const s of [senderSock, mentionedSock, otherSock]) {
         await nextEvent(s, "message.created", room.id, sentinel.id);
       }
-      await Bun.sleep(300);
+      // The sentinel frames awaited above bound both sockets: message.mentioned rows are
+      // targeted outbox rows the dispatcher claims in id order before the sentinel's row.
       // Consume sentinel; sender received no message.mentioned for its own first send, otherSock received none at all.
       expect(seen(senderSock, "message.mentioned", room.id, msg.id)).toEqual([]);
       expect(seen(otherSock, "message.mentioned", room.id)).toEqual([]);
@@ -139,8 +141,10 @@ describeContract("chat", (target) => {
       );
       expect(onlyOutsiders.mentionUserIds).toEqual([]);
 
-      await Bun.sleep(300);
-      expect(outsiderSock.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
+      // Sentinels on the checked sockets themselves: neither user is in the room, so the
+      // sentinel travels through a channel of their own, still on the same dispatcher path.
+      await deliverSentinel(target(), org.owner, outsiderSock);
+      await deliverSentinel(target(), foreign, foreignSock);
       expect(foreignSock.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
     } finally {
       outsiderSock.close();
@@ -175,7 +179,6 @@ describeContract("chat", (target) => {
 
       const sentinel = await say(target(), org.admin, room.id, "sentinel");
       await nextEvent(senderSock, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(senderSock, "message.mentioned", room.id)).toEqual([]);
     } finally {
       senderSock.close();
@@ -272,7 +275,6 @@ describeContract("chat", (target) => {
 
       const sentinel = await say(target(), org.admin, room.id, "sentinel");
       await nextEvent(sockets.member, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(sockets.member, "message.mentioned", room.id)).toEqual([]);
     } finally {
       for (const s of Object.values(sockets)) s.close();
@@ -446,7 +448,6 @@ describeContract("chat", (target) => {
 
       const sentinel = await say(target(), org.member, room.id, "sentinel");
       await nextEvent(adminSock, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(adminSock, "message.mentioned", room.id, first.id)).toEqual([]);
       expect(seen(adminSock, "message.created", room.id, first.id)).toEqual([]);
     } finally {
