@@ -1,6 +1,6 @@
 import type { components } from '../api/schema.gen';
 import meetingsFixture from './fixtures/meetings.json';
-import { publishMeetingStatusChanged } from './meetingStatusEvents';
+import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
 
@@ -67,6 +67,8 @@ export class MeetingsStore {
   private orderSeq = 0;
   /** Injected by DemoStore: publishes `meeting.status_changed` after `closeMeeting`, the one close helper. */
   statusPublisher: ((meeting: MeetingRecord) => void) | null = null;
+  /** Injected by DemoStore: publishes `meeting.roster_changed` when `markConnected` flips a connection. */
+  rosterPublisher: ((meeting: MeetingRecord) => void) | null = null;
 
   nowMs(): number {
     return Date.now();
@@ -83,6 +85,7 @@ export class MeetingsStore {
 
   reset(store: DemoStore): void {
     this.statusPublisher = (meeting) => publishMeetingStatusChanged(store, meeting);
+    this.rosterPublisher = (meeting) => publishMeetingRosterChangedToAll(store, meeting);
     this.meetings.clear();
     this.webhookEventIds.clear();
     this.hostListeners.clear();
@@ -248,6 +251,7 @@ export class MeetingsStore {
     if (!meeting) return;
     const participant = this.findParticipant(meeting, userId);
     if (!participant) return;
+    const wasConnected = participant.connectedAtMs !== null;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
 
@@ -264,6 +268,7 @@ export class MeetingsStore {
         meeting.emptySinceMs = nowMs;
       }
     }
+    if (wasConnected !== connected) this.rosterPublisher?.(meeting);
   }
 
   /** Subscribes to host actions (`mute`, `mute_all`, `kick`, `end`) for `meetingId`. */
