@@ -8,6 +8,7 @@ const webRoot = path.resolve(__dirname, '..');
 const repoDocsDir = path.resolve(webRoot, '..', '..', 'docs');
 const targetDir = path.resolve(webRoot, 'src', 'content');
 
+// scripts/vercel-ignore.sh skips a build only when these files are unchanged; keep both lists equal.
 const files = ['REQUIREMENTS.md', 'ARCHITECTURE.md'];
 
 fs.mkdirSync(targetDir, { recursive: true });
