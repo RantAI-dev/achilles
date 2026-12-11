@@ -296,10 +296,14 @@ run_late changed '' '' ''
 check "web_late with an empty selection runs no tests" missing "$(args_count)"
 check "web_late with an empty selection says so" 1 "$(grep -c 'no web test file is affected' "$work/late.out")"
 
-# The real tree: the two parity reads outside apps/web select their disk-reading tests.
-got_real="$(cd "$root" && printf 'crates/achilles-server/src/body_limit.rs\n' | bun "$selector" 2>/dev/null)"
+# The real tree: the two parity reads outside apps/web select their disk-reading tests. Each run
+# builds the import graph over the whole apps/web/src tree (about 5 s), so they run side by side.
+(cd "$root" && printf 'crates/achilles-server/src/body_limit.rs\n' | bun "$selector" >"$work/real-body.out" 2>/dev/null) &
+(cd "$root" && printf 'crates/achilles-contacts/data/time-zones.txt\n' | bun "$selector" >"$work/real-tz.out" 2>/dev/null) &
+wait
+got_real="$(cat "$work/real-body.out")"
 check "body_limit.rs selects bodyLimitParity in the real tree" 1 "$(grep -c 'bodyLimitParity.test.ts' <<<"$got_real")"
-got_real="$(cd "$root" && printf 'crates/achilles-contacts/data/time-zones.txt\n' | bun "$selector" 2>/dev/null)"
+got_real="$(cat "$work/real-tz.out")"
 check "time-zones.txt selects timeZones in the real tree" 1 "$(grep -c 'modules/admin/__tests__/timeZones.test.ts' <<<"$got_real")"
 
 # The gate wiring: check.sh calls the selector, keeps CI on the full suite, and runs this test.
