@@ -143,7 +143,7 @@ check "an empty change: reason says so" 1 "$(grep -c 'no web tests selected' "$w
 run_sel 'README.md
 crates/x/src/lib.rs
 '
-check "a change that cannot affect web tests selects nothing" "" "$got"
+check "a non-web change still selects the disk-reading tests" 'apps/web/src/modules/beta/__tests__/disk.test.ts' "$got"
 
 # A tsconfig that does not parse fails closed to every file.
 printf '{oops' > "$repo/apps/web/tsconfig.json"
@@ -245,6 +245,16 @@ run_late changed '' '' 'apps/web/src/modules/alpha/a.ts
 check "web_late when the selector fails runs every file" 0 "$(args_count)"
 check "web_late when the selector fails says so" 1 "$(grep -c 'selector failed' "$work/late.out")"
 cp "$selector" "$repo/scripts/lib/web-select.mjs"
+
+run_late changed '' '' ''
+check "web_late with an empty selection runs no tests" missing "$(args_count)"
+check "web_late with an empty selection says so" 1 "$(grep -c 'no web test file is affected' "$work/late.out")"
+
+# The real tree: the two parity reads outside apps/web select their disk-reading tests.
+got_real="$(cd "$root" && printf 'crates/achilles-server/src/body_limit.rs\n' | bun "$selector" 2>/dev/null)"
+check "body_limit.rs selects bodyLimitParity in the real tree" 1 "$(grep -c 'bodyLimitParity.test.ts' <<<"$got_real")"
+got_real="$(cd "$root" && printf 'crates/achilles-contacts/data/time-zones.txt\n' | bun "$selector" 2>/dev/null)"
+check "time-zones.txt selects timeZones in the real tree" 1 "$(grep -c 'modules/admin/__tests__/timeZones.test.ts' <<<"$got_real")"
 
 # The gate wiring: check.sh calls the selector, keeps CI on the full suite, and runs this test.
 check "check.sh calls the selector" 1 "$(grep -c 'bun scripts/lib/web-select.mjs' "$root/scripts/check.sh")"

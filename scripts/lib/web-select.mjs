@@ -78,11 +78,9 @@ function none(reason) {
 const modules = new Set();
 const changedTests = [];
 const seeds = [];
-let webTouched = false;
 for (const f of changed) {
   const onDisk = existsSync(path.join(root, f));
   if (TEST_RE.test(f) && f.startsWith('apps/web/')) {
-    webTouched = true;
     const tm = f.match(/^apps\/web\/src\/modules\/([^/]+)\//);
     if (tm) modules.add(tm[1]);
     if (onDisk) { changedTests.push(f); seeds.push(f); }
@@ -90,7 +88,6 @@ for (const f of changed) {
   }
   const mod = f.match(/^apps\/web\/src\/modules\/([^/]+)\/(.+)$/);
   if (mod) {
-    webTouched = true;
     modules.add(mod[1]);
     if (onDisk) seeds.push(f);
     continue;
@@ -104,7 +101,10 @@ for (const f of changed) {
   // import. It can still reach one by path: the disk-reading tests selected below
   // read Rust sources and fixtures by path, so they run whenever the web part runs.
 }
-if (modules.size === 0 && changedTests.length === 0 && !webTouched) none('no web-affecting change');
+// Only an empty change selects nothing. Any other change that reaches this selector
+// (the web part is running) still selects the disk-reading tests below, even when the
+// changed files are all outside apps/web, such as a crates file a parity test reads.
+if (changed.length === 0) none('no changed files');
 
 // --- the path aliases, from the tsconfig the typechecker uses -------------------
 let aliases;
@@ -234,5 +234,6 @@ if (modules.size > 0) why.push(`module(s) ${[...modules].sort().join(', ')}`);
 if (changedTests.length > 0) why.push(`${changedTests.length} changed test file(s)`);
 if (importerTests.size > 0) why.push(`${importerTests.size} transitive importer test file(s)`);
 if (diskTests.length > 0) why.push(`${diskTests.length} disk-reading test file(s)`);
+if (why.length === 0) why.push('no web-affecting change');
 console.error(`web-select: ${why.join('; ')}; ${selected.size} file(s) selected`);
 for (const f of [...selected].sort()) console.log(f);
