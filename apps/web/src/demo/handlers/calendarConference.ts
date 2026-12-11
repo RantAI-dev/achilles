@@ -1,8 +1,9 @@
 // "Add Achilles Meeting" for calendar events (docs/calendar-meetings.md "Calendar"). A meeting is made by the
 // server, never by the client: the organizer posts to the event, the demo provisions a meeting in the demo
 // meetings store, and every occurrence of the series shows its link. Cancelling the event or clearing the link ends it.
+import { publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { DemoStore } from '../store';
-import type { MeetingParticipantRecord } from '../meetingsStore';
+import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
 import { type CalendarEventRecord, newCalendarId, parseCalendarPathUuid, requireCalendarCaller } from '../calendarStore';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { errorResponse, type FieldError, fieldError, jsonResponse, noContentResponse } from '../http';
@@ -47,7 +48,7 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
   for (const a of rec.attendees) {
     if (a.userId !== rec.organizerId) participants.push(participant(a.userId, 'participant'));
   }
-  store.meetings.meetings.set(meetingId, {
+  const meeting: MeetingRecord = {
     id: meetingId,
     orgId: rec.orgId,
     hostOrgId: rec.orgId,
@@ -69,7 +70,9 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     createdOrder: store.meetings.nextOrder(),
     updatedAt: now,
     participants,
-  });
+  };
+  store.meetings.meetings.set(meetingId, meeting);
+  publishMeetingStatusChanged(store, meeting);
   return { provider: 'achilles', meetingId, joinUrl: `${MEETING_ORIGIN}/meetings/${meetingId}` };
 }
 
@@ -85,6 +88,7 @@ export function endEventMeeting(store: DemoStore, meetingId: string): void {
     meeting.endedAt = new Date(nowMs).toISOString();
     meeting.endReason = 'host_ended';
     meeting.updatedAt = meeting.endedAt;
+    publishMeetingStatusChanged(store, meeting);
   }
   store.meetings.emitHostAction(meeting.id, { kind: 'end' });
 }

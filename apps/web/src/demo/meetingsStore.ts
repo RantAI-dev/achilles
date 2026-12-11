@@ -1,5 +1,6 @@
 import type { components } from '../api/schema.gen';
 import meetingsFixture from './fixtures/meetings.json';
+import { publishMeetingStatusChanged } from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
 
@@ -64,6 +65,8 @@ export class MeetingsStore {
   private hostListeners = new Map<string, Set<(action: MeetingHostAction) => void>>();
   private rosterListeners = new Map<string, Set<() => void>>();
   private orderSeq = 0;
+  /** Injected by DemoStore: publishes `meeting.status_changed` after `closeMeeting`, the one close helper. */
+  statusPublisher: ((meeting: MeetingRecord) => void) | null = null;
 
   nowMs(): number {
     return Date.now();
@@ -79,6 +82,7 @@ export class MeetingsStore {
   }
 
   reset(store: DemoStore): void {
+    this.statusPublisher = (meeting) => publishMeetingStatusChanged(store, meeting);
     this.meetings.clear();
     this.webhookEventIds.clear();
     this.hostListeners.clear();
@@ -204,6 +208,7 @@ export class MeetingsStore {
       m.reapEpoch += 1;
       m.updatedAt = nowIso;
     }
+    this.statusPublisher?.(m);
   }
 
   /**

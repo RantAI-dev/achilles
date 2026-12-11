@@ -7,6 +7,7 @@ import {
   parseUuid,
   readJsonObject,
 } from '../http';
+import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
 import { type RequestContext, resolveCaller } from './auth';
 import {
@@ -114,16 +115,19 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
   const nextLobby = nextLobbyInput ?? curLobby;
   const nowIso = ctx.store.meetings.nowIso();
 
+  let admissionChanged = false;
   if (!curLobby && nextLobby) {
     for (const p of meeting.participants) {
       if (p.role !== 'host' && p.admissionState === 'admitted' && p.connectedAtMs === null) {
         p.admissionState = 'pending';
+        admissionChanged = true;
       }
     }
   } else if (curLobby && !nextLobby) {
     for (const p of meeting.participants) {
       if (p.role !== 'host' && (p.admissionState === 'pending' || p.admissionState === 'waiting')) {
         p.admissionState = 'admitted';
+        admissionChanged = true;
       }
     }
   }
@@ -135,6 +139,7 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
   }
   // Turning the lobby off admits waiting guests; an open simulated stage must show them.
   if (curLobby && !nextLobby) ctx.store.meetings.emitRosterChange(meeting.id);
+  if (admissionChanged) publishMeetingRosterChangedToAll(ctx.store, meeting);
 
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
 }
@@ -166,6 +171,7 @@ export async function handleAdmitParticipant(ctx: RequestContext): Promise<Respo
     meeting.updatedAt = ctx.store.meetings.nowIso();
     // The simulated stage follows admissions, so someone admitted (again) appears on it.
     ctx.store.meetings.emitRosterChange(meeting.id);
+    publishMeetingRosterChangedToAll(ctx.store, meeting);
   }
 
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
@@ -201,6 +207,7 @@ export async function handleDenyParticipant(ctx: RequestContext): Promise<Respon
   if (target.admissionState !== 'rejected') {
     target.admissionState = 'rejected';
     meeting.updatedAt = ctx.store.meetings.nowIso();
+    publishMeetingRosterChangedToAll(ctx.store, meeting);
   }
 
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
@@ -312,6 +319,7 @@ export async function handleEndMeeting(ctx: RequestContext): Promise<Response> {
     meeting.endedAt = nowIso;
     meeting.endReason = 'host_ended';
     meeting.updatedAt = nowIso;
+    publishMeetingStatusChanged(ctx.store, meeting);
     ctx.store.meetings.emitHostAction(meeting.id, { kind: 'end' });
   }
 
