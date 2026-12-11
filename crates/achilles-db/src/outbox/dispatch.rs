@@ -520,26 +520,28 @@ fn aborted(err: impl Into<OutboxError>) -> DeliverError {
     DeliverError::Aborted(err.into())
 }
 
+/// The claim statement run by `claim`, exposed so the plan test EXPLAINs exactly what runs.
+#[doc(hidden)]
+pub const CLAIM_SQL: &str = "SELECT id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, \
+        target_org_id, target_user_id, payload, attempts, thread_seq, quoted_thread_seq, \
+        trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
+ FROM outbox_events \
+ WHERE status = 'pending' AND available_at <= now() \
+   AND NOT (id = ANY($2::uuid[])) \
+ ORDER BY id ASC \
+ LIMIT $1 \
+ FOR UPDATE SKIP LOCKED";
+
 async fn claim(
     tx: &mut Transaction<'_, Postgres>,
     limit: usize,
     excluded: &[Uuid],
 ) -> Result<Vec<ClaimedOutboxRow>, OutboxError> {
-    let rows = sqlx::query(
-        "SELECT id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, \
-                target_org_id, target_user_id, payload, attempts, thread_seq, quoted_thread_seq, \
-                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
-         FROM outbox_events \
-         WHERE status = 'pending' AND available_at <= now() \
-           AND NOT (id = ANY($2::uuid[])) \
-         ORDER BY id ASC \
-         LIMIT $1 \
-         FOR UPDATE SKIP LOCKED",
-    )
-    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-    .bind(excluded)
-    .fetch_all(&mut **tx)
-    .await?;
+    let rows = sqlx::query(CLAIM_SQL)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(excluded)
+        .fetch_all(&mut **tx)
+        .await?;
 
     rows.iter().map(claimed_row).collect()
 }

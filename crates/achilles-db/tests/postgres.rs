@@ -8,6 +8,8 @@
 mod jobs;
 #[path = "postgres/outbox_batch.rs"]
 mod outbox_batch;
+#[path = "postgres/outbox_claim_plan.rs"]
+mod outbox_claim_plan;
 #[path = "postgres/outbox_panic.rs"]
 mod outbox_panic;
 #[path = "postgres/outbox_set_aside.rs"]

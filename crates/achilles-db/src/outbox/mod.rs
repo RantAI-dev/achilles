@@ -17,8 +17,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub use dispatch::{
-    BatchOutcome, process_one_outbox_row, process_outbox_batch, process_outbox_batch_with,
-    run_dispatcher,
+    BatchOutcome, CLAIM_SQL, process_one_outbox_row, process_outbox_batch,
+    process_outbox_batch_with, run_dispatcher,
 };
 pub use router::{
     ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxRouter, OutboxRouterError,
