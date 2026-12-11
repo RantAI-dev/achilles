@@ -24,7 +24,7 @@ import {
   parseRawQuery,
 } from '../http';
 import type { RequestContext } from './auth';
-import { collectEventUnknownFields, validateEventInput, type ValidatedEventData } from './calendarEventsValidate';
+import { collectEventUnknownFields, validateEventInput } from './calendarEventsValidate';
 import {
   applyValidated,
   type Caller,
@@ -37,6 +37,7 @@ import {
   seriesStartOf,
   singleSpan,
 } from './calendarEventsShared';
+import { nonOrganizerAttendeeIds, sameIds, validatedMatches } from './calendarSeriesMatch';
 
 type Scope = 'this' | 'following' | 'all';
 
@@ -89,34 +90,6 @@ function shiftedBase(ev: CalendarEventRecord, rule: Rule, start: SeriesStart, ke
   return { ...ev, startLocal: null, timeZone: null, durationMinutes: null, startOn: occ.startOn, endOn: occ.endOn };
 }
 
-/** Whether nothing changed against `base`: a no-op edit returns the existing view with no audit row. */
-function validatedMatches(base: CalendarEventRecord, v: ValidatedEventData): boolean {
-  const attendees = nonOrganizerAttendeeIds(base);
-  const next = new Set(v.attendeeIds);
-  return (
-    base.reminderMinutes === v.reminderMinutes &&
-    base.title === v.title &&
-    base.layer === v.layer &&
-    base.teamId === v.teamId &&
-    base.kind === v.kind &&
-    base.showAs === v.showAs &&
-    base.visibility === v.visibility &&
-    base.description === v.description &&
-    base.location === v.location &&
-    base.color === v.color &&
-    base.roomId === v.roomId &&
-    base.agendaDocId === v.agendaDocId &&
-    JSON.stringify(base.conference) === JSON.stringify(v.conference) &&
-    base.isAllDay === v.isAllDay &&
-    base.startLocal === v.startLocal &&
-    base.timeZone === v.timeZone &&
-    base.durationMinutes === v.durationMinutes &&
-    base.startOn === v.startOn &&
-    base.endOn === v.endOn &&
-    sameIds(attendees, next)
-  );
-}
-
 /** The key of the last occurrence of a bounded series, if it has one. */
 function lastKeyMs(rule: Rule, start: SeriesStart): number | null {
   if (rule.count === null && rule.until === null) return null;
@@ -142,12 +115,6 @@ function cancelWholeSeries(events: Map<string, CalendarEventRecord>, master: Cal
     }
   }
 }
-
-/** The non-organizer attendee user ids of a record, as a set. */
-const nonOrganizerAttendeeIds = (ev: CalendarEventRecord): Set<string> =>
-  new Set(ev.attendees.filter((a) => a.userId !== ev.organizerId).map((a) => a.userId));
-
-const sameIds = (a: Set<string>, b: Set<string>): boolean => a.size === b.size && [...b].every((id) => a.has(id));
 
 /**
  * Gives every cancelled occurrence of `master` the master's attendees, as the server does: a user the
