@@ -54,6 +54,8 @@ enum Entry {
         repeats: u32,
         until: Instant,
         owed: i32,
+        /// Whether a failed owed write was already logged at warn for this entry.
+        warned: bool,
     },
     Closed {
         next_try: Instant,
@@ -149,6 +151,7 @@ impl SetAside {
                 repeats,
                 until,
                 owed,
+                warned: false,
             },
         );
     }
@@ -171,11 +174,14 @@ impl SetAside {
         if let Some(Entry::Held {
             repeats: r,
             until: u,
+            warned: w,
             ..
         }) = self.entries.get_mut(&id)
         {
             *r = repeats;
             *u = until;
+            // A refusal is progress: the next non-refusal failure warns again.
+            *w = false;
         }
     }
 
@@ -244,8 +250,25 @@ impl SetAside {
 
     /// Marks the owed attempts of `id` stored: it no longer owes the database anything.
     pub(crate) fn record_owed(&mut self, id: Uuid) {
-        if let Some(Entry::Held { owed, .. }) = self.entries.get_mut(&id) {
+        if let Some(Entry::Held { owed, warned, .. }) = self.entries.get_mut(&id) {
             *owed = 0;
+            *warned = false;
+        }
+    }
+
+    /// Marks a failed owed write for `id` logged and returns whether this is the entry's first
+    /// failure since its last progress: the one worth a warning, later ones only debug-logged,
+    /// so an outage does not warn once per hold for the life of the process. The flag resets
+    /// when an owed write lands ([`Self::record_owed`]) or a refusal moves the row to its next
+    /// repeat ([`Self::rehold`]); a refusal itself always logs at warn.
+    pub(crate) fn first_owed_failure(&mut self, id: Uuid) -> bool {
+        match self.entries.get_mut(&id) {
+            Some(Entry::Held { warned, .. }) => {
+                let first = !*warned;
+                *warned = true;
+                first
+            }
+            _ => false,
         }
     }
 
@@ -363,6 +386,7 @@ mod tests {
                 repeats,
                 until,
                 owed,
+                ..
             }) => Some((*repeats, *until, *owed)),
             _ => None,
         }
@@ -713,6 +737,40 @@ mod tests {
         assert!(
             !set_aside.defer_closing(id),
             "later failed tries are debug-logged only"
+        );
+    }
+
+    #[test]
+    fn only_the_first_failed_owed_write_is_warned() {
+        let (clock, secs, _start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+
+        assert!(
+            set_aside.first_owed_failure(id),
+            "the first failed owed write is warned"
+        );
+        assert!(
+            !set_aside.first_owed_failure(id),
+            "later failed owed writes are debug-logged only"
+        );
+
+        // An owed write that lands resets the flag: the next failure warns again.
+        set_aside.record_owed(id);
+        assert!(
+            set_aside.first_owed_failure(id),
+            "warns again once the owed attempt is stored"
+        );
+        assert!(!set_aside.first_owed_failure(id));
+
+        // A refusal moving the row to its next repeat resets the flag too.
+        set_secs(&secs, 61);
+        set_aside.rehold(id);
+        assert!(
+            set_aside.first_owed_failure(id),
+            "warns again after a refusal moved the row to its next repeat"
         );
     }
 }
