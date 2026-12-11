@@ -207,11 +207,11 @@ make_fixture() { # make_fixture <dir>: a git repo whose every repo step passes
 make_fixture "$work/p2-base"
 copy_fixture() { cp -a "$work/p2-base" "$1"; } # copy_fixture <fixture>
 
-repo_out=""; repo_ran=""
+repo_out=""; repo_ran=""; barrier_dir=""
 run_repo() { # run_repo <fixture> <mode>
   local w; w="$(mktemp -d "$work/run.XXXXXX")"
   local fns="$work/repo_fns.sh"
-  repo_out="$(cd "$1" && mode="$2" work="$w" BASE_REF=origin/main bash -c '. "$1"; ran=(); failed=(); run_repo_checks; report_repo_checks; printf "FAILURES:"; if [ "${#failed[@]}" -gt 0 ]; then printf " %s" "${failed[@]}"; fi; printf "\n"' _ "$fns" 2>&1)"
+  repo_out="$(cd "$1" && mode="$2" work="$w" BASE_REF=origin/main REPO_BARRIER_DIR="$barrier_dir" bash -c '. "$1"; ran=(); failed=(); run_repo_checks; report_repo_checks; printf "FAILURES:"; if [ "${#failed[@]}" -gt 0 ]; then printf " %s" "${failed[@]}"; fi; printf "\n"' _ "$fns" 2>&1)"
   repo_ran="$(tr '\n' ' ' <"$w/repo.ran" | sed 's/ *$//')"
 }
 any_failure() { if grep -qE '^FAILURES: .' <<<"$repo_out"; then echo 1; else echo 0; fi; }
@@ -250,6 +250,39 @@ check "a migration clash: a step failed" 1 "$(any_failure)"
 check "a migration clash: the migrations step failed" 1 "$(named "$(grep '^FAILURES:' <<<"$repo_out")" "migrations")"
 check "a migration clash names the first file" 1 "$(named "$repo_out" "1_a.sql")"
 check "a migration clash names the second file" 1 "$(named "$repo_out" "1_b.sql")"
+
+make_barrier_fixture() { # make_barrier_fixture <fixture> <marker count>
+  local fix="$1" want="$2" p
+  copy_fixture "$fix"
+  for p in "${stub_paths[@]}"; do
+    mkdir -p "$(dirname "$fix/$p")"
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf 'mkdir -p "$REPO_BARRIER_DIR"\n'
+      printf ': >"$REPO_BARRIER_DIR/$(basename "$0")"\n'
+      printf 'for _ in $(seq 1 100); do\n'
+      printf '  n=0; for m in "$REPO_BARRIER_DIR"/*; do [ -e "$m" ] && n=$((n + 1)); done\n'
+      printf '  [ "$n" -ge %s ] && exit 0\n' "$want"
+      printf '  sleep 0.1\n'
+      printf 'done\n'
+      printf 'exit 1\n'
+    } >"$fix/$p"
+    chmod +x "$fix/$p"
+  done
+}
+# Parallel proof: every stub creates its marker, then waits for all the others. Run one after
+# another, the first stub never sees them and fails after its 10 s poll; side by side they pass.
+# Changed mode runs 11 stubs; staged runs 10 (ratchet is skipped, and migrations is a function).
+barrier_dir="$work/barrier-changed"
+make_barrier_fixture "$work/p2-barrier-changed" 11
+run_repo "$work/p2-barrier-changed" changed
+check "parallel steps (changed): no step failed" 0 "$(any_failure)"
+
+barrier_dir="$work/barrier-staged"
+make_barrier_fixture "$work/p2-barrier-staged" 10
+run_repo "$work/p2-barrier-staged" staged
+check "parallel steps (staged): no step failed" 0 "$(any_failure)"
+barrier_dir=""
 
 if [ "$failures" -gt 0 ]; then echo "repo_checks_test: $failures failed, $passed passed"; exit 1; fi
 echo "repo_checks_test: $passed passed"
