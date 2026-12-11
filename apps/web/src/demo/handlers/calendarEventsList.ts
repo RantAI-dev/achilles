@@ -1,5 +1,6 @@
 // GET /v1/calendar/events: the rows a window shows, sorted and paged the way the server pages them
 // (docs/calendar-meetings.md "Calendar"). A series contributes one row per visible occurrence.
+import { hasCalendarRemoval, rowsIncludingCancelled } from '../calendarCancelledRows';
 import { type SeriesRow, rowsOf } from '../calendarSeriesRows';
 import { type CalendarEventRecord, isUserInTeam, requireCalendarCaller } from '../calendarStore';
 import { MAX_WINDOW_MS, parseRfc3339Instant } from '../calendarTime';
@@ -71,6 +72,15 @@ export function handleListEvents(ctx: RequestContext): Response {
     errors.push(fieldError('toAt', 'invalid', 'toAt must be after fromAt and within 93 days.'));
   }
 
+  let includeCancelled = false;
+  if (query.invalidKeys.has('includeCancelled')) {
+    errors.push(fieldError('includeCancelled', 'invalid', 'Use "true" or "false".'));
+  } else if (query.values.get('includeCancelled') === 'true') {
+    includeCancelled = true;
+  } else if (query.values.has('includeCancelled') && query.values.get('includeCancelled') !== 'false') {
+    errors.push(fieldError('includeCancelled', 'invalid', 'Use "true" or "false".'));
+  }
+
   const queryWithoutCursor = { values: new Map(query.values), invalidKeys: new Set(query.invalidKeys) };
   queryWithoutCursor.values.delete('cursor');
   queryWithoutCursor.invalidKeys.delete('cursor');
@@ -95,9 +105,22 @@ export function handleListEvents(ctx: RequestContext): Response {
   const all = [...ctx.store.calendar.events.values()];
   const matching: { row: SeriesRow; sortAt: string }[] = [];
   for (const ev of ctx.store.calendar.events.values()) {
-    if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null) continue;
+    if (ev.orgId !== auth.caller.orgId) continue;
+    if (!includeCancelled && ev.cancelledAt !== null) continue;
+    if (includeCancelled && ev.cancelledAt !== null) {
+      // The server's cancelled branch: organizer or attendee of this row only (no team branch),
+      // minus the caller's own removals of the row or its master.
+      const involved = ev.organizerId === auth.caller.userId || ev.attendees.some((a) => a.userId === auth.caller.userId);
+      if (!involved) continue;
+      if (hasCalendarRemoval(ctx.store.calendar.eventRemovals, auth.caller.orgId, auth.caller.userId, ev.id, ev.seriesId)) continue;
+      for (const row of rowsIncludingCancelled(ev, all, callerTz, window)) {
+        matching.push({ row, sortAt: rowSortAt(row) });
+      }
+      continue;
+    }
     if (!isVisibleToCaller(ctx, ev, auth.caller)) continue;
-    for (const row of rowsOf(ev, all, callerTz, window)) {
+    const rows = includeCancelled ? rowsIncludingCancelled(ev, all, callerTz, window) : rowsOf(ev, all, callerTz, window);
+    for (const row of rows) {
       matching.push({ row, sortAt: rowSortAt(row) });
     }
   }
