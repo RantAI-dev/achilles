@@ -124,8 +124,10 @@ pub async fn build_template(
     name: &str,
     files: Vec<(String, String)>,
 ) -> String {
-    // A session lock, so lock, check, build and unlock must use one connection. A panic needs no
-    // explicit unlock: the admin pool belongs to this call, and closing its session releases it.
+    // A session lock, so lock, check, build and unlock must use one connection. Dropping
+    // `conn` does not release it: a pooled connection returns to the pool still holding the
+    // lock. The explicit unlock below releases it; on a panic the lock stays held until the
+    // caller's pool is dropped and its sessions end.
     let mut conn = admin.acquire().await.expect("acquire the admin connection");
     sqlx::query("SELECT pg_advisory_lock(hashtext('achilles_tmpl'))")
         .execute(&mut *conn)
