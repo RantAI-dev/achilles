@@ -38,6 +38,7 @@ import {
   handlePatchEvent,
 } from './handlers/calendarEvents';
 import { handleAddConference, handleRemoveConference } from './handlers/calendarConference';
+import { handleRemoveFromCalendar } from './handlers/calendarEventRemovals';
 import { handlePropose, handleRsvp } from './handlers/calendarRsvp';
 import { startReminderClock } from './calendarReminders';
 import {
@@ -291,6 +292,7 @@ const ROUTES: RouteEntry[] = [
     PATCH: handlePatchEvent,
     DELETE: handleDeleteEvent,
   }),
+  route('/v1/calendar/events/:eventId/remove-from-calendar', true, { POST: handleRemoveFromCalendar }),
   route('/v1/calendar/events/:eventId/rsvp', true, { POST: handleRsvp }),
   route('/v1/calendar/events/:eventId/propose-time', true, { POST: handlePropose }),
   route('/v1/calendar/events/:eventId/conference', true, {
