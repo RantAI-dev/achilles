@@ -349,47 +349,54 @@ check_migrations() {
 # its output exactly as before. No step has an existence guard any more: a missing or
 # non-executable script or data file fails its step instead of passing silently.
 run_repo_checks() {
-  local rc
+  local rc p t
+  local -a pids=()
+  # The steps share no files, so they run side by side and the slowest one sets the time, not their sum.
+  repo_step() { # repo_step <name> <command...>: runs it into repo-<name>.log, its status into .rc
+    local name="$1"; shift
+    ( "$@" >"$work/repo-$name.log" 2>&1; echo "$?" >"$work/repo-$name.rc" ) &
+    pids+=("$!")
+  }
+  repo_fail() { echo "$@"; return 1; } # repo_fail <message>: a required file that is missing
   : >"$work/repo.ran"
   # File size: a source file over the limit fails; one already over it may only shrink.
-  scripts/file-size.sh >"$work/repo-size.log" 2>&1; rc=$?
-  echo "$rc" >"$work/repo-size.rc"; echo size >>"$work/repo.ran"
+  echo size >>"$work/repo.ran"; repo_step size scripts/file-size.sh
   # Error codes: the registry is valid, published codes are unchanged, generated files are current.
-  if [ -f .agents/error-codes.tsv ]; then
-    scripts/error-codes.sh >"$work/repo-errors.log" 2>&1; rc=$?
-  else
-    echo "check: .agents/error-codes.tsv is missing" >"$work/repo-errors.log"; rc=1
-  fi
-  echo "$rc" >"$work/repo-errors.rc"; echo errors >>"$work/repo.ran"
+  echo errors >>"$work/repo.ran"
+  if [ -f .agents/error-codes.tsv ]; then repo_step errors scripts/error-codes.sh
+  else repo_step errors repo_fail "check: .agents/error-codes.tsv is missing"; fi
   # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.
-  bash tests/hooks/commit_msg_test.sh >"$work/repo-hooks.log" 2>&1; rc=$?
-  echo "$rc" >"$work/repo-hooks.rc"; echo hooks >>"$work/repo.ran"
+  echo hooks >>"$work/repo.ran"; repo_step hooks bash tests/hooks/commit_msg_test.sh
   # The contract runner's file checks, the size check's own cases and the rust and web parts'
-  # paths. No -f guard: a deleted test must fail the gate.
-  bash tests/scripts/contract_files_test.sh >"$work/repo-scripts.log" 2>&1 \
-    && bash tests/scripts/file_size_test.sh >>"$work/repo-scripts.log" 2>&1 \
-    && bash tests/scripts/web_select_test.sh >>"$work/repo-scripts.log" 2>&1 \
-    && bash tests/scripts/web_reads_test.sh >>"$work/repo-scripts.log" 2>&1 \
-    && bash tests/scripts/rust_reads_test.sh >>"$work/repo-scripts.log" 2>&1 \
-    && bash tests/scripts/repo_checks_test.sh >>"$work/repo-scripts.log" 2>&1
-  rc=$?; echo "$rc" >"$work/repo-scripts.rc"; echo scripts >>"$work/repo.ran"
+  # paths. No -f guard: a deleted test must fail the gate. Each runs with its own log and status,
+  # and the scripts step joins them below in this order.
+  echo scripts >>"$work/repo.ran"
+  repo_step script-contract_files bash tests/scripts/contract_files_test.sh
+  repo_step script-file_size bash tests/scripts/file_size_test.sh
+  repo_step script-web_select bash tests/scripts/web_select_test.sh
+  repo_step script-web_reads bash tests/scripts/web_reads_test.sh
+  repo_step script-rust_reads bash tests/scripts/rust_reads_test.sh
+  repo_step script-repo_checks bash tests/scripts/repo_checks_test.sh
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
   if [ "$mode" != staged ]; then
-    if [ -f .agents/ratchet.tsv ]; then
-      scripts/ratchet.sh >"$work/repo-ratchet.log" 2>&1; rc=$?
-    else
-      echo "check: .agents/ratchet.tsv is missing" >"$work/repo-ratchet.log"; rc=1
-    fi
-    echo "$rc" >"$work/repo-ratchet.rc"; echo ratchet >>"$work/repo.ran"
+    echo ratchet >>"$work/repo.ran"
+    if [ -f .agents/ratchet.tsv ]; then repo_step ratchet scripts/ratchet.sh
+    else repo_step ratchet repo_fail "check: .agents/ratchet.tsv is missing"; fi
   fi
   # Migration versions: a duplicate or out-of-order version passes alone but fails after merge.
   if [ "$mode" != staged ]; then
-    check_migrations >"$work/repo-migrations.log" 2>&1; rc=$?
-    echo "$rc" >"$work/repo-migrations.rc"; echo migrations >>"$work/repo.ran"
+    echo migrations >>"$work/repo.ran"; repo_step migrations check_migrations
   fi
   # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
-  bash tests/scripts/target_dir_test.sh >"$work/repo-target.log" 2>&1; rc=$?
-  echo "$rc" >"$work/repo-target.rc"; echo target >>"$work/repo.ran"
+  echo target >>"$work/repo.ran"; repo_step target bash tests/scripts/target_dir_test.sh
+  for p in "${pids[@]}"; do wait "$p"; done
+  # The scripts step: the six logs in order, and it passes only when all six exited 0.
+  rc=0; : >"$work/repo-scripts.log"
+  for t in contract_files file_size web_select web_reads rust_reads repo_checks; do
+    cat "$work/repo-script-$t.log" >>"$work/repo-scripts.log" 2>/dev/null
+    [ "$(cat "$work/repo-script-$t.rc" 2>/dev/null)" = 0 ] || rc=1
+  done
+  echo "$rc" >"$work/repo-scripts.rc"
   : >"$work/repo.done"
 }
 report_repo_checks() {
