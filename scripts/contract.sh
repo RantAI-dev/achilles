@@ -17,6 +17,8 @@
 #
 # Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
 # "check: contract skipped" and passes, except under CI=true, where it fails: CI must run it.
+# With TEST_DATABASE_URL set but a TEST_S3_* variable missing, it says before the PostgreSQL tests
+# that the room photo test in seed_dev_chat_pg skips itself: libtest hides the skip line it prints.
 #
 # The suite's files run in CONTRACT_JOBS parallel bun processes (default: half the CPUs, at most
 # 4) against the one server. One server, because the WebSocket gateway is in-process: a socket
@@ -47,6 +49,15 @@ fi
 
 pg_ran=0
 if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
+  # libtest hides the eprintln! of a passing test, so a skip inside the room photo test would
+  # leave this gate green with no trace of it. Name the skip here instead.
+  s3_missing=()
+  for name in TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY; do
+    [ -n "${!name:-}" ] || s3_missing+=("$name")
+  done
+  if [ "${#s3_missing[@]}" -gt 0 ]; then
+    echo "contract: without ${s3_missing[*]} the room photo test in seed_dev_chat_pg skips itself"
+  fi
   command -v jq >/dev/null || { echo "contract: jq is needed to list the PostgreSQL test targets"; exit 1; }
   pg_tmp="$(mktemp -d)"
   trap 'rm -rf "$pg_tmp"' EXIT
