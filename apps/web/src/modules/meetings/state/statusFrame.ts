@@ -1,6 +1,8 @@
 // The `meeting.status_changed` socket frame: one per participant (the actor included) in the same
 // transaction as the status write, so every view that renders status can patch from it at once.
 
+import { asRecord } from './frameRecord';
+
 export type MeetingStatusFrameStatus = 'idle' | 'live' | 'ended';
 export type MeetingStatusFrameEndReason = 'empty' | 'max_duration' | 'host_ended';
 
@@ -15,12 +17,6 @@ export interface MeetingStatusFrame {
 
 const STATUSES = new Set<string>(['idle', 'live', 'ended']);
 const END_REASONS = new Set<string>(['empty', 'max_duration', 'host_ended']);
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function stringOrNull(value: unknown): string | null | undefined {
   if (value === null) return null;
