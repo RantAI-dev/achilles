@@ -246,8 +246,9 @@ change with `systemctl reload-or-restart`. The unit has no `ExecStop`: stopping 
 `systemctl restart docker` (the unit is `PartOf=docker.service`), leaves the rules in place, and the
 unit applies them again once docker is back. Docker keeps `DOCKER-USER` across its own restart.
 `sudo /opt/achilles-staging/bin/firewall.sh --remove` takes the rules out by hand. After a reboot the
-rules exist again only once the unit has run after docker, so the published ports are unfiltered for
-the few seconds between docker starting its containers and the unit starting. Print the rules without root with
+unit runs before `docker.service` and creates `DOCKER-USER` itself, so the chain is closed before
+docker starts any container that publishes a port; docker keeps the existing chain and adds its
+`FORWARD` jump to it. Print the rules without root with
 `/opt/achilles-staging/bin/firewall.sh --print --cidr 192.168.18.0/24`. Ports 80
 and 443 stay free for another project's staging, and SSH never matches the jump. Check the rules
 with `sudo /opt/achilles-staging/bin/firewall.sh --check`.

@@ -507,10 +507,17 @@ fw_expect_closed() { # the three jumps lead DOCKER-USER and the chain still ends
     || fail "$1: the chain does not end in DROP: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
 }
 
+setup "at boot the firewall closes the chain before docker has created DOCKER-USER"
+: >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh; expect_rc 0
+fw_expect_closed "before docker starts"
+grep -qx 'After=docker.service' "$fw_unit" && fail "the unit runs after docker, so ports are open until it starts"
+teardown
+
 setup "a docker restart keeps the chain closed while docker is down and after it is back"
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
 fw_env; run firewall.sh; expect_rc 0
-for want in 'PartOf=docker.service' 'After=docker.service' 'WantedBy=docker.service'; do
+for want in 'PartOf=docker.service' 'Before=docker.service' 'WantedBy=docker.service'; do
   grep -qx "$want" "$fw_unit" || fail "the unit lost $want, so nothing re-applies the rules after docker starts"
 done
 # `systemctl restart docker` stops this unit first (PartOf=), which runs its ExecStop and
@@ -839,6 +846,7 @@ cmp -s "$T/env-before" "$T/etc/staging.env" || fail "a dry run changed staging.e
 [ ! -e "$T/etc/livekit.yaml" ] || fail "a dry run wrote livekit.yaml"
 for n in $LK_NAMES; do grep -qF -- "$n" "$T/out" || fail "the dry run does not name $n: $(tr '\n' '|' <"$T/out")"; done
 grep -qF -- "livekit.yaml" "$T/out" || fail "the dry run does not mention livekit.yaml"
+grep -qF -- "livekit.yaml (600, owner 10003:10003)" "$T/out" || fail "the dry run does not name the LiveKit uid: $(tr '\n' '|' <"$T/out")"
 lacks "^systemctl"; lacks "^ufw"
 teardown
 
@@ -850,6 +858,7 @@ expect_rc 0
 [ ! -e "$T/etc/livekit.yaml" ] || fail "a dry run wrote livekit.yaml"
 for n in $LK_NAMES; do grep -qF -- "$n" "$T/out" || fail "the dry run does not name $n: $(tr '\n' '|' <"$T/out")"; done
 grep -qF -- "livekit.yaml" "$T/out" || fail "the dry run does not mention livekit.yaml"
+grep -qF -- "livekit.yaml (600, owner 10003:10003)" "$T/out" || fail "the dry run does not name the LiveKit uid: $(tr '\n' '|' <"$T/out")"
 grep -qF -- "7882" "$T/out" || fail "the dry run does not show the ufw rule for 7882: $(tr '\n' '|' <"$T/out")"
 teardown
 

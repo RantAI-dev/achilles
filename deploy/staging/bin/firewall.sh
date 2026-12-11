@@ -147,7 +147,9 @@ case "$mode" in
     ;;
   apply)
     require_cidr
-    iptables -w -nL DOCKER-USER >/dev/null 2>&1 || stg_die "DOCKER-USER chain missing; start docker first"
+    # At boot the unit runs before docker, so the chain is closed before any container publishes a
+    # port. Docker keeps an existing DOCKER-USER and adds its FORWARD jump to it when it starts.
+    iptables -w -nL DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
     if ! chain_rules_ok; then
       if ! iptables -w -nL "$CHAIN" >/dev/null 2>&1; then
         iptables -w -N "$CHAIN"
