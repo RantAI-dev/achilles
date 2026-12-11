@@ -35,6 +35,9 @@ mod room_media;
 #[path = "postgres/room_media_reclaim.rs"]
 mod room_media_reclaim;
 
+#[path = "postgres/cancelled_events.rs"]
+mod cancelled_events;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
