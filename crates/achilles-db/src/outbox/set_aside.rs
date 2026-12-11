@@ -25,7 +25,8 @@ pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// Repeats at which a held entry closes, on top of the attempt limit the database enforces.
 const MAX_REPEATS: u32 = MAX_OUTBOX_ATTEMPTS as u32;
 
-/// One set-aside row: either still held with attempts owed, or closed for this process's life.
+/// One set-aside row: either still held with attempts owed, or closed for this process's life
+/// and still owing the attempts its closing write must store.
 #[derive(Debug)]
 enum Entry {
     Held {
@@ -35,6 +36,7 @@ enum Entry {
     },
     Closed {
         next_try: Instant,
+        owed: i32,
     },
 }
 
@@ -111,7 +113,7 @@ impl SetAside {
             None => (1, 1),
         };
         if repeats >= MAX_REPEATS {
-            self.close(id, repeats, now);
+            self.close(id, repeats, owed, now);
             return;
         }
         let until = now + self.hold_for(repeats);
@@ -131,12 +133,12 @@ impl SetAside {
     /// failure) must use [`Self::rehold_unchanged`] instead: it counts toward nothing.
     pub(crate) fn rehold(&mut self, id: Uuid) {
         let now = self.now();
-        let repeats = match self.entries.get(&id) {
-            Some(Entry::Held { repeats, .. }) => *repeats + 1,
+        let (repeats, owed) = match self.entries.get(&id) {
+            Some(Entry::Held { repeats, owed, .. }) => (*repeats + 1, *owed),
             _ => return,
         };
         if repeats >= MAX_REPEATS {
-            self.close(id, repeats, now);
+            self.close(id, repeats, owed, now);
             return;
         }
         let until = now + self.hold_for(repeats);
@@ -181,14 +183,21 @@ impl SetAside {
     }
 
     /// Closes `id` for this process: logged once here, at the transition, and its first closing
-    /// write is due right away.
-    fn close(&mut self, id: Uuid, repeats: u32, now: Instant) {
+    /// write is due right away. The attempts it still owes stay on the entry, so the closing
+    /// write stores them instead of dropping them.
+    fn close(&mut self, id: Uuid, repeats: u32, owed: i32, now: Instant) {
         tracing::error!(
             outbox_id = %id,
             repeats,
             "outbox row closed: its outcome could not be recorded"
         );
-        self.entries.insert(id, Entry::Closed { next_try: now });
+        self.entries.insert(
+            id,
+            Entry::Closed {
+                next_try: now,
+                owed,
+            },
+        );
     }
 
     /// Marks the owed attempts of `id` stored: it no longer owes the database anything.
@@ -223,12 +232,13 @@ impl SetAside {
             .collect()
     }
 
-    /// The closed entries whose next closing try is due by `now`.
-    pub(crate) fn due_closing(&self, now: Instant) -> Vec<Uuid> {
+    /// The closed entries whose next closing try is due by `now`, with the attempts each one
+    /// still owes.
+    pub(crate) fn due_closing(&self, now: Instant) -> Vec<(Uuid, i32)> {
         self.entries
             .iter()
             .filter_map(|(&id, entry)| match entry {
-                Entry::Closed { next_try, .. } if *next_try <= now => Some(id),
+                Entry::Closed { next_try, owed } if *next_try <= now => Some((id, *owed)),
                 _ => None,
             })
             .collect()
