@@ -107,6 +107,14 @@ run_sel 'apps/web/package.json
 '
 check "a package.json change selects everything" ALL "$got"
 
+run_sel '.github/workflows/ci.yml
+'
+check "a .github change selects everything" ALL "$got"
+
+run_sel '.agents/ratchet.tsv
+'
+check "an .agents change selects everything" ALL "$got"
+
 run_sel 'apps/web/src/modules/beta/__tests__/d.test.ts
 '
 check "a changed test file inside a module selects that module's tests" "$(sorted 'apps/web/src/modules/beta/__tests__/b.test.ts
