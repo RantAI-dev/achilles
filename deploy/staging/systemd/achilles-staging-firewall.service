@@ -1,6 +1,8 @@
 [Unit]
 Description=Achilles Staging Docker Firewall Rules
-After=docker.service
+# Before docker, so after a reboot the chain is closed before docker starts any container that
+# publishes a port. firewall.sh creates DOCKER-USER when docker has not yet.
+Before=docker.service
 # Restarts with docker, so the rules are applied again once docker is back. There is no ExecStop:
 # the rules stay in place through a docker restart or a stop of this unit, because removing them
 # would leave the published ports open to every source. Take them out by hand with
