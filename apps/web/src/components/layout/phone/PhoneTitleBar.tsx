@@ -6,7 +6,9 @@ import { MAIL_FOLDER_LABEL } from '../../../modules/mail/mailFolders';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { MODULE_TITLES, ProjectScopeMenu } from '../ProjectScopeMenu';
+import { useAppUnread } from '../useAppUnread';
 import { useShellModules } from '../useShellModules';
+import { useMyPhoneBar } from './useMyPhoneBar';
 
 /** Pages that follow the project scope; elsewhere the picker would only crowd the bar. */
 const SCOPED: ModuleId[] = ['tasks', 'workspace'];
@@ -42,6 +44,11 @@ export const PhoneTitleBar: React.FC<{
   const inMail = onPage && module === 'mail';
   const pageTitle = inMail ? MAIL_FOLDER_LABEL[mailFolder] : onPage ? MODULE_TITLES[module] : 'Achilles';
   const title = appMode === 'docs' ? 'Docs' : pageTitle;
+  const bar = useMyPhoneBar();
+  const getUnread = useAppUnread();
+  // An app the user took off the bar has nowhere else to show its unread count, so ☰ carries it.
+  const hiddenUnread = [...bar.hidden].some((id) => id !== 'search' && getUnread(id) > 0);
+  const dot = (canNotify && unread > 0) || hiddenUnread;
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)]">
@@ -52,11 +59,17 @@ export const PhoneTitleBar: React.FC<{
           onClick={onOpenDrawer}
           aria-expanded={drawerOpen}
           aria-haspopup="dialog"
-          aria-label={canNotify && unread > 0 ? `Open menu, ${unread} unread notifications` : 'Open menu'}
+          aria-label={
+            canNotify && unread > 0
+              ? `Open menu, ${unread} unread notifications`
+              : hiddenUnread
+                ? 'Open menu, a hidden app has unread messages'
+                : 'Open menu'
+          }
           className={`${FLOAT_BUTTON} text-foreground`}
         >
           <Menu aria-hidden="true" className="h-5 w-5" />
-          {canNotify && unread > 0 && (
+          {dot && (
             <span aria-hidden="true" className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-badge ring-2 ring-background" />
           )}
         </button>
