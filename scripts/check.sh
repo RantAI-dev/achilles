@@ -278,40 +278,113 @@ run_step() {
   echo "$rc" >"$work/$part.rc"
 }
 split_part() { [ "$mode" != staged ] && declare -F "$1_early" >/dev/null && declare -F "$1_late" >/dev/null; }
-# The whole-repository checks (file size, error codes, hooks, the script tests, the ratchet and
-# the target-directory guard). Each step's output and exit status land in $work/repo-<name>.log/.rc
-# and its name in $work/repo.ran, in the order they have always printed; report_repo_checks prints
-# them (see below), so a failure still fails the gate with its output exactly as before.
+# Migration versions: sqlx keys migrations by their numeric prefix, so two files with one
+# version (0001_a.sql and 1_b.sql, or two branches that each took the next free version)
+# migrate alone but fail together with a duplicate-key error. Forward-only migrations: a
+# .up.sql and .down.sql pair gets no special case and counts as two files with one version.
+check_migrations() {
+  local base="${BASE_REF:-origin/main}" fail=0 f name raw ver i j dv on_main
+  local -a work_files=() work_vers=() main_files=() dup_vers=() uniq_dups=()
+  local main_max=-1 main_newest="" files_line=""
+  if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1; then
+    echo "check: migrations: cannot resolve $base; run git fetch to fetch it."
+    return 1
+  fi
+  for f in migrations/*.sql; do
+    [ -e "$f" ] || continue
+    name="${f##*/}"; raw="${name%%_*}"
+    case "$raw" in
+      ''|*[!0-9]*)
+        echo "check: migrations: $f has no numeric version prefix; rename it to <version>_<name>.sql."
+        fail=1; continue ;;
+    esac
+    work_files+=("$f"); work_vers+=("$((10#$raw))")
+  done
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in migrations/*.sql) ;; *) continue ;; esac
+    case "${f#migrations/}" in */*) continue ;; esac
+    name="${f##*/}"; raw="${name%%_*}"
+    case "$raw" in ''|*[!0-9]*) continue ;; esac
+    ver="$((10#$raw))"
+    main_files+=("$f")
+    if [ "$ver" -gt "$main_max" ]; then main_max="$ver"; main_newest="$f"; fi
+  done < <(git ls-tree --name-only "$base" migrations/ 2>/dev/null)
+  for ((i = 0; i < ${#work_vers[@]}; i++)); do
+    for ((j = i + 1; j < ${#work_vers[@]}; j++)); do
+      if [ "${work_vers[$i]}" = "${work_vers[$j]}" ]; then dup_vers+=("${work_vers[$i]}"); break; fi
+    done
+  done
+  if [ "${#dup_vers[@]}" -gt 0 ]; then
+    mapfile -t uniq_dups < <(printf '%s\n' "${dup_vers[@]}" | sort -un)
+  fi
+  for dv in "${uniq_dups[@]}"; do
+    files_line=""
+    for ((i = 0; i < ${#work_files[@]}; i++)); do
+      [ "${work_vers[$i]}" = "$dv" ] || continue
+      if [ -n "$files_line" ]; then files_line="$files_line, "; fi
+      files_line="$files_line${work_files[$i]}"
+    done
+    echo "check: migrations: version $dv is used by $files_line; give the newer one a later version."
+    fail=1
+  done
+  for ((i = 0; i < ${#work_files[@]}; i++)); do
+    f="${work_files[$i]}"; on_main=0
+    for ((j = 0; j < ${#main_files[@]}; j++)); do
+      if [ "${main_files[$j]}" = "$f" ]; then on_main=1; break; fi
+    done
+    [ "$on_main" = 1 ] && continue
+    if [ "$main_max" -ge 0 ] && [ "${work_vers[$i]}" -le "$main_max" ]; then
+      echo "check: migrations: $f is not on $base and does not sort after its newest migration, $main_newest; give it a version after $main_max."
+      fail=1
+    fi
+  done
+  return "$fail"
+}
+# The whole-repository checks (file size, error codes, hooks, the script tests, the ratchet,
+# migration versions and the target-directory guard). Each step's output and exit status land
+# in $work/repo-<name>.log/.rc and its name in $work/repo.ran, in the order they have always
+# printed; report_repo_checks prints them (see below), so a failure still fails the gate with
+# its output exactly as before. No step has an existence guard any more: a missing or
+# non-executable script or data file fails its step instead of passing silently.
 run_repo_checks() {
   local rc
   : >"$work/repo.ran"
-  # File size: a source file over the limit fails; one already over it may only shrink. Always runs.
-  if [ -x scripts/file-size.sh ]; then
-    scripts/file-size.sh >"$work/repo-size.log" 2>&1; rc=$?
-    echo "$rc" >"$work/repo-size.rc"; echo size >>"$work/repo.ran"
-  fi
+  # File size: a source file over the limit fails; one already over it may only shrink.
+  scripts/file-size.sh >"$work/repo-size.log" 2>&1; rc=$?
+  echo "$rc" >"$work/repo-size.rc"; echo size >>"$work/repo.ran"
   # Error codes: the registry is valid, published codes are unchanged, generated files are current.
-  if [ -x scripts/error-codes.sh ] && [ -f .agents/error-codes.tsv ]; then
+  if [ -f .agents/error-codes.tsv ]; then
     scripts/error-codes.sh >"$work/repo-errors.log" 2>&1; rc=$?
-    echo "$rc" >"$work/repo-errors.rc"; echo errors >>"$work/repo.ran"
+  else
+    echo "check: .agents/error-codes.tsv is missing" >"$work/repo-errors.log"; rc=1
   fi
+  echo "$rc" >"$work/repo-errors.rc"; echo errors >>"$work/repo.ran"
   # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.
-  if [ -f tests/hooks/commit_msg_test.sh ]; then
-    bash tests/hooks/commit_msg_test.sh >"$work/repo-hooks.log" 2>&1; rc=$?
-    echo "$rc" >"$work/repo-hooks.rc"; echo hooks >>"$work/repo.ran"
-  fi
+  bash tests/hooks/commit_msg_test.sh >"$work/repo-hooks.log" 2>&1; rc=$?
+  echo "$rc" >"$work/repo-hooks.rc"; echo hooks >>"$work/repo.ran"
   # The contract runner's file checks, the size check's own cases and the rust and web parts'
   # paths. No -f guard: a deleted test must fail the gate.
   bash tests/scripts/contract_files_test.sh >"$work/repo-scripts.log" 2>&1 \
     && bash tests/scripts/file_size_test.sh >>"$work/repo-scripts.log" 2>&1 \
     && bash tests/scripts/web_select_test.sh >>"$work/repo-scripts.log" 2>&1 \
     && bash tests/scripts/web_reads_test.sh >>"$work/repo-scripts.log" 2>&1 \
-    && bash tests/scripts/rust_reads_test.sh >>"$work/repo-scripts.log" 2>&1
+    && bash tests/scripts/rust_reads_test.sh >>"$work/repo-scripts.log" 2>&1 \
+    && bash tests/scripts/repo_checks_test.sh >>"$work/repo-scripts.log" 2>&1
   rc=$?; echo "$rc" >"$work/repo-scripts.rc"; echo scripts >>"$work/repo.ran"
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
-  if [ "$mode" != staged ] && [ -x scripts/ratchet.sh ] && grep -qEv '^[[:space:]]*(#|$)' .agents/ratchet.tsv 2>/dev/null; then
-    scripts/ratchet.sh >"$work/repo-ratchet.log" 2>&1; rc=$?
+  if [ "$mode" != staged ]; then
+    if [ -f .agents/ratchet.tsv ]; then
+      scripts/ratchet.sh >"$work/repo-ratchet.log" 2>&1; rc=$?
+    else
+      echo "check: .agents/ratchet.tsv is missing" >"$work/repo-ratchet.log"; rc=1
+    fi
     echo "$rc" >"$work/repo-ratchet.rc"; echo ratchet >>"$work/repo.ran"
+  fi
+  # Migration versions: a duplicate or out-of-order version passes alone but fails after merge.
+  if [ "$mode" != staged ]; then
+    check_migrations >"$work/repo-migrations.log" 2>&1; rc=$?
+    echo "$rc" >"$work/repo-migrations.rc"; echo migrations >>"$work/repo.ran"
   fi
   # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
   bash tests/scripts/target_dir_test.sh >"$work/repo-target.log" 2>&1; rc=$?
