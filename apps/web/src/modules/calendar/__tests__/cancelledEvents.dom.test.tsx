@@ -256,6 +256,8 @@ describe('cancelled events in the calendar views', () => {
     expect(monthBadge).toBeTruthy();
     expect(monthTitle.contains(monthBadge!)).toBe(false);
     expect(monthBadge!.parentElement?.className).toContain('shrink-0');
+    // At phone widths the marker sheds its border and padding for the title.
+    expect(monthBadge!.parentElement?.className).toContain('@max-[5rem]:px-0');
 
     // Day all-day chip: bounded by the row width, title truncates, marker stays.
     await user.click(screen.getByRole('button', { name: 'Day' }));

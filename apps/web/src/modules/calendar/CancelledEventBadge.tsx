@@ -11,7 +11,9 @@ export const CancelledEventBadge: React.FC<{ className?: string }> = ({ classNam
   <span
     title="Cancelled"
     className={cn(
-      'inline-flex shrink-0 items-center rounded border border-border bg-muted px-1 py-px text-muted-foreground',
+      // Below a 5rem chip the border and padding drop away (month chips are the
+      // container) so the icon alone leaves room for a truncated title.
+      'inline-flex shrink-0 items-center rounded border border-border bg-muted px-1 py-px text-muted-foreground @max-[5rem]:border-transparent @max-[5rem]:bg-transparent @max-[5rem]:px-0',
       className
     )}
   >
