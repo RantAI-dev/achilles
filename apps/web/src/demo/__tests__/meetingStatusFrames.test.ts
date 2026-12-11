@@ -182,6 +182,11 @@ describe('demo lobby meeting.roster_changed frames (every participant, actor inc
 
     expect(t.rosterFrames(hostFrames)).toEqual([{ type: 'meeting.roster_changed', data: { meetingId: id } }]);
     expect(t.rosterFrames(peerFrames)).toEqual([{ type: 'meeting.roster_changed', data: { meetingId: id } }]);
+
+    // Admitting the already admitted peer again changes nothing, so it publishes no frame.
+    expect((await t.call(host, 'POST', `/v1/meetings/${id}/participants/${peer.userId}/admit`, {})).status).toBe(200);
+    expect(t.rosterFrames(hostFrames)).toHaveLength(1);
+    expect(t.rosterFrames(peerFrames)).toHaveLength(1);
   });
 
   it('deny publishes a roster frame to everyone including the host who denied', async () => {
@@ -196,6 +201,11 @@ describe('demo lobby meeting.roster_changed frames (every participant, actor inc
 
     expect(t.rosterFrames(hostFrames)).toEqual([{ type: 'meeting.roster_changed', data: { meetingId: id } }]);
     expect(t.rosterFrames(peerFrames)).toEqual([{ type: 'meeting.roster_changed', data: { meetingId: id } }]);
+
+    // Denying the already rejected peer again changes nothing, so it publishes no frame.
+    expect((await t.call(host, 'POST', `/v1/meetings/${id}/participants/${peer.userId}/deny`, {})).status).toBe(200);
+    expect(t.rosterFrames(hostFrames)).toHaveLength(1);
+    expect(t.rosterFrames(peerFrames)).toHaveLength(1);
   });
 
   it('a knock (pending join attempt) publishes a roster frame to everyone including the knocker', async () => {
