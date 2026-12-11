@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { RoomResponse } from '../../../api/clients/calendar';
+import { resetObjectUrlRefCounts } from '../../../api/queries/objectUrls';
 import {
   DEMO_ROOM_A_ID,
   DEMO_ROOM_A_NAME,
@@ -40,6 +41,9 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  // The store reset clears held object URLs only once useChat is loaded; without this the next file in
+  // the same bun process inherits these URLs.
+  resetObjectUrlRefCounts();
   restoreUrls();
   await tick(10);
 });
