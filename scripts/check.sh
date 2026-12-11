@@ -321,7 +321,7 @@ run_repo_checks() {
 report_repo_checks() {
   local name rc
   # A repo job that was killed leaves no repo.done; the steps it never reached must not pass silently.
-  if [ ! -f "$work/repo.done" ]; then echo "check: repo checks did not finish (killed?)"; failed+=("repo"); fi
+  if [ ! -f "$work/repo.done" ]; then echo "check: repo checks did not finish (killed?)"; ran+=("repo"); failed+=("repo"); fi
   [ -f "$work/repo.ran" ] || return 0
   while IFS= read -r name; do
     [ -n "$name" ] || continue
