@@ -32,13 +32,16 @@ interface ChatEvent {
   data: Record<string, unknown>;
 }
 
-const isEvent = (type: string, conversationId: string) => (f: Frame) =>
-  f.type === "event" &&
-  (f.event as ChatEvent).type === type &&
-  (f.event as ChatEvent).data.conversationId === conversationId;
+const isEvent = (type: string, conversationId: string, messageId?: string) => (f: Frame) => {
+  if (f.type !== "event") return false;
+  const ev = f.event as ChatEvent;
+  if (ev.type !== type || ev.data.conversationId !== conversationId) return false;
+  if (messageId === undefined) return true;
+  return (ev.data.message as { id?: string } | undefined)?.id === messageId;
+};
 
-async function nextEvent(socket: Socket, type: string, conversationId: string): Promise<ChatEvent> {
-  return (await socket.next(isEvent(type, conversationId), 5000)).event as ChatEvent;
+async function nextEvent(socket: Socket, type: string, conversationId: string, messageId?: string): Promise<ChatEvent> {
+  return (await socket.next(isEvent(type, conversationId, messageId), 5000)).event as ChatEvent;
 }
 
 describeContract("chat", (target) => {
@@ -123,16 +126,16 @@ describeContract("chat", (target) => {
       }
       // conversation.read stays private to the reader. A sentinel on each checked socket
       // bounds the read rows the markRead above wrote.
-      await say(target(), org.admin, room.id, "sentinel");
-      for (const socket of [reader, sender, guest]) await nextEvent(socket, "message.created", room.id);
+      const sentinel = await say(target(), org.admin, room.id, "sentinel");
+      for (const socket of [reader, sender, guest]) await nextEvent(socket, "message.created", room.id, sentinel.id);
       for (const socket of [sender, guest]) {
         expect(socket.frames.filter(isEvent("conversation.read", room.id))).toEqual([]);
       }
 
       // A read that does not move the cursor emits nothing.
       await json(await markRead(target(), org.admin, room.id, 1), 200);
-      await say(target(), org.admin, room.id, "sentinel");
-      for (const socket of [reader, sender, guest]) await nextEvent(socket, "message.created", room.id);
+      const sentinel2 = await say(target(), org.admin, room.id, "sentinel");
+      for (const socket of [reader, sender, guest]) await nextEvent(socket, "message.created", room.id, sentinel2.id);
       for (const socket of [reader, sender, guest]) {
         expect(socket.frames.filter(isEvent("conversation.member_read", room.id))).toEqual([]);
         expect(socket.frames.filter(isEvent("conversation.read", room.id))).toEqual([]);
