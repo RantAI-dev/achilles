@@ -204,6 +204,7 @@ pub(crate) async fn end_call_in_tx(
                 .bind(meeting_end_reason.as_str())
                 .execute(&mut *conn)
                 .await?;
+                crate::status_events::emit_status_changed(conn, meeting_id).await?;
             }
             _ => {}
         }

@@ -424,6 +424,7 @@ impl MeetingService {
             .bind(participant_id)
             .execute(&mut *tx)
             .await?;
+            crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
             tx.commit().await?;
             return Err(MeetingError::MeetingNotAdmitted);
         }
@@ -497,6 +498,10 @@ impl MeetingService {
             }
             MeetingStatus::Live => {}
             MeetingStatus::Ended => return Err(MeetingError::MeetingEnded),
+        }
+
+        if moved_from_idle.is_some() {
+            crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
         }
 
         tx.commit().await?;
@@ -735,6 +740,8 @@ async fn revert_idle_after_create_failure(
         .await?;
     }
 
+    crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
+
     tx.commit().await?;
     Ok(())
 }
@@ -823,5 +830,7 @@ async fn insert_meeting_and_tuples(
     }
 
     PgTupleWriter::write(tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
+
+    crate::status_events::emit_status_changed(tx, meeting_id).await?;
     Ok(())
 }

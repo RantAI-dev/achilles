@@ -189,6 +189,9 @@ async fn provision_impl(
             &participant_rel,
         )
         .await?;
+        crate::status_events::emit_status_changed(&mut tx, meeting.id)
+            .await
+            .map_err(meeting_err)?;
     } else {
         sync_existing_roster(
             &mut tx,
@@ -595,6 +598,10 @@ async fn cancel_impl(pool: &PgPool, org_id: Uuid, meeting_id: Uuid) -> Result<()
         .await
         .map_err(db_err)?;
     }
+
+    crate::status_events::emit_status_changed(&mut tx, meeting_id)
+        .await
+        .map_err(meeting_err)?;
 
     tx.commit().await.map_err(db_err)?;
     Ok(())

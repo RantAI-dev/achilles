@@ -18,6 +18,7 @@ mod membership;
 mod presence;
 mod queries;
 mod service;
+mod status_events;
 mod types;
 mod validation;
 mod webhook;

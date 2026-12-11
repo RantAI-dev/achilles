@@ -141,7 +141,7 @@ pub(crate) async fn close_meeting_in_tx(
     room_name: &str,
     old_epoch: i32,
     end_reason: EndReason,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), MeetingError> {
     sqlx::query(
         "UPDATE meeting_participants \
          SET livekit_sid = NULL, connected_at = NULL, updated_at = now() \
@@ -199,7 +199,10 @@ pub(crate) async fn close_meeting_in_tx(
     )
     .await?;
 
-    schedule_delete_room(conn, meeting_id, host_org_id, room_name).await
+    crate::status_events::emit_status_changed(conn, meeting_id).await?;
+
+    schedule_delete_room(conn, meeting_id, host_org_id, room_name).await?;
+    Ok(())
 }
 
 pub(crate) async fn find_active_org_members(
