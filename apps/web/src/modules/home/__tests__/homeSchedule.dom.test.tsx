@@ -51,7 +51,8 @@ describe('HomeSchedule with a cancelled event', () => {
 
     const rowTitle = screen.getByText('Old Sync');
     expect(rowTitle.className).toContain('line-through');
-    expect(screen.getByText('Cancelled')).toBeTruthy();
+    // The word itself is visible on the row, not only screen-reader text.
+    expect(screen.getByText('Cancelled').className).not.toContain('sr-only');
   });
 
   it('never focuses a cancelled event when it is the only one today', () => {
@@ -70,6 +71,6 @@ describe('HomeSchedule with a cancelled event', () => {
     expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Old Sync' })).toBeNull();
     expect(screen.getByText('Old Sync').className).toContain('line-through');
-    expect(screen.getByText('Cancelled')).toBeTruthy();
+    expect(screen.getByText('Cancelled').className).not.toContain('sr-only');
   });
 });
