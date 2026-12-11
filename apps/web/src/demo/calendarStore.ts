@@ -109,6 +109,8 @@ export interface CalendarEventRecord {
   endOn: string | null;
   attendees: EventAttendeeRecord[];
   cancelledAt: string | null;
+  /** Who cancelled the event; null while it is live. Only the organizer may cancel. */
+  cancelledBy: string | null;
   /** The canonical RRULE of a series master; null for a single event and for an exception. */
   rrule: string | null;
   /** The master an exception belongs to; null for a master and a single event. */
@@ -270,6 +272,8 @@ export class CalendarStore {
   occurrenceAnswers = new Map<string, Map<string, Map<string, AttendeeAnswer>>>();
   /** Reminders already delivered, keyed by record and occurrence (calendarReminders.ts). */
   deliveredReminders = new Set<string>();
+  /** Cancelled events a person removed from their own calendar, keyed org|event|user. */
+  eventRemovals = new Set<string>();
   /** The reminder clock of each org: the time the demo has been moved forward by `advanceScheduledJobs`. */
   reminderOffsetMs = new Map<string, number>();
 
@@ -281,6 +285,7 @@ export class CalendarStore {
     this.events.clear();
     this.occurrenceAnswers.clear();
     this.deliveredReminders.clear();
+    this.eventRemovals.clear();
     this.reminderOffsetMs.clear();
     this.seedFixtures(store);
   }
@@ -390,6 +395,7 @@ export class CalendarStore {
         endOn: e.isAllDay ? (e.endOn ?? e.startOn ?? null) : null,
         attendees,
         cancelledAt: null,
+        cancelledBy: null,
         rrule: e.rrule ?? null,
         seriesId: null,
         recurrenceInstanceStart: null,
@@ -492,8 +498,8 @@ export class CalendarStore {
       seriesId: row?.occurrence ? event.id : event.seriesId,
       recurrenceInstanceStart: row ? row.key : event.recurrenceInstanceStart,
       cancelledAt: event.cancelledAt,
-      cancelledById: null,
-      cancelledByDisplayName: null,
+      cancelledById: event.cancelledBy,
+      cancelledByDisplayName: event.cancelledBy ? (store.users.get(event.cancelledBy)?.displayName ?? null) : null,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
     };
