@@ -10,7 +10,7 @@ use achilles_calendar::events::EditTarget;
 use achilles_calendar::reminders::{KIND_CALENDAR_REMINDER, register_job_handlers};
 use achilles_calendar::{
     AvailabilityService, AvailabilityStatus, CalendarError, CalendarEvent, Caller, ContactsError,
-    CreateEvent, CreateRoom, EventService, FreeBusyRequest, ListEventsQuery,
+    CreateEvent, CreateRoom, EventService, FreeBusyRequest, ListEventsQuery, Page,
     RoomAvailabilityRequest, RoomService, RoomTimelineQuery, SetRsvp, UpdateEvent,
 };
 use achilles_core::meetings::{
@@ -1100,6 +1100,97 @@ async fn remove_from_calendar_racing_a_tombstone_delete_returns_not_found() {
         ),
         "expected NotFound, got {result:?}"
     );
+
+    db.finish().await;
+}
+
+/// Lists one page of the cancelled-inclusive window `[from, to)`.
+async fn list_page(
+    svc: &EventService,
+    caller: &Caller,
+    window: (&str, &str),
+    limit: &str,
+    cursor: Option<&str>,
+) -> Page<CalendarEvent> {
+    let query = ListEventsQuery::parse_with_include_cancelled(
+        Some(window.0),
+        Some(window.1),
+        Some(limit),
+        cursor,
+        Some("true"),
+    )
+    .unwrap();
+    svc.list(caller, query).await.unwrap()
+}
+
+#[tokio::test]
+async fn paging_past_a_stale_tombstone_returns_every_row_exactly_once() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let svc = EventService::new(db.pool.clone());
+
+    // A weekly series from 2027-01-04 whose 2027-01-11 occurrence is cancelled: a tombstone.
+    let master = svc.create(&owner, weekly("Standup", &[])).await.unwrap();
+    svc.cancel_scoped(&owner, master.id, target("this", Some(K[1])))
+        .await
+        .unwrap();
+    // Every second day from 2027-01-04 never lands on 2027-01-11, so the tombstone is stale:
+    // it is not listed, but it still takes a row in the singles query.
+    sqlx::query(
+        "UPDATE calendar_events SET rrule = 'FREQ=DAILY;INTERVAL=2', updated_at = now() \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(master.id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for (title, start) in [
+        ("Budget review", "2027-01-11T12:00:00"),
+        ("Vendor call", "2027-01-11T13:00:00"),
+        ("Hiring sync", "2027-01-11T14:00:00"),
+    ] {
+        svc.create(&owner, timed(title, &[], start)).await.unwrap();
+    }
+    // The window ends before the rule's next occurrence (2027-01-12), so the series runs out
+    // inside the walk and the singles alone decide where the last page ends.
+    let window = ("2027-01-01T00:00:00.000Z", "2027-01-12T00:00:00.000Z");
+
+    let full = list_page(&svc, &owner, window, "200", None).await;
+    assert!(
+        full.data.iter().all(|ev| ev.start_at != K[1]),
+        "the stale tombstone must not be listed"
+    );
+    let expected: Vec<(String, String)> = full
+        .data
+        .iter()
+        .map(|ev| (ev.title.clone(), ev.start_at.clone()))
+        .collect();
+
+    // Walking every page of two must reproduce the unpaged list exactly, in order.
+    let mut walked: Vec<(String, String)> = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..50 {
+        let page = list_page(&svc, &owner, window, "2", cursor.as_deref()).await;
+        walked.extend(
+            page.data
+                .iter()
+                .map(|ev| (ev.title.clone(), ev.start_at.clone())),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(
+        walked
+            .iter()
+            .filter(|(title, _)| title == "Hiring sync")
+            .count(),
+        1,
+        "Hiring sync must survive the walk"
+    );
+    assert_eq!(walked, expected, "the walk must return every row once");
 
     db.finish().await;
 }

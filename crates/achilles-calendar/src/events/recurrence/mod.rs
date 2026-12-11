@@ -4,6 +4,7 @@ pub mod cancel;
 pub mod edit;
 mod edit_master;
 pub mod holds;
+mod singles;
 mod tombstones;
 pub mod window;
 
