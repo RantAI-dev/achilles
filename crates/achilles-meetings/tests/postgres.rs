@@ -14,6 +14,8 @@ mod host_controls;
 mod invite;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "postgres/roster_frames.rs"]
+mod roster_frames;
 #[path = "postgres/service_tests.rs"]
 mod service_tests;
 #[path = "postgres/status_events.rs"]
