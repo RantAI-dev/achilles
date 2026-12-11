@@ -57,6 +57,8 @@ enum Entry {
     Closed {
         next_try: Instant,
         owed: i32,
+        /// Whether a failed closing write was already logged at warn for this entry.
+        warned: bool,
     },
 }
 
@@ -234,6 +236,7 @@ impl SetAside {
             Entry::Closed {
                 next_try: now,
                 owed,
+                warned: false,
             },
         );
     }
@@ -246,11 +249,23 @@ impl SetAside {
     }
 
     /// Schedules the next closing try for `id` one max hold from now. The attempts it still
-    /// owes stay on the entry for that try.
-    pub(crate) fn defer_closing(&mut self, id: Uuid) {
+    /// owes stay on the entry for that try. Returns whether this is the entry's first failed
+    /// try, the one worth a warning; later ones are only debug-logged, so a row that is always
+    /// refused does not warn every max hold for the life of the process.
+    pub(crate) fn defer_closing(&mut self, id: Uuid) -> bool {
         let next_try = self.now() + self.max;
-        if let Some(Entry::Closed { next_try: due, .. }) = self.entries.get_mut(&id) {
-            *due = next_try;
+        match self.entries.get_mut(&id) {
+            Some(Entry::Closed {
+                next_try: due,
+                warned,
+                ..
+            }) => {
+                *due = next_try;
+                let first = !*warned;
+                *warned = true;
+                first
+            }
+            _ => false,
         }
     }
 
@@ -277,15 +292,17 @@ impl SetAside {
         self.entries
             .iter()
             .filter_map(|(&id, entry)| match entry {
-                Entry::Closed { next_try, owed } if *next_try <= now => Some((id, *owed)),
+                Entry::Closed { next_try, owed, .. } if *next_try <= now => Some((id, *owed)),
                 _ => None,
             })
             .collect()
     }
 
     /// Prunes held entries whose hold passed with nothing owed and `until + max` gone by, and
-    /// returns the ids a claim must exclude at `now`: held rows still in their hold, and every
-    /// closed row. A pruned entry is forgotten, not settled: under a backlog a still-pending
+    /// returns the ids a claim must exclude at `now`: held rows still in their hold, held rows
+    /// that still owe an attempt even after their hold passed (the row is sent again only once
+    /// its owed attempt is stored, which a batch that stopped early may not have done yet), and
+    /// every closed row. A pruned entry is forgotten, not settled: under a backlog a still-pending
     /// row can be pruned here and later restart at repeat 1, which is safe because its owed
     /// attempts were already stored and the database's `MAX_OUTBOX_ATTEMPTS` still ends it.
     /// Closed entries are never pruned here; only their closing write drops them.
@@ -298,7 +315,7 @@ impl SetAside {
         self.entries
             .iter()
             .filter_map(|(&id, entry)| match entry {
-                Entry::Held { until, .. } if *until > now => Some(id),
+                Entry::Held { until, owed, .. } if *until > now || *owed > 0 => Some(id),
                 Entry::Closed { .. } => Some(id),
                 _ => None,
             })
@@ -366,6 +383,12 @@ mod tests {
             set_aside.active_ids(Instant::now() + Duration::from_secs(599)),
             vec![id]
         );
+        assert_eq!(
+            set_aside.active_ids(Instant::now() + Duration::from_secs(601)),
+            vec![id],
+            "still excluded after the hold: its owed attempt is not stored yet"
+        );
+        set_aside.record_owed(id);
         assert!(
             set_aside
                 .active_ids(Instant::now() + Duration::from_secs(601))
@@ -639,6 +662,56 @@ mod tests {
         assert!(
             !refuses_row(&sqlx::Error::PoolTimedOut),
             "a pool timeout is not a refusal"
+        );
+    }
+
+    #[test]
+    fn a_row_owing_an_attempt_stays_excluded_after_its_hold_passes() {
+        let (clock, secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+
+        // The hold has passed, but the owed write was never stored (a batch that stopped early).
+        set_secs(&secs, 61);
+        assert_eq!(
+            set_aside.active_ids(start + Duration::from_secs(61)),
+            vec![id]
+        );
+        assert_eq!(
+            set_aside.active_ids(start + Duration::from_secs(10_000)),
+            vec![id],
+            "an owed entry is never pruned"
+        );
+
+        set_aside.record_owed(id);
+        assert!(
+            set_aside
+                .active_ids(start + Duration::from_secs(61))
+                .is_empty(),
+            "released once its attempt is stored"
+        );
+    }
+
+    #[test]
+    fn only_the_first_failed_closing_try_is_warned() {
+        let (clock, _secs, _start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        for _ in 0..MAX_REPEATS {
+            set_aside.set_aside(id);
+        }
+        assert!(is_closed(&set_aside, id));
+
+        assert!(
+            set_aside.defer_closing(id),
+            "the first failed try is warned"
+        );
+        assert!(
+            !set_aside.defer_closing(id),
+            "later failed tries are debug-logged only"
         );
     }
 }
