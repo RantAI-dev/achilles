@@ -133,6 +133,14 @@ Rules:
   `meeting.roster_changed` goes to every seated participant except the actor.
 - A reaper job ends calls with no participants for 60 s or older than 12 h. Evictions (kick, removal,
   deactivation) are `scheduled_jobs` rows written in the same transaction and run after commit with retries.
+- A join to a scheduled, calendar-backed meeting is refused when the calendar occurrence it targets is
+  cancelled. Every occurrence of a series shares the series meeting, so the server asks the calendar
+  (`ConferenceOccurrences`) which occurrence the join instant falls in: an occurrence's join span runs
+  from 15 minutes before its (moved) start to its end, and an open occurrence wins over a cancelled
+  one. A cancelled occurrence answers 409 `meeting_occurrence_cancelled`; a cancelled or finished
+  series answers 409 `meeting_ended`. The host gets no exemption, and a lookup failure refuses the
+  join. Cancelling an occurrence does not end a running session or evict anyone; an overrunning
+  session stays joinable past the next occurrence's start.
 
 ## Calls
 
