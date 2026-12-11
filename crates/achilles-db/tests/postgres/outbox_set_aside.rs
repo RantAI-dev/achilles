@@ -1014,6 +1014,99 @@ async fn a_read_only_failover_during_owed_writes_does_not_close_a_set_aside_row(
 }
 
 #[tokio::test]
+async fn a_refused_owed_write_warns_even_after_a_non_refusal_failure_warned() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let x = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &x).await;
+    // X is set aside by a non-refusal (25006): repeat 1, one attempt owed, nothing warned yet.
+    refuse_every_update_read_only_of(&db.pool, x.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0, "the outcome write was refused");
+    assert_eq!(sent_ids(&fanout), vec![x.id]);
+
+    let owed_warns = |sink: &LogSink| {
+        sink.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| {
+                line.contains("WARN")
+                    && line.contains("storing an owed outbox attempt failed")
+                    && line.contains(&x.id.to_string())
+            })
+            .count()
+    };
+    let (dispatch, sink, _second_dispatch) = log_dispatches();
+
+    // The owed write fails with 25006, which is not a refusal: the first failure since the
+    // set-aside warns.
+    set_secs(&secs, 61);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.progressed, 0, "the owed write was refused");
+    assert_eq!(owed_warns(&sink), 1, "the first owed failure warns");
+
+    // The trigger becomes a refusal (P0001): the refused owed write warns whatever the flag
+    // says, even though the 25006 failure already warned for this entry.
+    drop_refuse_every_update_read_only_of(&db.pool).await;
+    refuse_every_update_of(&db.pool, x.id).await;
+    set_secs(&secs, 122);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.progressed, 0, "the owed write was refused again");
+    assert_eq!(
+        owed_warns(&sink),
+        2,
+        "a refusal warns on every failed owed write"
+    );
+
+    // The refusal moved X to repeat 2 (its doubled hold is 120 s) and counts as progress, so
+    // the next non-refusal failure warns again, and the one after it does not.
+    drop_refuse_every_update_of(&db.pool).await;
+    refuse_every_update_read_only_of(&db.pool, x.id).await;
+    set_secs(&secs, 243);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.progressed, 0,
+        "the owed write was refused once more"
+    );
+    assert_eq!(
+        owed_warns(&sink),
+        3,
+        "the refusal re-armed the warning: the next non-refusal failure warns"
+    );
+
+    set_secs(&secs, 364);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.progressed, 0);
+    assert_eq!(
+        owed_warns(&sink),
+        3,
+        "a third non-refusal failure adds no WARN line"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn a_read_only_outcome_failure_counts_each_send_without_closing_the_row() {
     let db = TestDb::new().await;
     let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
