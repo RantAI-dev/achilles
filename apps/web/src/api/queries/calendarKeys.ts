@@ -8,7 +8,8 @@ export const calKeys = {
   holidays: (epoch: number) => ['cal', epoch, 'holidays'] as const,
   rooms: (epoch: number, includeArchived: boolean) => ['cal', epoch, 'rooms', includeArchived] as const,
   roomsAll: (epoch: number) => ['cal', epoch, 'rooms'] as const,
-  events: (epoch: number, fromAt: string, toAt: string) => ['cal', epoch, 'events', fromAt, toAt] as const,
+  events: (epoch: number, fromAt: string, toAt: string, includeCancelled: boolean) =>
+    ['cal', epoch, 'events', fromAt, toAt, includeCancelled] as const,
   eventsAll: (epoch: number) => ['cal', epoch, 'events'] as const,
   event: (epoch: number, eventId: string) => ['cal', epoch, 'events', 'one', eventId] as const,
   freeBusy: (epoch: number, userIds: readonly string[], fromAt: string, toAt: string) =>

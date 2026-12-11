@@ -50,6 +50,8 @@ function makeEventResponse(overrides: Partial<EventResponse> = {}): EventRespons
     recurrenceInstanceStart: null,
     reminderMinutes: 15,
     cancelledAt: null,
+    cancelledById: null,
+    cancelledByDisplayName: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -113,6 +115,39 @@ describe('mapEventResponseToView', () => {
     expect(eventOccursOnDate(mapped, '2026-12-11')).toBe(true);
     expect(eventOccursOnDate(mapped, '2026-12-12')).toBe(true);
     expect(eventOccursOnDate(mapped, '2026-12-13')).toBe(false);
+  });
+
+  it('carries cancelledAt, cancelledById and cancelledByDisplayName on timed and all-day events', () => {
+    const cancelled = {
+      cancelledAt: '2026-12-06T12:00:00.000Z',
+      cancelledById: 'user-1',
+      cancelledByDisplayName: 'Ada Lovelace',
+    };
+    const timed = mapEventResponseToView(makeEventResponse(cancelled), 'UTC');
+    expect(timed.cancelledAt).toBe(cancelled.cancelledAt);
+    expect(timed.cancelledById).toBe('user-1');
+    expect(timed.cancelledByDisplayName).toBe('Ada Lovelace');
+
+    const allDay = mapEventResponseToView(
+      makeEventResponse({
+        ...cancelled,
+        isAllDay: true,
+        startOn: '2026-12-10',
+        endOn: '2026-12-10',
+        startLocal: null,
+        timeZone: null,
+        durationMinutes: null,
+      }),
+      'UTC'
+    );
+    expect(allDay.cancelledAt).toBe(cancelled.cancelledAt);
+    expect(allDay.cancelledById).toBe('user-1');
+    expect(allDay.cancelledByDisplayName).toBe('Ada Lovelace');
+
+    const live = mapEventResponseToView(makeEventResponse(), 'UTC');
+    expect(live.cancelledAt).toBeNull();
+    expect(live.cancelledById).toBeNull();
+    expect(live.cancelledByDisplayName).toBeNull();
   });
 });
 
@@ -206,6 +241,42 @@ describe('mapFreeBusyToBusyBlocks', () => {
     expect(blocks[0].ownerDisplayName).toBe('Grace Hopper');
     expect(blocks[0].startHour).toBe(11);
     expect(blocks[0].durationHours).toBe(1);
+  });
+
+  it('does not deduplicate a free/busy row against a cancelled copy of the event', () => {
+    const cancelledExisting = [
+      mapEventResponseToView(
+        makeEventResponse({
+          startAt: '2026-12-07T02:00:00.000Z',
+          endAt: '2026-12-07T03:00:00.000Z',
+          organizerId: 'user-1',
+          attendees: [{ userId: 'user-2', displayName: 'Grace Hopper', rsvp: 'accepted' }],
+          cancelledAt: '2026-12-06T12:00:00.000Z',
+          cancelledById: 'user-1',
+          cancelledByDisplayName: 'Ada Lovelace',
+        }),
+        'Asia/Jakarta'
+      ),
+    ];
+    const entries: FreeBusyUserEntryResponse[] = [
+      {
+        userId: 'user-2',
+        visibility: 'free_busy',
+        busy: [
+          {
+            startAt: '2026-12-07T02:00:00.000Z',
+            endAt: '2026-12-07T03:00:00.000Z',
+            showAs: 'busy',
+            ownerId: 'user-2',
+            ownerDisplayName: 'Grace Hopper',
+          },
+        ],
+      },
+    ];
+
+    const blocks = mapFreeBusyToBusyBlocks(entries, cancelledExisting, 'Asia/Jakarta');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].ownerDisplayName).toBe('Grace Hopper');
   });
 });
 

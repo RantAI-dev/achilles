@@ -142,7 +142,7 @@ export const CalendarModule: React.FC = () => {
     [effectiveViewMode, selectedDate, fullWeekDates, monthGridCells, ianaTimeZone]
   );
 
-  const eventsQuery = useCalendarEvents(viewWindow);
+  const eventsQuery = useCalendarEvents(viewWindow, { includeCancelled: true });
   const roomsQuery = useRooms({ enabled: !isGuest });
   const teamsQuery = useTeams({ enabled: !isGuest });
   const directoryQuery = useDirectory({ enabled: !isGuest });
@@ -225,7 +225,7 @@ export const CalendarModule: React.FC = () => {
 
   const busyBlocks = useMemo(() => {
     if (isGuest || !layers.team || !freeBusyQuery.data) return [];
-    return mapFreeBusyToBusyBlocks(freeBusyQuery.data, mappedEvents, ianaTimeZone);
+    return mapFreeBusyToBusyBlocks(freeBusyQuery.data, mappedEvents.filter((ev) => !ev.cancelledAt), ianaTimeZone);
   }, [isGuest, layers.team, freeBusyQuery.data, mappedEvents, ianaTimeZone]);
 
   const roomBookings = useMemo(() => {
@@ -330,7 +330,7 @@ export const CalendarModule: React.FC = () => {
     let chosenSlot: ReturnType<typeof pickSmartSlot>;
     try {
       const weekEvents = await calendarQueryClient.fetchQuery({
-        queryKey: calKeys.events(sessionEpoch, weekWindow.fromAt, weekWindow.toAt),
+        queryKey: calKeys.events(sessionEpoch, weekWindow.fromAt, weekWindow.toAt, false),
         queryFn: ({ signal }) => listEvents(calendarTransport, weekWindow, signal),
       });
       // Guests never call room or free/busy endpoints; the server forbids them.
@@ -360,7 +360,7 @@ export const CalendarModule: React.FC = () => {
 
       const callerBusy = weekEvents
         .map((ev) => mapEventResponseToView(ev, ianaTimeZone))
-        .filter((ev) => !ev.isAllDay)
+        .filter((ev) => !ev.isAllDay && !ev.cancelledAt)
         .map((ev) => ({ startAt: ev.startAt, endAt: ev.endAt }));
 
       chosenSlot = pickSmartSlot({

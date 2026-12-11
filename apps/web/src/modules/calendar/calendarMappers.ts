@@ -54,6 +54,9 @@ export interface CalendarViewEvent {
   seriesId: string | null;
   recurrenceInstanceStart: string | null;
   reminderMinutes: number | null;
+  cancelledAt: string | null;
+  cancelledById: string | null;
+  cancelledByDisplayName: string | null;
 }
 
 export interface CalendarBusyBlock {
@@ -200,6 +203,9 @@ export function mapEventResponseToView(event: EventResponse, viewerTimeZone: str
       seriesId: event.seriesId,
       recurrenceInstanceStart: event.recurrenceInstanceStart,
       reminderMinutes: event.reminderMinutes,
+      cancelledAt: event.cancelledAt ?? null,
+      cancelledById: event.cancelledById ?? null,
+      cancelledByDisplayName: event.cancelledByDisplayName ?? null,
     };
   }
 
@@ -240,6 +246,9 @@ export function mapEventResponseToView(event: EventResponse, viewerTimeZone: str
     seriesId: event.seriesId,
     recurrenceInstanceStart: event.recurrenceInstanceStart,
     reminderMinutes: event.reminderMinutes,
+    cancelledAt: event.cancelledAt ?? null,
+    cancelledById: event.cancelledById ?? null,
+    cancelledByDisplayName: event.cancelledByDisplayName ?? null,
   };
 }
 
@@ -271,8 +280,10 @@ export function mapFreeBusyToBusyBlocks(
       const rowStartMs = Date.parse(row.startAt);
       const rowEndMs = Date.parse(row.endAt);
 
+      // A cancelled copy does not count as visible: the teammate is still busy at that slot.
       const alreadyVisible = existingEvents.some(
         (ev) =>
+          ev.cancelledAt === null &&
           Date.parse(ev.startAt) === rowStartMs &&
           Date.parse(ev.endAt) === rowEndMs &&
           (ev.organizerId === row.ownerId || ev.attendees.some((a) => a.userId === row.ownerId))

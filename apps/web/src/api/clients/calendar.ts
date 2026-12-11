@@ -133,9 +133,21 @@ export function roomAvailability(t: Transport, body: RoomAvailabilityRequestBody
 
 // Events
 
-/** The caller's own and invited events that overlap `[fromAt, toAt)`, ordered by start. */
-export function listEvents(t: Transport, window: { fromAt: string; toAt: string }, signal?: AbortSignal): Promise<EventResponse[]> {
-  return allPagesWithQuery<EventResponse>(t, `/v1/calendar/events?${query(window)}`, signal);
+/**
+ * The caller's own and invited events that overlap `[fromAt, toAt)`, ordered by start.
+ * With `includeCancelled`, cancelled events the caller organized or was invited to come along.
+ */
+export function listEvents(
+  t: Transport,
+  window: { fromAt: string; toAt: string; includeCancelled?: boolean },
+  signal?: AbortSignal
+): Promise<EventResponse[]> {
+  const { includeCancelled, ...range } = window;
+  return allPagesWithQuery<EventResponse>(
+    t,
+    `/v1/calendar/events?${query({ ...range, includeCancelled: includeCancelled || undefined })}`,
+    signal
+  );
 }
 
 export function getEvent(t: Transport, eventId: string, signal?: AbortSignal): Promise<EventResponse> {
@@ -186,6 +198,11 @@ export function proposeEventTime(t: Transport, eventId: string, body: ProposeTim
  */
 export function addEventConference(t: Transport, eventId: string): Promise<EventResponse> {
   return t.request<EventResponse>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/conference` });
+}
+
+/** Hides a cancelled event from the caller's own calendar only; idempotent, 204. */
+export function removeEventFromCalendar(t: Transport, eventId: string): Promise<void> {
+  return t.request<void>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/remove-from-calendar` });
 }
 
 /** Removes the event's Achilles meeting and ends it; 204. */
