@@ -108,24 +108,54 @@ describe('phone shell', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
-  it('More lists every app, including ones past the tab bar', async () => {
+  it('More lists only the apps that do not fit on the bar', async () => {
     setPhone(true);
     mountShell('/home');
     await userEvent.click(screen.getByLabelText('More apps'));
     const sheet = await screen.findByRole('dialog');
-    for (const name of ['Home', 'Calendar', 'Chat', 'Mail', 'Tasks']) {
-      expect(within(sheet).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
+    expect(within(sheet).getByRole('button', { name: /^Tasks/ })).toBeTruthy();
+    for (const name of ['Home', 'Calendar', 'Chat', 'Mail']) {
+      expect(within(sheet).queryByRole('button', { name: new RegExp(`^${name}`) })).toBeNull();
     }
   });
 
-  it('leaves apps hidden on the rail out of the tab bar, and still lists them under More', async () => {
+  it('leaves hidden apps off the bar and out of More, and puts a dot on the menu button for their unread', async () => {
     setPhone(true);
-    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: ['chat', 'calendar', 'mail', 'tasks'], hidden: ['chat'] }));
+    const prefs = { order: ['mail', 'calendar', 'chat', 'tasks'], hidden: ['mail'], barSize: 3 };
+    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify(prefs));
     mountShell('/home');
     const tabs = within(tabBar() as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '');
-    expect(tabs.some((name) => name.startsWith('Chat'))).toBe(false);
+    expect(tabs.some((name) => name.startsWith('Mail'))).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Open menu, a hidden app has unread messages' }) !== null).toBe(true);
     await userEvent.click(screen.getByLabelText(/^More apps/));
-    expect(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Chat/ })).toBeTruthy();
+    const sheet = within(await screen.findByRole('dialog'));
+    expect(sheet.queryByRole('button', { name: /^Tasks/ }) !== null).toBe(true);
+    expect(sheet.queryByRole('button', { name: /^Mail/ }) !== null).toBe(false);
+  });
+
+  it('puts focus in the mail search when Search is picked in More', async () => {
+    setPhone(true);
+    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: [], hidden: [], barSize: 3 }));
+    mountShell('/mail');
+    await screen.findByRole('button', { name: 'Compose' }, { timeout: 4000 });
+    fireEvent.click(screen.getByLabelText(/^More apps/));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Search mail' }));
+    await waitFor(() => expect(document.activeElement?.getAttribute('placeholder')).toBe('Search mail...'), { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }));
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')?.startsWith('More apps')).toBe(true));
+  });
+
+  it('a desktop Reset keeps the bar size and the hidden Home of the phone', async () => {
+    setPhone(false);
+    const key = `achilles.rail.v1.${CURRENT_USER_ID}`;
+    window.localStorage.setItem(key, JSON.stringify({ order: ['tasks', 'home', 'calendar', 'chat', 'mail'], hidden: ['home'], barSize: 4 }));
+    mountShell('/calendar');
+    fireEvent.click(screen.getByRole('button', { name: /^Apps/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Reset/ }));
+    const saved = JSON.parse(window.localStorage.getItem(key)!);
+    expect(saved.barSize).toBe(4);
+    expect(saved.hidden).toEqual(['home']);
+    expect(saved.order.indexOf('tasks')).toBeGreaterThan(saved.order.indexOf('mail'));
   });
 
   it('closes when Docs is picked in it, and opens again from Docs', async () => {
