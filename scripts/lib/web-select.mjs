@@ -33,7 +33,7 @@ import path from 'node:path';
 const TEST_RE = /([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
 // A test file whose text touches the filesystem APIs below can break on any change,
 // imported or not (source scans, parity fixtures read by path), so it always runs.
-const DISK_RE = /\breadFileSync\b|\breaddirSync\b|\bBun\.file\s*\(|\bBun\.Glob\b|\bglobSync\b|\bglob\s*\(|\bfrom\s+['"](?:node:)?fs['"]/;
+const DISK_RE = /\breadFileSync\b|\breadFile\s*\(|\breaddirSync\b|\bBun\.file\s*\(|\bBun\.Glob\b|\bglobSync\b|\bglob\s*\(|['"](?:node:)?fs(?:\/promises)?['"]/;
 const SCRIPT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage']);
 const PROBE_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.d.ts', '.json', '.css'];
@@ -214,19 +214,33 @@ for (const rel of allFiles) {
 }
 
 // --- select: module tests, changed tests, transitive importers, disk readers ---
-// Disk-reading tests are found by their text, so a new one is covered with no list
-// to keep. They run whenever the web part runs in --changed mode (this selector is
-// only asked then), because a change outside the import graph can break them.
-const diskTests = [];
+// Disk-reading files are found by their text, so a new one is covered with no list
+// to keep. A test is a disk reader when it reads disk itself or imports a file that
+// does, directly or through other files, so walk the importer graph backwards from
+// every disk-reading file. Disk readers run whenever the web part runs in --changed
+// mode (this selector is only asked then), because a change outside the import graph
+// can break them.
+const diskFiles = [];
 for (const rel of allFiles) {
-  if (!TEST_RE.test(rel)) continue;
+  if (!(rel.startsWith('apps/web/src/') && SCRIPT_RE.test(rel)) && !TEST_RE.test(rel)) continue;
   let text;
   try {
     text = readFileSync(path.join(root, rel), 'utf8');
   } catch {
     continue;
   }
-  if (DISK_RE.test(text)) diskTests.push(rel);
+  if (DISK_RE.test(text)) diskFiles.push(rel);
+}
+const diskTests = [];
+{
+  const seen = new Set(diskFiles);
+  const queue = [...diskFiles];
+  for (let i = 0; i < queue.length; i++) {
+    if (TEST_RE.test(queue[i])) diskTests.push(queue[i]);
+    for (const importer of importers.get(queue[i]) ?? []) {
+      if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
+    }
+  }
 }
 const selected = new Set(changedTests);
 for (const mod of modules) {

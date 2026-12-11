@@ -74,6 +74,15 @@ void readFileSync;
 put apps/web/src/modules/beta/__tests__/apos.test.ts "import { apos } from '../../alpha/apos';
 void apos;
 "
+put apps/web/src/modules/beta/diskHelper.ts "import { readFileSync } from 'node:fs';
+export function readIt(): string { return readFileSync('fixture.txt', 'utf8'); }
+"
+put apps/web/src/modules/beta/__tests__/helperUser.test.ts "import { readIt } from '../diskHelper';
+void readIt;
+"
+put apps/web/src/modules/beta/__tests__/disk2.test.ts "import { readFile } from 'node:fs/promises';
+void readFile;
+"
 put apps/web/src/lib/helper.ts 'export const h = 1;
 '
 put apps/web/src/lib/__tests__/helper.test.ts "import { h } from '../helper';
@@ -90,18 +99,21 @@ apps/web/src/modules/beta/__tests__/b.test.ts
 apps/web/src/modules/beta/__tests__/bDirect.test.ts
 apps/web/src/modules/beta/__tests__/c.test.ts
 apps/web/src/modules/beta/__tests__/disk.test.ts
+apps/web/src/modules/beta/__tests__/disk2.test.ts
 apps/web/src/modules/beta/__tests__/dynamic.test.ts
+apps/web/src/modules/beta/__tests__/helperUser.test.ts
 apps/web/src/modules/beta/__tests__/usesAlias.test.ts'
 
 # One module file: that module's tests, direct importers, transitive importers (through a2.ts,
-# through index.ts, through a dynamic import, through the @/ alias), and the disk-reading test
+# through index.ts, through a dynamic import, through the @/ alias), and the disk-reading
+# tests (one direct, one through node:fs/promises, one only through its disk-reading helper)
 # -- and nothing else: not the unrelated beta test, not the lib test.
 run_sel 'apps/web/src/modules/alpha/a.ts
 '
 check "module change selects module, importers and disk readers only" "$(sorted "$module_alpha")" "$(sorted "$got")"
 check "module change: selector exits 0" 0 "$sel_rc"
 check "module change: reason names the module" 1 "$(grep -c 'module(s) alpha' "$work/err")"
-check "module change: reason names the disk-reading test" 1 "$(grep -c '1 disk-reading' "$work/err")"
+check "module change: reason names the disk-reading tests" 1 "$(grep -c '3 disk-reading' "$work/err")"
 
 run_sel 'apps/web/src/modules/alpha/a.ts
 crates/x/src/lib.rs
@@ -133,18 +145,24 @@ apps/web/src/modules/beta/__tests__/bDirect.test.ts
 apps/web/src/modules/beta/__tests__/c.test.ts
 apps/web/src/modules/beta/__tests__/d.test.ts
 apps/web/src/modules/beta/__tests__/disk.test.ts
+apps/web/src/modules/beta/__tests__/disk2.test.ts
 apps/web/src/modules/beta/__tests__/dynamic.test.ts
+apps/web/src/modules/beta/__tests__/helperUser.test.ts
 apps/web/src/modules/beta/__tests__/usesAlias.test.ts')" "$(sorted "$got")"
 
 run_sel 'apps/web/src/lib/__tests__/helper.test.ts
 '
 check "a changed lib test file selects itself and the disk readers, not everything" "$(sorted 'apps/web/src/lib/__tests__/helper.test.ts
-apps/web/src/modules/beta/__tests__/disk.test.ts')" "$(sorted "$got")"
+apps/web/src/modules/beta/__tests__/disk.test.ts
+apps/web/src/modules/beta/__tests__/disk2.test.ts
+apps/web/src/modules/beta/__tests__/helperUser.test.ts')" "$(sorted "$got")"
 
 rm "$repo/apps/web/src/lib/__tests__/helper.test.ts"
 run_sel 'apps/web/src/lib/__tests__/helper.test.ts
 '
-check "a deleted lib test file still selects the disk readers" 'apps/web/src/modules/beta/__tests__/disk.test.ts' "$got"
+check "a deleted lib test file still selects the disk readers" "$(sorted 'apps/web/src/modules/beta/__tests__/disk.test.ts
+apps/web/src/modules/beta/__tests__/disk2.test.ts
+apps/web/src/modules/beta/__tests__/helperUser.test.ts')" "$(sorted "$got")"
 
 run_sel ''
 check "an empty change selects nothing" "" "$got"
@@ -154,7 +172,9 @@ check "an empty change: reason says so" 1 "$(grep -c 'no web tests selected' "$w
 run_sel 'README.md
 crates/x/src/lib.rs
 '
-check "a non-web change still selects the disk-reading tests" 'apps/web/src/modules/beta/__tests__/disk.test.ts' "$got"
+check "a non-web change still selects the disk-reading tests" "$(sorted 'apps/web/src/modules/beta/__tests__/disk.test.ts
+apps/web/src/modules/beta/__tests__/disk2.test.ts
+apps/web/src/modules/beta/__tests__/helperUser.test.ts')" "$(sorted "$got")"
 
 # A tsconfig that does not parse fails closed to every file.
 printf '{oops' > "$repo/apps/web/tsconfig.json"
@@ -240,8 +260,8 @@ args_count() { if [ -f "$work/webtest-args.txt" ]; then grep -c . "$work/webtest
 
 run_late changed '' '' 'apps/web/src/modules/alpha/a.ts
 '
-check "web_late changed mode passes the selection to web-test.sh" 9 "$(args_count)"
-check "web_late changed mode prints the choice" 1 "$(grep -c 'running 9 selected web test file(s):' "$work/late.out")"
+check "web_late changed mode passes the selection to web-test.sh" 11 "$(args_count)"
+check "web_late changed mode prints the choice" 1 "$(grep -c 'running 11 selected web test file(s):' "$work/late.out")"
 check "web_late changed mode passes an importer from another module" 1 "$(grep -c 'apps/web/src/modules/beta/__tests__/usesAlias.test.ts' "$work/webtest-args.txt")"
 
 run_late changed true '' 'apps/web/src/modules/alpha/a.ts
