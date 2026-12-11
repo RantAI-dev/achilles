@@ -257,6 +257,7 @@ impl From<Meeting> for MeetingResponse {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MeetingParticipantResponse {
+    pub participant_id: String,
     pub user_id: String,
     pub role: ParticipantRoleResponse,
     pub admission_state: AdmissionStateResponse,
@@ -266,6 +267,7 @@ pub(crate) struct MeetingParticipantResponse {
 impl From<MeetingParticipant> for MeetingParticipantResponse {
     fn from(p: MeetingParticipant) -> Self {
         Self {
+            participant_id: p.participant_id.to_string(),
             user_id: p.user_id.to_string(),
             role: ParticipantRoleResponse::from(p.role),
             admission_state: AdmissionStateResponse::from(p.admission_state),
