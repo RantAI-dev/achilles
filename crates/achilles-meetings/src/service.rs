@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use achilles_core::meetings::ConferenceOccurrences;
 use achilles_core::time::format_epoch_ms;
 use achilles_db::jobs::cancel_job;
 use achilles_perm::{
@@ -14,6 +15,7 @@ use uuid::Uuid;
 use crate::caller::{Caller, subject_for};
 use crate::error::MeetingError;
 use crate::media::{JoinGrant, MediaPlane, RoomConfig};
+use crate::occurrence_gate::check_join_eligible;
 use crate::queries::{
     EMPTY_REAP_MS, KIND_REAP, MAX_DURATION_MS, fetch_meeting_detail, find_active_org_members,
     list_meetings_page, reap_dedupe_key, schedule_reap,
@@ -40,6 +42,7 @@ pub struct MeetingService {
     pub(crate) pool: PgPool,
     pub(crate) perm: Arc<dyn PermissionService>,
     pub(crate) media: Option<Arc<dyn MediaPlane>>,
+    pub(crate) occurrences: Option<Arc<dyn ConferenceOccurrences>>,
     public_url: String,
 }
 
@@ -56,6 +59,7 @@ impl MeetingService {
             pool,
             perm,
             media,
+            occurrences: None,
             public_url: public_url.into(),
         }
     }
@@ -255,21 +259,10 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
 
         let meta_row = sqlx::query(
-            "SELECT kind, conversation_id FROM meetings \
-             WHERE id = $1 \
-               AND ( \
-                   org_id = $2 \
-                   OR ( \
-                       org_id IS NULL \
-                       AND kind = 'call' \
-                       AND EXISTS ( \
-                           SELECT 1 FROM meeting_participants mp \
-                           WHERE mp.meeting_id = meetings.id \
-                             AND mp.participant_org_id = $2 \
-                             AND mp.user_id = $3 \
-                       ) \
-                   ) \
-               )",
+            "SELECT kind, conversation_id FROM meetings WHERE id = $1 \
+             AND (org_id = $2 OR (org_id IS NULL AND kind = 'call' AND EXISTS ( \
+                 SELECT 1 FROM meeting_participants mp WHERE mp.meeting_id = meetings.id \
+                   AND mp.participant_org_id = $2 AND mp.user_id = $3)))",
         )
         .bind(meeting_id)
         .bind(caller.org_id)
@@ -284,6 +277,7 @@ impl MeetingService {
             .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {pre_kind_str}")))?;
         let pre_conversation_id: Option<Uuid> = meta_row.try_get("conversation_id")?;
 
+        let mut occurrence_precheck: Option<crate::occurrence_gate::OccurrencePrecheck> = None;
         if pre_kind == MeetingKind::Call {
             if pre_conversation_id.is_none() {
                 return Err(MeetingError::NotFound);
@@ -292,11 +286,12 @@ impl MeetingService {
             // Pre-lock check in the exact order: ended -> locked -> rejected -> not_admitted.
             // Only enter the transaction for a pending non-host when lobby is enabled so it moves to waiting.
             let pre_row = sqlx::query(
-                "SELECT m.status, m.is_locked, m.is_lobby_enabled, mp.role, mp.admission_state \
-                 FROM meetings m \
-                 JOIN meeting_participants mp ON mp.meeting_id = m.id \
-                 WHERE m.id = $1 AND m.org_id = $2 \
-                   AND mp.participant_org_id = $2 AND mp.user_id = $3",
+                "SELECT m.status, m.is_locked, m.is_lobby_enabled, mp.role, mp.admission_state, \
+                        m.calendar_event_id, \
+                        trunc(extract(epoch FROM m.started_at) * 1000)::bigint AS started_at_ms, \
+                        trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
+                 FROM meetings m JOIN meeting_participants mp ON mp.meeting_id = m.id \
+                 WHERE m.id = $1 AND m.org_id = $2 AND mp.participant_org_id = $2 AND mp.user_id = $3",
             )
             .bind(meeting_id)
             .bind(caller.org_id)
@@ -312,6 +307,27 @@ impl MeetingService {
             let pre_lobby: bool = pre.try_get("is_lobby_enabled")?;
             let pre_role: String = pre.try_get("role")?;
             let pre_adm: String = pre.try_get("admission_state")?;
+            let pre_calendar_event_id: Option<Uuid> = pre.try_get("calendar_event_id")?;
+            let pre_started_at_ms: Option<i64> = pre.try_get("started_at_ms")?;
+            let pre_now_ms: i64 = pre.try_get("now_ms")?;
+            // Error order: meeting_ended, then the occurrence gate, then locked and admission.
+            // The gate runs before the lobby branch below can move a pending participant.
+            if pre_status == MeetingStatus::Ended.as_str() {
+                return Err(MeetingError::MeetingEnded);
+            }
+            occurrence_precheck = self
+                .occurrence_precheck(
+                    pre_kind,
+                    pre_calendar_event_id,
+                    caller.org_id,
+                    pre_status == MeetingStatus::Live.as_str(),
+                    pre_started_at_ms,
+                    pre_now_ms,
+                )
+                .await?;
+            if let Some(precheck) = &occurrence_precheck {
+                precheck.check_pre_read()?;
+            }
             if !(pre_lobby
                 && pre_role != ParticipantRole::Host.as_str()
                 && pre_adm == AdmissionState::Pending.as_str()
@@ -410,6 +426,10 @@ impl MeetingService {
         let role_str: String = p_row.try_get("role")?;
         let adm_str: String = p_row.try_get("admission_state")?;
         let display_name: String = p_row.try_get("display_name")?;
+
+        if let Some(precheck) = &occurrence_precheck {
+            precheck.check_locked(&status_str, started_at_ms)?;
+        }
 
         if is_lobby_enabled
             && role_str != ParticipantRole::Host.as_str()
@@ -625,31 +645,6 @@ impl MeetingService {
         }
         Ok(())
     }
-}
-
-fn check_join_eligible(
-    status: &str,
-    is_locked: bool,
-    role: &str,
-    admission_state: &str,
-    kind: MeetingKind,
-) -> Result<(), MeetingError> {
-    if status == MeetingStatus::Ended.as_str() {
-        return Err(MeetingError::MeetingEnded);
-    }
-    let is_host = role == ParticipantRole::Host.as_str();
-    if is_locked && !is_host {
-        return Err(MeetingError::MeetingLocked);
-    }
-    if !is_host || kind == MeetingKind::Call {
-        if admission_state == AdmissionState::Rejected.as_str() {
-            return Err(MeetingError::MeetingRejected);
-        }
-        if admission_state != AdmissionState::Admitted.as_str() {
-            return Err(MeetingError::MeetingNotAdmitted);
-        }
-    }
-    Ok(())
 }
 
 async fn revert_idle_after_create_failure(

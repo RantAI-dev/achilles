@@ -15,6 +15,7 @@ pub mod livekit;
 mod lobby;
 mod media;
 mod membership;
+mod occurrence_gate;
 mod presence;
 mod queries;
 mod service;

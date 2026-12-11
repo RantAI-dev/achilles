@@ -7,11 +7,12 @@ pub(crate) mod webhook;
 
 use std::sync::Arc;
 
+use achilles_calendar::PgConferenceOccurrences;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::meetings::{
-    ConferenceProvisioner, LiveMeetingAvailability, NoopConferenceProvisioner,
-    NoopLiveMeetingAvailability,
+    ConferenceOccurrences, ConferenceProvisioner, LiveMeetingAvailability,
+    NoopConferenceOccurrences, NoopConferenceProvisioner, NoopLiveMeetingAvailability,
 };
 use achilles_core::request_id::RequestId;
 use achilles_meetings::{
@@ -81,6 +82,17 @@ impl MeetingsState {
         }
     }
 
+    /// Binds the calendar occurrence lookup for the join gate: real when a media plane is
+    /// configured (joins cannot succeed without one), else no-op.
+    #[must_use]
+    pub fn conference_occurrences(&self) -> Arc<dyn ConferenceOccurrences> {
+        if self.has_media() {
+            Arc::new(PgConferenceOccurrences::new(self.pool.clone()))
+        } else {
+            Arc::new(NoopConferenceOccurrences)
+        }
+    }
+
     /// Binds the live meeting availability reader: real when a media plane is configured, else no-op.
     #[must_use]
     pub fn live_meeting_availability(&self) -> Arc<dyn LiveMeetingAvailability> {
@@ -102,6 +114,7 @@ impl MeetingsState {
             self.media.clone(),
             self.public_url.clone(),
         )
+        .with_occurrences(self.conference_occurrences())
     }
 }
 
@@ -207,5 +220,12 @@ mod tests {
             .await
             .unwrap();
         assert!(in_meeting.is_empty());
+
+        let occurrences = state.conference_occurrences();
+        let state_at = occurrences
+            .occurrence_at(Uuid::now_v7(), Uuid::now_v7(), 0)
+            .await
+            .unwrap();
+        assert_eq!(state_at, achilles_core::meetings::OccurrenceState::None);
     }
 }
