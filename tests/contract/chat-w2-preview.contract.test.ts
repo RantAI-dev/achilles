@@ -7,6 +7,7 @@ import { describeContract } from "./harness.ts";
 import { api, json, orgWithRoles, person } from "./org-fixtures.ts";
 import {
   createChannel,
+  deliverSentinel,
   externalPair,
   getConversation,
   INSTANT,
@@ -120,15 +121,18 @@ describeContract("chat", (target) => {
         const ev = await nextEvent(socket, "conversation.member_read", room.id);
         expect(ev.data).toEqual({ conversationId: room.id, userId: org.admin.userId, lastReadSeq: 2 });
       }
-      // conversation.read stays private to the reader.
-      await Bun.sleep(1000);
+      // conversation.read stays private to the reader. A sentinel on each checked socket
+      // bounds the read rows the markRead above wrote.
+      await say(target(), org.admin, room.id, "sentinel");
+      for (const socket of [reader, sender, guest]) await nextEvent(socket, "message.created", room.id);
       for (const socket of [sender, guest]) {
         expect(socket.frames.filter(isEvent("conversation.read", room.id))).toEqual([]);
       }
 
       // A read that does not move the cursor emits nothing.
       await json(await markRead(target(), org.admin, room.id, 1), 200);
-      await Bun.sleep(1500);
+      await say(target(), org.admin, room.id, "sentinel");
+      for (const socket of [reader, sender, guest]) await nextEvent(socket, "message.created", room.id);
       for (const socket of [reader, sender, guest]) {
         expect(socket.frames.filter(isEvent("conversation.member_read", room.id))).toEqual([]);
         expect(socket.frames.filter(isEvent("conversation.read", room.id))).toEqual([]);
@@ -159,7 +163,8 @@ describeContract("chat", (target) => {
       const ev = await nextEvent(peerSocket, "conversation.member_read", dm.id);
       expect(ev.tenantId).toBe(a.orgId);
       expect(ev.data).toEqual({ conversationId: dm.id, userId: b.userId, lastReadSeq: 1 });
-      await Bun.sleep(1500);
+      await deliverSentinel(target(), outsider, watchOutsider);
+      await deliverSentinel(target(), org.owner, watchOwner);
       for (const socket of [watchOutsider, watchOwner]) {
         expect(socket.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
       }

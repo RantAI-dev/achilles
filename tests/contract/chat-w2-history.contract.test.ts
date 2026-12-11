@@ -112,7 +112,8 @@ describeContract("chat", (target) => {
       expect(await historyAudits(target(), org.orgId)).toHaveLength(1);
 
       expect((await setHistoryOk(target(), owner, room.id, false)).historyVisibleToNewMembers).toBe(false);
-      await Bun.sleep(300);
+      const sentinel = await say(target(), owner, room.id, "sentinel");
+      await nextEvent(watcher, "message.created", room.id, sentinel.id);
       expect(seen(watcher, "conversation.history_visibility_changed", room.id)).toEqual([]);
       expect(await historyAudits(target(), org.orgId)).toHaveLength(1);
     } finally {
@@ -314,7 +315,6 @@ describeContract("chat", (target) => {
       await nextEvent(memberSock, "message.updated", room.id, old[1].id);
       await nextEvent(memberSock, "message.updated", room.id, old[1].id);
       await nextEvent(joinerSock, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(joinerSock, "message.created", room.id, reply.id)).toEqual([]);
       expect(seen(joinerSock, "message.updated", room.id, old[1].id)).toEqual([]);
       expect(seen(joinerSock, "message.updated", room.id, old[0].id)).toEqual([]);

@@ -8,6 +8,7 @@ import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { allPages, api, deactivateInDb, invitedPerson, json, orgWithRoles, person, type Person, signIn } from "./org-fixtures.ts";
 import {
   createChannel,
+  deliverSentinel,
   externalPair,
   getConversation,
   INSTANT,
@@ -313,7 +314,7 @@ describeContract("chat", (target) => {
         toUserId: second.userId,
         reason: "assigned",
       });
-      await Bun.sleep(300);
+      await deliverSentinel(target(), second, socket);
       expect(seen(socket, "conversation.members_added", room.id)).toEqual([]);
     } finally {
       socket.close();

@@ -92,7 +92,6 @@ describeContract("chat", (target) => {
       for (const s of [senderSock, otherSock, guestSock]) {
         await nextEvent(s, "message.created", room.id, sentinel.id);
       }
-      await Bun.sleep(300);
       expect(seen(senderSock, "message.buzzed", room.id)).toEqual([]);
       expect(seen(otherSock, "message.buzzed", room.id)).toEqual([]);
       expect(seen(guestSock, "message.buzzed", room.id)).toEqual([]);
@@ -132,7 +131,6 @@ describeContract("chat", (target) => {
       }
       const sentinel = await say(target(), org.admin, room.id, "sentinel");
       await nextEvent(senderSock, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(senderSock, "message.buzzed", room.id)).toEqual([]);
     } finally {
       for (const s of [senderSock, adminSock, ownerSock, guestSock]) s.close();
@@ -200,7 +198,6 @@ describeContract("chat", (target) => {
 
       const sentinel = await say(target(), org.member, room.id, "sentinel");
       await nextEvent(bSock, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(bSock, "message.buzzed", room.id, msg.id)).toEqual([]);
       expect(seen(bSock, "message.updated", room.id, msg.id)).toEqual([]);
     } finally {
@@ -366,7 +363,6 @@ describeContract("chat", (target) => {
       for (const s of [senderSock, bSock, otherSock]) {
         await nextEvent(s, "message.created", room.id, sentinel.id);
       }
-      await Bun.sleep(300);
       expect(seen(senderSock, "message.buzz_acknowledged", room.id, reply.id)).toEqual([]);
       expect(seen(bSock, "message.buzz_acknowledged", room.id, reply.id)).toEqual([]);
       expect(seen(otherSock, "message.buzz_acknowledged", room.id)).toEqual([]);

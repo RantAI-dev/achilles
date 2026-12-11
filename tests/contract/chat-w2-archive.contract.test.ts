@@ -9,6 +9,7 @@ import { allPages, api, auditActions, json, orgWithRoles, person, type Person } 
 import {
   type Conversation,
   createChannel,
+  deliverSentinel,
   externalPair,
   getConversation,
   INSTANT,
@@ -153,8 +154,11 @@ describeContract("chat", (target) => {
       expect((await getConversation(target(), lead, room.id)).archivedAt).toBe(first.data.archivedAt as string);
       expect((await unarchive(lead, room.id)).status).toBe(204);
       await nextEvent(watcher, "conversation.unarchived", room.id);
-      // nextEvent took the first copy of each off the socket; a second copy would still be buffered.
-      await Bun.sleep(300);
+      // nextEvent took the first copy of each off the socket; a second copy would still be
+      // buffered. The sentinel's frame proves the dispatcher has passed every earlier row
+      // to this socket, so a duplicate would already be buffered too.
+      const sentinel = await say(target(), lead, room.id, "sentinel");
+      await nextEvent(watcher, "message.created", room.id, sentinel.id);
       expect(seen(watcher, "conversation.archived", room.id)).toEqual([]);
       expect(seen(watcher, "conversation.unarchived", room.id)).toEqual([]);
       expect(await archivedAudits(org.orgId)).toBe(1);
@@ -319,7 +323,8 @@ describeContract("chat", (target) => {
       expect((await archive(lead, room.id)).status).toBe(204);
       expect((await unarchive(lead, room.id)).status).toBe(204);
       await nextEvent(member, "conversation.unarchived", room.id);
-      await Bun.sleep(300);
+      await deliverSentinel(target(), org.owner, outsider);
+      await deliverSentinel(target(), other.admin, stranger);
       for (const socket of [outsider, stranger]) {
         expect(seen(socket, "conversation.archived", room.id)).toEqual([]);
         expect(seen(socket, "conversation.unarchived", room.id)).toEqual([]);
