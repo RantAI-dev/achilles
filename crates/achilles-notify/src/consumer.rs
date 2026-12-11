@@ -520,7 +520,8 @@ const OUTBOX_COLUMNS: &str = "oe.id, oe.tx_id::text AS tx_id, oe.event_type, oe.
      oe.aggregate_type, oe.aggregate_id, oe.target_org_id, oe.target_user_id, oe.payload, \
      trunc(extract(epoch FROM oe.created_at) * 1000)::bigint AS created_at_ms";
 
-/// The batch statement run by `fetch_outbox_batch`, exposed so the scan measurement test EXPLAINs exactly what runs.
+/// The batch statement run by `fetch_outbox_batch`, exposed so the scan measurement test
+/// EXPLAINs exactly what runs.
 #[doc(hidden)]
 pub fn fetch_outbox_batch_sql() -> String {
     format!(
