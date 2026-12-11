@@ -34,6 +34,27 @@ impl ListEventsQuery {
         limit: Option<&str>,
         cursor: Option<&str>,
     ) -> Result<Self, ContactsError> {
+        Self::parse_inner(from_at, to_at, limit, cursor, None)
+    }
+
+    /// Parses the list parameters plus `includeCancelled` (`"true"` or `"false"`, default false).
+    pub fn parse_with_include_cancelled(
+        from_at: Option<&str>,
+        to_at: Option<&str>,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+        include_cancelled: Option<&str>,
+    ) -> Result<Self, ContactsError> {
+        Self::parse_inner(from_at, to_at, limit, cursor, include_cancelled)
+    }
+
+    fn parse_inner(
+        from_at: Option<&str>,
+        to_at: Option<&str>,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+        include_cancelled: Option<&str>,
+    ) -> Result<Self, ContactsError> {
         let mut errors = Vec::new();
         let window = parse_window(from_at, to_at, "fromAt", "toAt", &mut errors);
 
@@ -68,6 +89,19 @@ impl ListEventsQuery {
             },
         };
 
+        let parsed_include_cancelled = match include_cancelled {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => {
+                errors.push(field_err(
+                    "includeCancelled",
+                    "invalid",
+                    "Use \"true\" or \"false\".",
+                ));
+                false
+            }
+        };
+
         if !errors.is_empty() {
             return Err(ContactsError::Invalid(errors));
         }
@@ -83,6 +117,7 @@ impl ListEventsQuery {
             to_ts,
             limit: parsed_limit,
             after,
+            include_cancelled: parsed_include_cancelled,
         })
     }
 }

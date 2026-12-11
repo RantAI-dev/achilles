@@ -238,6 +238,8 @@ pub(super) async fn fetch_series_exceptions_for_update(
                 to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
                 to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                 to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
+                e.cancelled_by AS cancelled_by_id, \
+                cb.display_name AS cancelled_by_display_name, \
                 to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
@@ -245,6 +247,7 @@ pub(super) async fn fetch_series_exceptions_for_update(
                 CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, (SELECT m.reminder_minutes FROM calendar_events m WHERE m.id = e.series_id AND m.org_id = e.org_id)) END AS reminder_minutes \
          FROM calendar_events e \
          JOIN users u ON u.id = e.organizer_id \
+         LEFT JOIN users cb ON cb.id = e.cancelled_by \
          WHERE e.org_id = $1 AND e.series_id = $2 \
          ORDER BY e.id ASC \
          FOR UPDATE OF e",

@@ -124,6 +124,11 @@ pub(crate) struct EventResponse {
     pub attendees: Vec<EventAttendeeResponse>,
     #[schema(required = true)]
     pub cancelled_at: Option<String>,
+    /// Who cancelled the event; both null on a live event.
+    #[schema(required = true)]
+    pub cancelled_by_id: Option<String>,
+    #[schema(required = true)]
+    pub cancelled_by_display_name: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     #[schema(required = true)]
@@ -176,6 +181,8 @@ impl From<CalendarEvent> for EventResponse {
                 })
                 .collect(),
             cancelled_at: e.cancelled_at,
+            cancelled_by_id: e.cancelled_by_id.map(|id| id.to_string()),
+            cancelled_by_display_name: e.cancelled_by_display_name,
             created_at: e.created_at,
             updated_at: e.updated_at,
             rrule: e.rrule,

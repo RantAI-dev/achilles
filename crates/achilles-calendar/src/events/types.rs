@@ -104,6 +104,10 @@ pub struct CalendarEvent {
     pub end_on: Option<String>,
     pub attendees: Vec<EventAttendee>,
     pub cancelled_at: Option<String>,
+    /// Who cancelled the event; both cancelled-by fields are null on a live event. An occurrence
+    /// expanded from a cancelled master carries the master's values.
+    pub cancelled_by_id: Option<Uuid>,
+    pub cancelled_by_display_name: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub rrule: Option<String>,
@@ -122,6 +126,8 @@ pub struct ListEventsQuery {
     pub to_ts: jiff::Timestamp,
     pub limit: u32,
     pub after: Option<(String, Uuid)>,
+    /// Include cancelled rows the caller organized or attends (minus their removals).
+    pub include_cancelled: bool,
 }
 
 /// Request to check room availability for one timed slot.
