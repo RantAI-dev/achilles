@@ -4,9 +4,9 @@
 -- Who cancelled the row. No foreign key: a composite (org_id, user_id) key cannot SET NULL because
 -- org_id is NOT NULL, and the name is read with a LEFT JOIN on users. Only the organizer could cancel
 -- before this column existed, so earlier cancellations get the organizer.
-ALTER TABLE calendar_events ADD COLUMN cancelled_by uuid NULL;
+ALTER TABLE calendar_events ADD COLUMN cancelled_by_id uuid NULL;
 
-UPDATE calendar_events SET cancelled_by = organizer_id WHERE cancelled_at IS NOT NULL;
+UPDATE calendar_events SET cancelled_by_id = organizer_id WHERE cancelled_at IS NOT NULL;
 
 -- The list reads cancelled rows in a range; the existing range indexes cover live rows only.
 CREATE INDEX idx_calendar_events_org_id_sort_at_cancelled
@@ -21,6 +21,7 @@ CREATE TABLE calendar_event_removals (
     event_id uuid NOT NULL,
     user_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_calendar_event_removals_event_id_user_id UNIQUE (event_id, user_id),
     CONSTRAINT fk_calendar_event_removals_event
         FOREIGN KEY (org_id, event_id) REFERENCES calendar_events (org_id, id) ON DELETE CASCADE,
