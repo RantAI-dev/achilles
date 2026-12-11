@@ -249,10 +249,11 @@ impl PgConferenceOccurrences {
             SeriesStart::Timed {
                 duration_minutes, ..
             } => {
+                let two_days = SignedDuration::from_hours(48);
                 let back = SignedDuration::from_mins(*duration_minutes)
                     + SignedDuration::from_millis(EARLY_JOIN_MS)
-                    + 2.days();
-                let fwd = SignedDuration::from_millis(EARLY_JOIN_MS) + 2.days();
+                    + two_days;
+                let fwd = SignedDuration::from_millis(EARLY_JOIN_MS) + two_days;
                 Window::Instants(at_ts - back, at_ts + fwd)
             }
             SeriesStart::AllDay { start_on, end_on } => {
