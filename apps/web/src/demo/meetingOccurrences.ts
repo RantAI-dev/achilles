@@ -10,7 +10,7 @@ import { resolveTimedSlot } from './calendarTime';
 import type { CalendarEventRecord } from './calendarStore';
 import type { MeetingRecord } from './meetingsStore';
 
-/** Minutes of early join the server allows before an occurrence's start (achilles-core). */
+/** The early-join window before an occurrence's start, in milliseconds (achilles-core's EARLY_JOIN_MS). */
 export const EARLY_JOIN_MS = 15 * 60 * 1000;
 
 const DAY_MS = 86_400_000;
