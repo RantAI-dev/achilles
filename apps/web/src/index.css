@@ -99,6 +99,13 @@
   --sidebar-accent-foreground: #1c1c1c;
   --sidebar-border: #eaeaea;
   --sidebar-ring: #050a30;
+  /* The theme picker's little screens draw each theme as it looks, so these stay the same in dark mode. */
+  --pv-light: #ffffff;
+  --pv-light-ink: #e8ebf0;
+  --pv-light-line: #e6e9ee;
+  --pv-dark: #141824;
+  --pv-dark-ink: #2a3040;
+  --pv-dark-bar: #232838;
 }
 
 .dark {
@@ -500,6 +507,12 @@ input[type='number']::-webkit-outer-spin-button {
   [data-sonner-toaster] [data-sonner-toast][data-y-position='top'][data-mounted='true'] {
     --y: translateY(0);
   }
+}
+
+/* A modal drawer turns pointer events off on the body, and a tap on a toast would land on the row
+   behind it. Sonner keeps them off itself for toasts it hides in the stack. */
+[data-sonner-toaster] [data-sonner-toast]:not([data-visible='false']) {
+  pointer-events: auto;
 }
 
 /* Toasts use the app font; sonner's own stack falls back to a monospace face where its system fonts are missing. */
