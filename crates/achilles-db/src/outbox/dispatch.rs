@@ -287,9 +287,11 @@ pub async fn process_outbox_batch_with(
 ///
 /// A row still pending after its owed write is claimable again in this batch; a row the write
 /// fails permanently is logged once and dropped from the set-aside; a row another dispatcher
-/// settled matches no row and is dropped too. A write that fails re-holds the row with the next
-/// doubled hold and the same number still owed, so the row is not sent again until its attempt
-/// is stored.
+/// settled matches no row and is dropped too. A write the database itself refuses re-holds the
+/// row with the next doubled hold and the same number still owed, so the row is not sent again
+/// until its attempt is stored. A connection-level failure re-holds the row for its current
+/// repeat's hold with repeats and owed unchanged: the database never refused this row, so an
+/// outage must not move it toward closing.
 async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Instant) -> usize {
     let mut progressed = 0;
     for (id, owed) in set_aside.due_owed(now) {
@@ -327,7 +329,11 @@ async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Insta
                     error = %err,
                     "storing an owed outbox attempt failed; holding the row again"
                 );
-                set_aside.rehold(id);
+                if matches!(err, sqlx::Error::Database(_)) {
+                    set_aside.rehold(id);
+                } else {
+                    set_aside.rehold_unchanged(id);
+                }
             }
         }
     }
@@ -408,6 +414,13 @@ impl Outcome<'_> {
     }
 }
 
+/// Whether the database itself refused this row's write (a trigger or constraint raised
+/// `sqlx::Error::Database`), as opposed to a connection-level failure that never reached the
+/// database for the row. Only a refusal moves a set-aside entry toward closing.
+fn refused_by_database(err: &OutboxError) -> bool {
+    matches!(err, OutboxError::Db(sqlx::Error::Database(_)))
+}
+
 /// Rolls the batch back and records, outside it, what the rollback undid plus `last`.
 ///
 /// The writes are guarded by `status = 'pending'`: a row another dispatcher settled after this
@@ -415,10 +428,13 @@ impl Outcome<'_> {
 /// not stuck. A write that fails even here sets its row aside in `set_aside` and is logged once
 /// at error: PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and
 /// returning the error would leave the row first in every later claim, stalling the rows behind
-/// it. Every failed write here leads to a set-aside, so this returns `Ok` and the caller carries
-/// on with the next batch; the set-aside row stays `pending`, so a restart or its hold expiring
-/// tries it again. Returns how many of the writes landed (`Marked`): rows this batch delivered,
-/// rolled back and unable to record are not progress, the re-recorded ones are.
+/// it. Only a write the database itself refused counts as a set-aside (see
+/// [`SetAside::set_aside_outcome_failed`]); a connection-level failure re-holds an already held
+/// row unchanged, so an outage cannot close a row the database never refused. Every failed
+/// write here leads to a hold, so this returns `Ok` and the caller carries on with the next
+/// batch; the held row stays `pending`, so a restart or its hold expiring tries it again.
+/// Returns how many of the writes landed (`Marked`): rows this batch delivered, rolled back
+/// and unable to record are not progress, the re-recorded ones are.
 async fn abandon_batch(
     pool: &PgPool,
     tx: Transaction<'_, Postgres>,
@@ -450,7 +466,7 @@ async fn abandon_batch(
                     error = %err,
                     "outbox row set aside: its outcome could not be recorded"
                 );
-                set_aside.set_aside(id);
+                set_aside.set_aside_outcome_failed(id, refused_by_database(&err));
             }
         }
     }

@@ -125,8 +125,10 @@ impl SetAside {
         );
     }
 
-    /// Holds `id` again after its owed write failed: one more repeat and its doubled hold, the
-    /// same attempts still owed, so it is not sent until an attempt is stored for it.
+    /// Holds `id` again after the database refused its owed write: one more repeat and its
+    /// doubled hold, the same attempts still owed, so it is not sent until an attempt is
+    /// stored for it. A write that failed before it reached the database (a connection
+    /// failure) must use [`Self::rehold_unchanged`] instead: it counts toward nothing.
     pub(crate) fn rehold(&mut self, id: Uuid) {
         let now = self.now();
         let repeats = match self.entries.get(&id) {
@@ -147,6 +149,35 @@ impl SetAside {
             *r = repeats;
             *u = until;
         }
+    }
+
+    /// Holds `id` again for its current repeat's hold, repeats and owed unchanged. Used when
+    /// a write failed before the database could refuse or accept it (a connection failure):
+    /// the row was never refused, so the failure must not move it toward closing.
+    pub(crate) fn rehold_unchanged(&mut self, id: Uuid) {
+        let until = match self.entries.get(&id) {
+            Some(Entry::Held { repeats, .. }) => self.now() + self.hold_for(*repeats),
+            _ => return,
+        };
+        if let Some(Entry::Held {
+            until: held_until, ..
+        }) = self.entries.get_mut(&id)
+        {
+            *held_until = until;
+        }
+    }
+
+    /// Records a failed outcome write recorded outside the batch. When the database itself
+    /// refused the write (`refused_by_database`), this is a set-aside: one more repeat, one
+    /// more attempt owed. Any other failure never reached the database for this row, so a
+    /// row already held is only held again for its current repeat's hold with repeats and
+    /// owed unchanged; a first set-aside still creates the entry at repeat 1.
+    pub(crate) fn set_aside_outcome_failed(&mut self, id: Uuid, refused_by_database: bool) {
+        if !refused_by_database && matches!(self.entries.get(&id), Some(Entry::Held { .. })) {
+            self.rehold_unchanged(id);
+            return;
+        }
+        self.set_aside(id);
     }
 
     /// Closes `id` for this process: logged once here, at the transition, and its first closing
@@ -344,6 +375,51 @@ mod tests {
         assert_eq!(
             held(&set_aside, id),
             Some((2, start + Duration::from_secs(120), 2))
+        );
+    }
+
+    #[test]
+    fn a_connection_failure_reholds_without_counting_toward_closing() {
+        let (clock, secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+
+        // More failed owed writes than there are repeats: none of them reached the database,
+        // so repeats and owed never move and the entry never closes. Each re-hold lasts the
+        // current repeat's hold (60s at repeat 1).
+        for at in [
+            60_u64, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720,
+        ] {
+            set_secs(&secs, at);
+            set_aside.rehold_unchanged(id);
+            assert_eq!(
+                held(&set_aside, id),
+                Some((1, start + Duration::from_secs(at + 60), 1)),
+                "repeat and owed unchanged at {at}s"
+            );
+        }
+        set_aside.set_aside_outcome_failed(id, false);
+        assert_eq!(
+            held(&set_aside, id).map(|(repeats, _, owed)| (repeats, owed)),
+            Some((1, 1)),
+            "a connection failure on a held row does not count"
+        );
+
+        // A first set-aside still creates the entry at repeat 1, and a refusal by the
+        // database itself does count.
+        let fresh = Uuid::from_u128(43);
+        set_aside.set_aside_outcome_failed(fresh, false);
+        assert_eq!(
+            held(&set_aside, fresh).map(|(repeats, _, owed)| (repeats, owed)),
+            Some((1, 1))
+        );
+        set_aside.set_aside_outcome_failed(id, true);
+        assert_eq!(
+            held(&set_aside, id).map(|(repeats, _, owed)| (repeats, owed)),
+            Some((2, 2)),
+            "a database refusal counts as a set-aside"
         );
     }
 
