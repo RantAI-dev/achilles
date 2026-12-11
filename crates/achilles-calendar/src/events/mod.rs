@@ -2,6 +2,7 @@
 
 pub mod conference;
 pub mod error;
+pub mod occurrences;
 pub mod queries;
 pub mod recurrence;
 pub mod retry;
@@ -17,6 +18,7 @@ mod validate_fields;
 pub mod visibility;
 
 pub use error::CalendarError;
+pub use occurrences::PgConferenceOccurrences;
 pub use queries::AvailabilityService;
 pub use rsvp::{ProposeTime, RsvpResponse, SetRsvp};
 pub use service::EventService;

@@ -90,6 +90,60 @@ pub trait LiveMeetingAvailability: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<Uuid>, AvailabilityError>>;
 }
 
+/// How long before an occurrence's start its join span opens, in epoch milliseconds.
+pub const EARLY_JOIN_MS: i64 = 15 * 60 * 1000;
+
+/// Which occurrence of a calendar series a join at one instant targets. Times are epoch
+/// milliseconds from the database clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OccurrenceState {
+    /// An open occurrence's join span `[start_ms - EARLY_JOIN_MS, end_ms)` contains the instant.
+    Open {
+        /// The occurrence start, epoch milliseconds.
+        start_ms: i64,
+        /// The occurrence end, epoch milliseconds.
+        end_ms: i64,
+    },
+    /// A cancelled occurrence's join span contains the instant.
+    Cancelled {
+        /// The occurrence start, epoch milliseconds.
+        start_ms: i64,
+        /// The occurrence end, epoch milliseconds.
+        end_ms: i64,
+    },
+    /// The series is over: it was cancelled as a whole, or the instant is at or after its last end.
+    SeriesEnded,
+    /// No occurrence's join span contains the instant, and the series is not over.
+    None,
+}
+
+/// Tells the meetings join path which calendar occurrence a join targets, so a cancelled
+/// occurrence of a series can be refused even though every occurrence shares one meeting.
+pub trait ConferenceOccurrences: Send + Sync {
+    /// The state of the occurrence of `calendar_event_id` in `org_id` at `at_ms`.
+    fn occurrence_at<'a>(
+        &'a self,
+        org_id: Uuid,
+        calendar_event_id: Uuid,
+        at_ms: i64,
+    ) -> BoxFuture<'a, Result<OccurrenceState, AvailabilityError>>;
+}
+
+/// The default without a calendar bound: no occurrence ever blocks a join.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopConferenceOccurrences;
+
+impl ConferenceOccurrences for NoopConferenceOccurrences {
+    fn occurrence_at<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _calendar_event_id: Uuid,
+        _at_ms: i64,
+    ) -> BoxFuture<'a, Result<OccurrenceState, AvailabilityError>> {
+        Box::pin(async { Ok(OccurrenceState::None) })
+    }
+}
+
 /// The default without a media plane: nobody is ever in a live meeting.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoopLiveMeetingAvailability;
@@ -136,6 +190,16 @@ mod tests {
             Err(ConferenceError::Unavailable)
         );
         assert_eq!(ready(port.cancel(Uuid::nil(), Uuid::nil())), Ok(()));
+    }
+
+    #[test]
+    fn the_noop_occurrences_never_block_a_join() {
+        let port: Arc<dyn ConferenceOccurrences> = Arc::new(NoopConferenceOccurrences);
+        assert_eq!(
+            ready(port.occurrence_at(Uuid::nil(), Uuid::nil(), 0)),
+            Ok(OccurrenceState::None)
+        );
+        assert_eq!(EARLY_JOIN_MS, 15 * 60 * 1000);
     }
 
     #[test]
