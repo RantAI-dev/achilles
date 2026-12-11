@@ -188,7 +188,9 @@ describeContract("notifications", (target) => {
     const { org, dm } = await setup();
     await deactivateInDb(target(), org.orgId, org.guest.userId);
     await say(target(), org.member, dm.id, "are you there");
-    // Same-consumer sentinel: a DM to the admin is ingested after the guest's row.
+    // Same-consumer sentinel: a DM to the admin is ingested later in the consumer's global
+    // cursor order than the guest's row, so its arrival proves that row was already
+    // ingested (or correctly dropped).
     const adminDm = await json<Conversation>(await openDm(target(), org.member, "dm", org.admin.userId), 201);
     await say(target(), org.member, adminDm.id, "sentinel");
     await waitForNotifications(target(), org.admin, (l) => l.some((n) => n.kind === "chat_dm"));

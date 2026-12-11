@@ -89,10 +89,11 @@ export async function waitForNotifications(
 
 /**
  * Waits long enough for the server's consumer to have run at least twice (500 ms poll). Kept
- * only for HTTP-list absence checks that have no same-consumer sentinel (a sentinel
- * notification to the same user would change the list being asserted on). Socket-frame
- * absence must use a sentinel instead: a notification frame on the checked socket, or a
- * chat sentinel via `deliverSentinel` for dispatcher frames.
+ * for HTTP-list absence checks not already bounded by a later consumer row: a sentinel
+ * notification to another user bounds such a check through the consumer's global cursor
+ * order (see notifications-guests N9), while a sentinel to the same user would change the
+ * list being asserted on. Socket-frame absence must use a sentinel instead: a notification
+ * frame on the checked socket, or a chat sentinel via `deliverSentinel` for dispatcher frames.
  */
 export async function settle(target: ContractTarget): Promise<void> {
   if (target.name === "server") await Bun.sleep(1500);
