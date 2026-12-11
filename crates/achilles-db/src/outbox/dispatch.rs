@@ -293,7 +293,7 @@ pub async fn process_outbox_batch_with(
 async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Instant) -> usize {
     let mut progressed = 0;
     for (id, owed) in set_aside.due_owed(now) {
-        let written = sqlx::query_as(
+        let written: Result<Option<(i32, String)>, sqlx::Error> = sqlx::query_as(
             "UPDATE outbox_events \
              SET attempts = attempts + $2, \
                  status = CASE WHEN attempts + $2 >= $3 THEN 'failed' ELSE 'pending' END, \
