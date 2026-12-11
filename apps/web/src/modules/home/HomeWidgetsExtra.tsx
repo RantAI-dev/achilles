@@ -82,7 +82,7 @@ export const HomeAgenda: React.FC<{
                 >
                   {e.title}
                 </span>
-                {e.cancelledAt && <CancelledEventBadge className="shrink-0" />}
+                {e.cancelledAt && <CancelledEventBadge wordAlways className="shrink-0" />}
                 <span className="shrink-0 text-[12px] tabular-nums text-fg-2">{e.range}</span>
               </button>
             ))}

@@ -277,7 +277,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
                 >
                   {e.title}
                 </span>
-                {e.cancelledAt && <CancelledEventBadge className="shrink-0" />}
+                {e.cancelledAt && <CancelledEventBadge wordAlways className="shrink-0" />}
                 <span className="shrink-0 text-[12px] tabular-nums text-fg-2">
                   {isToday ? e.startTime : `${e.dateLabel.split(' ')[0]} · ${e.startTime}`}
                 </span>
