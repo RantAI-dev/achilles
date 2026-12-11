@@ -6,15 +6,17 @@ import { cn } from '../../lib/cn';
  * A compact cancelled marker for a struck-through event chip or row. The word shows
  * on chips at least 9rem wide (the chip is their container); below that only the Ban
  * icon shows, so a long title truncates around it instead of pushing it off the chip.
- * `wordAlways` keeps the word on wide rows that are not a sized chip (Home lists,
- * the day all-day row). The word text doubles as the accessible name at every width.
+ * `wordAlways` keeps the word on wide rows that are not a sized chip: the Home
+ * schedule rows and the day all-day chip (CalendarDayView), where the row is not a
+ * sized container. The word text doubles as the accessible name at every width, so
+ * the `title` tooltip is kept only on the icon-only form, never beside a visible word.
  */
 export const CancelledEventBadge: React.FC<{ className?: string; wordAlways?: boolean }> = ({
   className,
   wordAlways = false,
 }) => (
   <span
-    title="Cancelled"
+    title={wordAlways ? undefined : 'Cancelled'}
     className={cn(
       // Below a 5rem chip the border and padding drop away (month chips are the
       // container) so the icon alone leaves room for a truncated title.
