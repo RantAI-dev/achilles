@@ -113,7 +113,10 @@ function expandWindow(start: SeriesStart, atMs: number): Window {
       toAt: formatIsoInstant(atMs + EARLY_JOIN_MS + WINDOW_SLACK_MS),
     };
   }
-  const spanDays = Math.max(0, Math.round((Date.parse(`${start.endOn}T00:00:00.000Z`) - Date.parse(`${start.startOn}T00:00:00.000Z`)) / DAY_MS));
+  const spanDays = Math.max(
+    0,
+    Math.round((Date.parse(`${start.endOn}T00:00:00.000Z`) - Date.parse(`${start.startOn}T00:00:00.000Z`)) / DAY_MS),
+  );
   const atDate = parseIsoDate(new Date(atMs).toISOString().slice(0, 10))!;
   return {
     fromOn: formatIsoDate(addDays(atDate, -(spanDays + 2))),
@@ -159,7 +162,8 @@ export function occurrenceAt(
     const span = recordSpanMs(ev);
     if (!span) continue;
     if (ev.cancelledAt === null) {
-      latestOpenExceptionEnd = latestOpenExceptionEnd === null ? span.endMs : Math.max(latestOpenExceptionEnd, span.endMs);
+      latestOpenExceptionEnd =
+        latestOpenExceptionEnd === null ? span.endMs : Math.max(latestOpenExceptionEnd, span.endMs);
     }
     spans.push({ ...span, cancelled: ev.cancelledAt !== null });
   }
@@ -173,7 +177,11 @@ export function occurrenceAt(
   // belongs to this meeting.
   const columnEnd = boundedLastEndMs(parsed.rule, start);
   const seriesLastEndMs =
-    columnEnd === null ? null : latestOpenExceptionEnd === null ? columnEnd : Math.max(columnEnd, latestOpenExceptionEnd);
+    columnEnd === null
+      ? null
+      : latestOpenExceptionEnd === null
+        ? columnEnd
+        : Math.max(columnEnd, latestOpenExceptionEnd);
   return selectOccurrence(spans, seriesLastEndMs, atMs);
 }
 
