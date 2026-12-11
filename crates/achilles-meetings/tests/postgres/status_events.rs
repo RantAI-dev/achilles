@@ -752,6 +752,19 @@ async fn lobby_admit_deny_and_knock_emit_roster_to_every_participant() {
         .await
         .unwrap();
     assert_roster_frames_to_all(&db, admit_mid).await;
+    // Admitting Bob again changes nothing and writes no new frame, as the demo door does.
+    let before = frames(&db.pool, admit_mid, "meeting.roster_changed")
+        .await
+        .len();
+    svc.admit_participant(&host_c, admit_mid, bob)
+        .await
+        .unwrap();
+    assert_eq!(
+        frames(&db.pool, admit_mid, "meeting.roster_changed")
+            .await
+            .len(),
+        before
+    );
 
     // Deny: pending Carol becomes rejected; again every participant gets a frame.
     let deny_mid = create_meeting(&svc, &host_c, "scheduled", "Deny", &[bob, carol], true).await;
@@ -759,6 +772,19 @@ async fn lobby_admit_deny_and_knock_emit_roster_to_every_participant() {
         .await
         .unwrap();
     assert_roster_frames_to_all(&db, deny_mid).await;
+    // Denying Carol again changes nothing and writes no new frame.
+    let before = frames(&db.pool, deny_mid, "meeting.roster_changed")
+        .await
+        .len();
+    svc.deny_participant(&host_c, deny_mid, carol)
+        .await
+        .unwrap();
+    assert_eq!(
+        frames(&db.pool, deny_mid, "meeting.roster_changed")
+            .await
+            .len(),
+        before
+    );
 
     // Knock: pending Bob tries to join, moves to waiting, and everyone gets a frame.
     let knock_mid = create_meeting(&svc, &host_c, "scheduled", "Knock", &[bob, carol], true).await;

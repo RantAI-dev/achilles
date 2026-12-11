@@ -165,9 +165,8 @@ impl MeetingService {
             .bind(participant_id)
             .execute(&mut *tx)
             .await?;
+            crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
-
-        crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
 
         let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
@@ -244,9 +243,8 @@ impl MeetingService {
             .bind(participant_id)
             .execute(&mut *tx)
             .await?;
+            crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
-
-        crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
 
         let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
