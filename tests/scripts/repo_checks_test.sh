@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Tests for check_migrations and for the repo-check steps of scripts/check.sh: migration
+# versions must be unique and sort after main's newest, and every repo step must run even
+# when its script or data file is missing. The functions are extracted with sed and sourced
+# in subshells; this test never runs the real scripts/check.sh.
+#
+#   tests/scripts/repo_checks_test.sh      exit 0 when every case passes
+set -uo pipefail
+# A git hook exports GIT_DIR; the fixture repos below must not inherit it.
+# shellcheck disable=SC2046 # each name is its own argument to unset
+unset $(git rev-parse --local-env-vars) GIT_PREFIX
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0; passed=0
+check() { # check <name> <want> <got>
+  if [ "$2" = "$3" ]; then passed=$((passed + 1)); else echo "FAIL [$1] expected '$2', got '$3'"; failures=$((failures + 1)); fi
+}
+named() { # named <text> <needle>: 1 when the text contains the needle
+  if grep -qF -- "$2" <<<"$1"; then echo 1; else echo 0; fi
+}
+
+# ---- Part 1: check_migrations against a temporary git fixture ----
+sed -n '/^check_migrations()/,/^}/p' "$root/scripts/check.sh" >"$work/check_migrations.sh"
+
+mig_rc=0; mig_out=""
+run_migrations() { # run_migrations <fixture> <BASE_REF>
+  mig_out="$(cd "$1" && BASE_REF="$2" bash -c '. "$1"; check_migrations' _ "$work/check_migrations.sh" 2>&1)"; mig_rc=$?
+}
+new_mig_repo() { # new_mig_repo <dir>
+  mkdir -p "$1/migrations"
+  git -C "$1" init -q
+  git -C "$1" config user.name "Repo Checks Test"
+  git -C "$1" config user.email "repo-checks@example.invalid"
+  git -C "$1" config commit.gpgsign false
+}
+add_mig() { printf -- '-- %s\n' "$2" >"$1/migrations/$2"; } # add_mig <fixture> <file name>
+commit_main() { # commit_main <fixture>
+  git -C "$1" add -A
+  git -C "$1" commit -q -m main --allow-empty
+  git -C "$1" update-ref refs/remotes/origin/main HEAD
+}
+
+fix="$work/f1"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+run_migrations "$fix" origin/main
+check "nothing new beside main passes" 0 "$mig_rc"
+
+fix="$work/f2"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+add_mig "$fix" 20260103_c.sql
+git -C "$fix" add -A; git -C "$fix" commit -q -m later
+run_migrations "$fix" origin/main
+check "a new committed file with a later version passes" 0 "$mig_rc"
+
+fix="$work/f3"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+add_mig "$fix" 20260101_z.sql
+run_migrations "$fix" origin/main
+check "an untracked older new file fails" 1 "$mig_rc"
+check "an untracked older new file is named" 1 "$(named "$mig_out" "20260101_z.sql")"
+check "main's newest file is named for the older new file" 1 "$(named "$mig_out" "20260102_b.sql")"
+
+fix="$work/f4"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+add_mig "$fix" 20260101_z.sql
+run_migrations "$fix" origin/main
+check "a new file with a main file's version fails" 1 "$mig_rc"
+check "the same-version clash names the new file" 1 "$(named "$mig_out" "20260101_z.sql")"
+check "the same-version clash names the main file" 1 "$(named "$mig_out" "20260101_a.sql")"
+
+fix="$work/f5"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+add_mig "$fix" 20260103_a.sql; add_mig "$fix" 20260103_b.sql
+run_migrations "$fix" origin/main
+check "two new files with one version fail" 1 "$mig_rc"
+check "the two-new clash names the first file" 1 "$(named "$mig_out" "20260103_a.sql")"
+check "the two-new clash names the second file" 1 "$(named "$mig_out" "20260103_b.sql")"
+
+fix="$work/f6"; new_mig_repo "$fix"
+add_mig "$fix" 20260102_a.sql; add_mig "$fix" 20260103_b.sql; commit_main "$fix"
+git -C "$fix" mv migrations/20260103_b.sql migrations/20260101_b.sql
+run_migrations "$fix" origin/main
+check "main's newest renamed to an older version fails" 1 "$mig_rc"
+check "the renamed file is named" 1 "$(named "$mig_out" "20260101_b.sql")"
+
+fix="$work/f7"; new_mig_repo "$fix"
+add_mig "$fix" 0001_a.sql; commit_main "$fix"
+add_mig "$fix" 1_b.sql
+run_migrations "$fix" origin/main
+check "0001 and 1 are one version" 1 "$mig_rc"
+check "the padded and unpadded clash names the first file" 1 "$(named "$mig_out" "0001_a.sql")"
+check "the padded and unpadded clash names the second file" 1 "$(named "$mig_out" "1_b.sql")"
+
+fix="$work/f8"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+add_mig "$fix" readme_migration.sql
+run_migrations "$fix" origin/main
+check "a file without a numeric prefix fails" 1 "$mig_rc"
+check "the file without a numeric prefix is named" 1 "$(named "$mig_out" "readme_migration.sql")"
+
+fix="$work/f9"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+run_migrations "$fix" origin/nope
+check "an unresolvable BASE_REF fails" 1 "$mig_rc"
+check "the unresolvable ref is named" 1 "$(named "$mig_out" "origin/nope")"
+
+fix="$work/f10"; new_mig_repo "$fix"
+printf 'readme\n' >"$fix/README.md"; commit_main "$fix"
+add_mig "$fix" 1_a.sql
+run_migrations "$fix" origin/main
+check "main with no migrations passes a first new file" 0 "$mig_rc"
+
+# ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
+sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
+sed -n '/^report_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/report_repo_checks.sh"
+cat "$work/check_migrations.sh" "$work/run_repo_checks.sh" "$work/report_repo_checks.sh" >"$work/repo_fns.sh"
+
+mapfile -t script_list < <(grep -oE 'tests/scripts/[a-z_]*\.sh' "$work/run_repo_checks.sh" | sort -u)
+check "the script tests named by run_repo_checks were derived" 1 "$([ "${#script_list[@]}" -gt 0 ] && echo 1 || echo 0)"
+
+stub_file() { mkdir -p "$(dirname "$1")"; printf '#!/usr/bin/env bash\nexit 0\n' >"$1"; chmod +x "$1"; }
+make_fixture() { # make_fixture <dir>: a git repo whose every repo step passes
+  local fix="$1" p
+  mkdir -p "$fix/.agents" "$fix/migrations"
+  git -C "$fix" init -q
+  git -C "$fix" config user.name "Repo Checks Test"
+  git -C "$fix" config user.email "repo-checks@example.invalid"
+  git -C "$fix" config commit.gpgsign false
+  for p in scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}"; do
+    stub_file "$fix/$p"
+  done
+  printf 'dummy_metric\techo 0\n' >"$fix/.agents/ratchet.tsv"
+  printf 'E0001\texample message\n' >"$fix/.agents/error-codes.tsv"
+  printf -- '-- one\n' >"$fix/migrations/1_a.sql"
+  git -C "$fix" add -A
+  git -C "$fix" commit -q -m fixture
+  git -C "$fix" update-ref refs/remotes/origin/main HEAD
+}
+
+repo_out=""; repo_ran=""
+run_repo() { # run_repo <fixture> <mode>
+  local w; w="$(mktemp -d "$work/run.XXXXXX")"
+  local fns="$work/repo_fns.sh"
+  repo_out="$(cd "$1" && mode="$2" work="$w" BASE_REF=origin/main bash -c '. "$1"; ran=(); failed=(); run_repo_checks; report_repo_checks; printf "FAILURES:"; if [ "${#failed[@]}" -gt 0 ]; then printf " %s" "${failed[@]}"; fi; printf "\n"' _ "$fns" 2>&1)"
+  repo_ran="$(tr '\n' ' ' <"$w/repo.ran" | sed 's/ *$//')"
+}
+any_failure() { if grep -qE '^FAILURES: .' <<<"$repo_out"; then echo 1; else echo 0; fi; }
+
+fix="$work/p2-ok"; make_fixture "$fix"
+run_repo "$fix" changed
+check "all stubs present: no step failed" 0 "$(any_failure)"
+check "all stubs present: steps ran in order" "size errors hooks scripts ratchet migrations target" "$repo_ran"
+
+run_repo "$fix" staged
+check "staged mode: no step failed" 0 "$(any_failure)"
+check "staged mode: ratchet is skipped" 0 "$(named " $repo_ran " " ratchet ")"
+check "staged mode: migrations is skipped" 0 "$(named " $repo_ran " " migrations ")"
+
+stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
+all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv)
+i=0
+for p in "${all_paths[@]}"; do
+  i=$((i + 1)); fix="$work/p2-del-$i"; make_fixture "$fix"; rm -f "$fix/$p"
+  run_repo "$fix" changed
+  check "deleted $p: a step failed" 1 "$(any_failure)"
+  check "deleted $p: the output names it" 1 "$(named "$repo_out" "$p")"
+done
+
+for p in scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh; do
+  i=$((i + 1)); fix="$work/p2-x-$i"; make_fixture "$fix"; chmod -x "$fix/$p"
+  run_repo "$fix" changed
+  check "non-executable $p: a step failed" 1 "$(any_failure)"
+  check "non-executable $p: the output names it" 1 "$(named "$repo_out" "$p")"
+done
+
+fix="$work/p2-clash"; make_fixture "$fix"
+printf -- '-- two\n' >"$fix/migrations/1_b.sql"
+run_repo "$fix" changed
+check "a migration clash: a step failed" 1 "$(any_failure)"
+check "a migration clash: the migrations step failed" 1 "$(named "$(grep '^FAILURES:' <<<"$repo_out")" "migrations")"
+check "a migration clash names the first file" 1 "$(named "$repo_out" "1_a.sql")"
+check "a migration clash names the second file" 1 "$(named "$repo_out" "1_b.sql")"
+
+if [ "$failures" -gt 0 ]; then echo "repo_checks_test: $failures failed, $passed passed"; exit 1; fi
+echo "repo_checks_test: $passed passed"
