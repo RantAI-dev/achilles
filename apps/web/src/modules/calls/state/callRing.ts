@@ -2,6 +2,7 @@
 // store feeds it socket frames, mutation responses and GET /v1/calls/active; the server alone ends
 // calls, the tab only follows.
 import type { Call, CallEndReason, CallMediaKind, CallSnapshot } from '../../../api/clients/calls';
+import { asRecord } from '../../../lib/frameRecord';
 
 /**
  * - `outgoing`: this tab started the call and it still rings.
@@ -177,12 +178,6 @@ export function ringRemainingMs(call: Pick<CallSnapshot, 'ringExpiresAt'>, now: 
 export function ringLocallyExpired(call: Pick<CallSnapshot, 'ringExpiresAt'>, now: number): boolean {
   if (!call.ringExpiresAt) return false;
   return now >= Date.parse(call.ringExpiresAt) + RING_LOCAL_GRACE_MS;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function asSnapshot(value: unknown): CallSnapshot | null {

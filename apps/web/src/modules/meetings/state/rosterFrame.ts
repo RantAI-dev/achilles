@@ -1,7 +1,7 @@
 // The `meeting.roster_changed` socket frame (plan W3-30, "Realtime"). The server sends it to every seated
 // participant but the actor after an add, so open meeting pages refresh their roster.
 
-import { asRecord } from './frameRecord';
+import { asRecord } from '../../../lib/frameRecord';
 
 export interface MeetingRosterFrame {
   meetingId: string;

@@ -1,7 +1,7 @@
 // The `meeting.status_changed` socket frame: one per participant (the actor included) in the same
 // transaction as the status write, so every view that renders status can patch from it at once.
 
-import { asRecord } from './frameRecord';
+import { asRecord } from '../../../lib/frameRecord';
 
 export type MeetingStatusFrameStatus = 'idle' | 'live' | 'ended';
 export type MeetingStatusFrameEndReason = 'empty' | 'max_duration' | 'host_ended';
