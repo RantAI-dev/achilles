@@ -48,7 +48,7 @@ function meetingDetail(id: string, title: string): MeetingDetail {
     isLocked: false,
     updatedAt: '2026-01-01T00:00:00.000Z',
     participants: [
-      { userId: USER_ID, role: 'host', admissionState: 'admitted', isConnected: false },
+      { participantId: 'participant-host', userId: USER_ID, role: 'host', admissionState: 'admitted', isConnected: false },
     ],
   };
 }

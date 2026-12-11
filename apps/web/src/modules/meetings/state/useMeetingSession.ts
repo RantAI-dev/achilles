@@ -71,10 +71,12 @@ export function useMeetingSession(
   const autoJoiningRef = useRef(false);
   const mountedRef = useRef(true);
   const activeIdRef = useRef<string | undefined>(meeting?.id);
+  const meetingRef = useRef(meeting);
   const epochRef = useRef(sessionEpoch);
   const joinPrefsRef = useRef({ micOn: true, cameraOn: true });
 
   activeIdRef.current = meeting?.id;
+  meetingRef.current = meeting;
   epochRef.current = sessionEpoch;
 
   const cleanupSession = useCallback(async () => {
@@ -137,6 +139,11 @@ export function useMeetingSession(
         meetingId: targetMeetingId,
         micOn: opts.micOn,
         cameraOn: opts.cameraOn,
+        // Presence hints name no user: the receiver maps the sender identity through the latest
+        // detail roster. No admission filter: the server already refused a join token to anyone
+        // not admitted, and a filter would drop a real hint while the roster still shows waiting.
+        resolveParticipant: (identity) =>
+          meetingRef.current?.participants.find((p) => p.participantId === identity)?.userId ?? null,
       });
       if (
         !mountedRef.current ||

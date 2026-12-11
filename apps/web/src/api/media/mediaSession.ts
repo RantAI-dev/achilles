@@ -95,6 +95,12 @@ export interface MediaConnectOptions {
   meetingId: string;
   micOn: boolean;
   cameraOn: boolean;
+  /**
+   * Roster lookup for presence hints: a sender identity seen before LiveKit connects it maps to
+   * its userId, or `null` when the identity is not an invited participant. Read on every hint, so
+   * it follows detail refetches. Absent means no early hint is trusted.
+   */
+  resolveParticipant?: (identity: string) => string | null;
 }
 
 export interface MediaSessionAdapter {
