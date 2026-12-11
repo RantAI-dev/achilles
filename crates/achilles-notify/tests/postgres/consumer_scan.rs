@@ -99,7 +99,6 @@ async fn measure(
         result.buffers,
         result.exec_ms
     );
-    eprintln!("consumer_scan plan: {}", plan[0]["Plan"]);
     result
 }
 
@@ -177,4 +176,39 @@ async fn consumer_scans_stay_flat_as_published_history_grows() {
             at_small.buffers
         );
     }
+}
+
+/// The lag branch rewritten from `min(created_at)` to the first unread row in `(tx_id, id)`
+/// order returns the same oldest unread row: writers stamp rows in transaction order, so the
+/// two forms agree on the rows a real writer leaves. The pending-transaction branch is textually
+/// unchanged, so it is not compared here.
+#[tokio::test]
+async fn the_bounded_lag_branch_returns_the_same_oldest_unread_row_as_min() {
+    let db = TestDb::new().await;
+    insert_range(&db.pool, 0, 199).await;
+    // Cursor after row 99 (tx_id 3, the 100th row); rows 100..200 are unread.
+    let cursor_tx = "3";
+    let cursor_id = Uuid::from_u128(99);
+
+    let oldest_by_min: String = sqlx::query_scalar(
+        "SELECT min(created_at)::text FROM outbox_events oe \
+         WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid)",
+    )
+    .bind(cursor_tx)
+    .bind(cursor_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let first_unread: String = sqlx::query_scalar(
+        "SELECT created_at::text FROM outbox_events oe \
+         WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+         ORDER BY oe.tx_id ASC, oe.id ASC LIMIT 1",
+    )
+    .bind(cursor_tx)
+    .bind(cursor_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(first_unread, oldest_by_min);
+    db.finish().await;
 }

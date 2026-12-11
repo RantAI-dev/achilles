@@ -592,30 +592,33 @@ async fn fetch_rows_of_xid(
     rows.iter().map(parse_outbox_row).collect()
 }
 
+/// The past-cursor probe run by `rows_held`, exposed so the scan measurement test EXPLAINs
+/// exactly what runs. It fetches the first row in `(tx_id, id)` order past the cursor, so the
+/// planner seeks the index instead of scanning history the way an `EXISTS` over the range does;
+/// whether a row came back is the same answer the `EXISTS` gave.
+#[doc(hidden)]
+pub const ROWS_HELD_SQL: &str = "SELECT 1 FROM outbox_events oe \
+     WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+     ORDER BY oe.tx_id ASC, oe.id ASC \
+     LIMIT 1";
+
 /// Whether committed outbox rows remain unread after the batch: rows past the cursor, mostly waiting
 /// for an older open outbox writer to end, or a passed transaction that has ended. There is
 /// deliberately no gate test here: this statement takes a newer snapshot than the batch did, so a
 /// writer that ended in between would hide a row the batch skipped. A row of a transaction still in
 /// progress is invisible here, so it does not count.
-/// The past-cursor probe run by `rows_held`, exposed so the scan measurement test EXPLAINs
-/// exactly what runs.
-#[doc(hidden)]
-pub const ROWS_HELD_SQL: &str = "SELECT EXISTS ( \
-     SELECT 1 FROM outbox_events oe \
-     WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid))";
-
 async fn rows_held(
     conn: &mut PgConnection,
     consumer_id: Uuid,
     last_tx_id: &str,
     last_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let past_cursor: bool = sqlx::query_scalar(ROWS_HELD_SQL)
+    let past_cursor: Option<i32> = sqlx::query_scalar(ROWS_HELD_SQL)
         .bind(last_tx_id)
         .bind(last_id)
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-    if past_cursor {
+    if past_cursor.is_some() {
         return Ok(true);
     }
     pending::any_finished(conn, consumer_id).await
@@ -656,17 +659,22 @@ fn parse_outbox_row(row: &sqlx::postgres::PgRow) -> Result<OutboxRow, sqlx::Erro
 }
 
 /// The lag statement run by `check_lag`, exposed so the scan measurement test EXPLAINs exactly
-/// what runs.
+/// what runs. The past-cursor branch takes the first unread row in `(tx_id, id)` order rather
+/// than `min(created_at)`, which seq-scans under stale statistics: writers stamp a row when its
+/// transaction writes, so the first unread row in cursor order is the oldest unread row, and the
+/// index seek keeps the branch flat as history grows.
 #[doc(hidden)]
 pub const CHECK_LAG_SQL: &str = "SELECT trunc(extract(epoch FROM (now() - min(q.created_at))) * 1000)::bigint \
  FROM ( \
-     SELECT min(oe.created_at) AS created_at FROM outbox_events oe \
+     (SELECT oe.created_at AS created_at FROM outbox_events oe \
      WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+     ORDER BY oe.tx_id ASC, oe.id ASC \
+     LIMIT 1) \
      UNION ALL \
-     SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
+     (SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
      JOIN outbox_events oe \
        ON oe.tx_id = p.tx_id AND (p.last_id IS NULL OR oe.id > p.last_id) \
-     WHERE p.consumer_id = $3) AS q";
+     WHERE p.consumer_id = $3)) AS q";
 
 async fn check_lag(
     conn: &mut PgConnection,
