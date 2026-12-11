@@ -1,13 +1,29 @@
 import { useEffect } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
+import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetings';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';
 import { parseMeetingRosterFrame } from './rosterFrame';
+import { isAtLeastAsNew, parseMeetingStatusFrame, type MeetingStatusFrame } from './statusFrame';
+
+/** The status fields a `meeting.status_changed` frame patches into a cached meeting. */
+function statusPatch(frame: MeetingStatusFrame): Pick<MeetingResponse, 'status' | 'startedAt' | 'endedAt' | 'endReason' | 'updatedAt'> {
+  return {
+    status: frame.status,
+    startedAt: frame.startedAt,
+    endedAt: frame.endedAt,
+    endReason: frame.endReason,
+    updatedAt: frame.updatedAt,
+  };
+}
 
 /**
  * Refreshes the meeting detail and the list on each `meeting.roster_changed` frame, so an open page
- * and an invitee outside the Meetings module both see the change. Mounted beside NotificationSyncBridge.
+ * and an invitee outside the Meetings module both see the change. On `meeting.status_changed` it first
+ * patches the cached status fields (unless the frame is older than the cached row) so every view shows
+ * the new status at once, then invalidates so the server's truth replaces the patch. A resync after a
+ * reconnect gap invalidates the list and every detail. Mounted beside NotificationSyncBridge.
  */
 export function MeetingRosterSync(): null {
   const runtime = useRuntime();
@@ -19,12 +35,53 @@ export function MeetingRosterSync(): null {
 
   useEffect(() => {
     if (!allowed) return;
-    return ws.onFrame((frame) => {
+
+    const applyStatusFrame = (frame: MeetingStatusFrame): void => {
+      const listKey = meetingKeys.list(epoch);
+      const detailKey = meetingKeys.detail(epoch, frame.meetingId);
+      let inList = false;
+      queryClient.setQueryData<MeetingResponse[]>(listKey, (prev) => {
+        if (!prev) return prev;
+        const index = prev.findIndex((m) => m.id === frame.meetingId);
+        if (index < 0) return prev;
+        inList = true;
+        if (!isAtLeastAsNew(frame.updatedAt, prev[index].updatedAt)) return prev;
+        const next = [...prev];
+        next[index] = { ...next[index], ...statusPatch(frame) };
+        return next;
+      });
+      let detailCached = false;
+      queryClient.setQueryData<MeetingDetail>(detailKey, (prev) => {
+        if (!prev) return prev;
+        detailCached = true;
+        if (!isAtLeastAsNew(frame.updatedAt, prev.updatedAt)) return prev;
+        return { ...prev, ...statusPatch(frame) };
+      });
+      void queryClient.invalidateQueries({ queryKey: listKey });
+      // A frame for a meeting missing from the cached list is a create: only the list needs the refetch.
+      if (inList || detailCached) {
+        void queryClient.invalidateQueries({ queryKey: detailKey });
+      }
+    };
+
+    const offFrame = ws.onFrame((frame) => {
+      const status = parseMeetingStatusFrame(frame);
+      if (status) {
+        applyStatusFrame(status);
+        return;
+      }
       const roster = parseMeetingRosterFrame(frame);
       if (!roster) return;
       void queryClient.invalidateQueries({ queryKey: meetingKeys.detail(epoch, roster.meetingId) });
       void queryClient.invalidateQueries({ queryKey: meetingKeys.list(epoch) });
     });
+    const offResync = ws.onResync(() => {
+      void queryClient.invalidateQueries({ queryKey: meetingKeys.all(epoch) });
+    });
+    return () => {
+      offFrame();
+      offResync();
+    };
   }, [allowed, ws, queryClient, epoch]);
 
   return null;
