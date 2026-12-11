@@ -331,11 +331,19 @@ async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Insta
             }
             Ok(None) => set_aside.remove(id),
             Err(err) => {
-                tracing::warn!(
-                    outbox_id = %id,
-                    error = %err,
-                    "storing an owed outbox attempt failed; holding the row again"
-                );
+                if refuses_row(&err) || set_aside.first_owed_failure(id) {
+                    tracing::warn!(
+                        outbox_id = %id,
+                        error = %err,
+                        "storing an owed outbox attempt failed; holding the row again"
+                    );
+                } else {
+                    tracing::debug!(
+                        outbox_id = %id,
+                        error = %err,
+                        "storing an owed outbox attempt failed again"
+                    );
+                }
                 if refuses_row(&err) {
                     set_aside.rehold(id);
                 } else {
