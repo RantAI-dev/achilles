@@ -1384,3 +1384,48 @@ async fn following_split_gives_the_moved_cancelled_occurrence_the_new_series_att
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn remove_from_calendar_from_another_org_is_not_found_and_writes_no_removal() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let alice = member(&db.pool, org_id, "Alice").await;
+    let svc = EventService::new(db.pool.clone());
+
+    let ev = svc
+        .create(&owner, timed("Planning", &[&alice], "2027-01-05T10:00:00"))
+        .await
+        .unwrap();
+    svc.cancel(&owner, ev.id).await.unwrap();
+
+    // A member of another organization names the cancelled event's id. The event does not exist
+    // in their organization, so the removal answers not-found and writes nothing.
+    let other_org = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(other_org)
+        .bind("Other Org")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let outsider = member(&db.pool, other_org, "Outsider").await;
+
+    assert!(matches!(
+        svc.remove_from_calendar(&outsider, ev.id).await,
+        Err(CalendarError::Contacts(ContactsError::NotFound))
+    ));
+    let (removals,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM calendar_event_removals WHERE event_id = $1")
+            .bind(ev.id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        removals, 0,
+        "a cross-org removal must not write a removal row"
+    );
+
+    // The event stays cancelled and listed for its own attendee.
+    assert!(svc.get(&alice, ev.id).await.unwrap().cancelled_at.is_some());
+
+    db.finish().await;
+}
