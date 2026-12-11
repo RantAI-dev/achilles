@@ -288,7 +288,7 @@ pub(crate) async fn fetch_meeting_detail(
     let meeting = parse_meeting_row(&row)?;
 
     let p_rows = sqlx::query(
-        "SELECT user_id, role, admission_state, (connected_at IS NOT NULL) AS is_connected \
+        "SELECT id, user_id, role, admission_state, (connected_at IS NOT NULL) AS is_connected \
          FROM meeting_participants \
          WHERE meeting_id = $1 \
          ORDER BY (role = 'host') DESC, user_id ASC",
@@ -307,6 +307,7 @@ pub(crate) async fn fetch_meeting_detail(
         let admission_state = AdmissionState::parse(&adm_str)
             .ok_or_else(|| MeetingError::Internal(format!("unknown admission state: {adm_str}")))?;
         participants.push(MeetingParticipant {
+            participant_id: prow.try_get("id")?,
             user_id: prow.try_get("user_id")?,
             role,
             admission_state,
