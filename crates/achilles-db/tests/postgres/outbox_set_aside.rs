@@ -89,7 +89,8 @@ async fn refuse_outcome_updates_of(pool: &PgPool, id: Uuid) {
 }
 
 /// Makes every UPDATE of `id` fail with SQLSTATE 25006, as on a read-only replica after a
-/// failover answered the statement: the database responded, but it refused no row in particular.
+/// failover answered the statement: the database responded, but the error is not a refusal of
+/// the row (its SQLSTATE class is 25).
 async fn refuse_every_update_read_only_of(pool: &PgPool, id: Uuid) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE FUNCTION refuse_read_only_outbox_row() RETURNS trigger LANGUAGE plpgsql AS $$ \
@@ -114,8 +115,8 @@ async fn drop_refuse_every_update_read_only_of(pool: &PgPool) {
 }
 
 /// Makes every UPDATE of any of `ids` fail with SQLSTATE 25006, as on a read-only replica after
-/// a failover answered the statement: the database responded, but it refused no row in
-/// particular.
+/// a failover answered the statement: the database responded, but the error is not a refusal of
+/// those rows (its SQLSTATE class is 25).
 async fn refuse_every_update_read_only_of_many(pool: &PgPool, ids: &[Uuid]) {
     let mut list = String::new();
     for id in ids {
@@ -130,6 +131,17 @@ async fn refuse_every_update_read_only_of_many(pool: &PgPool, ids: &[Uuid]) {
          CREATE TRIGGER refuse_read_only_many_outbox_rows BEFORE UPDATE ON outbox_events FOR EACH ROW \
          WHEN (OLD.id = ANY(ARRAY[{list}]::uuid[])) EXECUTE FUNCTION refuse_read_only_many_outbox_rows();"
     )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Drops the trigger and function [`refuse_every_update_read_only_of_many`] created.
+async fn drop_refuse_every_update_read_only_of_many(pool: &PgPool) {
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS refuse_read_only_many_outbox_rows ON outbox_events; \
+         DROP FUNCTION IF EXISTS refuse_read_only_many_outbox_rows();",
+    )
     .execute(pool)
     .await
     .unwrap();
@@ -986,8 +998,9 @@ async fn a_read_only_failover_during_owed_writes_does_not_close_a_set_aside_row(
     assert_eq!(outcome.progressed, 0);
     assert_eq!(sent_ids(&fanout), vec![stuck.id]);
 
-    // Failover: the database answers every statement with SQLSTATE 25006. That is not a
-    // refusal of this row, so no number of 25006 answers may close it or send it again.
+    // Failover: every UPDATE of X is refused with SQLSTATE 25006 (SELECTs and the claim still
+    // run; the trigger refuses this row's UPDATEs only). That is not a refusal of this row, so
+    // no number of 25006 answers may close it or send it again.
     drop_refuse_every_update_of(&db.pool).await;
     refuse_every_update_read_only_of(&db.pool, stuck.id).await;
     for step in 1..=15_u64 {
@@ -1319,8 +1332,9 @@ async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch(
     }
     assert_eq!(sent_ids(&fanout).len(), 2, "each row was sent once");
 
-    // Failover: the database answers every statement with SQLSTATE 25006, which is not a
-    // refusal of either row. Both holds pass at once.
+    // Failover: every UPDATE of X and Y is refused with SQLSTATE 25006 (SELECTs and the claim
+    // still run; the trigger refuses these rows' UPDATEs only), which is not a refusal of
+    // either row. Both holds pass at once.
     drop_refuse_every_update_of_many(&db.pool).await;
     refuse_every_update_read_only_of_many(&db.pool, &[x.id, y.id]).await;
     set_secs(&secs, 61);
@@ -1361,6 +1375,7 @@ async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch(
         owed_failures, 1,
         "the batch stopped at the first failed owed write: only X's write was tried"
     );
+    drop_refuse_every_update_read_only_of_many(&db.pool).await;
     db.finish().await;
 }
 
