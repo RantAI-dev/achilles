@@ -8,7 +8,7 @@ import { describeContract, expectErrorEnvelope, type ContractTarget } from "./ha
 import { create, join, type MeetingDetail, participant, read } from "./meetings-fixtures.ts";
 import { listAllNotifications, unreadCount, waitForNotifications } from "./notify-fixtures.ts";
 import { api, auditActions, deactivateInDb, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
-import { deliverSentinel } from "./chat-fixtures.ts";
+import { type Conversation, deliverSentinel, openDm, say } from "./chat-fixtures.ts";
 import { connect, type Frame } from "./ws-fixtures.ts";
 
 const path = (id: string) => `/v1/meetings/${id}/participants`;
@@ -126,14 +126,11 @@ describeContract("meetings.host", (target) => {
 
     const again = await added(target(), org.member, m.id, [org.admin.userId, org.owner.userId]);
     expect(again.participants).toEqual(first.participants);
-    // Same-consumer sentinel: inviting the owner to a new meeting makes a notification
-    // through the same consumer, later in its cursor order than the add above.
-    const sentinelMeeting = await create(target(), org.member, {
-      kind: "instant",
-      title: "Sentinel sync",
-      participantIds: [org.owner.userId],
-    });
-    await waitForNotifications(target(), org.owner, (l) => invitedNotes(l, sentinelMeeting.id).length === 1);
+    // Same-consumer sentinel: a DM to the owner makes a notification through the same
+    // consumer, later in its cursor order than the add above.
+    const ownerDm = await json<Conversation>(await openDm(target(), org.member, "dm", org.owner.userId), 201);
+    await say(target(), org.member, ownerDm.id, "sentinel");
+    await waitForNotifications(target(), org.owner, (l) => l.some((n) => n.kind === "chat_dm"));
     expect((await auditActions(target(), org.orgId)).filter((a) => a === "meeting.participants_added")).toHaveLength(1);
     expect(invitedNotes(await listAllNotifications(target(), org.admin), m.id)).toHaveLength(1);
     // The create-time invitee was never "added" by this route, so it gets no invite notification.
