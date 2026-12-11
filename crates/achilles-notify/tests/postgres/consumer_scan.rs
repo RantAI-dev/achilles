@@ -178,37 +178,63 @@ async fn consumer_scans_stay_flat_as_published_history_grows() {
     }
 }
 
-/// The lag branch rewritten from `min(created_at)` to the first unread row in `(tx_id, id)`
-/// order returns the same oldest unread row: writers stamp rows in transaction order, so the
-/// two forms agree on the rows a real writer leaves. The pending-transaction branch is textually
-/// unchanged, so it is not compared here.
+/// `CHECK_LAG_SQL` returns exactly the old `min(created_at)` lag, even where `created_at`
+/// order differs from `tx_id` order: `created_at` is transaction-start time, so the row with
+/// the smallest `created_at` past the cursor can sit in a later transaction than the first
+/// unread row in `(tx_id, id)` order. Both queries run in one transaction, so `now()` is the
+/// same for each.
 #[tokio::test]
 async fn the_bounded_lag_branch_returns_the_same_oldest_unread_row_as_min() {
     let db = TestDb::new().await;
-    insert_range(&db.pool, 0, 199).await;
-    // Cursor after row 99 (tx_id 3, the 100th row); rows 100..200 are unread.
-    let cursor_tx = "3";
-    let cursor_id = Uuid::from_u128(99);
+    let mut tx = db.pool.begin().await.unwrap();
+    // The row in tx 8 is before the cursor (tx 9). Of the unread rows, tx 10 began later
+    // (created_at 15 ms after tx 11's) but wrote first, so it holds the lower tx_id.
+    sqlx::query(AssertSqlSafe(
+        "INSERT INTO outbox_events (id, tx_id, event_type, aggregate_type, aggregate_id, payload, status, published_at, created_at) VALUES \
+         ('00000000-0000-0000-0000-000000000001', '8'::xid8, 'test.changed', 'test', \
+          '0193e7a0-0000-7000-8000-0000000000aa', '{}', 'published', \
+          '2025-12-31T00:00:00Z', '2025-12-31T00:00:00Z'), \
+         ('00000000-0000-0000-0000-000000000002', '10'::xid8, 'test.changed', 'test', \
+          '0193e7a0-0000-7000-8000-0000000000aa', '{}', 'published', \
+          '2026-01-01T00:00:00.015Z', '2026-01-01T00:00:00.015Z'), \
+         ('00000000-0000-0000-0000-000000000003', '11'::xid8, 'test.changed', 'test', \
+          '0193e7a0-0000-7000-8000-0000000000aa', '{}', 'published', \
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let consumer_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM outbox_consumers WHERE name = 'notify'")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
 
-    let oldest_by_min: String = sqlx::query_scalar(
-        "SELECT min(created_at)::text FROM outbox_events oe \
-         WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid)",
+    let expected: Option<i64> = sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM (now() - min(q.created_at))) * 1000)::bigint \
+         FROM ( \
+             SELECT min(oe.created_at) AS created_at FROM outbox_events oe \
+             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+             UNION ALL \
+             SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
+             JOIN outbox_events oe \
+               ON oe.tx_id = p.tx_id AND (p.last_id IS NULL OR oe.id > p.last_id) \
+             WHERE p.consumer_id = $3) AS q",
     )
-    .bind(cursor_tx)
-    .bind(cursor_id)
-    .fetch_one(&db.pool)
+    .bind("9")
+    .bind(Uuid::nil())
+    .bind(consumer_id)
+    .fetch_one(&mut *tx)
     .await
     .unwrap();
-    let first_unread: String = sqlx::query_scalar(
-        "SELECT created_at::text FROM outbox_events oe \
-         WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
-         ORDER BY oe.tx_id ASC, oe.id ASC LIMIT 1",
-    )
-    .bind(cursor_tx)
-    .bind(cursor_id)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(first_unread, oldest_by_min);
+    let actual: Option<i64> = sqlx::query_scalar(CHECK_LAG_SQL)
+        .bind("9")
+        .bind(Uuid::nil())
+        .bind(consumer_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(actual, expected);
+    tx.rollback().await.unwrap();
     db.finish().await;
 }
