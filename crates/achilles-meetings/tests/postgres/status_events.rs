@@ -586,6 +586,88 @@ async fn call_create_and_end_emit_status_frames() {
     db.finish().await;
 }
 
+async fn outbox_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM outbox_events")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+// Behaviour 10: a rolled-back write leaves no frame. start_call writes the status frame before its
+// `calls` insert, so a failing insert must roll the meeting, its participants and the frame back.
+#[tokio::test]
+async fn rolled_back_start_call_writes_no_status_frame() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let call_svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org, alice, OrgRole::Member);
+    let dm = insert_dm(&db.pool, org, alice, bob).await;
+    let start = || StartCallInput {
+        conversation_id: dm,
+        media_kind: CallMediaKind::Video,
+        client_id: Uuid::now_v7(),
+    };
+
+    sqlx::raw_sql(
+        "CREATE FUNCTION fail_call_insert() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'forced call insert failure'; END $$; \
+         CREATE TRIGGER fail_call_insert BEFORE INSERT ON calls \
+         FOR EACH ROW EXECUTE FUNCTION fail_call_insert();",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let outbox_before = outbox_count(&db.pool).await;
+    let result = call_svc.start_call(&alice_c, start()).await;
+    assert!(result.is_err(), "the forced calls insert fails start_call");
+
+    // Nothing the failed start wrote survives: no meeting in the conversation, no new outbox row.
+    let meetings: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM meetings WHERE conversation_id = $1")
+            .bind(dm)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(meetings, 0, "the rolled-back meeting row is gone");
+    assert_eq!(
+        outbox_count(&db.pool).await,
+        outbox_before,
+        "the outbox gets no new row"
+    );
+    let status_frames: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events WHERE event_type = 'meeting.status_changed'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(status_frames, 0);
+
+    // Control: the same call succeeds once the forced insert is gone, and writes its frames. So the
+    // failure above came from the insert, not from a return before the status write.
+    sqlx::query("DROP TRIGGER fail_call_insert ON calls")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let started = call_svc.start_call(&alice_c, start()).await.unwrap();
+    let meeting_id = started.call.snapshot.meeting_id;
+    let expected = participant_targets(&db.pool, meeting_id).await;
+    let rows = frames(&db.pool, meeting_id, "meeting.status_changed").await;
+    assert_status_frames(
+        &with_status(&rows, "idle"),
+        meeting_id,
+        &expected,
+        "idle",
+        true,
+    );
+
+    db.finish().await;
+}
+
 // Behaviour 9: pending and rejected participant rows still receive status frames.
 #[tokio::test]
 async fn status_frames_include_pending_and_rejected_participants() {
