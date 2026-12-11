@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use super::catch_panic::CatchUnwind;
 use super::router::{ClaimedOutboxRow, Delivery, OutboxRouter};
-use super::set_aside::SetAside;
+use super::set_aside::{SetAside, refuses_row};
 use super::{DeliveryMode, Fanout, OutboxError, RealtimeEvent};
 use crate::retry::retry_backoff_secs;
 
@@ -290,11 +290,11 @@ pub async fn process_outbox_batch_with(
 ///
 /// A row still pending after its owed write is claimable again in this batch; a row the write
 /// fails permanently is logged once and dropped from the set-aside; a row another dispatcher
-/// settled matches no row and is dropped too. A write the database itself refuses re-holds the
-/// row with the next doubled hold and the same number still owed, so the row is not sent again
-/// until its attempt is stored. A connection-level failure re-holds the row for its current
-/// repeat's hold with repeats and owed unchanged: the database never refused this row, so an
-/// outage must not move it toward closing.
+/// settled matches no row and is dropped too. A write the database refuses (see
+/// [`refuses_row`]) re-holds the row with the next doubled hold and the same number still owed,
+/// so the row is not sent again until its attempt is stored. Any other failure, such as a
+/// connection failure, re-holds the row for its current repeat's hold with repeats and owed
+/// unchanged: the database never refused this row, so an outage must not move it toward closing.
 async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Instant) -> usize {
     let mut progressed = 0;
     for (id, owed) in set_aside.due_owed(now) {
@@ -332,7 +332,7 @@ async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Insta
                     error = %err,
                     "storing an owed outbox attempt failed; holding the row again"
                 );
-                if matches!(err, sqlx::Error::Database(_)) {
+                if refuses_row(&err) {
                     set_aside.rehold(id);
                 } else {
                     set_aside.rehold_unchanged(id);
@@ -419,11 +419,9 @@ impl Outcome<'_> {
     }
 }
 
-/// Whether the database itself refused this row's write (a trigger or constraint raised
-/// `sqlx::Error::Database`), as opposed to a connection-level failure that never reached the
-/// database for the row. Only a refusal moves a set-aside entry toward closing.
-fn refused_by_database(err: &OutboxError) -> bool {
-    matches!(err, OutboxError::Db(sqlx::Error::Database(_)))
+/// [`refuses_row`] for an outcome write, whose error reaches the dispatcher as an `OutboxError`.
+fn refuses_outcome(err: &OutboxError) -> bool {
+    matches!(err, OutboxError::Db(db) if refuses_row(db))
 }
 
 /// Rolls the batch back and records, outside it, what the rollback undid plus `last`.
@@ -471,7 +469,7 @@ async fn abandon_batch(
                     error = %err,
                     "outbox row set aside: its outcome could not be recorded"
                 );
-                set_aside.set_aside_outcome_failed(id, refused_by_database(&err));
+                set_aside.set_aside_outcome_failed(id, refuses_outcome(&err));
             }
         }
     }
