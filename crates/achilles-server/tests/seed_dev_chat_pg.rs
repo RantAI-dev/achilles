@@ -473,12 +473,12 @@ const TEST_S3_VARS: [&str; 4] = [
     "TEST_S3_SECRET_ACCESS_KEY",
 ];
 
-/// The `TEST_S3_*` variables that are unset, in the order `test_s3_vars` reads them.
+/// The `TEST_S3_*` variables that are unset or empty, in the order `test_s3_vars` reads them.
 fn missing_test_s3_vars() -> Vec<&'static str> {
     TEST_S3_VARS
         .iter()
         .copied()
-        .filter(|name| std::env::var(name).is_err())
+        .filter(|name| std::env::var(name).map_or(true, |v| v.is_empty()))
         .collect()
 }
 
@@ -491,15 +491,16 @@ fn test_s3_vars() -> Vec<(&'static str, String)> {
             )
         })
     };
+    let endpoint = var(TEST_S3_VARS[0]);
+    let bucket = var(TEST_S3_VARS[1]);
+    let access_key_id = var(TEST_S3_VARS[2]);
+    let secret_access_key = var(TEST_S3_VARS[3]);
     vec![
-        ("ACHILLES_S3_ENDPOINT", var("TEST_S3_ENDPOINT")),
-        ("ACHILLES_S3_PUBLIC_ENDPOINT", var("TEST_S3_ENDPOINT")),
-        ("ACHILLES_S3_BUCKET", var("TEST_S3_BUCKET")),
-        ("ACHILLES_S3_ACCESS_KEY_ID", var("TEST_S3_ACCESS_KEY_ID")),
-        (
-            "ACHILLES_S3_SECRET_ACCESS_KEY",
-            var("TEST_S3_SECRET_ACCESS_KEY"),
-        ),
+        ("ACHILLES_S3_ENDPOINT", endpoint.clone()),
+        ("ACHILLES_S3_PUBLIC_ENDPOINT", endpoint),
+        ("ACHILLES_S3_BUCKET", bucket),
+        ("ACHILLES_S3_ACCESS_KEY_ID", access_key_id),
+        ("ACHILLES_S3_SECRET_ACCESS_KEY", secret_access_key),
     ]
 }
 
@@ -573,8 +574,9 @@ async fn room_media_audit_ids(pool: &PgPool) -> Vec<String> {
 async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing() {
     let missing = missing_test_s3_vars();
     if !missing.is_empty() {
-        // In CI the missing variable must stay a panic, never a silent skip.
-        if std::env::var_os("CI").is_some() {
+        // CI (GitHub Actions sets CI=true) must panic on a missing variable, never skip silently.
+        let ci = std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "false");
+        if ci {
             panic!(
                 "{} must be set for the room photo test; run scripts/check.sh --part contract",
                 missing[0]
