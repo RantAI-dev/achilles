@@ -11,7 +11,7 @@ export const LIVEKIT_KEY = "contract-livekit-key";
 export const LIVEKIT_SECRET = "contract-livekit-secret-0123456789abcdef";
 export const WEBHOOK_PATH = "/internal/webhooks/livekit";
 
-export interface Participant { userId: string; role: string; admissionState: string; isConnected: boolean }
+export interface Participant { participantId: string; userId: string; role: string; admissionState: string; isConnected: boolean }
 export interface MeetingDetail {
   id: string; kind: string; status: string; title: string; hostId: string; endReason: string | null;
   isLocked: boolean; isLobbyEnabled: boolean; participants: Participant[];
