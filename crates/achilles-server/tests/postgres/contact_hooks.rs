@@ -56,11 +56,8 @@ impl TempDb {
         let mut guard = self.guard;
         let failures = guard.drop_all(&self.admin).await;
         guard.disarm();
-        // A failed drop here used to be ignored; keep that, but leave a trace.
-        for (name, err) in &failures {
-            eprintln!("dropping {name} failed: {err}");
-        }
         self.admin.close().await;
+        assert!(failures.is_empty(), "drop the test database: {failures:?}");
     }
 }
 
