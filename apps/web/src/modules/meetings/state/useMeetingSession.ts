@@ -13,6 +13,7 @@ import {
   useMediaAdapter,
   useSessionEpoch,
 } from '../../../api/RuntimeProvider';
+import { participantUserIdForIdentity } from './presenceRoster';
 
 export type MeetingSessionPhase =
   | 'idle'
@@ -140,10 +141,10 @@ export function useMeetingSession(
         micOn: opts.micOn,
         cameraOn: opts.cameraOn,
         // Presence hints name no user: the receiver maps the sender identity through the latest
-        // detail roster. No admission filter: the server already refused a join token to anyone
-        // not admitted, and a filter would drop a real hint while the roster still shows waiting.
-        resolveParticipant: (identity) =>
-          meetingRef.current?.participants.find((p) => p.participantId === identity)?.userId ?? null,
+        // detail roster. No filter on pending or waiting (the server already refused a join token
+        // to anyone not admitted), but rejected rows are dropped: a kicked client may still hold
+        // a token and announce itself.
+        resolveParticipant: (identity) => participantUserIdForIdentity(meetingRef.current, identity),
       });
       if (
         !mountedRef.current ||
