@@ -8,15 +8,14 @@ import { cn } from '../../lib/cn';
  * icon shows, so a long title truncates around it instead of pushing it off the chip.
  * `wordAlways` keeps the word on wide rows that are not a sized chip: the Home
  * schedule rows and the day all-day chip (CalendarDayView), where the row is not a
- * sized container. The word text doubles as the accessible name at every width, so
- * the `title` tooltip is kept only on the icon-only form, never beside a visible word.
+ * sized container. The word text is the accessible name at every width; there is no
+ * `title` tooltip, because CSS cannot drop it on the chips where the word is visible.
  */
 export const CancelledEventBadge: React.FC<{ className?: string; wordAlways?: boolean }> = ({
   className,
   wordAlways = false,
 }) => (
   <span
-    title={wordAlways ? undefined : 'Cancelled'}
     className={cn(
       // Below a 5rem chip the border and padding drop away (month chips are the
       // container) so the icon alone leaves room for a truncated title.
