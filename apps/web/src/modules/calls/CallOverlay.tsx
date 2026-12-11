@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Phone, PhoneOff } from 'lucide-react';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -28,8 +29,9 @@ interface CallOverlayProps {
 /** The ring, the outgoing ring, a busy-tab pill, and the one-line notices. Presentational. */
 export const CallOverlay: React.FC<CallOverlayProps> = ({ view, userOf, actions }) => {
   if (!view) return null;
-  return (
-    <div className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4">
+  // On the body and above its sheets: an open drawer or phone page hides the app root, call card included.
+  return createPortal(
+    <div data-call-overlay className="pointer-events-none fixed inset-x-0 top-4 z-[60] flex justify-center px-4">
       <div className="pointer-events-auto w-full max-w-sm">
         {view.kind === 'incoming' && view.silent && <SilentPill view={view} actions={actions} />}
         {view.kind === 'incoming' && !view.silent && (
@@ -48,7 +50,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({ view, userOf, actions 
         {view.kind === 'notice' && <NoticeLine text={view.text} />}
         {view.kind === 'ended' && <EndedLine line={view.line} onDone={actions.dismiss} />}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

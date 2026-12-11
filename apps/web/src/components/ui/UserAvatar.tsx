@@ -3,7 +3,7 @@ import type { PresenceStatus, UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
 import { toneClass, toneForColor } from '../../lib/calendarTone';
 
-const STATUS_DOT: Record<PresenceStatus, string> = {
+export const STATUS_DOT: Record<PresenceStatus, string> = {
   available: 'bg-emerald-500',
   in_meeting: 'bg-sky-500',
   busy: 'bg-rose-500',

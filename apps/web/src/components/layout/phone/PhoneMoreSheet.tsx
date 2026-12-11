@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { Drawer } from 'vaul';
 import { focusMailSearch } from '../../../modules/mail/mailSearchState';
 import type { BarItem } from '../railPrefs';
+import { ignoreTapsAbove } from './overSheets';
 import { barItemMeta, UnreadBadge, unreadLabel } from './PhoneBarPill';
 
 /** The entries that do not fit on the phone bar, in a sheet behind its More button. */
@@ -29,6 +30,7 @@ export const PhoneMoreSheet: React.FC<{
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <Drawer.Content
+          onPointerDownOutside={ignoreTapsAbove}
           onCloseAutoFocus={(e) => {
             if (!searching.current) return;
             searching.current = false;

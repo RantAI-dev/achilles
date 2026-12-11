@@ -3,6 +3,7 @@ import { openMailSearch } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import { DEFAULT_RAIL_ORDER } from '../railItems';
 import type { BarItem } from '../railPrefs';
+import { useAppUnread } from '../useAppUnread';
 import { useShellModules } from '../useShellModules';
 import { usePhoneBar } from './phoneBarPrefs';
 
@@ -20,6 +21,13 @@ export function useMyPhoneBar() {
   // Mail searches itself, so it needs no access to the app-wide search.
   const canSearch = useOnMail() || canAccess('search');
   return usePhoneBar(currentUser.id, DEFAULT_RAIL_ORDER.filter((id) => shellModules.includes(id)), canSearch);
+}
+
+/** Unread messages in hidden apps: the dot on the menu button, and the count on every row that leads to them. */
+export function useHiddenUnread(): number {
+  const { hidden } = useMyPhoneBar();
+  const getUnread = useAppUnread();
+  return [...hidden].reduce((sum, id) => sum + (id === 'search' ? 0 : getUnread(id)), 0);
 }
 
 /** Opens an entry of the bar: an app, or Search. */

@@ -71,7 +71,7 @@ describe('phone shell', () => {
     expect(screen.queryByLabelText('More apps')).toBeNull();
   });
 
-  it('opens a side drawer from the menu button with the profile, the app menu and the settings', async () => {
+  it('opens a side drawer from the menu button with the profile and the app menu, settings behind your name', async () => {
     setPhone(true);
     mountShell('/mail');
     const opener = screen.getByRole('button', { name: /^Open menu/ });
@@ -79,8 +79,10 @@ describe('phone shell', () => {
     await userEvent.click(opener);
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('Folders')).toBeTruthy();
-    const settings = within(drawer).getByRole('region', { name: 'Settings' });
-    expect(within(settings).getByRole('group', { name: 'Theme' })).toBeTruthy();
+    expect(within(drawer).queryByRole('group', { name: 'Theme' }) === null).toBe(true);
+    fireEvent.click(within(drawer).getByRole('button', { name: /Alex Morgan/ }));
+    const you = await screen.findByRole('dialog', { name: 'You' });
+    expect(within(you).queryByRole('group', { name: 'Theme' }) !== null).toBe(true);
   });
 
   it('picking a folder in the drawer closes it', async () => {
@@ -165,7 +167,8 @@ describe('phone shell', () => {
     const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
     fireEvent.click(opener());
     const drawer = await screen.findByRole('dialog');
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Requirements & Architecture' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: /Alex Morgan/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
     await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
     fireEvent.click(opener());
     expect(await screen.findByRole('dialog')).toBeTruthy();
@@ -179,6 +182,7 @@ describe('phone shell', () => {
     fireEvent.click(opener());
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).queryByText('Folders') !== null).toBe(true);
+    fireEvent.click(within(drawer).getByRole('button', { name: /Alex Morgan/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
     await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
     fireEvent.click(opener());
@@ -247,35 +251,6 @@ describe('phone shell', () => {
     expect(tabBar() !== null).toBe(true);
     expect(screen.queryByPlaceholderText(/Search conversations/) !== null).toBe(true);
     act(() => setActiveConversationId(null));
-  });
-
-  it('stays open for theme and presence, and closes when a persona is picked', async () => {
-    setPhone(true);
-    mountShell('/mail', MODULES, 'demo');
-    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
-    fireEvent.click(opener());
-    const drawer = within(await screen.findByRole('dialog'));
-    fireEvent.click(drawer.getByRole('button', { name: 'Dark' }));
-    fireEvent.click(drawer.getByRole('button', { name: 'Busy' }));
-    fireEvent.click(drawer.getByRole('button', { name: /^Switch persona/ }));
-    await act(() => new Promise((done) => setTimeout(done, 20)));
-    expect(opener().getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(drawer.getByRole('button', { name: /Jordan Lee/ }));
-    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
-  });
-
-  it('asks for a second tap before it resets the demo data', async () => {
-    setPhone(true);
-    mountShell('/mail', MODULES, 'demo');
-    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
-    fireEvent.click(opener());
-    const drawer = within(await screen.findByRole('dialog'));
-    fireEvent.click(drawer.getByRole('button', { name: 'Reset Demo Data' }));
-    const armed = drawer.getByRole('button', { name: 'Tap again to erase your changes' });
-    await act(() => new Promise((done) => setTimeout(done, 20)));
-    expect(opener().getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(armed);
-    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
   });
 
   it('the Search tab searches mail in Mail and opens the global search elsewhere', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -47,33 +47,44 @@ function mountShell(path: string) {
 }
 
 const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
+const nameRow = () => screen.findByRole('button', { name: /Alex Morgan/ });
 const barRow = () => screen.findByRole('button', { name: /^Bottom bar/ });
 const pageOpen = () => screen.queryByRole('dialog', { name: 'Bottom bar', hidden: true }) !== null;
 
 async function openPage() {
   fireEvent.click(opener());
+  fireEvent.click(await nameRow());
   fireEvent.click(await barRow());
   return within(await screen.findByRole('dialog', { name: 'Bottom bar' }));
 }
 
 /** happy-dom has no real history traversal: put the previous entry back and announce it. */
-const browserBack = (path: string) =>
+const browserBack = (path: string, state: unknown = null) =>
   act(async () => {
-    window.history.replaceState(null, '', path);
+    window.history.replaceState(state, '', path);
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
 
-beforeEach(() => setPhone(true));
+// happy-dom never ends a CSS animation, and a closing page waits for its own before it goes.
+const noMotion = document.createElement('style');
+noMotion.textContent = '[role="dialog"], [data-vaul-overlay] { animation-name: none !important; }';
+
+beforeEach(() => {
+  setPhone(true);
+  document.head.append(noMotion);
+});
 afterEach(() => {
+  noMotion.remove();
   window.matchMedia = originalMatchMedia;
   window.localStorage.clear();
 });
 
 describe('the Bottom bar page', () => {
-  it('Settings → Bottom bar sets the bar size, and More goes away once every shown app fits', async () => {
+  it('You → Bottom bar sets the bar size, and More goes away once every shown app fits', async () => {
     mountShell('/home');
     await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Bottom bar/ }));
+    fireEvent.click(await nameRow());
+    fireEvent.click(await barRow());
     const page = await screen.findByRole('dialog', { name: 'Bottom bar' });
     fireEvent.click(within(page).getByRole('button', { name: '3' }));
     // The open drawer hides the page from role queries, so read the bar's buttons directly.
@@ -102,9 +113,16 @@ describe('the Bottom bar page', () => {
 
   it('closes alone on browser back, and does not come back with the drawer', async () => {
     mountShell('/tasks');
-    await openPage();
-    await browserBack('/tasks');
+    fireEvent.click(opener());
+    fireEvent.click(await nameRow());
+    const row = await barRow();
+    await waitFor(() => expect(window.history.state !== null).toBe(true));
+    const you = window.history.state;
+    fireEvent.click(row);
+    await screen.findByRole('dialog', { name: 'Bottom bar' });
+    await browserBack('/tasks', you);
     await waitFor(() => expect(pageOpen()).toBe(false), { timeout: 3000 });
+    expect(screen.queryByRole('dialog', { name: 'You' }) !== null).toBe(true);
     expect(opener().getAttribute('aria-expanded')).toBe('true');
 
     fireEvent.click(await barRow());
@@ -112,7 +130,7 @@ describe('the Bottom bar page', () => {
     await browserBack('/calendar');
     await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
     fireEvent.click(opener());
-    await barRow();
+    await nameRow();
     expect(pageOpen()).toBe(false);
   });
 
@@ -127,6 +145,18 @@ describe('the Bottom bar page', () => {
     expect(opener().getAttribute('aria-expanded')).toBe('false');
     await browserBack('/tasks');
     expect(app.activeModule).toBe('tasks');
+  });
+
+  it('takes both pages out of the history when a pick closes them on the same route', async () => {
+    const go = spyOn(window.history, 'go').mockImplementation(() => {});
+    try {
+      mountShell('/tasks');
+      const page = await openPage();
+      fireEvent.click(page.getAllByRole('button', { name: /^Search/ }).at(-1)!);
+      await waitFor(() => expect(go.mock.calls).toEqual([[-2]]));
+    } finally {
+      go.mockRestore();
+    }
   });
 
   it('moves a row with the arrow keys and says where it went', async () => {
@@ -144,9 +174,11 @@ describe('the Bottom bar page', () => {
     window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: [], hidden: ['mail'] }));
     mountShell('/tasks');
     fireEvent.click(opener());
-    const row = await barRow();
-    expect(/\d+ unread in hidden apps/.test(row.textContent ?? '')).toBe(true);
-    fireEvent.click(row);
+    for (const next of [nameRow, barRow]) {
+      const row = await next();
+      expect(/\d+ unread in hidden apps/.test(row.textContent ?? '')).toBe(true);
+      fireEvent.click(row);
+    }
     const page = within(await screen.findByRole('dialog', { name: 'Bottom bar' }));
     expect(page.queryByRole('button', { name: /^Mail \d+ unread$/ }) !== null).toBe(true);
   });
