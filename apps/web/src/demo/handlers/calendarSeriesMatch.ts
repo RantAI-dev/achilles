@@ -12,7 +12,9 @@ export const sameIds = (a: Set<string>, b: Set<string>): boolean => a.size === b
 /** Whether nothing changed against `base`: a no-op edit returns the existing view with no audit row. */
 export function validatedMatches(base: CalendarEventRecord, v: ValidatedEventData): boolean {
   const attendees = nonOrganizerAttendeeIds(base);
-  const next = new Set(v.attendeeIds);
+  // The server's validation drops the organizer from the request's attendeeIds, so both sides
+  // compare non-organizer sets: re-sending the organizer must not count as a change.
+  const next = new Set(v.attendeeIds.filter((id) => id !== base.organizerId));
   return (
     base.reminderMinutes === v.reminderMinutes &&
     base.title === v.title &&
