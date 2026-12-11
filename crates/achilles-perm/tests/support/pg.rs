@@ -9,10 +9,16 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
+#[path = "db_guard.rs"]
+mod db_guard;
+
+pub use db_guard::DbGuard;
+
 pub struct TestDb {
     pub pool: PgPool,
     admin: PgPool,
     name: String,
+    guard: DbGuard,
 }
 
 impl TestDb {
@@ -31,6 +37,10 @@ impl TestDb {
             .expect("connect to TEST_DATABASE_URL");
         let template = migrated_template(&admin, &options).await;
         let name = format!("achilles_test_{}", Uuid::now_v7().simple());
+        // Tracked before the CREATE, so a panic anywhere below (pool connect included)
+        // still drops the database while unwinding; `finish` disarms the guard.
+        let mut guard = DbGuard::new(options.clone());
+        guard.track(name.clone());
         sqlx::raw_sql(AssertSqlSafe(format!(
             "CREATE DATABASE \"{name}\" TEMPLATE \"{template}\""
         )))
@@ -47,20 +57,31 @@ impl TestDb {
             )
             .await
             .expect("connect to the test database");
-        Self { pool, admin, name }
+        Self {
+            pool,
+            admin,
+            name,
+            guard,
+        }
     }
 
-    /// Drops the database. A test that panics before this leaves it behind; the names all start
-    /// with `achilles_test_`, so they are easy to clean up by hand.
+    /// The name of the database this test owns.
+    pub fn db_name(&self) -> &str {
+        &self.name
+    }
+
+    /// Drops the database and disarms the guard. A test that panics before this still drops
+    /// the database: the guard owns the name from creation and drops it while unwinding.
     pub async fn finish(self) {
         self.pool.close().await;
-        sqlx::raw_sql(AssertSqlSafe(format!(
-            "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
-            self.name
-        )))
-        .execute(&self.admin)
-        .await
-        .expect("drop the test database");
+        let name = self.db_name().to_owned();
+        let mut guard = self.guard;
+        let failures = guard.drop_all(&self.admin).await;
+        guard.disarm();
+        assert!(
+            failures.is_empty(),
+            "drop the test database {name}: {failures:?}"
+        );
     }
 }
 
@@ -124,6 +145,11 @@ pub async fn build_template(
             .execute(&mut *conn)
             .await
             .expect("start building the template");
+        // The guard owns the build from here: a panic inside `apply_and_publish` drops it
+        // while unwinding. The explicit drop on the error path below stays as the first
+        // attempt (on this builder's own connection); the guard retries if it failed.
+        let mut guard = DbGuard::new(options.clone());
+        guard.track(building.clone());
         // Every failure after the CREATE DATABASE is this builder's own, and the `_b_` name is
         // owned by nobody else, so drop the build (best effort) before panicking instead of
         // leaving a half-built database for the next run to trip over.
@@ -135,6 +161,9 @@ pub async fn build_template(
             .await;
             panic!("{msg}");
         }
+        // Published under `name`, or dropped after losing the rename race: either way the
+        // build database this guard tracked no longer exists under `building`.
+        guard.disarm();
     }
     sqlx::query("SELECT pg_advisory_unlock(hashtext('achilles_tmpl'))")
         .execute(&mut *conn)
