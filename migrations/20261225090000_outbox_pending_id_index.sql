@@ -5,8 +5,9 @@
 -- cannot run inside a transaction block, hence no-transaction. No IF NOT EXISTS: a failed build
 -- leaves an INVALID index, and the next run must fail loudly instead of skipping it.
 -- Recovery: the server never runs migrations at start, so run `achilles-server migrate` again
--- (or deploy again) after fixing the cause. Under no-transaction sqlx runs this statement and
--- then its _sqlx_migrations INSERT separately, so a crash between them can leave a valid index
--- with no migration row; the next run then fails with "already exists". In that case run
--- DROP INDEX CONCURRENTLY idx_outbox_events_pending_id, then run `achilles-server migrate` again.
+-- (or deploy again) once the cause is fixed. Two failures leave the index behind, and the rerun
+-- then fails with "already exists": a failed build (timeout, cancel, killed session) leaves it
+-- INVALID, and a crash between this statement and its _sqlx_migrations INSERT, which sqlx runs
+-- separately under no-transaction, leaves it valid with no migration row. In both cases run
+-- DROP INDEX CONCURRENTLY idx_outbox_events_pending_id first, then `achilles-server migrate`.
 CREATE INDEX CONCURRENTLY idx_outbox_events_pending_id ON outbox_events (id, available_at) WHERE status = 'pending';
