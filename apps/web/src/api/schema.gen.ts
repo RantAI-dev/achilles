@@ -432,7 +432,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lists live calendar events overlapping `[fromAt, toAt)`. */
+        /**
+         * Lists calendar events overlapping `[fromAt, toAt)`; cancelled events only with
+         *     `includeCancelled=true`, and then only for their organizer and attendees.
+         */
         get: operations["list_events"];
         put?: never;
         /** Creates a single calendar event. */
@@ -497,6 +500,23 @@ export interface paths {
         put?: never;
         /** Proposes an alternative time for an event, series, occurrence, or exception row. */
         post: operations["post_propose_time"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calendar/events/{eventId}/remove-from-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Removes a cancelled event from the caller's own calendar (idempotent). */
+        post: operations["remove_from_calendar"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2407,6 +2427,9 @@ export interface components {
             agendaDocId: string | null;
             attendees: components["schemas"]["EventAttendeeResponse"][];
             cancelledAt: string | null;
+            cancelledByDisplayName: string | null;
+            /** @description Who cancelled the event; both null on a live event. */
+            cancelledById: string | null;
             color: string;
             conference: unknown;
             createdAt: string;
@@ -4685,6 +4708,8 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous page */
                 cursor?: string;
+                /** @description Include cancelled events the caller organizes or attends (true or false, default false) */
+                includeCancelled?: boolean;
             };
             header?: never;
             path?: never;
@@ -5207,6 +5232,63 @@ export interface operations {
             };
             /** @description Body exceeds 16 KiB */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_from_calendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Calendar event id */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Calendar event removed from the caller's calendar */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid event id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Calendar event not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Calendar event is not cancelled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

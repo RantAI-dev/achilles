@@ -1787,7 +1787,7 @@
     "/v1/calendar/events": {
       "get": {
         "tags": [],
-        "summary": "Lists live calendar events overlapping `[fromAt, toAt)`.",
+        "summary": "Lists calendar events overlapping `[fromAt, toAt)`; cancelled events only with\n`includeCancelled=true`, and then only for their organizer and attendees.",
         "operationId": "list_events",
         "parameters": [
           {
@@ -1826,6 +1826,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "includeCancelled",
+            "in": "query",
+            "description": "Include cancelled events the caller organizes or attends (true or false, default false)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2437,6 +2446,69 @@
           },
           "413": {
             "description": "Body exceeds 16 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/events/{eventId}/remove-from-calendar": {
+      "post": {
+        "tags": [],
+        "summary": "Removes a cancelled event from the caller's own calendar (idempotent).",
+        "operationId": "remove_from_calendar",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "description": "Calendar event id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Calendar event removed from the caller's calendar"
+          },
+          "400": {
+            "description": "Invalid event id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Calendar event not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Calendar event is not cancelled",
             "content": {
               "application/json": {
                 "schema": {
@@ -12765,6 +12837,8 @@
           "endOn",
           "attendees",
           "cancelledAt",
+          "cancelledById",
+          "cancelledByDisplayName",
           "createdAt",
           "updatedAt",
           "rrule",
@@ -12790,6 +12864,19 @@
               "string",
               "null"
             ]
+          },
+          "cancelledByDisplayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelledById": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who cancelled the event; both null on a live event."
           },
           "color": {
             "type": "string"

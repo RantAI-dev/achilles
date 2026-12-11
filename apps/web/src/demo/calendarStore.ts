@@ -492,6 +492,8 @@ export class CalendarStore {
       seriesId: row?.occurrence ? event.id : event.seriesId,
       recurrenceInstanceStart: row ? row.key : event.recurrenceInstanceStart,
       cancelledAt: event.cancelledAt,
+      cancelledById: null,
+      cancelledByDisplayName: null,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
     };
