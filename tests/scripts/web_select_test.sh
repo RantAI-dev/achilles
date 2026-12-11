@@ -62,6 +62,9 @@ void d;
 "
 put apps/web/src/modules/beta/__tests__/dynamic.test.ts "export async function load() { return import('../../alpha/a'); }
 "
+put apps/web/src/modules/beta/__tests__/disk.test.ts "import { readFileSync } from 'node:fs';
+void readFileSync;
+"
 put apps/web/src/lib/helper.ts 'export const h = 1;
 '
 put apps/web/src/lib/__tests__/helper.test.ts "import { h } from '../helper';
@@ -76,17 +79,19 @@ apps/web/src/modules/alpha/__tests__/a2.test.ts
 apps/web/src/modules/beta/__tests__/b.test.ts
 apps/web/src/modules/beta/__tests__/bDirect.test.ts
 apps/web/src/modules/beta/__tests__/c.test.ts
+apps/web/src/modules/beta/__tests__/disk.test.ts
 apps/web/src/modules/beta/__tests__/dynamic.test.ts
 apps/web/src/modules/beta/__tests__/usesAlias.test.ts'
 
 # One module file: that module's tests, direct importers, transitive importers (through a2.ts,
-# through index.ts, through a dynamic import, through the @/ alias) -- and nothing else: not the
-# unrelated beta test, not the lib test.
+# through index.ts, through a dynamic import, through the @/ alias), and the disk-reading test
+# -- and nothing else: not the unrelated beta test, not the lib test.
 run_sel 'apps/web/src/modules/alpha/a.ts
 '
-check "module change selects module, direct and transitive importers only" "$(sorted "$module_alpha")" "$(sorted "$got")"
+check "module change selects module, importers and disk readers only" "$(sorted "$module_alpha")" "$(sorted "$got")"
 check "module change: selector exits 0" 0 "$sel_rc"
 check "module change: reason names the module" 1 "$(grep -c 'module(s) alpha' "$work/err")"
+check "module change: reason names the disk-reading test" 1 "$(grep -c '1 disk-reading' "$work/err")"
 
 run_sel 'apps/web/src/modules/alpha/a.ts
 crates/x/src/lib.rs
@@ -104,11 +109,23 @@ check "a package.json change selects everything" ALL "$got"
 
 run_sel 'apps/web/src/modules/beta/__tests__/d.test.ts
 '
-check "a changed test file selects itself" 'apps/web/src/modules/beta/__tests__/d.test.ts' "$got"
+check "a changed test file inside a module selects that module's tests" "$(sorted 'apps/web/src/modules/beta/__tests__/b.test.ts
+apps/web/src/modules/beta/__tests__/bDirect.test.ts
+apps/web/src/modules/beta/__tests__/c.test.ts
+apps/web/src/modules/beta/__tests__/d.test.ts
+apps/web/src/modules/beta/__tests__/disk.test.ts
+apps/web/src/modules/beta/__tests__/dynamic.test.ts
+apps/web/src/modules/beta/__tests__/usesAlias.test.ts')" "$(sorted "$got")"
 
 run_sel 'apps/web/src/lib/__tests__/helper.test.ts
 '
-check "a changed lib test file selects itself, not everything" 'apps/web/src/lib/__tests__/helper.test.ts' "$got"
+check "a changed lib test file selects itself and the disk readers, not everything" "$(sorted 'apps/web/src/lib/__tests__/helper.test.ts
+apps/web/src/modules/beta/__tests__/disk.test.ts')" "$(sorted "$got")"
+
+rm "$repo/apps/web/src/lib/__tests__/helper.test.ts"
+run_sel 'apps/web/src/lib/__tests__/helper.test.ts
+'
+check "a deleted lib test file still selects the disk readers" 'apps/web/src/modules/beta/__tests__/disk.test.ts' "$got"
 
 run_sel ''
 check "an empty change selects nothing" "" "$got"
