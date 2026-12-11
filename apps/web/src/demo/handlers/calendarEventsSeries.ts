@@ -130,6 +130,20 @@ function exceptionsOf(events: Map<string, CalendarEventRecord>, masterId: string
   return [...events.values()].filter((e) => e.seriesId === masterId);
 }
 
+/** Cancels the master and its live exceptions with it; tombstones keep who cancelled them. */
+function cancelWholeSeries(events: Map<string, CalendarEventRecord>, master: CalendarEventRecord, callerId: string, now: string): void {
+  master.cancelledAt = now;
+  master.cancelledBy = callerId;
+  master.updatedAt = now;
+  for (const ex of exceptionsOf(events, master.id)) {
+    if (ex.cancelledAt === null) {
+      ex.cancelledAt = now;
+      ex.cancelledBy = callerId;
+      ex.updatedAt = now;
+    }
+  }
+}
+
 function cloneRecord(ev: CalendarEventRecord, now: string): CalendarEventRecord {
   return {
     ...ev,
@@ -272,6 +286,7 @@ export function handleSeriesPatch(
       view.seriesId = event.id;
       view.recurrenceInstanceStart = thisKey;
       view.cancelledAt = null;
+      view.cancelledBy = null;
       applyValidated(view, v, now);
       return respond(view);
     }
@@ -393,6 +408,7 @@ export function handleSeriesPatch(
     event.rrule = canonicalRule(split.head);
   } else {
     event.cancelledAt = now;
+    event.cancelledBy = caller.userId;
   }
   event.updatedAt = now;
 
@@ -402,6 +418,7 @@ export function handleSeriesPatch(
   next.seriesId = null;
   next.recurrenceInstanceStart = null;
   next.cancelledAt = null;
+  next.cancelledBy = null;
   applyValidated(next, v, now);
   // The new series gets a meeting of its own; the old one stays with the occurrences before the split.
   if (hadMeeting) next.conference = provisionMeeting(ctx.store, next);
@@ -471,14 +488,14 @@ export function handleSeriesDelete(
 
   if (isExceptionRecord(event)) {
     event.cancelledAt = now;
+    event.cancelledBy = caller.userId;
     event.updatedAt = now;
     ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
     return noChange();
   }
 
   if (scope === 'all') {
-    event.cancelledAt = now;
-    event.updatedAt = now;
+    cancelWholeSeries(events, event, caller.userId, now);
     ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
     return noChange();
   }
@@ -489,6 +506,7 @@ export function handleSeriesDelete(
     if (existing) {
       if (existing.cancelledAt !== null) return noChange();
       existing.cancelledAt = now;
+      existing.cancelledBy = caller.userId;
       existing.updatedAt = now;
       ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', existing.id);
       return noChange();
@@ -500,7 +518,30 @@ export function handleSeriesDelete(
       seriesId: event.id,
       recurrenceInstanceStart: key,
       cancelledAt: now,
+      cancelledBy: caller.userId,
     };
+    // The tombstone sits at the slot it cancels, shifted off the master like the server's.
+    const parsed = ruleOf(event);
+    const occ = parsed ? occurrenceAt(parsed.rule, parsed.start, keyMs) : null;
+    if (occ && 'startAt' in occ) {
+      exception.startLocal = event.timeZone ? wallClockIn(keyMs, event.timeZone) : exception.startLocal;
+      exception.startAt = occ.startAt;
+      exception.endAt = occ.endAt;
+      exception.startAtMs = Date.parse(occ.startAt);
+      exception.endAtMs = Date.parse(occ.endAt);
+      exception.startOn = null;
+      exception.endOn = null;
+    } else if (occ) {
+      exception.startLocal = null;
+      exception.timeZone = null;
+      exception.durationMinutes = null;
+      exception.startAt = null;
+      exception.endAt = null;
+      exception.startAtMs = null;
+      exception.endAtMs = null;
+      exception.startOn = occ.startOn;
+      exception.endOn = occ.endOn;
+    }
     events.set(exception.id, exception);
     ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', exception.id);
     return noChange();
@@ -517,14 +558,16 @@ export function handleSeriesDelete(
   );
   if (nextRule === event.rrule && !hasTail) return noChange();
 
+  // `following` at the first occurrence cancels the whole series, exceptions included.
+  if (nextRule === null) {
+    cancelWholeSeries(events, event, caller.userId, now);
+    ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
+    return noChange();
+  }
   for (const ex of exceptionsOf(events, event.id)) {
     if (ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= keyMs) events.delete(ex.id);
   }
-  if (nextRule === null) {
-    event.cancelledAt = now;
-  } else {
-    event.rrule = nextRule;
-  }
+  event.rrule = nextRule;
   event.updatedAt = now;
   ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
   return noChange();
