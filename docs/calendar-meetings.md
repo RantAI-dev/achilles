@@ -97,6 +97,19 @@ Rules:
 - The LiveKit webhook is `/internal/webhooks/livekit`, which Caddy does not proxy. It reads the raw body,
   checks the JWT (`exp`, `nbf`) and the body SHA-256 in constant time, and deduplicates by event id.
   Presence follows LiveKit `participant.sid`; a `participant_left` for a stale sid is ignored.
+- Every write to `meetings.status` emits `meeting.status_changed` in the same transaction: one targeted
+  outbox row per `meeting_participants` row, actor included and rejected rows included, each row's org
+  being that participant's `participant_org_id`. The payload is
+  `{ meetingId, status, startedAt, endedAt, endReason, updatedAt }` with times in
+  `2026-11-11T08:30:00.000Z` format or null, read from the meeting row after the update. This covers
+  create (a calendar-event create whose insert loses the conflict writes none), idle to live on the
+  first join, the revert to idle after a failed room creation, the reaper and host-end close (scheduled
+  back to idle, instant or call to ended), conference cancellation, and call end. A host end of an idle
+  scheduled meeting writes no status, so it emits nothing.
+- Lobby admission changes emit `meeting.roster_changed` to every participant row, actor included:
+  admit, deny, a knock (a pending participant's join attempt moving them to waiting), and a lobby
+  toggle that changed admission states. Adding participants keeps the older rule: its
+  `meeting.roster_changed` goes to every seated participant except the actor.
 - A reaper job ends calls with no participants for 60 s or older than 12 h. Evictions (kick, removal,
   deactivation) are `scheduled_jobs` rows written in the same transaction and run after commit with retries.
 
