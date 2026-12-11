@@ -143,6 +143,7 @@ impl MeetingService {
             &participants,
         )
         .await?;
+        crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
 
         let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
@@ -830,7 +831,6 @@ async fn insert_meeting_and_tuples(
     }
 
     PgTupleWriter::write(tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
-
-    crate::status_events::emit_status_changed(tx, meeting_id).await?;
+    // No status frame here: seed-dev shares this helper and must leave no unpublished outbox row.
     Ok(())
 }
