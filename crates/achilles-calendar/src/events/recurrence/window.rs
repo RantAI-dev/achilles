@@ -20,7 +20,8 @@ use super::super::time::{
     parse_rfc3339_instant, project_all_day,
 };
 use super::super::types::{BusyRow, CalendarEvent, EventAttendee, ListEventsQuery};
-use super::{format_wall_clock, parse_row_rule, series_start_from_row};
+use super::tombstones::occurring_keys;
+use super::{format_wall_clock, parse_row_instance_key, parse_row_rule, series_start_from_row};
 use crate::date::format_date;
 
 #[derive(sqlx::FromRow)]
@@ -62,8 +63,14 @@ pub(crate) async fn fetch_replaced_instances(
 /// Whose recurring masters are visible, one variant per caller of [`load_expanded_masters`].
 pub(crate) enum MasterOwnerFilter<'a> {
     /// Window read: the caller sees their own masters, ones they attend, and visible team
-    /// masters; the guest flag governs the team branch.
-    Caller { user_id: Uuid, is_guest: bool },
+    /// masters; the guest flag governs the team branch. With `include_cancelled`, cancelled
+    /// masters the caller organizes or attends (minus their removals) are included too; team
+    /// viewers who are neither never see a cancelled master.
+    Caller {
+        user_id: Uuid,
+        is_guest: bool,
+        include_cancelled: bool,
+    },
     /// Free/busy: one row per (owner, master) for owners in the list.
     Owners(&'a [Uuid]),
     /// Profile availability: owners' own masters and ones they attend with RSVP <> `declined`.
@@ -85,7 +92,8 @@ pub(super) struct ExpandedSeries {
 }
 
 /// The one occurrence loader for window reads, free/busy, and profile availability: selects
-/// live masters whose `[sort_at, recurrence_end_at)` can touch `[from_ts, to_ts)` (2-day slack),
+/// masters (live only, except a window read with `include_cancelled`) whose
+/// `[sort_at, recurrence_end_at)` can touch `[from_ts, to_ts)` (2-day slack),
 /// expands each over the window, and drops occurrences replaced by an exception or tombstone.
 /// `busy_only` adds `show_as <> 'free'`; `all_day_window` bounds all-day masters (`None` skips
 /// them). Timed masters' timing columns are read strictly, as the window read has always done: a
@@ -105,13 +113,18 @@ pub(super) async fn load_expanded_masters(
 
     let sql = master_sql(filter, busy_only);
     let rows: Vec<MasterSelectRow> = match filter {
-        MasterOwnerFilter::Caller { user_id, is_guest } => {
+        MasterOwnerFilter::Caller {
+            user_id,
+            is_guest,
+            include_cancelled,
+        } => {
             sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(org_id)
                 .bind(user_id)
                 .bind(is_guest)
                 .bind(&slack_from)
                 .bind(&slack_to)
+                .bind(include_cancelled)
                 .fetch_all(&mut *conn)
                 .await?
         }
@@ -166,32 +179,47 @@ pub(super) async fn load_expanded_masters(
 /// Builds the one master SELECT; only the owner predicate, its placeholder numbers, and the
 /// free/busy owner projection differ per caller.
 fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
-    let (owner_sql, from_sql, slack_from_ph, slack_to_ph): (&str, String, char, char) = match filter
-    {
-        MasterOwnerFilter::Caller { .. } => (
-            "AND (e.organizer_id = $2 \
-             OR EXISTS ( \
-                 SELECT 1 FROM calendar_event_attendees a \
-                 WHERE a.event_id = e.id AND a.user_id = $2 \
-             ) \
-             OR ( \
-                 NOT $3::bool \
-                 AND e.layer = 'team' \
-                 AND e.visibility = 'default' \
-                 AND EXISTS ( \
-                     SELECT 1 FROM team_members tm \
-                     WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
-                 ) \
-             ))",
-            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
+    let (visibility_sql, from_sql, slack_from_ph, slack_to_ph): (&str, String, char, char) =
+        match filter {
+            MasterOwnerFilter::Caller { .. } => (
+                "AND ( \
+                 (e.cancelled_at IS NULL AND ( \
+                     e.organizer_id = $2 \
+                     OR EXISTS ( \
+                         SELECT 1 FROM calendar_event_attendees a \
+                         WHERE a.event_id = e.id AND a.user_id = $2 \
+                     ) \
+                     OR ( \
+                         NOT $3::bool \
+                         AND e.layer = 'team' \
+                         AND e.visibility = 'default' \
+                         AND EXISTS ( \
+                             SELECT 1 FROM team_members tm \
+                             WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
+                         ) \
+                     ) \
+                 )) \
+                 OR ($6::bool AND e.cancelled_at IS NOT NULL AND ( \
+                     e.organizer_id = $2 \
+                     OR EXISTS ( \
+                         SELECT 1 FROM calendar_event_attendees a \
+                         WHERE a.event_id = e.id AND a.user_id = $2 \
+                     ) \
+                 ) AND NOT EXISTS ( \
+                     SELECT 1 FROM calendar_event_removals r \
+                     WHERE r.org_id = e.org_id AND r.user_id = $2 \
+                       AND (r.event_id = e.id OR r.event_id = e.series_id) \
+                 )) \
+             )",
+                "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
              LEFT JOIN users cb ON cb.id = e.cancelled_by"
-                .to_owned(),
-            '4',
-            '5',
-        ),
-        MasterOwnerFilter::Owners(_) => (
-            "",
-            "FROM calendar_events e \
+                    .to_owned(),
+                '4',
+                '5',
+            ),
+            MasterOwnerFilter::Owners(_) => (
+                "AND e.cancelled_at IS NULL",
+                "FROM calendar_events e \
              JOIN users u ON u.id = e.organizer_id \
              LEFT JOIN users cb ON cb.id = e.cancelled_by \
              CROSS JOIN LATERAL ( \
@@ -202,23 +230,23 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                  FROM calendar_event_attendees a \
                  WHERE a.event_id = e.id AND a.user_id = ANY($2) \
              ) owners"
-                .to_owned(),
-            '3',
-            '4',
-        ),
-        MasterOwnerFilter::Single { .. } => (
-            "AND (e.organizer_id = $2 \
+                    .to_owned(),
+                '3',
+                '4',
+            ),
+            MasterOwnerFilter::Single { .. } => (
+                "AND e.cancelled_at IS NULL AND (e.organizer_id = $2 \
              OR EXISTS ( \
                  SELECT 1 FROM calendar_event_attendees a \
                  WHERE a.event_id = e.id AND a.user_id = $2 \
              ))",
-            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
+                "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
              LEFT JOIN users cb ON cb.id = e.cancelled_by"
-                .to_owned(),
-            '3',
-            '4',
-        ),
-    };
+                    .to_owned(),
+                '3',
+                '4',
+            ),
+        };
     let owner_expr = if matches!(filter, MasterOwnerFilter::Owners(_)) {
         "owners.owner_id AS owner_id"
     } else {
@@ -252,12 +280,11 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                 {owner_expr} \
          {from_sql} \
          WHERE e.org_id = $1 \
-           AND e.cancelled_at IS NULL \
+           {visibility_sql} \
            AND e.rrule IS NOT NULL \
            AND e.sort_at < ${slack_to_ph}::timestamptz \
            AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > ${slack_from_ph}::timestamptz) \
-           {busy_sql} \
-           {owner_sql}",
+           {busy_sql}",
     )
 }
 
@@ -305,23 +332,35 @@ pub(crate) async fn list_events_with_recurrence(
          LEFT JOIN users cb ON cb.id = e.cancelled_by \
          LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
          WHERE e.org_id = $1 \
-           AND e.cancelled_at IS NULL \
            AND e.rrule IS NULL \
            AND ( \
-               e.organizer_id = $2 \
-               OR EXISTS ( \
-                   SELECT 1 FROM calendar_event_attendees a \
-                   WHERE a.event_id = e.id AND a.user_id = $2 \
-               ) \
-               OR ( \
-                   NOT $3::bool \
-                   AND e.layer = 'team' \
-                   AND e.visibility = 'default' \
-                   AND EXISTS ( \
-                       SELECT 1 FROM team_members tm \
-                       WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
+               (e.cancelled_at IS NULL AND (m.id IS NULL OR m.cancelled_at IS NULL) AND ( \
+                   e.organizer_id = $2 \
+                   OR EXISTS ( \
+                       SELECT 1 FROM calendar_event_attendees a \
+                       WHERE a.event_id = e.id AND a.user_id = $2 \
                    ) \
-               ) \
+                   OR ( \
+                       NOT $3::bool \
+                       AND e.layer = 'team' \
+                       AND e.visibility = 'default' \
+                       AND EXISTS ( \
+                           SELECT 1 FROM team_members tm \
+                           WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
+                       ) \
+                   ) \
+               )) \
+               OR ($11::bool AND e.cancelled_at IS NOT NULL AND ( \
+                   e.organizer_id = $2 \
+                   OR EXISTS ( \
+                       SELECT 1 FROM calendar_event_attendees a \
+                       WHERE a.event_id = e.id AND a.user_id = $2 \
+                   ) \
+               ) AND NOT EXISTS ( \
+                   SELECT 1 FROM calendar_event_removals r \
+                   WHERE r.org_id = e.org_id AND r.user_id = $2 \
+                     AND (r.event_id = e.id OR r.event_id = e.series_id) \
+               )) \
            ) \
            AND ( \
                (NOT e.is_all_day AND e.start_at < $5::timestamptz AND e.end_at > $4::timestamptz) \
@@ -346,6 +385,7 @@ pub(crate) async fn list_events_with_recurrence(
     .bind(after_sort_at)
     .bind(after_id)
     .bind(fetch_limit)
+    .bind(query.include_cancelled)
     .fetch_all(&mut *conn)
     .await?;
 
@@ -360,11 +400,49 @@ pub(crate) async fn list_events_with_recurrence(
         &MasterOwnerFilter::Caller {
             user_id: caller.user_id,
             is_guest: caller.is_guest(),
+            include_cancelled: query.include_cancelled,
         },
         false,
         all_day_window,
     )
     .await?;
+
+    // A cancelled tombstone whose slot its master no longer has hides nothing and is not listed.
+    let mut single_rows = single_rows;
+    if query.include_cancelled {
+        let masters: HashMap<Uuid, &EventRow> =
+            expanded.iter().map(|s| (s.row.id, &s.row)).collect();
+        let mut keyed_by_master: HashMap<Uuid, Vec<(Uuid, Timestamp)>> = HashMap::new();
+        for row in &single_rows {
+            if row.cancelled_at.is_none() {
+                continue;
+            }
+            if let (Some(master_id), Some(key)) = (row.series_id, parse_row_instance_key(row)?) {
+                keyed_by_master
+                    .entry(master_id)
+                    .or_default()
+                    .push((row.id, key));
+            }
+        }
+        let mut stale: HashSet<Uuid> = HashSet::new();
+        for (master_id, keyed) in &keyed_by_master {
+            let Some(master) = masters.get(master_id) else {
+                continue;
+            };
+            let start = series_start_from_row(master)?;
+            let rule = parse_row_rule(master, &start)?;
+            let keys: Vec<Timestamp> = keyed.iter().map(|(_, k)| *k).collect();
+            let occurring = occurring_keys(&rule, &start, &keys);
+            for (row_id, key) in keyed {
+                if !occurring.contains(key) {
+                    stale.insert(*row_id);
+                }
+            }
+        }
+        if !stale.is_empty() {
+            single_rows.retain(|r| !stale.contains(&r.id));
+        }
+    }
 
     let mut all_ids: Vec<Uuid> = single_rows.iter().map(|r| r.id).collect();
     let master_ids: Vec<Uuid> = expanded.iter().map(|s| s.row.id).collect();
