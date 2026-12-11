@@ -153,6 +153,7 @@ describe('mapJoinErrorToPhase', () => {
     expect(mapJoinErrorToPhase('not_found')).toBe('idle');
     expect(mapJoinErrorToPhase('meeting_not_admitted')).toBe('waiting');
     expect(mapJoinErrorToPhase('something_else')).toBeNull();
+    expect(mapJoinErrorToPhase('meeting_occurrence_cancelled')).toBeNull();
   });
 });
 
