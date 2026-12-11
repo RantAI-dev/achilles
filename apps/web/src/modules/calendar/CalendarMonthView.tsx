@@ -171,7 +171,11 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                     >
                       <Popover.Trigger
                         onClick={(e) => e.stopPropagation()}
-                        className={`@container w-full rounded-[5px] border py-0.5 text-left text-[11px] font-medium flex items-center min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${cancelled ? `gap-0.5 px-0.5 ${CANCELLED_CHIP_CLASS}` : `gap-1 px-1.5 ${COLOR_STYLES[ev.color]}`}`}
+                        className={
+                          cancelled
+                            ? `@container w-full rounded-[5px] border px-0.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-0.5 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${CANCELLED_CHIP_CLASS}`
+                            : `w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`
+                        }
                       >
                         {!cancelled && (
                           <span

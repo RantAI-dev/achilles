@@ -284,6 +284,8 @@ describe('cancelled events in the calendar views', () => {
     expect(monthBadge!.parentElement?.className).toContain('shrink-0');
     // At phone widths the marker sheds its border and padding for the title.
     expect(monthBadge!.parentElement?.className).toContain('@max-[5rem]:px-0');
+    // No tooltip repeats the word on any chip.
+    expect(monthBadge!.parentElement?.hasAttribute('title')).toBe(false);
 
     // Ordinary month chip: the time span keeps the origin/main shrink-0 form.
     const sprintTitle = await screen.findByText('Sprint planning');
@@ -292,6 +294,8 @@ describe('cancelled events in the calendar views', () => {
     expect(sprintTime).toBeTruthy();
     expect(sprintTime!.className).toContain('shrink-0');
     expect(sprintTime!.className).not.toContain('truncate');
+    // Ordinary chips are not containers; only cancelled chips size their marker.
+    expect(sprintChip!.className).not.toContain('@container');
 
     // Day all-day chip: bounded by the row width, title truncates, marker stays.
     await user.click(screen.getByRole('button', { name: 'Day' }));
