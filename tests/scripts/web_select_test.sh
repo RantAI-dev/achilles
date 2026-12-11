@@ -32,6 +32,12 @@ export const a2 = a;
 "
 put apps/web/src/modules/alpha/index.ts "export { a } from './a';
 "
+put apps/web/src/modules/alpha/apos.ts "import {
+  a,
+  // the value isn't a string
+} from './a';
+export const apos = a;
+"
 put apps/web/src/modules/alpha/__tests__/a.test.ts "import { a } from '../a';
 void a;
 "
@@ -65,6 +71,9 @@ put apps/web/src/modules/beta/__tests__/dynamic.test.ts "export async function l
 put apps/web/src/modules/beta/__tests__/disk.test.ts "import { readFileSync } from 'node:fs';
 void readFileSync;
 "
+put apps/web/src/modules/beta/__tests__/apos.test.ts "import { apos } from '../../alpha/apos';
+void apos;
+"
 put apps/web/src/lib/helper.ts 'export const h = 1;
 '
 put apps/web/src/lib/__tests__/helper.test.ts "import { h } from '../helper';
@@ -76,6 +85,7 @@ run_sel() { sel_rc=0; got="$(printf '%s' "$1" | sel)" || sel_rc=$?; } # run_sel 
 
 module_alpha='apps/web/src/modules/alpha/__tests__/a.test.ts
 apps/web/src/modules/alpha/__tests__/a2.test.ts
+apps/web/src/modules/beta/__tests__/apos.test.ts
 apps/web/src/modules/beta/__tests__/b.test.ts
 apps/web/src/modules/beta/__tests__/bDirect.test.ts
 apps/web/src/modules/beta/__tests__/c.test.ts
@@ -117,7 +127,8 @@ check "an .agents change selects everything" ALL "$got"
 
 run_sel 'apps/web/src/modules/beta/__tests__/d.test.ts
 '
-check "a changed test file inside a module selects that module's tests" "$(sorted 'apps/web/src/modules/beta/__tests__/b.test.ts
+check "a changed test file inside a module selects that module's tests" "$(sorted 'apps/web/src/modules/beta/__tests__/apos.test.ts
+apps/web/src/modules/beta/__tests__/b.test.ts
 apps/web/src/modules/beta/__tests__/bDirect.test.ts
 apps/web/src/modules/beta/__tests__/c.test.ts
 apps/web/src/modules/beta/__tests__/d.test.ts
@@ -166,6 +177,17 @@ run_sel 'apps/web/src/modules/alpha/bad.ts
 check "an unknown alias selects everything" ALL "$got"
 check "an unknown alias: reason says so" 1 "$(grep -c 'unknown alias' "$work/err")"
 rm -f "$repo/apps/web/src/modules/alpha/bad.ts" "$repo/apps/web/src/modules/beta/__tests__/bad.test.ts"
+
+# A clause the matcher cannot parse (a string-literal import name) fails closed: more
+# declarations than matches, so everything runs.
+put apps/web/src/modules/alpha/str.ts 'import { "a-b" as ab } from "./a";
+export const str = ab;
+'
+run_sel 'apps/web/src/modules/alpha/str.ts
+'
+check "an unparsable import clause selects everything" ALL "$got"
+check "an unparsable import clause: reason says so" 1 "$(grep -c 'could not be parsed' "$work/err")"
+rm -f "$repo/apps/web/src/modules/alpha/str.ts"
 
 # A dynamic import that is not a string literal cannot be resolved, so it fails closed too.
 put apps/web/src/modules/alpha/dyn.ts 'export const load = (p: string) => import(p);
@@ -218,8 +240,8 @@ args_count() { if [ -f "$work/webtest-args.txt" ]; then grep -c . "$work/webtest
 
 run_late changed '' '' 'apps/web/src/modules/alpha/a.ts
 '
-check "web_late changed mode passes the selection to web-test.sh" 8 "$(args_count)"
-check "web_late changed mode prints the choice" 1 "$(grep -c 'running 8 selected web test file(s):' "$work/late.out")"
+check "web_late changed mode passes the selection to web-test.sh" 9 "$(args_count)"
+check "web_late changed mode prints the choice" 1 "$(grep -c 'running 9 selected web test file(s):' "$work/late.out")"
 check "web_late changed mode passes an importer from another module" 1 "$(grep -c 'apps/web/src/modules/beta/__tests__/usesAlias.test.ts' "$work/webtest-args.txt")"
 
 run_late changed true '' 'apps/web/src/modules/alpha/a.ts
