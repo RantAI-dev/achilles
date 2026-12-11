@@ -396,10 +396,12 @@ async fn sync_existing_roster(
         "admitted"
     };
     let mut tuples_to_write = Vec::new();
+    let mut inserted_any = false;
     for (uid, role) in active_attendees {
         if existing_org_users.contains(uid) {
             continue;
         }
+        inserted_any = true;
         sqlx::query(
             "INSERT INTO meeting_participants \
                  (id, meeting_id, participant_org_id, user_id, role, admission_state) \
@@ -434,6 +436,11 @@ async fn sync_existing_roster(
         .collect();
 
     if removed.is_empty() {
+        if inserted_any {
+            crate::status_events::emit_roster_changed_to_all(&mut **tx, meeting.id)
+                .await
+                .map_err(meeting_err)?;
+        }
         return Ok(());
     }
 
@@ -493,6 +500,10 @@ async fn sync_existing_roster(
             .map_err(meeting_err)?;
         }
     }
+
+    crate::status_events::emit_roster_changed_to_all(&mut **tx, meeting.id)
+        .await
+        .map_err(meeting_err)?;
 
     Ok(())
 }

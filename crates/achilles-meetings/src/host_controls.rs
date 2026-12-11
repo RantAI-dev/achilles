@@ -91,6 +91,8 @@ impl MeetingService {
         .execute(&mut *tx)
         .await?;
 
+        crate::status_events::emit_roster_changed_to_all(&mut *tx, meeting_id).await?;
+
         if status == MeetingStatus::Live.as_str() {
             let identity = participant_id.hyphenated().to_string();
             schedule_remove_participant(

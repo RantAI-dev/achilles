@@ -226,6 +226,8 @@ async fn handle_participant_joined(
     .execute(&mut *tx)
     .await?;
 
+    crate::status_events::emit_roster_changed_to_all(tx, meeting_id).await?;
+
     let new_epoch = old_epoch.saturating_add(1);
     sqlx::query(
         "UPDATE meetings \
@@ -309,6 +311,8 @@ async fn handle_participant_left(
     .execute(&mut *tx)
     .await?;
 
+    crate::status_events::emit_roster_changed_to_all(tx, meeting_id).await?;
+
     let any_connected: bool = sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM meeting_participants \
@@ -382,7 +386,7 @@ async fn handle_room_finished(
         return Ok(());
     }
 
-    sqlx::query(
+    let cleared = sqlx::query(
         "UPDATE meeting_participants \
          SET livekit_sid = NULL, connected_at = NULL, updated_at = now() \
          WHERE meeting_id = $1 AND connected_at IS NOT NULL",
@@ -390,6 +394,10 @@ async fn handle_room_finished(
     .bind(meeting_id)
     .execute(&mut *tx)
     .await?;
+
+    if cleared.rows_affected() > 0 {
+        crate::status_events::emit_roster_changed_to_all(tx, meeting_id).await?;
+    }
 
     let new_epoch = old_epoch.saturating_add(1);
     let empty_since_ms: i64 = sqlx::query_scalar(

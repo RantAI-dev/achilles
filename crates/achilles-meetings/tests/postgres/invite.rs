@@ -403,8 +403,8 @@ async fn roster_frames_go_to_every_visible_participant_but_the_host() {
     .await
     .unwrap();
     assert_eq!(
-        to_peer, 1,
-        "the kicked person keeps only the frame from before the kick"
+        to_peer, 2,
+        "the kicked person keeps the frames from before and at the kick, but none for a later add"
     );
     f.finish().await;
 }

@@ -21,14 +21,14 @@ use crate::calls_service::{insert_accepted_contact, insert_dm, insert_ext_dm, ma
 use crate::pg::TestDb;
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
 
-struct FrameRow {
-    org_id: Option<Uuid>,
-    target_org_id: Option<Uuid>,
-    target_user_id: Option<Uuid>,
-    payload: Value,
+pub(crate) struct FrameRow {
+    pub(crate) org_id: Option<Uuid>,
+    pub(crate) target_org_id: Option<Uuid>,
+    pub(crate) target_user_id: Option<Uuid>,
+    pub(crate) payload: Value,
 }
 
-async fn frames(pool: &PgPool, meeting_id: Uuid, event_type: &str) -> Vec<FrameRow> {
+pub(crate) async fn frames(pool: &PgPool, meeting_id: Uuid, event_type: &str) -> Vec<FrameRow> {
     let rows = sqlx::query(
         "SELECT org_id, target_org_id, target_user_id, payload FROM outbox_events \
          WHERE aggregate_id = $1 AND event_type = $2 \
@@ -58,7 +58,7 @@ fn targets(rows: &[FrameRow]) -> BTreeSet<(Uuid, Uuid)> {
         .collect()
 }
 
-async fn participant_targets(pool: &PgPool, meeting_id: Uuid) -> BTreeSet<(Uuid, Uuid)> {
+pub(crate) async fn participant_targets(pool: &PgPool, meeting_id: Uuid) -> BTreeSet<(Uuid, Uuid)> {
     sqlx::query_as::<_, (Uuid, Uuid)>(
         "SELECT participant_org_id, user_id FROM meeting_participants WHERE meeting_id = $1",
     )
@@ -77,7 +77,11 @@ fn with_status<'a>(rows: &'a [FrameRow], status: &str) -> Vec<&'a FrameRow> {
 }
 
 /// Every row targets exactly the expected participants, in their own org, for this meeting.
-fn assert_frame_targets(rows: &[FrameRow], meeting_id: Uuid, expected: &BTreeSet<(Uuid, Uuid)>) {
+pub(crate) fn assert_frame_targets(
+    rows: &[FrameRow],
+    meeting_id: Uuid,
+    expected: &BTreeSet<(Uuid, Uuid)>,
+) {
     assert_eq!(rows.len(), expected.len(), "one row per participant");
     assert_eq!(targets(rows), *expected);
     for row in rows {
@@ -127,7 +131,7 @@ fn assert_status_frames(
     }
 }
 
-async fn create_meeting(
+pub(crate) async fn create_meeting(
     svc: &achilles_meetings::MeetingService,
     host_c: &achilles_meetings::Caller,
     kind: &str,
