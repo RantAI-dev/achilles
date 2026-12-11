@@ -21,7 +21,6 @@ import { ContextSidebar } from './ContextSidebar';
 import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { useIsPhone } from '../../lib/phone';
-import { PhoneCopilotButton } from './phone/PhoneCopilotButton';
 import { PhoneDrawer } from './phone/PhoneDrawer';
 import { PHONE_LIST_MODULES, usePhoneModuleMenu } from './phone/phoneModuleMenu';
 import { PhoneTabBar } from './phone/PhoneTabBar';
@@ -189,7 +188,6 @@ export const AchillesShell: React.FC = () => {
                       {menuInRow && <ContextSidebar className={panes.sidebar} />}
                       {!isPhone && <SidebarEdgeToggle />}
                       {isPhone && <PhoneDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />}
-                      {isPhone && canCopilot && !composing && !phoneDetail && <PhoneCopilotButton />}
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
                         {effectiveModule === null ? (
                           <EmptyWorkspaceState />

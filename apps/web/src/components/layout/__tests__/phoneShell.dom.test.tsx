@@ -53,10 +53,11 @@ describe('phone shell', () => {
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
     const tabs = within(tabBar() as HTMLElement).getAllByRole('button');
     expect(tabs[0].getAttribute('aria-label')).toBe('Home');
+    expect(tabs.at(-2)?.getAttribute('aria-label')).toBe('Search');
     expect(tabs.at(-1)?.getAttribute('aria-label')).toBe('More apps');
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(6);
     expect(screen.getByRole('heading', { level: 1, name: 'Calendar' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Search or jump to…' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open Copilot' })).toBeTruthy();
   });
 
   it('keeps the desktop rail and breadcrumb, with no tab bar, above the phone width', () => {
@@ -67,15 +68,16 @@ describe('phone shell', () => {
     expect(screen.queryByLabelText('More apps')).toBeNull();
   });
 
-  it('opens a side drawer from the menu button with the profile and the app menu', async () => {
+  it('opens a side drawer from the menu button with the profile, the app menu and the settings', async () => {
     setPhone(true);
     mountShell('/mail');
     const opener = screen.getByRole('button', { name: /^Open menu/ });
     expect(opener.getAttribute('aria-expanded')).toBe('false');
     await userEvent.click(opener);
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByRole('button', { name: 'Profile, theme and persona switcher' })).toBeTruthy();
     expect(within(drawer).getByText('Folders')).toBeTruthy();
+    const settings = within(drawer).getByRole('region', { name: 'Settings' });
+    expect(within(settings).getByRole('group', { name: 'Theme' })).toBeTruthy();
   });
 
   it('picking a folder in the drawer closes it', async () => {

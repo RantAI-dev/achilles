@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { LayoutGrid } from 'lucide-react';
+import { LayoutGrid, Search } from 'lucide-react';
 import { Drawer } from 'vaul';
+import { useAccess } from '../../../api/AccessProvider';
+import { setMailSearchOpen } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { DEFAULT_RAIL_ORDER, RAIL_ITEMS } from '../railItems';
@@ -26,11 +28,13 @@ const unreadLabel = (label: string, n: number) =>
   n > 0 ? `${label}, ${numberFormat.format(n)} unread` : label;
 
 /**
- * The phone's bottom bar: Home, the user's first apps in their rail order (hidden apps skipped), and
- * More, which lists every app in a sheet. Icons only; the name is for screen readers.
+ * The phone's bottom bar: Home, the user's first apps in their rail order (hidden apps skipped),
+ * Search, and More, which lists every app in a sheet. Icons only; the name is for screen readers.
  */
 export const PhoneTabBar: React.FC = () => {
-  const { appMode, activeModule, setActiveModule, setAppMode, setHomeInConversation, currentUser } = useAchilles();
+  const { appMode, activeModule, setActiveModule, setAppMode, setHomeInConversation, setSearchOpen, currentUser } = useAchilles();
+  const { canAccess } = useAccess();
+  const canSearch = canAccess('search');
   const shellModules = useShellModules();
   const rail = useRailPrefs(currentUser.id, DEFAULT_RAIL_ORDER.filter((id) => shellModules.includes(id)));
   const getUnread = useAppUnread();
@@ -57,8 +61,10 @@ export const PhoneTabBar: React.FC = () => {
       on ? 'text-brand-text' : 'text-fg-2'
     }`;
   // One highlight slides between tabs instead of each tab lighting up on its own.
-  const slots = tabs.length + 1;
-  const activeIndex = moreActive ? tabs.length : current ? tabs.indexOf(current) : -1;
+  const slots = tabs.length + (canSearch ? 2 : 1);
+  const activeIndex = moreActive ? slots - 1 : current ? tabs.indexOf(current) : -1;
+  // In Mail, Search searches mail, as Gmail's does; elsewhere it opens the app-wide search.
+  const search = () => (current === 'mail' ? setMailSearchOpen(true) : setSearchOpen(true));
 
   return (
     // A floating glass pill, as on iOS: the page scrolls on behind it, with no strip of its own.
@@ -94,6 +100,14 @@ export const PhoneTabBar: React.FC = () => {
           </button>
         );
       })}
+
+      {canSearch && (
+        <button type="button" onClick={search} aria-label={current === 'mail' ? 'Search mail' : 'Search'} className={tabClass}>
+          <span className={pillClass(false)}>
+            <Search className="h-[22px] w-[22px]" />
+          </span>
+        </button>
+      )}
 
       <Drawer.Root open={moreOpen} onOpenChange={setMoreOpen} direction="bottom">
         <Drawer.Trigger asChild>
