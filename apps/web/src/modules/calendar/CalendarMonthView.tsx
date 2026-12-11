@@ -179,7 +179,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                           />
                         )}
                         <span
-                          className={`text-[10px] opacity-75 tabular-nums ${cancelled ? 'shrink-0 @max-[8rem]:hidden' : 'shrink-0'}`}
+                          className="text-[10px] opacity-75 shrink-0 tabular-nums"
                         >
                           {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
                         </span>
