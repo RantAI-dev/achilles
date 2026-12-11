@@ -186,6 +186,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   className="px-1.5 py-1 border-r border-border last:border-r-0 flex flex-col gap-1 min-w-0"
                 >
                   {dayAllDay.map((ev) => {
+                    const cancelled = isCancelledEvent(ev);
                     const triggerKey = `week-allday-${iso}-${occurrenceKey(ev)}`;
                     return (
                       <Popover.Root
@@ -194,13 +195,13 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                         onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                       >
                         <Popover.Trigger
-                          className={`w-full truncate rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${isCancelledEvent(ev) ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
+                          className={`flex w-full min-w-0 items-center gap-1 rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                         >
-                          <SeriesMark row={ev} />
-                          <span className={isCancelledEvent(ev) ? 'line-through decoration-muted-foreground' : undefined}>
+                          <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />
+                          <span className={`min-w-0 flex-1 truncate ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}>
                             {ev.title}
                           </span>
-                          {isCancelledEvent(ev) && <CancelledEventBadge className="ml-1 align-[-1px]" />}
+                          {cancelled && <CancelledEventBadge />}
                         </Popover.Trigger>
                         <Popover.Portal>
                           <Popover.Positioner
