@@ -662,9 +662,10 @@ async fn status_frames_use_each_participants_own_org_on_cross_org_call() {
     db.finish().await;
 }
 
-// Behaviour 10: frames live in the writer's transaction, so a rollback leaves no row.
+// seed-dev shares the insert helper and must leave no unpublished outbox row, so a seeded meeting
+// writes no status frame.
 #[tokio::test]
-async fn rollback_leaves_no_status_row() {
+async fn seeded_meeting_writes_no_status_frame() {
     let db = TestDb::new().await;
     let org = insert_org(&db.pool, "Org").await;
     let host = insert_member(&db.pool, org, "Host", OrgRole::Owner).await;
@@ -682,7 +683,7 @@ async fn rollback_leaves_no_status_row() {
             id: meeting_id,
             host_participant_id: Uuid::now_v7(),
             kind: MeetingKind::Instant,
-            title: "Rolled back".to_owned(),
+            title: "Seeded standup".to_owned(),
             participants: vec![SeedMeetingParticipant {
                 id: Uuid::now_v7(),
                 user_id: guest,
@@ -693,35 +694,21 @@ async fn rollback_leaves_no_status_row() {
     .await
     .unwrap();
 
-    // The frames exist inside the transaction...
-    let inside: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox_events \
-         WHERE aggregate_id = $1 AND event_type = 'meeting.status_changed'",
-    )
-    .bind(meeting_id)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(inside, 2);
+    tx.commit().await.unwrap();
 
-    tx.rollback().await.unwrap();
-
-    // ...and are gone with the meeting after the rollback.
-    let after: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox_events \
-         WHERE aggregate_id = $1 AND event_type = 'meeting.status_changed'",
-    )
-    .bind(meeting_id)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(after, 0);
+    let frames: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox_events WHERE aggregate_id = $1")
+            .bind(meeting_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(frames, 0);
     let meeting_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE id = $1")
         .bind(meeting_id)
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(meeting_rows, 0);
+    assert_eq!(meeting_rows, 1);
 
     db.finish().await;
 }
