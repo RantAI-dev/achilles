@@ -27,7 +27,7 @@ else
 fi
 
 # git diff --quiet exits 0 for no change, 1 for a change and 128 for an error; only 0 skips.
-# The web build reads only these two docs (scripts/sync-docs.mjs).
+# The web build reads only these two docs; keep this list equal to `files` in scripts/sync-docs.mjs.
 if git diff --quiet "$range" -- . ../../docs/REQUIREMENTS.md ../../docs/ARCHITECTURE.md; then
   echo "vercel-ignore: no change under apps/web or the synced docs in $range, skipping the build"
   exit 0
