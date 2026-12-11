@@ -167,9 +167,12 @@ for (const rel of allFiles) {
   } catch (e) {
     all(`cannot read ${rel}: ${e.message}`);
   }
-  // The test preload loads its helpers by a computed path; it is infrastructure that
-  // nothing imports, and a change to it selects ALL above, so its dynamic load needs
-  // no edge here.
+  // The test preload loads two helpers by a computed path (test/dom.ts and
+  // store/resetRegistry.ts), and nothing imports the preload. A change to either
+  // helper is outside a module, so it selects ALL above; that is what makes leaving
+  // the computed load without an edge safe. If the preload ever loads a file from
+  // modules/ or lib/, a module change would need an edge through it, so
+  // tests/scripts/web_select_test.sh fails on that today.
   if (!rel.startsWith('apps/web/src/test/') && DYNAMIC_EXPR_RE.test(source)) all(`a dynamic import in ${rel} is not a string literal`);
   for (const match of source.matchAll(IMPORT_RE)) {
     // Vite suffixes (`?raw`, `?url`) name the same file. A leading `#` is a package
