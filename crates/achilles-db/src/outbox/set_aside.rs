@@ -256,11 +256,11 @@ impl SetAside {
         }
     }
 
-    /// Marks a failed owed write for `id` logged and returns whether this is the entry's first
-    /// failure since its last progress: the one worth a warning, later ones only debug-logged,
-    /// so an outage does not warn once per hold for the life of the process. The flag resets
-    /// when an owed write lands ([`Self::record_owed`]) or a refusal moves the row to its next
-    /// repeat ([`Self::rehold`]); a refusal itself always logs at warn.
+    /// Marks the failed owed write of `id` as warned and returns whether the caller should log
+    /// it at warn: this is the entry's first failure since its last progress, later ones only
+    /// debug-logged, so an outage does not warn once per hold for the life of the process. The
+    /// flag resets when an owed write lands ([`Self::record_owed`]) or a refusal moves the row
+    /// to its next repeat ([`Self::rehold`]); a refusal itself always logs at warn.
     pub(crate) fn first_owed_failure(&mut self, id: Uuid) -> bool {
         match self.entries.get_mut(&id) {
             Some(Entry::Held { warned, .. }) => {
