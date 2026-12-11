@@ -106,7 +106,10 @@ describe('demo POST /v1/meetings/{id}/participants', () => {
     const { store, call, person, listen, rosterFrames, addedAudits } = setup();
     const host = await person();
     const invitee = await person();
-    const { id } = (await (await call(host, 'POST', '/v1/meetings', { kind: 'instant', title: 'Sprint planning', participantIds: [invitee.userId] })).json()) as { id: string };
+    const created = (await (await call(host, 'POST', '/v1/meetings', { kind: 'instant', title: 'Sprint planning', participantIds: [invitee.userId] })).json()) as { id: string; participants: { userId: string; participantId: string }[] };
+    const { id } = created;
+    const seatId = created.participants.find((p) => p.userId === invitee.userId)?.participantId;
+    expect(seatId).toEqual(expect.any(String));
     const inviteeFrames = listen(invitee);
 
     await call(host, 'POST', `/v1/meetings/${id}/participants/${invitee.userId}/kick`, {});
@@ -117,7 +120,7 @@ describe('demo POST /v1/meetings/{id}/participants', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { participants: { userId: string; admissionState: string }[] };
     expect(body.participants.filter((p) => p.userId === invitee.userId)).toEqual([
-      { userId: invitee.userId, role: 'participant', admissionState: 'admitted', isConnected: false },
+      { userId: invitee.userId, participantId: seatId, role: 'participant', admissionState: 'admitted', isConnected: false },
     ]);
     expect(rosterFrames(inviteeFrames)).toHaveLength(1);
     expect(addedAudits()).toHaveLength(1);
