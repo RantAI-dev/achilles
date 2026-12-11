@@ -17,7 +17,7 @@ use achilles_perm::{
 };
 use pg::{DbGuard, TestDb, build_template};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{AssertSqlSafe, Row};
+use sqlx::{AssertSqlSafe, PgPool, Row};
 use std::str::FromStr;
 use suite::{grant, grant_set, guest, id, obj, org, rel, subject, user};
 use uuid::Uuid;
@@ -682,4 +682,129 @@ async fn a_builder_whose_migration_fails_drops_its_own_build_database() {
         leftovers.is_empty(),
         "the failed builder left its build behind: {leftovers:?}"
     );
+}
+
+// ---- a panicking test still drops every database it created --------------------------------
+
+async fn database_exists(admin: &PgPool, name: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+        .bind(name)
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}
+
+async fn admin_pool(options: &PgConnectOptions) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.clone())
+        .await
+        .expect("connect to TEST_DATABASE_URL")
+}
+
+/// A test that panics before `finish()` leaves its database behind unless the guard drops it
+/// while unwinding. The spawned task records the database name, then panics; joining it
+/// proves the unwind (and the guard's drop, which joins its own cleanup thread) finished.
+#[tokio::test]
+async fn a_test_that_panics_drops_its_database() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
+    let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
+    let (recorded, rx) = tokio::sync::oneshot::channel();
+    let handle = tokio::spawn(async move {
+        let db = TestDb::new().await;
+        let _ = recorded.send(db.db_name().to_owned());
+        panic!("simulated test failure before finish()");
+    });
+    let name = rx
+        .await
+        .expect("the spawned task records its database name");
+    assert!(handle.await.is_err(), "the spawned task must panic");
+    let admin = admin_pool(&options).await;
+    assert!(
+        !database_exists(&admin, &name).await,
+        "database {name} was left behind by a panicking test"
+    );
+    admin.close().await;
+}
+
+/// The template race tests above guard their scratch database the same way, without
+/// `TestDb`: a panic in the owning task drops it while unwinding.
+#[tokio::test]
+async fn a_guarded_scratch_database_is_dropped_when_its_owner_panics() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
+    let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
+    let admin = admin_pool(&options).await;
+    let scratch = format!("achilles_tmpl_guard_scratch_{}", Uuid::now_v7().simple());
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{scratch}\"")))
+        .execute(&admin)
+        .await
+        .expect("create the scratch database");
+    let (recorded, rx) = tokio::sync::oneshot::channel();
+    let handle = tokio::spawn({
+        let options = options.clone();
+        let scratch = scratch.clone();
+        async move {
+            let mut guard = DbGuard::new(options);
+            guard.track(scratch.clone());
+            let _ = recorded.send(scratch);
+            panic!("simulated failure with a guarded scratch database");
+        }
+    });
+    let name = rx
+        .await
+        .expect("the spawned task records its database name");
+    assert!(handle.await.is_err(), "the spawned task must panic");
+    assert!(
+        !database_exists(&admin, &name).await,
+        "scratch database {name} was left behind by a panicking owner"
+    );
+    admin.close().await;
+}
+
+/// Cleanup drops each database on its own: a name whose drop fails (here an invalid
+/// identifier, a SQL syntax error) must not skip the next one, on the `Drop` path and on
+/// the explicit `drop_all` path alike.
+#[tokio::test]
+async fn a_failed_drop_does_not_skip_the_next_database() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
+    let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
+    let admin = admin_pool(&options).await;
+    let victims = [
+        format!("achilles_test_guard_victim_{}", Uuid::now_v7().simple()),
+        format!("achilles_test_guard_victim_{}", Uuid::now_v7().simple()),
+    ];
+    for victim in &victims {
+        sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{victim}\"")))
+            .execute(&admin)
+            .await
+            .expect("create the guard victim database");
+    }
+    {
+        let mut guard = DbGuard::new(options.clone());
+        guard.track("invalid\"name");
+        guard.track(victims[0].clone());
+        // The guard drops here, while unwinding would: the invalid first name fails,
+        // the victim after it must still be dropped.
+    }
+    assert!(
+        !database_exists(&admin, &victims[0]).await,
+        "database {} survived a failed drop before it (Drop path)",
+        victims[0]
+    );
+    let mut guard = DbGuard::new(options.clone());
+    guard.track("invalid\"name");
+    guard.track(victims[1].clone());
+    let failures = guard.drop_all(&admin).await;
+    guard.disarm();
+    assert_eq!(
+        failures.len(),
+        1,
+        "only the invalid name fails: {failures:?}"
+    );
+    assert!(
+        !database_exists(&admin, &victims[1]).await,
+        "database {} survived a failed drop before it (drop_all path)",
+        victims[1]
+    );
+    admin.close().await;
 }
