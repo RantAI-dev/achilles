@@ -14,6 +14,7 @@ import {
   listPage,
   markAllRead,
   markOneRead,
+  nextNotificationById,
   nextNotificationEvent,
   NOTIFICATION_KEYS,
   type Notification,
@@ -261,13 +262,24 @@ describeContract("notifications", (target) => {
       const all = await nextNotificationEvent(mine, "notification.read");
       expect(all.data as unknown).toEqual({ ids: null, upToOccurredAt: null, unreadCount: 0 });
       // Same-consumer sentinels, one per checked socket: each DM below makes a notification
-      // through the same consumer, later in its cursor order than every row above, and each
-      // frame is consumed as it arrives.
+      // through the same consumer, later in its cursor order than every row above. Each wait
+      // matches its sentinel's own id, so a leaked frame stays buffered for the assertions.
       await say(target(), recipient, dm.id, "sentinel");
-      await nextNotificationEvent(theirs, "notification.created");
+      const theirsNotes = await waitForNotifications(target(), sender, (l) =>
+        l.some((n) => n.kind === "chat_dm" && n.target?.id === dm.id && n.preview === "sentinel"),
+      );
+      const theirsSentinel = theirsNotes.find((n) => n.kind === "chat_dm" && n.target?.id === dm.id && n.preview === "sentinel");
+      if (!theirsSentinel) throw new Error("sender sentinel notification not found");
+      await nextNotificationById(theirs, theirsSentinel.id);
       const ownerDm = await json<Conversation>(await openDm(target(), sender, "dm", org.owner.userId), 201);
       await say(target(), sender, ownerDm.id, "sentinel");
-      await nextNotificationEvent(admin, "notification.created");
+      const ownerNotes = await waitForNotifications(target(), org.owner, (l) =>
+        l.some((n) => n.kind === "chat_dm" && n.target?.id === ownerDm.id),
+      );
+      const ownerSentinel = ownerNotes.find((n) => n.kind === "chat_dm" && n.target?.id === ownerDm.id);
+      if (!ownerSentinel) throw new Error("owner sentinel notification not found");
+      await nextNotificationById(admin, ownerSentinel.id);
+      expect(notificationFrames(theirs)).toEqual([]);
       expect(notificationFrames(admin)).toEqual([]);
     } finally {
       mine.close();
