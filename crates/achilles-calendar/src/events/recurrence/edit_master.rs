@@ -35,7 +35,7 @@ use super::holds::{
     RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
     lock_rooms_for_diff, wanted_holds_for_series,
 };
-use super::tombstones::occurring_keys;
+use super::tombstones::{occurring_keys, sync_tombstone_attendees};
 use super::{
     compute_recurrence_end_at, existing_values_from_row, format_opt_ts, format_wall_clock,
     parse_row_instance_key, series_start_from_validated, shift_existing_values_to_occurrence,
@@ -209,6 +209,8 @@ pub(super) async fn update_master_all(
             &valid.attendee_ids,
         )
         .await?;
+        // Cancelled occurrences show to the series' attendees, so they follow the master's set.
+        sync_tombstone_attendees(&mut *tx, caller.org_id, master.id).await?;
     }
 
     if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {
@@ -691,6 +693,8 @@ pub(super) async fn update_master_following(
             .execute(&mut **tx)
             .await?;
         }
+        // The re-parented tombstones show to the new series' attendees, not the old master's.
+        sync_tombstone_attendees(&mut *tx, caller.org_id, new_master_id).await?;
     }
 
     if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {

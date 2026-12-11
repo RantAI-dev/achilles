@@ -1,10 +1,50 @@
-//! Which cancellation tombstones still hide an occurrence of a series.
+//! Which cancellation tombstones still hide an occurrence of a series, and who they are shown to.
 
 use std::collections::HashSet;
 
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use sqlx::PgConnection;
+use uuid::Uuid;
 
 use super::super::rrule::{Occurrence, Rule, SeriesStart, Window, expand};
+
+/// Gives every cancelled occurrence of `master_id` the master's attendee rows: a user the master
+/// dropped loses the row, a user the master added gets one at the master's answer, and a user who
+/// stays keeps the answer the occurrence already has.
+pub(super) async fn sync_tombstone_attendees(
+    tx: &mut PgConnection,
+    org_id: Uuid,
+    master_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM calendar_event_attendees a \
+         USING calendar_events t \
+         WHERE a.event_id = t.id AND t.org_id = $1 AND t.series_id = $2 \
+           AND t.cancelled_at IS NOT NULL \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM calendar_event_attendees m \
+               WHERE m.event_id = $2 AND m.user_id = a.user_id)",
+    )
+    .bind(org_id)
+    .bind(master_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO calendar_event_attendees \
+             (id, org_id, event_id, user_id, rsvp, created_at, updated_at) \
+         SELECT gen_random_uuid(), $1, t.id, m.user_id, m.rsvp, now(), now() \
+         FROM calendar_events t \
+         JOIN calendar_event_attendees m ON m.event_id = $2 \
+         WHERE t.org_id = $1 AND t.series_id = $2 AND t.cancelled_at IS NOT NULL \
+         ON CONFLICT (event_id, user_id) DO NOTHING",
+    )
+    .bind(org_id)
+    .bind(master_id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
 
 /// Returns the keys that are occurrences of the series defined by `rule` and `start`.
 ///
