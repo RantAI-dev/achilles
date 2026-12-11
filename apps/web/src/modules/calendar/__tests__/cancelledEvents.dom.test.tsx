@@ -259,13 +259,15 @@ describe('cancelled events in the calendar views', () => {
     const user = userEvent.setup();
 
     // Month chip: the start time stays at every width, exactly as on a live chip,
-    // and the truncated title still gets the remaining space.
+    // and the truncated title still gets the remaining space. At phone widths the
+    // time gives way before the marker, so it can shrink instead of pushing the
+    // shrink-0 badge off the chip.
     await user.click(screen.getByRole('button', { name: 'Month' }));
     const monthTitle = await screen.findByText(longTitle);
     const monthChip = monthTitle.closest('button');
     expect(monthChip?.className).toContain('@container');
     const monthTime = screen.getByText('10:00');
-    expect(monthTime.className).toContain('shrink-0');
+    expect(monthTime.className).toContain('min-w-0');
     expect(monthTime.className).not.toContain('hidden');
     const monthBadge = screen.getAllByText('Cancelled').find((b) => monthChip?.contains(b));
     expect(monthBadge).toBeTruthy();
