@@ -260,8 +260,14 @@ describeContract("notifications", (target) => {
       await json(await markAllRead(target(), recipient, null), 200);
       const all = await nextNotificationEvent(mine, "notification.read");
       expect(all.data as unknown).toEqual({ ids: null, upToOccurredAt: null, unreadCount: 0 });
-      await Bun.sleep(1500);
-      expect(notificationFrames(theirs)).toEqual([]);
+      // Same-consumer sentinels, one per checked socket: each DM below makes a notification
+      // through the same consumer, later in its cursor order than every row above, and each
+      // frame is consumed as it arrives.
+      await say(target(), recipient, dm.id, "sentinel");
+      await nextNotificationEvent(theirs, "notification.created");
+      const ownerDm = await json<Conversation>(await openDm(target(), sender, "dm", org.owner.userId), 201);
+      await say(target(), sender, ownerDm.id, "sentinel");
+      await nextNotificationEvent(admin, "notification.created");
       expect(notificationFrames(admin)).toEqual([]);
     } finally {
       mine.close();
