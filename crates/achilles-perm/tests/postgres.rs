@@ -15,7 +15,7 @@ use achilles_perm::{
     MemoryPermissionService, OrgId, PermError, PermissionService, PgPermissionService,
     PgTupleWriter, SubjectType, Tuple, TupleSubject, Userset,
 };
-use pg::{TestDb, build_template};
+use pg::{DbGuard, TestDb, build_template};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Row};
 use std::str::FromStr;
@@ -521,6 +521,11 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .execute(&admin_a)
         .await
         .expect("create the scratch database");
+    // The guard owns the scratch database from here, and the synthetic template once its
+    // name exists: a panic anywhere below drops both while unwinding, and the explicit
+    // cleanup near the end disarms it after dropping each name on its own.
+    let mut guard = DbGuard::new(options.clone());
+    guard.track(scratch.clone());
     let other = options.clone().database(&scratch);
     let admin_b = PgPoolOptions::new()
         .max_connections(1)
@@ -528,6 +533,7 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .await
         .expect("connect to the scratch database");
     let name = format!("achilles_tmpl_race_{}", Uuid::now_v7().simple());
+    guard.track(name.clone());
     // The sleep keeps both builds open at once, so the rename race really happens.
     let files = vec![
         (
@@ -586,27 +592,17 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .filter(|db: &String| db.starts_with(&prefix))
         .collect();
     // Drop everything before the leftover assert and resume_unwind, so a failing builder or a
-    // leftover build database leaves nothing behind.
+    // leftover build database leaves nothing behind. Each name drops on its own: one failed
+    // drop is reported after all of them ran, never skipping the rest.
     for leftover in &leftovers {
-        sqlx::raw_sql(AssertSqlSafe(format!(
-            "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
-        )))
-        .execute(&admin_a)
-        .await
-        .expect("drop a build database left behind");
+        guard.track(leftover.clone());
     }
-    sqlx::raw_sql(AssertSqlSafe(format!(
-        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-    )))
-    .execute(&admin_a)
-    .await
-    .expect("drop the synthetic template");
-    sqlx::raw_sql(AssertSqlSafe(format!(
-        "DROP DATABASE IF EXISTS \"{scratch}\" WITH (FORCE)"
-    )))
-    .execute(&admin_a)
-    .await
-    .expect("drop the scratch database");
+    let failures = guard.drop_all(&admin_a).await;
+    guard.disarm();
+    assert!(
+        failures.is_empty(),
+        "drop a race test database: {failures:?}"
+    );
     assert!(
         leftovers.is_empty(),
         "build databases left behind: {leftovers:?}"
@@ -637,6 +633,11 @@ async fn a_builder_whose_migration_fails_drops_its_own_build_database() {
         .await
         .expect("connect to TEST_DATABASE_URL");
     let name = format!("achilles_tmpl_broken_{}", Uuid::now_v7().simple());
+    // The guard owns the synthetic template name from here; the builder owns its `_b_`
+    // build (and drops it while unwinding if it panics). A panic in this test before the
+    // explicit cleanup below still drops everything tracked so far.
+    let mut guard = DbGuard::new(options.clone());
+    guard.track(name.clone());
     let files = vec![
         (
             "001_marker.sql".to_owned(),
@@ -666,20 +667,16 @@ async fn a_builder_whose_migration_fails_drops_its_own_build_database() {
         .filter(|db: &String| db.starts_with(&name))
         .collect();
     // The drops run before every assert, so even a failing run leaves nothing behind.
+    // Each name drops on its own: one failed drop never skips the rest.
     for leftover in &leftovers {
-        sqlx::raw_sql(AssertSqlSafe(format!(
-            "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
-        )))
-        .execute(&admin)
-        .await
-        .expect("drop a build database left behind");
+        guard.track(leftover.clone());
     }
-    sqlx::raw_sql(AssertSqlSafe(format!(
-        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-    )))
-    .execute(&admin)
-    .await
-    .expect("drop the synthetic template");
+    let failures = guard.drop_all(&admin).await;
+    guard.disarm();
+    assert!(
+        failures.is_empty(),
+        "drop a broken-build test database: {failures:?}"
+    );
     assert!(panicked, "the failed migration must fail the builder");
     assert!(
         leftovers.is_empty(),
