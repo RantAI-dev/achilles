@@ -144,8 +144,8 @@ function cancelWholeSeries(events: Map<string, CalendarEventRecord>, master: Cal
   }
 }
 
-function attendeeKey(ev: CalendarEventRecord): string {
-  return ev.attendees.map((a) => a.userId).sort().join(',');
+function nonOrganizerAttendeeKey(ev: CalendarEventRecord): string {
+  return [...new Set(ev.attendees.filter((a) => a.userId !== ev.organizerId).map((a) => a.userId))].sort().join(',');
 }
 
 /**
@@ -368,10 +368,10 @@ export function handleSeriesPatch(
       }
     }
     event.rrule = next?.ok ? next.text : null;
-    const attendeesBefore = attendeeKey(event);
+    const attendeesBefore = nonOrganizerAttendeeKey(event);
     applyValidated(event, v, now);
-    // Like the server, tombstones follow the series only when its attendee set changed.
-    if (attendeeKey(event) !== attendeesBefore) syncTombstoneAttendees(events, event);
+    // Like the server, tombstones follow the series only when its non-organizer attendee set changed.
+    if (nonOrganizerAttendeeKey(event) !== attendeesBefore) syncTombstoneAttendees(events, event);
     ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
     return respond(event);
   }
