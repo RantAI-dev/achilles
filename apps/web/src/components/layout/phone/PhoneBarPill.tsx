@@ -15,6 +15,15 @@ export const UnreadBadge: React.FC<{ count: number }> = ({ count }) =>
     </span>
   ) : null;
 
+/** The same count inside a row of text. */
+export const UnreadCount: React.FC<{ count: number; label: string }> = ({ count, label }) =>
+  count > 0 ? (
+    <span className="h-[18px] min-w-[18px] px-[5px] grid shrink-0 place-items-center rounded-full bg-badge text-badge-foreground text-[11px] font-semibold leading-none tabular-nums">
+      {numberFormat.format(count)}
+      <span className="sr-only"> {label}</span>
+    </span>
+  ) : null;
+
 export const unreadLabel = (label: string, n: number) => (n > 0 ? `${label}, ${numberFormat.format(n)} unread` : label);
 
 export const barItemMeta = (id: BarItem) => (id === 'search' ? { label: 'Search', Icon: Search } : RAIL_ITEMS[id]);
