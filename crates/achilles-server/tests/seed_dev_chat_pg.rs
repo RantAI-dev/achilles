@@ -466,6 +466,22 @@ fn copy_all_fixtures() -> PathBuf {
     dir
 }
 
+const TEST_S3_VARS: [&str; 4] = [
+    "TEST_S3_ENDPOINT",
+    "TEST_S3_BUCKET",
+    "TEST_S3_ACCESS_KEY_ID",
+    "TEST_S3_SECRET_ACCESS_KEY",
+];
+
+/// The `TEST_S3_*` variables that are unset, in the order `test_s3_vars` reads them.
+fn missing_test_s3_vars() -> Vec<&'static str> {
+    TEST_S3_VARS
+        .iter()
+        .copied()
+        .filter(|name| std::env::var(name).is_err())
+        .collect()
+}
+
 /// The S3 variables the binary gets, from the TEST_S3_* variables scripts/contract.sh uses.
 fn test_s3_vars() -> Vec<(&'static str, String)> {
     let var = |name: &str| {
@@ -555,6 +571,21 @@ async fn room_media_audit_ids(pool: &PgPool) -> Vec<String> {
 
 #[tokio::test]
 async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing() {
+    let missing = missing_test_s3_vars();
+    if !missing.is_empty() {
+        // In CI the missing variable must stay a panic, never a silent skip.
+        if std::env::var_os("CI").is_some() {
+            panic!(
+                "{} must be set for the room photo test; run scripts/check.sh --part contract",
+                missing[0]
+            );
+        }
+        eprintln!(
+            "skipping room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing: missing {}",
+            missing.join(", ")
+        );
+        return;
+    }
     let db = TestDb::new().await;
     let dir = copy_all_fixtures();
     let dir_str = dir.to_str().expect("temp path").to_owned();
