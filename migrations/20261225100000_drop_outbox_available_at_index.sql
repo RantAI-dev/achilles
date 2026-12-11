@@ -3,7 +3,10 @@
 -- idx_outbox_events_pending_id in id order and a retry only updates available_at, which the new
 -- index carries as its second column. Dropping this index stops every pending insert from
 -- maintaining a second pending index. CONCURRENTLY drops it without blocking writes and cannot
--- run inside a transaction block, hence no-transaction. To recover from a failed drop, start the
--- server again: sqlx records the migration only after the drop succeeds, so a leftover index is
--- dropped by re-running the migration.
-DROP INDEX CONCURRENTLY idx_outbox_events_available_at_id;
+-- run inside a transaction block, hence no-transaction. IF EXISTS makes a rerun safe: under
+-- no-transaction sqlx runs this statement and then its _sqlx_migrations INSERT separately, so a
+-- crash between them can leave the index dropped with no migration row, and the next run must
+-- not fail on the missing index.
+-- Recovery: the server never runs migrations at start, so after a failed run fix the cause and
+-- run `achilles-server migrate` again (or deploy again); a leftover index is dropped by that rerun.
+DROP INDEX CONCURRENTLY IF EXISTS idx_outbox_events_available_at_id;
