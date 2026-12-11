@@ -122,7 +122,8 @@ describe('demo POST /v1/meetings/{id}/participants', () => {
     expect(body.participants.filter((p) => p.userId === invitee.userId)).toEqual([
       { userId: invitee.userId, participantId: seatId, role: 'participant', admissionState: 'admitted', isConnected: false },
     ]);
-    expect(rosterFrames(inviteeFrames)).toHaveLength(1);
+    // One frame for the kick and one for the re-invite.
+    expect(rosterFrames(inviteeFrames)).toHaveLength(2);
     expect(addedAudits()).toHaveLength(1);
     const reinvite = store.notifications.rows.filter((r) => r.kind === 'meeting_invited' && r.recipientId === invitee.userId);
     expect(reinvite).toHaveLength(1);

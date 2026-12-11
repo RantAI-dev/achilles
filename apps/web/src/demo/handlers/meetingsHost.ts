@@ -250,6 +250,7 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
 
   ctx.store.meetings.emitHostAction(meeting.id, { kind: 'kick', userId: target.userId });
   ctx.store.meetings.emitRosterChange(meeting.id);
+  publishMeetingRosterChangedToAll(ctx.store, meeting);
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
 }
 

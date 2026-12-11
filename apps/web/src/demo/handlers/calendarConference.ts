@@ -1,7 +1,7 @@
 // "Add Achilles Meeting" for calendar events (docs/calendar-meetings.md "Calendar"). A meeting is made by the
 // server, never by the client: the organizer posts to the event, the demo provisions a meeting in the demo
 // meetings store, and every occurrence of the series shows its link. Cancelling the event or clearing the link ends it.
-import { publishMeetingStatusChanged } from '../meetingStatusEvents';
+import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { DemoStore } from '../store';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
 import { type CalendarEventRecord, newCalendarId, parseCalendarPathUuid, requireCalendarCaller } from '../calendarStore';
@@ -97,8 +97,10 @@ export function endEventMeeting(store: DemoStore, meetingId: string): void {
 function syncRoster(store: DemoStore, rec: CalendarEventRecord, meetingId: string): void {
   const meeting = store.meetings.meetings.get(meetingId);
   if (!meeting || meeting.status === 'ended') return;
+  let addedAny = false;
   for (const a of rec.attendees) {
     if (a.userId === rec.organizerId || meeting.participants.some((p) => p.userId === a.userId)) continue;
+    addedAny = true;
     meeting.participants.push({
       id: newCalendarId(),
       orgId: rec.orgId,
@@ -110,6 +112,7 @@ function syncRoster(store: DemoStore, rec: CalendarEventRecord, meetingId: strin
     });
   }
   meeting.updatedAt = store.nowIso();
+  if (addedAny) publishMeetingRosterChangedToAll(store, meeting);
 }
 
 /**
