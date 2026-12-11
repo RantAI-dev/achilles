@@ -153,7 +153,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                 width: widthStyle,
               }}
               onClick={(e) => e.stopPropagation()}
-              className={`absolute z-10 rounded-[5px] pl-2.5 pr-2 text-left transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer ${
+              className={`@container absolute z-10 rounded-[5px] pl-2.5 pr-2 text-left transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer ${
                 isShortCard ? 'py-0.5' : isDayView && !isMultiHourDay ? 'py-1' : 'py-1.5'
               } ${
                 isBusyOnly

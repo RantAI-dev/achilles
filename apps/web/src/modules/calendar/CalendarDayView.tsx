@@ -178,7 +178,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                     <span className={`min-w-0 truncate ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}>
                       {ev.title}
                     </span>
-                    {cancelled && <CancelledEventBadge />}
+                    {cancelled && <CancelledEventBadge wordAlways />}
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Positioner side="bottom" sideOffset={6} align="start" className="z-40">

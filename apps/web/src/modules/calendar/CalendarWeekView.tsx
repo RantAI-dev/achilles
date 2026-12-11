@@ -195,7 +195,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                         onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                       >
                         <Popover.Trigger
-                          className={`flex w-full min-w-0 items-center gap-1 rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
+                          className={`@container flex w-full min-w-0 items-center gap-1 rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                         >
                           <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />
                           <span className={`min-w-0 flex-1 truncate ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}>

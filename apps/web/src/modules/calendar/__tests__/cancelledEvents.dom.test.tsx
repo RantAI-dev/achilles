@@ -211,7 +211,7 @@ describe('cancelled events in the calendar views', () => {
     expect(screen.getByRole('button', { name: 'Remove from my calendar' })).toBeTruthy();
   });
 
-  it('keeps the cancelled marker visible beside a truncated long title in every view', async () => {
+  it('keeps the cancelled marker beside a truncated title in week-timed, week all-day, month and day all-day chips', async () => {
     const longTitle = 'Quarterly planning retrospective cancellation drill for the whole platform team';
     await setupCancelled({
       events: () => [
@@ -242,16 +242,31 @@ describe('cancelled events in the calendar views', () => {
     expect(title.contains(badge!)).toBe(false);
     expect(badge!.closest('.truncate')).toBeNull();
     expect(badge!.parentElement?.className).toContain('shrink-0');
+    // The word itself appears once the chip is wide enough to hold it.
+    expect(badge!.className).toContain('@min-[9rem]:not-sr-only');
+
+    // Week all-day chip: the same flex contract inside its column container.
+    const weekAllDayTitle = screen.getByText('All-day retrospective cancellation drill for the whole platform');
+    expect(weekAllDayTitle.className).toContain('truncate');
+    expect(weekAllDayTitle.className).toContain('min-w-0');
+    const weekAllDayChip = weekAllDayTitle.closest('button');
+    expect(weekAllDayChip?.className).toContain('@container');
+    const weekAllDayBadge = screen.getAllByText('Cancelled').find((b) => weekAllDayChip?.contains(b));
+    expect(weekAllDayBadge).toBeTruthy();
+    expect(weekAllDayTitle.contains(weekAllDayBadge!)).toBe(false);
+    expect(weekAllDayBadge!.parentElement?.className).toContain('shrink-0');
 
     const user = userEvent.setup();
 
-    // Month chip: at narrow cell widths the time yields (container query) so the
-    // title and marker keep their space instead of the marker replacing the title.
+    // Month chip: the start time stays at every width, exactly as on a live chip,
+    // and the truncated title still gets the remaining space.
     await user.click(screen.getByRole('button', { name: 'Month' }));
     const monthTitle = await screen.findByText(longTitle);
     const monthChip = monthTitle.closest('button');
     expect(monthChip?.className).toContain('@container');
-    expect(screen.getByText('10:00').className).toContain('@max-[8rem]:hidden');
+    const monthTime = screen.getByText('10:00');
+    expect(monthTime.className).toContain('shrink-0');
+    expect(monthTime.className).not.toContain('hidden');
     const monthBadge = screen.getAllByText('Cancelled').find((b) => monthChip?.contains(b));
     expect(monthBadge).toBeTruthy();
     expect(monthTitle.contains(monthBadge!)).toBe(false);
