@@ -92,7 +92,7 @@ pub(crate) async fn cancel_scoped_once(
 
     if row.series_id.is_some() {
         sqlx::query(
-            "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
+            "UPDATE calendar_events SET cancelled_at = now(), cancelled_by_id = $3, updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(caller.org_id)
@@ -129,7 +129,7 @@ pub(crate) async fn cancel_scoped_once(
 
     if row.rrule.is_none() {
         sqlx::query(
-            "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
+            "UPDATE calendar_events SET cancelled_at = now(), cancelled_by_id = $3, updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(caller.org_id)
@@ -235,7 +235,7 @@ pub(crate) async fn cancel_scoped_once(
                 return Ok(());
             }
             sqlx::query(
-                "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
+                "UPDATE calendar_events SET cancelled_at = now(), cancelled_by_id = $3, updated_at = now() \
                  WHERE org_id = $1 AND id = $2",
             )
             .bind(caller.org_id)
@@ -304,7 +304,7 @@ pub(crate) async fn cancel_scoped_once(
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
+                "UPDATE calendar_events SET cancelled_at = now(), cancelled_by_id = $3, updated_at = now() \
                  WHERE org_id = $1 AND id = $2",
             )
             .bind(caller.org_id)
@@ -432,7 +432,7 @@ async fn cancel_master_all(
     audit_meta: serde_json::Value,
 ) -> Result<(), CalendarError> {
     sqlx::query(
-        "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
+        "UPDATE calendar_events SET cancelled_at = now(), cancelled_by_id = $3, updated_at = now() \
          WHERE org_id = $1 AND (id = $2 OR (series_id = $2 AND cancelled_at IS NULL))",
     )
     .bind(caller.org_id)

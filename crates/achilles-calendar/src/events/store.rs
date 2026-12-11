@@ -404,7 +404,7 @@ macro_rules! select_event_sql {
                     to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
                     to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                     to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                    e.cancelled_by AS cancelled_by_id, \
+                    e.cancelled_by_id AS cancelled_by_id, \
                     cb.display_name AS cancelled_by_display_name, \
                     to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                     to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
@@ -413,7 +413,7 @@ macro_rules! select_event_sql {
                     CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, m.reminder_minutes) END AS reminder_minutes \
              FROM calendar_events e \
              JOIN users u ON u.id = e.organizer_id \
-             LEFT JOIN users cb ON cb.id = e.cancelled_by \
+             LEFT JOIN users cb ON cb.id = e.cancelled_by_id \
              LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
              WHERE e.org_id = $1 AND e.id = $2",
             $suffix

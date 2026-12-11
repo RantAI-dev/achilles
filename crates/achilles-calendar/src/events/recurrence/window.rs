@@ -212,7 +212,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                  )) \
              )",
                 "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
-             LEFT JOIN users cb ON cb.id = e.cancelled_by"
+             LEFT JOIN users cb ON cb.id = e.cancelled_by_id"
                     .to_owned(),
                 '4',
                 '5',
@@ -221,7 +221,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                 "AND e.cancelled_at IS NULL",
                 "FROM calendar_events e \
              JOIN users u ON u.id = e.organizer_id \
-             LEFT JOIN users cb ON cb.id = e.cancelled_by \
+             LEFT JOIN users cb ON cb.id = e.cancelled_by_id \
              CROSS JOIN LATERAL ( \
                  SELECT e.organizer_id AS owner_id \
                  WHERE e.organizer_id = ANY($2) \
@@ -241,7 +241,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                  WHERE a.event_id = e.id AND a.user_id = $2 \
              ))",
                 "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
-             LEFT JOIN users cb ON cb.id = e.cancelled_by"
+             LEFT JOIN users cb ON cb.id = e.cancelled_by_id"
                     .to_owned(),
                 '3',
                 '4',
@@ -270,7 +270,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                 to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
                 to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                 to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                e.cancelled_by AS cancelled_by_id, \
+                e.cancelled_by_id AS cancelled_by_id, \
                 cb.display_name AS cancelled_by_display_name, \
                 to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
@@ -320,7 +320,7 @@ pub(crate) async fn list_events_with_recurrence(
                 to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
                 to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                 to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                e.cancelled_by AS cancelled_by_id, \
+                e.cancelled_by_id AS cancelled_by_id, \
                 cb.display_name AS cancelled_by_display_name, \
                 to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
@@ -329,7 +329,7 @@ pub(crate) async fn list_events_with_recurrence(
                 CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, m.reminder_minutes) END AS reminder_minutes \
          FROM calendar_events e \
          JOIN users u ON u.id = e.organizer_id \
-         LEFT JOIN users cb ON cb.id = e.cancelled_by \
+         LEFT JOIN users cb ON cb.id = e.cancelled_by_id \
          LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
          WHERE e.org_id = $1 \
            AND e.rrule IS NULL \
