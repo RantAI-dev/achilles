@@ -20,7 +20,7 @@ export interface PageHeaderProps {
  * controls 32 px). 56 px tall with no rule under it: the table header draws the first line.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({ title, count, leading, children, className }) => (
-  <div className={cn('flex h-14 shrink-0 items-center gap-2 px-6', className)}>
+  <div className={cn('relative flex h-14 shrink-0 items-center gap-2 px-6', className)}>
     <div className="flex min-w-0 items-center gap-2">
       {leading}
       <h1 className="truncate text-lg font-semibold tracking-[-0.02em] text-foreground">{title}</h1>

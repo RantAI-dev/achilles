@@ -26,6 +26,8 @@ import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskBoard } from './TaskBoard';
 import { SprintBar, TaskBacklog } from './TaskSprints';
 import { TaskTimeline } from './TaskTimeline';
+import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from './PhoneTaskList';
+import { useIsPhone } from '../../lib/phone';
 import { TriageEmpty, TriageIdle, TriageQueue, TriageReview } from './TaskTriage';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
@@ -182,6 +184,8 @@ export const TasksModule: React.FC = () => {
     getUserById,
     showToast,
   } = useAchilles();
+  const isPhone = useIsPhone();
+  const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
   const calSettings = useOrgCalendarSettings();
 
   const holidayByDate = useMemo(
@@ -431,7 +435,8 @@ export const TasksModule: React.FC = () => {
       // My Tasks scope excludes Epic parent containers
       if (t.issueType === 'epic') return false;
       if (tasksFilter === 'completed') return t.completed;
-      if (t.completed && myView === 'list') return false;
+      // The phone has one list, whatever view a wider screen was left on.
+      if (t.completed && (myView === 'list' || isPhone)) return false;
       if (tasksFilter === 'all') return true;
       return getTaskDateBucket(t.dueDate, t.completed, t.status) === tasksFilter;
     });
@@ -448,6 +453,7 @@ export const TasksModule: React.FC = () => {
     scopedProject,
     tasksFilter,
     myView,
+    isPhone,
   ]);
 
   // Project scope metrics & slices
@@ -610,7 +616,8 @@ export const TasksModule: React.FC = () => {
       setTasksFilter('today');
     }
     setQuickTitle('');
-    setSelectedTaskId(id);
+    // On a phone the detail would cover the list, where the next one may be typed.
+    if (!isPhone) setSelectedTaskId(id);
     showToast(
       'Issue created',
       targetProj
@@ -726,13 +733,47 @@ export const TasksModule: React.FC = () => {
     return computeTimelineWindow(ranges);
   }, [projectSprints, timelineGroups]);
 
+  // My tasks on a phone is one grouped list; group by Status stands in for the Board.
+  const phoneMy = isPhone && taskScope === 'my';
+
   const currentTabIsBoard =
     (taskScope === 'project' && projectView === 'board') ||
-    (taskScope === 'my' && myView === 'board');
+    (taskScope === 'my' && myView === 'board' && !phoneMy);
 
   const currentTabIsList =
     (taskScope === 'project' && projectView === 'list') ||
-    (taskScope === 'my' && myView === 'list');
+    (taskScope === 'my' && myView === 'list' && !phoneMy);
+
+  const narrowed =
+    searchQuery.trim() !== '' || tasksSourceFilter !== 'all' || issueTypeFilter !== 'all' || priorityFilter !== 'all' || assigneeFilter !== 'all';
+
+  const quickAdd = (
+    <form
+      onSubmit={handleQuickAdd}
+      className="flex h-11 items-center gap-2 rounded-md px-2.5 max-md:gap-[18px] max-md:pl-0 text-fg-3 transition-colors duration-150 hover:bg-hover focus-within:bg-hover"
+    >
+      <Plus className="h-4 w-4 shrink-0" />
+      <input
+        type="text"
+        value={quickTitle}
+        onChange={(e) => setQuickTitle(e.target.value)}
+        placeholder={
+          taskScope === 'project' && activeProject
+            ? `Quick-add an issue to ${activeProject.name}...`
+            : taskScope === 'my' && scopedProject
+              ? `Quick-add a task to ${scopedProject.name}...`
+              : 'Add a task...'
+        }
+        aria-label="Add a task"
+        className="flex-1 bg-transparent text-sm max-md:text-base text-foreground placeholder:text-fg-3 focus:outline-none"
+      />
+      {quickTitle.trim() && (
+        <Button type="submit" size="sm">
+          Add
+        </Button>
+      )}
+    </form>
+  );
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
@@ -788,6 +829,8 @@ export const TasksModule: React.FC = () => {
               { value: 'timeline', label: 'Timeline', icon: <GitBranch className="h-3.5 w-3.5" /> },
             ]}
           />
+        ) : phoneMy ? (
+          <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />
         ) : taskScope === 'my' ? (
           <SegmentedControl<MyViewTab>
             size="sm"
@@ -840,9 +883,9 @@ export const TasksModule: React.FC = () => {
             Report issue
           </Button>
         ) : (
-          <Button size="sm" onClick={openCreateIssueDialog} className="h-8 text-[13px]">
+          <Button size="sm" aria-label="New task" onClick={openCreateIssueDialog} className={phoneMy ? 'h-8 w-8 p-0' : 'h-8 text-[13px]'}>
             <Plus className="h-4 w-4" />
-            New task
+            {!phoneMy && 'New task'}
           </Button>
         )}
       </PageHeader>
@@ -1004,6 +1047,31 @@ export const TasksModule: React.FC = () => {
             />
           )}
 
+          {phoneMy && (
+            <>
+              <PhoneTaskList
+                tasks={filteredTasks}
+                projects={projects}
+                grouping={phoneGrouping}
+                onOpen={setSelectedTaskId}
+                onUpdate={updateTask}
+                empty={
+                  <>
+                    <span>
+                      {narrowed ? 'No tasks match this view.' : scopedProject ? `Nothing for you in ${scopedProject.name} here.` : 'Nothing here. Enjoy the quiet.'}
+                    </span>
+                    {scopedProject && (
+                      <Button variant="ghost" onClick={() => setActiveProjectScope(null)} className="h-10">
+                        Show all projects
+                      </Button>
+                    )}
+                  </>
+                }
+              />
+              {quickAdd}
+            </>
+          )}
+
           {/* LIST VIEW (My Tasks List OR Project List) */}
           {currentTabIsList && (
             <>
@@ -1028,31 +1096,7 @@ export const TasksModule: React.FC = () => {
                   )
                 }
               />
-              <form
-                onSubmit={handleQuickAdd}
-                className="flex h-11 items-center gap-2 rounded-md px-2.5 text-fg-3 transition-colors duration-150 hover:bg-hover focus-within:bg-hover"
-              >
-                <Plus className="h-4 w-4 shrink-0" />
-                <input
-                  type="text"
-                  value={quickTitle}
-                  onChange={(e) => setQuickTitle(e.target.value)}
-                  placeholder={
-                    taskScope === 'project' && activeProject
-                      ? `Quick-add an issue to ${activeProject.name}...`
-                      : taskScope === 'my' && scopedProject
-                        ? `Quick-add a task to ${scopedProject.name}...`
-                        : 'Add a task...'
-                  }
-                  aria-label="Add a task"
-                  className="flex-1 bg-transparent text-sm text-foreground placeholder:text-fg-3 focus:outline-none"
-                />
-                {quickTitle.trim() && (
-                  <Button type="submit" size="sm">
-                    Add
-                  </Button>
-                )}
-              </form>
+              {quickAdd}
             </>
           )}
 

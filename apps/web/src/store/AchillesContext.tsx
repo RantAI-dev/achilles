@@ -1217,9 +1217,9 @@ export const AchillesProvider: React.FC<{
   );
 
   const updateTask = useCallback(
-    (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
+    (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>): boolean => {
       const target = tasks.find((t) => t.id === taskId);
-      if (!target) return;
+      if (!target) return false;
       if (!canMutateTask(target)) {
         appendAudit(
           'PERMISSION',
@@ -1229,7 +1229,7 @@ export const AchillesProvider: React.FC<{
           'BLOCKED'
         );
         showToast('Access restricted', 'You do not have permission to edit this task.', 'info');
-        return;
+        return false;
       }
       if (patch.projectId && patch.projectId !== target.projectId) {
         const nextProj = projects.find((p) => p.id === patch.projectId);
@@ -1240,7 +1240,7 @@ export const AchillesProvider: React.FC<{
           currentUser.orgRole === 'guest'
         ) {
           showToast('Access restricted', 'You cannot move this task to that project.', 'info');
-          return;
+          return false;
         }
       }
       setTasks((prev) =>
@@ -1271,6 +1271,7 @@ export const AchillesProvider: React.FC<{
           return next;
         })
       );
+      return true;
     },
     [tasks, canMutateTask, projects, currentUser, teams, currentUserId, appendAudit, showToast]
   );
