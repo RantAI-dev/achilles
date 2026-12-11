@@ -36,26 +36,40 @@ strip_comments() { sed -e 's|/\*[^*]*\*/||g' -e 's|//.*$||' "$1"; }
 emit_reads() { # emit_reads <target> <file>: every tracked file at or under <target>
   awk -v t="$1" -v f="$2" '$0 == t || index($0, t "/") == 1 { print $0 " " f }' "$work/tracked"
 }
-{
-  while IFS= read -r file; do
-    tmp="$work/stripped.ts"
-    strip_comments "$root/$file" > "$tmp"
-    # Net one: leading "../" literals, resolved from the test file's directory. A target
-    # inside apps/web is the web part's own turf and needs no listing.
-    while IFS= read -r lit; do
-      target="$(realpath -m --relative-to="$root" "$root/$(dirname "$file")/${lit#/}")"
-      case "$target" in .|..|../*|apps/*) continue ;; esac
-      emit_reads "$target" "$file"
-    done < <(grep -oE "'/?(\.\./)+[A-Za-z0-9_.-][A-Za-z0-9_./-]*'|\"/?(\.\./)+[A-Za-z0-9_.-][A-Za-z0-9_./-]*\"" "$tmp" | tr -d "'\"")
-    # Net two: a top-level directory segment anywhere in the stripped text.
-    while IFS= read -r target; do
-      target="${target#[^A-Za-z0-9_.-]}"; target="${target%/}"
-      # Citations of a path that affects no part are not taken as a read.
-      grep -Eq "$NO_PATHS" <<<"$target" && continue
-      emit_reads "$target" "$file"
-    done < <(grep -oE "(^|[^A-Za-z0-9_.-])($tops)/[A-Za-z0-9_./-]*" "$tmp" || true)
-  done < <(grep -E '([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$' "$work/tracked" | grep '^apps/web/')
-} | sort -u -k1,1 >"$reads"
+# One file at a time, exactly as the serial loop used to do inline: both nets over its
+# stripped text, printing every read it names. Parallel workers share nothing but the tracked
+# list, so the sorted union is the same set the serial scan produced.
+scan_one() { # scan_one <file>
+  local file="$1" tmp target lit
+  tmp="$(mktemp "$work/stripped.XXXXXX")"
+  strip_comments "$root/$file" >"$tmp"
+  # Net one: leading "../" literals, resolved from the test file's directory. A target
+  # inside apps/web is the web part's own turf and needs no listing.
+  while IFS= read -r lit; do
+    target="$(realpath -m --relative-to="$root" "$root/$(dirname "$file")/${lit#/}")"
+    case "$target" in .|..|../*|apps/*) continue ;; esac
+    emit_reads "$target" "$file"
+  done < <(grep -oE "'/?(\.\./)+[A-Za-z0-9_.-][A-Za-z0-9_./-]*'|\"/?(\.\./)+[A-Za-z0-9_.-][A-Za-z0-9_./-]*\"" "$tmp" | tr -d "'\"")
+  # Net two: a top-level directory segment anywhere in the stripped text.
+  while IFS= read -r target; do
+    target="${target#[^A-Za-z0-9_.-]}"; target="${target%/}"
+    # Citations of a path that affects no part are not taken as a read.
+    grep -Eq "$NO_PATHS" <<<"$target" && continue
+    emit_reads "$target" "$file"
+  done < <(grep -oE "(^|[^A-Za-z0-9_.-])($tops)/[A-Za-z0-9_./-]*" "$tmp" || true)
+  rm -f "$tmp"
+}
+export -f strip_comments emit_reads scan_one
+export root work tops NO_PATHS
+# The scan forks several processes per test file, so files are scanned side by side (one worker
+# per core); a worker that dies fails the case below instead of silently losing its reads.
+web_reads_jobs="$(nproc 2>/dev/null || echo 4)"
+{ grep -E '([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$' "$work/tracked" | grep '^apps/web/'; } \
+  | tr '\n' '\0' \
+  | xargs -0 -P "$web_reads_jobs" -n 1 bash -c 'set -uo pipefail; scan_one "$1"' _ \
+  | sort -u -k1,1 >"$reads"
+scan_rc=$?
+[ "$scan_rc" = 0 ] || { echo "FAIL [scan] exited $scan_rc"; failures=$((failures + 1)); }
 while read -r f file; do
   if grep -Eq "$web_paths|$ALL_PATHS" <<<"$f"; then passed=$((passed + 1))
   else echo "FAIL [$file reads $f] add it to web_paths in scripts/check.sh"; failures=$((failures + 1)); fi
