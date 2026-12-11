@@ -437,7 +437,7 @@ async fn sync_existing_roster(
 
     if removed.is_empty() {
         if inserted_any {
-            crate::status_events::emit_roster_changed_to_all(&mut **tx, meeting.id)
+            crate::status_events::emit_roster_changed_to_all(tx, meeting.id)
                 .await
                 .map_err(meeting_err)?;
         }
@@ -501,7 +501,7 @@ async fn sync_existing_roster(
         }
     }
 
-    crate::status_events::emit_roster_changed_to_all(&mut **tx, meeting.id)
+    crate::status_events::emit_roster_changed_to_all(tx, meeting.id)
         .await
         .map_err(meeting_err)?;
 
