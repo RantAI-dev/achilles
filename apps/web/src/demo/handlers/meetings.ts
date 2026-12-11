@@ -12,6 +12,7 @@ import {
   rejectBody,
   trimWhitespace,
 } from '../http';
+import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import { DEMO_LIVEKIT_URL, signJoinToken } from '../meetingsJwt';
 import type {
   MeetingDetailResponse,
@@ -293,6 +294,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
     participants,
   };
   ctx.store.meetings.meetings.set(id, meeting);
+  publishMeetingStatusChanged(ctx.store, meeting);
 
   return jsonResponse(toMeetingDetailResponse(meeting), 201, ctx.requestId);
 }
@@ -430,6 +432,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   if (meeting.isLobbyEnabled && !isHost && participant.admissionState === 'pending') {
     participant.admissionState = 'waiting';
     meeting.updatedAt = nowIso;
+    publishMeetingRosterChangedToAll(ctx.store, meeting);
     return errorResponse('meeting_not_admitted', ctx.requestId);
   }
 
@@ -476,6 +479,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     meeting.emptySinceMs = nowMs;
     meeting.reapEpoch += 1;
     meeting.updatedAt = nowIso;
+    publishMeetingStatusChanged(ctx.store, meeting);
   } else if (meeting.status === 'live' && !ctx.store.meetings.anyConnected(meeting)) {
     meeting.emptySinceMs = nowMs;
     meeting.reapEpoch += 1;
