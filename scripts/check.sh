@@ -41,7 +41,32 @@ web_early() {
 # compile and the PostgreSQL tests a test that takes 2 s on an idle machine crossed it. The
 # production build has no timeout, so it runs in the early group under nice: alone after the tests
 # it added about 35 s to every gate.
-web_late() { scripts/web-test.sh; }
+# In --changed mode outside CI, only the web tests the change can affect run (the selector in
+# scripts/lib/web-select.mjs picks them; typecheck and build above still run in full, so breakage
+# outside the selection is caught there). Full runs and CI always run every file. CHECK_WEB_ALL=1
+# forces every file locally.
+web_late() {
+  if [ "$mode" != changed ] || [ "${CHECK_WEB_ALL:-}" = 1 ] || [ "${CI:-}" = true ]; then
+    scripts/web-test.sh
+    return
+  fi
+  local sel rc
+  sel="$(bun scripts/lib/web-select.mjs <<<"$files")"; rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "web-select: selector failed (exit $rc), so every web test file runs"
+    scripts/web-test.sh
+  elif [ "$sel" = ALL ]; then
+    scripts/web-test.sh
+  elif [ -n "$sel" ]; then
+    local picked
+    mapfile -t picked <<<"$sel"
+    echo "web-select: running ${#picked[@]} selected web test file(s):"
+    printf 'web-select:   %s\n' "${picked[@]}"
+    scripts/web-test.sh "${picked[@]}"
+  else
+    echo "web-select: no web test file is affected by this change, so none runs"
+  fi
+}
 # schema.gen.ts must be what openapi-typescript writes from openapi.json. A subshell keeps this
 # script's own EXIT trap.
 schema_current() (
@@ -333,7 +358,7 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
   # The contract runner's file checks, the size check's own cases and the rust part's paths. No -f
   # guard: a deleted test must fail the gate.
   if bash tests/scripts/contract_files_test.sh >"$log" 2>&1 && bash tests/scripts/file_size_test.sh >>"$log" 2>&1 \
-    && bash tests/scripts/rust_reads_test.sh >>"$log" 2>&1; then
+    && bash tests/scripts/web_select_test.sh >>"$log" 2>&1 && bash tests/scripts/rust_reads_test.sh >>"$log" 2>&1; then
     echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
   ran+=("scripts")
 
