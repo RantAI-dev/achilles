@@ -254,4 +254,25 @@ describe('demo recurrence parity fixes', () => {
     expect(store.auditLogs.length).toBe(before);
     expect([...store.calendar.events.values()].filter((e) => e.seriesId === master.id)).toEqual([]);
   });
+
+  test('a series edit whose attendee list includes the organizer is still a no-op', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const cookie = await login(fetch, ALEX.email);
+    const master = await createSeries(fetch, cookie, {
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+      attendeeIds: [JORDAN.id],
+    });
+    const before = store.auditLogs.length;
+    // The server drops the organizer from the request's list, so re-sending it changes nothing.
+    const res = await call(fetch, cookie, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'all',
+      attendeeIds: [ALEX.id, JORDAN.id],
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { id: string }).id).toBe(master.id);
+    expect(store.auditLogs.length).toBe(before);
+    expect([...store.calendar.events.values()].filter((e) => e.seriesId === master.id)).toEqual([]);
+  });
 });
