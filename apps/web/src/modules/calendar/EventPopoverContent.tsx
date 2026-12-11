@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Building2, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
+import { Building2, CalendarX, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
 import {
   achillesConferenceOf,
   useCalendarEvent,
   useCancelEvent,
+  useRemoveEventFromCalendar,
 } from '../../api/queries/useCalendar';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -28,6 +29,7 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { useActingCaller } from '../../store/useActingCaller';
+import { cancelledByLine, isCancelledEvent } from './cancelledEvent';
 
 interface BusyPopoverBodyProps {
   busy: CalendarBusyBlock;
@@ -94,6 +96,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   } = useAchilles();
 
   const cancelMutation = useCancelEvent();
+  const removeMutation = useRemoveEventFromCalendar();
   const recurrenceOn = useRecurrenceEnabled();
   const rsvpOn = useRsvpEnabled();
   const { canAccess } = useAccess();
@@ -101,14 +104,16 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   const callerId = useActingCaller().id;
   const isOrganizer = ev.organizerId === callerId;
   const myAttendee = ev.attendees.find((a) => a.userId === callerId);
-  // The organizer answers nothing; an invited attendee answers the event.
-  const showAnswer = rsvpOn && !isOrganizer && myAttendee !== undefined;
+  const cancelled = isCancelledEvent(ev);
+  const canRemove = cancelled && (isOrganizer || myAttendee !== undefined);
+  // The organizer answers nothing; an invited attendee answers the event. A cancelled event takes no answer.
+  const showAnswer = !cancelled && rsvpOn && !isOrganizer && myAttendee !== undefined;
   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
   const endHour = ev.startHour + ev.durationHours;
 
   // The event names its meeting; a viewer with the meetings door opens it in the Meetings module.
   const conf = achillesConferenceOf(ev.conference);
-  const canJoinMeeting = conf !== null && canAccess('meetings');
+  const canJoinMeeting = !cancelled && conf !== null && canAccess('meetings');
 
   const linkedAgenda = ev.agendaDocId ? assets.find((a) => a.id === ev.agendaDocId) : undefined;
   const canOpenAgenda = linkedAgenda
@@ -125,6 +130,15 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
       onClose();
     } catch (err) {
       showToast('Could not cancel event', formatMutationError(err), 'info');
+    }
+  };
+
+  const handleRemoveFromCalendar = async () => {
+    try {
+      await removeMutation.mutateAsync(ev.id);
+      onClose();
+    } catch (err) {
+      showToast('Could not remove event from your calendar', formatMutationError(err), 'info');
     }
   };
 
@@ -146,7 +160,11 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
           <span className="text-xs font-semibold uppercase tracking-wider text-primary">
             {ev.layer} Calendar
           </span>
-          <h3 className="text-sm font-semibold text-foreground mt-0.5 leading-snug">{ev.title}</h3>
+          <h3
+            className={`text-sm font-semibold text-foreground mt-0.5 leading-snug ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
+          >
+            {ev.title}
+          </h3>
         </div>
         <Tooltip content="Close">
           <Popover.Close
@@ -163,6 +181,9 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
           ? `All day · ${formatShortDate(ev.date)}${ev.endDate !== ev.date ? ` – ${formatShortDate(ev.endDate)}` : ''}`
           : `${formatShortDate(ev.date)} · ${formatHour(ev.startHour)}–${formatHour(endHour)} (${Number(ev.durationHours.toFixed(1))}h)`}
       </p>
+      {cancelled && (
+        <p className="mt-1 text-xs font-medium text-muted-foreground">{cancelledByLine(ev)}</p>
+      )}
       {isSeriesOccurrence(ev) && (
         <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
           <Repeat className="h-3 w-3 shrink-0" aria-hidden />
@@ -212,7 +233,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
 
       {showAnswer && myAttendee && <EventRsvpBar event={ev} answer={myAttendee.rsvp} />}
 
-      {(canJoinMeeting || canOpenAgenda || isOrganizer) && (
+      {(canJoinMeeting || canOpenAgenda || isOrganizer || canRemove) && (
         <div className="mt-3.5 pt-3 border-t border-border flex items-center gap-2 flex-wrap">
           {canJoinMeeting && conf && (
             <Button
@@ -242,7 +263,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
               Agenda
             </Button>
           )}
-          {isOrganizer && (
+          {isOrganizer && !cancelled && (
             <>
               <Button
                 variant="outline"
@@ -266,6 +287,18 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
                 {cancelMutation.isPending ? 'Cancelling…' : 'Cancel Event'}
               </Button>
             </>
+          )}
+          {canRemove && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex-1"
+              disabled={removeMutation.isPending}
+              onClick={() => void handleRemoveFromCalendar()}
+            >
+              <CalendarX className="h-3.5 w-3.5" />
+              {removeMutation.isPending ? 'Removing…' : 'Remove from my calendar'}
+            </Button>
           )}
         </div>
       )}

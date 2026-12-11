@@ -8,6 +8,7 @@ import type { AgentAuditEntry, AgentDefinition, ApprovalRequest, TaskProject, Us
 import { ApprovalQuickActions } from '../approvals/ApprovalQuickActions';
 import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
 import type { ScheduleEvent } from './useHomeSchedule';
+import { CancelledEventBadge } from '../calendar/CancelledEventBadge';
 
 const sub = 'truncate text-[12.5px] text-fg-3';
 
@@ -72,8 +73,16 @@ export const HomeAgenda: React.FC<{
                 onClick={() => onOpen(e.id)}
                 className={cn(ROW_BASE, 'h-9 w-[calc(100%+16px)] cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring')}
               >
-                <span aria-hidden="true" className={cn(COLOR_BAR[e.color], 'h-4 w-[3px] shrink-0 rounded-full')} />
-                <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{e.title}</span>
+                <span aria-hidden="true" className={cn(COLOR_BAR[e.color], 'h-4 w-[3px] shrink-0 rounded-full', e.cancelledAt && 'bg-muted-foreground')} />
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-[13px]',
+                    e.cancelledAt ? 'text-fg-3 line-through decoration-muted-foreground' : 'text-foreground'
+                  )}
+                >
+                  {e.title}
+                </span>
+                {e.cancelledAt && <CancelledEventBadge className="shrink-0" />}
                 <span className="shrink-0 text-[12px] tabular-nums text-fg-2">{e.range}</span>
               </button>
             ))}
@@ -101,6 +110,7 @@ export const HomeMonth: React.FC<{
   const total = Math.ceil((lead + daysIn) / 7) * 7;
   const colorOn = new Map<number, ScheduleEvent['color']>();
   for (const e of events) {
+    if (e.cancelledAt) continue;
     const [ey, em, ed] = e.date.split('-').map(Number);
     if (ey === y && em === m && !colorOn.has(ed)) colorOn.set(ed, e.color);
   }

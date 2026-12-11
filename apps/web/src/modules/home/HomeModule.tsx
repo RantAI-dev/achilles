@@ -26,9 +26,10 @@ import {
   useUnreadNotificationCount,
   useUpdateNotificationSettings,
 } from '../../api/queries/useNotifications';
-import { achillesConferenceOf, useCalendarEvents } from '../../api/queries/useCalendar';
+import { useCalendarEvents } from '../../api/queries/useCalendar';
 import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
-import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
+import { startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
+import { todayEventsOf } from './todayEvents';
 import { openNotificationTarget } from '../../lib/notifications/targetNav';
 import { HomeNotificationRow } from './HomeNotificationRow';
 import { HomeComposer } from './HomeComposer';
@@ -270,22 +271,7 @@ export const HomeModule: React.FC = () => {
   const { data: todayCalendarEvents = [] } = useCalendarEvents(todayWindow);
 
   const todayEvents = useMemo(
-    () =>
-      todayCalendarEvents
-        .filter((e) => e.attendees.some((a) => a.userId === currentUser.id))
-        .slice(0, 4)
-        .map((e) => {
-          const wall = e.isAllDay ? null : instantToWallClock(e.startAt, primaryIanaTz);
-          const hh = wall ? Number(wall.slice(11, 13)) || 0 : 0;
-          const mm = wall ? Number(wall.slice(14, 16)) || 0 : 0;
-          return {
-            id: e.id,
-            title: e.title,
-            location: e.location,
-            startHour: hh + mm / 60,
-            meetingId: achillesConferenceOf(e.conference)?.meetingId,
-          };
-        }),
+    () => todayEventsOf(todayCalendarEvents, currentUser.id, primaryIanaTz),
     [todayCalendarEvents, currentUser.id, primaryIanaTz]
   );
 
