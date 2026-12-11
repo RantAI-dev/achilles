@@ -709,3 +709,63 @@ async fn a_drain_loop_over_a_stuck_row_terminates() {
     assert_eq!(row_state(&db.pool, behind.id).await.0, "pending");
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_database_outage_does_not_close_a_set_aside_row() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+
+    // Set the row aside on the real pool: the trigger refuses its outcome writes, so the
+    // database itself refuses them (repeat 1, one attempt owed).
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0);
+    assert_eq!(sent_ids(&fanout), vec![stuck.id]);
+
+    // The database goes away: every batch now runs against a pool that cannot connect.
+    // Drive more than ten holds' worth of batches past the fake clock. A connection
+    // failure never refused this row, so it must not count toward closing it.
+    let dead = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(200))
+        .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/outbox_outage")
+        .unwrap();
+    for step in 1..=15_u64 {
+        set_secs(&secs, step * 601);
+        let _ = process_outbox_batch_with(&dead, &router, &fanout, 100, &mut set_aside).await;
+    }
+    dead.close().await;
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent while the database is unreachable"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false),
+        "the outage stored nothing for the row"
+    );
+
+    // The database returns and the trigger is gone: the row is delivered, never failed.
+    drop_refuse_every_update_of(&db.pool).await;
+    set_secs(&secs, 15 * 601 + 601);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1, "the row is claimed after recovery");
+    assert_eq!(sent_ids(&fanout), vec![stuck.id], "the row is delivered");
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("published".to_owned(), 1, "targeted".to_owned(), false),
+        "the row ends published with its one owed attempt, never failed by the outage"
+    );
+    db.finish().await;
+}
