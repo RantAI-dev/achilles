@@ -183,6 +183,7 @@ impl MeetingService {
                 .bind(meeting_id)
                 .execute(&mut *tx)
                 .await?;
+                crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
             }
             MeetingStatus::Idle | MeetingStatus::Ended => {}
         }
