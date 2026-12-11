@@ -57,10 +57,12 @@ const SIZES = {
  * The profile settings: theme, presence, persona preview, docs, demo reset and sign out. The rail's
  * popover and the phone's side drawer show the same list; `onDone` runs after a choice that ends it.
  */
-export const ProfileMenuItems: React.FC<{ size?: keyof typeof SIZES; onDone?: () => void }> = ({
-  size = 'menu',
-  onDone = () => {},
-}) => {
+export const ProfileMenuItems: React.FC<{
+  size?: keyof typeof SIZES;
+  onDone?: () => void;
+  /** Rows that only one surface has, placed after Theme and Presence (the phone's Bottom bar). */
+  afterPresence?: React.ReactNode;
+}> = ({ size = 'menu', onDone = () => {}, afterPresence }) => {
   const s = SIZES[size];
   const { currentUser, switchCurrentUser, users, teams, resetDemoData, setCurrentUserStatus, darkMode, appMode, setAppMode } =
     useAchilles();
@@ -134,6 +136,8 @@ export const ProfileMenuItems: React.FC<{ size?: keyof typeof SIZES; onDone?: ()
           </div>
         </>
       )}
+
+      {afterPresence}
 
       {(canSwitchPersona || canDocs) && <div className={s.separator} />}
 
