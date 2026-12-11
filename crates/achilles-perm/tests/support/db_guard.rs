@@ -100,9 +100,12 @@ impl Drop for DbGuard {
                 }
             };
             runtime.block_on(async move {
+                // Bounded connect and statement: a server that accepts the connection and
+                // then stops answering must not hang a panicking (or returning) test forever.
                 let admin = match PgPoolOptions::new()
                     .max_connections(1)
-                    .connect_with(options)
+                    .acquire_timeout(std::time::Duration::from_secs(30))
+                    .connect_with(options.options([("statement_timeout", "30s")]))
                     .await
                 {
                     Ok(admin) => admin,
