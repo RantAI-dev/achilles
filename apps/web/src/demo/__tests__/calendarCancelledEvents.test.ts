@@ -384,6 +384,37 @@ describe('cancelled events on the demo transport', () => {
     expect(chrisTomb.attendees.find((a) => a.userId === MAYA.id)!.rsvp).toBe('declined');
   });
 
+  test('a series edit that keeps the attendees leaves an edited-then-cancelled occurrence alone', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, ALEX.email);
+    const chris = await login(fetch, CHRIS.email);
+    const title = 'Weekly design sync with guests';
+
+    const master = await createEvent(fetch, alex, {
+      title,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=4',
+    });
+    const guestEdit = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      attendeeIds: [JORDAN.id, CHRIS.id],
+    });
+    expect(guestEdit.status).toBe(200);
+    const exId = (await listByTitle(fetch, chris, title, false))[0]!.id;
+    expect((await call(fetch, alex, 'DELETE', `/v1/calendar/events/${exId}`)).status).toBe(204);
+    expect((await listByTitle(fetch, chris, title, true)).some((e) => e.id === exId)).toBe(true);
+
+    // Only the description changes, so the server leaves exception attendees as they are.
+    const patch = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'all',
+      description: 'Bring the Q1 roadmap.',
+    });
+    expect(patch.status).toBe(200);
+    expect((await listByTitle(fetch, chris, title, true)).some((e) => e.id === exId)).toBe(true);
+  });
+
   test('following keeps a moved-on cancelled occurrence with the attendees of the new series', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, ALEX.email);

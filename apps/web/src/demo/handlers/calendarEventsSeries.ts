@@ -144,6 +144,10 @@ function cancelWholeSeries(events: Map<string, CalendarEventRecord>, master: Cal
   }
 }
 
+function attendeeKey(ev: CalendarEventRecord): string {
+  return ev.attendees.map((a) => a.userId).sort().join(',');
+}
+
 /**
  * Gives every cancelled occurrence of `master` the master's attendees, as the server does: a user the
  * master dropped loses the row, a user it added gets one at the master's answer, and a user who stays
@@ -364,8 +368,10 @@ export function handleSeriesPatch(
       }
     }
     event.rrule = next?.ok ? next.text : null;
+    const attendeesBefore = attendeeKey(event);
     applyValidated(event, v, now);
-    syncTombstoneAttendees(events, event);
+    // Like the server, tombstones follow the series only when its attendee set changed.
+    if (attendeeKey(event) !== attendeesBefore) syncTombstoneAttendees(events, event);
     ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
     return respond(event);
   }
