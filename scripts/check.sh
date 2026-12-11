@@ -242,8 +242,8 @@ if [ "$plan" -eq 1 ]; then
   printf '["repo"'; for part in "${selected[@]}"; do printf ',"%s"' "$part"; done; printf ']\n'; exit 0
 fi
 
-log="$(mktemp)"; work="$(mktemp -d)"
-trap 'rm -rf "$log" "$work"' EXIT
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 # One gate at a time per cargo target directory, and a target directory last used by another
 # checkout rebuilds the crates that read CARGO_MANIFEST_DIR (scripts/lib/target-dir.sh). Two gates
@@ -316,9 +316,13 @@ run_repo_checks() {
   # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
   bash tests/scripts/target_dir_test.sh >"$work/repo-target.log" 2>&1; rc=$?
   echo "$rc" >"$work/repo-target.rc"; echo target >>"$work/repo.ran"
+  : >"$work/repo.done"
 }
 report_repo_checks() {
   local name rc
+  # A repo job that was killed leaves no repo.done; the steps it never reached must not pass silently.
+  if [ ! -f "$work/repo.done" ]; then echo "check: repo checks did not finish (killed?)"; failed+=("repo"); fi
+  [ -f "$work/repo.ran" ] || return 0
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     ran+=("$name")
@@ -333,7 +337,7 @@ report_repo_checks() {
 # The whole-repository checks run beside the parts from here, in the background: run after the
 # parts they added their whole time to every gate. The parallel group's bare `wait` below reaps
 # them before the late halves start, so they never run beside the timeout-sensitive late tests;
-# the serial branch waits for them after its loop. report_repo_checks prints their results where
+# the serial branch waits for them before its loop. report_repo_checks prints their results where
 # the block used to print them, after the part results, in the same order.
 repo_pid=""
 if [ -z "$only" ] || [ "$only" = repo ]; then
@@ -341,11 +345,12 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
   repo_pid=$!
 fi
 if [ "${CHECK_PARALLEL:-1}" = 0 ]; then
+  # Serial means serial: the repo checks finish before web_full's timed tests start.
+  [ -n "$repo_pid" ] && wait "$repo_pid" 2>/dev/null
   for part in "${selected[@]}"; do
     fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"
     run_step "$part" "$fn"
   done
-  [ -n "$repo_pid" ] && wait "$repo_pid" 2>/dev/null
 else
   # Runs a part's first half, then every selected part whose <name>_after names it.
   run_chain() {
