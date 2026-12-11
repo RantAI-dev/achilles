@@ -114,7 +114,7 @@ fn starts(items: &[CalendarEvent]) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn cancelled_single_shows_cancelled_by_to_organizer_and_attendees_until_removed() {
+async fn cancelled_single_shows_cancelled_by_id_to_organizer_and_attendees_until_removed() {
     let db = TestDb::new().await;
     let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let alice = member(&db.pool, org_id, "Alice").await;
@@ -175,14 +175,14 @@ async fn cancelled_single_shows_cancelled_by_to_organizer_and_attendees_until_re
 
     svc.cancel(&owner, ev.id).await.unwrap();
 
-    let (cancelled_by,): (Option<Uuid>,) =
-        sqlx::query_as("SELECT cancelled_by FROM calendar_events WHERE org_id = $1 AND id = $2")
+    let (cancelled_by_id,): (Option<Uuid>,) =
+        sqlx::query_as("SELECT cancelled_by_id FROM calendar_events WHERE org_id = $1 AND id = $2")
             .bind(org_id)
             .bind(ev.id)
             .fetch_one(&db.pool)
             .await
             .unwrap();
-    assert_eq!(cancelled_by, Some(owner.user_id));
+    assert_eq!(cancelled_by_id, Some(owner.user_id));
 
     // Default list never returns it; the inclusive list does, for organizer and attendees only.
     assert!(list_window(&svc, &owner, false).await.is_empty());
@@ -343,7 +343,7 @@ async fn cancelled_occurrence_tombstone_shows_to_attendee_and_removal_hides_only
 }
 
 #[tokio::test]
-async fn cancelling_a_moved_exception_directly_records_cancelled_by_on_that_row() {
+async fn cancelling_a_moved_exception_directly_records_cancelled_by_id_on_that_row() {
     let db = TestDb::new().await;
     let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let alice = member(&db.pool, org_id, "Alice").await;
@@ -368,14 +368,14 @@ async fn cancelling_a_moved_exception_directly_records_cancelled_by_on_that_row(
         .unwrap();
     svc.cancel(&owner, exception.id).await.unwrap();
 
-    let (cancelled_by,): (Option<Uuid>,) =
-        sqlx::query_as("SELECT cancelled_by FROM calendar_events WHERE org_id = $1 AND id = $2")
+    let (cancelled_by_id,): (Option<Uuid>,) =
+        sqlx::query_as("SELECT cancelled_by_id FROM calendar_events WHERE org_id = $1 AND id = $2")
             .bind(org_id)
             .bind(exception.id)
             .fetch_one(&db.pool)
             .await
             .unwrap();
-    assert_eq!(cancelled_by, Some(owner.user_id));
+    assert_eq!(cancelled_by_id, Some(owner.user_id));
 
     let items = list_window(&svc, &alice, true).await;
     assert_eq!(items.len(), 4);

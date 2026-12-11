@@ -63,8 +63,8 @@ macro_rules! select_reminder_event_sql {
                     rrule, series_id, \
                     to_char(recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
                     to_char(cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                    cancelled_by AS cancelled_by_id, \
-                    (SELECT display_name FROM users WHERE id = cancelled_by) AS cancelled_by_display_name, \
+                    cancelled_by_id AS cancelled_by_id, \
+                    (SELECT display_name FROM users WHERE id = cancelled_by_id) AS cancelled_by_display_name, \
                     reminder_minutes \
              FROM calendar_events ",
             $where_clause
