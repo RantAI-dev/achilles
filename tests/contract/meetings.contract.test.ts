@@ -42,7 +42,7 @@ describeContract("meetings", (target) => {
     ]);
     expect(m).toMatchObject({ kind: "scheduled", status: "idle", title: "Quarterly roadmap review", hostId: org.member.userId, isLocked: false, isLobbyEnabled: false, endReason: null, startedAt: null });
     expect(m.createdAt as string).toMatch(INSTANT_AT);
-    expect(m.participants[0]).toEqual({ userId: org.member.userId, role: "host", admissionState: "admitted", isConnected: false });
+    expect(m.participants[0]).toEqual({ participantId: expect.any(String), userId: org.member.userId, role: "host", admissionState: "admitted", isConnected: false });
     expect(m.participants.slice(1).map((p) => p.userId).sort()).toEqual([org.admin.userId, org.guest.userId].sort());
     expect(m.participants.every((p) => p.admissionState === "admitted")).toBe(true);
   });
