@@ -2622,6 +2622,7 @@ export interface components {
         MeetingParticipantResponse: {
             admissionState: components["schemas"]["AdmissionStateResponse"];
             isConnected: boolean;
+            participantId: string;
             role: components["schemas"]["ParticipantRoleResponse"];
             userId: string;
         };

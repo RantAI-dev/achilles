@@ -65,6 +65,7 @@ export function toMeetingDetailResponse(m: MeetingRecord): MeetingDetailResponse
   return {
     ...toMeetingResponse(m),
     participants: sorted.map((p) => ({
+      participantId: p.id,
       userId: p.userId,
       role: p.role,
       admissionState: p.admissionState,

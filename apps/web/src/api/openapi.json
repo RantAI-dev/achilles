@@ -13516,6 +13516,7 @@
         "type": "object",
         "description": "One participant on a meeting detail response.",
         "required": [
+          "participantId",
           "userId",
           "role",
           "admissionState",
@@ -13527,6 +13528,9 @@
           },
           "isConnected": {
             "type": "boolean"
+          },
+          "participantId": {
+            "type": "string"
           },
           "role": {
             "$ref": "#/components/schemas/ParticipantRoleResponse"

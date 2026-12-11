@@ -262,6 +262,29 @@ describe('MeetingsStore markConnected and onHostAction', () => {
     expect(actions).toHaveLength(4);
   });
 
+  it('carries participantId on every detail row, equal to the demo join identity', async () => {
+    const store = new DemoStore();
+    const demoFetch = createDemoFetchWithStore(store, { browserSession: true });
+    const [meeting] = [...store.meetings.meetings.values()];
+    const invitee = meeting.participants.find((p) => p.role !== 'host')!;
+    demoFetch.setActingUser(invitee.userId);
+
+    const joinRes = await demoFetch(`/v1/meetings/${meeting.id}/join`, { method: 'POST' });
+    expect(joinRes.status).toBe(200);
+    const join = (await joinRes.json()) as { identity: string };
+
+    const detailRes = await demoFetch(`/v1/meetings/${meeting.id}`);
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as {
+      participants: Array<{ participantId: string; userId: string }>;
+    };
+    for (const row of detail.participants) {
+      expect(typeof row.participantId).toBe('string');
+      expect(row.participantId.length).toBeGreaterThan(0);
+    }
+    expect(detail.participants.find((p) => p.userId === invitee.userId)?.participantId).toBe(join.identity);
+  });
+
   it('rejects a malformed participant id with 400 before any permission check, as the server does', async () => {
     const store = new DemoStore();
     const demoFetch = createDemoFetchWithStore(store, { browserSession: true });
