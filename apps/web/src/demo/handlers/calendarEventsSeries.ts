@@ -144,6 +144,21 @@ function cancelWholeSeries(events: Map<string, CalendarEventRecord>, master: Cal
   }
 }
 
+/**
+ * Gives every cancelled occurrence of `master` the master's attendees, as the server does: a user the
+ * master dropped loses the row, a user it added gets one at the master's answer, and a user who stays
+ * keeps the answer the occurrence already has.
+ */
+function syncTombstoneAttendees(events: Map<string, CalendarEventRecord>, master: CalendarEventRecord): void {
+  for (const ex of exceptionsOf(events, master.id)) {
+    if (ex.cancelledAt === null) continue;
+    const kept = new Map(ex.attendees.map((a) => [a.userId, a]));
+    ex.attendees = master.attendees.map(
+      (a) => kept.get(a.userId) ?? { userId: a.userId, rsvp: a.rsvp, proposedStartAt: null, proposedEndAt: null },
+    );
+  }
+}
+
 function cloneRecord(ev: CalendarEventRecord, now: string): CalendarEventRecord {
   return {
     ...ev,
@@ -350,6 +365,7 @@ export function handleSeriesPatch(
     }
     event.rrule = next?.ok ? next.text : null;
     applyValidated(event, v, now);
+    syncTombstoneAttendees(events, event);
     ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
     return respond(event);
   }
@@ -423,6 +439,8 @@ export function handleSeriesPatch(
   // The new series gets a meeting of its own; the old one stays with the occurrences before the split.
   if (hadMeeting) next.conference = provisionMeeting(ctx.store, next);
   events.set(next.id, next);
+  // The moved tombstones now belong to the new series, so they take its attendees.
+  syncTombstoneAttendees(events, next);
   ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', next.id);
   return respond(next);
 }

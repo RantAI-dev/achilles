@@ -1214,3 +1214,173 @@ async fn paging_past_a_stale_tombstone_returns_every_row_exactly_once() {
 
     db.finish().await;
 }
+
+/// The tombstone (cancelled occurrence) row of a series master.
+async fn tombstone_of(pool: &PgPool, org_id: Uuid, master_id: Uuid) -> Uuid {
+    let (id,): (Uuid,) = sqlx::query_as(
+        "SELECT id FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 AND cancelled_at IS NOT NULL",
+    )
+    .bind(org_id)
+    .bind(master_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// The user ids with an attendee row on an event, sorted.
+async fn attendee_user_ids(pool: &PgPool, event_id: Uuid) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT user_id FROM calendar_event_attendees WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn editing_series_attendees_moves_a_cancelled_occurrence_with_them() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let alice = member(&db.pool, org_id, "Alice").await;
+    let jordan = member(&db.pool, org_id, "Jordan").await;
+    let priya = member(&db.pool, org_id, "Priya").await;
+    let svc = EventService::new(db.pool.clone());
+
+    let master = svc
+        .create(&owner, weekly("Weekly design sync", &[&alice, &jordan]))
+        .await
+        .unwrap();
+    // Alice declines the series; her row on the cancelled occurrence must keep that answer.
+    svc.rsvp(
+        &alice,
+        master.id,
+        SetRsvp {
+            rsvp: "declined".to_owned(),
+            instance_start: None,
+        },
+    )
+    .await
+    .unwrap();
+    svc.cancel_scoped(&owner, master.id, target("this", Some(K[1])))
+        .await
+        .unwrap();
+    let tombstone_id = tombstone_of(&db.pool, org_id, master.id).await;
+
+    // Jordan leaves the series and Priya joins it.
+    svc.update(
+        &owner,
+        master.id,
+        UpdateEvent {
+            attendee_ids: Some(Some(attendee_ids(&[&alice, &priya]))),
+            edit_scope: Some("all".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    // Jordan no longer sees the cancelled occurrence, neither in the list nor by id.
+    let jordan_items = list_window(&svc, &jordan, true).await;
+    assert!(
+        jordan_items.iter().all(|e| e.id != tombstone_id),
+        "a removed attendee still lists the cancelled occurrence"
+    );
+    assert!(matches!(
+        svc.get(&jordan, tombstone_id).await,
+        Err(CalendarError::Contacts(ContactsError::NotFound))
+    ));
+
+    // Priya sees it, with the organizer, Alice and herself as attendees.
+    let priya_items = list_window(&svc, &priya, true).await;
+    let tomb = priya_items
+        .iter()
+        .find(|e| e.id == tombstone_id)
+        .expect("an added attendee lists the cancelled occurrence");
+    assert_eq!(tomb.start_at, K[1]);
+    assert_eq!(tomb.cancelled_by_id, Some(owner.user_id));
+    assert!(svc.get(&priya, tombstone_id).await.is_ok());
+    let mut expected = vec![owner.user_id, alice.user_id, priya.user_id];
+    expected.sort();
+    assert_eq!(attendee_user_ids(&db.pool, tombstone_id).await, expected);
+
+    // Alice's kept row keeps her declined answer; Priya's new row starts at needs_action.
+    let (alice_rsvp, priya_rsvp): (String, String) = sqlx::query_as(
+        "SELECT \
+           (SELECT rsvp FROM calendar_event_attendees WHERE event_id = $1 AND user_id = $2), \
+           (SELECT rsvp FROM calendar_event_attendees WHERE event_id = $1 AND user_id = $3)",
+    )
+    .bind(tombstone_id)
+    .bind(alice.user_id)
+    .bind(priya.user_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(alice_rsvp, "declined");
+    assert_eq!(priya_rsvp, "needs_action");
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn following_split_gives_the_moved_cancelled_occurrence_the_new_series_attendees() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let alice = member(&db.pool, org_id, "Alice").await;
+    let jordan = member(&db.pool, org_id, "Jordan").await;
+    let priya = member(&db.pool, org_id, "Priya").await;
+    let svc = EventService::new(db.pool.clone());
+
+    let master = svc
+        .create(&owner, weekly("Weekly design sync", &[&alice, &jordan]))
+        .await
+        .unwrap();
+    svc.cancel_scoped(&owner, master.id, target("this", Some(K[2])))
+        .await
+        .unwrap();
+    let tombstone_id = tombstone_of(&db.pool, org_id, master.id).await;
+
+    // Following from the second occurrence moves the cancelled third one to the new series, and
+    // the new series takes the edited attendees: Jordan leaves, Priya joins.
+    let new_series = svc
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                attendee_ids: Some(Some(attendee_ids(&[&alice, &priya]))),
+                edit_scope: Some("following".to_owned()),
+                instance_start: Some(K[1].to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_ne!(new_series.id, master.id, "the split creates a new series");
+    let (series_of_tombstone,): (Option<Uuid>,) =
+        sqlx::query_as("SELECT series_id FROM calendar_events WHERE id = $1")
+            .bind(tombstone_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(series_of_tombstone, Some(new_series.id));
+
+    let jordan_items = list_window(&svc, &jordan, true).await;
+    assert!(
+        jordan_items.iter().all(|e| e.id != tombstone_id),
+        "a removed attendee still lists the moved cancelled occurrence"
+    );
+    let priya_items = list_window(&svc, &priya, true).await;
+    let tomb = priya_items
+        .iter()
+        .find(|e| e.id == tombstone_id)
+        .expect("an added attendee lists the moved cancelled occurrence");
+    assert_eq!(tomb.start_at, K[2]);
+    let mut expected = vec![owner.user_id, alice.user_id, priya.user_id];
+    expected.sort();
+    assert_eq!(attendee_user_ids(&db.pool, tombstone_id).await, expected);
+
+    db.finish().await;
+}

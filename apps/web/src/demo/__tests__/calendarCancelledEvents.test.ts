@@ -31,7 +31,7 @@ interface EventItem {
   cancelledAt: string | null;
   cancelledById: string | null;
   cancelledByDisplayName: string | null;
-  attendees: { userId: string }[];
+  attendees: { userId: string; rsvp: string }[];
 }
 
 /** Mondays 10:00 Jakarta from 2027-01-04: the occurrence keys of the weekly series used below. */
@@ -344,6 +344,77 @@ describe('cancelled events on the demo transport', () => {
     const items = await listByTitle(fetch, alex, 'Standup stale tombstone', true);
     expect(items.every((e) => e.cancelledAt === null)).toBe(true);
     expect(items.map((e) => e.startAt).sort()).toEqual([...K].sort());
+  });
+
+  test('editing the series attendees moves a cancelled occurrence with them', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, ALEX.email);
+    const jordan = await login(fetch, JORDAN.email);
+    const maya = await login(fetch, MAYA.email);
+    const chris = await login(fetch, CHRIS.email);
+    const title = 'Weekly design sync';
+
+    const master = await createEvent(fetch, alex, {
+      title,
+      attendeeIds: [JORDAN.id, MAYA.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=4',
+    });
+    // Maya declines the series; her row on the cancelled occurrence keeps that answer.
+    expect((await call(fetch, maya, 'POST', `/v1/calendar/events/${master.id}/rsvp`, { rsvp: 'declined' })).status).toBe(200);
+    const cancel = `/v1/calendar/events/${master.id}?editScope=this&instanceStart=${encodeURIComponent(K[1])}`;
+    expect((await call(fetch, alex, 'DELETE', cancel)).status).toBe(204);
+    const tombId = (await listByTitle(fetch, alex, title, true)).find((e) => e.cancelledAt !== null)!.id;
+    expect((await listByTitle(fetch, jordan, title, true)).some((e) => e.id === tombId)).toBe(true);
+
+    // Jordan leaves the series and Chris joins it.
+    const patch = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'all',
+      attendeeIds: [MAYA.id, CHRIS.id],
+    });
+    expect(patch.status).toBe(200);
+
+    expect((await listByTitle(fetch, jordan, title, true)).some((e) => e.id === tombId)).toBe(false);
+    expect((await call(fetch, jordan, 'GET', `/v1/calendar/events/${tombId}`)).status).toBe(404);
+
+    const chrisTomb = (await listByTitle(fetch, chris, title, true)).find((e) => e.id === tombId)!;
+    expect(chrisTomb.cancelledAt).not.toBeNull();
+    expect(chrisTomb.attendees.map((a) => a.userId).sort()).toEqual([ALEX.id, MAYA.id, CHRIS.id].sort());
+    expect(chrisTomb.attendees.find((a) => a.userId === CHRIS.id)!.rsvp).toBe('needs_action');
+    expect(chrisTomb.attendees.find((a) => a.userId === MAYA.id)!.rsvp).toBe('declined');
+  });
+
+  test('following keeps a moved-on cancelled occurrence with the attendees of the new series', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, ALEX.email);
+    const jordan = await login(fetch, JORDAN.email);
+    const chris = await login(fetch, CHRIS.email);
+    const title = 'Weekly design sync split';
+
+    const master = await createEvent(fetch, alex, {
+      title,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=4',
+    });
+    const cancel = `/v1/calendar/events/${master.id}?editScope=this&instanceStart=${encodeURIComponent(K[2])}`;
+    expect((await call(fetch, alex, 'DELETE', cancel)).status).toBe(204);
+    const tombId = (await listByTitle(fetch, alex, title, true)).find((e) => e.cancelledAt !== null)!.id;
+
+    // Following from the second occurrence moves the cancelled third one to the new series, which
+    // takes the edited attendees: Jordan leaves, Chris joins.
+    const patch = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'following',
+      instanceStart: K[1],
+      attendeeIds: [CHRIS.id],
+    });
+    expect(patch.status).toBe(200);
+
+    expect((await listByTitle(fetch, jordan, title, true)).some((e) => e.id === tombId)).toBe(false);
+    const chrisTomb = (await listByTitle(fetch, chris, title, true)).find((e) => e.id === tombId)!;
+    expect(chrisTomb.startAt).toBe(K[2]);
+    expect(chrisTomb.cancelledAt).not.toBeNull();
+    expect(chrisTomb.attendees.map((a) => a.userId).sort()).toEqual([ALEX.id, CHRIS.id].sort());
   });
 
   test('PATCH and RSVP on cancelled events still conflict', async () => {
