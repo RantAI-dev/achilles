@@ -1,6 +1,7 @@
 // The meeting a call owns, as the meetings store keeps it (kind `call`, see meetingsStore.ts).
 import type { MeetingParticipantRecord, MeetingRecord } from './meetingsStore';
 import type { CallEndReason } from './callsStore';
+import { publishMeetingStatusChanged } from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
 
@@ -71,6 +72,7 @@ export function createCallMeeting(
     participants,
   };
   store.meetings.meetings.set(id, meeting);
+  publishMeetingStatusChanged(store, meeting);
   return meeting;
 }
 
