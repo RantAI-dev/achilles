@@ -1307,7 +1307,9 @@ async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch(
     drop_refuse_every_update_of_many(&db.pool).await;
     refuse_every_update_read_only_of_many(&db.pool, &[x.id, y.id]).await;
     set_secs(&secs, 61);
+    let (dispatch, sink, _second_dispatch) = log_dispatches();
     let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
         .await
         .unwrap();
 
@@ -1330,6 +1332,17 @@ async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch(
         row_state(&db.pool, y.id).await,
         ("pending".to_owned(), 0, "targeted".to_owned(), false),
         "nothing is stored for Y"
+    );
+    let owed_failures = sink
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.contains("storing an owed outbox attempt failed"))
+        .count();
+    assert_eq!(
+        owed_failures, 1,
+        "the batch stopped at the first failed owed write: only X's write was tried"
     );
     db.finish().await;
 }
