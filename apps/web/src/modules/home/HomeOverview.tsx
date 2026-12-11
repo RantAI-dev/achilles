@@ -229,7 +229,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               todayLabel={schedule.todayLabel}
               approvals={approvals.length}
               dueToday={dueTodayCount}
-              meetings={schedule.today.length}
+              meetings={schedule.today.filter((e) => !e.cancelledAt).length}
               onOpen={setActiveModule}
             />
           )}
