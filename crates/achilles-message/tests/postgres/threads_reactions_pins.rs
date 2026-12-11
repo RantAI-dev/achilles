@@ -70,7 +70,11 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
         .unwrap();
 
     let fanout = RecordingFanout::default();
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     fanout.take();
 
     let reply_body = format!("  {}  ", "z".repeat(150));
@@ -104,7 +108,11 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
     );
     assert_eq!(fetched_root.rev, 2);
 
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     let events = fanout.take();
 
     let replied: Vec<_> = events

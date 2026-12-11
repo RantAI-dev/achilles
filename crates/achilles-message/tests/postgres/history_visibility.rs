@@ -577,6 +577,7 @@ async fn the_dispatcher_drops_a_recipient_whose_cut_hides_the_thread() {
     while achilles_message::process_one_outbox_row(&f.db.pool, &fanout)
         .await
         .unwrap()
+        .progressed()
     {}
 
     let events = fanout.take();
