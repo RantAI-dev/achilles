@@ -152,7 +152,7 @@ describeContract("chat", (target) => {
     // The setup writes tuples and roster rows by SQL, which only the server target has; the demo store
     // has no userset model to fake (W1-9 plan decision 10). It runs in full on the server.
     if (target().name !== "server") return;
-    const { org, other } = await setup();
+    const { org, joined, other } = await setup();
     const teamId = Bun.randomUUIDv7();
     await tuple(org.orgId, other.id, "team", teamId, "member");
     // A guest's own id as a `user` team member: the guest subject still never takes the userset hop.
