@@ -2,15 +2,23 @@
 //! outside the batch fails too, the dispatcher sets it aside in memory and carries on with the
 //! rows after it. The row stays `pending`, so a restart tries it again.
 
-use std::sync::Arc;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use achilles_db::outbox::{
-    DeliveryMode, NewOutboxEvent, OutboxRouter, SetAside, process_outbox_batch_with, run_dispatcher,
+    Clock, DeliveryMode, NewOutboxEvent, OutboxRouter, SetAside, process_one_outbox_row,
+    process_outbox_batch, process_outbox_batch_with, run_dispatcher,
 };
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
+use tracing::Subscriber;
+use tracing::field::{Field, Visit};
+use tracing::instrument::WithSubscriber;
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Event, Metadata};
 use uuid::Uuid;
 
 use crate::outbox_batch::{sent_ids, targeted};
@@ -28,6 +36,123 @@ async fn refuse_every_update_of(pool: &PgPool, id: Uuid) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// Drops the trigger and function [`refuse_every_update_of`] created.
+async fn drop_refuse_every_update_of(pool: &PgPool) {
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS refuse_stuck_outbox_row ON outbox_events; \
+         DROP FUNCTION IF EXISTS refuse_stuck_outbox_row();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Makes every UPDATE of `id` fail and counts the attempts on a sequence: a sequence is not
+/// rolled back, so the count survives the batches that fail.
+async fn refuse_every_update_of_counting(pool: &PgPool, id: Uuid) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SEQUENCE stuck_outbox_seq; \
+         CREATE FUNCTION count_and_refuse_stuck_outbox_row() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN PERFORM nextval('stuck_outbox_seq'); RAISE EXCEPTION 'stuck row'; END $$; \
+         CREATE TRIGGER refuse_counted_outbox_row BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = '{id}') EXECUTE FUNCTION count_and_refuse_stuck_outbox_row();"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn stuck_update_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT last_value FROM stuck_outbox_seq")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Makes the outcome writes of `id` fail but lets the owed-attempt write through: outcome writes
+/// change `available_at` or `status`, the owed write changes neither while attempts stay below
+/// the limit.
+async fn refuse_outcome_updates_of(pool: &PgPool, id: Uuid) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_outcome_update() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'outcome refused'; END $$; \
+         CREATE TRIGGER refuse_outcome_updates BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = '{id}' AND (NEW.available_at IS DISTINCT FROM OLD.available_at \
+                                     OR NEW.status <> OLD.status)) \
+         EXECUTE FUNCTION refuse_outcome_update();"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A clock the test advances by storing seconds into the returned counter.
+fn fake_clock() -> (Clock, Arc<AtomicU64>) {
+    let start = Instant::now();
+    let secs = Arc::new(AtomicU64::new(0));
+    let clock: Clock = {
+        let secs = Arc::clone(&secs);
+        Arc::new(move || start + Duration::from_secs(secs.load(Ordering::SeqCst)))
+    };
+    (clock, secs)
+}
+
+fn set_secs(secs: &AtomicU64, value: u64) {
+    secs.store(value, Ordering::SeqCst);
+}
+
+/// Collects each event as one `LEVEL field=value ...` line; the pattern from `outbox_panic`.
+#[derive(Clone, Default)]
+struct LogSink(Arc<Mutex<Vec<String>>>);
+
+struct FieldLine(String);
+
+impl Visit for FieldLine {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str(field.name());
+        self.0.push('=');
+        self.0.push_str(&format!("{value:?}"));
+    }
+}
+
+impl Subscriber for LogSink {
+    fn enabled(&self, _meta: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _attrs: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _id: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _id: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let mut line = FieldLine(format!("{} ", event.metadata().level()));
+        event.record(&mut line);
+        self.0.lock().unwrap().push(line.0);
+    }
+
+    fn enter(&self, _id: &Id) {}
+
+    fn exit(&self, _id: &Id) {}
+}
+
+/// A dispatch pair for capturing logs: the second, still-live dispatch is what makes
+/// tracing-core recompute callsite interest, as in `outbox_panic`. The caller keeps the second
+/// dispatch bound until the assertions are done.
+fn log_dispatches() -> (tracing::Dispatch, LogSink, tracing::Dispatch) {
+    let sink = LogSink::default();
+    let dispatch = tracing::Dispatch::new(sink.clone());
+    let second = tracing::Dispatch::new(LogSink::default());
+    tracing::callsite::rebuild_interest_cache();
+    (dispatch, sink, second)
 }
 
 /// An aggregate row X; `fail` makes the widget handler refuse it.
@@ -130,29 +255,49 @@ async fn a_set_aside_row_is_claimed_again_after_its_hold_expires() {
     refuse_every_update_of(&db.pool, stuck.id).await;
     let fanout = RecordingFanout::default();
     let router = OutboxRouter::new();
-    let mut set_aside = SetAside::new(Duration::ZERO);
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
 
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 1);
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(
+        outcome.progressed, 0,
+        "nothing was recorded for the stuck row"
+    );
     assert_eq!(sent_ids(&fanout), vec![stuck.id]);
 
-    // The zero hold has passed by the next call, so the row is claimed and delivered again.
-    tokio::time::sleep(Duration::from_millis(10)).await;
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    drop_refuse_every_update_of(&db.pool).await;
+
+    set_secs(&secs, 59);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 1);
-    assert_eq!(
-        sent_ids(&fanout),
-        vec![stuck.id],
-        "the row is delivered again once its hold has expired"
+    assert_eq!(outcome.claimed, 0, "the first hold has not passed at 59s");
+    assert_eq!(outcome.progressed, 0);
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent during the hold"
     );
+
+    set_secs(&secs, 61);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(
+        outcome.progressed, 2,
+        "the owed attempt and the publish are both recorded"
+    );
+    assert_eq!(sent_ids(&fanout), vec![stuck.id]);
     assert_eq!(
         row_state(&db.pool, stuck.id).await,
-        ("pending".to_owned(), 0, "targeted".to_owned(), false)
+        ("published".to_owned(), 1, "targeted".to_owned(), false),
+        "the row ends published with its one set-aside counted as an attempt"
     );
+    assert!(!set_aside.is_held(stuck.id), "the entry leaves on publish");
     db.finish().await;
 }
 
@@ -172,16 +317,19 @@ async fn a_set_aside_row_is_skipped_until_its_hold_expires() {
     let router = OutboxRouter::new();
     let mut set_aside = SetAside::new(Duration::from_secs(600));
 
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 2);
+    assert_eq!(outcome.claimed, 2);
     assert_eq!(sent_ids(&fanout), vec![stuck.id]);
 
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 1, "only the row behind the stuck row is claimed");
+    assert_eq!(
+        outcome.claimed, 1,
+        "only the row behind the stuck row is claimed"
+    );
     assert_eq!(
         sent_ids(&fanout),
         vec![behind.id],
@@ -212,16 +360,19 @@ async fn a_fail_closed_row_that_cannot_be_marked_does_not_stall_the_rows_behind_
     let mut set_aside = SetAside::new(Duration::from_secs(600));
 
     // The fail-closed UPDATE is refused in the batch and again outside it, so X is set aside.
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 3);
+    assert_eq!(outcome.claimed, 3);
     assert!(sent_ids(&fanout).is_empty());
 
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 2, "only the rows behind the stuck row are claimed");
+    assert_eq!(
+        outcome.claimed, 2,
+        "only the rows behind the stuck row are claimed"
+    );
     assert_eq!(sent_ids(&fanout), vec![behind_one.id, behind_two.id]);
     assert_eq!(row_state(&db.pool, behind_one.id).await.0, "published");
     assert_eq!(row_state(&db.pool, behind_two.id).await.0, "published");
@@ -256,16 +407,19 @@ async fn a_permanently_failed_row_that_cannot_be_marked_does_not_stall_the_rows_
     let mut set_aside = SetAside::new(Duration::from_secs(600));
 
     // The permanent-failed UPDATE is refused in the batch and again outside it, so X is set aside.
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 3);
+    assert_eq!(outcome.claimed, 3);
     assert!(sent_ids(&fanout).is_empty());
 
-    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
         .await
         .unwrap();
-    assert_eq!(claimed, 2, "only the rows behind the stuck row are claimed");
+    assert_eq!(
+        outcome.claimed, 2,
+        "only the rows behind the stuck row are claimed"
+    );
     assert_eq!(sent_ids(&fanout), vec![behind_one.id, behind_two.id]);
     assert_eq!(row_state(&db.pool, behind_one.id).await.0, "published");
     assert_eq!(row_state(&db.pool, behind_two.id).await.0, "published");
@@ -274,5 +428,284 @@ async fn a_permanently_failed_row_that_cannot_be_marked_does_not_stall_the_rows_
         ("pending".to_owned(), 9, "aggregate".to_owned(), false),
         "the stuck row stays pending with its attempts unchanged"
     );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn owed_attempt_tries_follow_the_doubling_holds() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    refuse_every_update_of_counting(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0);
+    assert_eq!(sent_ids(&fanout), vec![stuck.id]);
+    // Two refused UPDATEs in the first batch: the publish in the batch and the retry outside it.
+    let mut expected_count = 2;
+    assert_eq!(stuck_update_count(&db.pool).await, expected_count);
+
+    // The owed write is tried at each hold boundary (60s, then 120s later, 240s, 480s, then the
+    // 600s cap) and not before it, and a failed try re-holds the row without sending it.
+    let mut last_try = 0_u64;
+    for hold in [60_u64, 120, 240, 480, 600, 600] {
+        let due_at = last_try + hold;
+        set_secs(&secs, due_at - 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.claimed, 0,
+            "no owed try one second before {due_at}s"
+        );
+        assert_eq!(outcome.progressed, 0);
+        assert_eq!(stuck_update_count(&db.pool).await, expected_count);
+        assert!(sent_ids(&fanout).is_empty());
+
+        set_secs(&secs, due_at + 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(outcome.claimed, 0);
+        assert_eq!(outcome.progressed, 0, "the owed write was refused again");
+        expected_count += 1;
+        assert_eq!(
+            stuck_update_count(&db.pool).await,
+            expected_count,
+            "exactly one owed-write try at {due_at}s"
+        );
+        assert!(
+            sent_ids(&fanout).is_empty(),
+            "X is not sent while unwritable"
+        );
+        last_try = due_at + 1;
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn batch_outcome_distinguishes_claimed_from_progressed() {
+    let stuck_db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&stuck_db.pool, &stuck).await;
+    refuse_every_update_of(&stuck_db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+
+    let outcome = process_outbox_batch(&stuck_db.pool, &OutboxRouter::new(), &fanout, 100)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1, "the stuck row was claimed");
+    assert_eq!(outcome.progressed, 0, "but nothing about it was recorded");
+    assert!(!outcome.progressed());
+    assert_eq!(sent_ids(&fanout), vec![stuck.id]);
+    stuck_db.finish().await;
+
+    let db = TestDb::new().await;
+    let delivered = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &delivered).await;
+    let fanout = RecordingFanout::default();
+
+    let outcome = process_outbox_batch(&db.pool, &OutboxRouter::new(), &fanout, 100)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 1, "a delivered row is progress");
+    assert!(outcome.progressed());
+    assert_eq!(sent_ids(&fanout), vec![delivered.id]);
+    assert_eq!(row_state(&db.pool, delivered.id).await.0, "published");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_set_aside_ten_times_is_closed_and_then_failed() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+    let (dispatch, sink, _second_dispatch) = log_dispatches();
+
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0);
+    assert_eq!(sent_ids(&fanout), vec![stuck.id], "X is sent exactly once");
+
+    // Nine failed owed writes: the first set-aside plus these nine make ten repeats.
+    let mut last_try = 0_u64;
+    for hold in [60_u64, 120, 240, 480, 600, 600, 600, 600, 600] {
+        set_secs(&secs, last_try + hold + 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .with_subscriber(dispatch.clone())
+            .await
+            .unwrap();
+        assert_eq!(outcome.claimed, 0);
+        assert_eq!(outcome.progressed, 0);
+        assert!(sent_ids(&fanout).is_empty(), "a held row is never re-sent");
+        last_try += hold + 1;
+    }
+
+    assert!(set_aside.is_held(stuck.id), "the closed row stays held");
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false),
+        "nothing was ever stored for the closed row"
+    );
+    let lines = sink.0.lock().unwrap().clone();
+    let closed: Vec<&String> = lines
+        .iter()
+        .filter(|line| {
+            line.contains("ERROR")
+                && line.contains("outbox row closed")
+                && line.contains(&stuck.id.to_string())
+                && line.contains("repeats=10")
+        })
+        .collect();
+    assert_eq!(closed.len(), 1, "the closing is logged once: {lines:?}");
+
+    drop_refuse_every_update_of(&db.pool).await;
+    set_secs(&secs, last_try + 601);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 0);
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "the closed row is never sent again"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("failed".to_owned(), 0, "targeted".to_owned(), false),
+        "the closing write marks the row failed"
+    );
+    assert!(
+        !set_aside.is_held(stuck.id),
+        "the entry leaves after closing"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn owed_attempts_are_stored_even_when_outcome_writes_are_refused() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    refuse_outcome_updates_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0, "the outcome write was refused");
+    assert_eq!(sent_ids(&fanout), vec![stuck.id]);
+    assert_eq!(row_state(&db.pool, stuck.id).await.1, 0);
+
+    // Each cycle: nothing happens before the hold passes; at the hold the owed attempt is
+    // stored first, and only then is the row sent again (and set aside again, attempts frozen).
+    let mut last_batch_at = 0_u64;
+    for (cycle, hold) in [60_u64, 120, 240, 480].iter().enumerate() {
+        let due_at = last_batch_at + hold;
+        set_secs(&secs, due_at - 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.claimed, 0,
+            "cycle {cycle}: still held one second early"
+        );
+        assert!(sent_ids(&fanout).is_empty());
+        assert_eq!(row_state(&db.pool, stuck.id).await.1, cycle as i32);
+
+        set_secs(&secs, due_at + 1);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.claimed, 1,
+            "cycle {cycle}: claimed after its owed write"
+        );
+        assert_eq!(
+            outcome.progressed, 1,
+            "cycle {cycle}: only the owed write recorded"
+        );
+        assert_eq!(
+            sent_ids(&fanout),
+            vec![stuck.id],
+            "cycle {cycle}: sent again"
+        );
+        assert_eq!(
+            row_state(&db.pool, stuck.id).await,
+            (
+                "pending".to_owned(),
+                (cycle + 1) as i32,
+                "targeted".to_owned(),
+                false
+            ),
+            "cycle {cycle}: attempts equal the set-asides stored so far"
+        );
+        last_batch_at = due_at + 1;
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_drain_loop_over_a_stuck_row_terminates() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let stuck = targeted(org, user, stream, 0);
+    let mut behind = targeted(org, user, stream, 1);
+    behind.id = Uuid::from_u128(stuck.id.as_u128() + 1);
+    assert!(stuck.id < behind.id);
+    insert(&db.pool, &stuck).await;
+    insert(&db.pool, &behind).await;
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while process_one_outbox_row(&db.pool, &router, &fanout)
+            .await
+            .unwrap()
+            .progressed()
+        {}
+    })
+    .await
+    .expect("the drain loop over a stuck row terminates within 10 seconds");
+
+    assert_eq!(
+        sent_ids(&fanout),
+        vec![stuck.id],
+        "the stuck row was sent once and the loop stopped instead of spinning"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false)
+    );
+    assert_eq!(row_state(&db.pool, behind.id).await.0, "pending");
     db.finish().await;
 }

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use achilles_db::BoxFuture;
 use achilles_db::outbox::{
-    ClaimedOutboxRow, Delivery, DeliveryMode, NewOutboxEvent, OutboxAggregateHandler, OutboxError,
-    OutboxRouter, SetAside, process_outbox_batch, process_outbox_batch_with,
+    BatchOutcome, ClaimedOutboxRow, Delivery, DeliveryMode, NewOutboxEvent, OutboxAggregateHandler,
+    OutboxError, OutboxRouter, SetAside, process_outbox_batch, process_outbox_batch_with,
 };
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -190,9 +190,9 @@ enum WhileBlocked {
 struct Scenario {
     db: TestDb,
     set_aside: SetAside,
-    a_claimed: usize,
+    a_claimed: BatchOutcome,
     blocked: bool,
-    b_claimed: Option<usize>,
+    b_claimed: Option<BatchOutcome>,
     x_before_a_finished: Option<Snapshot>,
     x_test_set_available_at_ms: Option<i64>,
     w_final: Snapshot,
@@ -346,9 +346,12 @@ fn assert_w_and_z_retried(outcome: &Scenario) {
 
 fn assert_interleave(outcome: &Scenario) {
     assert!(outcome.blocked, "dispatcher A reached the gate");
-    assert_eq!(outcome.a_claimed, 3, "dispatcher A claimed W, X and Z");
     assert_eq!(
-        outcome.b_claimed,
+        outcome.a_claimed.claimed, 3,
+        "dispatcher A claimed W, X and Z"
+    );
+    assert_eq!(
+        outcome.b_claimed.map(|b| b.claimed),
         Some(1),
         "dispatcher B claimed exactly X while A was blocked"
     );
@@ -519,7 +522,10 @@ async fn a_retry_after_rollback_increments_fresh_attempts_without_moving_availab
     .await;
 
     assert!(outcome.blocked, "dispatcher A reached the gate");
-    assert_eq!(outcome.a_claimed, 3, "dispatcher A claimed W, X and Z");
+    assert_eq!(
+        outcome.a_claimed.claimed, 3,
+        "dispatcher A claimed W, X and Z"
+    );
     let before = outcome
         .x_before_a_finished
         .clone()

@@ -2,77 +2,295 @@
 //!
 //! The hold lives here and not in PostgreSQL because the row that needs it is the one every
 //! UPDATE of which fails: nothing about it can be stored. It stays `pending` in the database, so
-//! a restart (or the expiry below) tries it again; it is never marked published or failed.
+//! a restart tries it again (a restart sends a stuck row again: holds and closings are not
+//! persisted). Each set-aside owes the database one attempt, stored when the hold passes and
+//! only then is the row sent again; the hold doubles each time (60s, 120s, ... up to the max),
+//! and a row set aside ten times is closed in this process: never sent again here, and failed
+//! by one guarded write once per max hold until it lands.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+use super::dispatch::MAX_OUTBOX_ATTEMPTS;
+
+/// The clock set-aside reads the current time from: the real one in production, a counter the
+/// test advances in tests. Every batch-time read of "now" goes through it, so a test can move
+/// time by minutes without sleeping.
+pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+/// Repeats at which a held entry closes, on top of the attempt limit the database enforces.
+const MAX_REPEATS: u32 = MAX_OUTBOX_ATTEMPTS as u32;
+
+/// One set-aside row: either still held with attempts owed, or closed for this process's life.
+#[derive(Debug)]
+enum Entry {
+    Held {
+        repeats: u32,
+        until: Instant,
+        owed: i32,
+    },
+    Closed {
+        repeats: u32,
+        next_try: Instant,
+    },
+}
+
 /// Outbox rows set aside until a hold expires, keyed by row id.
 ///
-/// Expired entries are dropped when the active ids are listed at the start of a batch, so the
-/// map holds at most the rows set aside within the last hold.
-#[derive(Debug)]
+/// A stale entry — hold passed, nothing owed, and `until + max` gone by with no new set-aside —
+/// is pruned when the active ids are listed at the start of a batch: a still-pending row would
+/// have been claimed within about a second of its hold passing, so the entry can only be stale.
+/// Closed entries stay until their closing write lands.
 pub struct SetAside {
-    hold: Duration,
-    until: HashMap<Uuid, Instant>,
+    base: Duration,
+    max: Duration,
+    clock: Clock,
+    entries: HashMap<Uuid, Entry>,
+}
+
+impl fmt::Debug for SetAside {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetAside")
+            .field("base", &self.base)
+            .field("max", &self.max)
+            .field("entries", &self.entries)
+            .finish()
+    }
 }
 
 impl SetAside {
     /// Creates an empty set-aside whose rows are held for `hold` from the moment they are set
-    /// aside.
+    /// aside: the hold never doubles, so `base` and `max` are both `hold`, on the real clock.
     pub fn new(hold: Duration) -> Self {
+        Self::with_backoff(hold, hold, Arc::new(Instant::now))
+    }
+
+    /// Creates an empty set-aside whose hold for repeat `n` (from 1) is
+    /// `min(base * 2^(n-1), max)`, reading the time from `clock`.
+    pub fn with_backoff(base: Duration, max: Duration, clock: Clock) -> Self {
         Self {
-            hold,
-            until: HashMap::new(),
+            base,
+            max,
+            clock,
+            entries: HashMap::new(),
         }
     }
 
-    pub(crate) fn set_aside(&mut self, id: Uuid, now: Instant) {
-        self.until.insert(id, now + self.hold);
+    pub(crate) fn now(&self) -> Instant {
+        (self.clock)()
     }
 
-    /// Drops every entry whose hold has passed by `now` and returns the ids still held.
+    /// The hold after repeat `repeats` (from 1): `base` doubled per repeat, capped at `max`.
+    fn hold_for(&self, repeats: u32) -> Duration {
+        if repeats == 0 || self.base.is_zero() {
+            return Duration::ZERO;
+        }
+        match 1_u32.checked_shl(repeats - 1) {
+            Some(factor) => self
+                .base
+                .checked_mul(factor)
+                .map_or(self.max, |hold| hold.min(self.max)),
+            None => self.max,
+        }
+    }
+
+    /// Sets `id` aside for a fresh outcome failure: one more repeat, one more attempt owed,
+    /// held from now for that repeat's hold.
+    pub(crate) fn set_aside(&mut self, id: Uuid) {
+        let now = self.now();
+        let current = match self.entries.get(&id) {
+            Some(Entry::Held { repeats, owed, .. }) => Some((*repeats, *owed)),
+            Some(Entry::Closed { .. }) => return,
+            None => None,
+        };
+        let (repeats, owed) = match current {
+            Some((repeats, owed)) => (repeats + 1, owed + 1),
+            None => (1, 1),
+        };
+        if repeats >= MAX_REPEATS {
+            self.close(id, repeats, now);
+            return;
+        }
+        let until = now + self.hold_for(repeats);
+        self.entries.insert(
+            id,
+            Entry::Held {
+                repeats,
+                until,
+                owed,
+            },
+        );
+    }
+
+    /// Holds `id` again after its owed write failed: one more repeat and its doubled hold, the
+    /// same attempts still owed, so it is not sent until an attempt is stored for it.
+    pub(crate) fn rehold(&mut self, id: Uuid) {
+        let now = self.now();
+        let repeats = match self.entries.get(&id) {
+            Some(Entry::Held { repeats, .. }) => *repeats + 1,
+            _ => return,
+        };
+        if repeats >= MAX_REPEATS {
+            self.close(id, repeats, now);
+            return;
+        }
+        let until = now + self.hold_for(repeats);
+        if let Some(Entry::Held {
+            repeats: r,
+            until: u,
+            ..
+        }) = self.entries.get_mut(&id)
+        {
+            *r = repeats;
+            *u = until;
+        }
+    }
+
+    /// Closes `id` for this process: logged once here, at the transition, and its first closing
+    /// write is due right away.
+    fn close(&mut self, id: Uuid, repeats: u32, now: Instant) {
+        tracing::error!(
+            outbox_id = %id,
+            repeats,
+            "outbox row closed: its outcome could not be recorded"
+        );
+        self.entries.insert(
+            id,
+            Entry::Closed {
+                repeats,
+                next_try: now,
+            },
+        );
+    }
+
+    /// Marks the owed attempts of `id` stored: it no longer owes the database anything.
+    pub(crate) fn record_owed(&mut self, id: Uuid) {
+        if let Some(Entry::Held { owed, .. }) = self.entries.get_mut(&id) {
+            *owed = 0;
+        }
+    }
+
+    /// Schedules the next closing try for `id` one max hold from now.
+    pub(crate) fn defer_closing(&mut self, id: Uuid) {
+        if let Some(Entry::Closed { next_try, .. }) = self.entries.get_mut(&id) {
+            *next_try = self.now() + self.max;
+        }
+    }
+
+    /// Drops `id`: its outcome landed, the database settled it elsewhere, or it was closed.
+    pub(crate) fn remove(&mut self, id: Uuid) {
+        self.entries.remove(&id);
+    }
+
+    /// The held entries whose hold has passed by `now` and that still owe attempts, with the
+    /// number owed.
+    pub(crate) fn due_owed(&self, now: Instant) -> Vec<(Uuid, i32)> {
+        self.entries
+            .iter()
+            .filter_map(|(&id, entry)| match entry {
+                Entry::Held { until, owed, .. } if *until <= now && *owed > 0 => Some((id, *owed)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The closed entries whose next closing try is due by `now`.
+    pub(crate) fn due_closing(&self, now: Instant) -> Vec<Uuid> {
+        self.entries
+            .iter()
+            .filter_map(|(&id, entry)| match entry {
+                Entry::Closed { next_try, .. } if *next_try <= now => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Prunes stale held entries (hold passed, nothing owed, `until + max` gone by) and returns
+    /// the ids a claim must exclude at `now`: held rows still in their hold, and every closed
+    /// row. Closed entries are never pruned here; only their closing write drops them.
     pub(crate) fn active_ids(&mut self, now: Instant) -> Vec<Uuid> {
-        self.until.retain(|_, until| *until > now);
-        self.until.keys().copied().collect()
+        let max = self.max;
+        self.entries.retain(|_, entry| match entry {
+            Entry::Held { until, owed, .. } => !(*owed == 0 && *until + max <= now),
+            Entry::Closed { .. } => true,
+        });
+        self.entries
+            .iter()
+            .filter_map(|(&id, entry)| match entry {
+                Entry::Held { until, .. } if *until > now => Some(id),
+                Entry::Closed { .. } => Some(id),
+                _ => None,
+            })
+            .collect()
     }
 
-    /// True while `id` is set aside and its hold has not passed by now.
+    /// True while `id` is set aside and its hold has not passed by now. A closed row stays held
+    /// for the life of the process.
     pub fn is_held(&self, id: Uuid) -> bool {
-        self.until
-            .get(&id)
-            .is_some_and(|&until| until > Instant::now())
+        match self.entries.get(&id) {
+            Some(Entry::Held { until, .. }) => *until > self.now(),
+            Some(Entry::Closed { .. }) => true,
+            None => false,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
 
-    #[test]
-    fn a_set_aside_id_is_listed_until_its_hold_passes_then_dropped() {
-        let mut set_aside = SetAside::new(Duration::from_secs(600));
+    /// A clock the test advances by storing seconds into the returned counter.
+    fn fake_clock() -> (Clock, Arc<AtomicU64>, Instant) {
         let start = Instant::now();
+        let secs = Arc::new(AtomicU64::new(0));
+        let clock: Clock = {
+            let secs = Arc::clone(&secs);
+            Arc::new(move || start + Duration::from_secs(secs.load(Ordering::SeqCst)))
+        };
+        (clock, secs, start)
+    }
+
+    fn set_secs(secs: &AtomicU64, value: u64) {
+        secs.store(value, Ordering::SeqCst);
+    }
+
+    /// `(repeats, until, owed)` of a held entry.
+    fn held(set_aside: &SetAside, id: Uuid) -> (u32, Instant, i32) {
+        match set_aside.entries.get(&id) {
+            Some(Entry::Held {
+                repeats,
+                until,
+                owed,
+            }) => (*repeats, *until, *owed),
+            other => panic!("expected a held entry for {id}, found {other:?}"),
+        }
+    }
+
+    fn is_closed(set_aside: &SetAside, id: Uuid) -> bool {
+        matches!(set_aside.entries.get(&id), Some(Entry::Closed { .. }))
+    }
+
+    #[test]
+    fn a_set_aside_id_is_excluded_until_its_hold_passes() {
+        let mut set_aside = SetAside::new(Duration::from_secs(600));
         let id = Uuid::from_u128(42);
-        set_aside.set_aside(id, start);
+        set_aside.set_aside(id);
 
         assert!(set_aside.is_held(id));
         assert!(!set_aside.is_held(Uuid::from_u128(43)));
         assert_eq!(
-            set_aside.active_ids(start + Duration::from_secs(599)),
+            set_aside.active_ids(Instant::now() + Duration::from_secs(599)),
             vec![id]
         );
         assert!(
             set_aside
-                .active_ids(start + Duration::from_secs(600))
-                .is_empty()
-        );
-        assert!(set_aside.until.is_empty(), "the expired entry is dropped");
-        assert!(
-            set_aside
-                .active_ids(start + Duration::from_secs(601))
+                .active_ids(Instant::now() + Duration::from_secs(601))
                 .is_empty()
         );
     }
@@ -81,8 +299,129 @@ mod tests {
     fn a_zero_hold_is_not_held() {
         let mut set_aside = SetAside::new(Duration::ZERO);
         let id = Uuid::from_u128(42);
-        set_aside.set_aside(id, Instant::now());
+        set_aside.set_aside(id);
 
         assert!(!set_aside.is_held(id));
+    }
+
+    #[test]
+    fn holds_double_from_the_base_to_the_max() {
+        let (clock, secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+        assert_eq!(
+            held(&set_aside, id),
+            (1, start + Duration::from_secs(60), 1)
+        );
+        assert!(set_aside.is_held(id));
+
+        // (clock at the failed owed write, repeats after it, hold it sets)
+        for (at, repeats, hold) in [
+            (60_u64, 2_u32, 120_u64),
+            (180, 3, 240),
+            (420, 4, 480),
+            (900, 5, 600),
+            (1500, 6, 600),
+        ] {
+            set_secs(&secs, at);
+            set_aside.rehold(id);
+            assert_eq!(
+                held(&set_aside, id),
+                (repeats, start + Duration::from_secs(at + hold), 1),
+                "repeat {repeats} holds for {hold}s and still owes its one attempt"
+            );
+        }
+
+        set_secs(&secs, 2100);
+        assert!(!set_aside.is_held(id), "the last hold has passed by now");
+    }
+
+    #[test]
+    fn repeated_set_asides_accumulate_repeats_and_owed_attempts() {
+        let (clock, _secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+        set_aside.set_aside(id);
+
+        assert_eq!(
+            held(&set_aside, id),
+            (2, start + Duration::from_secs(120), 2)
+        );
+    }
+
+    #[test]
+    fn an_entry_closes_at_the_tenth_repeat_and_stays_closed() {
+        let (clock, secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+
+        // Nine failed owed writes: repeats 2..=10, the last one closes the entry.
+        for at in [60_u64, 180, 420, 900, 1500, 2100, 2700, 3300, 3900] {
+            set_secs(&secs, at);
+            set_aside.rehold(id);
+        }
+
+        assert!(is_closed(&set_aside, id));
+        assert_eq!(
+            match &set_aside.entries[&id] {
+                Entry::Closed { repeats, .. } => *repeats,
+                Entry::Held { .. } => panic!("expected a closed entry"),
+            },
+            10
+        );
+        set_secs(&secs, 400_000_000);
+        assert!(set_aside.is_held(id), "a closed row is never released");
+        assert_eq!(
+            set_aside.active_ids(start + Duration::from_secs(400_000_000)),
+            vec![id]
+        );
+    }
+
+    #[test]
+    fn a_stale_entry_with_nothing_owed_is_pruned_at_until_plus_max() {
+        let (clock, secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+        set_secs(&secs, 60);
+        set_aside.record_owed(id);
+
+        assert!(
+            set_aside
+                .active_ids(start + Duration::from_secs(659))
+                .is_empty(),
+            "the hold has passed, so the row is not excluded"
+        );
+        assert!(
+            set_aside.entries.contains_key(&id),
+            "the entry is kept until until + max"
+        );
+        set_aside.active_ids(start + Duration::from_secs(660));
+        assert!(
+            set_aside.entries.is_empty(),
+            "at until + max the stale entry is pruned"
+        );
+    }
+
+    #[test]
+    fn an_entry_with_an_attempt_still_owed_is_not_pruned() {
+        let (clock, _secs, start) = fake_clock();
+        let mut set_aside =
+            SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id);
+
+        set_aside.active_ids(start + Duration::from_secs(660));
+        assert!(
+            set_aside.entries.contains_key(&id),
+            "owed attempts keep the entry until the database stores them"
+        );
     }
 }
