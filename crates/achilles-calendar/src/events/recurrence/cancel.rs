@@ -92,11 +92,12 @@ pub(crate) async fn cancel_scoped_once(
 
     if row.series_id.is_some() {
         sqlx::query(
-            "UPDATE calendar_events SET cancelled_at = now(), updated_at = now() \
+            "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(caller.org_id)
         .bind(row.id)
+        .bind(caller.user_id)
         .execute(&mut *tx)
         .await?;
 
@@ -128,11 +129,12 @@ pub(crate) async fn cancel_scoped_once(
 
     if row.rrule.is_none() {
         sqlx::query(
-            "UPDATE calendar_events SET cancelled_at = now(), updated_at = now() \
+            "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(caller.org_id)
         .bind(row.id)
+        .bind(caller.user_id)
         .execute(&mut *tx)
         .await?;
 
@@ -233,11 +235,12 @@ pub(crate) async fn cancel_scoped_once(
                 return Ok(());
             }
             sqlx::query(
-                "UPDATE calendar_events SET cancelled_at = now(), updated_at = now() \
+                "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
                  WHERE org_id = $1 AND id = $2",
             )
             .bind(caller.org_id)
             .bind(ex.id)
+            .bind(caller.user_id)
             .execute(&mut *tx)
             .await?;
 
@@ -286,12 +289,27 @@ pub(crate) async fn cancel_scoped_once(
                 Some(now_str),
             )
             .await?;
+            // The tombstone carries the master's attendees so everyone invited to the series
+            // still sees the cancelled slot; insert_event_row writes no attendee rows.
             sqlx::query(
-                "UPDATE calendar_events SET cancelled_at = now(), updated_at = now() \
+                "INSERT INTO calendar_event_attendees \
+                     (id, org_id, event_id, user_id, rsvp, created_at, updated_at) \
+                 SELECT gen_random_uuid(), org_id, $3, user_id, rsvp, now(), now() \
+                 FROM calendar_event_attendees \
+                 WHERE org_id = $1 AND event_id = $2",
+            )
+            .bind(caller.org_id)
+            .bind(master_row.id)
+            .bind(tombstone_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
                  WHERE org_id = $1 AND id = $2",
             )
             .bind(caller.org_id)
             .bind(tombstone_id)
+            .bind(caller.user_id)
             .execute(&mut *tx)
             .await?;
 
@@ -414,11 +432,12 @@ async fn cancel_master_all(
     audit_meta: serde_json::Value,
 ) -> Result<(), CalendarError> {
     sqlx::query(
-        "UPDATE calendar_events SET cancelled_at = now(), updated_at = now() \
+        "UPDATE calendar_events SET cancelled_at = now(), cancelled_by = $3, updated_at = now() \
          WHERE org_id = $1 AND (id = $2 OR (series_id = $2 AND cancelled_at IS NULL))",
     )
     .bind(caller.org_id)
     .bind(master.id)
+    .bind(caller.user_id)
     .execute(&mut *tx)
     .await?;
 
