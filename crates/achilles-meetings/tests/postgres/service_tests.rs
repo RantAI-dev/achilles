@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
+use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
 use achilles_meetings::{
-    CreateMeetingInput, MediaError, MediaPlane, MeetingError, MeetingKind, MeetingStatus,
-    SeedMeetingInput, SeedMeetingParticipant,
+    CreateMeetingInput, KIND_REAP, MediaError, MediaPlane, MeetingError, MeetingKind,
+    MeetingStatus, SeedMeetingInput, SeedMeetingParticipant, register_job_handlers,
 };
 use sqlx::Row;
 use uuid::Uuid;
@@ -306,6 +307,149 @@ async fn seed_meeting_in_tx_works_without_media_plane() {
         .await
         .unwrap();
     assert_eq!(row.try_get::<String, _>("status").unwrap(), "idle");
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn detail_carries_participant_id_equal_to_join_identity() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let guest = insert_member(&db.pool, org, "Guest", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let host_c = caller(org, host, OrgRole::Member);
+    let guest_c = caller(org, guest, OrgRole::Member);
+
+    let created = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Participant Ids".to_owned(),
+                participant_ids: vec![guest.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = created.meeting.id;
+    assert_eq!(created.participants.len(), 2);
+
+    // Every row carries a participantId, serialized under that name.
+    let json = serde_json::to_value(&created).unwrap();
+    for row in json["participants"].as_array().unwrap() {
+        assert!(
+            row["participantId"].as_str().is_some_and(|s| !s.is_empty()),
+            "{row}"
+        );
+    }
+
+    let detail = svc.get_meeting(&guest_c, mid).await.unwrap();
+    let host_row = detail
+        .participants
+        .iter()
+        .find(|p| p.user_id == host)
+        .unwrap();
+    let guest_row = detail
+        .participants
+        .iter()
+        .find(|p| p.user_id == guest)
+        .unwrap();
+
+    // The participantId is the identity the join token carries.
+    let guest_join = svc.join_meeting(&guest_c, mid).await.unwrap();
+    assert_eq!(
+        guest_join.identity,
+        guest_row.participant_id.hyphenated().to_string()
+    );
+    let host_join = svc.join_meeting(&host_c, mid).await.unwrap();
+    assert_eq!(
+        host_join.identity,
+        host_row.participant_id.hyphenated().to_string()
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn participant_identity_survives_a_reap() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let guest = insert_member(&db.pool, org, "Guest", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(
+        db.pool.clone(),
+        Some(Arc::clone(&media) as Arc<dyn MediaPlane>),
+    );
+    let host_c = caller(org, host, OrgRole::Member);
+    let guest_c = caller(org, guest, OrgRole::Member);
+
+    let created = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Reap Identity".to_owned(),
+                participant_ids: vec![guest.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = created.meeting.id;
+    let guest_before = created
+        .participants
+        .iter()
+        .find(|p| p.user_id == guest)
+        .unwrap()
+        .participant_id;
+    let first_identity = svc.join_meeting(&guest_c, mid).await.unwrap().identity;
+    assert_eq!(first_identity, guest_before.hyphenated().to_string());
+
+    // Empty for 59 s, then advance past the 60 s threshold so the reaper closes the
+    // scheduled meeting back to idle (the pattern in webhook_and_jobs).
+    sqlx::query(
+        "UPDATE meetings SET started_at = now() - interval '59 seconds', empty_since = now() - interval '59 seconds' WHERE id = $1",
+    )
+    .bind(mid)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE scheduled_jobs SET run_at = now() WHERE org_id = $1 AND kind = $2 AND status = 'pending'")
+        .bind(org)
+        .bind(KIND_REAP)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let registry = register_job_handlers(
+        JobRegistry::new(),
+        Some(Arc::clone(&media) as Arc<dyn MediaPlane>),
+    )
+    .unwrap();
+    let report = run_due_jobs_for_org(&db.pool, &registry, org, Some(KIND_REAP), 2, 10)
+        .await
+        .unwrap();
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(
+        svc.get_meeting(&host_c, mid).await.unwrap().meeting.status,
+        MeetingStatus::Idle
+    );
+
+    // After the reap the same participant row (and identity) joins again.
+    let second_identity = svc.join_meeting(&guest_c, mid).await.unwrap().identity;
+    assert_eq!(second_identity, first_identity);
+    let after = svc.get_meeting(&guest_c, mid).await.unwrap();
+    let guest_after = after
+        .participants
+        .iter()
+        .find(|p| p.user_id == guest)
+        .unwrap();
+    assert_eq!(guest_after.participant_id, guest_before);
 
     db.finish().await;
 }

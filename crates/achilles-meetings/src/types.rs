@@ -177,6 +177,9 @@ pub struct Meeting {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingParticipant {
+    /// The `meeting_participants.id` row id; also the LiveKit identity from the join token.
+    #[serde(serialize_with = "uuid_string")]
+    pub participant_id: Uuid,
     #[serde(serialize_with = "uuid_string")]
     pub user_id: Uuid,
     pub role: ParticipantRole,
