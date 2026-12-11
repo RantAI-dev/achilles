@@ -376,10 +376,11 @@ async fn execute_claimed_job(
 
     let limit = handler.timeout();
     sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-        .bind(statement_timeout(limit))
+        .bind(pg_ms(limit))
         .execute(&mut *tx)
         .await?;
-    // statement_timeout restarts per statement, so a lock wait must fail with 55P03 before the Tokio deadline.
+    // statement_timeout restarts with each statement, so a lock wait after earlier work could outlast
+    // the run's limit; lock_timeout ends each wait with 55P03 (retried). It bounds each wait, not the run.
     sqlx::query("SELECT set_config('lock_timeout', $1, true)")
         .bind(lock_timeout(limit))
         .execute(&mut *tx)
@@ -487,10 +488,6 @@ fn pg_ms(d: Duration) -> String {
     format!("{ms}ms")
 }
 
-fn statement_timeout(limit: Duration) -> String {
-    pg_ms(limit)
-}
-
 /// `limit` as a `lock_timeout` value: half of it, at most 5 s.
 fn lock_timeout(limit: Duration) -> String {
     pg_ms((limit / 2).min(Duration::from_secs(5)))
@@ -575,10 +572,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn statement_timeout_stays_within_what_postgres_accepts() {
-        assert_eq!(statement_timeout(Duration::from_secs(30)), "30000ms");
-        assert_eq!(statement_timeout(Duration::ZERO), "1ms");
-        assert_eq!(statement_timeout(Duration::MAX), "2147483647ms");
+    fn pg_ms_stays_within_what_postgres_accepts() {
+        assert_eq!(pg_ms(Duration::from_secs(30)), "30000ms");
+        assert_eq!(pg_ms(Duration::ZERO), "1ms");
+        assert_eq!(pg_ms(Duration::MAX), "2147483647ms");
     }
 
     #[test]
