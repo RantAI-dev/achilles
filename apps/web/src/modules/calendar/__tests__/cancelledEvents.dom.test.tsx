@@ -217,6 +217,16 @@ describe('cancelled events in the calendar views', () => {
       events: () => [
         eventRow({ title: longTitle }),
         eventRow({
+          id: '0193b2c4-0000-7000-8000-0000000000e4',
+          title: 'Sprint planning',
+          startAt: '2026-12-09T10:00:00.000Z',
+          endAt: '2026-12-09T11:00:00.000Z',
+          startLocal: '2026-12-09T10:00:00',
+          cancelledAt: null,
+          cancelledById: null,
+          cancelledByDisplayName: null,
+        }),
+        eventRow({
           id: '0193b2c4-0000-7000-8000-0000000000e3',
           title: 'All-day retrospective cancellation drill for the whole platform',
           isAllDay: true,
@@ -258,23 +268,30 @@ describe('cancelled events in the calendar views', () => {
 
     const user = userEvent.setup();
 
-    // Month chip: the start time stays at every width, exactly as on a live chip,
-    // and the truncated title still gets the remaining space. At phone widths the
-    // time gives way before the marker, so it can shrink instead of pushing the
-    // shrink-0 badge off the chip.
+    // Month chip: below 6rem the cancelled chip hides its time so the title and
+    // marker keep the width; from 6rem up the time is shrink-0 like a live chip.
     await user.click(screen.getByRole('button', { name: 'Month' }));
     const monthTitle = await screen.findByText(longTitle);
     const monthChip = monthTitle.closest('button');
     expect(monthChip?.className).toContain('@container');
-    const monthTime = screen.getByText('10:00');
-    expect(monthTime.className).toContain('min-w-0');
-    expect(monthTime.className).not.toContain('hidden');
+    const monthTime = [...monthChip!.querySelectorAll('span')].find((s) => s.textContent === '10:00');
+    expect(monthTime).toBeTruthy();
+    expect(monthTime!.className).toContain('@max-[6rem]:hidden');
+    expect(monthTime!.className).toContain('shrink-0');
     const monthBadge = screen.getAllByText('Cancelled').find((b) => monthChip?.contains(b));
     expect(monthBadge).toBeTruthy();
     expect(monthTitle.contains(monthBadge!)).toBe(false);
     expect(monthBadge!.parentElement?.className).toContain('shrink-0');
     // At phone widths the marker sheds its border and padding for the title.
     expect(monthBadge!.parentElement?.className).toContain('@max-[5rem]:px-0');
+
+    // Ordinary month chip: the time span keeps the origin/main shrink-0 form.
+    const sprintTitle = await screen.findByText('Sprint planning');
+    const sprintChip = sprintTitle.closest('button');
+    const sprintTime = [...sprintChip!.querySelectorAll('span')].find((s) => s.textContent === '10:00');
+    expect(sprintTime).toBeTruthy();
+    expect(sprintTime!.className).toContain('shrink-0');
+    expect(sprintTime!.className).not.toContain('truncate');
 
     // Day all-day chip: bounded by the row width, title truncates, marker stays.
     await user.click(screen.getByRole('button', { name: 'Day' }));
