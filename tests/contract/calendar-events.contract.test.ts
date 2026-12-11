@@ -71,6 +71,8 @@ describeContract("calendar.events", (target) => {
       startOn: null,
       endOn: null,
       cancelledAt: null,
+      cancelledById: null,
+      cancelledByDisplayName: null,
     });
     expect(ev.organizerDisplayName.length).toBeGreaterThan(0);
     expect(ev.createdAt).toMatch(ISO);

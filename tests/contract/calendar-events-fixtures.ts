@@ -39,6 +39,8 @@ export interface CalendarEvent {
   endOn: string | null;
   attendees: Attendee[];
   cancelledAt: string | null;
+  cancelledById: string | null;
+  cancelledByDisplayName: string | null;
   createdAt: string;
   updatedAt: string;
   rrule: string | null;
@@ -78,7 +80,7 @@ export interface RoomAvailability {
 }
 
 export const EVENT_KEYS = [
-  "agendaDocId", "attendees", "cancelledAt", "color", "conference", "createdAt", "description", "durationMinutes",
+  "agendaDocId", "attendees", "cancelledAt", "cancelledByDisplayName", "cancelledById", "color", "conference", "createdAt", "description", "durationMinutes",
   "endAt", "endOn", "id", "isAllDay", "kind", "layer", "location", "organizerDisplayName", "organizerId",
   "recurrenceInstanceStart", "reminderMinutes", "roomId", "rrule", "seriesId", "showAs", "startAt", "startLocal", "startOn", "teamId", "timeZone",
   "title", "updatedAt", "visibility",
