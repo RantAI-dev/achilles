@@ -251,11 +251,12 @@ async fn an_aggregate_row_without_a_handler_fails_closed_at_once() {
     assert_eq!(row_state(&db.pool, ev.id).await.0, "failed");
     assert_eq!(row_state(&db.pool, ev.id).await.1, 1);
     // Not retried: nothing is left to claim.
-    assert!(
-        !process_one_outbox_row(&db.pool, &widget_router(), &fanout)
+    assert_eq!(
+        process_one_outbox_row(&db.pool, &widget_router(), &fanout)
             .await
             .unwrap()
-            .progressed()
+            .claimed,
+        0
     );
     db.finish().await;
 }
