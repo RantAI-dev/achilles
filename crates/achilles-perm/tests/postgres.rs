@@ -768,42 +768,46 @@ async fn a_failed_drop_does_not_skip_the_next_database() {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
     let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
     let admin = admin_pool(&options).await;
-    let victims = [
-        format!("achilles_test_guard_victim_{}", Uuid::now_v7().simple()),
-        format!("achilles_test_guard_victim_{}", Uuid::now_v7().simple()),
-    ];
-    for victim in &victims {
-        sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{victim}\"")))
-            .execute(&admin)
-            .await
-            .expect("create the guard victim database");
-    }
-    {
-        let mut guard = DbGuard::new(options.clone());
-        guard.track("invalid\"name");
-        guard.track(victims[0].clone());
-        // The guard drops here, while unwinding would: the invalid first name fails,
-        // the victim after it must still be dropped.
-    }
-    assert!(
-        !database_exists(&admin, &victims[0]).await,
-        "database {} survived a failed drop before it (Drop path)",
-        victims[0]
-    );
+    // Each victim is tracked before it is created, so no exit path leaves it behind:
+    // on the Drop path a second guard owns it through the assert and an explicit
+    // cleanup drop runs before the assert can fail the test.
+    let victim = format!("achilles_test_guard_victim_{}", Uuid::now_v7().simple());
     let mut guard = DbGuard::new(options.clone());
     guard.track("invalid\"name");
-    guard.track(victims[1].clone());
+    guard.track(victim.clone());
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{victim}\"")))
+        .execute(&admin)
+        .await
+        .expect("create the guard victim database");
+    drop(guard);
+    let gone = !database_exists(&admin, &victim).await;
+    let mut cleanup = DbGuard::new(options.clone());
+    cleanup.track(victim.clone());
+    let _ = cleanup.drop_all(&admin).await;
+    cleanup.disarm();
+    assert!(
+        gone,
+        "database {victim} survived a failed drop before it (Drop path)"
+    );
+    let victim = format!("achilles_test_guard_victim_{}", Uuid::now_v7().simple());
+    let mut guard = DbGuard::new(options.clone());
+    guard.track("invalid\"name");
+    guard.track(victim.clone());
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{victim}\"")))
+        .execute(&admin)
+        .await
+        .expect("create the guard victim database");
     let failures = guard.drop_all(&admin).await;
-    guard.disarm();
     assert_eq!(
         failures.len(),
         1,
         "only the invalid name fails: {failures:?}"
     );
+    // The guard still owns the victim here: if this assert fails, its Drop retries.
     assert!(
-        !database_exists(&admin, &victims[1]).await,
-        "database {} survived a failed drop before it (drop_all path)",
-        victims[1]
+        !database_exists(&admin, &victim).await,
+        "database {victim} survived a failed drop before it (drop_all path)"
     );
+    guard.disarm();
     admin.close().await;
 }
