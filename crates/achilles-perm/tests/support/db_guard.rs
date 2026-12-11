@@ -1,0 +1,113 @@
+//! Drops the databases a PostgreSQL test created, on every exit path (panic included).
+//!
+//! `finish()` in the test-support structs drops through `drop_all` and then `disarm`s this
+//! guard. A test that panics or returns early without `finish()` drops the guard instead:
+//! `Drop` spawns a fresh thread with its own current-thread runtime and its own connection,
+//! because the panicking task's runtime and pools may be unusable while unwinding. Each name
+//! is dropped on its own, so one failed drop never skips the rest, and a failed drop in
+//! `Drop` is logged, never panicked on: `Drop` must not panic while panicking.
+
+use sqlx::AssertSqlSafe;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+
+/// The databases one test created, plus how to reach the server to drop them.
+pub struct DbGuard {
+    options: Option<PgConnectOptions>,
+    names: Vec<String>,
+    armed: bool,
+}
+
+impl DbGuard {
+    /// An armed guard owning no databases yet; `track` each name as its database is created.
+    pub fn new(options: PgConnectOptions) -> Self {
+        Self {
+            options: Some(options),
+            names: Vec::new(),
+            armed: true,
+        }
+    }
+
+    /// Takes ownership of one created database name.
+    pub fn track(&mut self, name: impl Into<String>) {
+        self.names.push(name.into());
+    }
+
+    /// Stops `Drop` from dropping anything: the caller has already dropped every name.
+    pub fn disarm(&mut self) {
+        self.armed = false;
+        self.names.clear();
+        self.options = None;
+    }
+
+    /// Drops every tracked database on `admin`, one by one. Returns the names whose drop
+    /// failed, with the error, in tracking order; only a name missing from the list was
+    /// dropped. A failure never skips the names after it.
+    pub async fn drop_all(&self, admin: &PgPool) -> Vec<(String, String)> {
+        let mut failures = Vec::new();
+        for name in &self.names {
+            if let Err(err) = drop_one(admin, name).await {
+                failures.push((name.clone(), err.to_string()));
+            }
+        }
+        failures
+    }
+}
+
+async fn drop_one(admin: &PgPool, name: &str) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
+    )))
+    .execute(admin)
+    .await
+    .map(|_| ())
+}
+
+impl Drop for DbGuard {
+    fn drop(&mut self) {
+        if !self.armed || self.names.is_empty() {
+            return;
+        }
+        let Some(options) = self.options.take() else {
+            return;
+        };
+        let names = std::mem::take(&mut self.names);
+        let logged = names.clone();
+        self.armed = false;
+        // A fresh thread and runtime: the unwinding task's runtime may be gone or panicking,
+        // and blocking it here would deadlock against its own pools.
+        let handle = std::thread::spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(err) => {
+                    eprintln!("db_guard: no runtime to drop {names:?}: {err}");
+                    return;
+                }
+            };
+            runtime.block_on(async move {
+                let admin = match PgPoolOptions::new()
+                    .max_connections(1)
+                    .connect_with(options)
+                    .await
+                {
+                    Ok(admin) => admin,
+                    Err(err) => {
+                        eprintln!("db_guard: cannot connect to drop {names:?}: {err}");
+                        return;
+                    }
+                };
+                for name in &names {
+                    if let Err(err) = drop_one(&admin, name).await {
+                        eprintln!("db_guard: dropping {name:?} failed: {err}");
+                    }
+                }
+                admin.close().await;
+            });
+        });
+        if handle.join().is_err() {
+            eprintln!("db_guard: the cleanup thread panicked; some of {logged:?} may remain");
+        }
+    }
+}
