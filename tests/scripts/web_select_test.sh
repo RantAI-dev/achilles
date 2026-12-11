@@ -174,6 +174,11 @@ run_sel 'apps/web/src/modules/alpha/dyn.ts
 '
 check "a computed dynamic import selects everything" ALL "$got"
 
+# The selector exempts apps/web/src/test/ from its computed-dynamic-import check (see
+# web-select.mjs): safe only while the preload loads nothing from a module or lib.
+check "preload loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/test/preload.mjs")"
+check "test dom helper loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/test/dom.ts")"
+
 # The gate wiring: check.sh calls the selector, keeps CI on the full suite, and runs this test.
 check "check.sh calls the selector" 1 "$(grep -c 'bun scripts/lib/web-select.mjs' "$root/scripts/check.sh")"
 check "check.sh keeps CI on every file" 1 "$(sed -n '/^web_late()/,/^}/p' "$root/scripts/check.sh" | grep -c 'CI:-}.*= true')"
