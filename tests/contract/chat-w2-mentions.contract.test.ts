@@ -106,7 +106,8 @@ describeContract("chat", (target) => {
         await nextEvent(s, "message.created", room.id, sentinel.id);
       }
       // The sentinel frames awaited above bound both sockets: message.mentioned rows are
-      // targeted outbox rows the dispatcher claims in id order before the sentinel's row.
+      // aggregate-delivery outbox rows carrying a target user (the conversation handler in
+      // crates/achilles-message/src/outbox.rs), claimed in id order before the sentinel's row.
       // Consume sentinel; sender received no message.mentioned for its own first send, otherSock received none at all.
       expect(seen(senderSock, "message.mentioned", room.id, msg.id)).toEqual([]);
       expect(seen(otherSock, "message.mentioned", room.id)).toEqual([]);
