@@ -244,7 +244,7 @@ sources outside the host, not containers on that network. `firewall.sh` adds the
 deletes old ones, so `DOCKER-USER` always has a jump while it reconciles, and `install.sh` applies a
 change with `systemctl reload-or-restart`. The unit has no `ExecStop`: stopping it, or
 `systemctl restart docker` (the unit is `PartOf=docker.service`), leaves the rules in place, and the
-unit applies them again once docker is back. Docker keeps `DOCKER-USER` across its own restart.
+unit applies them again before docker starts again. Docker keeps `DOCKER-USER` across its own restart.
 `sudo /opt/achilles-staging/bin/firewall.sh --remove` takes the rules out by hand. After a reboot the
 unit runs before `docker.service` and creates `DOCKER-USER` itself, so the chain is closed before
 docker starts any container that publishes a port; docker keeps the existing chain and adds its
