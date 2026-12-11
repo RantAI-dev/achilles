@@ -12,10 +12,15 @@ use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool, Row};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+#[path = "../../../achilles-perm/tests/support/db_guard.rs"]
+mod db_guard;
+
+use db_guard::DbGuard;
+
 struct TempDb {
     admin: PgPool,
     pool: PgPool,
-    name: String,
+    guard: DbGuard,
 }
 
 impl TempDb {
@@ -28,6 +33,9 @@ impl TempDb {
             .await
             .expect("connect to TEST_DATABASE_URL");
         let name = format!("achilles_test_{}", Uuid::now_v7().simple());
+        // Tracked before the CREATE, so a panic before `finish` still drops the database.
+        let mut guard = DbGuard::new(options.clone());
+        guard.track(name.clone());
         sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
             .execute(&admin)
             .await
@@ -40,17 +48,18 @@ impl TempDb {
             .connect(&db_url)
             .await
             .expect("connect to temp database");
-        Self { admin, pool, name }
+        Self { admin, pool, guard }
     }
 
     async fn finish(self) {
         self.pool.close().await;
-        let _ = sqlx::raw_sql(AssertSqlSafe(format!(
-            "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
-            self.name
-        )))
-        .execute(&self.admin)
-        .await;
+        let mut guard = self.guard;
+        let failures = guard.drop_all(&self.admin).await;
+        guard.disarm();
+        // A failed drop here used to be ignored; keep that, but leave a trace.
+        for (name, err) in &failures {
+            eprintln!("dropping {name} failed: {err}");
+        }
         self.admin.close().await;
     }
 }

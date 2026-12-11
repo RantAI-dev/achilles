@@ -45,6 +45,11 @@ use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "../../achilles-perm/tests/support/db_guard.rs"]
+mod db_guard;
+
+use db_guard::DbGuard;
+
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
 const SOURCE_FIXTURES: &str = "../../apps/web/src/demo/fixtures";
 const WEB_ORIGIN: &str = "http://web.allowed.test";
@@ -53,6 +58,7 @@ struct TestDb {
     admin: PgPool,
     pool: PgPool,
     name: String,
+    guard: DbGuard,
 }
 
 impl TestDb {
@@ -61,10 +67,13 @@ impl TestDb {
         let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
         let admin = PgPoolOptions::new()
             .max_connections(1)
-            .connect_with(options)
+            .connect_with(options.clone())
             .await
             .expect("connect to TEST_DATABASE_URL");
         let name = format!("achilles_test_{}", Uuid::now_v7().simple());
+        // Tracked before the CREATE, so a panic before `finish` still drops the database.
+        let mut guard = DbGuard::new(options);
+        guard.track(name.clone());
         sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
             .execute(&admin)
             .await
@@ -78,7 +87,12 @@ impl TestDb {
             .connect(&db_url)
             .await
             .expect("connect to test db");
-        Self { admin, pool, name }
+        Self {
+            admin,
+            pool,
+            name,
+            guard,
+        }
     }
 
     fn url(&self) -> String {
@@ -113,14 +127,15 @@ impl TestDb {
             .connect_with(options)
             .await
             .expect("reconnect to TEST_DATABASE_URL");
-        sqlx::raw_sql(AssertSqlSafe(format!(
-            "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
-            self.name
-        )))
-        .execute(&admin)
-        .await
-        .expect("drop test db");
+        let mut guard = self.guard;
+        let failures = guard.drop_all(&admin).await;
+        guard.disarm();
         admin.close().await;
+        assert!(
+            failures.is_empty(),
+            "drop test db {}: {failures:?}",
+            self.name
+        );
     }
 }
 
