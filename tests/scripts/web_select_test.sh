@@ -217,9 +217,13 @@ run_sel 'apps/web/src/modules/alpha/dyn.ts
 check "a computed dynamic import selects everything" ALL "$got"
 
 # The selector exempts apps/web/src/test/ from its computed-dynamic-import check (see
-# web-select.mjs): safe only while the preload loads nothing from a module or lib.
-check "preload loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/test/preload.mjs")"
-check "test dom helper loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/test/dom.ts")"
+# web-select.mjs): safe only while nothing under src/test/, and nothing the preload loads
+# by computed path (test/dom.ts and store/resetRegistry.ts), comes from a module or lib.
+# A new computed load with a modules/ or lib/ literal in preload.mjs trips the scan too.
+for f in $(find "$root/apps/web/src/test" -type f | sort); do
+  check "src/test file ${f#$root/} loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$f")"
+done
+check "preload-loaded resetRegistry loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/store/resetRegistry.ts")"
 
 # --- scripts/web-test.sh list mode, against the real script in the fixture ---
 # dyn.ts above would make every selector answer ALL; the runs below need the graph clean.

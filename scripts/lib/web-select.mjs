@@ -185,7 +185,8 @@ for (const rel of allFiles) {
   // helper is outside a module, so it selects ALL above; that is what makes leaving
   // the computed load without an edge safe. If the preload ever loads a file from
   // modules/ or lib/, a module change would need an edge through it, so
-  // tests/scripts/web_select_test.sh fails on that today.
+  // tests/scripts/web_select_test.sh scans every file under src/test/ and
+  // resetRegistry.ts for such a load and fails on it today.
   if (!rel.startsWith('apps/web/src/test/') && DYNAMIC_EXPR_RE.test(source)) all(`a dynamic import in ${rel} is not a string literal`);
   const decls = source.match(FROM_DECL_RE)?.length ?? 0;
   let fromMatches = 0;
