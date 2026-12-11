@@ -183,7 +183,9 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                      WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
                  ) \
              ))",
-            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id".to_owned(),
+            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
+             LEFT JOIN users cb ON cb.id = e.cancelled_by"
+                .to_owned(),
             '4',
             '5',
         ),
@@ -191,6 +193,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
             "",
             "FROM calendar_events e \
              JOIN users u ON u.id = e.organizer_id \
+             LEFT JOIN users cb ON cb.id = e.cancelled_by \
              CROSS JOIN LATERAL ( \
                  SELECT e.organizer_id AS owner_id \
                  WHERE e.organizer_id = ANY($2) \
@@ -209,7 +212,9 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                  SELECT 1 FROM calendar_event_attendees a \
                  WHERE a.event_id = e.id AND a.user_id = $2 \
              ))",
-            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id".to_owned(),
+            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id \
+             LEFT JOIN users cb ON cb.id = e.cancelled_by"
+                .to_owned(),
             '3',
             '4',
         ),
@@ -237,6 +242,8 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                 to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
                 to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                 to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
+                e.cancelled_by AS cancelled_by_id, \
+                cb.display_name AS cancelled_by_display_name, \
                 to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
@@ -286,6 +293,8 @@ pub(crate) async fn list_events_with_recurrence(
                 to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
                 to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                 to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
+                e.cancelled_by AS cancelled_by_id, \
+                cb.display_name AS cancelled_by_display_name, \
                 to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
@@ -293,6 +302,7 @@ pub(crate) async fn list_events_with_recurrence(
                 CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, m.reminder_minutes) END AS reminder_minutes \
          FROM calendar_events e \
          JOIN users u ON u.id = e.organizer_id \
+         LEFT JOIN users cb ON cb.id = e.cancelled_by \
          LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
          WHERE e.org_id = $1 \
            AND e.cancelled_at IS NULL \
@@ -451,6 +461,8 @@ fn occurrence_to_domain(
                 end_on: None,
                 attendees: attendees.to_vec(),
                 cancelled_at: master.cancelled_at.clone(),
+                cancelled_by_id: master.cancelled_by_id,
+                cancelled_by_display_name: master.cancelled_by_display_name.clone(),
                 created_at: master.created_at.clone(),
                 updated_at: master.updated_at.clone(),
                 rrule: master.rrule.clone(),
@@ -493,6 +505,8 @@ fn occurrence_to_domain(
                     end_on: Some(format_date(*end_on)),
                     attendees: attendees.to_vec(),
                     cancelled_at: master.cancelled_at.clone(),
+                    cancelled_by_id: master.cancelled_by_id,
+                    cancelled_by_display_name: master.cancelled_by_display_name.clone(),
                     created_at: master.created_at.clone(),
                     updated_at: master.updated_at.clone(),
                     rrule: master.rrule.clone(),
@@ -839,6 +853,8 @@ mod tests {
             end_on: None,
             attendees: Vec::new(),
             cancelled_at: None,
+            cancelled_by_id: None,
+            cancelled_by_display_name: None,
             created_at: start_at.to_owned(),
             updated_at: start_at.to_owned(),
             rrule: None,

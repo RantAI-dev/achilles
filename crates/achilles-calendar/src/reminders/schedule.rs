@@ -18,6 +18,10 @@ use crate::events::time::{
 };
 
 #[derive(Clone, sqlx::FromRow)]
+#[allow(
+    dead_code,
+    reason = "cancelled-by fields are projected for parity with EventRow; reminder decisions key off cancelled_at"
+)]
 pub(super) struct ReminderEventRow {
     pub id: Uuid,
     pub organizer_id: Uuid,
@@ -36,6 +40,8 @@ pub(super) struct ReminderEventRow {
     pub series_id: Option<Uuid>,
     pub recurrence_instance_start: Option<String>,
     pub cancelled_at: Option<String>,
+    pub cancelled_by_id: Option<Uuid>,
+    pub cancelled_by_display_name: Option<String>,
     pub reminder_minutes: Option<i32>,
 }
 
@@ -57,6 +63,8 @@ macro_rules! select_reminder_event_sql {
                     rrule, series_id, \
                     to_char(recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
                     to_char(cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
+                    cancelled_by AS cancelled_by_id, \
+                    (SELECT display_name FROM users WHERE id = cancelled_by) AS cancelled_by_display_name, \
                     reminder_minutes \
              FROM calendar_events ",
             $where_clause
