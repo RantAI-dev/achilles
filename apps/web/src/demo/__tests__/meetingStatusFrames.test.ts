@@ -217,7 +217,8 @@ describe('demo lobby meeting.roster_changed frames (every participant, actor inc
     const peerFrames = t.listen(peer);
 
     const res = await t.call(peer, 'POST', `/v1/meetings/${id}/join`, {});
-    expect(res.status).not.toBe(200);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('meeting_not_admitted');
     expect(t.store.meetings.meetings.get(id)?.participants.find((p) => p.userId === peer.userId)?.admissionState).toBe('waiting');
 
     expect(t.rosterFrames(hostFrames)).toEqual([{ type: 'meeting.roster_changed', data: { meetingId: id } }]);
