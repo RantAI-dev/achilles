@@ -1266,8 +1266,8 @@ async fn one_batch_with_many_due_rows_stops_after_a_connection_failure() {
     .await;
     dead.close().await;
     assert!(
-        returned.is_ok(),
-        "one batch returns within 3 seconds instead of trying every due row"
+        matches!(returned, Ok(Err(_))),
+        "one batch returns within 3 seconds instead of trying every due row, with the claim's error from the dead pool"
     );
     assert!(
         sent_ids(&fanout).is_empty(),
@@ -1429,8 +1429,8 @@ async fn one_batch_with_many_due_closing_rows_stops_after_a_connection_failure()
     .await;
     dead.close().await;
     assert!(
-        returned.is_ok(),
-        "one batch returns within 3 seconds instead of trying every due closing row"
+        matches!(returned, Ok(Err(_))),
+        "one batch returns within 3 seconds instead of trying every due closing row, with the claim's error from the dead pool"
     );
     assert!(
         sent_ids(&fanout).is_empty(),
