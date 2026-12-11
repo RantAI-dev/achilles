@@ -12,7 +12,7 @@ use uuid::Uuid;
 #[path = "db_guard.rs"]
 mod db_guard;
 
-pub use db_guard::DbGuard;
+pub use db_guard::{DbGuard, finish_all};
 
 pub struct TestDb {
     pub pool: PgPool,
@@ -66,6 +66,10 @@ impl TestDb {
     }
 
     /// The name of the database this test owns.
+    #[allow(
+        dead_code,
+        reason = "read by the panicking-test proof in achilles-perm only"
+    )]
     pub fn db_name(&self) -> &str {
         &self.name
     }
@@ -74,14 +78,8 @@ impl TestDb {
     /// the database: the guard owns the name from creation and drops it while unwinding.
     pub async fn finish(self) {
         self.pool.close().await;
-        let name = self.db_name().to_owned();
         let mut guard = self.guard;
-        let failures = guard.drop_all(&self.admin).await;
-        guard.disarm();
-        assert!(
-            failures.is_empty(),
-            "drop the test database {name}: {failures:?}"
-        );
+        finish_all(&mut guard, &self.admin).await;
     }
 }
 

@@ -62,6 +62,15 @@ impl DbGuard {
     }
 }
 
+/// Drops every database `guard` owns through `admin`, disarms it, and panics if any drop
+/// failed — after trying all of them. The `finish()` in every test-support struct is this,
+/// so the track/drop/disarm/assert scaffolding lives in one place.
+pub async fn finish_all(guard: &mut DbGuard, admin: &PgPool) {
+    let failures = guard.drop_all(admin).await;
+    guard.disarm();
+    assert!(failures.is_empty(), "drop test databases: {failures:?}");
+}
+
 async fn drop_one(admin: &PgPool, name: &str) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"

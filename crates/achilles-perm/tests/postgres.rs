@@ -15,7 +15,7 @@ use achilles_perm::{
     MemoryPermissionService, OrgId, PermError, PermissionService, PgPermissionService,
     PgTupleWriter, SubjectType, Tuple, TupleSubject, Userset,
 };
-use pg::{DbGuard, TestDb, build_template};
+use pg::{DbGuard, TestDb, build_template, finish_all};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool, Row};
 use std::str::FromStr;
@@ -597,12 +597,7 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
     for leftover in &leftovers {
         guard.track(leftover.clone());
     }
-    let failures = guard.drop_all(&admin_a).await;
-    guard.disarm();
-    assert!(
-        failures.is_empty(),
-        "drop a race test database: {failures:?}"
-    );
+    finish_all(&mut guard, &admin_a).await;
     assert!(
         leftovers.is_empty(),
         "build databases left behind: {leftovers:?}"
@@ -671,12 +666,7 @@ async fn a_builder_whose_migration_fails_drops_its_own_build_database() {
     for leftover in &leftovers {
         guard.track(leftover.clone());
     }
-    let failures = guard.drop_all(&admin).await;
-    guard.disarm();
-    assert!(
-        failures.is_empty(),
-        "drop a broken-build test database: {failures:?}"
-    );
+    finish_all(&mut guard, &admin).await;
     assert!(panicked, "the failed migration must fail the builder");
     assert!(
         leftovers.is_empty(),

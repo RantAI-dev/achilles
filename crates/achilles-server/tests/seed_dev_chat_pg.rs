@@ -20,7 +20,7 @@ use uuid::Uuid;
 #[path = "../../achilles-perm/tests/support/db_guard.rs"]
 mod db_guard;
 
-use db_guard::DbGuard;
+use db_guard::{DbGuard, finish_all};
 
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
 
@@ -97,14 +97,8 @@ impl TestDb {
             .await
             .expect("reconnect to TEST_DATABASE_URL");
         let mut guard = self.guard;
-        let failures = guard.drop_all(&admin).await;
-        guard.disarm();
+        finish_all(&mut guard, &admin).await;
         admin.close().await;
-        assert!(
-            failures.is_empty(),
-            "drop the test database {}: {failures:?}",
-            self.name
-        );
     }
 }
 
