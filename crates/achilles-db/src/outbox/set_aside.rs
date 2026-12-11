@@ -5,8 +5,10 @@
 //! a restart tries it again (a restart sends a stuck row again: holds and closings are not
 //! persisted). Each set-aside owes the database one attempt, stored when the hold passes and
 //! only then is the row sent again; the hold doubles each time (60s, 120s, ... up to the max),
-//! and a row set aside ten times is closed in this process: never sent again here, and failed
-//! by one guarded write once per max hold until it lands.
+//! and a row whose outcome the database refuses ten times is closed in this process: never
+//! sent again here, and failed by one guarded write once per max hold until it lands. Only a
+//! refusal by the database itself counts toward that close; a connection failure re-holds the
+//! row without counting.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -42,10 +44,13 @@ enum Entry {
 
 /// Outbox rows set aside until a hold expires, keyed by row id.
 ///
-/// A stale entry — hold passed, nothing owed, and `until + max` gone by with no new set-aside —
-/// is pruned when the active ids are listed at the start of a batch: a still-pending row would
-/// have been claimed within about a second of its hold passing, so the entry can only be stale.
-/// Closed entries stay until their closing write lands.
+/// A held entry whose hold passed, that owes nothing, and whose `until + max` has gone by is
+/// pruned when the active ids are listed at the start of a batch. The prune bounds the map; it
+/// does not prove the row settled. Under a backlog (lower ids filling each batch) a
+/// still-pending row may not be claimed again within `max`, and if it is set aside after
+/// pruning it restarts at repeat 1. That is safe because each owed write already stored its
+/// attempt, so the database's `MAX_OUTBOX_ATTEMPTS` still ends the row. Closed entries stay
+/// until their closing write lands.
 pub struct SetAside {
     base: Duration,
     max: Duration,
@@ -207,7 +212,8 @@ impl SetAside {
         }
     }
 
-    /// Schedules the next closing try for `id` one max hold from now.
+    /// Schedules the next closing try for `id` one max hold from now. The attempts it still
+    /// owes stay on the entry for that try.
     pub(crate) fn defer_closing(&mut self, id: Uuid) {
         let next_try = self.now() + self.max;
         if let Some(Entry::Closed { next_try: due, .. }) = self.entries.get_mut(&id) {
@@ -244,9 +250,12 @@ impl SetAside {
             .collect()
     }
 
-    /// Prunes stale held entries (hold passed, nothing owed, `until + max` gone by) and returns
-    /// the ids a claim must exclude at `now`: held rows still in their hold, and every closed
-    /// row. Closed entries are never pruned here; only their closing write drops them.
+    /// Prunes held entries whose hold passed with nothing owed and `until + max` gone by, and
+    /// returns the ids a claim must exclude at `now`: held rows still in their hold, and every
+    /// closed row. A pruned entry is forgotten, not settled: under a backlog a still-pending
+    /// row can be pruned here and later restart at repeat 1, which is safe because its owed
+    /// attempts were already stored and the database's `MAX_OUTBOX_ATTEMPTS` still ends it.
+    /// Closed entries are never pruned here; only their closing write drops them.
     pub(crate) fn active_ids(&mut self, now: Instant) -> Vec<Uuid> {
         let max = self.max;
         self.entries.retain(|_, entry| match entry {

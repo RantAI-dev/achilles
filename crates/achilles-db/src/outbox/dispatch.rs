@@ -5,8 +5,9 @@
 //! A row whose outcome cannot be recorded even outside the batch is set aside in memory and
 //! skipped by `claim` until its hold expires, so the rows behind it still go out. The hold backs
 //! off from 60s to 600s; when it passes, the owed attempt is stored first and only then is the
-//! row sent again, and after ten set-asides the row is closed in this process instead of being
-//! sent again. It stays `pending` in the database, so a restart tries it again.
+//! row sent again, and after ten refusals by the database the row is closed in this process
+//! instead of being sent again. It stays `pending` in the database, so a restart tries it
+//! again.
 //!
 //! Every UPDATE the dispatcher makes is guarded by `status = 'pending'`, so an outcome recorded
 //! after a rolled-back batch cannot overwrite a row another dispatcher has since published,
@@ -58,7 +59,7 @@ impl BatchOutcome {
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
 /// Wakes on `wake` or every 1 second, and processes batches of up to 100 rows, one transaction
-/// each, while full batches keep coming. Each batch that claimed a row, whatever its mode, also
+/// each, while full batches keep making progress. Each batch that claimed a row, whatever its mode, also
 /// wakes `claimed`, which the notification consumer waits on: a row the dispatcher can claim is
 /// committed, so the consumer can read it too.
 pub async fn run_dispatcher(
@@ -128,7 +129,8 @@ pub async fn process_one_outbox_row(
 }
 
 /// Claims up to `limit` due pending rows in id order in one transaction, processes each in that
-/// order, and commits once. Returns how many rows it claimed.
+/// order, and commits once. Returns a [`BatchOutcome`]: how many rows it claimed and how many
+/// of them recorded something.
 ///
 /// A delivered row is marked `published`. A handler error schedules the row's retry in the same
 /// transaction, so the rest of the batch still commits. A panic, or an error that leaves the
@@ -163,7 +165,8 @@ pub async fn process_outbox_batch(
 /// their hold expires, and a row whose outcome cannot be recorded outside the batch is set aside
 /// in it. At the start of the batch, before `claim`, the attempts owed for rows whose hold has
 /// passed are stored on the pool (a row is sent again only after its owed attempt lands), and
-/// closed rows get their one closing write per max hold. Stale entries are dropped here too.
+/// closed rows get their one closing write per max hold. Entries pruned by `active_ids` are
+/// dropped here too.
 pub async fn process_outbox_batch_with(
     pool: &PgPool,
     router: &OutboxRouter,
