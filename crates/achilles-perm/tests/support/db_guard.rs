@@ -7,8 +7,17 @@
 //! is dropped on its own, so one failed drop never skips the rest, and a failed drop in
 //! `Drop` is logged, never panicked on: `Drop` must not panic while panicking.
 
+use std::fmt::Arguments;
+use std::io::Write;
+
 use sqlx::AssertSqlSafe;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+
+/// Writes to stderr ignoring errors: `eprintln!` panics when stderr writes fail, and a
+/// panic inside `Drop` while unwinding aborts the test binary.
+fn log(message: Arguments<'_>) {
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
 
 /// The databases one test created, plus how to reach the server to drop them.
 pub struct DbGuard {
@@ -74,15 +83,19 @@ impl Drop for DbGuard {
         let logged = names.clone();
         self.armed = false;
         // A fresh thread and runtime: the unwinding task's runtime may be gone or panicking,
-        // and blocking it here would deadlock against its own pools.
-        let handle = std::thread::spawn(move || {
+        // and blocking it here would deadlock against its own pools. `Builder::spawn` because
+        // `thread::spawn` panics when the OS refuses a thread, and a panic in `Drop` while
+        // unwinding aborts the whole test binary: a refused thread only loses the cleanup.
+        let handle = match std::thread::Builder::new().spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
                 Ok(runtime) => runtime,
                 Err(err) => {
-                    eprintln!("db_guard: no runtime to drop {names:?}: {err}");
+                    log(format_args!(
+                        "db_guard: no runtime to drop {names:?}: {err}"
+                    ));
                     return;
                 }
             };
@@ -94,20 +107,32 @@ impl Drop for DbGuard {
                 {
                     Ok(admin) => admin,
                     Err(err) => {
-                        eprintln!("db_guard: cannot connect to drop {names:?}: {err}");
+                        log(format_args!(
+                            "db_guard: cannot connect to drop {names:?}: {err}"
+                        ));
                         return;
                     }
                 };
                 for name in &names {
                     if let Err(err) = drop_one(&admin, name).await {
-                        eprintln!("db_guard: dropping {name:?} failed: {err}");
+                        log(format_args!("db_guard: dropping {name:?} failed: {err}"));
                     }
                 }
                 admin.close().await;
-            });
-        });
+            })
+        }) {
+            Ok(handle) => handle,
+            Err(err) => {
+                log(format_args!(
+                    "db_guard: cannot spawn the cleanup thread to drop {logged:?}: {err}"
+                ));
+                return;
+            }
+        };
         if handle.join().is_err() {
-            eprintln!("db_guard: the cleanup thread panicked; some of {logged:?} may remain");
+            log(format_args!(
+                "db_guard: the cleanup thread panicked; some of {logged:?} may remain"
+            ));
         }
     }
 }
