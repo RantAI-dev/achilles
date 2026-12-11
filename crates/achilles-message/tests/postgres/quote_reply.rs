@@ -154,6 +154,7 @@ async fn the_dispatcher_narrows_the_quote_per_recipient_and_stores_quoted_thread
     while achilles_message::process_one_outbox_row(&f.db.pool, &fanout)
         .await
         .unwrap()
+        .progressed()
     {}
     let events = fanout.take();
     let frame_for = |user: Uuid| {
@@ -212,6 +213,7 @@ async fn a_reaction_on_a_quoting_message_renders_the_quote_for_each_reader_on_me
     while achilles_message::process_one_outbox_row(&f.db.pool, &fanout)
         .await
         .unwrap()
+        .progressed()
     {}
     let events = fanout.take();
     let updated_for = |user: Uuid| {

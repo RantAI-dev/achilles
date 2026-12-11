@@ -435,7 +435,12 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
 
     let fanout = RecordingFanout::default();
     // Drain the channel creation event first.
-    assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
+    assert!(
+        process_one_outbox_row(&f.db.pool, &fanout)
+            .await
+            .unwrap()
+            .progressed()
+    );
     assert_eq!(fanout.take().len(), 1);
 
     // Insert a failing `conversation.created` row referencing a missing conversation (smaller id so
@@ -491,7 +496,12 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
         .await
         .unwrap();
 
-    assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
+    assert!(
+        process_one_outbox_row(&f.db.pool, &fanout)
+            .await
+            .unwrap()
+            .progressed()
+    );
     assert!(fanout.take().is_empty());
 
     // The 1 s backoff is read against the retry's own updated_at, not now(): on a loaded machine
@@ -518,7 +528,12 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
         .unwrap();
 
     // Next process skips `bad_id` (backoff in future) and publishes `good_id` cleanly.
-    assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
+    assert!(
+        process_one_outbox_row(&f.db.pool, &fanout)
+            .await
+            .unwrap()
+            .progressed()
+    );
     let delivered = fanout.take();
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0].2.id, good_id);
@@ -536,7 +551,12 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
         .execute(&f.db.pool)
         .await
         .unwrap();
-    assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
+    assert!(
+        process_one_outbox_row(&f.db.pool, &fanout)
+            .await
+            .unwrap()
+            .progressed()
+    );
     let failed_status: String =
         sqlx::query_scalar("SELECT status FROM outbox_events WHERE id = $1")
             .bind(bad_id)
@@ -576,7 +596,12 @@ async fn fanout_is_called_while_the_outbox_row_is_still_pending() {
     };
 
     // `create_channel` left one pending `conversation.created` row.
-    assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
+    assert!(
+        process_one_outbox_row(&f.db.pool, &fanout)
+            .await
+            .unwrap()
+            .progressed()
+    );
 
     let seen = observed.lock().unwrap().clone();
     assert_eq!(seen, vec!["pending"], "Fanout must run before the commit");
@@ -1127,7 +1152,11 @@ async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_re
         .unwrap();
 
     let fanout = RecordingFanout::default();
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     fanout.take();
 
     // Non-member receives NotFound on a DM before kind check; member receives Conflict.
@@ -1194,7 +1223,11 @@ async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_re
         ]
     );
 
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     let events = fanout.take();
 
     let left_targets: Vec<(Uuid, Uuid, serde_json::Value)> = events
@@ -1368,14 +1401,22 @@ async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
     }
 
     let fanout = RecordingFanout::default();
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     fanout.take();
 
     let state = f.service.mark_read(&cb, dm.id, 2).await.unwrap();
     assert_eq!(state.last_read_seq, 2);
     assert_eq!(state.unread_count, 1);
 
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     let events = fanout.take();
 
     let read_events: Vec<(Uuid, Uuid, serde_json::Value)> = events
@@ -1431,7 +1472,11 @@ async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
     let stale = f.service.mark_read(&cb, dm.id, 1).await.unwrap();
     assert_eq!(stale.last_read_seq, 2);
     assert_eq!(stale.unread_count, 1);
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     assert!(fanout.take().is_empty());
 
     f.finish().await;
@@ -1488,7 +1533,11 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
         .unwrap();
 
     let fanout = RecordingFanout::default();
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     fanout.take();
 
     // Hold FOR UPDATE on chat_channel_counters to verify the hook never touches or locks it.
@@ -1516,7 +1565,11 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
     hook_tx.commit().await.unwrap();
     counter_lock_tx.commit().await.unwrap();
 
-    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    while process_one_outbox_row(&f.db.pool, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
     let (transfers, events): (Vec<_>, Vec<_>) = fanout
         .take()
         .into_iter()

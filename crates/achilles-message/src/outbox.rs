@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use achilles_db::BoxFuture;
 use achilles_db::outbox::{
-    self, ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxError, OutboxRouter,
-    OutboxRouterError,
+    self, BatchOutcome, ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxError,
+    OutboxRouter, OutboxRouterError,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -132,12 +132,13 @@ pub async fn run_dispatcher(
     }
 }
 
-/// Claims and processes one due pending row with only chat's handler. Returns `Ok(true)` if a row
-/// was claimed, `Ok(false)` when none is due.
+/// Claims and processes one due pending row with only chat's handler. Returns the batch
+/// outcome: `claimed` says a row was taken, `progressed()` says something was recorded for it;
+/// they differ for a row whose outcome could not be written.
 pub async fn process_one_outbox_row(
     pool: &PgPool,
     fanout: &dyn Fanout,
-) -> Result<bool, MessageError> {
+) -> Result<BatchOutcome, MessageError> {
     let router = register_outbox_handlers(OutboxRouter::new())
         .map_err(|err| MessageError::Internal(err.to_string()))?;
     outbox::process_one_outbox_row(pool, &router, fanout)
