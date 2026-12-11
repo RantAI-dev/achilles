@@ -12,6 +12,8 @@ mod conference;
 mod host_controls;
 #[path = "postgres/invite.rs"]
 mod invite;
+#[path = "postgres/occurrence_join.rs"]
+mod occurrence_join;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/roster_frames.rs"]

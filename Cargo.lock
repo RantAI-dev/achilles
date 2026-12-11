@@ -127,6 +127,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-audit",
  "achilles-auth",
+ "achilles-calendar",
  "achilles-core",
  "achilles-db",
  "achilles-message",
