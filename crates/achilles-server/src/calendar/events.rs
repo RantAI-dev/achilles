@@ -26,7 +26,14 @@ pub(super) const MAX_EVENTS_BODY_BYTES: usize = 32 * 1024;
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list_events, create_event, get_event, patch_event, delete_event),
+    paths(
+        list_events,
+        create_event,
+        get_event,
+        patch_event,
+        delete_event,
+        remove_from_calendar
+    ),
     components(schemas(
         EventResponse,
         EventAttendeeResponse,
@@ -51,6 +58,10 @@ pub(super) fn router() -> Router<OrgState> {
                 .patch(patch_event)
                 .delete(delete_event)
                 .fallback(events_method_not_allowed),
+        )
+        .route(
+            "/v1/calendar/events/{eventId}/remove-from-calendar",
+            axum::routing::post(remove_from_calendar).fallback(events_method_not_allowed),
         )
         .route("/v1/calendar/events/", axum::routing::any(events_not_found))
         .route(
@@ -388,7 +399,8 @@ async fn guard_guest_event_json(
     Ok(())
 }
 
-/// Lists live calendar events overlapping `[fromAt, toAt)`.
+/// Lists calendar events overlapping `[fromAt, toAt)`; cancelled events only with
+/// `includeCancelled=true`, and then only for their organizer and attendees.
 #[utoipa::path(
     get,
     path = "/v1/calendar/events",
@@ -397,6 +409,7 @@ async fn guard_guest_event_json(
         ("toAt" = String, Query, description = "Window end (RFC 3339 instant, max 93 days)"),
         ("limit" = Option<u32>, Query, description = "Page size (1..=200, default 50)"),
         ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous page"),
+        ("includeCancelled" = Option<bool>, Query, description = "Include cancelled events the caller organizes or attends (true or false, default false)"),
     ),
     responses(
         (status = 200, description = "Page of calendar events", body = EventPageResponse),
@@ -413,12 +426,14 @@ pub(crate) async fn list_events(
     let to_raw = query_param(&uri, "toAt");
     let limit_raw = query_param(&uri, "limit");
     let cursor_raw = query_param(&uri, "cursor");
+    let include_cancelled_raw = query_param(&uri, "includeCancelled");
 
-    let query = match ListEventsQuery::parse(
+    let query = match ListEventsQuery::parse_with_include_cancelled(
         from_raw.as_deref(),
         to_raw.as_deref(),
         limit_raw.as_deref(),
         cursor_raw.as_deref(),
+        include_cancelled_raw.as_deref(),
     ) {
         Ok(q) => q,
         Err(err) => return ApiError::from(err).into_response(),
@@ -615,6 +630,37 @@ pub(crate) async fn delete_event(
 
     let service = state.event_service();
     match service.cancel_scoped(&caller, event_id, target).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Removes a cancelled event from the caller's own calendar (idempotent).
+#[utoipa::path(
+    post,
+    path = "/v1/calendar/events/{eventId}/remove-from-calendar",
+    params(("eventId" = String, Path, description = "Calendar event id")),
+    responses(
+        (status = 204, description = "Calendar event removed from the caller's calendar"),
+        (status = 400, description = "Invalid event id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 404, description = "Calendar event not found", body = ErrorEnvelope),
+        (status = 409, description = "Calendar event is not cancelled", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn remove_from_calendar(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    uri: Uri,
+) -> Response {
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/events/");
+    let event_id = match parse_path_uuid("eventId", raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+
+    let service = state.event_service();
+    match service.remove_from_calendar(&caller, event_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

@@ -356,7 +356,9 @@ impl EventService {
     }
 
     /// Lists live events in `[fromAt, toAt)` where the caller has Full access, excluding `rooms`
-    /// layer events where the caller is neither organizer nor attendee.
+    /// layer events where the caller is neither organizer nor attendee. With
+    /// `include_cancelled`, cancelled rows the caller organizes or attends are listed too,
+    /// minus the caller's own removals.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -410,6 +412,80 @@ impl EventService {
     pub async fn cancel(&self, caller: &Caller, event_id: Uuid) -> Result<(), CalendarError> {
         self.cancel_scoped(caller, event_id, EditTarget::default())
             .await
+    }
+
+    /// Removes a cancelled event from the caller's own calendar. Idempotent. The caller must
+    /// organize or attend the addressed row (or its master); strangers get 404 and a live event
+    /// gets 409. An exception of a cancelled series stores the removal on the master, so every
+    /// occurrence of the series is hidden for the caller; any other row stores it on itself.
+    pub async fn remove_from_calendar(
+        &self,
+        caller: &Caller,
+        event_id: Uuid,
+    ) -> Result<(), CalendarError> {
+        with_tx_retry(|| self.remove_from_calendar_once(caller, event_id)).await
+    }
+
+    async fn remove_from_calendar_once(
+        &self,
+        caller: &Caller,
+        event_id: Uuid,
+    ) -> Result<(), CalendarError> {
+        let mut tx = self.pool.begin().await?;
+        caller.recheck(&mut tx).await?;
+
+        let Some(row) = fetch_event_row(&mut tx, caller.org_id, event_id, false).await? else {
+            return Err(ContactsError::NotFound.into());
+        };
+        let master_id = row.series_id.unwrap_or(row.id);
+        let master = if master_id == row.id {
+            row.clone()
+        } else {
+            match fetch_event_row(&mut tx, caller.org_id, master_id, false).await? {
+                Some(master) => master,
+                None => return Err(ContactsError::NotFound.into()),
+            }
+        };
+
+        let is_organizer =
+            caller.user_id == row.organizer_id || caller.user_id == master.organizer_id;
+        let is_attendee: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 FROM calendar_event_attendees \
+                 WHERE org_id = $1 AND event_id = ANY($2) AND user_id = $3 \
+             )",
+        )
+        .bind(caller.org_id)
+        .bind([row.id, master.id])
+        .bind(caller.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !is_organizer && !is_attendee {
+            return Err(ContactsError::NotFound.into());
+        }
+        if row.cancelled_at.is_none() && master.cancelled_at.is_none() {
+            return Err(ContactsError::Conflict("Event is not cancelled.").into());
+        }
+
+        let target_id = if row.series_id.is_some() && master.cancelled_at.is_some() {
+            master.id
+        } else {
+            row.id
+        };
+        sqlx::query(
+            "INSERT INTO calendar_event_removals (id, org_id, event_id, user_id) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (event_id, user_id) DO NOTHING",
+        )
+        .bind(Uuid::now_v7())
+        .bind(caller.org_id)
+        .bind(target_id)
+        .bind(caller.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(())
     }
 
     pub(super) async fn enforce_guest_event_rules(
