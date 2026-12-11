@@ -13,6 +13,7 @@ import {
   fields,
   INSTANT,
   type Message,
+  deliverSentinel,
   openDm,
   type Page,
   say,
@@ -125,7 +126,8 @@ describeContract("chat", (target) => {
       await json(await unpin(target(), org.member, room.id, msg.id), 200);
       const sentinel = await say(target(), org.member, room.id, "sentinel");
       await nextEvent(guest, "message.created", room.id, sentinel.id);
-      await Bun.sleep(500);
+      // The outsider needs its own sentinel: the guest's frame says nothing about its socket.
+      await deliverSentinel(target(), org.owner, outsider);
       // next() removed the rev 1 event read above; only the unpin is left, and the no-op pin added none.
       expect(seen(guest, "message.updated", room.id, msg.id).map((e) => (e.data.message as Message).rev)).toEqual([2]);
       expect(outsider.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
@@ -167,7 +169,6 @@ describeContract("chat", (target) => {
       expect(now.reactions.map((r) => r.emoji)).toEqual(["👍"]);
       const sentinel = await say(target(), org.member, room.id, "sentinel");
       await nextEvent(watcher, "message.created", room.id, sentinel.id);
-      await Bun.sleep(500);
       const revs = seen(watcher, "message.updated", room.id, msg.id).map((e) => (e.data.message as Message).rev);
       expect(revs).toEqual([1, 2, 3]);
       // Each snapshot carries every group, so a late event can never hide another group's change.

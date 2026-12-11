@@ -81,7 +81,6 @@ describeContract("chat", (target) => {
 
       await say(target(), org.admin, room.id, "sentinel");
       await nextEvent(author, "message.created", room.id);
-      await Bun.sleep(500);
       expect(seen(author, "message.updated", room.id, msg.id).map((e) => (e.data.message as Message).rev)).toEqual([1, 2]);
       expect(seen(author, "message.reacted", room.id, msg.id)).toHaveLength(1);
     } finally {
@@ -149,7 +148,7 @@ describeContract("chat", (target) => {
       expect((await json<ReactionSet>(await unreact(target(), org.guest, room.id, msg.id, "🙏"), 200)).reactions.map((r) => r.emoji)).toEqual(["😊"]);
       await say(target(), org.member, room.id, "sentinel");
       await nextEvent(other, "message.created", room.id);
-      await Bun.sleep(500);
+      await nextEvent(author, "message.created", room.id);
       // next() removes the frame it returns, so the one reacted event read above leaves none behind.
       expect(seen(author, "message.reacted", room.id, msg.id)).toEqual([]);
       expect(seen(other, "message.reacted", room.id)).toEqual([]);
