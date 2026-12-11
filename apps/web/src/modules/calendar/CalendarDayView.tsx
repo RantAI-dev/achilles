@@ -156,12 +156,12 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
       {allDayEvents.length > 0 && (
         <div
           className="grid border-b border-border bg-card/60"
-          style={{ gridTemplateColumns: `${timeColWidth} 1fr` }}
+          style={{ gridTemplateColumns: `${timeColWidth} minmax(0,1fr)` }}
         >
           <div className="px-2 py-1.5 border-r border-border text-[10px] font-medium text-muted-foreground text-right">
             All day
           </div>
-          <div className="px-3 py-1.5 flex flex-wrap gap-1.5">
+          <div className="px-3 py-1.5 flex flex-wrap gap-1.5 min-w-0">
             {allDayEvents.map((ev) => {
               const cancelled = isCancelledEvent(ev);
               const triggerKey = `day-allday-${occurrenceKey(ev)}`;
