@@ -113,6 +113,28 @@ async fn drop_refuse_every_update_read_only_of(pool: &PgPool) {
     .unwrap();
 }
 
+/// Makes every UPDATE of any of `ids` fail with SQLSTATE 25006, as on a read-only replica after
+/// a failover answered the statement: the database responded, but it refused no row in
+/// particular.
+async fn refuse_every_update_read_only_of_many(pool: &PgPool, ids: &[Uuid]) {
+    let mut list = String::new();
+    for id in ids {
+        if !list.is_empty() {
+            list.push_str(", ");
+        }
+        list.push_str(&format!("'{id}'"));
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_read_only_many_outbox_rows() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'read only rows' USING ERRCODE = 'read_only_sql_transaction'; END $$; \
+         CREATE TRIGGER refuse_read_only_many_outbox_rows BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = ANY(ARRAY[{list}]::uuid[])) EXECUTE FUNCTION refuse_read_only_many_outbox_rows();"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// Makes the outcome writes of `id` fail with SQLSTATE 25006 but lets the owed-attempt write
 /// through while attempts stay below the limit, like [`refuse_outcome_updates_of`] with a
 /// failover answer instead of a row refusal.
@@ -156,6 +178,17 @@ async fn refuse_every_update_of_many(pool: &PgPool, ids: &[Uuid]) {
          CREATE TRIGGER refuse_many_outbox_rows BEFORE UPDATE ON outbox_events FOR EACH ROW \
          WHEN (OLD.id = ANY(ARRAY[{list}]::uuid[])) EXECUTE FUNCTION refuse_many_outbox_rows();"
     )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Drops the trigger and function [`refuse_every_update_of_many`] created.
+async fn drop_refuse_every_update_of_many(pool: &PgPool) {
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS refuse_many_outbox_rows ON outbox_events; \
+         DROP FUNCTION IF EXISTS refuse_many_outbox_rows();",
+    )
     .execute(pool)
     .await
     .unwrap();
@@ -1139,5 +1172,73 @@ async fn one_batch_with_many_due_rows_stops_after_a_connection_failure() {
             "the outage stored nothing for {id}"
         );
     }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let x = targeted(org, user, stream, 0);
+    let mut y = targeted(org, user, stream, 1);
+    y.id = Uuid::from_u128(x.id.as_u128() + 1);
+    assert!(x.id < y.id);
+    insert(&db.pool, &x).await;
+    insert(&db.pool, &y).await;
+    // Set both rows aside with a row refusal (P0001): repeat 1, one attempt owed each.
+    refuse_every_update_of_many(&db.pool, &[x.id, y.id]).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+
+    // One batch sets aside only its first row (the aborted publish ends the batch), so two
+    // batches hold both rows: two sends, nothing recorded.
+    for expected_claimed in [2, 1] {
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.claimed, expected_claimed,
+            "the batch claims the rows still pending and stops at the first refused publish"
+        );
+        assert_eq!(
+            outcome.progressed, 0,
+            "no outcome write lands while refused"
+        );
+    }
+    assert_eq!(sent_ids(&fanout).len(), 2, "each row was sent once");
+
+    // Failover: the database answers every statement with SQLSTATE 25006, which is not a
+    // refusal of either row. Both holds pass at once.
+    drop_refuse_every_update_of_many(&db.pool).await;
+    refuse_every_update_read_only_of_many(&db.pool, &[x.id, y.id]).await;
+    set_secs(&secs, 61);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+
+    // The owed loop tries one row, its write fails without a refusal, and the batch stops. The
+    // other row still owes its attempt, so it must not be claimed and sent in this batch either.
+    assert_eq!(
+        outcome.claimed, 0,
+        "neither row is claimed: the untried one is still owed its attempt"
+    );
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent in the batch that stopped at the failed owed write"
+    );
+    assert_eq!(
+        row_state(&db.pool, x.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false),
+        "nothing is stored for X"
+    );
+    assert_eq!(
+        row_state(&db.pool, y.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false),
+        "nothing is stored for Y"
+    );
     db.finish().await;
 }
