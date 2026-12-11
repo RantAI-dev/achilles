@@ -86,12 +86,40 @@ check "main's newest renamed to an older version fails" 1 "$mig_rc"
 check "the renamed file is named" 1 "$(named "$mig_out" "20260101_b.sql")"
 
 fix="$work/f7"; new_mig_repo "$fix"
-add_mig "$fix" 0001_a.sql; commit_main "$fix"
-add_mig "$fix" 1_b.sql
+# Both files are new and sort after main's newest, so only the duplicate rule can fail them.
+# 0010 is 8 in octal, so this also fails when the comparison drops the base-10 prefix.
+add_mig "$fix" 0_base.sql; commit_main "$fix"
+add_mig "$fix" 0010_a.sql; add_mig "$fix" 10_b.sql
 run_migrations "$fix" origin/main
-check "0001 and 1 are one version" 1 "$mig_rc"
-check "the padded and unpadded clash names the first file" 1 "$(named "$mig_out" "0001_a.sql")"
-check "the padded and unpadded clash names the second file" 1 "$(named "$mig_out" "1_b.sql")"
+check "0010 and 10 are one version" 1 "$mig_rc"
+check "the padded and unpadded clash is reported as version 10" 1 "$(named "$mig_out" "version 10 is used by")"
+check "the padded and unpadded clash names the first file" 1 "$(named "$mig_out" "0010_a.sql")"
+check "the padded and unpadded clash names the second file" 1 "$(named "$mig_out" "10_b.sql")"
+
+# A new file must sort strictly after main's newest, even when that file is gone from the tree.
+fix="$work/f7b"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+git -C "$fix" mv migrations/20260102_b.sql migrations/20260102_c.sql
+run_migrations "$fix" origin/main
+check "a new file with main's newest version fails" 1 "$mig_rc"
+check "the file with main's newest version is named" 1 "$(named "$mig_out" "20260102_c.sql")"
+
+# A shorter version is smaller as a number, though "9" > "2026..." as a string.
+fix="$work/f7c"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+add_mig "$fix" 9_x.sql
+run_migrations "$fix" origin/main
+check "a shorter, smaller version fails the ordering rule" 1 "$mig_rc"
+check "the shorter version is named" 1 "$(named "$mig_out" "9_x.sql")"
+
+# Main's newest is the largest number, not the largest string ("9" here).
+fix="$work/f7d"; new_mig_repo "$fix"
+add_mig "$fix" 9_a.sql; add_mig "$fix" 20260101_b.sql; commit_main "$fix"
+add_mig "$fix" 100_x.sql
+run_migrations "$fix" origin/main
+check "a version under main's numerically newest fails" 1 "$mig_rc"
+check "the version under main's newest is named" 1 "$(named "$mig_out" "100_x.sql")"
+check "main's numerically newest file is named" 1 "$(named "$mig_out" "migrations/20260101_b.sql")"
 
 fix="$work/f8"; new_mig_repo "$fix"
 add_mig "$fix" 20260101_a.sql; commit_main "$fix"
@@ -155,8 +183,8 @@ check "all stubs present: steps ran in order" "size errors hooks scripts ratchet
 
 run_repo "$fix" staged
 check "staged mode: no step failed" 0 "$(any_failure)"
-check "staged mode: ratchet is skipped" 0 "$(named " $repo_ran " " ratchet ")"
-check "staged mode: migrations is skipped" 0 "$(named " $repo_ran " " migrations ")"
+# Only ratchet and migrations are skipped; every other step still runs.
+check "staged mode: every step but ratchet and migrations runs" "size errors hooks scripts target" "$repo_ran"
 
 stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
 all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv)
