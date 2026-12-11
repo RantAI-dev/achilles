@@ -53,6 +53,8 @@ function cachedUrl(client: QueryClient): unknown {
 }
 
 beforeEach(() => {
+  // Object URLs an earlier file in this bun process left held must not show up in `revoked` below.
+  objectUrls.resetObjectUrlRefCounts();
   created.length = 0;
   revoked.length = 0;
   holds.length = 0;
