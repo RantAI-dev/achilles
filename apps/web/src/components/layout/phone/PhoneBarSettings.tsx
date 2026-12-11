@@ -1,13 +1,13 @@
 import React from 'react';
-import { ChevronLeft, GripVertical, LayoutGrid, RotateCcw } from 'lucide-react';
+import { GripVertical, LayoutGrid, RotateCcw } from 'lucide-react';
 import { Reorder, useDragControls } from 'motion/react';
-import { Drawer } from 'vaul';
 import { useAchilles } from '../../../store/AchillesContext';
 import { Switch } from '../../ui/switch';
 import type { BarItem } from '../railPrefs';
 import { useAppUnread } from '../useAppUnread';
 import { barItemMeta, PhoneBarPill } from './PhoneBarPill';
 import { BAR_SIZES } from './phoneBarPrefs';
+import { PhonePage } from './PhonePage';
 import { useMyPhoneBar } from './PhoneTabBar';
 
 const Row: React.FC<{
@@ -59,8 +59,8 @@ const Row: React.FC<{
 };
 
 /**
- * Settings → Bottom bar, a page of its own over the side drawer: how many entries fit, their order
- * and which are shown, with a preview drawn by the bar itself. "‹ Settings" returns to the drawer.
+ * You → Bottom bar, a page of its own over the profile page: how many entries fit, their order
+ * and which are shown, with a preview drawn by the bar itself. "‹ You" returns to the profile.
  */
 export const PhoneBarSettings: React.FC<{
   open: boolean;
@@ -76,24 +76,13 @@ export const PhoneBarSettings: React.FC<{
   const sizeIndex = (BAR_SIZES as readonly number[]).indexOf(bar.barSize);
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} direction="right">
-      <Drawer.Portal>
-        {/* Radix hangs the scroll lock on the overlay: without one the sidebar's lock stays on top and eats every scroll here. */}
-        <Drawer.Overlay className="fixed inset-0 z-50 bg-transparent" />
-        <Drawer.Content
-          data-own-page
-          className="fixed inset-0 z-50 bg-sidebar outline-none"
-        >
-          {/* The scroll lives on an inner box: vaul gives the drawer touch-action none and a wide ::after,
-              which on the drawer itself block touch scrolling and add a sideways scrollbar. */}
-          <div className="h-full overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-[max(env(safe-area-inset-top),12px)] pb-[max(env(safe-area-inset-bottom),24px)]">
-          <Drawer.Close className="-ml-2 flex h-11 items-center gap-0.5 rounded-lg pr-2 text-[15px] font-medium text-fg-2 outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring">
-            <ChevronLeft aria-hidden="true" className="h-5 w-5" />
-            Settings
-          </Drawer.Close>
-          <Drawer.Title className="mt-1 mb-4 text-[24px] font-semibold tracking-tight text-foreground">Bottom bar</Drawer.Title>
-          <Drawer.Description className="sr-only">Choose how many apps fit on the bar, their order and which ones show</Drawer.Description>
-
+    <PhonePage
+      open={open}
+      onOpenChange={onOpenChange}
+      back="You"
+      title="Bottom bar"
+      description="Choose how many apps fit on the bar, their order and which ones show"
+    >
           <div inert className="rounded-[22px] bg-background p-2.5 shadow-[0_0_0_1px_var(--border)]">
             <PhoneBarPill
               tabs={bar.tabs}
@@ -160,9 +149,6 @@ export const PhoneBarSettings: React.FC<{
             <RotateCcw aria-hidden="true" className="h-4 w-4" />
             Reset to default
           </button>
-          </div>
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
+    </PhonePage>
   );
 };

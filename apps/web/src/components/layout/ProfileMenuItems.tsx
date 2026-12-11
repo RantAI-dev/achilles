@@ -11,7 +11,7 @@ import { Tooltip } from '../ui/tooltip';
 import { STATUS_LABELS, UserAvatar } from '../ui/UserAvatar';
 
 /** Derives the RBAC preview tag and subtitle from the user record itself. */
-const getPersonaPresetMeta = (
+export const getPersonaPresetMeta = (
   user: UserProfile,
   teams: Team[]
 ): { tag: string; detail: string } => {
@@ -27,7 +27,7 @@ const getPersonaPresetMeta = (
   return { tag, detail };
 };
 
-/** Sizes for the desktop popover and for the phone drawer, where every row is a 44 px tap target. */
+/** Sizes for the rail's popover; the phone shows these settings on its own profile page. */
 const SIZES = {
   menu: {
     item: 'w-full h-8 flex items-center gap-2.5 rounded-md px-2 text-left text-[13.5px] text-foreground transition-colors duration-100 hover:bg-hover cursor-pointer outline-none focus-visible:bg-hover',
@@ -40,29 +40,16 @@ const SIZES = {
     presence: 'h-8 text-[13px] rounded-md px-2',
     persona: 'px-2 py-1.5',
   },
-  drawer: {
-    item: 'w-full h-11 flex items-center gap-3 rounded-xl px-3 text-left text-[15px] text-foreground transition-colors duration-100 active:bg-canvas-hover cursor-pointer outline-none focus-visible:bg-canvas-hover',
-    separator: 'my-2 mx-1 h-px bg-border',
-    groupLabel: 'px-3 pt-2 pb-1 text-[13px] font-medium text-fg-3',
-    themeRow: 'h-12 flex items-center justify-between pl-3 pr-1 text-[15px]',
-    segment: 'inline-flex h-10 gap-0.5 rounded-xl bg-muted p-0.5',
-    segmentButton: 'h-9 w-11 rounded-[10px]',
-    icon: 'h-[18px] w-[18px]',
-    presence: 'h-11 text-[15px] rounded-xl px-3',
-    persona: 'px-3 py-2.5 rounded-xl',
-  },
 } as const;
 
 /**
- * The profile settings: theme, presence, persona preview, docs, demo reset and sign out. The rail's
- * popover and the phone's side drawer show the same list; `onDone` runs after a choice that ends it.
+ * The profile settings in the rail's popover: theme, presence, persona preview, docs, demo reset and
+ * sign out. `onDone` runs after a choice that ends it. The phone lays these out on PhoneProfilePage.
  */
 export const ProfileMenuItems: React.FC<{
   size?: keyof typeof SIZES;
   onDone?: () => void;
-  /** Rows that only one surface has, placed after Theme and Presence (the phone's Bottom bar). */
-  afterPresence?: React.ReactNode;
-}> = ({ size = 'menu', onDone = () => {}, afterPresence }) => {
+}> = ({ size = 'menu', onDone = () => {} }) => {
   const s = SIZES[size];
   const { currentUser, switchCurrentUser, users, teams, resetDemoData, setCurrentUserStatus, darkMode, appMode, setAppMode } =
     useAchilles();
@@ -136,8 +123,6 @@ export const ProfileMenuItems: React.FC<{
           </div>
         </>
       )}
-
-      {afterPresence}
 
       {(canSwitchPersona || canDocs) && <div className={s.separator} />}
 

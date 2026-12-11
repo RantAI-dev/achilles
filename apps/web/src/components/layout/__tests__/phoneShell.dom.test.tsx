@@ -69,7 +69,7 @@ describe('phone shell', () => {
     expect(screen.queryByLabelText('More apps')).toBeNull();
   });
 
-  it('opens a side drawer from the menu button with the profile, the app menu and the settings', async () => {
+  it('opens a side drawer from the menu button with the profile and the app menu, settings behind your name', async () => {
     setPhone(true);
     mountShell('/mail');
     const opener = screen.getByRole('button', { name: /^Open menu/ });
@@ -77,8 +77,14 @@ describe('phone shell', () => {
     await userEvent.click(opener);
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('Folders')).toBeTruthy();
-    const settings = within(drawer).getByRole('region', { name: 'Settings' });
-    expect(within(settings).getByRole('group', { name: 'Theme' })).toBeTruthy();
+    expect(within(drawer).queryByRole('group', { name: 'Theme' })).toBeNull();
+    fireEvent.click(within(drawer).getByRole('button', { name: /Alex Morgan/ }));
+    const you = await screen.findByRole('dialog', { name: 'You' });
+    expect(within(you).getByRole('group', { name: 'Theme' })).toBeTruthy();
+    // A theme pick applies in place and keeps the page open.
+    fireEvent.click(within(you).getByRole('button', { name: 'Dark' }));
+    expect(within(you).getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('dialog', { name: 'You' })).toBeTruthy();
   });
 
   it('picking a folder in the drawer closes it', async () => {
@@ -117,10 +123,11 @@ describe('phone shell', () => {
     }
   });
 
-  it('Settings → Bottom bar sets the bar size, and More goes away once every shown app fits', async () => {
+  it('You → Bottom bar sets the bar size, and More goes away once every shown app fits', async () => {
     setPhone(true);
     mountShell('/home');
     await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Alex Morgan/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Bottom bar/ }));
     const page = await screen.findByRole('dialog', { name: 'Bottom bar' });
     fireEvent.click(within(page).getByRole('button', { name: '3' }));
