@@ -76,6 +76,9 @@
   --fg-3: #8a8a8a;
   --panel-ring: rgb(17 17 17 / 0.06);
   --card-lift: 0 0 #0000;
+  /* Phone surfaces that float over the page: a button, and a sheet rising from the bottom. */
+  --float-shadow: 0 0 0 1px var(--border), 0 8px 24px -8px rgb(16 24 64 / 0.28);
+  --sheet-shadow: 0 0 0 1px var(--panel-ring), 0 -12px 40px -16px rgb(16 24 64 / 0.3);
   /* Today's date in calendars (Notion Calendar red). */
   --cal-today: var(--badge);
   --ok: #0c7d4d;
@@ -583,20 +586,11 @@ input[type='number']::-webkit-outer-spin-button {
 
 /* iPhone Safari zooms into any text field under 16 px when it is tapped. Unlayered, so it wins over
    the size utilities on each field without !important. */
-@media (max-width: 767px) {
+@media (width < 48rem) {
   input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
   textarea,
   select,
   [contenteditable='true'] {
     font-size: 16px;
-  }
-
-  /* Pages scroll on under the floating tab bar; this spacer lets their last row clear it. */
-  [data-phone-tabbar] main :is(.overflow-y-auto, .overflow-auto)::after {
-    content: '';
-    display: block;
-    flex-shrink: 0;
-    grid-column: 1 / -1;
-    height: var(--phone-tab-clear);
   }
 }
