@@ -517,15 +517,15 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
     // session on those fails every CREATE DATABASE that copies template1 on this server (55006)
     // while it lasts.
     let scratch = format!("achilles_tmpl_race_scratch_{}", Uuid::now_v7().simple());
+    // Tracked before the CREATE: the guard owns the scratch database from here, and the
+    // synthetic template once its name exists. A panic anywhere below drops both while
+    // unwinding; the explicit cleanup near the end disarms it after per-name drops.
+    let mut guard = DbGuard::new(options.clone());
+    guard.track(scratch.clone());
     sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{scratch}\"")))
         .execute(&admin_a)
         .await
         .expect("create the scratch database");
-    // The guard owns the scratch database from here, and the synthetic template once its
-    // name exists: a panic anywhere below drops both while unwinding, and the explicit
-    // cleanup near the end disarms it after dropping each name on its own.
-    let mut guard = DbGuard::new(options.clone());
-    guard.track(scratch.clone());
     let other = options.clone().database(&scratch);
     let admin_b = PgPoolOptions::new()
         .max_connections(1)
@@ -728,27 +728,26 @@ async fn a_test_that_panics_drops_its_database() {
 }
 
 /// The template race tests above guard their scratch database the same way, without
-/// `TestDb`: a panic in the owning task drops it while unwinding.
-#[tokio::test]
+/// `TestDb`: a panic in the owning task drops it while unwinding. Current-thread, so the
+/// only OS thread this test can spawn is the guard's cleanup thread.
+#[tokio::test(flavor = "current_thread")]
 async fn a_guarded_scratch_database_is_dropped_when_its_owner_panics() {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
     let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
     let admin = admin_pool(&options).await;
     let scratch = format!("achilles_tmpl_guard_scratch_{}", Uuid::now_v7().simple());
+    // Tracked before the CREATE, and owned by the spawned task below.
+    let mut guard = DbGuard::new(options.clone());
+    guard.track(scratch.clone());
     sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{scratch}\"")))
         .execute(&admin)
         .await
         .expect("create the scratch database");
     let (recorded, rx) = tokio::sync::oneshot::channel();
-    let handle = tokio::spawn({
-        let options = options.clone();
-        let scratch = scratch.clone();
-        async move {
-            let mut guard = DbGuard::new(options);
-            guard.track(scratch.clone());
-            let _ = recorded.send(scratch);
-            panic!("simulated failure with a guarded scratch database");
-        }
+    let handle = tokio::spawn(async move {
+        let _guard = guard;
+        let _ = recorded.send(scratch);
+        panic!("simulated failure with a guarded scratch database");
     });
     let name = rx
         .await
