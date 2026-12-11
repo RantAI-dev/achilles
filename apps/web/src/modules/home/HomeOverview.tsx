@@ -18,6 +18,7 @@ import { ComposerPreview, HomeWidgetGallery } from './HomeWidgetGallery';
 import { HomeWidgetGrid } from './HomeWidgetGrid';
 import { HomeAgenda, HomeAgentActivity, HomeApprovals, HomeMonth, HomeProjects } from './HomeWidgetsExtra';
 import { TEMPLATES, WIDGETS, addWidget, placeWidgets, removeWidget, resizeWidget, tidyLayout, type PlacedWidget, type TemplateId, type WidgetId } from './homeLayout';
+import { homeMeetingsTodayCount } from './homeMeetingCount';
 import { useHomePrefs } from './homePrefs';
 import { useHomeInbox } from './useHomeInbox';
 import { useHomeSchedule } from './useHomeSchedule';
@@ -229,7 +230,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               todayLabel={schedule.todayLabel}
               approvals={approvals.length}
               dueToday={dueTodayCount}
-              meetings={schedule.today.filter((e) => !e.cancelledAt).length}
+              meetings={homeMeetingsTodayCount(schedule.today, liveMeeting)}
               onOpen={setActiveModule}
             />
           )}
