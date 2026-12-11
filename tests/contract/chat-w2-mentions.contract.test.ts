@@ -145,6 +145,7 @@ describeContract("chat", (target) => {
       // sentinel travels through a channel of their own, still on the same dispatcher path.
       await deliverSentinel(target(), org.owner, outsiderSock);
       await deliverSentinel(target(), foreign, foreignSock);
+      expect(outsiderSock.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
       expect(foreignSock.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
     } finally {
       outsiderSock.close();
