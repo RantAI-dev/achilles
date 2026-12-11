@@ -920,10 +920,7 @@ async fn a_maintenance_outage_does_not_close_a_set_aside_row() {
         let _ = process_outbox_batch_with(&blocked, &router, &fanout, 100, &mut set_aside).await;
     }
     blocked.close().await;
-    assert!(
-        sent_ids(&fanout).is_empty(),
-        "nothing is sent during maintenance"
-    );
+    let sent_during = sent_ids(&fanout);
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true"
     )))
@@ -931,6 +928,7 @@ async fn a_maintenance_outage_does_not_close_a_set_aside_row() {
     .await
     .unwrap();
     admin.close().await;
+    assert!(sent_during.is_empty(), "nothing is sent during maintenance");
 
     drop_refuse_every_update_of(&db.pool).await;
     set_secs(&secs, 15 * 601 + 601);
