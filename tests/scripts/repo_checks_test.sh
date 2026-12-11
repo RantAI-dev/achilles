@@ -41,21 +41,37 @@ commit_main() { # commit_main <fixture>
   git -C "$1" commit -q -m main --allow-empty
   git -C "$1" update-ref refs/remotes/origin/main HEAD
 }
+# Build each distinct base once and copy it per case: a git init plus commit per
+# case cost most of this test's runtime.
+make_mig_base() { # make_mig_base <name> [migration file ...]
+  local dir="$work/base-$1" f; shift
+  new_mig_repo "$dir"
+  for f in "$@"; do add_mig "$dir" "$f"; done
+  commit_main "$dir"
+}
+copy_mig_base() { cp -a "$work/base-$1" "$2"; } # copy_mig_base <name> <fixture>
 
-fix="$work/f1"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+make_mig_base a 20260101_a.sql 20260102_b.sql
+make_mig_base b 20260101_a.sql 20260103_b.sql
+make_mig_base c 20260102_a.sql 20260103_b.sql
+make_mig_base d 0_base.sql
+make_mig_base e 20260101_a.sql
+make_mig_base f 9_a.sql 20260101_b.sql
+make_mig_base h 20260101_é.sql 20260102_b.sql
+fix="$work/base-g"; new_mig_repo "$fix"
+printf 'readme\n' >"$fix/README.md"; commit_main "$fix"
+
+fix="$work/f1"; copy_mig_base a "$fix"
 run_migrations "$fix" origin/main
 check "nothing new beside main passes" 0 "$mig_rc"
 
-fix="$work/f2"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+fix="$work/f2"; copy_mig_base a "$fix"
 add_mig "$fix" 20260103_c.sql
 git -C "$fix" add -A; git -C "$fix" commit -q -m later
 run_migrations "$fix" origin/main
 check "a new committed file with a later version passes" 0 "$mig_rc"
 
-fix="$work/f3"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260103_b.sql; commit_main "$fix"
+fix="$work/f3"; copy_mig_base b "$fix"
 add_mig "$fix" 20260102_z.sql
 run_migrations "$fix" origin/main
 check "an untracked older new file fails" 1 "$mig_rc"
@@ -63,33 +79,29 @@ check "an untracked older new file is named" 1 "$(named "$mig_out" "20260102_z.s
 check "main's newest file is named for the older new file" 1 "$(named "$mig_out" "20260103_b.sql")"
 check "an untracked older new file has no duplicate" 0 "$(named "$mig_out" "is used by")"
 
-fix="$work/f4"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+fix="$work/f4"; copy_mig_base a "$fix"
 add_mig "$fix" 20260101_z.sql
 run_migrations "$fix" origin/main
 check "a new file with a main file's version fails" 1 "$mig_rc"
 check "the same-version clash names the new file" 1 "$(named "$mig_out" "20260101_z.sql")"
 check "the same-version clash names the main file" 1 "$(named "$mig_out" "20260101_a.sql")"
 
-fix="$work/f5"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+fix="$work/f5"; copy_mig_base a "$fix"
 add_mig "$fix" 20260103_a.sql; add_mig "$fix" 20260103_b.sql
 run_migrations "$fix" origin/main
 check "two new files with one version fail" 1 "$mig_rc"
 check "the two-new clash names the first file" 1 "$(named "$mig_out" "20260103_a.sql")"
 check "the two-new clash names the second file" 1 "$(named "$mig_out" "20260103_b.sql")"
 
-fix="$work/f6"; new_mig_repo "$fix"
-add_mig "$fix" 20260102_a.sql; add_mig "$fix" 20260103_b.sql; commit_main "$fix"
+fix="$work/f6"; copy_mig_base c "$fix"
 git -C "$fix" mv migrations/20260103_b.sql migrations/20260101_b.sql
 run_migrations "$fix" origin/main
 check "main's newest renamed to an older version fails" 1 "$mig_rc"
 check "the renamed file is named" 1 "$(named "$mig_out" "20260101_b.sql")"
 
-fix="$work/f7"; new_mig_repo "$fix"
+fix="$work/f7"; copy_mig_base d "$fix"
 # Both files are new and sort after main's newest, so only the duplicate rule can fail them.
 # 0010 is 8 in octal, so this also fails when the comparison drops the base-10 prefix.
-add_mig "$fix" 0_base.sql; commit_main "$fix"
 add_mig "$fix" 0010_a.sql; add_mig "$fix" 10_b.sql
 run_migrations "$fix" origin/main
 check "0010 and 10 are one version" 1 "$mig_rc"
@@ -98,53 +110,46 @@ check "the padded and unpadded clash names the first file" 1 "$(named "$mig_out"
 check "the padded and unpadded clash names the second file" 1 "$(named "$mig_out" "10_b.sql")"
 
 # A new file must sort strictly after main's newest, even when that file is gone from the tree.
-fix="$work/f7b"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+fix="$work/f7b"; copy_mig_base a "$fix"
 git -C "$fix" mv migrations/20260102_b.sql migrations/20260102_c.sql
 run_migrations "$fix" origin/main
 check "a new file with main's newest version fails" 1 "$mig_rc"
 check "the file with main's newest version is named" 1 "$(named "$mig_out" "20260102_c.sql")"
 
 # A shorter version is smaller as a number, though "9" > "2026..." as a string.
-fix="$work/f7c"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+fix="$work/f7c"; copy_mig_base e "$fix"
 add_mig "$fix" 9_x.sql
 run_migrations "$fix" origin/main
 check "a shorter, smaller version fails the ordering rule" 1 "$mig_rc"
 check "the shorter version is named" 1 "$(named "$mig_out" "9_x.sql")"
 
 # Main's newest is the largest number, not the largest string ("9" here).
-fix="$work/f7d"; new_mig_repo "$fix"
-add_mig "$fix" 9_a.sql; add_mig "$fix" 20260101_b.sql; commit_main "$fix"
+fix="$work/f7d"; copy_mig_base f "$fix"
 add_mig "$fix" 100_x.sql
 run_migrations "$fix" origin/main
 check "a version under main's numerically newest fails" 1 "$mig_rc"
 check "the version under main's newest is named" 1 "$(named "$mig_out" "100_x.sql")"
 check "main's numerically newest file is named" 1 "$(named "$mig_out" "migrations/20260101_b.sql")"
 
-fix="$work/f8"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+fix="$work/f8"; copy_mig_base e "$fix"
 add_mig "$fix" readme_migration.sql
 run_migrations "$fix" origin/main
 check "a file without a numeric prefix fails" 1 "$mig_rc"
 check "the file without a numeric prefix is named" 1 "$(named "$mig_out" "readme_migration.sql")"
 
-fix="$work/f9"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+fix="$work/f9"; copy_mig_base e "$fix"
 run_migrations "$fix" origin/nope
 check "an unresolvable BASE_REF fails" 1 "$mig_rc"
 check "the unresolvable ref is named" 1 "$(named "$mig_out" "origin/nope")"
 
-fix="$work/f10"; new_mig_repo "$fix"
-printf 'readme\n' >"$fix/README.md"; commit_main "$fix"
+fix="$work/f10"; copy_mig_base g "$fix"
 add_mig "$fix" 1_a.sql
 run_migrations "$fix" origin/main
 check "main with no migrations passes a first new file" 0 "$mig_rc"
 
 # Committed on the branch after main: HEAD lists it and origin/main does not, so only
 # listing the base (not HEAD) fails it.
-fix="$work/f11"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260103_b.sql; commit_main "$fix"
+fix="$work/f11"; copy_mig_base b "$fix"
 add_mig "$fix" 20260102_x.sql
 git -C "$fix" add -A; git -C "$fix" commit -q -m branch
 run_migrations "$fix" origin/main
@@ -155,8 +160,7 @@ check "main's newest file is named for the committed older new file" 1 "$(named 
 # The ASCII base file makes the non-ASCII one's recognition observable: unrecognised,
 # it is a new file at or under main's newest and fails; recognised, only the later
 # non-ASCII file is new and it sorts after main's newest.
-fix="$work/f12"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_é.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+fix="$work/f12"; copy_mig_base h "$fix"
 add_mig "$fix" 20260103_ü.sql
 run_migrations "$fix" origin/main
 check "a later file beside a non-ASCII base file passes" 0 "$mig_rc"
@@ -187,6 +191,9 @@ make_fixture() { # make_fixture <dir>: a git repo whose every repo step passes
   git -C "$fix" commit -q -m fixture
   git -C "$fix" update-ref refs/remotes/origin/main HEAD
 }
+# Build the stub fixture once and copy it per case, as with the migration bases.
+make_fixture "$work/p2-base"
+copy_fixture() { cp -a "$work/p2-base" "$1"; } # copy_fixture <fixture>
 
 repo_out=""; repo_ran=""
 run_repo() { # run_repo <fixture> <mode>
@@ -197,7 +204,7 @@ run_repo() { # run_repo <fixture> <mode>
 }
 any_failure() { if grep -qE '^FAILURES: .' <<<"$repo_out"; then echo 1; else echo 0; fi; }
 
-fix="$work/p2-ok"; make_fixture "$fix"
+fix="$work/p2-ok"; copy_fixture "$fix"
 run_repo "$fix" changed
 check "all stubs present: no step failed" 0 "$(any_failure)"
 check "all stubs present: steps ran in order" "size errors hooks scripts ratchet migrations target" "$repo_ran"
@@ -211,20 +218,20 @@ stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests
 all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv)
 i=0
 for p in "${all_paths[@]}"; do
-  i=$((i + 1)); fix="$work/p2-del-$i"; make_fixture "$fix"; rm -f "$fix/$p"
+  i=$((i + 1)); fix="$work/p2-del-$i"; copy_fixture "$fix"; rm -f "$fix/$p"
   run_repo "$fix" changed
   check "deleted $p: a step failed" 1 "$(any_failure)"
   check "deleted $p: the output names it" 1 "$(named "$repo_out" "$p")"
 done
 
 for p in scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh; do
-  i=$((i + 1)); fix="$work/p2-x-$i"; make_fixture "$fix"; chmod -x "$fix/$p"
+  i=$((i + 1)); fix="$work/p2-x-$i"; copy_fixture "$fix"; chmod -x "$fix/$p"
   run_repo "$fix" changed
   check "non-executable $p: a step failed" 1 "$(any_failure)"
   check "non-executable $p: the output names it" 1 "$(named "$repo_out" "$p")"
 done
 
-fix="$work/p2-clash"; make_fixture "$fix"
+fix="$work/p2-clash"; copy_fixture "$fix"
 printf -- '-- two\n' >"$fix/migrations/1_b.sql"
 run_repo "$fix" changed
 check "a migration clash: a step failed" 1 "$(any_failure)"
