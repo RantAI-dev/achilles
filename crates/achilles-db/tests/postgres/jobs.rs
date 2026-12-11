@@ -39,6 +39,9 @@ enum Act {
     /// Waits 1.5 s, then starts a 5 s statement, so the run is dropped at 2 s while the statement
     /// runs, and the database cancels it at 2.5 s. Its handler has a 1 s time limit.
     DroppedInSql,
+    /// Runs a `SELECT ... FOR UPDATE` on `lock_targets` row 1, which another connection holds in an
+    /// open transaction. Its handler has a 2 s time limit.
+    LockHeldRow,
     Permanent,
     /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
     Reschedule,
@@ -68,6 +71,7 @@ impl ScheduledJobHandler for TestHandler {
     fn timeout(&self) -> Duration {
         match self.act {
             Act::Hang | Act::HangInSql | Act::DroppedInSql => Duration::from_secs(1),
+            Act::LockHeldRow => Duration::from_secs(2),
             Act::RecordWithoutLimit => Duration::MAX,
             _ => Duration::from_secs(30),
         }
@@ -111,6 +115,13 @@ impl ScheduledJobHandler for TestHandler {
                 }
                 Act::HangInSql => {
                     sqlx::query("SELECT pg_sleep(10)")
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| JobError::Retry(e.to_string()))?;
+                    return Ok(());
+                }
+                Act::LockHeldRow => {
+                    sqlx::query("SELECT note FROM lock_targets WHERE id = 1 FOR UPDATE")
                         .execute(&mut *conn)
                         .await
                         .map_err(|e| JobError::Retry(e.to_string()))?;
@@ -484,6 +495,52 @@ async fn a_handler_past_its_time_limit_is_retried_with_backoff() {
     assert!(error.contains("statement timeout"), "{error}");
     let error = last_error(&db.pool, dropped).await;
     assert!(error.contains("did not finish within 1s"), "{error}");
+    db.finish().await;
+}
+
+/// A handler blocked on a row lock fails within its own limit: the transaction's `lock_timeout`
+/// makes PostgreSQL end the wait before the run's Tokio deadline.
+#[tokio::test]
+async fn a_handler_blocked_on_a_row_lock_fails_within_its_timeout() {
+    let db = setup().await;
+    sqlx::query("CREATE TABLE lock_targets (id int PRIMARY KEY, note text NOT NULL)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO lock_targets (id, note) VALUES (1, 'held')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.lock_held", -1_000, None).await;
+
+    // The holder keeps its lock until after the assertions: releasing it early could let the
+    // handler succeed and make the test pass by accident.
+    let mut holder = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT note FROM lock_targets WHERE id = 1 FOR UPDATE")
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    assert_eq!(
+        run_due_job(
+            &db.pool,
+            &registry(vec![("test.lock_held", Act::LockHeldRow)])
+        )
+        .await
+        .unwrap(),
+        Some(JobOutcome::Retried)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the lock wait must end before the handler's own 2 s limit"
+    );
+    let (status, attempts, _, _) = job_state(&db.pool, id).await;
+    assert_eq!((status.as_str(), attempts), ("pending", 1));
+    let error = last_error(&db.pool, id).await;
+    assert!(error.contains("lock timeout"), "{error}");
+    holder.commit().await.unwrap();
     db.finish().await;
 }
 
