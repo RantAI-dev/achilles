@@ -25,6 +25,9 @@ pub enum MeetingError {
     /// An instant meeting or call has ended and cannot be joined again.
     #[error("meeting ended")]
     MeetingEnded,
+    /// The calendar occurrence this join targets was cancelled.
+    #[error("meeting occurrence cancelled")]
+    MeetingOccurrenceCancelled,
     /// The host locked the meeting and the caller is not the host.
     #[error("meeting locked")]
     MeetingLocked,
@@ -97,6 +100,9 @@ impl From<MeetingError> for ApiError {
             MeetingError::PermissionDenied => Self::new(ErrorCode::PermissionDenied),
             MeetingError::NotFound => Self::new(ErrorCode::NotFound),
             MeetingError::MeetingEnded => Self::new(ErrorCode::MeetingEnded),
+            MeetingError::MeetingOccurrenceCancelled => {
+                Self::new(ErrorCode::MeetingOccurrenceCancelled)
+            }
             MeetingError::MeetingLocked => Self::new(ErrorCode::MeetingLocked),
             MeetingError::MeetingNotAdmitted => Self::new(ErrorCode::MeetingNotAdmitted),
             MeetingError::MeetingRejected => Self::new(ErrorCode::MeetingRejected),
@@ -183,6 +189,12 @@ mod tests {
             ApiError::from(MeetingError::MeetingEnded).code(),
             ErrorCode::MeetingEnded
         );
+        let occurrence_cancelled = ApiError::from(MeetingError::MeetingOccurrenceCancelled);
+        assert_eq!(
+            occurrence_cancelled.code(),
+            ErrorCode::MeetingOccurrenceCancelled
+        );
+        assert_eq!(occurrence_cancelled.status(), 409);
         assert_eq!(
             ApiError::from(MeetingError::MeetingLocked).code(),
             ErrorCode::MeetingLocked
