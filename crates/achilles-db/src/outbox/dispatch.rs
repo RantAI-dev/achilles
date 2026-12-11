@@ -464,7 +464,7 @@ async fn record_outbox_retry(
     err: &OutboxError,
 ) -> Result<Written, OutboxError> {
     let backoff_secs = retry_backoff_secs(row.attempts);
-    let written: Option<(i32, String)> = sqlx::query_as(
+    let written: Option<(i32, String, i64)> = sqlx::query_as(
         "UPDATE outbox_events \
          SET attempts = attempts + 1, \
              status = CASE WHEN attempts + 1 >= $3 THEN 'failed' ELSE 'pending' END, \
@@ -472,7 +472,8 @@ async fn record_outbox_retry(
                                  ELSE GREATEST(available_at, now() + make_interval(secs => $2)) END, \
              updated_at = now() \
          WHERE id = $1 AND status = 'pending' \
-         RETURNING attempts, status",
+         RETURNING attempts, status, \
+                   ceil(extract(epoch FROM available_at - now()))::bigint",
     )
     .bind(row.id)
     .bind(backoff_secs)
@@ -482,7 +483,7 @@ async fn record_outbox_retry(
 
     match written {
         None => Ok(Written::AlreadySettled),
-        Some((attempts, status)) if status == "failed" => {
+        Some((attempts, status, _)) if status == "failed" => {
             tracing::error!(
                 outbox_id = %row.id,
                 event_type = %row.event_type,
@@ -492,12 +493,13 @@ async fn record_outbox_retry(
             );
             Ok(Written::Marked)
         }
-        Some((attempts, _)) => {
+        // The stored delay, not `backoff_secs`: GREATEST keeps a later retry another dispatcher set.
+        Some((attempts, _, retry_in_secs)) => {
             tracing::warn!(
                 outbox_id = %row.id,
                 event_type = %row.event_type,
                 attempts,
-                backoff_secs,
+                retry_in_secs,
                 error = %err,
                 "outbox event dispatch failed; scheduling retry"
             );
