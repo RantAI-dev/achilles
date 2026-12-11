@@ -142,6 +142,20 @@ export async function nextNotificationEvent(socket: Socket, type: string, timeou
   return frame.event as NotificationEvent;
 }
 
+/** Waits for the `notification.created` frame carrying exactly this notification id. Matching
+ * by id, not only by type, keeps a leaked frame for another notification buffered for the
+ * absence assertion that follows. */
+export async function nextNotificationById(socket: Socket, notificationId: string, timeoutMs = 8000): Promise<NotificationEvent> {
+  const frame = await socket.next(
+    (f) =>
+      f.type === "event" &&
+      (f.event as NotificationEvent).type === "notification.created" &&
+      (f.event as NotificationEvent).data.notification.id === notificationId,
+    timeoutMs,
+  );
+  return frame.event as NotificationEvent;
+}
+
 /** Frames of `socket` that mention any notification event at all. */
 export function notificationFrames(socket: Socket): Frame[] {
   return socket.frames.filter(
