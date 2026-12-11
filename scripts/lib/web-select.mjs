@@ -1,0 +1,201 @@
+#!/usr/bin/env bun
+// Which web test files a change can affect, for scripts/check.sh --changed.
+//
+//   bun scripts/lib/web-select.mjs [--root DIR] < changed-files.txt
+//
+// Changed files are repository-relative paths, one per line on stdin (or as arguments).
+// Standard output is one of:
+//   ALL                  run every web test file
+//   <path> (one a line)  run only these test files (empty output runs none)
+// A one-line reason goes to stderr either way. The decision fails closed: anything the
+// selector cannot prove local to one module prints ALL, because running every test is
+// slow but never wrong. scripts/check.sh calls this only outside CI; full runs and CI
+// run every file without asking.
+//
+// The rule, per changed file:
+//   - a test file under apps/web/ selects itself;
+//   - a file under apps/web/src/modules/<name>/ selects every test file in that module,
+//     plus every test file that imports the changed file, directly or transitively
+//     (through the import graph of apps/web/src, relative imports, dynamic imports and
+//     the tsconfig `@/` alias included);
+//   - any other file that can affect the web tests (shared code under apps/web/, the
+//     gate scripts under scripts/, the two docs the web part syncs) selects ALL;
+//   - a file that cannot affect the web tests is ignored.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+
+const TEST_RE = /([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
+const SCRIPT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
+const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage']);
+const PROBE_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.d.ts', '.json', '.css'];
+
+let root = process.cwd();
+const positional = [];
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === '--root') {
+    if (++i >= argv.length) failUsage('--root needs a directory');
+    root = path.resolve(argv[i]);
+  } else if (argv[i] === '--') {
+    positional.push(...argv.slice(++i));
+    break;
+  } else if (argv[i].startsWith('-')) {
+    failUsage(`unknown option ${argv[i]}`);
+  } else {
+    positional.push(argv[i]);
+  }
+}
+function failUsage(msg) {
+  console.error(`web-select: ${msg}`);
+  process.exit(2);
+}
+
+const input = positional.length > 0 ? positional.join('\n') : await Bun.stdin.text();
+const changed = [...new Set(input.split('\n').map((s) => s.trim().replace(/^\.\//, '')).filter(Boolean))];
+
+// ALL is a decision, not an error: the caller runs every file and stays green on the
+// selector's say-so. The reason line is the proof in the gate log.
+function all(reason) {
+  console.error(`web-select: all web tests (${reason})`);
+  console.log('ALL');
+  process.exit(0);
+}
+function none(reason) {
+  console.error(`web-select: no web tests selected (${reason})`);
+  process.exit(0);
+}
+
+// --- classify the change -------------------------------------------------------
+const modules = new Set();
+const changedTests = [];
+const seeds = [];
+for (const f of changed) {
+  const onDisk = existsSync(path.join(root, f));
+  if (TEST_RE.test(f) && f.startsWith('apps/web/')) {
+    if (onDisk) { changedTests.push(f); seeds.push(f); }
+    continue;
+  }
+  const mod = f.match(/^apps\/web\/src\/modules\/([^/]+)\/(.+)$/);
+  if (mod) {
+    modules.add(mod[1]);
+    if (onDisk) seeds.push(f);
+    continue;
+  }
+  if (f.startsWith('apps/web/')) all(`${f} is outside a module`);
+  if (f.startsWith('scripts/')) all(`${f} is a gate script`);
+  if (f === 'docs/REQUIREMENTS.md' || f === 'docs/ARCHITECTURE.md') all(`${f} is synced into the web tests`);
+  // Anything else (Rust, contracts, docs, deploy) cannot change a web unit test.
+}
+if (modules.size === 0 && changedTests.length === 0) none('no web-affecting change');
+
+// --- the path aliases, from the tsconfig the typechecker uses -------------------
+let aliases;
+try {
+  const tsconfig = JSON.parse(readFileSync(path.join(root, 'apps/web/tsconfig.json'), 'utf8'));
+  aliases = Object.entries(tsconfig.compilerOptions?.paths ?? {}).map(([pattern, targets]) => {
+    if (!pattern.endsWith('/*') || !Array.isArray(targets) || targets.length !== 1 || !targets[0].endsWith('/*')) {
+      throw new Error(`unsupported tsconfig path pattern ${pattern}`);
+    }
+    // `@/*` -> `./src/*`, relative to apps/web.
+    return { prefix: pattern.slice(0, -1), base: `apps/web/${targets[0].slice(2, -1)}` };
+  });
+} catch (e) {
+  all(`cannot read the tsconfig aliases: ${e.message}`);
+}
+
+// --- every file under apps/web, then the import graph over src ------------------
+function walk(dir, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) walk(path.join(dir, entry.name), out);
+    } else if (entry.isFile()) {
+      out.push(path.relative(root, path.join(dir, entry.name)).split(path.sep).join('/'));
+    }
+  }
+  return out;
+}
+let allFiles;
+try {
+  const webDir = path.join(root, 'apps/web');
+  if (!existsSync(path.join(webDir, 'src'))) all(`no ${path.relative(root, webDir)}/src directory`);
+  allFiles = walk(webDir, []);
+} catch (e) {
+  all(`cannot list the web sources: ${e.message}`);
+}
+const fileSet = new Set(allFiles);
+
+function probe(base) {
+  if (fileSet.has(base)) return base;
+  for (const ext of PROBE_EXTS) if (fileSet.has(base + ext)) return base + ext;
+  for (const ext of PROBE_EXTS) if (fileSet.has(`${base}/index${ext}`)) return `${base}/index${ext}`;
+  // Bundler-style extension swaps: `./foo.js` naming foo.ts, and the like.
+  const m = base.match(/\.(js|jsx|mjs|cjs)$/);
+  if (m) {
+    const stem = base.slice(0, -m[0].length);
+    for (const ext of PROBE_EXTS) if (fileSet.has(stem + ext)) return stem + ext;
+    for (const ext of PROBE_EXTS) if (fileSet.has(`${stem}/index${ext}`)) return `${stem}/index${ext}`;
+  }
+  return null;
+}
+
+const IMPORT_RE = /(?:\bimport\s+(?:[^'"]*?\sfrom\s*)?|\bexport\s+[^'"]*?\sfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)(['"])((?:(?!\1).)+)\1/g;
+const DYNAMIC_EXPR_RE = /\b(?:import|require)\s*\(\s*(?!['"])/;
+const importers = new Map(); // imported file -> files that import it
+for (const rel of allFiles) {
+  if (!rel.startsWith('apps/web/src/') || !SCRIPT_RE.test(rel)) continue;
+  let source;
+  try {
+    source = readFileSync(path.join(root, rel), 'utf8');
+  } catch (e) {
+    all(`cannot read ${rel}: ${e.message}`);
+  }
+  // The test preload loads its helpers by a computed path; it is infrastructure that
+  // nothing imports, and a change to it selects ALL above, so its dynamic load needs
+  // no edge here.
+  if (!rel.startsWith('apps/web/src/test/') && DYNAMIC_EXPR_RE.test(source)) all(`a dynamic import in ${rel} is not a string literal`);
+  for (const match of source.matchAll(IMPORT_RE)) {
+    // Vite suffixes (`?raw`, `?url`) name the same file. A leading `#` is a package
+    // import, which this selector does not resolve, so it fails closed below on the
+    // unstripped specifier.
+    const rawSpec = match[2];
+    const spec = rawSpec.split(/[?#]/)[0];
+    let base = null;
+    if (spec.startsWith('./') || spec.startsWith('../') || spec === '.' || spec === '..') {
+      base = path.posix.join(path.posix.dirname(rel), spec);
+    } else {
+      const alias = aliases.find((a) => spec.startsWith(a.prefix));
+      if (alias) base = path.posix.join(alias.base, spec.slice(alias.prefix.length));
+      else if (rawSpec.startsWith('#') || spec.startsWith('~') || spec.startsWith('/')) all(`unknown alias in '${rawSpec}' imported by ${rel}`);
+      else continue; // a package import; it cannot be a changed file in this repo
+    }
+    const target = probe(base);
+    if (!target) all(`cannot resolve '${spec}' imported by ${rel}`);
+    if (!importers.has(target)) importers.set(target, []);
+    importers.get(target).push(rel);
+  }
+}
+
+// --- select: the modules' own tests, the changed tests, transitive importers ----
+const selected = new Set(changedTests);
+for (const mod of modules) {
+  const dir = `apps/web/src/modules/${mod}/`;
+  for (const f of allFiles) if (f.startsWith(dir) && TEST_RE.test(f)) selected.add(f);
+}
+const importerTests = new Set();
+const visited = new Set(seeds);
+const queue = [...seeds];
+for (let i = 0; i < queue.length; i++) {
+  for (const importer of importers.get(queue[i]) ?? []) {
+    if (visited.has(importer)) continue;
+    visited.add(importer);
+    queue.push(importer);
+    if (TEST_RE.test(importer)) { selected.add(importer); importerTests.add(importer); }
+  }
+}
+
+const why = [];
+if (modules.size > 0) why.push(`module(s) ${[...modules].sort().join(', ')}`);
+if (changedTests.length > 0) why.push(`${changedTests.length} changed test file(s)`);
+if (importerTests.size > 0) why.push(`${importerTests.size} transitive importer test file(s)`);
+console.error(`web-select: ${why.join('; ')}; ${selected.size} file(s) selected`);
+for (const f of [...selected].sort()) console.log(f);

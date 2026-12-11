@@ -2,6 +2,8 @@
 # The web unit tests (apps/web, `bun test`) for scripts/check.sh, split over several bun processes.
 #
 #   scripts/web-test.sh          every test file, WEB_TEST_JOBS processes at a time (default: 3)
+#   scripts/web-test.sh FILE...  only the given test files (apps/web/... or src/... paths)
+#   scripts/web-test.sh --none   no files; prints the zero summary and passes
 #
 # One bun process ran all 174 files in 182 s on an idle machine. Each file is independent (the
 # preload resets the DOM and the stores after every test), so groups of files run side by side.
@@ -11,9 +13,26 @@ cd "$(git rev-parse --show-toplevel)/apps/web" || exit 1
 
 jobs="${WEB_TEST_JOBS:-3}"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "web-test: WEB_TEST_JOBS must be a positive integer, got '$jobs'"; exit 2; }
-# bun's own test file patterns, found on disk, so a new file runs before it is committed.
-mapfile -t files < <(find . -path ./node_modules -prune -o -type f -regextype posix-extended \
-  -regex '.*([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$' -print | sort)
+[ "${1:-}" = "--" ] && shift
+if [ "$#" -eq 1 ] && [ "$1" = "--none" ]; then
+  echo "web-test: 0 files found, 0 run, 0 tests, 0 failed, $jobs bun processes at a time"
+  exit 0
+fi
+if [ "$#" -gt 0 ]; then
+  # An explicit selection (scripts/check.sh --changed, via scripts/lib/web-select.mjs). A name
+  # that is not on disk fails instead of being skipped, so a stale selection cannot pass.
+  picked=()
+  for a in "$@"; do
+    a="${a#apps/web/}"; a="${a#./}"
+    [ -f "$a" ] || { echo "web-test: selected test file not found: $a"; exit 1; }
+    picked+=("$a")
+  done
+  mapfile -t files < <(printf '%s\n' "${picked[@]}" | sort -u)
+else
+  # bun's own test file patterns, found on disk, so a new file runs before it is committed.
+  mapfile -t files < <(find . -path ./node_modules -prune -o -type f -regextype posix-extended \
+    -regex '.*([._](test|spec)|_(test|spec))\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$' -print | sort)
+fi
 [ "${#files[@]}" -gt 0 ] || { echo "web-test: no test files under apps/web"; exit 1; }
 
 runs="$(mktemp -d)"
