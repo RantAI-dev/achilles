@@ -341,18 +341,20 @@ async fn write_owed_attempts(pool: &PgPool, set_aside: &mut SetAside, now: Insta
 }
 
 /// Tries the closing write for each closed row due one, once per max hold: the first try is
-/// right when the row closed. One or zero rows written both drop the entry — the row is failed
-/// or settled elsewhere — and a failed write is logged and tried again after the max hold. A
-/// closed row is excluded from every claim by [`SetAside::active_ids`] until this succeeds, so
-/// this process never sends it again.
+/// right when the row closed. The write also stores the attempts the row still owes, so a
+/// closed row ends `failed` with those attempts counted instead of dropped. One or zero rows
+/// written both drop the entry — the row is failed or settled elsewhere — and a failed write
+/// is logged and tried again after the max hold. A closed row is excluded from every claim by
+/// [`SetAside::active_ids`] until this succeeds, so this process never sends it again.
 async fn write_closing_failures(pool: &PgPool, set_aside: &mut SetAside, now: Instant) {
-    for id in set_aside.due_closing(now) {
+    for (id, owed) in set_aside.due_closing(now) {
         let written = sqlx::query(
             "UPDATE outbox_events \
-             SET status = 'failed', updated_at = now() \
+             SET attempts = attempts + $2, status = 'failed', updated_at = now() \
              WHERE id = $1 AND status = 'pending'",
         )
         .bind(id)
+        .bind(owed)
         .execute(pool)
         .await;
         match written {
