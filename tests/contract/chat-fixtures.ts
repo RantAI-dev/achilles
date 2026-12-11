@@ -5,6 +5,7 @@ import { expect } from "bun:test";
 import { exec, freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, expectErrorEnvelope } from "./harness.ts";
 import { api, json, person, type Person } from "./org-fixtures.ts";
+import type { Socket } from "./ws-fixtures.ts";
 
 export const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -460,6 +461,29 @@ export async function outboxSettled(aggregateId: string, deadlineMs = 10_000): P
     if (Date.now() > deadline) throw new Error(`outbox rows of ${aggregateId} are still unpublished after ${deadlineMs} ms`);
     await Bun.sleep(20);
   }
+}
+
+/**
+ * Delivers a sentinel to `socket` and waits for its frame: `who` posts in a fresh channel only
+ * they belong to, so the frame proves the outbox dispatcher has fanned out every earlier row to
+ * this socket (it claims rows in id order, and the sentinel's row is the newest). Use it before
+ * asserting that an earlier frame never reached `who`'s socket; a fixed sleep proves no such
+ * thing. It bounds frames from the same dispatcher path (chat and call events); notification
+ * frames come from the notify consumer, so those need a notification sentinel instead.
+ */
+export async function deliverSentinel(target: ContractTarget, who: Person, socket: Socket): Promise<Message> {
+  const room = await createChannel(target, who, []);
+  const msg = await say(target, who, room.id, "sentinel");
+  await socket.next(
+    (f) =>
+      f.type === "event" &&
+      (f.event as { type: string; data: { conversationId?: string; message?: { id?: string } } }).type ===
+        "message.created" &&
+      (f.event as { data: { conversationId?: string } }).data.conversationId === room.id &&
+      (f.event as { data: { message?: { id?: string } } }).data.message?.id === msg.id,
+    5000,
+  );
+  return msg;
 }
 
 /** Rows read straight from the test database. */

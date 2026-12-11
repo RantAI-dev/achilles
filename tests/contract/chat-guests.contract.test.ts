@@ -123,7 +123,9 @@ describeContract("chat", (target) => {
       expect(event.type).toBe("message.created");
       expect(event.data.conversationId).toBe(joined.id);
       expect(event.data.message.id).toBe(visible.id);
-      await Bun.sleep(1500);
+      // The visible frame awaited above is the sentinel: its outbox row is newer than the
+      // secret message's, so the dispatcher has already passed on the secret to this socket
+      // (or correctly never sent it).
       const leaked = socket.frames.filter((f) => JSON.stringify(f).includes(other.id));
       expect(leaked).toEqual([]);
     } finally {
@@ -175,7 +177,10 @@ describeContract("chat", (target) => {
     const socket = await connect(target(), org.guest);
     try {
       await say(target(), org.member, other.id, "members only");
-      await Bun.sleep(1500);
+      // Sentinel on the same socket, through the joined room: its frame proves the dispatcher
+      // has already passed on the "members only" row to this socket (or correctly never sent it).
+      const visible = await say(target(), org.member, joined.id, "sentinel");
+      await socket.next((f) => JSON.stringify(f).includes(visible.id));
       expect(socket.frames.filter((f) => JSON.stringify(f).includes(other.id))).toEqual([]);
     } finally {
       socket.close();
