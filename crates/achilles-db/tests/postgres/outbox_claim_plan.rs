@@ -46,7 +46,7 @@ fn expected_pending_ids(published_rows: i64) -> Vec<Uuid> {
     let step = one_in(published_rows);
     (0..published_rows + PENDING_ROWS)
         .filter(|g| g % step == 0)
-        .take(CLAIM_LIMIT)
+        .take(CLAIM_LIMIT.try_into().unwrap())
         .map(|g| Uuid::from_u128(g as u128))
         .collect()
 }
