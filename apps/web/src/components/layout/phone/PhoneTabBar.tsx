@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutGrid } from 'lucide-react';
+import { LayoutGrid, Search } from 'lucide-react';
 import { Drawer } from 'vaul';
+import { useAccess } from '../../../api/AccessProvider';
 import { useReserveCallWindowBottom } from '../../../modules/calls/state/callWindowInset';
+import { openMailSearch, useMailSearchOpen } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { DEFAULT_RAIL_ORDER, RAIL_ITEMS } from '../railItems';
@@ -27,11 +29,13 @@ const unreadLabel = (label: string, n: number) =>
   n > 0 ? `${label}, ${numberFormat.format(n)} unread` : label;
 
 /**
- * The phone's bottom bar: Home, the user's first apps in their rail order (hidden apps skipped), and
- * More, which lists every app in a sheet. Icons only; the name is for screen readers.
+ * The phone's bottom bar: Home, the user's first apps in their rail order (hidden apps skipped),
+ * Search, and More, which lists every app in a sheet. Icons only; the name is for screen readers.
+ * `hidden` while the keyboard is up: it stays mounted so Search can take focus back afterwards.
  */
-export const PhoneTabBar: React.FC = () => {
-  const { appMode, activeModule, setActiveModule, setAppMode, setHomeInConversation, currentUser } = useAchilles();
+export const PhoneTabBar: React.FC<{ hidden: boolean }> = ({ hidden }) => {
+  const { appMode, activeModule, setActiveModule, setAppMode, setHomeInConversation, setSearchOpen, currentUser } = useAchilles();
+  const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const rail = useRailPrefs(currentUser.id, DEFAULT_RAIL_ORDER.filter((id) => shellModules.includes(id)));
   const getUnread = useAppUnread();
@@ -39,12 +43,14 @@ export const PhoneTabBar: React.FC = () => {
   // Browser back changes the page without a tap in the sheet, so the sheet follows the page.
   useEffect(() => setMoreOpen(false), [appMode, activeModule]);
   const barRef = useRef<HTMLDivElement>(null);
-  useReserveCallWindowBottom(barRef, true);
+  useReserveCallWindowBottom(barRef, !hidden);
 
   const head: ModuleId[] = shellModules.includes('home') ? ['home'] : [];
   const tabs = [...head, ...rail.shown].slice(0, TAB_COUNT);
   const all: ModuleId[] = [...head, ...rail.order, ...(shellModules.includes('admin') ? (['admin'] as ModuleId[]) : [])];
   const current = appMode === 'prototype' ? activeModule : null;
+  // Mail searches itself, so it needs no access to the app-wide search.
+  const canSearch = canAccess('search') || current === 'mail';
   const moreActive = current !== null && !tabs.includes(current);
   const moreUnread = all.filter((id) => !tabs.includes(id)).some((id) => getUnread(id) > 0);
 
@@ -62,12 +68,32 @@ export const PhoneTabBar: React.FC = () => {
       on ? 'text-brand-text' : 'text-fg-2'
     }`;
   // One highlight slides between tabs instead of each tab lighting up on its own.
-  const slots = tabs.length + 1;
-  const activeIndex = moreActive ? tabs.length : current ? tabs.indexOf(current) : -1;
+  const slots = tabs.length + (canSearch ? 2 : 1);
+  const activeIndex = moreActive ? slots - 1 : current ? tabs.indexOf(current) : -1;
+  // In Mail, Search searches mail, as Gmail's does; elsewhere it opens the app-wide search.
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searched = useRef(false);
+  const search = () => {
+    searched.current = true;
+    if (current === 'mail') openMailSearch();
+    else setSearchOpen(true);
+  };
+  // The search field hid this bar, so nothing could hand focus back here when it closed. The mail
+  // search stays open while its results are read, and its Cancel button goes away with it.
+  const mailSearching = useMailSearchOpen();
+  useEffect(() => {
+    if (hidden || mailSearching || !searched.current) return;
+    searched.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.getClientRects().length === 0) {
+      searchButton.current?.focus({ preventScroll: true });
+    }
+  }, [hidden, mailSearching]);
 
   return (
     // A floating glass pill, as on iOS: the page scrolls on behind it, with no strip of its own.
     <nav
+      hidden={hidden}
       aria-label="Primary navigation"
       className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-4 pb-[max(env(safe-area-inset-bottom),12px)] select-none"
     >
@@ -99,6 +125,14 @@ export const PhoneTabBar: React.FC = () => {
           </button>
         );
       })}
+
+      {canSearch && (
+        <button ref={searchButton} type="button" onClick={search} aria-label={current === 'mail' ? 'Search mail' : 'Search'} className={tabClass}>
+          <span className={pillClass(false)}>
+            <Search className="h-[22px] w-[22px]" />
+          </span>
+        </button>
+      )}
 
       <Drawer.Root open={moreOpen} onOpenChange={setMoreOpen} direction="bottom" autoFocus>
         <Drawer.Trigger asChild>

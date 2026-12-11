@@ -19,7 +19,9 @@ export function usePhoneBack(open: boolean, onBack: () => boolean | void): void 
     if (!open) {
       const mine = entry.current;
       entry.current = null;
-      if (mine && currentPage() === mine) window.history.back();
+      // After the route's own effect too: a link that closes the page and opens another has added its
+      // entry by then, and going back would undo it.
+      if (mine) queueMicrotask(() => currentPage() === mine && window.history.back());
       return;
     }
     let cancelled = false;
