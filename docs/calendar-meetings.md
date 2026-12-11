@@ -45,9 +45,11 @@ Tables:
 - `calendar_events`: organizer, layer `personal | team | rooms`, kind `event | ooo`, `show_as`, visibility,
   title, description, location, `room_id`, `conference` jsonb, `agenda_doc_id` null, all-day dates or
   wall-clock start plus duration plus `time_zone`, `rrule`, `series_id` plus `recurrence_instance_start` for
-  exceptions, cancelled.
+  exceptions, `cancelled_at` plus `cancelled_by` (who cancelled, read with a `LEFT JOIN` on `users`).
 - `calendar_event_attendees` (rsvp `needs_action | accepted | declined | tentative`, proposed times) and
   `calendar_event_instance_rsvps`.
+- `calendar_event_removals`: one row per person who removed a cancelled event from their own calendar,
+  unique on `(event_id, user_id)`.
 - `room_bookings`, keyed by `(event_id, recurrence_instance_start)`, with `slot tstzrange` and
   `EXCLUDE USING gist (room_id WITH =, slot WITH &&)` (`btree_gist`).
 
@@ -80,6 +82,25 @@ Rules:
 - Window reads cover at most 93 days.
 - One reminder job per event for its next occurrence, rescheduled when it fires and recomputed on edit,
   cancel or decline. Reminders use `actor_id: None` so the organizer's own reminder is not dropped.
+- Every cancel writes `cancelled_by` with `cancelled_at`. Event responses carry `cancelledById` and
+  `cancelledByDisplayName` flat beside `organizerId` and `organizerDisplayName`, both null on a live
+  event; an occurrence expanded from a cancelled master carries the master's values. A new tombstone
+  copies its master's attendee rows in the cancel transaction, so the series' invitees see the slot.
+- `GET /v1/calendar/events` takes `includeCancelled` (boolean, default `false`). The default output is
+  unchanged and live-only. With `includeCancelled=true` the list also returns cancelled rows the caller
+  organizes or attends (any RSVP, declined included), minus the caller's removals on the row or its
+  master; a team viewer who is neither does not see a cancelled team event. `GET` on one event keeps its
+  wider access rule. A whole-series cancel shows the cancelled master expanding, with its cancelled
+  exceptions at their own moved times; one cancelled occurrence shows only its slot, and a tombstone
+  whose slot its master no longer has is not listed. Cancelling "this and following" past the first
+  occurrence cuts the tail as before and does not show it.
+- `POST /v1/calendar/events/{eventId}/remove-from-calendar` returns 204 and is idempotent. The caller
+  must organize or attend the addressed row or its master, else 404 `not_found`; a live event (and
+  master) is 409 `conflict`. The removal is stored on the row the id names, except for an exception of a
+  cancelled series, where it is stored on the master, so removing one expanded occurrence hides the
+  whole series for that caller while removing a tombstone hides only its slot.
+- Free/busy, profile availability, room availability and reminders stay live-only and never see a
+  cancelled row; cancelling a whole event or series also ends its meeting, so joining it is refused.
 
 ## Meetings
 
