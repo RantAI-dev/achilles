@@ -1280,7 +1280,7 @@ async fn one_batch_with_many_due_rows_stops_after_a_connection_failure() {
     dead.close().await;
     assert!(
         matches!(returned, Ok(Err(_))),
-        "one batch returns within 3 seconds instead of trying every due row, with the claim's error from the dead pool"
+        "one batch returns within 3 seconds instead of trying every due row, with the error from opening its transaction on the dead pool"
     );
     assert!(
         sent_ids(&fanout).is_empty(),
@@ -1369,11 +1369,13 @@ async fn a_non_refusal_on_one_owed_row_leaves_the_other_unclaimed_in_that_batch(
         .lock()
         .unwrap()
         .iter()
-        .filter(|line| line.contains("storing an owed outbox attempt failed"))
+        .filter(|line| {
+            line.contains("WARN") && line.contains("storing an owed outbox attempt failed")
+        })
         .count();
     assert_eq!(
         owed_failures, 1,
-        "the batch stopped at the first failed owed write: only X's write was tried"
+        "the batch stopped at the first failed owed write: only one row's write was tried"
     );
     drop_refuse_every_update_read_only_of_many(&db.pool).await;
     db.finish().await;
@@ -1445,7 +1447,7 @@ async fn one_batch_with_many_due_closing_rows_stops_after_a_connection_failure()
     dead.close().await;
     assert!(
         matches!(returned, Ok(Err(_))),
-        "one batch returns within 3 seconds instead of trying every due closing row, with the claim's error from the dead pool"
+        "one batch returns within 3 seconds instead of trying every due closing row, with the error from opening its transaction on the dead pool"
     );
     assert!(
         sent_ids(&fanout).is_empty(),
