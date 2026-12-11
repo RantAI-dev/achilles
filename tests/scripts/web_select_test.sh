@@ -179,9 +179,77 @@ check "a computed dynamic import selects everything" ALL "$got"
 check "preload loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/test/preload.mjs")"
 check "test dom helper loads nothing from modules or lib" 0 "$(grep -cE 'modules/|lib/' "$root/apps/web/src/test/dom.ts")"
 
+# --- scripts/web-test.sh list mode, against the real script in the fixture ---
+# dyn.ts above would make every selector answer ALL; the runs below need the graph clean.
+rm -f "$repo/apps/web/src/modules/alpha/dyn.ts"
+put apps/web/src/tiny/good.test.ts "import { expect, test } from 'bun:test';
+test('good', () => { expect(1).toBe(1); });
+"
+put apps/web/src/tiny/bad.test.ts "import { expect, test } from 'bun:test';
+test('bad', () => { expect(1).toBe(2); });
+"
+mkdir -p "$repo/scripts"
+cp "$root/scripts/web-test.sh" "$repo/scripts/web-test.sh"
+git -C "$repo" init -q
+out="$(cd "$repo" && bash scripts/web-test.sh src/tiny/good.test.ts 2>&1)"; rc=$?
+check "web-test list mode runs only the listed file and passes" 0 "$rc"
+check "web-test list mode summary counts the selection" 1 "$(grep -c '^web-test: 1 files found, 1 run,' <<<"$out")"
+out="$(cd "$repo" && bash scripts/web-test.sh apps/web/src/tiny/good.test.ts 2>&1)"; rc=$?
+check "web-test list mode accepts repo-relative paths" 0 "$rc"
+out="$(cd "$repo" && bash scripts/web-test.sh src/tiny/bad.test.ts 2>&1)"; rc=$?
+check "web-test list mode runs a listed failing file" 1 "$rc"
+check "web-test list mode failing summary counts the selection" 1 "$(grep -c '^web-test: 1 files found, 1 run,' <<<"$out")"
+
+# --- web_late in check.sh, exercised with a stub web-test.sh recording its arguments ---
+mkdir -p "$repo/scripts/lib"
+cp "$selector" "$repo/scripts/lib/web-select.mjs"
+cat > "$repo/scripts/web-test.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" > "$work/webtest-args.txt"
+echo "stub web-test ran"
+EOF
+chmod +x "$repo/scripts/web-test.sh"
+sed -n '/^web_late()/,/^}/p' "$root/scripts/check.sh" > "$work/web_late.sh"
+run_late() { # run_late <mode> <CI> <CHECK_WEB_ALL> <changed files>
+  rm -f "$work/webtest-args.txt"
+  (cd "$repo" && mode="$1" CI="$2" CHECK_WEB_ALL="$3" files="$4" bash -c '. "$1"; web_late' _ "$work/web_late.sh") >"$work/late.out" 2>"$work/late.err"
+}
+args_count() { if [ -f "$work/webtest-args.txt" ]; then grep -c . "$work/webtest-args.txt"; else echo missing; fi; }
+
+run_late changed '' '' 'apps/web/src/modules/alpha/a.ts
+'
+check "web_late changed mode passes the selection to web-test.sh" 8 "$(args_count)"
+check "web_late changed mode prints the choice" 1 "$(grep -c 'running 8 selected web test file(s):' "$work/late.out")"
+check "web_late changed mode passes an importer from another module" 1 "$(grep -c 'apps/web/src/modules/beta/__tests__/usesAlias.test.ts' "$work/webtest-args.txt")"
+
+run_late changed true '' 'apps/web/src/modules/alpha/a.ts
+'
+check "web_late in CI runs every file (no arguments)" 0 "$(args_count)"
+
+run_late changed '' 1 'apps/web/src/modules/alpha/a.ts
+'
+check "web_late with CHECK_WEB_ALL=1 runs every file" 0 "$(args_count)"
+
+run_late full '' '' 'apps/web/src/modules/alpha/a.ts
+'
+check "web_late in full mode runs every file" 0 "$(args_count)"
+
+run_late changed '' '' 'apps/web/src/lib/helper.ts
+'
+check "web_late with an ALL selection runs every file" 0 "$(args_count)"
+check "web_late with an ALL selection shows the selector reason" 1 "$(grep -c 'all web tests' "$work/late.err")"
+
+printf 'process.exit(3);\n' > "$repo/scripts/lib/web-select.mjs"
+run_late changed '' '' 'apps/web/src/modules/alpha/a.ts
+'
+check "web_late when the selector fails runs every file" 0 "$(args_count)"
+check "web_late when the selector fails says so" 1 "$(grep -c 'selector failed' "$work/late.out")"
+cp "$selector" "$repo/scripts/lib/web-select.mjs"
+
 # The gate wiring: check.sh calls the selector, keeps CI on the full suite, and runs this test.
 check "check.sh calls the selector" 1 "$(grep -c 'bun scripts/lib/web-select.mjs' "$root/scripts/check.sh")"
-check "check.sh keeps CI on every file" 1 "$(sed -n '/^web_late()/,/^}/p' "$root/scripts/check.sh" | grep -c 'CI:-}.*= true')"
+# shellcheck disable=SC2016 # the single-quoted pattern is literal text to grep for
+check "check.sh keeps CI on every file" 1 "$(sed -n '/^web_late()/,/^}/p' "$root/scripts/check.sh" | grep -cF '${CI:-}" = true')"
 check "check.sh runs this test beside the other script tests" 1 "$(grep -c 'web_select_test.sh' "$root/scripts/check.sh")"
 
 # web-test.sh with an explicit empty selection, and with a name that is not on disk.
