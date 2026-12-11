@@ -1,4 +1,5 @@
 {
+  "ignoreCommand": "[ \"$VERCEL_GIT_COMMIT_REF\" != main ] && git fetch -q --depth=100 origin main && git diff --quiet FETCH_HEAD...HEAD -- . ../../docs",
   "rewrites": [
     {
       "source": "/(.*)",
