@@ -20,8 +20,8 @@ use super::super::time::{
     parse_rfc3339_instant, project_all_day,
 };
 use super::super::types::{BusyRow, CalendarEvent, EventAttendee, ListEventsQuery};
-use super::tombstones::occurring_keys;
-use super::{format_wall_clock, parse_row_instance_key, parse_row_rule, series_start_from_row};
+use super::singles;
+use super::{format_wall_clock, parse_row_rule, series_start_from_row};
 use crate::date::format_date;
 
 #[derive(sqlx::FromRow)]
@@ -300,96 +300,8 @@ pub(crate) async fn list_events_with_recurrence(
             Some((a, b)) => (Some(a), Some(b)),
             None => (None, None),
         };
-    let (after_sort_at, after_id) = match &query.after {
-        Some((s, id)) => (Some(s.as_str()), Some(*id)),
-        None => (None, None),
-    };
-    let fetch_limit = i64::from(query.limit) + 1;
 
-    // Query 1: single events and live exceptions.
-    let single_rows: Vec<EventRow> = sqlx::query_as(
-        "SELECT e.id, e.organizer_id, u.display_name AS organizer_display_name, \
-                e.layer, e.team_id, e.kind, e.show_as, e.visibility, e.title, \
-                e.description, e.location, e.color, e.room_id, e.conference, \
-                e.agenda_doc_id, e.is_all_day, \
-                to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
-                e.time_zone, e.duration_minutes, \
-                to_char(e.start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS start_at, \
-                to_char(e.end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS end_at, \
-                to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
-                to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
-                to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
-                to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                e.cancelled_by_id AS cancelled_by_id, \
-                cb.display_name AS cancelled_by_display_name, \
-                to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                e.rrule, e.series_id, \
-                to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
-                CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, m.reminder_minutes) END AS reminder_minutes \
-         FROM calendar_events e \
-         JOIN users u ON u.id = e.organizer_id \
-         LEFT JOIN users cb ON cb.id = e.cancelled_by_id \
-         LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
-         WHERE e.org_id = $1 \
-           AND e.rrule IS NULL \
-           AND ( \
-               (e.cancelled_at IS NULL AND (m.id IS NULL OR m.cancelled_at IS NULL) AND ( \
-                   e.organizer_id = $2 \
-                   OR EXISTS ( \
-                       SELECT 1 FROM calendar_event_attendees a \
-                       WHERE a.event_id = e.id AND a.user_id = $2 \
-                   ) \
-                   OR ( \
-                       NOT $3::bool \
-                       AND e.layer = 'team' \
-                       AND e.visibility = 'default' \
-                       AND EXISTS ( \
-                           SELECT 1 FROM team_members tm \
-                           WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
-                       ) \
-                   ) \
-               )) \
-               OR ($11::bool AND e.cancelled_at IS NOT NULL AND ( \
-                   e.organizer_id = $2 \
-                   OR EXISTS ( \
-                       SELECT 1 FROM calendar_event_attendees a \
-                       WHERE a.event_id = e.id AND a.user_id = $2 \
-                   ) \
-               ) AND NOT EXISTS ( \
-                   SELECT 1 FROM calendar_event_removals r \
-                   WHERE r.org_id = e.org_id AND r.user_id = $2 \
-                     AND (r.event_id = e.id OR r.event_id = e.series_id) \
-               )) \
-           ) \
-           AND ( \
-               (NOT e.is_all_day AND e.start_at < $5::timestamptz AND e.end_at > $4::timestamptz) \
-               OR ( \
-                   e.is_all_day \
-                   AND $6::date IS NOT NULL \
-                   AND e.end_on >= $6::date \
-                   AND e.start_on <= $7::date \
-               ) \
-           ) \
-           AND ($8::timestamptz IS NULL OR (e.sort_at, e.id) > ($8::timestamptz, $9::uuid)) \
-         ORDER BY e.sort_at ASC, e.id ASC \
-         LIMIT $10",
-    )
-    .bind(caller.org_id)
-    .bind(caller.user_id)
-    .bind(caller.is_guest())
-    .bind(&query.from_at)
-    .bind(&query.to_at)
-    .bind(min_end_on.as_deref())
-    .bind(max_start_on.as_deref())
-    .bind(after_sort_at)
-    .bind(after_id)
-    .bind(fetch_limit)
-    .bind(query.include_cancelled)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    // Query 2: masters, loaded and expanded by the one shared loader.
+    // Masters first: the singles recognise a stale tombstone against its master.
     let all_day_window = all_day_overlap_date_bounds(query.from_ts, query.to_ts, caller_tz)
         .and_then(|(s, e)| Some((parse_event_date(&s).ok()?, parse_event_date(&e).ok()?)));
     let expanded = load_expanded_masters(
@@ -407,42 +319,16 @@ pub(crate) async fn list_events_with_recurrence(
     )
     .await?;
 
-    // A cancelled tombstone whose slot its master no longer has hides nothing and is not listed.
-    let mut single_rows = single_rows;
-    if query.include_cancelled {
-        let masters: HashMap<Uuid, &EventRow> =
-            expanded.iter().map(|s| (s.row.id, &s.row)).collect();
-        let mut keyed_by_master: HashMap<Uuid, Vec<(Uuid, Timestamp)>> = HashMap::new();
-        for row in &single_rows {
-            if row.cancelled_at.is_none() {
-                continue;
-            }
-            if let (Some(master_id), Some(key)) = (row.series_id, parse_row_instance_key(row)?) {
-                keyed_by_master
-                    .entry(master_id)
-                    .or_default()
-                    .push((row.id, key));
-            }
-        }
-        let mut stale: HashSet<Uuid> = HashSet::new();
-        for (master_id, keyed) in &keyed_by_master {
-            let Some(master) = masters.get(master_id) else {
-                continue;
-            };
-            let start = series_start_from_row(master)?;
-            let rule = parse_row_rule(master, &start)?;
-            let keys: Vec<Timestamp> = keyed.iter().map(|(_, k)| *k).collect();
-            let occurring = occurring_keys(&rule, &start, &keys);
-            for (row_id, key) in keyed {
-                if !occurring.contains(key) {
-                    stale.insert(*row_id);
-                }
-            }
-        }
-        if !stale.is_empty() {
-            single_rows.retain(|r| !stale.contains(&r.id));
-        }
-    }
+    // Single events and live exceptions, read page by page (see `singles`).
+    let single_rows = singles::read_single_rows(
+        conn,
+        caller,
+        query,
+        min_end_on.as_deref(),
+        max_start_on.as_deref(),
+        &expanded,
+    )
+    .await?;
 
     let mut all_ids: Vec<Uuid> = single_rows.iter().map(|r| r.id).collect();
     let master_ids: Vec<Uuid> = expanded.iter().map(|s| s.row.id).collect();
