@@ -11,6 +11,8 @@ import type { CalendarBusyBlock, CalendarViewEvent } from './calendarMappers';
 import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
 import { SeriesMark } from './SeriesMark';
 import { COLOR_BAR, COLOR_STYLES, TONE_BLOCK, TONE_BLOCK_ON, toneClass } from '../../lib/calendarTone';
+import { CancelledEventBadge } from './CancelledEventBadge';
+import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };
 
@@ -122,12 +124,18 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
         const ev = item.kind === 'event' ? item.event : null;
         const busy = item.kind === 'busy' ? item.busy : null;
         const room = ev?.roomId ? roomById.get(ev.roomId) : undefined;
-        const hasConference = ev ? achillesConferenceOf(ev.conference) !== null : false;
+        const cancelled = ev ? isCancelledEvent(ev) : false;
+        const hasConference = ev && !cancelled ? achillesConferenceOf(ev.conference) !== null : false;
         const displayTitle = busy ? `Busy · ${busy.ownerDisplayName}` : ev!.title;
         const titleNode = (
           <>
             {ev && <SeriesMark row={ev} />}
-            {displayTitle}
+            {cancelled ? (
+              <span className="line-through decoration-muted-foreground">{displayTitle}</span>
+            ) : (
+              displayTitle
+            )}
+            {cancelled && <CancelledEventBadge className="ml-1 align-[-1px]" />}
           </>
         );
 
@@ -150,9 +158,11 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
               } ${
                 isBusyOnly
                   ? `${toneClass('gray')} ${isOpen ? TONE_BLOCK_ON : TONE_BLOCK}`
-                  : isOpen
-                    ? `${COLOR_BAR[ev!.color]} ${TONE_BLOCK_ON}`
-                    : COLOR_STYLES[ev!.color]
+                  : cancelled
+                    ? CANCELLED_CHIP_CLASS
+                    : isOpen
+                      ? `${COLOR_BAR[ev!.color]} ${TONE_BLOCK_ON}`
+                      : COLOR_STYLES[ev!.color]
               }`}
             >
               <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--ce-bar)]" />

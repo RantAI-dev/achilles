@@ -7,6 +7,7 @@ import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/task
 import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
 import type { ScheduleEvent } from './useHomeSchedule';
 import { COLOR_BAR, COLOR_STYLES } from '../../lib/calendarTone';
+import { CancelledEventBadge } from '../calendar/CancelledEventBadge';
 
 interface DueSoonProps {
   tasks: TaskItem[];
@@ -181,7 +182,10 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
 
   let focusEvent: ScheduleEvent | null = null;
   let focus: Focus | null = null;
-  const liveEvent = (live && timed.find((e) => e.meetingId === live.id)) || timed.find(isLive) || null;
+  const liveEvent =
+    (live && timed.find((e) => !e.cancelledAt && e.meetingId === live.id)) ||
+    timed.find((e) => !e.cancelledAt && isLive(e)) ||
+    null;
   if (liveEvent) {
     const start = minutesOf(liveEvent.startAt);
     const end = minutesOf(liveEvent.endAt);
@@ -200,7 +204,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
   } else if (live) {
     focus = { key: live.id, title: live.title, detail: 'Meeting', color: null, when: 'Now', live: true, progress: 0, meetingId: live.id, eventId: null };
   } else {
-    const later = timed.find((e) => minutesOf(e.endAt) > now);
+    const later = timed.find((e) => !e.cancelledAt && minutesOf(e.endAt) > now);
     if (later) {
       focusEvent = later;
       focus = {
@@ -214,8 +218,8 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
         meetingId: later.meetingId,
         eventId: later.id,
       };
-    } else if (upcoming[0]) {
-      const next = upcoming[0];
+    } else if (upcoming.find((e) => !e.cancelledAt)) {
+      const next = upcoming.find((e) => !e.cancelledAt)!;
       focusEvent = next;
       focus = {
         key: next.id,
@@ -264,11 +268,16 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
                 <span
                   className={cn(
                     'min-w-0 flex-1 truncate text-[13px]',
-                    past ? 'text-fg-3 line-through decoration-border' : 'text-foreground'
+                    e.cancelledAt
+                      ? 'text-fg-3 line-through decoration-muted-foreground'
+                      : past
+                        ? 'text-fg-3 line-through decoration-border'
+                        : 'text-foreground'
                   )}
                 >
                   {e.title}
                 </span>
+                {e.cancelledAt && <CancelledEventBadge className="shrink-0" />}
                 <span className="shrink-0 text-[12px] tabular-nums text-fg-2">
                   {isToday ? e.startTime : `${e.dateLabel.split(' ')[0]} · ${e.startTime}`}
                 </span>

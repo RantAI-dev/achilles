@@ -26,6 +26,8 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { EventPopoverBody } from './EventPopoverContent';
+import { CancelledEventBadge } from './CancelledEventBadge';
+import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 import { TODAY_BADGE } from '../../lib/calendarTone';
 
 const HOUR_HEIGHT = 72;
@@ -169,10 +171,13 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                   onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                 >
                   <Popover.Trigger
-                    className={`rounded-[5px] border px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors duration-150 ${COLOR_STYLES[ev.color]}`}
+                    className={`rounded-[5px] border px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors duration-150 ${isCancelledEvent(ev) ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                   >
                     <SeriesMark row={ev} />
-                    {ev.title}
+                    <span className={isCancelledEvent(ev) ? 'line-through decoration-muted-foreground' : undefined}>
+                      {ev.title}
+                    </span>
+                    {isCancelledEvent(ev) && <CancelledEventBadge className="ml-1 align-[-1px]" />}
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Positioner side="bottom" sideOffset={6} align="start" className="z-40">

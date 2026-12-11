@@ -23,6 +23,8 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { EventPopoverBody } from './EventPopoverContent';
+import { CancelledEventBadge } from './CancelledEventBadge';
+import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 const HOUR_HEIGHT = 72;
 
@@ -192,10 +194,13 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                         onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                       >
                         <Popover.Trigger
-                          className={`w-full truncate rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${COLOR_STYLES[ev.color]}`}
+                          className={`w-full truncate rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${isCancelledEvent(ev) ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                         >
                           <SeriesMark row={ev} />
-                          {ev.title}
+                          <span className={isCancelledEvent(ev) ? 'line-through decoration-muted-foreground' : undefined}>
+                            {ev.title}
+                          </span>
+                          {isCancelledEvent(ev) && <CancelledEventBadge className="ml-1 align-[-1px]" />}
                         </Popover.Trigger>
                         <Popover.Portal>
                           <Popover.Positioner

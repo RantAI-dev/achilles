@@ -322,6 +322,61 @@ describe('Smart Schedule free/busy and room timeline', () => {
     expect(creates()[0].body.startLocal).toBe(`${firstDay}T14:00:00`);
   });
 
+  it('does not treat a cancelled caller event as busy at 14:00', async () => {
+    const firstDay = firstCandidateDay();
+    const { creates } = setupSmartSchedule({
+      handlers: {
+        'GET /v1/calendar/events': () =>
+          Response.json({
+            data: [
+              {
+                id: 'ev-cancelled',
+                title: 'Cancelled Sync',
+                description: '',
+                location: '',
+                layer: 'personal',
+                color: 'blue',
+                isAllDay: false,
+                startAt: `${firstDay}T14:00:00.000Z`,
+                endAt: `${firstDay}T15:00:00.000Z`,
+                startLocal: `${firstDay}T14:00:00`,
+                timeZone: 'UTC',
+                durationMinutes: 60,
+                startOn: null,
+                endOn: null,
+                organizerId: ME.user.id,
+                organizerDisplayName: ME.user.displayName,
+                roomId: null,
+                teamId: null,
+                attendees: [{ userId: ME.user.id, displayName: ME.user.displayName, rsvp: 'accepted' }],
+                kind: 'event',
+                showAs: 'busy',
+                visibility: 'default',
+                conference: null,
+                agendaDocId: null,
+                rrule: null,
+                seriesId: null,
+                recurrenceInstanceStart: null,
+                reminderMinutes: null,
+                cancelledAt: '2026-12-06T12:00:00.000Z',
+                cancelledById: ME.user.id,
+                cancelledByDisplayName: ME.user.displayName,
+                createdAt: AT,
+                updatedAt: AT,
+              },
+            ],
+            nextCursor: null,
+          }),
+      },
+    });
+
+    const user = userEvent.setup();
+    await user.click(await smartScheduleButtonInUtc());
+
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    expect(creates()[0].body.startLocal).toBe(`${firstDay}T14:00:00`);
+  });
+
   it('never calls room or free/busy endpoints for guests', async () => {
     const { calls, creates } = setupSmartSchedule({ role: 'guest', handlers: {} });
 

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { EventResponse } from '../../api/clients/calendar';
 import { achillesConferenceOf, useCalendarEvents, type CalendarWindow } from '../../api/queries/useCalendar';
 import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
@@ -23,8 +24,11 @@ export interface ScheduleEvent {
   isAllDay: boolean;
   /** "10:00", the start on its own for one-line rows. */
   startTime: string;
-  /** The Achilles meeting behind the event, when it has one, so Home can offer Join. */
+  /** The Achilles meeting behind the event, when it has one, so Home can offer Join. Null on a cancelled event. */
   meetingId: string | null;
+  cancelledAt: string | null;
+  cancelledById: string | null;
+  cancelledByDisplayName: string | null;
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -43,7 +47,58 @@ function window(from: string, to: string, tz: string): CalendarWindow {
   return { fromAt: toWireInstant(f), toAt: toWireInstant(t) };
 }
 
-/** The caller's meetings today, and the ones in the following two weeks. */
+/**
+ * Maps the cancelled-inclusive lists to Home rows. Cancelled events stay visible in the lists,
+ * but `next` is the first live event ahead and a cancelled event never carries a meeting to join.
+ */
+export function buildHomeSchedule(
+  todayRaw: readonly EventResponse[],
+  aheadRaw: readonly EventResponse[],
+  userId: string,
+  tz: string,
+  today: string
+) {
+  const map = (e: EventResponse): ScheduleEvent => {
+    const start = instantToWallClock(e.startAt, tz);
+    const end = instantToWallClock(e.endAt, tz);
+    const cancelledAt = e.cancelledAt ?? null;
+    return {
+      id: e.id,
+      title: e.title,
+      range: e.isAllDay ? 'All day' : `${start.slice(11, 16)}–${end.slice(11, 16)}`,
+      dateLabel: formatDay(new Date(`${start.slice(0, 10)}T00:00:00Z`), false),
+      date: start.slice(0, 10),
+      detail: [e.organizerDisplayName, e.location || (e.conference ? 'Video call' : 'Meeting')].filter(Boolean).join(' · '),
+      color: eventColorOf(e),
+      startAt: e.startAt,
+      endAt: e.endAt,
+      isAllDay: e.isAllDay,
+      startTime: e.isAllDay ? 'All day' : start.slice(11, 16),
+      meetingId: cancelledAt ? null : (achillesConferenceOf(e.conference)?.meetingId ?? null),
+      cancelledAt,
+      cancelledById: e.cancelledById ?? null,
+      cancelledByDisplayName: e.cancelledByDisplayName ?? null,
+    };
+  };
+  const mine = (list: readonly EventResponse[]): ScheduleEvent[] =>
+    list
+      .filter((e) => e.attendees.some((a) => a.userId === userId))
+      .sort((a, b) => a.startAt.localeCompare(b.startAt))
+      .map(map);
+  const ahead = mine(aheadRaw);
+  const todays = mine(todayRaw);
+  return {
+    today: todays,
+    next: ahead.find((e) => !e.cancelledAt) ?? null,
+    upcoming: ahead.slice(0, 5),
+    all: [...todays, ...ahead],
+    todayIso: today,
+    todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true),
+    todayShort: formatDay(new Date(`${today}T00:00:00Z`), false),
+  };
+}
+
+/** The caller's meetings today, and the ones in the following two weeks, cancelled ones included. */
 export function useHomeSchedule(userId: string) {
   const tz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const today = getTodayIso();
@@ -51,36 +106,8 @@ export function useHomeSchedule(userId: string) {
     () => ({ today: window(today, addDays(today, 1), tz), ahead: window(addDays(today, 1), addDays(today, 15), tz) }),
     [today, tz]
   );
-  const { data: todayRaw = [] } = useCalendarEvents(wins.today);
-  const { data: aheadRaw = [] } = useCalendarEvents(wins.ahead);
+  const { data: todayRaw = [] } = useCalendarEvents(wins.today, { includeCancelled: true });
+  const { data: aheadRaw = [] } = useCalendarEvents(wins.ahead, { includeCancelled: true });
 
-  return useMemo(() => {
-    type Raw = (typeof todayRaw)[number];
-    const map = (e: Raw): ScheduleEvent => {
-      const start = instantToWallClock(e.startAt, tz);
-      const end = instantToWallClock(e.endAt, tz);
-      return {
-        id: e.id,
-        title: e.title,
-        range: e.isAllDay ? 'All day' : `${start.slice(11, 16)}–${end.slice(11, 16)}`,
-        dateLabel: formatDay(new Date(`${start.slice(0, 10)}T00:00:00Z`), false),
-        date: start.slice(0, 10),
-        detail: [e.organizerDisplayName, e.location || (e.conference ? 'Video call' : 'Meeting')].filter(Boolean).join(' · '),
-        color: eventColorOf(e),
-        startAt: e.startAt,
-        endAt: e.endAt,
-        isAllDay: e.isAllDay,
-        startTime: e.isAllDay ? 'All day' : start.slice(11, 16),
-        meetingId: achillesConferenceOf(e.conference)?.meetingId ?? null,
-      };
-    };
-    const mine = (list: Raw[]): ScheduleEvent[] =>
-      list
-        .filter((e) => !e.cancelledAt && e.attendees.some((a) => a.userId === userId))
-        .sort((a, b) => a.startAt.localeCompare(b.startAt))
-        .map(map);
-    const ahead = mine(aheadRaw);
-    const todays = mine(todayRaw);
-    return { today: todays, next: ahead[0] ?? null, upcoming: ahead.slice(0, 5), all: [...todays, ...ahead], todayIso: today, todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true), todayShort: formatDay(new Date(`${today}T00:00:00Z`), false) };
-  }, [todayRaw, aheadRaw, tz, userId, today]);
+  return useMemo(() => buildHomeSchedule(todayRaw, aheadRaw, userId, tz, today), [todayRaw, aheadRaw, tz, userId, today]);
 }

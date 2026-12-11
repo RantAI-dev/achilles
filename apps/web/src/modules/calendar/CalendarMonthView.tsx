@@ -14,6 +14,8 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { EventPopoverBody } from './EventPopoverContent';
+import { CancelledEventBadge } from './CancelledEventBadge';
+import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const WEEKDAYS_SUN_FIRST = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -156,6 +158,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
 
               <div className="space-y-1 min-w-0">
                 {shownEvents.map((ev) => {
+                  const cancelled = isCancelledEvent(ev);
                   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
                   const triggerKey = `month-${cell.iso}-${occurrenceKey(ev)}`;
                   const isOpen = selectedEventKey === triggerKey;
@@ -168,18 +171,21 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                     >
                       <Popover.Trigger
                         onClick={(e) => e.stopPropagation()}
-                        className={`w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`}
+                        className={`w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                       >
                         <span
-                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${COLOR_BAR[ev.color]}`}
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${cancelled ? 'bg-muted-foreground' : COLOR_BAR[ev.color]}`}
                         />
                         <span className="text-[10px] opacity-75 shrink-0 tabular-nums">
                           {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
                         </span>
-                        <span className="truncate font-medium flex-1 min-w-0">
+                        <span
+                          className={`truncate font-medium flex-1 min-w-0 ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
+                        >
                           <SeriesMark row={ev} />
                           {ev.title}
                         </span>
+                        {cancelled && <CancelledEventBadge />}
                         {room && (
                           <Building2 className="h-2.5 w-2.5 shrink-0 opacity-75" />
                         )}
