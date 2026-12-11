@@ -525,15 +525,11 @@ const OUTBOX_COLUMNS: &str = "oe.id, oe.tx_id::text AS tx_id, oe.event_type, oe.
 /// row read: the cursor passes them now, and `pending` reads their rows once they end. Every xid
 /// below the snapshot's xmax that is not in its in-progress list has ended, so its rows are visible
 /// here; nothing the cursor passes can be missed.
-async fn fetch_outbox_batch(
-    conn: &mut PgConnection,
-    consumer_id: Uuid,
-    last_tx_id: &str,
-    last_id: Uuid,
-    gate: Option<&str>,
-    limit: i64,
-) -> Result<Vec<OutboxRow>, sqlx::Error> {
-    let sql = format!(
+/// The batch statement run by `fetch_outbox_batch`, exposed so the scan measurement test
+/// EXPLAINs exactly what runs. A function because the column list is interpolated.
+#[doc(hidden)]
+pub fn fetch_outbox_batch_sql() -> String {
+    format!(
         "WITH snap AS MATERIALIZED (SELECT pg_current_snapshot() AS s), \
          batch AS MATERIALIZED ( \
              SELECT {OUTBOX_COLUMNS} \
@@ -550,8 +546,18 @@ async fn fetch_outbox_batch(
                AND x.x < (SELECT max(b.tx_id::xid8) FROM batch b) \
              ON CONFLICT DO NOTHING) \
          SELECT * FROM batch ORDER BY tx_id::xid8 ASC, id ASC"
-    );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+    )
+}
+
+async fn fetch_outbox_batch(
+    conn: &mut PgConnection,
+    consumer_id: Uuid,
+    last_tx_id: &str,
+    last_id: Uuid,
+    gate: Option<&str>,
+    limit: i64,
+) -> Result<Vec<OutboxRow>, sqlx::Error> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(fetch_outbox_batch_sql()))
         .bind(last_tx_id)
         .bind(last_id)
         .bind(gate)
@@ -591,21 +597,24 @@ async fn fetch_rows_of_xid(
 /// deliberately no gate test here: this statement takes a newer snapshot than the batch did, so a
 /// writer that ended in between would hide a row the batch skipped. A row of a transaction still in
 /// progress is invisible here, so it does not count.
+/// The past-cursor probe run by `rows_held`, exposed so the scan measurement test EXPLAINs
+/// exactly what runs.
+#[doc(hidden)]
+pub const ROWS_HELD_SQL: &str = "SELECT EXISTS ( \
+     SELECT 1 FROM outbox_events oe \
+     WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid))";
+
 async fn rows_held(
     conn: &mut PgConnection,
     consumer_id: Uuid,
     last_tx_id: &str,
     last_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let past_cursor: bool = sqlx::query_scalar(
-        "SELECT EXISTS ( \
-             SELECT 1 FROM outbox_events oe \
-             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid))",
-    )
-    .bind(last_tx_id)
-    .bind(last_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let past_cursor: bool = sqlx::query_scalar(ROWS_HELD_SQL)
+        .bind(last_tx_id)
+        .bind(last_id)
+        .fetch_one(&mut *conn)
+        .await?;
     if past_cursor {
         return Ok(true);
     }
@@ -646,6 +655,19 @@ fn parse_outbox_row(row: &sqlx::postgres::PgRow) -> Result<OutboxRow, sqlx::Erro
     })
 }
 
+/// The lag statement run by `check_lag`, exposed so the scan measurement test EXPLAINs exactly
+/// what runs.
+#[doc(hidden)]
+pub const CHECK_LAG_SQL: &str = "SELECT trunc(extract(epoch FROM (now() - min(q.created_at))) * 1000)::bigint \
+ FROM ( \
+     SELECT min(oe.created_at) AS created_at FROM outbox_events oe \
+     WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+     UNION ALL \
+     SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
+     JOIN outbox_events oe \
+       ON oe.tx_id = p.tx_id AND (p.last_id IS NULL OR oe.id > p.last_id) \
+     WHERE p.consumer_id = $3) AS q";
+
 async fn check_lag(
     conn: &mut PgConnection,
     consumer_id: Uuid,
@@ -653,22 +675,12 @@ async fn check_lag(
     last_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     // Unread rows are past the cursor, or belong to a passed transaction that has ended.
-    let lag_ms: Option<i64> = sqlx::query_scalar(
-        "SELECT trunc(extract(epoch FROM (now() - min(q.created_at))) * 1000)::bigint \
-         FROM ( \
-             SELECT min(oe.created_at) AS created_at FROM outbox_events oe \
-             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
-             UNION ALL \
-             SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
-             JOIN outbox_events oe \
-               ON oe.tx_id = p.tx_id AND (p.last_id IS NULL OR oe.id > p.last_id) \
-             WHERE p.consumer_id = $3) AS q",
-    )
-    .bind(last_tx_id)
-    .bind(last_id)
-    .bind(consumer_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let lag_ms: Option<i64> = sqlx::query_scalar(CHECK_LAG_SQL)
+        .bind(last_tx_id)
+        .bind(last_id)
+        .bind(consumer_id)
+        .fetch_one(&mut *conn)
+        .await?;
 
     if let Some(lag_ms) = lag_ms
         && lag_ms > LAG_THRESHOLD_MS

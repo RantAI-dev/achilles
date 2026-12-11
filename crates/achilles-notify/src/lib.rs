@@ -16,7 +16,10 @@ mod store;
 mod time;
 mod types;
 
-pub use consumer::{poll_once, run_consumer, run_consumer_every};
+pub use consumer::{
+    CHECK_LAG_SQL, ROWS_HELD_SQL, fetch_outbox_batch_sql, poll_once, run_consumer,
+    run_consumer_every,
+};
 pub use error::NotifyError;
 pub use registry::{NotificationRegistry, RegistryError};
 pub use retry::is_retry;
