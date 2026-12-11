@@ -300,7 +300,8 @@ check_migrations() {
     esac
     work_files+=("$f"); work_vers+=("$((10#$raw))")
   done
-  while IFS= read -r f; do
+  # -z: without it git quotes non-ASCII names, so they would not match the work files.
+  while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
     case "$f" in migrations/*.sql) ;; *) continue ;; esac
     case "${f#migrations/}" in */*) continue ;; esac
@@ -309,7 +310,7 @@ check_migrations() {
     ver="$((10#$raw))"
     main_files+=("$f")
     if [ "$ver" -gt "$main_max" ]; then main_max="$ver"; main_newest="$f"; fi
-  done < <(git ls-tree --name-only "$base" migrations/ 2>/dev/null)
+  done < <(git ls-tree -z --name-only "$base" migrations/ 2>/dev/null)
   for ((i = 0; i < ${#work_vers[@]}; i++)); do
     for ((j = i + 1; j < ${#work_vers[@]}; j++)); do
       if [ "${work_vers[$i]}" = "${work_vers[$j]}" ]; then dup_vers+=("${work_vers[$i]}"); break; fi
