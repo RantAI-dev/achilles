@@ -55,12 +55,13 @@ run_migrations "$fix" origin/main
 check "a new committed file with a later version passes" 0 "$mig_rc"
 
 fix="$work/f3"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
-add_mig "$fix" 20260101_z.sql
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260103_b.sql; commit_main "$fix"
+add_mig "$fix" 20260102_z.sql
 run_migrations "$fix" origin/main
 check "an untracked older new file fails" 1 "$mig_rc"
-check "an untracked older new file is named" 1 "$(named "$mig_out" "20260101_z.sql")"
-check "main's newest file is named for the older new file" 1 "$(named "$mig_out" "20260102_b.sql")"
+check "an untracked older new file is named" 1 "$(named "$mig_out" "20260102_z.sql")"
+check "main's newest file is named for the older new file" 1 "$(named "$mig_out" "20260103_b.sql")"
+check "an untracked older new file has no duplicate" 0 "$(named "$mig_out" "is used by")"
 
 fix="$work/f4"; new_mig_repo "$fix"
 add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
@@ -140,9 +141,23 @@ add_mig "$fix" 1_a.sql
 run_migrations "$fix" origin/main
 check "main with no migrations passes a first new file" 0 "$mig_rc"
 
+# Committed on the branch after main: HEAD lists it and origin/main does not, so only
+# listing the base (not HEAD) fails it.
+fix="$work/f11"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; add_mig "$fix" 20260103_b.sql; commit_main "$fix"
+add_mig "$fix" 20260102_x.sql
+git -C "$fix" add -A; git -C "$fix" commit -q -m branch
+run_migrations "$fix" origin/main
+check "a committed older new file fails" 1 "$mig_rc"
+check "the committed older new file is named" 1 "$(named "$mig_out" "20260102_x.sql")"
+check "main's newest file is named for the committed older new file" 1 "$(named "$mig_out" "20260103_b.sql")"
+
+# The ASCII base file makes the non-ASCII one's recognition observable: unrecognised,
+# it is a new file at or under main's newest and fails; recognised, only the later
+# non-ASCII file is new and it sorts after main's newest.
 fix="$work/f12"; new_mig_repo "$fix"
-add_mig "$fix" 20260101_é.sql; commit_main "$fix"
-add_mig "$fix" 20260102_ü.sql
+add_mig "$fix" 20260101_é.sql; add_mig "$fix" 20260102_b.sql; commit_main "$fix"
+add_mig "$fix" 20260103_ü.sql
 run_migrations "$fix" origin/main
 check "a later file beside a non-ASCII base file passes" 0 "$mig_rc"
 
