@@ -283,13 +283,13 @@ describeContract("chat", (target) => {
       // Same-consumer sentinel for the notification list: a visible mention of the joiner
       // makes a notification through the same consumer, later in its cursor order than the
       // hidden mention's row, so waiting for it proves that row was already ingested (or
-      // correctly dropped). Only the hidden message is filtered out below.
+      // correctly dropped). Nothing but the sentinel notification may be in the list.
       const visible = await json<Message>(
         await sendWithMentions(target(), owner, room.id, { body: "visible now", mentionUserIds: [joiner.userId] }),
         201,
       );
       const list = await waitForNotifications(target(), joiner, (l) => l.some((n) => n.target?.id === visible.id));
-      expect(list.filter((n) => n.target?.id === posted.id)).toEqual([]);
+      expect(list.filter((n) => n.target?.id !== visible.id)).toEqual([]);
     } finally {
       joinerSock.close();
     }
