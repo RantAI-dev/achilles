@@ -17,12 +17,13 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub use dispatch::{
-    process_one_outbox_row, process_outbox_batch, process_outbox_batch_with, run_dispatcher,
+    BatchOutcome, process_one_outbox_row, process_outbox_batch, process_outbox_batch_with,
+    run_dispatcher,
 };
 pub use router::{
     ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxRouter, OutboxRouterError,
 };
-pub use set_aside::SetAside;
+pub use set_aside::{Clock, SetAside};
 pub use writer::{DeliveryMode, NewOutboxEvent, insert_outbox_event};
 
 /// Domain event emitted to a user over the realtime gateway.
