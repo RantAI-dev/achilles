@@ -1,8 +1,10 @@
 //! Outbox writers for meeting status frames (docs/calendar-meetings.md "Meetings").
 //!
-//! The caller has just written `meetings.status` in its transaction; these helpers read the row
-//! back inside that same transaction, so the payload is exactly what commits, and a rollback
-//! leaves no frame behind.
+//! The caller has just written `meetings.status` in its transaction. These helpers read the row
+//! back inside that same transaction and insert the frames there, so the payload is what the
+//! transaction commits, and a rollback of the transaction drops the frames too. The PostgreSQL
+//! suite checks this for a `start_call` that fails after its status write
+//! (`rolled_back_start_call_writes_no_status_frame`).
 
 use achilles_db::outbox::{DeliveryMode, NewOutboxEvent, insert_outbox_event};
 use serde_json::json;
