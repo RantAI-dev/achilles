@@ -497,6 +497,11 @@ input[type='number']::-webkit-outer-spin-button {
     bottom: calc(var(--composer-height, 0px) + 16px);
   }
 
+  /* Over the phone tab bar, not on it: Undo must stay reachable and the bar usable. */
+  body:has([data-phone-tabbar]) [data-sonner-toaster][data-y-position='top'][data-x-position] {
+    bottom: calc(var(--composer-height, 0px) + max(env(safe-area-inset-bottom), 12px) + 80px);
+  }
+
   [data-sonner-toaster] [data-sonner-toast][data-y-position='top'] {
     top: auto;
     bottom: 0;
