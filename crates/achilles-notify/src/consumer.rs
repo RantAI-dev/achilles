@@ -520,13 +520,7 @@ const OUTBOX_COLUMNS: &str = "oe.id, oe.tx_id::text AS tx_id, oe.event_type, oe.
      oe.aggregate_type, oe.aggregate_id, oe.target_org_id, oe.target_user_id, oe.payload, \
      trunc(extract(epoch FROM oe.created_at) * 1000)::bigint AS created_at_ms";
 
-/// Reads committed rows past the cursor and below `gate`, and in the same statement, so under the
-/// same snapshot, stores every transaction that is still open between the old cursor and the last
-/// row read: the cursor passes them now, and `pending` reads their rows once they end. Every xid
-/// below the snapshot's xmax that is not in its in-progress list has ended, so its rows are visible
-/// here; nothing the cursor passes can be missed.
-/// The batch statement run by `fetch_outbox_batch`, exposed so the scan measurement test
-/// EXPLAINs exactly what runs. A function because the column list is interpolated.
+/// The batch statement run by `fetch_outbox_batch`, exposed so the scan measurement test EXPLAINs exactly what runs.
 #[doc(hidden)]
 pub fn fetch_outbox_batch_sql() -> String {
     format!(
@@ -549,6 +543,11 @@ pub fn fetch_outbox_batch_sql() -> String {
     )
 }
 
+/// Reads committed rows past the cursor and below `gate`, and in the same statement, so under the
+/// same snapshot, stores every transaction that is still open between the old cursor and the last
+/// row read: the cursor passes them now, and `pending` reads their rows once they end. Every xid
+/// below the snapshot's xmax that is not in its in-progress list has ended, so its rows are visible
+/// here; nothing the cursor passes can be missed.
 async fn fetch_outbox_batch(
     conn: &mut PgConnection,
     consumer_id: Uuid,
@@ -659,17 +658,17 @@ fn parse_outbox_row(row: &sqlx::postgres::PgRow) -> Result<OutboxRow, sqlx::Erro
 }
 
 /// The lag statement run by `check_lag`, exposed so the scan measurement test EXPLAINs exactly
-/// what runs. The past-cursor branch takes the first unread row in `(tx_id, id)` order rather
-/// than `min(created_at)`, which seq-scans under stale statistics: writers stamp a row when its
-/// transaction writes, so the first unread row in cursor order is the oldest unread row, and the
-/// index seek keeps the branch flat as history grows.
+/// what runs. The past-cursor branch is a true `min(created_at)`: `created_at` is `now()` at
+/// transaction start while `tx_id` is assigned at first write, so cursor order is not age order.
+/// The redundant `oe.tx_id >= $1` bound exposes the leading column of
+/// `idx_outbox_events_tx_id_id` as a range condition; without it the planner seq-scans under
+/// stale statistics. Together the two conditions are exactly "past the cursor".
 #[doc(hidden)]
 pub const CHECK_LAG_SQL: &str = "SELECT trunc(extract(epoch FROM (now() - min(q.created_at))) * 1000)::bigint \
  FROM ( \
-     (SELECT oe.created_at AS created_at FROM outbox_events oe \
-     WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
-     ORDER BY oe.tx_id ASC, oe.id ASC \
-     LIMIT 1) \
+     (SELECT min(oe.created_at) AS created_at FROM outbox_events oe \
+     WHERE oe.tx_id >= $1::text::xid8 \
+       AND (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid)) \
      UNION ALL \
      (SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
      JOIN outbox_events oe \
