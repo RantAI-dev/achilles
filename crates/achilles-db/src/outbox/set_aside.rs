@@ -3,12 +3,13 @@
 //! The hold lives here and not in PostgreSQL because the row that needs it is the one every
 //! UPDATE of which fails: nothing about it can be stored. It stays `pending` in the database, so
 //! a restart tries it again (a restart sends a stuck row again: holds and closings are not
-//! persisted). Each set-aside owes the database one attempt, stored when the hold passes and
-//! only then is the row sent again; the hold doubles each time (60s, 120s, ... up to the max),
-//! and a row whose outcome the database refuses ten times is closed in this process: never
-//! sent again here, and failed by one guarded write once per max hold until it lands. Only a
-//! refusal by the database itself counts toward that close; a connection failure re-holds the
-//! row without counting.
+//! persisted). Each failed outcome owes the database one attempt, stored when the hold passes,
+//! and only then is the row sent again. The hold doubles with each set-aside (60s, 120s, ... up
+//! to the max). The first set-aside of a row counts whatever caused it. After that only a
+//! refusal by the database (see [`refuses_row`]) moves the row toward closing, and a row that
+//! reaches its tenth set-aside is closed in this process: never sent again here, and failed by
+//! one guarded write once per max hold until that write lands. Any other error holds the row
+//! without counting it toward closing, and never closes it.
 
 use std::collections::HashMap;
 use std::fmt;
