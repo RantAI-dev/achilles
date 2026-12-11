@@ -141,6 +141,26 @@ async fn drop_refuse_outcome_updates_read_only_of(pool: &PgPool) {
     .unwrap();
 }
 
+/// Makes every UPDATE of any of `ids` fail, as a trigger rejecting those rows would.
+async fn refuse_every_update_of_many(pool: &PgPool, ids: &[Uuid]) {
+    let mut list = String::new();
+    for id in ids {
+        if !list.is_empty() {
+            list.push_str(", ");
+        }
+        list.push_str(&format!("'{id}'"));
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_many_outbox_rows() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'stuck rows'; END $$; \
+         CREATE TRIGGER refuse_many_outbox_rows BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = ANY(ARRAY[{list}]::uuid[])) EXECUTE FUNCTION refuse_many_outbox_rows();"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// A clock the test advances by storing seconds into the returned counter.
 fn fake_clock() -> (Clock, Arc<AtomicU64>) {
     let start = Instant::now();
@@ -1055,5 +1075,69 @@ async fn a_read_only_outcome_failure_counts_each_send_without_closing_the_row() 
             && line.contains(&stuck.id.to_string())),
         "the row failed by the limit, not by closing: {lines:?}"
     );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn one_batch_with_many_due_rows_stops_after_a_connection_failure() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let mut rows = Vec::new();
+    for seq in 0..20_usize {
+        rows.push(targeted(org, user, stream, seq));
+    }
+    for row in &rows {
+        insert(&db.pool, row).await;
+    }
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    refuse_every_update_of_many(&db.pool, &ids).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+
+    // One batch sets aside only its first row (the aborted publish ends the batch), so run
+    // batches until every row is held: twenty sends, nothing recorded.
+    for _ in 0..20 {
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.progressed, 0,
+            "no outcome write lands while refused"
+        );
+    }
+    assert_eq!(sent_ids(&fanout).len(), 20, "each row was sent once");
+
+    // All twenty holds pass at once against a pool that cannot connect. The batch must stop
+    // at the first connection failure instead of paying the acquire timeout per due row.
+    set_secs(&secs, 61);
+    let dead = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(300))
+        .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/outbox_outage")
+        .unwrap();
+    let returned = tokio::time::timeout(
+        Duration::from_secs(3),
+        process_outbox_batch_with(&dead, &router, &fanout, 100, &mut set_aside),
+    )
+    .await;
+    dead.close().await;
+    assert!(
+        returned.is_ok(),
+        "one batch returns within 3 seconds instead of trying every due row"
+    );
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent without a database"
+    );
+    for id in &ids {
+        assert_eq!(
+            row_state(&db.pool, *id).await,
+            ("pending".to_owned(), 0, "targeted".to_owned(), false),
+            "the outage stored nothing for {id}"
+        );
+    }
     db.finish().await;
 }
