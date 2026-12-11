@@ -152,7 +152,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             )
           );
         }
-        // A hint's userId is self-declared, so it never stands in for someone already in the room.
+        // A hint's userId comes from the roster lookup, but it still never stands in for someone
+        // already in the room: the connected row wins.
         const knownUserIds = new Set(participants.map((p) => p.userId));
         for (const hint of presence.liveAnnounced()) {
           if (room.remoteParticipants.has(hint.identity) || knownUserIds.has(hint.userId)) continue;
@@ -373,17 +374,23 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             if (!parsed || typeof parsed !== 'object') return;
             const state = (parsed as { state?: unknown }).state;
             if (state === 'joined') {
-              const userId = (parsed as { userId?: unknown }).userId;
-              if (typeof userId !== 'string' || userId.length === 0) return;
               if (room.remoteParticipants.has(senderIdentity)) {
                 presence.forgetLeft(senderIdentity);
                 clearPresenceTimer(leftTimers, senderIdentity);
               } else {
+                // The sender is not connected yet, so there is no server metadata to read: the
+                // user comes from the roster lookup, never from the payload. An identity the
+                // roster does not know is not an invited participant, and the hint is dropped.
+                const userId = options.resolveParticipant?.(senderIdentity) ?? null;
+                if (!userId) return;
                 presence.recordJoined(senderIdentity, userId);
                 clearPresenceTimer(leftTimers, senderIdentity);
                 schedulePresenceExpiry(announcedTimers, senderIdentity);
               }
             } else if (state === 'left') {
+              if (!room.remoteParticipants.has(senderIdentity) && !options.resolveParticipant?.(senderIdentity)) {
+                return;
+              }
               presence.recordLeft(senderIdentity);
               clearPresenceTimer(announcedTimers, senderIdentity);
               schedulePresenceExpiry(leftTimers, senderIdentity);
@@ -435,8 +442,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       // Announce before enabling devices: a guest with both off would otherwise reach the host
       // only on the server's 3 s batched update. Fire and forget so a slow send cannot delay tracks.
+      // The payload names no user: receivers take the user from the sender identity's roster row.
       void room.localParticipant
-        .publishData(encoder.encode(JSON.stringify({ state: 'joined', userId: options.userId })), {
+        .publishData(encoder.encode(JSON.stringify({ state: 'joined' })), {
           reliable: true,
           topic: MEDIA_TOPICS.presence,
         })

@@ -126,6 +126,13 @@ mock.module('livekit-client', () => ({ Room: FakeRoom, RoomEvent, Track, Disconn
 
 const { createLiveKitAdapter } = await import('../livekitSession');
 
+// The roster the session resolves sender identities through: participantId -> userId.
+const roster = new Map<string, string>([
+  ['guest-1', 'guest-user-1'],
+  ['guest-2', 'guest-user-1'],
+  ['victim-1', 'victim-user-1'],
+]);
+
 const baseOptions = {
   serverUrl: 'wss://livekit.achilles.local',
   token: 'jwt-token-1',
@@ -134,6 +141,7 @@ const baseOptions = {
   meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01',
   micOn: true,
   cameraOn: false,
+  resolveParticipant: (identity: string): string | null => roster.get(identity) ?? null,
 };
 
 const encoder = new TextEncoder();
@@ -178,7 +186,45 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 
-  it('ignores a joined packet that claims the userId of someone already in the room', async () => {
+  it('shows the roster user for a joined hint whose payload names another user', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'victim-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    const snapshot = session.getSnapshot();
+    expect(snapshot.participants).toContainEqual(
+      expect.objectContaining({ identity: 'guest-1', userId: 'guest-user-1', isLocal: false })
+    );
+    expect(snapshot.participants.some((p) => p.userId === 'victim-user-1')).toBe(false);
+    await session.leave();
+  });
+
+  it('adds no row for a joined hint from an identity outside the roster', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'stranger-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'stranger-1'
+    );
+    const snapshot = session.getSnapshot();
+    expect(snapshot.participants).toHaveLength(1);
+    expect(snapshot.participants[0].isLocal).toBe(true);
+    await session.leave();
+  });
+
+  it('does not turn the named user Connected when a hint names someone already in the room', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
     const room = FakeRoom.lastInstance!;
     room.emit(
@@ -193,6 +239,68 @@ describe('presence hints in livekitSession', () => {
     const entries = session.getSnapshot().participants.filter((p) => p.userId === baseOptions.userId);
     expect(entries).toHaveLength(1);
     expect(entries[0].isLocal).toBe(true);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.userId
+    ).toBe('guest-user-1');
+    await session.leave();
+  });
+
+  it('accepts a dropped joined hint once the roster lookup learns the sender', async () => {
+    const liveRoster = new Map<string, string>();
+    const session = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      resolveParticipant: (identity: string): string | null => liveRoster.get(identity) ?? null,
+    });
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(false);
+    liveRoster.set('guest-1', 'guest-user-1');
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants).toContainEqual(
+      expect.objectContaining({ identity: 'guest-1', userId: 'guest-user-1', isLocal: false })
+    );
+    await session.leave();
+  });
+
+  it('drops a left hint from an identity outside the roster', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'left' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'stranger-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
     await session.leave();
   });
 
@@ -293,10 +401,9 @@ describe('presence hints in livekitSession', () => {
     const joined = room.localParticipant.publishedData.filter((d) => d.options.topic === MEDIA_TOPICS.presence);
     expect(joined).toHaveLength(1);
     expect(joined[0].options.reliable).toBe(true);
-    expect(JSON.parse(decoder.decode(joined[0].payload))).toEqual({
-      state: 'joined',
-      userId: baseOptions.userId,
-    });
+    const sent = JSON.parse(decoder.decode(joined[0].payload)) as Record<string, unknown>;
+    expect(sent).toEqual({ state: 'joined' });
+    expect('userId' in sent).toBe(false);
     expect(room.events.indexOf(`publishData:${MEDIA_TOPICS.presence}`)).toBeLessThan(
       room.events.indexOf('setMicrophoneEnabled')
     );
