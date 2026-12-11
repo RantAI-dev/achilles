@@ -88,6 +88,31 @@ async fn refuse_outcome_updates_of(pool: &PgPool, id: Uuid) {
     .unwrap();
 }
 
+/// Makes every UPDATE of `id` fail with SQLSTATE 25006, as on a read-only replica after a
+/// failover answered the statement: the database responded, but it refused no row in particular.
+async fn refuse_every_update_read_only_of(pool: &PgPool, id: Uuid) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_read_only_outbox_row() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'read only' USING ERRCODE = 'read_only_sql_transaction'; END $$; \
+         CREATE TRIGGER refuse_read_only_outbox_row BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = '{id}') EXECUTE FUNCTION refuse_read_only_outbox_row();"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Drops the trigger and function [`refuse_every_update_read_only_of`] created.
+async fn drop_refuse_every_update_read_only_of(pool: &PgPool) {
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS refuse_read_only_outbox_row ON outbox_events; \
+         DROP FUNCTION IF EXISTS refuse_read_only_outbox_row();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// A clock the test advances by storing seconds into the returned counter.
 fn fake_clock() -> (Clock, Arc<AtomicU64>) {
     let start = Instant::now();
@@ -766,6 +791,145 @@ async fn a_database_outage_does_not_close_a_set_aside_row() {
         row_state(&db.pool, stuck.id).await,
         ("published".to_owned(), 1, "targeted".to_owned(), false),
         "the row ends published with its one owed attempt, never failed by the outage"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_maintenance_outage_does_not_close_a_set_aside_row() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(
+        sent_ids(&fanout),
+        vec![stuck.id],
+        "sent once before maintenance"
+    );
+
+    // Maintenance: the database stops accepting new connections (SQLSTATE 55000 at connect).
+    let name = db.pool.connect_options().get_database().unwrap().to_owned();
+    let admin = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*db.pool.connect_options()).clone().database("postgres"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS false"
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let options = (*db.pool.connect_options()).clone();
+    let blocked = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options);
+    for step in 1..=15_u64 {
+        set_secs(&secs, step * 601);
+        let _ = process_outbox_batch_with(&blocked, &router, &fanout, 100, &mut set_aside).await;
+    }
+    blocked.close().await;
+    assert!(
+        sent_ids(&fanout).is_empty(),
+        "nothing is sent during maintenance"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true"
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
+    admin.close().await;
+
+    drop_refuse_every_update_of(&db.pool).await;
+    set_secs(&secs, 15 * 601 + 601);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1, "the row is claimed after recovery");
+    assert_eq!(
+        sent_ids(&fanout),
+        vec![stuck.id],
+        "sent once after recovery, twice in total"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("published".to_owned(), 1, "targeted".to_owned(), false),
+        "a maintenance window must not close and fail the row"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_read_only_failover_during_owed_writes_does_not_close_a_set_aside_row() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = targeted(org, user, Uuid::now_v7(), 0);
+    insert(&db.pool, &stuck).await;
+    // Set X aside with a row refusal (P0001): repeat 1, one attempt owed.
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = OutboxRouter::new();
+    let (clock, secs) = fake_clock();
+    let mut set_aside =
+        SetAside::with_backoff(Duration::from_secs(60), Duration::from_secs(600), clock);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(outcome.progressed, 0);
+    assert_eq!(sent_ids(&fanout), vec![stuck.id]);
+
+    // Failover: the database answers every statement with SQLSTATE 25006. That is not a
+    // refusal of this row, so no number of 25006 answers may close it or send it again.
+    drop_refuse_every_update_of(&db.pool).await;
+    refuse_every_update_read_only_of(&db.pool, stuck.id).await;
+    for step in 1..=15_u64 {
+        set_secs(&secs, step * 601);
+        let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.claimed, 0,
+            "step {step}: the owed write is not stored"
+        );
+        assert_eq!(outcome.progressed, 0, "step {step}");
+        assert!(
+            sent_ids(&fanout).is_empty(),
+            "step {step}: X is not sent during the failover window"
+        );
+        assert_eq!(
+            row_state(&db.pool, stuck.id).await,
+            ("pending".to_owned(), 0, "targeted".to_owned(), false),
+            "step {step}: nothing is stored for X"
+        );
+    }
+
+    drop_refuse_every_update_read_only_of(&db.pool).await;
+    set_secs(&secs, 15 * 601 + 601);
+    let outcome = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1, "the row is claimed after failover ends");
+    assert_eq!(
+        sent_ids(&fanout),
+        vec![stuck.id],
+        "sent again after recovery"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("published".to_owned(), 1, "targeted".to_owned(), false),
+        "X is published with its one owed attempt, never failed by the failover"
     );
     db.finish().await;
 }

@@ -27,6 +27,24 @@ pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// Repeats at which a held entry closes, on top of the attempt limit the database enforces.
 const MAX_REPEATS: u32 = MAX_OUTBOX_ATTEMPTS as u32;
 
+/// Whether `err` is a refusal of the row itself: the database raised an error for the row's
+/// write with a SQLSTATE in class 22 (data exception), 23 (integrity constraint violation), 27
+/// (triggered data change violation) or P0 (PL/pgSQL `RAISE`, such as a trigger's `P0001`). Only
+/// a refusal moves a row toward closing. Every other error says nothing about the row: a
+/// connection, transaction or server-state error (08, 25, 28, 3D, 40, 53, 55, 57 and the rest),
+/// and class 42 too (insufficient privilege, undefined table), which is a deployment error that
+/// hits every row alike. Counting class 42 would close and fail every pending row. A row that
+/// is held for it is not sent again, and a restart tries it.
+pub(crate) fn refuses_row(err: &sqlx::Error) -> bool {
+    match err {
+        sqlx::Error::Database(db) => matches!(
+            db.code().as_deref().and_then(|code| code.get(..2)),
+            Some("22" | "23" | "27" | "P0")
+        ),
+        _ => false,
+    }
+}
+
 /// One set-aside row: either still held with attempts owed, or closed for this process's life
 /// and still owing the attempts its closing write must store.
 #[derive(Debug)]
@@ -134,8 +152,8 @@ impl SetAside {
 
     /// Holds `id` again after the database refused its owed write: one more repeat and its
     /// doubled hold, the same attempts still owed, so it is not sent until an attempt is
-    /// stored for it. A write that failed before it reached the database (a connection
-    /// failure) must use [`Self::rehold_unchanged`] instead: it counts toward nothing.
+    /// stored for it. A write that is not a refusal (see [`refuses_row`]) must use
+    /// [`Self::rehold_unchanged`] instead: it counts toward nothing.
     pub(crate) fn rehold(&mut self, id: Uuid) {
         let now = self.now();
         let (repeats, owed) = match self.entries.get(&id) {
@@ -285,6 +303,7 @@ impl SetAside {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
@@ -507,6 +526,71 @@ mod tests {
         assert!(
             set_aside.entries.contains_key(&id),
             "owed attempts keep the entry until the database stores them"
+        );
+    }
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(Option<&'static str>);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            self.0.map(Cow::Borrowed)
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(Some(code))))
+    }
+
+    #[test]
+    fn only_a_refusal_class_refuses_a_row() {
+        for code in ["23505", "22001", "27000", "P0001"] {
+            assert!(refuses_row(&database_error(code)), "{code} refuses the row");
+        }
+        for code in [
+            "25006", "57P01", "57014", "53100", "55000", "28P01", "42501", "40001",
+        ] {
+            assert!(
+                !refuses_row(&database_error(code)),
+                "{code} does not refuse the row"
+            );
+        }
+        assert!(
+            !refuses_row(&sqlx::Error::Database(Box::new(CodeError(None)))),
+            "an error without a SQLSTATE is not a refusal"
+        );
+        assert!(
+            !refuses_row(&sqlx::Error::PoolTimedOut),
+            "a pool timeout is not a refusal"
         );
     }
 }
