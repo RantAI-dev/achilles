@@ -12,6 +12,7 @@ import {
   rejectBody,
   trimWhitespace,
 } from '../http';
+import { occurrenceJoinError } from '../meetingOccurrences';
 import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import { DEMO_LIVEKIT_URL, signJoinToken } from '../meetingsJwt';
 import type {
@@ -421,6 +422,12 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
 
   if (meeting.status === 'ended') {
     return errorResponse('meeting_ended', ctx.requestId);
+  }
+  if (meeting.calendarEventId !== null) {
+    // The link, not the kind, marks the meetings the server gates: demo calendar meetings are
+    // provisioned as `instant`, where the server provisions its calendar meetings as `scheduled`.
+    const occurrenceError = occurrenceJoinError(ctx.store.calendar.events, meeting, ctx.store.meetings.nowMs());
+    if (occurrenceError) return errorResponse(occurrenceError, ctx.requestId);
   }
   if (meeting.isLocked && !isHost) {
     return errorResponse('meeting_locked', ctx.requestId);
