@@ -1045,3 +1045,61 @@ async fn cancelling_a_single_and_a_series_ends_their_meeting_so_join_is_refused(
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn remove_from_calendar_racing_a_tombstone_delete_returns_not_found() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let alice = member(&db.pool, org_id, "Alice").await;
+    let svc = EventService::new(db.pool.clone());
+
+    let master = svc
+        .create(&owner, weekly("Standup", &[&alice]))
+        .await
+        .unwrap();
+    svc.cancel_scoped(&owner, master.id, target("this", Some(K[1])))
+        .await
+        .unwrap();
+    let (tombstone_id,): (Uuid,) = sqlx::query_as(
+        "SELECT id FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 AND cancelled_at IS NOT NULL",
+    )
+    .bind(org_id)
+    .bind(master.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+
+    // One transaction deletes the tombstone and holds the delete open; removing it from
+    // Alice's calendar runs at the same time. The delete commits, so the removal must
+    // answer 404, not fail on the removal foreign key.
+    let mut deleter = db.pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(tombstone_id)
+        .execute(&mut *deleter)
+        .await
+        .unwrap();
+
+    let remover = {
+        let svc = svc.clone();
+        let alice = alice.clone();
+        tokio::spawn(async move { svc.remove_from_calendar(&alice, tombstone_id).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    deleter.commit().await.unwrap();
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), remover)
+        .await
+        .expect("removal finished")
+        .unwrap();
+    assert!(
+        matches!(
+            result,
+            Err(CalendarError::Contacts(ContactsError::NotFound))
+        ),
+        "expected NotFound, got {result:?}"
+    );
+
+    db.finish().await;
+}

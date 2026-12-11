@@ -434,15 +434,22 @@ impl EventService {
         let mut tx = self.pool.begin().await?;
         caller.recheck(&mut tx).await?;
 
-        let Some(row) = fetch_event_row(&mut tx, caller.org_id, event_id, false).await? else {
+        // Peek only to learn the master, then lock the master and the addressed row in
+        // that order (the order cancel uses) in this transaction. A concurrent delete of
+        // either waits for us, or has already happened and the locked read finds nothing
+        // and returns 404 below, instead of failing the removal insert on its foreign key.
+        let Some(peek) = fetch_event_row(&mut tx, caller.org_id, event_id, false).await? else {
             return Err(ContactsError::NotFound.into());
         };
-        let master_id = row.series_id.unwrap_or(row.id);
-        let master = if master_id == row.id {
-            row.clone()
+        let master_id = peek.series_id.unwrap_or(peek.id);
+        let Some(master) = fetch_event_row(&mut tx, caller.org_id, master_id, true).await? else {
+            return Err(ContactsError::NotFound.into());
+        };
+        let row = if master_id == peek.id {
+            master.clone()
         } else {
-            match fetch_event_row(&mut tx, caller.org_id, master_id, false).await? {
-                Some(master) => master,
+            match fetch_event_row(&mut tx, caller.org_id, event_id, true).await? {
+                Some(row) => row,
                 None => return Err(ContactsError::NotFound.into()),
             }
         };
