@@ -65,7 +65,8 @@ web_late() {
     mapfile -t picked <<<"$sel"
     echo "web-select: running ${#picked[@]} selected web test file(s):"
     printf 'web-select:   %s\n' "${picked[@]}"
-    scripts/web-test.sh "${picked[@]}"
+    # A selection is small: 5 processes in groups of 4 keep one heavy group from running alone (82 s at 3 and 8).
+    WEB_TEST_JOBS="${WEB_TEST_JOBS:-5}" WEB_TEST_GROUP="${WEB_TEST_GROUP:-4}" scripts/web-test.sh "${picked[@]}"
   else
     echo "web-select: no web test file is affected by this change, so none runs"
   fi

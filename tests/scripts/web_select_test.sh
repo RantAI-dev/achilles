@@ -246,35 +246,65 @@ out="$(cd "$repo" && bash scripts/web-test.sh src/tiny/bad.test.ts 2>&1)"; rc=$?
 check "web-test list mode runs a listed failing file" 1 "$rc"
 check "web-test list mode failing summary counts the selection" 1 "$(grep -c '^web-test: 1 files found, 1 run,' <<<"$out")"
 
+# Round-robin grouping: with groups of 2 over four files sized largest first, the largest file
+# shares its group with the third largest. Consecutive groups of 2 would put the second largest
+# there instead.
+make_sized() { # make_sized <name> <pad lines> <fail 0/1>
+  local f="$repo/apps/web/src/tiny/$1" i
+  {
+    echo "import { expect, test } from 'bun:test';"
+    for i in $(seq 1 "$2"); do echo '// padding padding padding padding'; done
+    if [ "$3" = 1 ]; then echo "test('sized', () => { expect(1).toBe(2); });"; else echo "test('sized', () => { expect(1).toBe(1); });"; fi
+  } >"$f"
+}
+make_sized a-largest.test.ts 400 1
+make_sized b-second.test.ts 300 0
+make_sized c-third.test.ts 200 0
+make_sized d-fourth.test.ts 100 0
+out="$(cd "$repo" && WEB_TEST_GROUP=2 WEB_TEST_JOBS=1 bash scripts/web-test.sh src/tiny/d-fourth.test.ts src/tiny/c-third.test.ts src/tiny/b-second.test.ts src/tiny/a-largest.test.ts 2>&1)"; rc=$?
+check "grouping: the largest file's failure fails the run" 1 "$rc"
+group_list="$(awk '/a group of files failed/{f=1; next} /^\(fail\)/{f=0} f' <<<"$out")"
+check "grouping: failing group contains the largest file" 1 "$(grep -c 'a-largest' <<<"$group_list")"
+check "grouping: failing group contains the third largest file" 1 "$(grep -c 'c-third' <<<"$group_list")"
+check "grouping: failing group excludes the second largest file" 0 "$(grep -c 'b-second' <<<"$group_list")"
+
 # --- web_late in check.sh, exercised with a stub web-test.sh recording its arguments ---
 mkdir -p "$repo/scripts/lib"
 cp "$selector" "$repo/scripts/lib/web-select.mjs"
 cat > "$repo/scripts/web-test.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$@" > "$work/webtest-args.txt"
+printf 'jobs=%s\ngroup=%s\n' "\${WEB_TEST_JOBS:-}" "\${WEB_TEST_GROUP:-}" > "$work/webtest-env.txt"
 echo "stub web-test ran"
 EOF
 chmod +x "$repo/scripts/web-test.sh"
 sed -n '/^web_late()/,/^}/p' "$root/scripts/check.sh" > "$work/web_late.sh"
 run_late() { # run_late <mode> <CI> <CHECK_WEB_ALL> <changed files>
-  rm -f "$work/webtest-args.txt"
-  (cd "$repo" && mode="$1" CI="$2" CHECK_WEB_ALL="$3" files="$4" bash -c '. "$1"; web_late' _ "$work/web_late.sh") >"$work/late.out" 2>"$work/late.err"
+  rm -f "$work/webtest-args.txt" "$work/webtest-env.txt"
+  (cd "$repo" && WEB_TEST_JOBS= WEB_TEST_GROUP= mode="$1" CI="$2" CHECK_WEB_ALL="$3" files="$4" bash -c '. "$1"; web_late' _ "$work/web_late.sh") >"$work/late.out" 2>"$work/late.err"
 }
 args_count() { if [ -f "$work/webtest-args.txt" ]; then grep -c . "$work/webtest-args.txt"; else echo missing; fi; }
+late_env() { if [ -f "$work/webtest-env.txt" ]; then sed -n "s/^$1=//p" "$work/webtest-env.txt"; else echo missing; fi; } # late_env <jobs|group>
 
 run_late changed '' '' 'apps/web/src/modules/alpha/a.ts
 '
 check "web_late changed mode passes the selection to web-test.sh" 11 "$(args_count)"
 check "web_late changed mode prints the choice" 1 "$(grep -c 'running 11 selected web test file(s):' "$work/late.out")"
 check "web_late changed mode passes an importer from another module" 1 "$(grep -c 'apps/web/src/modules/beta/__tests__/usesAlias.test.ts' "$work/webtest-args.txt")"
+check "web_late changed selection uses 5 jobs" 5 "$(late_env jobs)"
+check "web_late changed selection uses groups of 4" 4 "$(late_env group)"
 
 run_late changed true '' 'apps/web/src/modules/alpha/a.ts
 '
 check "web_late in CI runs every file (no arguments)" 0 "$(args_count)"
+check "web_late in CI leaves jobs unset" "" "$(late_env jobs)"
+check "web_late in CI leaves group size unset" "" "$(late_env group)"
 
 run_late changed '' 1 'apps/web/src/modules/alpha/a.ts
 '
 check "web_late with CHECK_WEB_ALL=1 runs every file" 0 "$(args_count)"
+check "web_late with CHECK_WEB_ALL=1 leaves jobs unset" "" "$(late_env jobs)"
+check "web_late with CHECK_WEB_ALL=1 leaves group size unset" "" "$(late_env group)"
 
 run_late full '' '' 'apps/web/src/modules/alpha/a.ts
 '
@@ -316,6 +346,12 @@ check "check.sh runs this test beside the other script tests" 1 "$(grep -c 'web_
 out="$(cd "$root" && bash scripts/web-test.sh --none 2>&1)"; rc=$?
 check "web-test --none passes" 0 "$rc"
 check "web-test --none summary" 1 "$(grep -c '^web-test: 0 files found, 0 run' <<<"$out")"
+out="$(cd "$root" && WEB_TEST_GROUP=0 bash scripts/web-test.sh --none 2>&1)"; rc=$?
+check "web-test with WEB_TEST_GROUP=0 fails" 2 "$rc"
+check "web-test with WEB_TEST_GROUP=0 says so" 1 "$(grep -cF "web-test: WEB_TEST_GROUP must be a positive integer, got '0'" <<<"$out")"
+out="$(cd "$root" && WEB_TEST_GROUP=x bash scripts/web-test.sh --none 2>&1)"; rc=$?
+check "web-test with WEB_TEST_GROUP=x fails" 2 "$rc"
+check "web-test with WEB_TEST_GROUP=x says so" 1 "$(grep -cF "web-test: WEB_TEST_GROUP must be a positive integer, got 'x'" <<<"$out")"
 out="$(cd "$root" && bash scripts/web-test.sh apps/web/src/nope.test.ts 2>&1)"; rc=$?
 check "web-test with a missing selected file fails" 1 "$rc"
 check "web-test with a missing selected file says so" 1 "$(grep -c 'selected test file not found' <<<"$out")"

@@ -2,6 +2,7 @@
 # The web unit tests (apps/web, `bun test`) for scripts/check.sh, split over several bun processes.
 #
 #   scripts/web-test.sh          every test file, WEB_TEST_JOBS processes at a time (default: 3)
+#   WEB_TEST_GROUP=N             files per group, in every mode (default: 8)
 #   scripts/web-test.sh FILE...  only the given test files (apps/web/... or src/... paths)
 #   scripts/web-test.sh --none   no files; prints the zero summary and passes
 #
@@ -13,9 +14,11 @@ cd "$(git rev-parse --show-toplevel)/apps/web" || exit 1
 
 jobs="${WEB_TEST_JOBS:-3}"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "web-test: WEB_TEST_JOBS must be a positive integer, got '$jobs'"; exit 2; }
+group_size="${WEB_TEST_GROUP:-8}"
+[[ "$group_size" =~ ^[1-9][0-9]*$ ]] || { echo "web-test: WEB_TEST_GROUP must be a positive integer, got '$group_size'"; exit 2; }
 [ "${1:-}" = "--" ] && shift
 if [ "$#" -eq 1 ] && [ "$1" = "--none" ]; then
-  echo "web-test: 0 files found, 0 run, 0 tests, 0 failed, $jobs bun processes at a time"
+  echo "web-test: 0 files found, 0 run, 0 tests, 0 failed, $jobs bun processes at a time, groups of $group_size"
   exit 0
 fi
 if [ "$#" -gt 0 ]; then
@@ -37,10 +40,16 @@ fi
 
 runs="$(mktemp -d)"
 trap 'rm -rf "$runs"' EXIT
-# Groups of 8 files, taken in turn by the next free process, so one slow group does not hold the
-# others back. Largest file first, so a long file does not start last.
-for f in "${files[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2- \
-  | split -l 8 -d -a 3 - "$runs/group-"
+# Groups are taken in turn by the next free process, so one slow group does not hold the others
+# back. The files are sorted largest first and dealt round-robin into ceil(files / group_size)
+# groups: file k (0-based) goes to group k mod that count. So each of the largest files leads its
+# own group, group 000 holds the largest file, and no group holds more than group_size files.
+mapfile -t sized < <(for f in "${files[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2-)
+ngroups=$(( (${#sized[@]} + group_size - 1) / group_size ))
+for k in "${!sized[@]}"; do
+  printf -v g '%s/group-%03d' "$runs" $((k % ngroups))
+  printf '%s\n' "${sized[$k]}" >>"$g"
+done
 run_group() {
   local group="$1"
   mapfile -t list <"$group"
@@ -67,6 +76,6 @@ for group in "$runs"/group-???; do
     tail -n 40 "$group.log"
   fi
 done
-echo "web-test: ${#files[@]} files found, $ran_files run, $tests tests, $fails failed, $jobs bun processes at a time"
+echo "web-test: ${#files[@]} files found, $ran_files run, $tests tests, $fails failed, $jobs bun processes at a time, groups of $group_size"
 [ "$ran_files" -eq "${#files[@]}" ] || { echo "web-test: bun ran $ran_files files, not the ${#files[@]} found"; exit 1; }
 [ "$failed" -eq 0 ]
