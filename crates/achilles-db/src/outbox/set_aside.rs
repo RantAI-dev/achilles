@@ -347,7 +347,9 @@ impl SetAside {
     }
 
     /// True while `id` is set aside and its hold has not passed by now. A closed row stays held
-    /// for the life of the process.
+    /// for the life of the process. This is the hold alone: a row whose hold passed but whose
+    /// owed attempt is not stored yet is not held, yet [`Self::active_ids`] still keeps it out
+    /// of the claim until that attempt lands.
     pub fn is_held(&self, id: Uuid) -> bool {
         match self.entries.get(&id) {
             Some(Entry::Held { until, .. }) => *until > self.now(),
