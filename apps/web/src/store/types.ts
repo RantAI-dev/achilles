@@ -317,7 +317,8 @@ export interface AchillesContextValue {
   tasksSourceFilter: TaskSourceType | 'all';
   setTasksSourceFilter: (s: TaskSourceType | 'all') => void;
   toggleTask: (taskId: string) => void;
-  updateTask: (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => void;
+  /** Returns false when the change was refused. */
+  updateTask: (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => boolean;
   createProject: (input: CreateProjectInput) => TaskProject | null;
   updateProject: (projectId: string, patch: UpdateProjectInput) => void;
   addTask: (input: {

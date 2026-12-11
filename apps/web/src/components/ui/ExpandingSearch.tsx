@@ -16,7 +16,8 @@ const isTyping = (el: Element | null) =>
 
 /**
  * A page search that is an icon until it is needed, so it never reads as a second global search
- * next to ⌘K. Click or "/" opens a 280 px field; Esc or leaving it empty closes it again.
+ * next to ⌘K. Click or "/" opens a 280 px field (on a
+ * phone, one over the whole header row); Esc or leaving it empty closes it again.
  */
 export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChange, label, className }) => {
   const [open, setOpen] = useState(value.length > 0);
@@ -44,7 +45,7 @@ export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChang
     <div
       className={cn(
         'relative h-8 shrink-0 overflow-hidden rounded-md transition-[width,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-        expanded ? 'w-[280px] max-w-[calc(100vw-9rem)] bg-background shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]' : 'w-8',
+        expanded ? 'w-[280px] max-w-[calc(100vw-9rem)] bg-background max-md:absolute max-md:inset-x-6 max-md:z-10 max-md:h-10 max-md:w-auto max-md:max-w-none shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]' : 'w-8',
         className
       )}
     >
@@ -66,7 +67,7 @@ export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChang
             }}
             placeholder={label}
             aria-label={label}
-            className="h-8 w-full bg-transparent pl-8 pr-8 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+            className="h-full w-full bg-transparent pl-8 pr-8 text-[13px] max-md:text-base text-foreground placeholder:text-muted-foreground focus:outline-none [&::-webkit-search-cancel-button]:hidden"
           />
           {value.length > 0 && (
             <button
