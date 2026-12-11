@@ -3,8 +3,10 @@
 -- the claim needs no sort and never scans published rows, however many history rows accumulate.
 -- CONCURRENTLY builds it without blocking writes to outbox_events (chat sends keep inserting) and
 -- cannot run inside a transaction block, hence no-transaction. No IF NOT EXISTS: a failed build
--- leaves an INVALID index, and the next run must fail loudly instead of skipping it. To recover
--- from a failed build, DROP INDEX CONCURRENTLY idx_outbox_events_pending_id (the invalid one) and
--- start the server again: sqlx records the migration only after the build succeeds, so no
--- migration row is left behind.
+-- leaves an INVALID index, and the next run must fail loudly instead of skipping it.
+-- Recovery: the server never runs migrations at start, so run `achilles-server migrate` again
+-- (or deploy again) after fixing the cause. Under no-transaction sqlx runs this statement and
+-- then its _sqlx_migrations INSERT separately, so a crash between them can leave a valid index
+-- with no migration row; the next run then fails with "already exists". In that case run
+-- DROP INDEX CONCURRENTLY idx_outbox_events_pending_id, then run `achilles-server migrate` again.
 CREATE INDEX CONCURRENTLY idx_outbox_events_pending_id ON outbox_events (id, available_at) WHERE status = 'pending';
