@@ -6,6 +6,11 @@
 //! skipped by `claim` until its hold expires, so the rows behind it still go out. It stays
 //! `pending`, so a restart or the expiry tries it again.
 //!
+//! Every UPDATE the dispatcher makes is guarded by `status = 'pending'`, so an outcome recorded
+//! after a rolled-back batch cannot overwrite a row another dispatcher has since published,
+//! failed or retried. Zero rows written means the row was already settled elsewhere, never an
+//! error worth setting aside.
+//!
 //! One commit per row cost a WAL flush per event, and on a busy disk the dispatcher fell many seconds
 //! behind (W3-15: 40 to 95 rows/s on staging under disk load, most of the time in COMMIT).
 
@@ -188,20 +193,39 @@ pub async fn process_outbox_batch_with(
         } else {
             Outcome::Retry(row, failure)
         };
-        if let Err(err) = outcome.record(&mut *tx).await {
-            tracing::warn!(
-                outbox_id = %row.id,
-                error = %err,
-                "recording an outbox retry broke the batch transaction"
-            );
-            abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
-            return Ok(rows.len());
+        match outcome.record(&mut *tx).await {
+            Ok(Written::Marked) => recorded.push(outcome),
+            Ok(Written::AlreadySettled) => {
+                // This batch holds the row's lock, so no other dispatcher settled it; still,
+                // never abort the batch over an outcome that is already recorded.
+                tracing::warn!(
+                    outbox_id = %row.id,
+                    event_type = %row.event_type,
+                    "outbox row already settled while its batch held it; skipping its outcome"
+                );
+            }
+            Err(err) => {
+                tracing::warn!(
+                    outbox_id = %row.id,
+                    error = %err,
+                    "recording an outbox retry broke the batch transaction"
+                );
+                abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
+                return Ok(rows.len());
+            }
         }
-        recorded.push(outcome);
     }
 
     tx.commit().await?;
     Ok(rows.len())
+}
+
+/// Whether an outcome write landed: `Marked` wrote the row, `AlreadySettled` matched no row
+/// because another dispatcher had already settled it. Every outcome UPDATE is guarded by
+/// `status = 'pending'`, so zero rows means exactly that.
+enum Written {
+    Marked,
+    AlreadySettled,
 }
 
 /// A row the batch did not publish, and what the batch wrote for it.
@@ -217,19 +241,25 @@ impl Outcome<'_> {
         }
     }
 
-    async fn record(&self, executor: impl PgExecutor<'_>) -> Result<(), OutboxError> {
+    /// Writes this outcome for its row. Zero rows written is [`Written::AlreadySettled`], not an
+    /// error: another dispatcher settled the row first.
+    async fn record(&self, executor: impl PgExecutor<'_>) -> Result<Written, OutboxError> {
         match self {
             Self::Retry(row, err) => record_outbox_retry(executor, row, err).await,
             Self::FailedClosed(row) => {
-                sqlx::query(
+                let written = sqlx::query(
                     "UPDATE outbox_events \
                      SET attempts = attempts + 1, status = 'failed', updated_at = now() \
-                     WHERE id = $1",
+                     WHERE id = $1 AND status = 'pending'",
                 )
                 .bind(row.id)
                 .execute(executor)
                 .await?;
-                Ok(())
+                Ok(if written.rows_affected() == 0 {
+                    Written::AlreadySettled
+                } else {
+                    Written::Marked
+                })
             }
         }
     }
@@ -237,12 +267,14 @@ impl Outcome<'_> {
 
 /// Rolls the batch back and records, outside it, what the rollback undid plus `last`.
 ///
-/// A write that fails even here sets its row aside in `set_aside` and is logged once at error:
-/// PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and returning the
-/// error would leave the row first in every later claim, stalling the rows behind it. Every
-/// failed write here leads to a set-aside, so this returns `Ok` and the caller carries on with
-/// the next batch; the set-aside row stays `pending`, so a restart or its hold expiring tries
-/// it again.
+/// The writes are guarded by `status = 'pending'`: a row another dispatcher settled after this
+/// batch rolled back matches no row, which is logged at info and not set aside — it is settled,
+/// not stuck. A write that fails even here sets its row aside in `set_aside` and is logged once
+/// at error: PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and
+/// returning the error would leave the row first in every later claim, stalling the rows behind
+/// it. Every failed write here leads to a set-aside, so this returns `Ok` and the caller carries
+/// on with the next batch; the set-aside row stays `pending`, so a restart or its hold expiring
+/// tries it again.
 async fn abandon_batch(
     pool: &PgPool,
     tx: Transaction<'_, Postgres>,
@@ -254,14 +286,23 @@ async fn abandon_batch(
     recorded.push(last);
     // Every write is tried: one failure must not leave the rows after it without their attempt.
     for outcome in &recorded {
-        if let Err(err) = outcome.record(pool).await {
-            let id = outcome.row().id;
-            tracing::error!(
-                outbox_id = %id,
-                error = %err,
-                "outbox row set aside: its outcome could not be recorded"
-            );
-            set_aside.set_aside(id, Instant::now());
+        match outcome.record(pool).await {
+            Ok(Written::Marked) => {}
+            Ok(Written::AlreadySettled) => {
+                tracing::info!(
+                    outbox_id = %outcome.row().id,
+                    "outbox row already settled by another dispatcher; skipping its recorded outcome"
+                );
+            }
+            Err(err) => {
+                let id = outcome.row().id;
+                tracing::error!(
+                    outbox_id = %id,
+                    error = %err,
+                    "outbox row set aside: its outcome could not be recorded"
+                );
+                set_aside.set_aside(id, Instant::now());
+            }
         }
     }
     Ok(())
@@ -392,65 +433,75 @@ async fn deliver(
     }
 
     // Outside any savepoint: a failure here aborts the batch's transaction.
-    sqlx::query(
+    let published = sqlx::query(
         "UPDATE outbox_events \
          SET status = 'published', published_at = now(), updated_at = now() \
-         WHERE id = $1",
+         WHERE id = $1 AND status = 'pending'",
     )
     .bind(row.id)
     .execute(&mut **tx)
     .await
     .map_err(aborted)?;
+    if published.rows_affected() == 0 {
+        // The claim holds this row's lock, so no other dispatcher settled it; warn, do not abort.
+        tracing::warn!(
+            outbox_id = %row.id,
+            "outbox row already settled before it could be marked published"
+        );
+    }
     Ok(())
 }
 
+/// Records a failed delivery in one guarded statement: attempts are incremented in SQL from the
+/// row's current value and permanent failure decided on that fresh value (on the right side of
+/// `SET`, `attempts` is the row's current value), so a stale claim neither overwrites a settled
+/// row (zero rows: [`Written::AlreadySettled`]) nor moves `available_at` earlier than a later
+/// retry set it. The backoff comes from the claimed attempts, so a stale, shorter backoff can
+/// only lose to `GREATEST`.
 async fn record_outbox_retry(
     executor: impl PgExecutor<'_>,
     row: &ClaimedOutboxRow,
     err: &OutboxError,
-) -> Result<(), OutboxError> {
-    let next_attempts = row.attempts.saturating_add(1);
+) -> Result<Written, OutboxError> {
     let backoff_secs = retry_backoff_secs(row.attempts);
+    let written: Option<(i32, String)> = sqlx::query_as(
+        "UPDATE outbox_events \
+         SET attempts = attempts + 1, \
+             status = CASE WHEN attempts + 1 >= $3 THEN 'failed' ELSE 'pending' END, \
+             available_at = CASE WHEN attempts + 1 >= $3 THEN available_at \
+                                 ELSE GREATEST(available_at, now() + make_interval(secs => $2)) END, \
+             updated_at = now() \
+         WHERE id = $1 AND status = 'pending' \
+         RETURNING attempts, status",
+    )
+    .bind(row.id)
+    .bind(backoff_secs)
+    .bind(MAX_OUTBOX_ATTEMPTS)
+    .fetch_optional(executor)
+    .await?;
 
-    if next_attempts >= MAX_OUTBOX_ATTEMPTS {
-        tracing::error!(
-            outbox_id = %row.id,
-            event_type = %row.event_type,
-            attempts = next_attempts,
-            error = %err,
-            "outbox event permanently failed"
-        );
-        sqlx::query(
-            "UPDATE outbox_events \
-             SET attempts = $2, status = 'failed', updated_at = now() \
-             WHERE id = $1",
-        )
-        .bind(row.id)
-        .bind(next_attempts)
-        .execute(executor)
-        .await?;
-    } else {
-        tracing::warn!(
-            outbox_id = %row.id,
-            event_type = %row.event_type,
-            attempts = next_attempts,
-            backoff_secs,
-            error = %err,
-            "outbox event dispatch failed; scheduling retry"
-        );
-        sqlx::query(
-            "UPDATE outbox_events \
-             SET attempts = $2, \
-                 available_at = now() + ($3 * interval '1 second'), \
-                 updated_at = now() \
-             WHERE id = $1",
-        )
-        .bind(row.id)
-        .bind(next_attempts)
-        .bind(backoff_secs)
-        .execute(executor)
-        .await?;
+    match written {
+        None => Ok(Written::AlreadySettled),
+        Some((attempts, status)) if status == "failed" => {
+            tracing::error!(
+                outbox_id = %row.id,
+                event_type = %row.event_type,
+                attempts,
+                error = %err,
+                "outbox event permanently failed"
+            );
+            Ok(Written::Marked)
+        }
+        Some((attempts, _)) => {
+            tracing::warn!(
+                outbox_id = %row.id,
+                event_type = %row.event_type,
+                attempts,
+                backoff_secs,
+                error = %err,
+                "outbox event dispatch failed; scheduling retry"
+            );
+            Ok(Written::Marked)
+        }
     }
-
-    Ok(())
 }
