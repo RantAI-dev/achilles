@@ -1086,7 +1086,27 @@ async fn remove_from_calendar_racing_a_tombstone_delete_returns_not_found() {
         let alice = alice.clone();
         tokio::spawn(async move { svc.remove_from_calendar(&alice, tombstone_id).await })
     };
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // Commit only once the remover waits on the row lock; a fixed sleep could let it read before
+    // the delete is held and pass without exercising the lock.
+    let mut blocked = false;
+    for _ in 0..200 {
+        let (waiting,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        blocked,
+        "the removal never waited on the deleted row's lock"
+    );
     deleter.commit().await.unwrap();
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), remover)
