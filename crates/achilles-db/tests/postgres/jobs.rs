@@ -1015,7 +1015,9 @@ async fn sweeper_wakes_promptly_on_notify_before_long_poll() {
     let job_id = schedule(&db.pool, org_id, "test.record", 0, None).await;
     wake.notify_one();
 
-    tokio::time::timeout(Duration::from_millis(500), outbox_wake.notified())
+    // Only the wake can run the job before the 60 s poll, so any bound well below the poll proves
+    // the wake path. The sweeper promises nothing about latency under load; 500 ms failed there.
+    tokio::time::timeout(Duration::from_secs(10), outbox_wake.notified())
         .await
         .expect("sweeper should wake promptly on notify_one() without waiting for 60s poll");
     assert_eq!(effects(&db.pool, job_id).await, 1);
