@@ -38,7 +38,7 @@ import {
 } from "./chat-w2-actions.ts";
 import { ackBuzz, buzz, buzzOk, listBuzzes, pendingBuzzes, sendWithMentions } from "./chat-w2-buzz-actions.ts";
 import { cardAction } from "./chat-w2-pr3b-actions.ts";
-import { listAllNotifications, settle } from "./notify-fixtures.ts";
+import { waitForNotifications } from "./notify-fixtures.ts";
 import { connect } from "./ws-fixtures.ts";
 import { addMembersOk, cutRoom, setHistoryOk } from "./chat-w2-history-actions.ts";
 
@@ -276,12 +276,20 @@ describeContract("chat", (target) => {
       // The joiner is a member, so the mention is stored even though it stays invisible.
       expect((await messageOk(target(), owner, room.id, posted.id)).mentionUserIds).toEqual([joiner.userId]);
 
-      await settle(target());
-      expect(await listAllNotifications(target(), joiner)).toEqual([]);
       const sentinel = await say(target(), owner, room.id, "sentinel");
       await nextEvent(joinerSock, "message.created", room.id, sentinel.id);
-      await Bun.sleep(300);
       expect(seen(joinerSock, "message.mentioned", room.id)).toEqual([]);
+
+      // Same-consumer sentinel for the notification list: a visible mention of the joiner
+      // makes a notification through the same consumer, later in its cursor order than the
+      // hidden mention's row, so waiting for it proves that row was already ingested (or
+      // correctly dropped). Only the hidden message is filtered out below.
+      const visible = await json<Message>(
+        await sendWithMentions(target(), owner, room.id, { body: "visible now", mentionUserIds: [joiner.userId] }),
+        201,
+      );
+      const list = await waitForNotifications(target(), joiner, (l) => l.some((n) => n.target?.id === visible.id));
+      expect(list.filter((n) => n.target?.id === posted.id)).toEqual([]);
     } finally {
       joinerSock.close();
     }

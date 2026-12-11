@@ -9,7 +9,7 @@ import {
   accept, action, activeCalls, CALL_KEYS, callEvents, getCall, meetingJoin, nextCallEvent, PARTICIPANT_KEYS,
   participantOf, start, startCall, type Call, type CallSnapshot,
 } from "./calls-fixtures.ts";
-import { type Conversation, contactRowId, getConversation, openDm, outboxSettled, rows } from "./chat-fixtures.ts";
+import { type Conversation, contactRowId, deliverSentinel, getConversation, openDm, rows } from "./chat-fixtures.ts";
 import { connectContacts, createExternalGroup, revokeContact, systemMessages } from "./chat-w2-pr3b-actions.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { LIVEKIT_SECRET } from "./meetings-fixtures.ts";
@@ -228,7 +228,7 @@ describeContract("calls.crossOrg", (target) => {
     expect(ring.isSilent).toBe(true);
     expect((await getCall(target(), c, call.id)).isSilent).toBe(true);
     expect((await getCall(target(), a, call.id)).isSilent).toBe(false);
-    if (onServer()) await outboxSettled(group.id);
+    await deliverSentinel(target(), b, bSocket);
     expect(callEvents(bSocket, "call.ringing")).toEqual([]);
 
     // The member who blocked the caller was not rung, but may still join the live group call.

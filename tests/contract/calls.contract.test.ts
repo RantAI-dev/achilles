@@ -8,7 +8,7 @@ import {
   ACTIVE_CALL_KEYS, accept, action, activeCalls, CALL_KEYS, callEvents, getCall, isCallEvent, meetingJoin, nextCallEvent,
   PARTICIPANT_KEYS, participantOf, SNAPSHOT_KEYS, start, startCall, type Call, type CallSnapshot,
 } from "./calls-fixtures.ts";
-import { type Conversation, createChannel, getConversation, listAll, type Message, openDm, rows, say } from "./chat-fixtures.ts";
+import { type Conversation, createChannel, deliverSentinel, getConversation, listAll, type Message, openDm, rows, say } from "./chat-fixtures.ts";
 import { dissolve } from "./chat-w2-dissolve-actions.ts";
 import { connectContacts, createExternalGroup, systemMessages } from "./chat-w2-pr3b-actions.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
@@ -186,7 +186,10 @@ describeContract("calls", (target) => {
     expect(single.lastMessage?.system).toMatchObject({ type: "call_declined", actorId: org.member.userId, mediaKind: "audio" });
     const listed = (await listAll(target(), org.member)).find((c) => c.id === conv.id);
     expect(listed?.lastMessage?.system).toMatchObject({ type: "call_declined", actorId: org.member.userId, mediaKind: "audio" });
-    await Bun.sleep(1500);
+    // Same-consumer sentinel: this DM makes a chat_dm notification for the admin through
+    // the same consumer, later in its cursor order than the call's rows.
+    await say(target(), org.member, conv.id, "sentinel");
+    await waitForNotifications(target(), org.admin, (l) => l.some((n) => n.kind === "chat_dm"));
     expect((await listAllNotifications(target(), org.admin)).some((n) => n.kind === "call_missed")).toBe(false);
     await expectErrorEnvelope(await action(target(), org.admin, call.id, "decline"), "call_ended");
   });
@@ -244,6 +247,7 @@ describeContract("calls", (target) => {
     expect(call.answeredAt).toMatch(INSTANT);
     expect(call.participants.map((p) => p.userId)).toEqual([owner.userId]);
     await nextCallEvent(socket, "call.updated", call.id);
+    await deliverSentinel(target(), people[0], socket);
     expect(callEvents(socket, "call.ringing")).toHaveLength(0);
 
     const page = await json<{ data: Message[] }>(

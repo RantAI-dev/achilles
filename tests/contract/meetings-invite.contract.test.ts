@@ -8,6 +8,7 @@ import { describeContract, expectErrorEnvelope, type ContractTarget } from "./ha
 import { create, join, type MeetingDetail, participant, read } from "./meetings-fixtures.ts";
 import { listAllNotifications, unreadCount, waitForNotifications } from "./notify-fixtures.ts";
 import { api, auditActions, deactivateInDb, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
+import { deliverSentinel } from "./chat-fixtures.ts";
 import { connect, type Frame } from "./ws-fixtures.ts";
 
 const path = (id: string) => `/v1/meetings/${id}/participants`;
@@ -125,7 +126,14 @@ describeContract("meetings.host", (target) => {
 
     const again = await added(target(), org.member, m.id, [org.admin.userId, org.owner.userId]);
     expect(again.participants).toEqual(first.participants);
-    await Bun.sleep(target().name === "server" ? 1500 : 0);
+    // Same-consumer sentinel: inviting the owner to a new meeting makes a notification
+    // through the same consumer, later in its cursor order than the add above.
+    const sentinelMeeting = await create(target(), org.member, {
+      kind: "instant",
+      title: "Sentinel sync",
+      participantIds: [org.owner.userId],
+    });
+    await waitForNotifications(target(), org.owner, (l) => invitedNotes(l, sentinelMeeting.id).length === 1);
     expect((await auditActions(target(), org.orgId)).filter((a) => a === "meeting.participants_added")).toHaveLength(1);
     expect(invitedNotes(await listAllNotifications(target(), org.admin), m.id)).toHaveLength(1);
     // The create-time invitee was never "added" by this route, so it gets no invite notification.
@@ -189,7 +197,9 @@ describeContract("meetings.host", (target) => {
         expect((frame.event as { data: unknown }).data).toEqual({ meetingId: m.id });
       }
       await added(target(), org.member, m.id, [org.owner.userId]);
-      await Bun.sleep(target().name === "server" ? 1500 : 50);
+      await deliverSentinel(target(), org.member, hostSocket);
+      await deliverSentinel(target(), org.admin, peerSocket);
+      await deliverSentinel(target(), org.owner, inviteeSocket);
       // next() removed the one frame each socket got, so a no-op add leaves none behind.
       expect(rosterFrames(peerSocket.frames, m.id)).toHaveLength(0);
       expect(rosterFrames(inviteeSocket.frames, m.id)).toHaveLength(0);

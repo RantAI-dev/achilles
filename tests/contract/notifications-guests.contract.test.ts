@@ -44,8 +44,12 @@ describeContract("notifications", (target) => {
       const event = await nextNotificationEvent(guestSocket, "notification.created");
       expect(event.tenantId).toBe(org.orgId);
       expect(event.data.notification).toMatchObject({ recipientId: org.guest.userId, kind: "chat_dm", actorId: org.member.userId });
-      await Bun.sleep(1500);
-      expect(notificationFrames(adminSocket)).toEqual([]);
+      // Same-consumer sentinel: a DM to the admin makes a notification through the same
+      // consumer, later in its cursor order than the guest's row, so its frame on this
+      // socket proves any frame for the guest DM would already have arrived.
+      const adminDm = await json<Conversation>(await openDm(target(), org.member, "dm", org.admin.userId), 201);
+      await say(target(), org.member, adminDm.id, "sentinel");
+      await nextNotificationEvent(adminSocket, "notification.created");
     } finally {
       guestSocket.close();
       adminSocket.close();
@@ -176,7 +180,10 @@ describeContract("notifications", (target) => {
     const { org, dm } = await setup();
     await deactivateInDb(target(), org.orgId, org.guest.userId);
     await say(target(), org.member, dm.id, "are you there");
-    await settle(target());
+    // Same-consumer sentinel: a DM to the admin is ingested after the guest's row.
+    const adminDm = await json<Conversation>(await openDm(target(), org.member, "dm", org.admin.userId), 201);
+    await say(target(), org.member, adminDm.id, "sentinel");
+    await waitForNotifications(target(), org.admin, (l) => l.some((n) => n.kind === "chat_dm"));
     await target().fixtures.setMembership(org.orgId, org.guest.userId, { deactivated: false });
     const cookie = await signIn(target(), org.guest.email);
     expect(await listAllNotifications(target(), { ...org.guest, cookie })).toEqual([]);

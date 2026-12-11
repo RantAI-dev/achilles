@@ -294,6 +294,9 @@ describe("realtime socket (server)", () => {
         admin.close();
         await watcher.next(changed(org.admin.userId, "offline"), OFFLINE_WAIT_MS);
         unwatched.close();
+        // No fixed wait: the admin offline frame awaited above is this socket's sentinel,
+        // published after the unwatched user connected, so an unwanted owner frame would
+        // already be buffered here.
         expect(watcher.frames.filter((f) => f.userId === org.owner.userId)).toEqual([]);
         watcher.close();
       },
@@ -308,6 +311,8 @@ describe("realtime socket (server)", () => {
       const admin = await connect(server, org.admin);
       const owner = await connect(server, org.owner);
       await watcher.next(changed(org.owner.userId, "online"));
+      // The owner online frame just awaited is this socket's sentinel for the admin's
+      // earlier connect, so no fixed wait is needed here either.
       expect(watcher.frames.filter((f) => f.userId === org.admin.userId)).toEqual([]);
       admin.close();
       owner.close();
