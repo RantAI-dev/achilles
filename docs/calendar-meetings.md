@@ -135,7 +135,8 @@ Rules:
 
 - `meetings`: `org_id` (null only for cross-org calls), kind `scheduled | instant | call`, status, host,
   `calendar_event_id`, `conversation_id`, lobby, locked, `livekit_room_name`, and `cancelled_at`, which
-  stamps a whole-event cancel received while the meeting was live (null otherwise).
+  stamps a whole-event cancel received while the meeting was live, and the one that ends an idle
+  meeting (null otherwise).
 - `meeting_participants`: `(meeting_id, participant_org_id, user_id)`, role, admission state; tuples
   `meeting:{id}#host` and `#participant` are written per org.
 - LiveKit sits behind `MediaPlane`, which gains `remove_participant` and `delete_room`. Twirp RPC, join JWTs
