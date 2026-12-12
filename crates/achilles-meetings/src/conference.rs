@@ -359,7 +359,7 @@ async fn provision_impl(
             })
             .map_err(internal_err)?;
             schedule_job(
-                &mut *tx,
+                &mut tx,
                 &NewScheduledJob {
                     id: Uuid::now_v7(),
                     org_id: request.org_id,
