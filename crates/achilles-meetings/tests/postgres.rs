@@ -18,6 +18,8 @@ mod host_controls;
 mod invite;
 #[path = "postgres/occurrence_join.rs"]
 mod occurrence_join;
+#[path = "postgres/occurrence_roster.rs"]
+mod occurrence_roster;
 #[path = "postgres/occurrence_without_meeting.rs"]
 mod occurrence_without_meeting;
 #[path = "../../achilles-perm/tests/support/pg.rs"]

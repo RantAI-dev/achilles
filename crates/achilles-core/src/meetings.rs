@@ -48,6 +48,25 @@ pub trait ConferenceProvisioner: Send + Sync {
         request: ProvisionConferenceRequest,
     ) -> BoxFuture<'a, Result<ConferenceLink, ConferenceError>>;
 
+    /// Reconciles the existing meeting `meeting_id` with `request`: its title becomes
+    /// `request.title` and its participant roster becomes `request.attendee_user_ids`
+    /// (the host is `request.host_user_id`, kept as host), evicting removed people from
+    /// a live call through the same roster sync `provision` uses on an existing meeting.
+    /// Unlike `provision` this never creates a meeting: a missing, ended, other-org or
+    /// wrong-event meeting, and a meeting whose whole event was cancelled, are left
+    /// untouched and answer `Ok`, so a sync arriving after a removal or a whole cancel
+    /// revives nothing and evicts nobody. The host's role and activity are not checked,
+    /// so an organizer demoted to guest can still have a roster synced. The default
+    /// body delegates to `provision`, so implementers and test fakes that only count
+    /// provisions still see exactly one `provision` call.
+    fn sync_roster<'a>(
+        &'a self,
+        _meeting_id: Uuid,
+        request: ProvisionConferenceRequest,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move { self.provision(request).await.map(|_| ()) })
+    }
+
     /// The link was removed from the event: end the meeting now, live or idle, and keep it
     /// ended. This is for `DELETE /conference`, a PATCH that drops or replaces the link or
     /// turns the event `ooo`, and the rollbacks of a failed add or split.
@@ -91,6 +110,14 @@ impl ConferenceProvisioner for NoopConferenceProvisioner {
         &'a self,
         _org_id: Uuid,
         _meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn sync_roster<'a>(
+        &'a self,
+        _meeting_id: Uuid,
+        _request: ProvisionConferenceRequest,
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         Box::pin(async { Ok(()) })
     }
@@ -191,6 +218,19 @@ mod tests {
             ready(port.event_cancelled(Uuid::nil(), Uuid::nil())),
             Ok(())
         );
+    }
+
+    #[test]
+    fn the_noop_provisioner_syncs_a_roster_without_provisioning_anything() {
+        let port: Arc<dyn ConferenceProvisioner> = Arc::new(NoopConferenceProvisioner);
+        let request = ProvisionConferenceRequest {
+            org_id: Uuid::nil(),
+            host_user_id: Uuid::nil(),
+            calendar_event_id: Uuid::nil(),
+            title: "Quarterly planning".to_owned(),
+            attendee_user_ids: Vec::new(),
+        };
+        assert_eq!(ready(port.sync_roster(Uuid::nil(), request)), Ok(()));
     }
 
     #[test]
