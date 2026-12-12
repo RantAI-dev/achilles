@@ -47,8 +47,6 @@ interface MeetingSnapshot {
   organizerId: string;
   title: string;
   roster: Set<string>;
-  /** Attendees of each standing row carrying this meeting, by row id (invitation additions). */
-  rowAttendees: Map<string, Set<string>>;
 }
 
 export interface FamilySnapshot {
@@ -84,13 +82,10 @@ export function snapshotFamily(store: DemoStore, masterId: string): FamilySnapsh
     const link = achillesLinkOf(master.conference);
     if (link) {
       const roster = attendeeSet(master);
-      const rowAttendees = new Map<string, Set<string>>([[master.id, attendeeSet(master)]]);
       for (const ex of exceptions) {
         if (ex.cancelledAt !== null) continue;
         if (achillesLinkOf(ex.conference)?.meetingId !== link.meetingId) continue;
-        const attendees = attendeeSet(ex);
-        rowAttendees.set(ex.id, attendees);
-        for (const userId of attendees) roster.add(userId);
+        for (const userId of attendeeSet(ex)) roster.add(userId);
       }
       meetings.set(link.meetingId, {
         meetingId: link.meetingId,
@@ -102,14 +97,12 @@ export function snapshotFamily(store: DemoStore, masterId: string): FamilySnapsh
         organizerId: master.organizerId,
         title: master.title,
         roster,
-        rowAttendees,
       });
     }
   }
   for (const ex of exceptions) {
     const link = achillesLinkOf(ex.conference);
     if (!link || link.occurrenceEventId !== ex.id || meetings.has(link.meetingId)) continue;
-    const attendees = attendeeSet(ex);
     meetings.set(link.meetingId, {
       meetingId: link.meetingId,
       ownerRowId: ex.id,
@@ -119,8 +112,7 @@ export function snapshotFamily(store: DemoStore, masterId: string): FamilySnapsh
       orgId: ex.orgId,
       organizerId: ex.organizerId,
       title: ex.title,
-      roster: new Set(attendees),
-      rowAttendees: new Map([[ex.id, attendees]]),
+      roster: attendeeSet(ex),
     });
   }
   return base;
@@ -188,8 +180,8 @@ export function applyFamilyDiff(store: DemoStore, before: FamilySnapshot, after:
 /**
  * Brings one meeting's participants and title to the after snapshot: people who lost their last
  * standing invitation leave (a connected one is kicked from the call, as a host removal does),
- * people newly invited to a carrying row join admitted — a host-removed person invited again is
- * admitted again. An ended or calendar-cancelled meeting is never synced.
+ * people new to the roster join admitted, or pending when the lobby is on. Someone the host removed
+ * from the call keeps that state, as on the server. An ended or calendar-cancelled meeting is never synced.
  */
 function syncMeetingRoster(store: DemoStore, b: MeetingSnapshot | undefined, a: MeetingSnapshot): void {
   const meeting = store.meetings.meetings.get(a.meetingId);
@@ -197,15 +189,7 @@ function syncMeetingRoster(store: DemoStore, b: MeetingSnapshot | undefined, a: 
 
   const beforeRoster = b?.roster ?? new Set<string>();
   const removals = [...beforeRoster].filter((userId) => !a.roster.has(userId));
-  const additions = new Set([...a.roster].filter((userId) => !beforeRoster.has(userId)));
-  // An invitation added to a carrying row counts even when the union roster already held the
-  // person through another occurrence: being invited again ends a host removal.
-  for (const [rowId, attendees] of a.rowAttendees) {
-    const beforeAttendees = b?.rowAttendees.get(rowId) ?? new Set<string>();
-    for (const userId of attendees) {
-      if (!beforeAttendees.has(userId)) additions.add(userId);
-    }
-  }
+  const additions = [...a.roster].filter((userId) => !beforeRoster.has(userId));
 
   let changed = false;
   for (const userId of removals) {
@@ -229,14 +213,7 @@ function syncMeetingRoster(store: DemoStore, b: MeetingSnapshot | undefined, a: 
   }
   for (const userId of additions) {
     if (userId === meeting.hostId || userId === a.organizerId) continue;
-    const existing = meeting.participants.find(
-      (p) => p.userId === userId && (meeting.orgId === null || p.orgId === meeting.orgId),
-    );
-    if (existing) {
-      if (existing.admissionState === 'rejected') {
-        existing.admissionState = 'admitted';
-        changed = true;
-      }
+    if (meeting.participants.some((p) => p.userId === userId && (meeting.orgId === null || p.orgId === meeting.orgId))) {
       continue;
     }
     meeting.participants.push({
@@ -244,7 +221,7 @@ function syncMeetingRoster(store: DemoStore, b: MeetingSnapshot | undefined, a: 
       orgId: a.orgId,
       userId,
       role: 'participant',
-      admissionState: 'admitted',
+      admissionState: meeting.isLobbyEnabled ? 'pending' : 'admitted',
       livekitSid: null,
       connectedAtMs: null,
     });
