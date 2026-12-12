@@ -65,6 +65,14 @@ impl ConferenceProvisioner for MeetingsConferenceProvisioner {
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         Box::pin(async move { cancel_impl(&self.pool, org_id, meeting_id).await })
     }
+
+    fn event_cancelled<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move { event_cancelled_impl(&self.pool, org_id, meeting_id).await })
+    }
 }
 
 struct LockedMeeting {
@@ -534,44 +542,30 @@ async fn load_member_roles(
     Ok(map)
 }
 
-async fn cancel_impl(pool: &PgPool, org_id: Uuid, meeting_id: Uuid) -> Result<(), ConferenceError> {
-    if org_id.is_nil() || meeting_id.is_nil() {
-        return Ok(());
-    }
+struct CancelRow {
+    status: String,
+    host_org_id: Uuid,
+    room_name: String,
+    reap_epoch: i32,
+}
 
-    let mut tx = pool.begin().await.map_err(db_err)?;
-    let maybe_row = sqlx::query(
-        "SELECT status, host_org_id, livekit_room_name, reap_epoch \
-         FROM meetings \
-         WHERE id = $1 AND org_id = $2 \
-         FOR UPDATE",
-    )
-    .bind(meeting_id)
-    .bind(org_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_err)?;
-
-    let Some(row) = maybe_row else {
-        return Ok(());
-    };
-    let status: String = row.try_get("status").map_err(db_err)?;
-    if status == "ended" {
-        return Ok(());
-    }
-
-    let host_org_id: Uuid = row.try_get("host_org_id").map_err(db_err)?;
-    let room_name: String = row.try_get("livekit_room_name").map_err(db_err)?;
-    let reap_epoch: i32 = row.try_get("reap_epoch").map_err(db_err)?;
-
-    if status == "live" {
+/// Ends a meeting now (the shared end behind link removal and an idle calendar cancel):
+/// a live meeting disconnects everyone, cancels its reap job and deletes its room; an idle
+/// one simply ends. `mark_cancelled` also stamps `cancelled_at` on the idle branch.
+async fn end_meeting_now_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    meeting_id: Uuid,
+    row: &CancelRow,
+    mark_cancelled: bool,
+) -> Result<(), ConferenceError> {
+    if row.status == "live" {
         sqlx::query(
             "UPDATE meeting_participants \
              SET livekit_sid = NULL, connected_at = NULL, updated_at = now() \
              WHERE meeting_id = $1 AND connected_at IS NOT NULL",
         )
         .bind(meeting_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(db_err)?;
 
@@ -582,40 +576,128 @@ async fn cancel_impl(pool: &PgPool, org_id: Uuid, meeting_id: Uuid) -> Result<()
              WHERE id = $1",
         )
         .bind(meeting_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(db_err)?;
 
         cancel_job(
-            &mut tx,
-            host_org_id,
+            &mut **tx,
+            row.host_org_id,
             KIND_REAP,
-            &reap_dedupe_key(meeting_id, reap_epoch),
+            &reap_dedupe_key(meeting_id, row.reap_epoch),
         )
         .await
         .map_err(db_err)?;
 
-        schedule_delete_room(&mut tx, meeting_id, host_org_id, &room_name)
+        schedule_delete_room(&mut **tx, meeting_id, row.host_org_id, &row.room_name)
             .await
             .map_err(db_err)?;
     } else {
         sqlx::query(
             "UPDATE meetings \
-             SET status = 'ended', ended_at = now(), end_reason = 'host_ended', updated_at = now() \
+             SET status = 'ended', ended_at = now(), end_reason = 'host_ended', \
+                 cancelled_at = CASE WHEN $2 THEN now() ELSE cancelled_at END, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(meeting_id)
-        .execute(&mut *tx)
+        .bind(mark_cancelled)
+        .execute(&mut **tx)
         .await
         .map_err(db_err)?;
     }
 
-    crate::status_events::emit_status_changed(&mut tx, meeting_id)
+    crate::status_events::emit_status_changed(&mut **tx, meeting_id)
         .await
         .map_err(meeting_err)?;
 
+    Ok(())
+}
+
+async fn lock_meeting_for_cancel(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<Option<CancelRow>, ConferenceError> {
+    let maybe_row = sqlx::query(
+        "SELECT status, host_org_id, livekit_room_name, reap_epoch \
+         FROM meetings \
+         WHERE id = $1 AND org_id = $2 \
+         FOR UPDATE",
+    )
+    .bind(meeting_id)
+    .bind(org_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some(row) = maybe_row else {
+        return Ok(None);
+    };
+    Ok(Some(CancelRow {
+        status: row.try_get("status").map_err(db_err)?,
+        host_org_id: row.try_get("host_org_id").map_err(db_err)?,
+        room_name: row.try_get("livekit_room_name").map_err(db_err)?,
+        reap_epoch: row.try_get("reap_epoch").map_err(db_err)?,
+    }))
+}
+
+async fn cancel_impl(pool: &PgPool, org_id: Uuid, meeting_id: Uuid) -> Result<(), ConferenceError> {
+    if org_id.is_nil() || meeting_id.is_nil() {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let Some(row) = lock_meeting_for_cancel(&mut tx, org_id, meeting_id).await? else {
+        return Ok(());
+    };
+    if row.status == "ended" {
+        return Ok(());
+    }
+
+    end_meeting_now_in_tx(&mut tx, meeting_id, &row, false).await?;
+
     tx.commit().await.map_err(db_err)?;
     Ok(())
+}
+
+async fn event_cancelled_impl(
+    pool: &PgPool,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<(), ConferenceError> {
+    if org_id.is_nil() || meeting_id.is_nil() {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let Some(row) = lock_meeting_for_cancel(&mut tx, org_id, meeting_id).await? else {
+        return Ok(());
+    };
+
+    match row.status.as_str() {
+        "ended" => Ok(()),
+        "live" => {
+            // The session runs on untouched; the mark makes its eventual close end the
+            // meeting for good. A repeat cancel changes nothing.
+            sqlx::query(
+                "UPDATE meetings \
+                 SET cancelled_at = now(), updated_at = now() \
+                 WHERE id = $1 AND cancelled_at IS NULL",
+            )
+            .bind(meeting_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            tx.commit().await.map_err(db_err)?;
+            Ok(())
+        }
+        _ => {
+            end_meeting_now_in_tx(&mut tx, meeting_id, &row, true).await?;
+            tx.commit().await.map_err(db_err)?;
+            Ok(())
+        }
+    }
 }
 
 /// Reads who is connected to a live meeting now, for profile-card availability.

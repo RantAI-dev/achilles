@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use achilles_core::meetings::ConferenceOccurrences;
+use achilles_core::meetings::ConferenceSeries;
 use achilles_core::time::format_epoch_ms;
 use achilles_db::jobs::cancel_job;
 use achilles_perm::{
@@ -14,11 +14,11 @@ use uuid::Uuid;
 
 use crate::caller::{Caller, subject_for};
 use crate::error::MeetingError;
+use crate::join_eligible::check_join_eligible;
 use crate::media::{JoinGrant, MediaPlane, RoomConfig};
-use crate::occurrence_gate::check_join_eligible;
 use crate::queries::{
     EMPTY_REAP_MS, KIND_REAP, MAX_DURATION_MS, fetch_meeting_detail, find_active_org_members,
-    list_meetings_page, reap_dedupe_key, schedule_reap,
+    list_meetings_page, reap_dedupe_key, schedule_delete_room, schedule_reap,
 };
 use crate::types::{
     AdmissionState, CreateMeetingInput, JoinMeetingResponse, Meeting, MeetingDetail, MeetingKind,
@@ -42,7 +42,7 @@ pub struct MeetingService {
     pub(crate) pool: PgPool,
     pub(crate) perm: Arc<dyn PermissionService>,
     pub(crate) media: Option<Arc<dyn MediaPlane>>,
-    pub(crate) occurrences: Option<Arc<dyn ConferenceOccurrences>>,
+    pub(crate) series: Option<Arc<dyn ConferenceSeries>>,
     public_url: String,
 }
 
@@ -59,7 +59,7 @@ impl MeetingService {
             pool,
             perm,
             media,
-            occurrences: None,
+            series: None,
             public_url: public_url.into(),
         }
     }
@@ -277,7 +277,7 @@ impl MeetingService {
             .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {pre_kind_str}")))?;
         let pre_conversation_id: Option<Uuid> = meta_row.try_get("conversation_id")?;
 
-        let mut occurrence_precheck: Option<crate::occurrence_gate::OccurrencePrecheck> = None;
+        let mut series_precheck: Option<crate::series_gate::SeriesPrecheck> = None;
         if pre_kind == MeetingKind::Call {
             if pre_conversation_id.is_none() {
                 return Err(MeetingError::NotFound);
@@ -308,32 +308,27 @@ impl MeetingService {
             let pre_role: String = pre.try_get("role")?;
             let pre_adm: String = pre.try_get("admission_state")?;
             let pre_calendar_event_id: Option<Uuid> = pre.try_get("calendar_event_id")?;
-            let pre_started_at_ms: Option<i64> = pre.try_get("started_at_ms")?;
             let pre_now_ms: i64 = pre.try_get("now_ms")?;
-            // Error order: meeting_ended, then the occurrence gate, then locked and admission.
-            // The gate runs before the lobby branch below can move a pending participant.
+            // Error order: meeting_ended, then series ended (decided under the row lock,
+            // idle meetings only), then locked and admission. When the series answer
+            // blocks (ended, or the lookup failed) the pre-lock eligibility check is
+            // skipped, so a lobby participant is not moved to waiting by a refused join
+            // and a live meeting still ignores the answer under the lock.
             if pre_status == MeetingStatus::Ended.as_str() {
                 return Err(MeetingError::MeetingEnded);
             }
-            occurrence_precheck = self
-                .occurrence_precheck(
-                    pre_kind,
-                    pre_calendar_event_id,
-                    caller.org_id,
-                    pre_status == MeetingStatus::Live.as_str(),
-                    pre_started_at_ms,
-                    pre_now_ms,
-                )
-                .await?;
-            if let Some(precheck) = &occurrence_precheck {
-                precheck.check_pre_read()?;
-            }
-            if !(pre_lobby
+            series_precheck = self
+                .series_precheck(pre_kind, pre_calendar_event_id, caller.org_id, pre_now_ms)
+                .await;
+            let gate_blocks = series_precheck
+                .as_ref()
+                .is_some_and(|precheck| precheck.blocks_precheck());
+            let lobby_pending = pre_lobby
                 && pre_role != ParticipantRole::Host.as_str()
                 && pre_adm == AdmissionState::Pending.as_str()
                 && pre_status != MeetingStatus::Ended.as_str()
-                && !pre_locked)
-            {
+                && !pre_locked;
+            if !gate_blocks && !lobby_pending {
                 check_join_eligible(&pre_status, pre_locked, &pre_role, &pre_adm, pre_kind)?;
             }
         }
@@ -427,8 +422,8 @@ impl MeetingService {
         let adm_str: String = p_row.try_get("admission_state")?;
         let display_name: String = p_row.try_get("display_name")?;
 
-        if let Some(precheck) = &occurrence_precheck {
-            precheck.check_locked(&status_str, started_at_ms)?;
+        if let Some(precheck) = series_precheck {
+            precheck.check_locked(&status_str)?;
         }
 
         if is_lobby_enabled
@@ -683,10 +678,14 @@ async fn revert_idle_after_create_failure(
         }
     }
 
-    let maybe = sqlx::query("SELECT status, reap_epoch FROM meetings WHERE id = $1 FOR UPDATE")
-        .bind(meeting_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let maybe = sqlx::query(
+        "SELECT status, reap_epoch, livekit_room_name, \
+                (cancelled_at IS NOT NULL) AS is_cancelled \
+         FROM meetings WHERE id = $1 FOR UPDATE",
+    )
+    .bind(meeting_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     let Some(row) = maybe else {
         return Ok(());
@@ -704,6 +703,37 @@ async fn revert_idle_after_create_failure(
     .fetch_one(&mut *tx)
     .await?;
     if has_connected {
+        return Ok(());
+    }
+
+    let is_cancelled: bool = row.try_get("is_cancelled")?;
+    if is_cancelled {
+        // The calendar event was cancelled while this join was creating the room: the
+        // meeting ends for good instead of reverting to idle, and its room is deleted.
+        let room_name: String = row.try_get("livekit_room_name")?;
+        sqlx::query(
+            "UPDATE meetings \
+             SET status = 'ended', ended_at = now(), end_reason = 'empty', \
+                 empty_since = NULL, reap_epoch = reap_epoch + 1, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(meeting_id)
+        .execute(&mut *tx)
+        .await?;
+
+        cancel_job(
+            &mut tx,
+            host_org_id,
+            KIND_REAP,
+            &reap_dedupe_key(meeting_id, written_epoch),
+        )
+        .await?;
+
+        schedule_delete_room(&mut tx, meeting_id, host_org_id, &room_name).await?;
+
+        crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
+
+        tx.commit().await?;
         return Ok(());
     }
 

@@ -151,7 +151,15 @@ pub(crate) async fn close_meeting_in_tx(
     .execute(&mut *conn)
     .await?;
 
-    if kind == MeetingKind::Scheduled {
+    // A meeting whose calendar event was cancelled while live ends for good here instead of
+    // returning to idle for the next occurrence.
+    let is_cancelled: bool =
+        sqlx::query_scalar("SELECT cancelled_at IS NOT NULL FROM meetings WHERE id = $1")
+            .bind(meeting_id)
+            .fetch_one(&mut *conn)
+            .await?;
+
+    if kind == MeetingKind::Scheduled && !is_cancelled {
         let new_epoch = old_epoch.saturating_add(1);
         let next_room_name = format!("m_{meeting_id}_{new_epoch}");
         let is_lobby_enabled: bool = sqlx::query_scalar(
