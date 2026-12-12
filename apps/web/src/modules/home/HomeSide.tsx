@@ -184,8 +184,11 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, liveMee
 
   let focusEvent: ScheduleEvent | null = null;
   let focus: Focus | null = null;
+  // A cancelled event whose meeting is live still focuses the card: the meeting runs on until it
+  // ends. The clock-only branch below stays uncancelled-only, so a cancelled event in its slot
+  // with no live meeting never poses as live.
   const liveEvent =
-    (liveList.length > 0 && timed.find((e) => !e.cancelledAt && e.meetingId !== null && liveIds.has(e.meetingId))) ||
+    (liveList.length > 0 && timed.find((e) => e.meetingId !== null && liveIds.has(e.meetingId))) ||
     timed.find((e) => !e.cancelledAt && isLive(e)) ||
     null;
   if (liveEvent) {

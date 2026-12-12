@@ -49,12 +49,12 @@ const CANCELLED = {
 };
 
 describe('buildHomeSchedule', () => {
-  it('keeps a cancelled event today with its cancelled fields and no meeting to join', () => {
+  it('keeps a cancelled event today with its cancelled fields and its meeting link', () => {
     const schedule = buildHomeSchedule([ev({ ...CANCELLED })], [], 'me', 'UTC', '2026-12-07');
     expect(schedule.today).toHaveLength(1);
     expect(schedule.today[0].cancelledAt).toBe(CANCELLED.cancelledAt);
     expect(schedule.today[0].cancelledByDisplayName).toBe('Ada');
-    expect(schedule.today[0].meetingId).toBeNull();
+    expect(schedule.today[0].meetingId).toBe('mtg-1');
   });
 
   it('skips a cancelled event for next and keeps the meeting of a live one', () => {
@@ -71,7 +71,7 @@ describe('buildHomeSchedule', () => {
     expect(schedule.next?.id).toBe('live');
     expect(schedule.next?.meetingId).toBe('mtg-1');
     expect(schedule.upcoming.map((e) => e.id)).toEqual(['gone', 'live']);
-    expect(schedule.upcoming[0].meetingId).toBeNull();
+    expect(schedule.upcoming[0].meetingId).toBe('mtg-1');
   });
 
   it('leaves next empty when every upcoming event is cancelled', () => {

@@ -24,7 +24,7 @@ export interface ScheduleEvent {
   isAllDay: boolean;
   /** "10:00", the start on its own for one-line rows. */
   startTime: string;
-  /** The Achilles meeting behind the event, when it has one, so Home can offer Join. Null on a cancelled event. */
+  /** The Achilles meeting behind the event, when it has one, so Home can offer Join. */
   meetingId: string | null;
   cancelledAt: string | null;
   cancelledById: string | null;
@@ -48,8 +48,9 @@ function window(from: string, to: string, tz: string): CalendarWindow {
 }
 
 /**
- * Maps the cancelled-inclusive lists to Home rows. Cancelled events stay visible in the lists,
- * but `next` is the first live event ahead and a cancelled event never carries a meeting to join.
+ * Maps the cancelled-inclusive lists to Home rows. Cancelled events stay visible in the lists
+ * and keep their meeting link, so a meeting still running behind one can be offered; `next` is
+ * still the first uncancelled event ahead.
  */
 export function buildHomeSchedule(
   todayRaw: readonly EventResponse[],
@@ -74,7 +75,7 @@ export function buildHomeSchedule(
       endAt: e.endAt,
       isAllDay: e.isAllDay,
       startTime: e.isAllDay ? 'All day' : start.slice(11, 16),
-      meetingId: cancelledAt ? null : (achillesConferenceOf(e.conference)?.meetingId ?? null),
+      meetingId: achillesConferenceOf(e.conference)?.meetingId ?? null,
       cancelledAt,
       cancelledById: e.cancelledById ?? null,
       cancelledByDisplayName: e.cancelledByDisplayName ?? null,

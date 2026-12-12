@@ -54,7 +54,7 @@ describe('homeMeetingsTodayCount', () => {
 
   it('ignores cancelled events, matching the header it feeds', () => {
     expect(homeMeetingsTodayCount([event({ cancelledAt: '2026-12-07T09:00:00.000Z' })], null)).toBe(0);
-    // A cancelled event does not carry its meeting, so the live meeting still counts.
+    // A cancelled event is not counted as scheduled, so its live meeting counts once, via the live list.
     expect(
       homeMeetingsTodayCount([event({ cancelledAt: '2026-12-07T09:00:00.000Z', meetingId: 'mtg-a' })], [
         { id: 'mtg-a' },
