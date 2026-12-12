@@ -59,6 +59,14 @@ impl ConferenceProvisioner for MeetingsConferenceProvisioner {
         Box::pin(async move { provision_impl(self, request).await })
     }
 
+    fn sync_roster<'a>(
+        &'a self,
+        meeting_id: Uuid,
+        request: ProvisionConferenceRequest,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move { sync_roster_impl(&self.pool, meeting_id, request).await })
+    }
+
     fn cancel<'a>(
         &'a self,
         org_id: Uuid,
@@ -80,11 +88,30 @@ struct LockedMeeting {
     id: Uuid,
     status: String,
     host_user_id: Uuid,
+    org_id: Option<Uuid>,
+    calendar_event_id: Option<Uuid>,
+    cancelled_stamp: bool,
     is_lobby_enabled: bool,
     livekit_room_name: String,
     reap_epoch: i32,
     started_at_ms: Option<i64>,
     now_ms: i64,
+}
+
+fn locked_meeting_from_row(row: &sqlx::postgres::PgRow) -> Result<LockedMeeting, ConferenceError> {
+    Ok(LockedMeeting {
+        id: row.try_get("id").map_err(db_err)?,
+        status: row.try_get("status").map_err(db_err)?,
+        host_user_id: row.try_get("host_user_id").map_err(db_err)?,
+        org_id: row.try_get("org_id").map_err(db_err)?,
+        calendar_event_id: row.try_get("calendar_event_id").map_err(db_err)?,
+        cancelled_stamp: row.try_get("cancelled_stamp").map_err(db_err)?,
+        is_lobby_enabled: row.try_get("is_lobby_enabled").map_err(db_err)?,
+        livekit_room_name: row.try_get("livekit_room_name").map_err(db_err)?,
+        reap_epoch: row.try_get("reap_epoch").map_err(db_err)?,
+        started_at_ms: row.try_get("started_at_ms").map_err(db_err)?,
+        now_ms: row.try_get("now_ms").map_err(db_err)?,
+    })
 }
 
 struct ExistingParticipant {
@@ -95,10 +122,11 @@ struct ExistingParticipant {
     is_connected: bool,
 }
 
-async fn provision_impl(
-    provisioner: &MeetingsConferenceProvisioner,
-    request: ProvisionConferenceRequest,
-) -> Result<ConferenceLink, ConferenceError> {
+/// Validates a provision or sync request and normalizes its roster: the trimmed title, the
+/// sorted attendee ids without nils or the host, and every member id whose row must be locked.
+fn normalize_request(
+    request: &ProvisionConferenceRequest,
+) -> Result<(String, Vec<Uuid>, Vec<Uuid>), ConferenceError> {
     if request.org_id.is_nil() {
         return Err(ConferenceError::Invalid(
             "org_id must not be nil".to_owned(),
@@ -123,7 +151,8 @@ async fn provision_impl(
 
     let mut attendees: Vec<Uuid> = request
         .attendee_user_ids
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|id| !id.is_nil() && *id != request.host_user_id)
         .collect();
     attendees.sort();
@@ -133,6 +162,14 @@ async fn provision_impl(
     member_ids.push(request.host_user_id);
     member_ids.sort();
     member_ids.dedup();
+    Ok((title, attendees, member_ids))
+}
+
+async fn provision_impl(
+    provisioner: &MeetingsConferenceProvisioner,
+    request: ProvisionConferenceRequest,
+) -> Result<ConferenceLink, ConferenceError> {
+    let (title, attendees, member_ids) = normalize_request(&request)?;
 
     let mut tx = provisioner.pool.begin().await.map_err(db_err)?;
 
@@ -223,6 +260,85 @@ async fn provision_impl(
     })
 }
 
+/// The roster sync behind a calendar edit: reconciles an existing meeting only, in the same
+/// lock order as `provision` (org members FOR SHARE sorted, then the meeting, then participants).
+/// A missing, ended, other-org or wrong-event meeting, one stamped by a whole-event cancel, or
+/// one with another host is left untouched, and nothing is ever created here. The host's role
+/// and activity are intentionally not checked, unlike `provision`.
+async fn sync_roster_impl(
+    pool: &PgPool,
+    meeting_id: Uuid,
+    request: ProvisionConferenceRequest,
+) -> Result<(), ConferenceError> {
+    let (title, attendees, member_ids) = normalize_request(&request)?;
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+
+    let active_members = find_active_org_members(&mut tx, request.org_id, &member_ids, true)
+        .await
+        .map_err(meeting_err)?;
+    let active_attendees: Vec<(Uuid, OrgRole)> = attendees
+        .iter()
+        .filter_map(|uid| active_members.get(uid).map(|role| (*uid, *role)))
+        .collect();
+
+    let maybe_row = sqlx::query(
+        "SELECT id, status, host_user_id, org_id, calendar_event_id, \
+                (cancelled_at IS NOT NULL) AS cancelled_stamp, \
+                is_lobby_enabled, livekit_room_name, reap_epoch, \
+                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
+                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
+         FROM meetings \
+         WHERE id = $1 \
+         FOR UPDATE",
+    )
+    .bind(meeting_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some(row) = maybe_row else {
+        return Ok(());
+    };
+    let meeting = locked_meeting_from_row(&row)?;
+    if meeting.org_id != Some(request.org_id)
+        || meeting.status == "ended"
+        || meeting.cancelled_stamp
+        || meeting.calendar_event_id != Some(request.calendar_event_id)
+        || meeting.host_user_id != request.host_user_id
+    {
+        return Ok(());
+    }
+
+    let org = OrgId::new(request.org_id).map_err(internal_err)?;
+    let meeting_obj = ObjectRef::new(
+        ObjectType::new("meeting").map_err(internal_err)?,
+        meeting.id,
+    )
+    .map_err(internal_err)?;
+    let participant_rel = Relation::new("participant").map_err(internal_err)?;
+    let ctx = AuditContext {
+        actor: Actor::new(ActorType::User, request.host_user_id).map_err(internal_err)?,
+        request_id: None,
+    };
+
+    sync_existing_roster(
+        &mut tx,
+        &meeting,
+        request.org_id,
+        &title,
+        &active_attendees,
+        org,
+        &ctx,
+        &meeting_obj,
+        &participant_rel,
+    )
+    .await?;
+
+    tx.commit().await.map_err(db_err)?;
+    Ok(())
+}
+
 async fn insert_or_lock_meeting(
     tx: &mut Transaction<'_, Postgres>,
     org_id: Uuid,
@@ -252,7 +368,9 @@ async fn insert_or_lock_meeting(
         .map_err(db_err)?;
 
         let maybe_row = sqlx::query(
-            "SELECT id, status, host_user_id, is_lobby_enabled, livekit_room_name, reap_epoch, \
+            "SELECT id, status, host_user_id, org_id, calendar_event_id, \
+                    (cancelled_at IS NOT NULL) AS cancelled_stamp, \
+                    is_lobby_enabled, livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
              FROM meetings \
@@ -266,17 +384,8 @@ async fn insert_or_lock_meeting(
         .map_err(db_err)?;
 
         if let Some(row) = maybe_row {
-            let id: Uuid = row.try_get("id").map_err(db_err)?;
-            let locked = LockedMeeting {
-                id,
-                status: row.try_get("status").map_err(db_err)?,
-                host_user_id: row.try_get("host_user_id").map_err(db_err)?,
-                is_lobby_enabled: row.try_get("is_lobby_enabled").map_err(db_err)?,
-                livekit_room_name: row.try_get("livekit_room_name").map_err(db_err)?,
-                reap_epoch: row.try_get("reap_epoch").map_err(db_err)?,
-                started_at_ms: row.try_get("started_at_ms").map_err(db_err)?,
-                now_ms: row.try_get("now_ms").map_err(db_err)?,
-            };
+            let locked = locked_meeting_from_row(&row)?;
+            let id = locked.id;
             return Ok((locked, id == candidate_id));
         }
     }
