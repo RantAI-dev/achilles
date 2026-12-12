@@ -596,8 +596,9 @@ input[type='number']::-webkit-outer-spin-button {
     font-size: 16px;
   }
 
-  /* Pages scroll on under the floating tab bar; this spacer lets their last row clear it. */
-  [data-phone-tabbar] main :is(.overflow-y-auto, .overflow-auto)::after {
+  /* Pages scroll on under the floating tab bar; this spacer lets their last row clear it.
+     A scroller capped with max-h-* is an inline list (suggestions, pickers), never the page. */
+  [data-phone-tabbar] main :is(.overflow-y-auto, .overflow-auto):not([class*='max-h-'])::after {
     content: '';
     display: block;
     flex-shrink: 0;

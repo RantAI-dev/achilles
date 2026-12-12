@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
+import { CURRENT_USER_ID } from '../../../data/seedData';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { PHONE_QUERY } from '../../../lib/phone';
 import { AchillesProvider } from '../../../store/AchillesContext';
@@ -26,10 +27,10 @@ function setPhone(phone: boolean) {
     }) as MediaQueryList);
 }
 
-function mountShell(path: string) {
+function mountShell(path: string, modules = MODULES) {
   window.history.replaceState(null, '', path);
   return render(
-    <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={MODULES} migrated={MODULES}>
+    <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={modules} migrated={modules}>
       <AchillesProvider dataSource={seedWorkspaceDataSource}>
         <TooltipProvider>
           <AchillesShell />
@@ -43,6 +44,7 @@ const tabBar = () => screen.queryByRole('navigation', { name: 'Primary navigatio
 
 afterEach(() => {
   window.matchMedia = originalMatchMedia;
+  window.localStorage.clear();
 });
 
 describe('phone shell', () => {
@@ -111,6 +113,41 @@ describe('phone shell', () => {
     for (const name of ['Home', 'Calendar', 'Chat', 'Mail', 'Tasks']) {
       expect(within(sheet).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
     }
+  });
+
+  it('leaves apps hidden on the rail out of the tab bar, and still lists them under More', async () => {
+    setPhone(true);
+    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: ['chat', 'calendar', 'mail', 'tasks'], hidden: ['chat'] }));
+    mountShell('/home');
+    const tabs = within(tabBar() as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '');
+    expect(tabs.some((name) => name.startsWith('Chat'))).toBe(false);
+    await userEvent.click(screen.getByLabelText(/^More apps/));
+    expect(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Chat/ })).toBeTruthy();
+  });
+
+  it('closes when Docs is picked in it, and opens again from Docs', async () => {
+    setPhone(true);
+    mountShell('/mail', [...MODULES, 'docs']);
+    // The open drawer is modal and hides the page behind it from the accessibility tree.
+    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
+    fireEvent.click(opener());
+    const drawer = await screen.findByRole('dialog');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Profile, theme and persona switcher' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
+    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
+    fireEvent.click(opener());
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(opener().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('New Space closes the drawer and leaves its dialog on the page', async () => {
+    setPhone(true);
+    mountShell('/workspace', [...MODULES, 'workspace']);
+    fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'New Space' }));
+    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
+    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
+    expect(await screen.findByRole('dialog', { name: 'Create Space' })).toBeTruthy();
   });
 
   it('holds the chat list open on a phone, since the list is the page', () => {

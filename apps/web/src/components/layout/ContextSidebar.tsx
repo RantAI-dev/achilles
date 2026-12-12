@@ -26,7 +26,7 @@ import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/use
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
-import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
+import { SidebarCreateSpaceDialog } from './SidebarCreateSpaceDialog';
 import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
 import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSection';
 import { AdminSidebarSection } from './AdminSidebarSection';
@@ -68,7 +68,12 @@ import {
 } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 
-export const ContextSidebar: React.FC<{ className?: string; sheet?: boolean }> = ({ className, sheet = false }) => {
+export const ContextSidebar: React.FC<{
+  className?: string;
+  sheet?: boolean;
+  /** The phone's drawer closes on this tap and unmounts the sidebar, so it shows the dialog itself. */
+  onNewSpace?: () => void;
+}> = ({ className, sheet = false, onNewSpace }) => {
   const {
     activeModule: liveModule,
     sidebarOpen,
@@ -548,6 +553,7 @@ export const ContextSidebar: React.FC<{ className?: string; sheet?: boolean }> =
                 {canEditBase && (
                   <SidebarSectionAddButton
                     tooltip="New Table"
+                    opensInline
                     onClick={() => setAddingBaseTable(true)}
                   />
                 )}
@@ -694,7 +700,7 @@ export const ContextSidebar: React.FC<{ className?: string; sheet?: boolean }> =
               {canCreateSpaceHere && (
                 <SidebarSectionAddButton
                   tooltip="New Space"
-                  onClick={() => setCreateSpaceOpen(true)}
+                  onClick={onNewSpace ?? (() => setCreateSpaceOpen(true))}
                 />
               )}
             </div>
@@ -740,15 +746,7 @@ export const ContextSidebar: React.FC<{ className?: string; sheet?: boolean }> =
               })}
             </div>
           </div>
-          <CreateSpaceDialog
-            open={createSpaceOpen}
-            onOpenChange={setCreateSpaceOpen}
-            onCreated={(created) => {
-              setSelectedSpaceId(created.id);
-              setDriveSection('wiki');
-              setActiveAssetId(null);
-            }}
-          />
+          <SidebarCreateSpaceDialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} />
         </div>
       )}
 
