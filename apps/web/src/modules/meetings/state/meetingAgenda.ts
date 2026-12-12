@@ -8,17 +8,21 @@ import { startOfDayInstant, toWireInstant } from '../../../lib/zonedTime';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 
 /**
- * The fallback events window: at most `MAX_WINDOW_DAYS` (the server's limit) around today,
- * however old the meeting or its series is. A series created long ago still has a live
- * occurrence near today for the caller the fallback serves.
+ * The events window that can hold a meeting's calendar event, at most `MAX_WINDOW_DAYS` long (the
+ * server's limit). A linked event the caller cannot read is a series whose occurrence near today invited
+ * them, so that search is centred on today. A meeting with no linked event books its event on or after the
+ * day it was created, so that search starts a week before `createdAt`.
  */
-export function agendaFallbackWindow(
+export function agendaWindowFor(
+  unlinkedCreatedAt: string | undefined,
   todayIso: string,
   timeZone: string
 ): { fromAt: string; toAt: string } {
-  const beforeDays = Math.floor(MAX_WINDOW_DAYS / 2);
-  const fromDay = addDays(todayIso, -beforeDays);
-  const toDay = addDays(todayIso, MAX_WINDOW_DAYS - beforeDays);
+  const createdDay = unlinkedCreatedAt?.slice(0, 10);
+  const fromDay = createdDay
+    ? addDays(createdDay < todayIso ? createdDay : todayIso, -7)
+    : addDays(todayIso, -Math.floor(MAX_WINDOW_DAYS / 2));
+  const toDay = addDays(fromDay, MAX_WINDOW_DAYS - 1);
   return {
     fromAt: toWireInstant(startOfDayInstant(fromDay, timeZone) ?? new Date()),
     toAt: toWireInstant(startOfDayInstant(toDay, timeZone) ?? new Date()),
@@ -34,7 +38,8 @@ export function agendaFallbackWindow(
 export function useVisibleMeetingEvent(meeting: MeetingDetail | undefined): EventResponse | undefined {
   const timeZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const linkedEventId = meeting?.calendarEventId ?? null;
-  const window = useMemo(() => agendaFallbackWindow(getTodayIso(), timeZone), [timeZone]);
+  const unlinkedCreatedAt = linkedEventId === null ? meeting?.createdAt : undefined;
+  const window = useMemo(() => agendaWindowFor(unlinkedCreatedAt, getTodayIso(), timeZone), [unlinkedCreatedAt, timeZone]);
 
   const linked = useCalendarEvent(linkedEventId, { enabled: meeting !== undefined });
   const fallbackEnabled =
@@ -43,7 +48,8 @@ export function useVisibleMeetingEvent(meeting: MeetingDetail | undefined): Even
 
   if (!meeting) return undefined;
   if (linkedEventId !== null && linked.data !== undefined) return linked.data;
-  return events.find((ev) => achillesConferenceOf(ev.conference)?.meetingId === meeting.id);
+  const matches = events.filter((ev) => achillesConferenceOf(ev.conference)?.meetingId === meeting.id);
+  return matches.find((ev) => ev.agendaDocId) ?? matches[0];
 }
 
 /** The agenda doc of the calendar event behind a meeting, by its visible event when there is one. */

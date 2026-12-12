@@ -16,7 +16,7 @@ import { addDays, getTodayIso } from '../../../lib/schedule';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { MeetingsModule } from '../MeetingsModule';
-import { agendaFallbackWindow } from '../state/meetingAgenda';
+import { agendaWindowFor } from '../state/meetingAgenda';
 import { setActiveMeetingId } from '../state/meetingsNav';
 
 const ALEX_ID = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
@@ -72,9 +72,12 @@ afterEach(async () => {
 });
 
 describe('meeting agenda fallback', () => {
-  it('the fallback window around today spans at most 93 days', () => {
-    const window = agendaFallbackWindow('2027-01-15', 'UTC');
-    expect(Date.parse(window.toAt) - Date.parse(window.fromAt)).toBe(93 * 86_400_000);
+  it('the window stays inside the 93-day limit and starts at the creation day of an unlinked meeting', () => {
+    const days = (w: { fromAt: string; toAt: string }) => (Date.parse(w.toAt) - Date.parse(w.fromAt)) / 86_400_000;
+    const aroundToday = agendaWindowFor(undefined, '2027-01-15', 'UTC');
+    expect([aroundToday.fromAt.slice(0, 10), days(aroundToday)]).toEqual(['2026-11-30', 92]);
+    const unlinked = agendaWindowFor('2026-06-01T08:00:00.000Z', '2027-01-15', 'UTC');
+    expect([unlinked.fromAt.slice(0, 10), days(unlinked)]).toEqual(['2026-05-25', 92]);
   });
 
   it('finds the agenda through the one visible occurrence of a 200-day-old series', async () => {

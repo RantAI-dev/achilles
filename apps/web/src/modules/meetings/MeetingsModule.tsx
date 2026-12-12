@@ -246,7 +246,7 @@ export const MeetingsModule: React.FC = () => {
         )
       }
       onAddPeople={canAddPeople ? () => setAddPeopleOpen(true) : undefined}
-      onOpenCalendarEvent={meeting.calendarEventId || visibleEvent ? openCalendarEvent : undefined}
+      onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
     />
   );
 

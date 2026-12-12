@@ -6,6 +6,7 @@ import { occurrenceKeyMs, splitRuleAt } from '../../lib/rrule/split';
 import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswers';
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
+import { isOwnAchillesLink } from './calendarSeriesMeetings';
 import {
   exceptionRecordOf,
   hasRule,
@@ -434,6 +435,7 @@ export function handleSeriesPatch(
   // the new series' conference; a row that dropped its meeting (null) or switched providers keeps
   // its stored value, except under a provisioning split, where a null row follows the new meeting.
   for (const ex of movedTombstones) {
+    if (isOwnAchillesLink(ex.conference, ex.id)) continue;
     if (isAchillesConference(ex.conference)) {
       ex.conference = next.conference ? { ...next.conference } : null;
     } else if (keepsOldLink && ex.kind !== 'ooo' && ex.conference === null) {
