@@ -91,6 +91,30 @@ export function guestRoomBaselineRefusal(
 }
 
 /**
+ * The raw guest guard the server runs when the path id or the body cannot be read at all
+ * (`guard_guest_event_json`): judged on the raw JSON alone, with no stored event to compare.
+ * A room or the rooms layer is an audited booking; a team, a teamId or a non-self attendee
+ * is refused quietly. Used for unreadable ids and unreadable bodies.
+ */
+export function guestRawBodyRefusal(
+  ctx: RequestContext,
+  caller: GuestCaller,
+  body: Record<string, unknown>,
+): Response | null {
+  if (caller.role !== 'guest') return null;
+  if (('roomId' in body && body.roomId !== null) || body.layer === 'rooms') {
+    return roomBlocked(ctx, caller, typeof body.roomId === 'string' ? body.roomId : null);
+  }
+  if (body.layer === 'team' || ('teamId' in body && body.teamId !== null)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  if (Array.isArray(body.attendeeIds) && body.attendeeIds.some((id) => id !== caller.userId)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  return null;
+}
+
+/**
  * The room-booking part of the guest rule alone, for checks that must run before a new rule
  * is parsed: adding or changing the room, or moving onto the rooms layer.
  */
