@@ -98,13 +98,14 @@ export function planSeriesSearch(master: EventResponse, viewerTimeZone: string, 
   const windows = Math.ceil(spanDays / SEARCH_WINDOW_DAYS);
   const searchEnd = addDays(todayIso, windows * SEARCH_WINDOW_DAYS);
   // A bounded rule expands in full; an open one far enough to hold an occurrence past the windows.
+  // Four intervals: a yearly 29 February skips three of them.
   const bounded = rule.count !== null || rule.until !== null;
   let span: Window | undefined;
   if (!bounded) {
     const window = spanWindow(
       start,
       todayIso,
-      windows * SEARCH_WINDOW_DAYS + 2 * intervalDays(rule.freq, rule.interval) + 62
+      windows * SEARCH_WINDOW_DAYS + 4 * intervalDays(rule.freq, rule.interval) + 62
     );
     if (!window) return null;
     span = window;

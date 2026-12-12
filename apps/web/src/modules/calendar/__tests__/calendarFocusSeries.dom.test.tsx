@@ -486,6 +486,22 @@ describe('calendar focus series resolution', () => {
     expect(useCalendarUiStore.getState().selectedDate).toBe('2028-12-13');
   });
 
+  it('opens the next 29 February of a yearly series', async () => {
+    setSystemTime(new Date('2028-03-10T09:00:00.000Z'));
+    const master = wednesdayMaster('2024-02-29', { rrule: 'FREQ=YEARLY' });
+    const rows = ['2024-02-29', '2028-02-29', '2032-02-29'].map((day) => occurrenceRow(day, { rrule: 'FREQ=YEARLY' }));
+    mountCalendar({
+      eventsById: { [STANDUP]: master },
+      handlers: { 'GET /v1/calendar/events': windowHandler(rows) },
+    });
+    await ready();
+
+    act(() => useCalendarUiStore.getState().focusCalendarEvent(STANDUP, null));
+
+    expect(await popoverOpen()).toBeTruthy();
+    expect(useCalendarUiStore.getState().selectedDate).toBe('2032-02-29');
+  });
+
   it('opens a focus that was set before the Calendar mounted', async () => {
     const sync = eventRow({ id: SYNC, title: 'Weekly product sync' });
     useCalendarUiStore.getState().focusCalendarEvent(SYNC, null);
