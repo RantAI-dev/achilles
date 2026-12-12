@@ -39,6 +39,7 @@ import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
 import { calendarNowInZone } from './calendarNow';
+import { useMinuteTick } from './useCalendarTodayIso';
 import { EventFormModal } from './EventFormModal';
 import { useCalendarFocus } from './useCalendarFocus';
 import { useViewedUser } from './useViewedUser';
@@ -66,7 +67,7 @@ export const CalendarModule: React.FC = () => {
 
   const {
     layers,
-    selectedDate,
+    selectedDate: pickedDate,
     setSelectedDate,
     viewMode,
     setViewMode,
@@ -97,6 +98,7 @@ export const CalendarModule: React.FC = () => {
     [calSettings.workStartHour, calSettings.workEndHour]
   );
   const todayIso = calendarNowInZone(Date.now(), ianaTimeZone).dateIso;
+  const selectedDate = pickedDate || todayIso;
 
   const holidayByDate = useMemo(() => {
     const map = new Map<string, CompanyHoliday>();
@@ -275,11 +277,7 @@ export const CalendarModule: React.FC = () => {
     `${String((localHour + tzOffset + 24) % 24).padStart(2, '0')}:00`;
   const timeColWidth = hasSecondaryTz ? '104px' : '60px';
 
-  const [nowMinuteTick, setNowMinuteTick] = useState(() => Math.floor(Date.now() / 60_000));
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMinuteTick(Math.floor(Date.now() / 60_000)), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const nowMinuteTick = useMinuteTick();
 
   const { nowIndicatorTopPx, roomsNowLeftPct, currentHourFloat } = useMemo(() => {
     void nowMinuteTick;
