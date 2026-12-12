@@ -27,7 +27,7 @@ function slotKey(roomId: string, startAtMs: number, endAtMs: number): string {
 
 function roomBlocked(ctx: RequestContext, caller: GuestCaller, roomId: string | null, message?: string): Response {
   const objectId = roomId !== null && parseUuid(roomId) !== null && roomId !== ZERO_UUID ? roomId : ZERO_UUID;
-  ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', objectId);
+  ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', objectId, { operation: 'event_update' });
   return errorResponse('permission_denied', ctx.requestId, message === undefined ? undefined : { message });
 }
 
