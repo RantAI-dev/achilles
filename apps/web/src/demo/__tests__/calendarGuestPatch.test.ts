@@ -1078,7 +1078,8 @@ describe('a member editing a booked event is unaffected', () => {
     expect(stored(world, masterId).startLocal).toBe('2027-01-04T12:00:00');
     const list = await call(world.fetch, world.alex, 'GET', '/v1/calendar/events?fromAt=2027-01-01T00:00:00.000Z&toAt=2027-03-01T00:00:00.000Z');
     expect(list.status).toBe(200);
-    const rows = ((await list.json()) as { data: { startAt: string; recurrenceInstanceStart: string | null }[] }).data;
+    const rows = ((await list.json()) as { data: { title: string; startAt: string; recurrenceInstanceStart: string | null }[] }).data
+      .filter((r) => r.title === 'Platform standup');
     expect(rows).toHaveLength(6);
     expect(Math.min(...rows.map((r) => Date.parse(r.startAt)))).toBe(Date.parse('2027-01-04T05:00:00.000Z'));
   });

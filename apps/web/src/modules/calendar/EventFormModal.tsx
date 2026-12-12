@@ -31,6 +31,7 @@ import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState, repeatStateFromRule, seriesStartDate } from './recurrenceRule';
 import { isExceptionRow, isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
 import { validateScopedRule } from './scopedPatch';
+import { seriesStartOfView, shiftSeriesStartForAll, startTouchedByForm } from './seriesStartShift';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
 import { useMasterSeries, useSeriesEdit } from './useSeriesEdit';
@@ -207,11 +208,10 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     : { kind: 'timed', startLocal, timeZone: ianaTimeZone, durationMinutes };
   // Only a master (not an exception row) carries a rule the form can edit.
   const storedRule = editingEvent && !editingEvent.seriesId ? (editingEvent.rrule ?? null) : null;
-  const startTouched =
-    editingEvent === null || isAllDay !== editingEvent.isAllDay ||
-    (isAllDay ? eventDate !== editingEvent.date || endDate !== editingEvent.endDate : startLocal !== editingEvent.startLocal || durationMinutes !== editingEvent.durationMinutes);
+  const startTouched = startTouchedByForm({ editingEvent, isAllDay, eventDate, endDate, startLocal, durationMinutes });
   // An exception row loads its master even with recurrence off: turning its meeting on needs the master's link.
   const masterSeries = useMasterSeries({ enabled: recurrenceOn || (editingEvent !== null && isExceptionRow(editingEvent)), open, editingEvent });
+  const shiftedAllStart = shiftSeriesStartForAll({ formStart, occurrenceStart: editingEvent ? seriesStartOfView(editingEvent) : null, masterStart: masterSeries.masterStart, touched: startTouched });
   /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
   const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
   const meetingInput = { want: wantMeeting, had: hadMeeting, master: masterSeries.master, masterError: masterSeries.isError, oldMasterId: editingEvent ? meetingTargetOf(editingEvent) : null };
@@ -223,7 +223,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
         ? repeatStateFromRule(storedRule, masterSeries.masterStart ? seriesStartDate(masterSeries.masterStart) : editingEvent.date, ianaTimeZone)
         : defaultRepeatState(prefill?.date || selectedDate || todayIso),
     start: formStart,
-    previewStart: editingEvent !== null && isSeriesOccurrence(editingEvent) && !startTouched ? (masterSeries.masterStart ?? formStart) : formStart,
+    previewStart: editingEvent !== null && isSeriesOccurrence(editingEvent) ? (shiftedAllStart ?? formStart) : formStart,
     hasRoom,
   });
   const showRepeat = recurrenceOn && (editingEvent === null || storedRule !== null);
@@ -233,6 +233,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     rule: repeat.rule,
     ruleChanged: repeat.changed,
     startTouched,
+    formStart,
     masterSeries,
   });
 
@@ -391,7 +392,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   const chooseScope = async (scope: SeriesScope) => {
     // The rule must parse against the start this scope sends, not just the form's start.
-    const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, masterStart: series.masterStart, hasRoom });
+    const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, occurrenceStart: series.occurrenceStart, masterStart: series.masterStart, hasRoom });
     if (problem) { setFormError(problem); series.setScopeOpen(false); return; }
     const plan = conferenceEditPlan({ ...meetingInput, scope });
     if (plan.refuse) { setFormError(plan.refuse); series.setScopeOpen(false); return; }

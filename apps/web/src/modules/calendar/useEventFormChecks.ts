@@ -73,6 +73,8 @@ export interface SeriesCheck {
   excludeEventId: string | null;
   editScope: string | null;
   instanceStart: string | null;
+  /** The timed series start the save sends, when it differs from the form's occurrence start. */
+  start?: { startLocal: string; timeZone: string; durationMinutes: number } | null;
 }
 
 interface UseEventFormChecksArgs {
@@ -147,9 +149,10 @@ export function useEventFormChecks({
 
   const availabilityBody = (targetRoomId: string, seriesArgs: SeriesCheck | null): RoomAvailabilityRequestBody => ({
     roomId: targetRoomId,
-    startLocal,
-    timeZone: ianaTimeZone,
-    durationMinutes,
+    // An "all" save sends the shifted series start, so the check must use that start too.
+    startLocal: seriesArgs?.start?.startLocal ?? startLocal,
+    timeZone: seriesArgs?.start?.timeZone ?? ianaTimeZone,
+    durationMinutes: seriesArgs?.start?.durationMinutes ?? durationMinutes,
     excludeEventId: seriesArgs ? seriesArgs.excludeEventId : editingEventId,
     ...(seriesArgs?.rrule ? { rrule: seriesArgs.rrule } : {}),
     ...(seriesArgs?.editScope ? { editScope: seriesArgs.editScope } : {}),
