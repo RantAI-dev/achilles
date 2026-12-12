@@ -121,6 +121,33 @@ async fn join_refused(svc: &MeetingService, fx: &Fixture, user_id: Uuid) -> Meet
 }
 
 #[tokio::test]
+async fn another_orgs_id_finds_no_row_and_answers_ended() {
+    let db = TestDb::new().await;
+    // Occurrence 0 is still running: the series stands and is open for its own org.
+    let fx = fixture(&db.pool, -30, 3, 60).await;
+    let now: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert!(
+        !fx.ended_at_ms(now).await,
+        "setup: the running series has not ended"
+    );
+
+    let other_org = insert_org(&fx.pool, "Other").await;
+    let other = fx
+        .port
+        .series_ended(other_org, fx.master_id, now)
+        .await
+        .unwrap();
+    assert!(
+        other,
+        "another org's id finds no row, which counts as ended"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn a_locked_meeting_whose_series_ended_answers_meeting_ended() {
     let db = TestDb::new().await;
     let gate_blocks = true;

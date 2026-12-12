@@ -98,8 +98,8 @@ async function moveThis(s: Setup, masterId: string, index: number, startLocal: s
   expect(res.status).toBe(200);
 }
 
-function ended(s: Setup, masterId: string, atMs: number): boolean {
-  return seriesEnded(s.store.calendar.events, ORG_ID, masterId, atMs);
+function ended(s: Setup, masterId: string, atMs: number, orgId?: string): boolean {
+  return seriesEnded(s.store.calendar.events, orgId ?? ORG_ID, masterId, atMs);
 }
 
 describe('seriesEnded exact edges on the demo transport', () => {
@@ -162,5 +162,13 @@ describe('seriesEnded exact edges on the demo transport', () => {
     const edge = Date.parse('2027-01-08T00:00:00.000Z');
     expect(ended(s, master.id, edge - 1)).toBe(false);
     expect(ended(s, master.id, edge)).toBe(true);
+  });
+
+  test("case 5: another organization's id finds no row and answers true", async () => {
+    const s = await setup();
+    const master = await dailySeries(s, 'FREQ=DAILY;COUNT=3');
+
+    expect(ended(s, master.id, at(0, 30))).toBe(false);
+    expect(ended(s, master.id, at(0, 30), 'org-another')).toBe(true);
   });
 });
