@@ -1,5 +1,5 @@
-// A meeting's agenda search window is anchored on the calendar zone's day: it reaches thirty days
-// past the zone's today, not the computer's.
+// The agenda search of a series meeting the caller reads through one occurrence is centred on today:
+// the calendar zone's today, not the computer's.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
@@ -16,7 +16,7 @@ const eventToAts: string[] = [];
 
 const meeting = {
   id: 'mtg-agenda',
-  calendarEventId: null,
+  calendarEventId: 'evt-series-not-readable',
   createdAt: '2026-12-11T10:00:00.000Z',
 } as unknown as MeetingDetail;
 
@@ -90,15 +90,15 @@ function clampMinuteInterval() {
 }
 
 describe('the meeting agenda search window', () => {
-  it('reaches thirty days past the calendar zone day, not the computer day', async () => {
-    // 2026-12-12T01:30Z is Saturday in UTC, still Friday 17:30 in Los Angeles: today+30 in the
-    // zone is 10 January, whose midnight is 08:00Z.
+  it('is centred on the calendar zone day, not the computer day', async () => {
+    // 2026-12-12T01:30Z is Saturday in UTC, still Friday 17:30 in Los Angeles: the window ends
+    // 46 days after the zone's today, on 26 January, whose midnight is 08:00Z.
     setSystemTime(new Date('2026-12-12T01:30:00.000Z'));
     mountHook();
 
     await waitFor(() => expect(eventToAts.length).toBeGreaterThan(0));
-    expect(eventToAts).toContain('2027-01-10T08:00:00.000Z');
-    expect(eventToAts).not.toContain('2027-01-11T08:00:00.000Z');
+    expect(eventToAts).toContain('2027-01-26T08:00:00.000Z');
+    expect(eventToAts).not.toContain('2027-01-27T08:00:00.000Z');
   });
 
   it('rolls the window over at the zone midnight without a remount', async () => {
@@ -107,10 +107,10 @@ describe('the meeting agenda search window', () => {
       // 07:55Z is 23:55 on 11 Dec in Los Angeles; at 08:05Z the zone day is the 12th.
       setSystemTime(new Date('2026-12-12T07:55:00.000Z'));
       mountHook();
-      await waitFor(() => expect(eventToAts).toContain('2027-01-10T08:00:00.000Z'));
+      await waitFor(() => expect(eventToAts).toContain('2027-01-26T08:00:00.000Z'));
 
       setSystemTime(new Date('2026-12-12T08:05:00.000Z'));
-      await waitFor(() => expect(eventToAts).toContain('2027-01-11T08:00:00.000Z'), { timeout: 4000 });
+      await waitFor(() => expect(eventToAts).toContain('2027-01-27T08:00:00.000Z'), { timeout: 4000 });
     } finally {
       restore();
     }
