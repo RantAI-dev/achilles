@@ -1,5 +1,6 @@
 import { canonicalRule, parseRule, type SeriesStart } from '../../lib/rrule';
 import { RULE_MESSAGES, isoWeekdayOf, seriesStartDate } from './recurrenceRule';
+import { addDays, daysBetween } from './seriesStartShift';
 
 // Moving an occurrence's date while leaving the repeat control untouched: "all events" and
 // "this and following events" move the rule with the date, as Google Calendar does. A weekly
@@ -13,7 +14,7 @@ export type RuleShift =
   | { kind: 'shifted'; rule: string }
   | { kind: 'refuse'; message: string };
 
-const REFUSE_MESSAGE = 'This repeat pattern cannot move with the new date. Change the repeat pattern instead.';
+export const REFUSE_MESSAGE = 'This repeat pattern cannot move with the new date. Change the repeat pattern instead.';
 
 const WEEKDAY_CODES = ['', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 const CODE_WEEKDAYS: Record<string, number> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 };
@@ -42,7 +43,11 @@ function shiftedFromRaw(raw: string, effectiveStart: SeriesStart): RuleShift {
   return { kind: 'shifted', rule: canonicalRule(parsed.rule) };
 }
 
-/** How `storedRule` follows a start moved from `occurrenceStart` to `effectiveStart`. */
+/**
+ * How `storedRule` follows a start moved from `occurrenceStart` to `effectiveStart`. Both dates
+ * are read as given, so callers pass the opened and moved dates in the series' own zone; this is
+ * the date the user moved the occurrence to, not the series start an "all" save may keep.
+ */
 export function shiftRuleForStart(
   storedRule: string,
   occurrenceStart: SeriesStart,
@@ -51,10 +56,30 @@ export function shiftRuleForStart(
   const occurrenceDate = seriesStartDate(occurrenceStart);
   const effectiveDate = seriesStartDate(effectiveStart);
   if (occurrenceDate === effectiveDate) return { kind: 'unchanged' };
-  if (parseRule(storedRule, effectiveStart, false, 'stored').ok) return { kind: 'unchanged' };
 
   const parts = ruleParts(storedRule);
   const freq = parts.get('FREQ');
+
+  // Moving onto a day the rule already has would silently drop the opened day (Thu to Mon in
+  // MO,TH), even though the stored rule parses against the new date. Refuse instead.
+  if (freq === 'WEEKLY' && parts.has('BYDAY')) {
+    const weekdays = (parts.get('BYDAY') as string).split(',').map((code) => CODE_WEEKDAYS[code]);
+    const occurrenceWeekday = isoWeekdayOf(occurrenceDate);
+    const newWeekday = isoWeekdayOf(effectiveDate);
+    if (weekdays.includes(occurrenceWeekday) && newWeekday !== occurrenceWeekday && weekdays.includes(newWeekday)) {
+      return { kind: 'refuse', message: REFUSE_MESSAGE };
+    }
+  }
+  if (freq === 'MONTHLY' && parts.has('BYMONTHDAY') && !parts.has('BYDAY')) {
+    const days = (parts.get('BYMONTHDAY') as string).split(',').map(Number);
+    const occurrenceDay = Number(occurrenceDate.slice(8, 10));
+    const newDay = Number(effectiveDate.slice(8, 10));
+    if (days.includes(occurrenceDay) && newDay !== occurrenceDay && days.includes(newDay)) {
+      return { kind: 'refuse', message: REFUSE_MESSAGE };
+    }
+  }
+
+  if (parseRule(storedRule, effectiveStart, false, 'stored').ok) return { kind: 'unchanged' };
 
   if (freq === 'WEEKLY' && parts.has('BYDAY')) {
     const weekdays = (parts.get('BYDAY') as string).split(',').map((code) => CODE_WEEKDAYS[code]);
@@ -82,10 +107,75 @@ export function shiftRuleForStart(
   return { kind: 'refuse', message: REFUSE_MESSAGE };
 }
 
+export type AllStartAdjustment =
+  | { kind: 'keep' }
+  | { kind: 'date'; date: string }
+  | { kind: 'refuse'; message: string };
+
+function addMonthsToDate(date: string, months: number, day: number): string | null {
+  const year = Number(date.slice(0, 4));
+  const monthIndex = year * 12 + (Number(date.slice(5, 7)) - 1) + months;
+  const targetYear = Math.floor(monthIndex / 12);
+  const targetMonth = (monthIndex % 12) + 1;
+  const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  if (day < 1 || day > daysInMonth) return null;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${targetYear}-${pad(targetMonth)}-${pad(day)}`;
+}
+
 /**
- * The rule a scoped save sends for `effectiveStart`: the built rule when the repeat control
- * changed, the shifted stored rule when the date moved under an untouched control, and null
- * (send nothing, the server keeps the stored rule) when the stored rule already fits.
+ * Where an "all" series start lands for a multi-day rule, given the opened occurrence date, the
+ * date the user moved it to, and the master date (all in the series' zone). A weekly start moves
+ * by the whole weeks in the move, plus the full move when the master sits on the opened weekday;
+ * a monthly start moves by the whole months, with its day replaced only in that same case. Other
+ * rules keep the plain shifted start. Refuses when the new day is already in the rule, or would
+ * land on a day the master's month does not have.
+ */
+export function allStartAdjustmentForRule(args: {
+  storedRule: string;
+  occurrenceDate: string;
+  formDate: string;
+  masterDate: string;
+}): AllStartAdjustment {
+  if (args.occurrenceDate === args.formDate) return { kind: 'keep' };
+  const parts = ruleParts(args.storedRule);
+  const freq = parts.get('FREQ');
+
+  if (freq === 'WEEKLY' && parts.has('BYDAY')) {
+    const weekdays = (parts.get('BYDAY') as string).split(',').map((code) => CODE_WEEKDAYS[code]);
+    if (weekdays.some((weekday) => weekday === undefined)) return { kind: 'refuse', message: REFUSE_MESSAGE };
+    if (new Set(weekdays).size < 2) return { kind: 'keep' };
+    const occurrenceWeekday = isoWeekdayOf(args.occurrenceDate);
+    if (!weekdays.includes(occurrenceWeekday)) return { kind: 'refuse', message: REFUSE_MESSAGE };
+    const newWeekday = isoWeekdayOf(args.formDate);
+    if (newWeekday !== occurrenceWeekday && weekdays.includes(newWeekday)) return { kind: 'refuse', message: REFUSE_MESSAGE };
+    if (isoWeekdayOf(args.masterDate) === occurrenceWeekday) return { kind: 'keep' };
+    const wholeWeeks = Math.trunc(daysBetween(args.occurrenceDate, args.formDate) / 7) * 7;
+    return { kind: 'date', date: addDays(args.masterDate, wholeWeeks) };
+  }
+
+  if (freq === 'MONTHLY' && parts.has('BYMONTHDAY') && !parts.has('BYDAY')) {
+    const days = (parts.get('BYMONTHDAY') as string).split(',').map(Number);
+    if (new Set(days).size < 2) return { kind: 'keep' };
+    const occurrenceDay = Number(args.occurrenceDate.slice(8, 10));
+    if (!days.includes(occurrenceDay)) return { kind: 'refuse', message: REFUSE_MESSAGE };
+    const newDay = Number(args.formDate.slice(8, 10));
+    if (newDay !== occurrenceDay && days.includes(newDay)) return { kind: 'refuse', message: REFUSE_MESSAGE };
+    const masterDay = Number(args.masterDate.slice(8, 10));
+    const targetDay = masterDay === occurrenceDay ? newDay : masterDay;
+    const months = (Number(args.formDate.slice(0, 4)) * 12 + Number(args.formDate.slice(5, 7))) - (Number(args.occurrenceDate.slice(0, 4)) * 12 + Number(args.occurrenceDate.slice(5, 7)));
+    const date = addMonthsToDate(args.masterDate, months, targetDay);
+    return date === null ? { kind: 'refuse', message: REFUSE_MESSAGE } : { kind: 'date', date };
+  }
+
+  return { kind: 'keep' };
+}
+
+/**
+ * The rule a scoped save sends when the occurrence moved to `effectiveStart` (the form date in
+ * the series' zone, which an "all" series start can differ from): the built rule when the repeat
+ * control changed, the shifted stored rule when the date moved under an untouched control, and
+ * null (send nothing, the server keeps the stored rule) when the stored rule already fits.
  */
 export function effectiveRuleForScope(args: {
   storedRule: string | null;
