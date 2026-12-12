@@ -3,7 +3,8 @@ import { MAX_WINDOW_DAYS } from '../../../api/clients/calendar';
 import type { EventResponse } from '../../../api/clients/calendar';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import { achillesConferenceOf, useCalendarEvent, useCalendarEvents } from '../../../api/queries/useCalendar';
-import { addDays, getTimezoneIana, getTodayIso } from '../../../lib/schedule';
+import { addDays, getTimezoneIana } from '../../../lib/schedule';
+import { calendarNowInZone } from '../../calendar/calendarNow';
 import { startOfDayInstant, toWireInstant } from '../../../lib/zonedTime';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 
@@ -39,7 +40,8 @@ export function useVisibleMeetingEvent(meeting: MeetingDetail | undefined): Even
   const timeZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const linkedEventId = meeting?.calendarEventId ?? null;
   const unlinkedCreatedAt = linkedEventId === null ? meeting?.createdAt : undefined;
-  const window = useMemo(() => agendaWindowFor(unlinkedCreatedAt, getTodayIso(), timeZone), [unlinkedCreatedAt, timeZone]);
+  const todayIso = calendarNowInZone(Date.now(), timeZone).dateIso;
+  const window = useMemo(() => agendaWindowFor(unlinkedCreatedAt, todayIso, timeZone), [unlinkedCreatedAt, todayIso, timeZone]);
 
   const linked = useCalendarEvent(linkedEventId, { enabled: meeting !== undefined });
   const fallbackEnabled =

@@ -4,7 +4,9 @@ import { useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Select } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
-import { getStartTimeOptions, getTodayIso } from '../../lib/schedule';
+import { getStartTimeOptions, getTimezoneIana } from '../../lib/schedule';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
+import { calendarNowInZone } from '../calendar/calendarNow';
 import type { CompanyHoliday } from '../../types/achilles';
 
 interface NewMeetingCalendarFieldsProps {
@@ -33,6 +35,7 @@ export const NewMeetingCalendarFields: React.FC<NewMeetingCalendarFieldsProps> =
 }) => {
   const calSettings = useOrgCalendarSettings();
   const { workStartHour, workEndHour } = calSettings;
+  const zoneToday = calendarNowInZone(Date.now(), getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone))).dateIso;
   const startTimeOptions = useMemo(
     () => getStartTimeOptions(workStartHour, workEndHour),
     [workStartHour, workEndHour]
@@ -52,7 +55,7 @@ export const NewMeetingCalendarFields: React.FC<NewMeetingCalendarFieldsProps> =
             <DatePicker
               value={date}
               onValueChange={onDateChange}
-              minDate={getTodayIso()}
+              minDate={zoneToday}
               disabled={isInstant}
               weekStartsOn={calSettings.weekStartsOn}
               workingDays={calSettings.workingDays}
