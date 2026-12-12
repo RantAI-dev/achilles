@@ -121,18 +121,19 @@ export function guestPatchRefusal(
   if (caller.role !== 'guest') return null;
   const roomErr = guestRoomOrLayerRefusal(ctx, caller, base, v);
   if (roomErr) return roomErr;
-  if (v.roomId !== null) {
-    const held = heldSlots(ctx, caller.orgId, base);
-    if (spans.some((s) => !held.has(slotKey(v.roomId!, s.startAtMs, s.endAtMs)))) {
-      return roomBlocked(ctx, caller, v.roomId, rebooked ? REBOOKED_MESSAGE : undefined);
-    }
-  }
+  // The unaudited refusals run before the audited slot rebuild, as the server judges them first.
   if (v.layer === 'team' && base.layer !== 'team') return errorResponse('permission_denied', ctx.requestId);
   if (v.teamId !== null && v.teamId !== base.teamId) return errorResponse('permission_denied', ctx.requestId);
   // Widening a private team event to default visibility is refused like adding a team; narrowing stays allowed.
   if (v.layer === 'team' && v.visibility === 'default' && base.visibility !== 'default') return errorResponse('permission_denied', ctx.requestId);
   const previousAttendees = new Set(base.attendees.map((a) => a.userId));
   if (v.attendeeIds.some((id) => !previousAttendees.has(id))) return errorResponse('permission_denied', ctx.requestId);
+  if (v.roomId !== null) {
+    const held = heldSlots(ctx, caller.orgId, base);
+    if (spans.some((s) => !held.has(slotKey(v.roomId!, s.startAtMs, s.endAtMs)))) {
+      return roomBlocked(ctx, caller, v.roomId, rebooked ? REBOOKED_MESSAGE : undefined);
+    }
+  }
   return null;
 }
 
