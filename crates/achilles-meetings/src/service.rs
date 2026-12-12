@@ -715,12 +715,13 @@ async fn revert_idle_after_create_failure(
     let is_cancelled: bool = row.try_get("is_cancelled")?;
     if is_cancelled {
         // The calendar event was cancelled while this join was creating the room: the
-        // meeting ends for good instead of reverting to idle, and its room is deleted.
+        // meeting ends for good instead of reverting to idle, and its room is deleted. Nobody
+        // got in, so `started_at` is cleared and reads answer `event_cancelled`.
         let room_name: String = row.try_get("livekit_room_name")?;
         sqlx::query(
             "UPDATE meetings \
              SET status = 'ended', ended_at = now(), end_reason = 'empty', \
-                 empty_since = NULL, reap_epoch = reap_epoch + 1, updated_at = now() \
+                 started_at = NULL, empty_since = NULL, reap_epoch = reap_epoch + 1, updated_at = now() \
              WHERE id = $1",
         )
         .bind(meeting_id)
