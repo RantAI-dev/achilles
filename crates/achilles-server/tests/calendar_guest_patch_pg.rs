@@ -457,6 +457,26 @@ async fn booked_single_event(p: &GuestPatchPeople, pool: &PgPool) -> Uuid {
         .id
 }
 
+async fn roomless_single_event(p: &GuestPatchPeople, pool: &PgPool) -> Uuid {
+    use achilles_calendar::{CreateEvent, EventService};
+
+    EventService::new(pool.clone())
+        .create(
+            &p.organizer,
+            CreateEvent {
+                title: "Solo standup".to_owned(),
+                is_all_day: Some(false),
+                start_local: Some("2027-01-04T10:00:00".to_owned()),
+                time_zone: Some("Asia/Jakarta".to_owned()),
+                duration_minutes: Some(60),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id
+}
+
 /// Demotes the organizer to guest in the database and signs in fresh as the guest.
 async fn demote_and_sign_in(p: &GuestPatchPeople, pool: &PgPool, auth_svc: &AuthService) -> String {
     sqlx::query("UPDATE org_members SET role = 'guest' WHERE org_id = $1 AND user_id = $2")
@@ -745,10 +765,11 @@ async fn guest_patch_guard_ordering_is_kept_for_unreadable_requests() {
     db.finish().await;
 }
 
-/// A readable body whose field is invalid answers 400 from service validation, before the
-/// guest room check, even when it also names a room: no audit row, no change.
+/// The booking part is judged before validation: a readable body with another invalid
+/// field that also names a new room answers 403 with one audit row, as on main. The same
+/// invalid field without a booking request stays 400 with no audit row.
 #[tokio::test]
-async fn guest_patch_with_invalid_field_and_room_answers_400_without_audit() {
+async fn guest_patch_with_invalid_field_and_new_room_answers_403_with_audit() {
     let db = TestDb::new().await;
     assert_eq!(
         db.run(&["migrate"]).status.code(),
@@ -768,9 +789,21 @@ async fn guest_patch_with_invalid_field_and_room_answers_400_without_audit() {
     )
     .await;
     let (status, body) = error_body(res).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "permission_denied");
+    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 1);
+    let res = request(
+        &p.app,
+        &guest_cookie,
+        "PATCH",
+        &format!("/v1/calendar/events/{event_id}"),
+        Some(json!({ "title": "" })),
+    )
+    .await;
+    let (status, body) = error_body(res).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid_request");
-    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 0);
+    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 1);
     let res = request(
         &p.app,
         &guest_cookie,
@@ -782,5 +815,74 @@ async fn guest_patch_with_invalid_field_and_room_answers_400_without_audit() {
     let current = ok_json(res).await;
     assert_eq!(current["title"], "Booked standup");
     assert_eq!(current["roomId"], p.room_a.to_string());
+    db.finish().await;
+}
+
+/// The contract case: moving a roomless event onto the rooms layer is a booking refusal
+/// (403, one audit row), even though validation would reject the layer without a room.
+#[tokio::test]
+async fn guest_patch_rooms_layer_without_a_room_is_refused_and_audited_once() {
+    let db = TestDb::new().await;
+    assert_eq!(
+        db.run(&["migrate"]).status.code(),
+        Some(0),
+        "migrate failed"
+    );
+    let (p, auth_svc) = guest_patch_setup(&db).await;
+    let event_id = roomless_single_event(&p, &db.pool).await;
+    let guest_cookie = demote_and_sign_in(&p, &db.pool, &auth_svc).await;
+
+    let res = request(
+        &p.app,
+        &guest_cookie,
+        "PATCH",
+        &format!("/v1/calendar/events/{event_id}"),
+        Some(json!({ "layer": "rooms" })),
+    )
+    .await;
+    let (status, body) = error_body(res).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "permission_denied");
+    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 1);
+    let res = request(
+        &p.app,
+        &guest_cookie,
+        "GET",
+        &format!("/v1/calendar/events/{event_id}"),
+        None,
+    )
+    .await;
+    let current = ok_json(res).await;
+    assert_eq!(current["layer"], "personal");
+    assert_eq!(current["roomId"], Value::Null);
+    db.finish().await;
+}
+
+/// As on main and on POST in the contract: a malformed room id in a readable patch body
+/// is still a booking attempt (403, one audit row), judged before validation reads it.
+#[tokio::test]
+async fn guest_patch_malformed_room_id_is_refused_and_audited_once() {
+    let db = TestDb::new().await;
+    assert_eq!(
+        db.run(&["migrate"]).status.code(),
+        Some(0),
+        "migrate failed"
+    );
+    let (p, auth_svc) = guest_patch_setup(&db).await;
+    let event_id = roomless_single_event(&p, &db.pool).await;
+    let guest_cookie = demote_and_sign_in(&p, &db.pool, &auth_svc).await;
+
+    let res = request(
+        &p.app,
+        &guest_cookie,
+        "PATCH",
+        &format!("/v1/calendar/events/{event_id}"),
+        Some(json!({ "roomId": "not-a-uuid" })),
+    )
+    .await;
+    let (status, body) = error_body(res).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "permission_denied");
+    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 1);
     db.finish().await;
 }
