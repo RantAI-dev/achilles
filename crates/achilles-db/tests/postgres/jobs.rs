@@ -239,9 +239,10 @@ async fn effects(pool: &PgPool, job_id: Uuid) -> i64 {
         .unwrap()
 }
 
-/// `run_at - updated_at` in seconds: `run_at` counts from `clock_timestamp()` when the retry was
-/// written and `updated_at` is `now()` when the claim began, so this is at least the handler's run
-/// time plus its backoff, and a pause after the write does not change it.
+/// `run_at - updated_at` in seconds. `run_at` is the backoff after `clock_timestamp()` at the write
+/// and `updated_at` is the `now()` of the same transaction. That is the claim's transaction, so the
+/// handler's run time counts too, except after a panic or a lost commit, which a new transaction
+/// records. A pause after the write does not change it.
 async fn retry_delay_secs(pool: &PgPool, id: Uuid) -> f64 {
     sqlx::query_scalar(
         "SELECT extract(epoch FROM run_at - updated_at)::float8 FROM scheduled_jobs WHERE id = $1",
@@ -414,10 +415,11 @@ async fn a_retryable_error_backs_off_and_fails_at_ten_attempts() {
     );
     let (status, attempts, has_error, wait) = job_state(&db.pool, id).await;
     assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
-    // At least 1 s from the write, and at most 1 s from any later moment, however slow the machine.
+    // More than 1 s from the claim, and at most 1 s from any moment after the write, however slow
+    // the machine.
     let delay_secs = retry_delay_secs(&db.pool, id).await;
     assert!(
-        delay_secs >= 1.0 && wait <= 1.0,
+        delay_secs > 1.0 && wait <= 1.0,
         "first retry waits 1 s, got {delay_secs} s stored and {wait} s left"
     );
 
@@ -592,8 +594,8 @@ async fn a_handler_that_swallows_an_sql_error_is_retried_and_does_not_block_othe
     );
     let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
     assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
-    assert!(retry_delay_secs(&db.pool, poison).await >= 1.0);
-    // `fine` was due first, so the next claim takes it even when the retry is due again.
+    assert!(retry_delay_secs(&db.pool, poison).await > 1.0);
+    // `fine` was due before the retry is, so the next claim takes it even when both are due.
 
     assert_eq!(
         run_due_job(&db.pool, &reg).await.unwrap(),
@@ -672,7 +674,7 @@ async fn a_job_that_fails_after_its_caller_is_dropped_still_records_an_attempt()
         let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
         if attempts == 1 {
             assert_eq!((status.as_str(), has_error), ("pending", true));
-            assert!(retry_delay_secs(&db.pool, poison).await >= 1.0);
+            assert!(retry_delay_secs(&db.pool, poison).await > 1.0);
             break;
         }
         assert!(
@@ -709,8 +711,8 @@ async fn a_job_whose_commit_fails_records_an_attempt_and_does_not_block_other_or
     );
     let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
     assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
-    assert!(retry_delay_secs(&db.pool, poison).await >= 1.0);
-    // `fine` was due first, so the next claim takes it even when the retry is due again.
+    assert!(retry_delay_secs(&db.pool, poison).await > 1.0);
+    // `fine` was due before the retry is, so the next claim takes it even when both are due.
 
     assert_eq!(
         run_due_job(&db.pool, &reg).await.unwrap(),
