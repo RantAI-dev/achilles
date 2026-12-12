@@ -283,7 +283,9 @@ describe('guest PATCH of a single booked event', () => {
     await expectRefused(res, world, before, ROOM_ID);
   });
 
-  test('repeating the same room on the rooms layer with an invalid field answers 400, no audit', async () => {
+  // A field of the wrong type cannot be deserialized, so the raw guest guard answers before
+  // the stored event is compared: the named room is audited even when it is the stored one.
+  test('repeating the same room on the rooms layer with an unreadable field answers 403 audited', async () => {
     const world = await guestWorld();
     const id = await createBooked(world, {
       title: 'Design review',
@@ -295,8 +297,7 @@ describe('guest PATCH of a single booked event', () => {
     transfer(world, id);
     const before = blockedRows(world).length;
     const res = await patchGuest(world, id, { layer: 'rooms', roomId: ROOM_ID, title: 7 });
-    expect(res.status).toBe(400);
-    expect(blockedRows(world).length).toBe(before);
+    await expectRefused(res, world, before, ROOM_ID);
   });
 
   test('an unreadable event id with a room is refused and audited before the id is read', async () => {
@@ -983,6 +984,37 @@ describe('guest PATCH baseline ordering for a new room', () => {
     const before = blockedRows(world).length;
     const res = await patchGuest(world, exceptionId, { roomId: ROOM2_ID });
     await expectNoAudit(res, world, before, 409, 'conflict');
+  });
+
+  // A malformed scope value fails deserialization, so the raw guard answers 403 for the
+  // rooms layer before any scope check, as the contract suite pins.
+  test('a malformed editScope with the rooms layer answers 403 audited', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Platform standup',
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 7, layer: 'rooms' });
+    await expectNoAudit(res, world, before + 1, 403, 'permission_denied');
+    expect(blockedRows(world).at(-1)?.objectId).toBe('00000000-0000-0000-0000-000000000000');
+  });
+
+  test('a malformed editScope alone answers 400 with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Platform standup',
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 7 });
+    await expectNoAudit(res, world, before, 400, 'invalid_request');
   });
 
   test('a single event with editScope answers 400 with no audit', async () => {
