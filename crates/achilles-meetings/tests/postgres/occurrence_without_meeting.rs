@@ -1,18 +1,15 @@
-//! The occurrence join gate against PostgreSQL, with the real calendar implementation bound:
-//! an occurrence whose meeting was turned off for that occurrence alone is skipped like a
-//! between-occurrences join (the series meeting is not ended and stays joinable), later edits
-//! of it do not touch the series roster, and a tombstone relinked by a later add still
-//! refuses its slot.
+//! An occurrence whose meeting was turned off for that occurrence alone, against PostgreSQL
+//! with the real calendar implementation bound: the series meeting stays joinable in its
+//! slot (one cancelled occurrence never blocks it), later edits of it do not touch the
+//! series roster, and a tombstone relinked by a later add is joinable in its slot.
 
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::events::EditTarget;
-use achilles_calendar::{CreateEvent, EventService, PgConferenceOccurrences, UpdateEvent};
-use achilles_core::error::ApiError;
-use achilles_core::error_codes::ErrorCode;
-use achilles_core::meetings::{ConferenceOccurrences, ConferenceProvisioner, OccurrenceState};
-use achilles_meetings::{MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner};
+use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
+use achilles_core::meetings::{ConferenceProvisioner, ConferenceSeries};
+use achilles_meetings::{MediaPlane, MeetingService, MeetingsConferenceProvisioner};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -73,7 +70,7 @@ struct Fixture {
     calendar: EventService,
     calendar_caller: achilles_calendar::Caller,
     svc: MeetingService,
-    port: Arc<PgConferenceOccurrences>,
+    port: Arc<PgConferenceSeries>,
     master_id: Uuid,
     meeting_id: Uuid,
     keys: Vec<String>,
@@ -122,10 +119,10 @@ async fn fixture(pool: &PgPool, base_offset_min: i32, count: usize, duration_min
         .expect("meeting id is a string")
         .parse()
         .expect("meeting id is a uuid");
-    let port = Arc::new(PgConferenceOccurrences::new(pool.clone()));
+    let port = Arc::new(PgConferenceSeries::new(pool.clone()));
     let media = FakeMediaPlane::new();
-    let svc = make_service(pool.clone(), Some(media as Arc<dyn MediaPlane>))
-        .with_occurrences(port.clone());
+    let svc =
+        make_service(pool.clone(), Some(media as Arc<dyn MediaPlane>)).with_series(port.clone());
     Fixture {
         pool: pool.clone(),
         org,
@@ -224,10 +221,10 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn state_at(&self, offset_min: i32) -> OccurrenceState {
+    async fn ended_at(&self, offset_min: i32) -> bool {
         let at_ms = epoch_at(&self.pool, offset_min).await;
         self.port
-            .occurrence_at(self.org, self.master_id, at_ms)
+            .series_ended(self.org, self.master_id, at_ms)
             .await
             .unwrap()
     }
@@ -238,14 +235,6 @@ impl Fixture {
             .join_meeting(&who, self.meeting_id)
             .await
             .unwrap_or_else(|err| panic!("join by {user_id} should succeed, got {err:?}"));
-    }
-
-    async fn join_err(&self, user_id: Uuid) -> MeetingError {
-        let who = caller(self.org, user_id, OrgRole::Member);
-        self.svc
-            .join_meeting(&who, self.meeting_id)
-            .await
-            .expect_err("join should be refused")
     }
 }
 
@@ -266,16 +255,6 @@ async fn tombstone_meeting_id(pool: &PgPool, org: Uuid, master: Uuid) -> Uuid {
         .unwrap()
 }
 
-fn assert_occurrence_cancelled(err: &MeetingError) {
-    assert!(
-        matches!(err, MeetingError::MeetingOccurrenceCancelled),
-        "expected occurrence-cancelled, got {err:?}"
-    );
-    let api = ApiError::from(MeetingError::MeetingOccurrenceCancelled);
-    assert_eq!(api.code(), ErrorCode::MeetingOccurrenceCancelled);
-    assert_eq!(api.status(), 409);
-}
-
 #[tokio::test]
 async fn join_in_the_slot_of_an_occurrence_without_a_meeting_is_allowed_and_meeting_not_ended() {
     let db = TestDb::new().await;
@@ -284,7 +263,7 @@ async fn join_in_the_slot_of_an_occurrence_without_a_meeting_is_allowed_and_meet
     let dropped_id = fx.drop_this_meeting(1).await;
     assert_eq!(fx.meetings_for_event(dropped_id).await, 0);
     assert_eq!(fx.meeting_status().await, "idle");
-    assert_eq!(fx.state_at(-10).await, OccurrenceState::None);
+    assert!(!fx.ended_at(-10).await);
     fx.join_ok(fx.attendee).await;
     fx.join_ok(fx.host).await;
     assert_ne!(fx.meeting_status().await, "ended");
@@ -299,7 +278,7 @@ async fn the_next_occurrence_is_joinable_after_one_without_a_meeting() {
     // Occurrence 2 is moved to start in 10 minutes, so its early-join window covers now
     // while the meeting-less occurrence 1 is the current one.
     fx.move_this(2, wall_at(&db.pool, 10).await).await;
-    assert!(matches!(fx.state_at(0).await, OccurrenceState::Open { .. }));
+    assert!(!fx.ended_at(0).await);
     fx.join_ok(fx.attendee).await;
     assert_ne!(fx.meeting_status().await, "ended");
     db.finish().await;
@@ -313,7 +292,7 @@ async fn a_dropped_then_cancelled_occurrence_slot_stays_joinable() {
     fx.cancel_this(1).await;
     // The cancelled occurrence had no meeting, so cancelling it does not make the
     // series meeting stricter.
-    assert_eq!(fx.state_at(-10).await, OccurrenceState::None);
+    assert!(!fx.ended_at(-10).await);
     fx.join_ok(fx.attendee).await;
     fx.join_ok(fx.host).await;
     assert_ne!(fx.meeting_status().await, "ended");
@@ -321,7 +300,7 @@ async fn a_dropped_then_cancelled_occurrence_slot_stays_joinable() {
 }
 
 #[tokio::test]
-async fn a_tombstone_relinked_by_a_later_add_still_refuses_its_slot() {
+async fn a_tombstone_relinked_by_a_later_add_is_joinable_in_its_slot() {
     let db = TestDb::new().await;
     let mut fx = fixture(&db.pool, -1_460, 5, 60).await;
     let first_meeting = fx.meeting_id;
@@ -363,13 +342,11 @@ async fn a_tombstone_relinked_by_a_later_add_still_refuses_its_slot() {
         new_meeting
     );
 
-    assert!(matches!(
-        fx.state_at(-10).await,
-        OccurrenceState::Cancelled { .. }
-    ));
-    assert_occurrence_cancelled(&fx.join_err(fx.attendee).await);
-    assert_occurrence_cancelled(&fx.join_err(fx.host).await);
-    assert_eq!(fx.meeting_status().await, "idle");
+    // One cancelled occurrence never blocks the series link, relinked or not.
+    assert!(!fx.ended_at(-10).await);
+    fx.join_ok(fx.attendee).await;
+    fx.join_ok(fx.host).await;
+    assert_eq!(fx.meeting_status().await, "live");
     db.finish().await;
 }
 
