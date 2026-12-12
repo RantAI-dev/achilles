@@ -27,8 +27,7 @@ import {
   useUpdateNotificationSettings,
 } from '../../api/queries/useNotifications';
 import { useCalendarEvents } from '../../api/queries/useCalendar';
-import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
-import { startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
+import { getTimezoneIana } from '../../lib/schedule';
 import { todayEventsOf } from './todayEvents';
 import { openNotificationTarget } from '../../lib/notifications/targetNav';
 import { HomeNotificationRow } from './HomeNotificationRow';
@@ -50,7 +49,8 @@ import { CopilotMessageList } from '../../components/overlays/CopilotMessageList
 import { cn } from '../../lib/cn';
 import { useMeetingsList } from '../../api/queries/useMeetings';
 import { isListedMeeting } from '../meetings/state/listedMeetings';
-import { calendarNowInZone } from '../calendar/calendarNow';
+import { dayWindow } from './useHomeSchedule';
+import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import { isEnterToSend } from '../../lib/enterToSend';
 import {
   canViewAgent,
@@ -263,14 +263,8 @@ export const HomeModule: React.FC = () => {
 
   const primaryTimezone = useCalendarUiStore((s) => s.primaryTimezone);
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
-  const meetingsTodayIso = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
-  const todayWindow = useMemo(() => {
-    const today = getTodayIso();
-    const fromInstant = startOfDayInstant(today, primaryIanaTz) ?? new Date(`${today}T00:00:00Z`);
-    const nextDay = addDays(today, 1);
-    const toInstant = startOfDayInstant(nextDay, primaryIanaTz) ?? new Date(`${nextDay}T00:00:00Z`);
-    return { fromAt: toWireInstant(fromInstant), toAt: toWireInstant(toInstant) };
-  }, [primaryIanaTz]);
+  const meetingsTodayIso = useCalendarTodayIso(primaryIanaTz);
+  const todayWindow = useMemo(() => dayWindow(meetingsTodayIso, primaryIanaTz), [meetingsTodayIso, primaryIanaTz]);
   const { data: todayCalendarEvents = [] } = useCalendarEvents(todayWindow);
 
   const todayEvents = useMemo(

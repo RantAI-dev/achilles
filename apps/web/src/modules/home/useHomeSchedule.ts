@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 import type { EventResponse } from '../../api/clients/calendar';
 import { achillesConferenceOf, useCalendarEvents, type CalendarWindow } from '../../api/queries/useCalendar';
-import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
+import { addDays, getTimezoneIana } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { eventColorOf, type CalendarEventColor } from '../calendar/calendarMappers';
+import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 
 export interface ScheduleEvent {
   id: string;
@@ -45,6 +46,11 @@ function window(from: string, to: string, tz: string): CalendarWindow {
   const f = startOfDayInstant(from, tz) ?? new Date(`${from}T00:00:00Z`);
   const t = startOfDayInstant(to, tz) ?? new Date(`${to}T00:00:00Z`);
   return { fromAt: toWireInstant(f), toAt: toWireInstant(t) };
+}
+
+/** The instant window of the single day `dayIso` in `timeZone`: what a calendar query counts as that day. */
+export function dayWindow(dayIso: string, timeZone: string): CalendarWindow {
+  return window(dayIso, addDays(dayIso, 1), timeZone);
 }
 
 /**
@@ -102,9 +108,9 @@ export function buildHomeSchedule(
 /** The caller's meetings today, and the ones in the following two weeks, cancelled ones included. */
 export function useHomeSchedule(userId: string) {
   const tz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
-  const today = getTodayIso();
+  const today = useCalendarTodayIso(tz);
   const wins = useMemo(
-    () => ({ today: window(today, addDays(today, 1), tz), ahead: window(addDays(today, 1), addDays(today, 15), tz) }),
+    () => ({ today: dayWindow(today, tz), ahead: window(addDays(today, 1), addDays(today, 15), tz) }),
     [today, tz]
   );
   const { data: todayRaw = [] } = useCalendarEvents(wins.today, { includeCancelled: true });
