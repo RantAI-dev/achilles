@@ -18,7 +18,7 @@ import { ComposerPreview, HomeWidgetGallery } from './HomeWidgetGallery';
 import { HomeWidgetGrid } from './HomeWidgetGrid';
 import { HomeAgenda, HomeAgentActivity, HomeApprovals, HomeMonth, HomeProjects } from './HomeWidgetsExtra';
 import { TEMPLATES, WIDGETS, addWidget, placeWidgets, removeWidget, resizeWidget, tidyLayout, type PlacedWidget, type TemplateId, type WidgetId } from './homeLayout';
-import { homeMeetingsTodayCount } from './homeMeetingCount';
+import { homeMeetingsTodayCount, type HomeMeetingRow } from './homeMeetingCount';
 import { useHomePrefs } from './homePrefs';
 import { useHomeInbox } from './useHomeInbox';
 import { useHomeSchedule } from './useHomeSchedule';
@@ -32,6 +32,11 @@ interface HomeOverviewProps {
   assets: WorkspaceAsset[];
   scopedProject: TaskProject | null;
   liveMeetings: { id: string; title: string }[];
+  /** Every meeting the caller participates in, ended ones included, for the header count. */
+  meetings: readonly HomeMeetingRow[];
+  /** Today in the calendar zone (`meetingsTimeZone`), the day the header count means. */
+  meetingsTodayIso: string;
+  meetingsTimeZone: string;
   /** The Do not disturb and New buttons, already wired. */
   headerActions: React.ReactNode;
   /** The Copilot composer, shown by the Copilot widget. */
@@ -48,6 +53,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   assets,
   scopedProject,
   liveMeetings,
+  meetings,
+  meetingsTodayIso,
+  meetingsTimeZone,
   headerActions,
   composer,
 }) => {
@@ -230,7 +238,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               todayLabel={schedule.todayLabel}
               approvals={approvals.length}
               dueToday={dueTodayCount}
-              meetings={homeMeetingsTodayCount(schedule.today, liveMeetings)}
+              meetings={homeMeetingsTodayCount(schedule.today, meetings, meetingsTodayIso, meetingsTimeZone)}
               onOpen={setActiveModule}
             />
           )}

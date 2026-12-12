@@ -80,7 +80,7 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
     const view = render(<HomeSchedule {...props([])} />);
     expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Cancelled sync' })).toBeNull();
-    expect(homeMeetingsTodayCount(schedule.today, [])).toBe(0);
+    expect(homeMeetingsTodayCount(schedule.today, [], todayIso, 'UTC')).toBe(0);
 
     // The meeting is running behind the cancelled event: the focus card carries it, once.
     view.rerender(<HomeSchedule {...props([{ id: MEETING_ID, title: 'Cancelled sync' }])} />);
@@ -88,7 +88,23 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
     expect(screen.getAllByText('Cancelled sync')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(joined).toEqual([MEETING_ID]);
-    expect(homeMeetingsTodayCount(schedule.today, [{ id: MEETING_ID }])).toBe(1);
+    expect(
+      homeMeetingsTodayCount(
+        schedule.today,
+        [
+          {
+            id: MEETING_ID,
+            kind: 'scheduled',
+            status: 'live',
+            startedAt: startAt,
+            endedAt: null,
+            calendarEventId: 'ev-cancelled',
+          },
+        ],
+        todayIso,
+        'UTC'
+      )
+    ).toBe(1);
 
     // The meeting has ended: no Join, no focus, no count; the cancelled row remains.
     view.rerender(<HomeSchedule {...props([])} />);
@@ -96,7 +112,23 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
     expect(screen.queryByRole('heading', { name: 'Cancelled sync' })).toBeNull();
     expect(screen.getByText('Cancelled sync').className).toContain('line-through');
     expect(screen.getByText('Cancelled')).toBeTruthy();
-    expect(homeMeetingsTodayCount(schedule.today, [])).toBe(0);
+    expect(
+      homeMeetingsTodayCount(
+        schedule.today,
+        [
+          {
+            id: MEETING_ID,
+            kind: 'scheduled',
+            status: 'ended',
+            startedAt: startAt,
+            endedAt: endAt,
+            calendarEventId: 'ev-cancelled',
+          },
+        ],
+        todayIso,
+        'UTC'
+      )
+    ).toBe(0);
   });
 });
 
