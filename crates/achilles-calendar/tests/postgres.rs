@@ -50,6 +50,9 @@ mod series_noop_organizer;
 #[path = "postgres/guest_room_booking_audit.rs"]
 mod guest_room_booking_audit;
 
+#[path = "postgres/guest_edit_support.rs"]
+mod guest_edit_support;
+
 #[path = "postgres/guest_room_edit_keeps_booking.rs"]
 mod guest_room_edit_keeps_booking;
 
