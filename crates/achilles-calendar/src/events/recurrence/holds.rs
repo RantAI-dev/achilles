@@ -106,25 +106,26 @@ pub(crate) fn wanted_holds_for_series(
         .collect()
 }
 
-/// True when `wanted` holds a `(room, start, end)` slot that `current` does not hold, under
-/// any event row or instance key. A guest edit may never book a slot the series did not hold
-/// before the edit; re-holding the same slot under a new row (a split or an exception) is not
-/// a new booking. An unbounded series holds nothing materialized, so its wanted holds are
-/// empty and never book a new slot here; a room series must be bounded (`validate_room_rules`).
-#[must_use]
-pub(crate) fn books_new_slot(current: &[RoomHold], wanted: &[RoomHold]) -> bool {
-    wanted.iter().any(|w| {
-        !current
-            .iter()
-            .any(|c| c.room_id == w.room_id && c.start_at == w.start_at && c.end_at == w.end_at)
-    })
-}
-
 pub(crate) struct HoldDiff {
     pub to_delete: Vec<RoomHold>,
     pub to_insert: Vec<RoomHold>,
     /// Rooms to lock in ascending order; `true` means active-room check (`lock_active_room_for_booking`).
     pub rooms_to_lock: Vec<(Uuid, bool)>,
+}
+
+impl HoldDiff {
+    /// True when the wanted holds book a `(room, start, end)` slot the current holds did not,
+    /// under any event row or instance key: `rooms_to_lock` holds `true` for a room exactly
+    /// then. A guest edit may never book such a slot; re-holding the same slot under a new
+    /// row (a split or an exception) is not a new booking. An unbounded series holds nothing
+    /// materialized, so its wanted holds are empty and never book a new slot here; a room
+    /// series must be bounded (`validate_room_rules`).
+    #[must_use]
+    pub(crate) fn books_new_slot(&self) -> bool {
+        self.rooms_to_lock
+            .iter()
+            .any(|(_, needs_active)| *needs_active)
+    }
 }
 
 /// Computes `current - wanted`, `wanted - current`, and the rooms to lock in ascending `Uuid`
@@ -303,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn books_new_slot_ignores_the_holding_row_and_instance_key() {
+    fn hold_diff_books_new_slot_ignores_the_holding_row_and_instance_key() {
         let master = Uuid::from_u128(1);
         let exc = Uuid::from_u128(2);
         let room_a = Uuid::from_u128(10);
@@ -320,9 +321,9 @@ mod tests {
 
         // Same slot under the exception row: nothing new booked.
         let same_slot = vec![hold(exc, room_a, k0, ts("2027-01-04T04:00:00Z"))];
-        assert!(!books_new_slot(&current, &same_slot));
+        assert!(!compute_hold_diff(&current, &same_slot).books_new_slot());
         // Shortening and an unbounded wanted set book nothing new.
-        assert!(!books_new_slot(&current, &[]));
+        assert!(!compute_hold_diff(&current, &[]).books_new_slot());
         // A moved time, another room, or a longer end is a new slot.
         let moved = vec![hold(
             exc,
@@ -330,10 +331,10 @@ mod tests {
             ts("2027-01-04T05:00:00Z"),
             ts("2027-01-04T06:00:00Z"),
         )];
-        assert!(books_new_slot(&current, &moved));
+        assert!(compute_hold_diff(&current, &moved).books_new_slot());
         let other_room = vec![hold(exc, room_b, k0, ts("2027-01-04T04:00:00Z"))];
-        assert!(books_new_slot(&current, &other_room));
+        assert!(compute_hold_diff(&current, &other_room).books_new_slot());
         let longer = vec![hold(exc, room_a, k0, ts("2027-01-04T05:00:00Z"))];
-        assert!(books_new_slot(&current, &longer));
+        assert!(compute_hold_diff(&current, &longer).books_new_slot());
     }
 }

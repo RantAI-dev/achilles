@@ -33,7 +33,7 @@ use super::edit::{
     EditErr, insert_event_row, single_wanted_hold, timing_changed, update_event_row,
 };
 use super::holds::{
-    RoomHold, books_new_slot, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
+    RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
     lock_rooms_for_diff, wanted_holds_for_series,
 };
 use super::tombstones::{occurring_keys, sync_tombstone_attendees};
@@ -143,11 +143,10 @@ pub(super) async fn update_master_all(
         ),
         None => (single_wanted_hold(master.id, None, &valid), None),
     };
-    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+    let diff = compute_hold_diff(&current_holds, &wanted_holds);
+    if caller.is_guest() && diff.books_new_slot() {
         return Err(EditErr::GuestRoomBlocked(valid.room_id));
     }
-
-    let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
@@ -320,11 +319,10 @@ pub(super) async fn update_master_this(
         .cloned()
         .collect();
     wanted_holds.extend(single_wanted_hold(exception_id, Some(instance_ts), &valid));
-    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+    let diff = compute_hold_diff(&current_holds, &wanted_holds);
+    if caller.is_guest() && diff.books_new_slot() {
         return Err(EditErr::GuestRoomBlocked(valid.room_id));
     }
-
-    let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
@@ -571,11 +569,10 @@ pub(super) async fn update_master_following(
             .into_iter()
             .filter(|h| h.instance_key.is_none_or(|t| !reparented_keys.contains(&t))),
     );
-    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+    let diff = compute_hold_diff(&current_holds, &wanted_holds);
+    if caller.is_guest() && diff.books_new_slot() {
         return Err(EditErr::GuestRoomBlocked(valid.room_id));
     }
-
-    let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
