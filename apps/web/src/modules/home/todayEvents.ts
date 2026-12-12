@@ -12,7 +12,8 @@ export interface HomeTodayEvent {
 
 /**
  * The Home rail's today list, live only: it reads the default (non-inclusive) events query, and
- * filters cancelled rows out here too so a cancelled event never offers Join from Home.
+ * filters cancelled rows out here too so this list alone never offers Join for a cancelled
+ * event; the schedule widget still shows one behind a running meeting.
  */
 export function todayEventsOf(events: readonly EventResponse[], userId: string, tz: string): HomeTodayEvent[] {
   return events

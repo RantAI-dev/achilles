@@ -123,7 +123,8 @@ impl MeetingService {
         Ok(detail)
     }
 
-    /// Ends a meeting session (host only). Scheduled meetings reset to `idle`; instant end for good.
+    /// Ends a meeting session (host only). A scheduled meeting returns to `idle` unless its
+    /// event was cancelled, which ends it for good; instant end for good.
     pub async fn end_meeting(
         &self,
         caller: &Caller,

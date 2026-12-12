@@ -26,8 +26,9 @@ use crate::validation::MAX_TITLE_CHARS;
 
 const MAX_PROVISION_ATTEMPTS: usize = 3;
 
-/// Makes the scheduled meeting behind a calendar event or series, keeps its roster in step with the
-/// event's attendees, and ends it when the event is cancelled.
+/// Makes the scheduled meeting behind a calendar event or series, keeps its roster in step with
+/// the event's attendees, and applies a whole-event cancel: an idle meeting ends at once, while
+/// a live one is only stamped `cancelled_at` and ends at its next close.
 #[derive(Clone, Debug)]
 pub struct MeetingsConferenceProvisioner {
     pool: PgPool,

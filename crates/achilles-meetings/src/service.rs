@@ -288,7 +288,6 @@ impl MeetingService {
             let pre_row = sqlx::query(
                 "SELECT m.status, m.is_locked, m.is_lobby_enabled, mp.role, mp.admission_state, \
                         m.calendar_event_id, \
-                        trunc(extract(epoch FROM m.started_at) * 1000)::bigint AS started_at_ms, \
                         trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
                  FROM meetings m JOIN meeting_participants mp ON mp.meeting_id = m.id \
                  WHERE m.id = $1 AND m.org_id = $2 AND mp.participant_org_id = $2 AND mp.user_id = $3",
