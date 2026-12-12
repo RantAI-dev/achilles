@@ -179,6 +179,26 @@ describe('guest PATCH of a single booked event', () => {
     expect(stored(world, id).title).toBe('Design review');
   });
 
+  test('a blocked patch audit row carries the event_update operation', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { startLocal: '2027-01-04T11:00:00' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(blockedRows(world).at(-1)?.metadata).toEqual({ operation: 'event_update' });
+  });
+
+  test('a blocked create audit row carries the event_create operation', async () => {
+    const world = await guestWorld();
+    const before = blockedRows(world).length;
+    const res = await call(world.fetch, world.guest, 'POST', '/v1/calendar/events', {
+      title: 'Guest review',
+      roomId: ROOM_ID,
+      ...timed('2027-01-05T10:00:00'),
+    });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(blockedRows(world).at(-1)?.metadata).toEqual({ operation: 'event_create' });
+  });
+
   test('moving a booked event is refused as a room booking', async () => {
     const { world, id } = await singleWorld();
     const before = blockedRows(world).length;
