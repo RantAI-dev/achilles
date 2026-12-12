@@ -582,6 +582,61 @@ describe('recurring events in the Calendar form and views', () => {
     expect(availability[availability.length - 1].body).toMatchObject({ excludeEventId: MASTER, editScope: 'following', instanceStart: K0 });
   });
 
+  // The availability check must use the shifted series start an "all" save sends (the master
+  // date at the form's time), not the opened occurrence's date, before any scope is chosen.
+  it('checks availability at the shifted series start before a scope is chosen', async () => {
+    const { calls } = await setupRecurrence({
+      events: [{ ...occurrence(K0), roomId: ROOM_ID }, { ...occurrence(K1), roomId: ROOM_ID }],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ roomId: ROOM_ID })),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Start time' }));
+    await user.click(await screen.findByRole('option', { name: '11:00' }));
+
+    await waitFor(() => {
+      const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+      expect(availability[availability.length - 1]?.body).toMatchObject({
+        startLocal: '2026-12-07T11:00:00',
+        timeZone: 'UTC',
+        durationMinutes: 60,
+        excludeEventId: MASTER,
+        editScope: 'all',
+      });
+    });
+  });
+
+  it('rechecks availability at the shifted series start after a 409 on an "all" save', async () => {
+    const { calls } = await setupRecurrence({
+      events: [{ ...occurrence(K0), roomId: ROOM_ID }, { ...occurrence(K1), roomId: ROOM_ID }],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ roomId: ROOM_ID })),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => envelope(409, 'room_booking_conflict'),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Start time' }));
+    await user.click(await screen.findByRole('option', { name: '11:00' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    await waitFor(() => {
+      const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+      expect(availability[availability.length - 1]?.body).toMatchObject({
+        startLocal: '2026-12-07T11:00:00',
+        timeZone: 'UTC',
+        durationMinutes: 60,
+        excludeEventId: MASTER,
+        editScope: 'all',
+      });
+    });
+  });
+
   it('a room series clashing on one Wednesday names that Wednesday in the footer and marks its preview row', async () => {
     await setupRecurrence({
       handlers: {
