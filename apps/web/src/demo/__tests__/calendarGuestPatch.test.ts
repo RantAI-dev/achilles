@@ -5,6 +5,8 @@
 import { describe, expect, test } from 'bun:test';
 import calendarFixture from '../fixtures/calendar.json';
 import usersFixture from '../fixtures/users.json';
+import type { EventResponse } from '../../api/clients/calendar';
+import { scopedPatchRequest } from '../../modules/calendar/scopedPatch';
 import type { CalendarEventRecord } from '../calendarStore';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
@@ -960,6 +962,29 @@ describe('guest PATCH baseline ordering for a new room', () => {
     await expectNoAudit(res, world, before, 409, 'conflict');
   });
 
+  test('a live exception of a cancelled master answers 409 conflict with no audit', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const renamed = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      title: 'Moved one',
+    });
+    expect(renamed.status).toBe(200);
+    const exceptionId = ((await renamed.json()) as { id: string }).id;
+    transfer(world, masterId);
+    stored(world, masterId).cancelledAt = world.store.nowIso();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, exceptionId, { roomId: ROOM2_ID });
+    await expectNoAudit(res, world, before, 409, 'conflict');
+  });
+
   test('a single event with editScope answers 400 with no audit', async () => {
     const world = await guestWorld();
     const id = await createBooked(world, {
@@ -1020,5 +1045,41 @@ describe('a member editing a booked event is unaffected', () => {
     expect(stored(world, otherId).title).toBe('Other booking');
     expect(stored(world, otherId).roomId).toBe(ROOM_ID);
     expect(blockedRows(world).length).toBe(before);
+  });
+
+  // Saving a later occurrence for "all events" with a new time must keep the series start:
+  // the scoped patch shifts the form start back onto the master's date, so every occurrence
+  // stays and the count is unchanged.
+  test('saving the fifth occurrence with a new time for "all" keeps every occurrence', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const masterRes = await call(world.fetch, world.alex, 'GET', `/v1/calendar/events/${masterId}`);
+    expect(masterRes.status).toBe(200);
+    const master = (await masterRes.json()) as EventResponse;
+    const scoped = scopedPatchRequest({
+      body: { title: 'Platform standup', layer: 'personal', roomId: ROOM_ID, attendeeIds: [JORDAN.id], teamId: null, isAllDay: false, startLocal: '2027-02-01T12:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 90 },
+      row: { id: masterId, seriesId: null, rrule: master.rrule, recurrenceInstanceStart: K[4] },
+      scope: 'all',
+      rule: null,
+      ruleChanged: false,
+      master,
+      startTouched: true,
+      occurrenceStart: { kind: 'timed', startLocal: '2027-02-01T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 },
+    });
+    expect(scoped?.body).toMatchObject({ editScope: 'all', startLocal: '2027-01-04T12:00:00', durationMinutes: 90 });
+    const res = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${scoped!.id}`, scoped!.body);
+    expect(res.status).toBe(200);
+    expect(stored(world, masterId).startLocal).toBe('2027-01-04T12:00:00');
+    const list = await call(world.fetch, world.alex, 'GET', '/v1/calendar/events?fromAt=2027-01-01T00:00:00.000Z&toAt=2027-03-01T00:00:00.000Z');
+    expect(list.status).toBe(200);
+    const rows = ((await list.json()) as { data: { startAt: string; recurrenceInstanceStart: string | null }[] }).data;
+    expect(rows).toHaveLength(6);
+    expect(Math.min(...rows.map((r) => Date.parse(r.startAt)))).toBe(Date.parse('2027-01-04T05:00:00.000Z'));
   });
 });
