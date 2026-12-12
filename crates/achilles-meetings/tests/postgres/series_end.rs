@@ -9,13 +9,13 @@ use achilles_calendar::{CreateEvent, PgConferenceSeries, UpdateEvent};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::meetings::{AvailabilityError, BoxFuture, ConferenceSeries};
-use achilles_meetings::{MediaPlane, MeetingError, MeetingService};
+use achilles_meetings::{MediaPlane, MeetingError};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::cancel_live::calendar_svc;
-use super::occurrence_join::{Fixture, fixture, fixture_rrule, wall_at};
+use super::occurrence_join::{fixture, fixture_rrule, wall_at};
 use crate::pg::TestDb;
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
 
@@ -98,28 +98,6 @@ async fn idle_join_is_meeting_ended_when_every_occurrence_is_past() {
     db.finish().await;
 }
 
-/// The finished series of `idle_join_is_meeting_ended_when_every_occurrence_is_past` with the
-/// service to join through: `gate_blocks` binds the series port, whose answer refuses an idle
-/// join before the lock and admission checks. `false` is the gate reverted, so the join falls
-/// through to the locked and admission refusals.
-async fn finished_series_service(db: &TestDb, gate_blocks: bool) -> (Fixture, MeetingService) {
-    let fx = fixture(&db.pool, -4_460, 3, 60).await;
-    fx.cancel_this(2).await;
-    let media: Arc<dyn MediaPlane> = FakeMediaPlane::new();
-    let svc = if gate_blocks {
-        make_service(fx.pool.clone(), Some(media)).with_series(fx.port.clone())
-    } else {
-        make_service(fx.pool.clone(), Some(media))
-    };
-    (fx, svc)
-}
-
-async fn join_refused(svc: &MeetingService, fx: &Fixture, user_id: Uuid) -> MeetingError {
-    svc.join_meeting(&caller(fx.org, user_id, OrgRole::Member), fx.meeting_id)
-        .await
-        .expect_err("join should be refused")
-}
-
 #[tokio::test]
 async fn another_orgs_id_finds_no_row_and_answers_ended() {
     let db = TestDb::new().await;
@@ -150,12 +128,11 @@ async fn another_orgs_id_finds_no_row_and_answers_ended() {
 #[tokio::test]
 async fn a_locked_meeting_whose_series_ended_answers_meeting_ended() {
     let db = TestDb::new().await;
-    let gate_blocks = true;
-    let (fx, svc) = finished_series_service(&db, gate_blocks).await;
+    let fx = fixture(&db.pool, -4_460, 3, 60).await;
     fx.set_locked(true).await;
 
     // The series answer is judged under the row lock before the lock check.
-    let err = join_refused(&svc, &fx, fx.attendee).await;
+    let err = fx.join_err(fx.attendee).await;
     assert!(matches!(err, MeetingError::MeetingEnded), "got {err:?}");
     db.finish().await;
 }
@@ -163,8 +140,7 @@ async fn a_locked_meeting_whose_series_ended_answers_meeting_ended() {
 #[tokio::test]
 async fn a_pending_attendee_is_not_moved_to_waiting_by_an_ended_series() {
     let db = TestDb::new().await;
-    let gate_blocks = true;
-    let (fx, svc) = finished_series_service(&db, gate_blocks).await;
+    let fx = fixture(&db.pool, -4_460, 3, 60).await;
     sqlx::query("UPDATE meetings SET is_lobby_enabled = true WHERE id = $1")
         .bind(fx.meeting_id)
         .execute(&fx.pool)
@@ -179,7 +155,7 @@ async fn a_pending_attendee_is_not_moved_to_waiting_by_an_ended_series() {
     .await
     .unwrap();
 
-    let err = join_refused(&svc, &fx, fx.attendee).await;
+    let err = fx.join_err(fx.attendee).await;
     assert!(matches!(err, MeetingError::MeetingEnded), "got {err:?}");
     let adm: String = sqlx::query_scalar(
         "SELECT admission_state FROM meeting_participants \
