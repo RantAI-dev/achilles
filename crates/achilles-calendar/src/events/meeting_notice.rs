@@ -179,6 +179,27 @@ async fn cancel_delivered_notice(svc: &EventService, org_id: Uuid, pending: &Pen
     }
 }
 
+/// The store guard (D9): asks the bound open check, on this transaction's
+/// connection, whether the just-provisioned meeting is still open (neither
+/// ended nor stamped cancelled), with the calendar locks already held. The
+/// check locks the meeting FOR SHARE, so a settle running concurrently
+/// cannot end or stamp it after the check and before the store. Unbound
+/// means no check.
+pub(crate) async fn meeting_is_open(
+    svc: &EventService,
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<bool, super::error::CalendarError> {
+    match &svc.meeting_open_check {
+        None => Ok(true),
+        Some(check) => check
+            .is_open(conn, org_id, meeting_id)
+            .await
+            .map_err(super::error::CalendarError::from),
+    }
+}
+
 /// Delivers a `NotStored` notice at once for a meeting whose provision this
 /// request did not store (D10). The provision's own durable `NotStored` row
 /// is the safety net when this try fails. Logs and never fails the request.

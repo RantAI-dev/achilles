@@ -5,8 +5,9 @@ use std::sync::Arc;
 use achilles_audit::{AuditEvent, Outcome};
 use achilles_contacts::{Caller, ContactsError, Page};
 use achilles_core::error::FieldError;
-use achilles_core::meetings::{ConferenceProvisioner, NoopConferenceProvisioner};
+use achilles_core::meetings::{ConferenceProvisioner, MeetingOpenCheck, NoopConferenceProvisioner};
 use serde_json::json;
+use sqlx::PgConnection;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -127,6 +128,9 @@ pub struct EventService {
     pub(super) pool: PgPool,
     /// Makes the meeting behind "Add Achilles Meeting"; the no-op answers `Unavailable`.
     pub(crate) conference: Arc<dyn ConferenceProvisioner>,
+    /// The store guard: whether a just-provisioned meeting is still open before
+    /// its link is stored. Unbound means no check.
+    pub(crate) meeting_open_check: Option<Arc<dyn MeetingOpenCheck<PgConnection>>>,
     /// The shared dispatcher wake, notified after a commit that wrote outbox rows.
     pub(crate) outbox_wake: Option<Arc<Notify>>,
 }
@@ -145,6 +149,7 @@ impl EventService {
         Self {
             pool,
             conference: Arc::new(NoopConferenceProvisioner),
+            meeting_open_check: None,
             outbox_wake: None,
         }
     }
@@ -153,6 +158,16 @@ impl EventService {
     #[must_use]
     pub fn with_conference(mut self, conference: Arc<dyn ConferenceProvisioner>) -> Self {
         self.conference = conference;
+        self
+    }
+
+    /// Binds the store guard checked after a provision and before its link is stored.
+    #[must_use]
+    pub fn with_meeting_open_check(
+        mut self,
+        check: Arc<dyn MeetingOpenCheck<PgConnection>>,
+    ) -> Self {
+        self.meeting_open_check = Some(check);
         self
     }
 
