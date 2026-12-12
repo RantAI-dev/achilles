@@ -1066,7 +1066,7 @@ async fn cancelling_a_single_and_a_series_calls_event_cancelled_on_their_meeting
     // meeting too: the same event_cancelled call, not cancel.
     let (cut_master, _conf, cut_meeting) = linked_series(&svc, &owner, vec![]).await;
     fake.calls.lock().unwrap().clear();
-    svc.cancel_scoped(&owner, cut_master.id, target("following", Some(&OCC[0])))
+    svc.cancel_scoped(&owner, cut_master.id, target("following", Some(OCC[0])))
         .await
         .unwrap();
     assert!(matches!(
