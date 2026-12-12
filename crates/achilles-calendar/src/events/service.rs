@@ -523,11 +523,49 @@ impl EventService {
         Ok(())
     }
 
-    /// The guest rules on an edit, against the values the booking already had. Values that
-    /// stay as they are never refuse, whether the patch omits or repeats them: a guest may
-    /// keep the room, layer, team and attendees, or remove the room, team or attendees.
-    /// Adding or changing the room, or moving onto the `rooms` layer, is a room booking and
-    /// is refused as one. Moving onto the `team` layer, adding or changing the team, or
+    /// The booking part of a guest edit, judged before validation: a requested room other
+    /// than the stored one (a malformed id names no room, as on the raw guard), or a move
+    /// onto the `rooms` layer, is a blocked booking even when another field would fail
+    /// validation. Repeating the stored room, removing it, or staying on `rooms` passes.
+    pub(super) fn check_guest_room_booking_before_validation(
+        &self,
+        caller: &Caller,
+        patch: &UpdateEvent,
+        existing: &ExistingEventValues,
+    ) -> Result<(), GuestEventBlock> {
+        if !caller.is_guest() {
+            return Ok(());
+        }
+        let requested_room = patch
+            .room_id
+            .as_ref()
+            .and_then(|raw| raw.as_ref())
+            .map(|raw| Uuid::parse_str(raw).ok().filter(|id| !id.is_nil()));
+        if let Some(requested) = requested_room
+            && (requested.is_none() || requested != existing.room_id)
+        {
+            return Err(GuestEventBlock::Room(requested));
+        }
+        if patch
+            .layer
+            .as_ref()
+            .and_then(|layer| layer.as_ref())
+            .map(String::as_str)
+            == Some("rooms")
+            && existing.layer != "rooms"
+        {
+            return Err(GuestEventBlock::Room(
+                requested_room.flatten().or(existing.room_id),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The remaining guest rules on an edit, after validation, against the values the
+    /// booking already had. Values that stay as they are never refuse, whether the patch
+    /// omits or repeats them: a guest may keep the room, layer, team and attendees, or
+    /// remove the room, team or attendees (the room refusals themselves run before
+    /// validation, above). Moving onto the `team` layer, adding or changing the team, or
     /// adding an attendee who was not there is refused with no audit row; widening a private
     /// team event to `default` visibility is the same refusal, while narrowing to `private`
     /// stays allowed. `existing` is the addressed row's own values (an
@@ -543,12 +581,6 @@ impl EventService {
     ) -> Result<(), GuestEventBlock> {
         if !caller.is_guest() {
             return Ok(());
-        }
-        if valid.room_id.is_some() && valid.room_id != existing.room_id {
-            return Err(GuestEventBlock::Room(valid.room_id));
-        }
-        if valid.layer == "rooms" && existing.layer != "rooms" {
-            return Err(GuestEventBlock::Room(valid.room_id));
         }
         if valid.layer == "team" && existing.layer != "team" {
             return Err(GuestEventBlock::Denied);
