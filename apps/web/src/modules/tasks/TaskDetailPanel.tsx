@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AlertCircle, ArrowUp, ArrowUpRight, Plus, X } from 'lucide-react';
 import type { CalendarHolidayMarker } from '../../components/ui/calendar';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
@@ -11,8 +11,20 @@ import { WORKSPACE_TODAY_ISO, addDaysIso, isTaskOverdue } from '../../lib/taskDa
 import { isEnterToSend } from '../../lib/enterToSend';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskIssueType, TaskItem, TaskPriority, TaskSprint, TaskStatus } from '../../types/achilles';
+import { PhoneTaskPage } from './PhoneTaskPage';
+import { useTaskDraft } from './taskDrafts';
 import { GrowingText, Person, Prop, Section } from './taskDetailParts';
-import { PriorityLabel, PRIORITY_TEXT, STATUS_TEXT, StatusBadge, TYPE_TEXT, TypeIcon } from './taskVisuals';
+import {
+  PriorityIcon,
+  PriorityLabel,
+  PRIORITY_TEXT,
+  STATUS_TEXT,
+  STATUS_TONE_CLASS,
+  StatusBadge,
+  StatusIcon,
+  TYPE_TEXT,
+  TypeIcon,
+} from './taskVisuals';
 
 const STATUSES: TaskStatus[] = ['triage', 'backlog', 'todo', 'in_progress', 'in_review', 'done', 'declined'];
 const PRIORITIES: TaskPriority[] = ['urgent', 'high', 'medium', 'low'];
@@ -35,9 +47,9 @@ export interface TaskDetailPanelProps {
   weekStartsOn?: 0 | 1;
   workingDays?: readonly number[];
   holidayByDate?: ReadonlyMap<string, CalendarHolidayMarker>;
+  /** On a phone the task is a full page over the list; `back` names where ‹ returns to. */
+  phone?: { back: string };
 }
-
-
 
 
 /**
@@ -57,14 +69,34 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   weekStartsOn,
   workingDays,
   holidayByDate,
+  phone,
 }) => {
   const { updateTask, toggleTaskSubtask, addTaskSubtask, addTaskComment, navigateToEntity, getUserById, projects } = useAchilles();
-  const [subtask, setSubtask] = useState('');
-  const [comment, setComment] = useState('');
+  const [subtask, setSubtask] = useTaskDraft(task.id, 'subtask');
+  const [comment, setComment] = useTaskDraft(task.id, 'comment');
+  const commentCount = task.comments?.length ?? 0;
+  const lastComment = useRef<HTMLLIElement>(null);
+  const announcer = useRef<HTMLParagraphElement>(null);
+  const postedFrom = useRef<number | null>(null);
+  // Once the store took the comment, not on submit: it refuses one without permission, and the text must stay.
+  useEffect(() => {
+    if (postedFrom.current === null || commentCount <= postedFrom.current) return;
+    postedFrom.current = null;
+    setComment('');
+    if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount} in all.`;
+    // A frame later, when the emptied comment box has its height back.
+    const frame = requestAnimationFrame(() => {
+      const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      lastComment.current?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [commentCount]);
   const set = (patch: Partial<Omit<TaskItem, 'id'>>) => updateTask(task.id, patch);
 
-  // Esc closes the panel, unless the key belongs to a field, a menu or a dialog that handles it first.
+  // Esc closes the side panel, unless the key belongs to a field, a menu or a dialog that handles it first.
+  const isPage = !!phone;
   useEffect(() => {
+    if (isPage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const el = document.activeElement;
@@ -75,7 +107,7 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, isPage]);
 
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((s) => s.done).length;
@@ -94,96 +126,184 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     ...(sprintEndDate ? [{ label: 'End of sprint', value: sprintEndDate }] : []),
   ];
   const dateProps = { weekStartsOn, workingDays, holidayByDate, variant: 'property' as const, clearable: true };
+  // On a phone the four properties people change most sit up top as chips, a thumb's reach from the title.
+  const chip = phone
+    ? 'mx-0 h-10 rounded-full bg-muted px-3 text-[14px] font-medium transition-[transform,background-color] active:scale-[0.96] data-[popup-open]:bg-hover'
+    : undefined;
 
-  return (
-    <aside aria-label={`${task.key ?? 'Task'} details`} className="flex w-[420px] shrink-0 flex-col border-l border-border bg-background">
-      <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-        <TypeIcon type={task.issueType} />
-        <span className="text-[13px] tabular-nums text-fg-3">{task.key ?? TYPE_TEXT[task.issueType ?? 'task']}</span>
-        <div className="flex-1" />
-        <Tooltip content="Close details" shortcut="Esc">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close details"
-            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </Tooltip>
-      </div>
+  const statusField = (
+    <Select
+      variant="property"
+      className={cn(chip, phone && [STATUS_TONE_CLASS[task.status], 'bg-(--ce-bg) text-(--ce-text)'])}
+      value={task.status}
+      onValueChange={(status) => set({ status })}
+      options={STATUSES.map((s) => ({ value: s, label: STATUS_TEXT[s] }))}
+      renderValue={(_, v) => (phone ? <ChipLabel icon={<StatusIcon status={v} className="h-4 w-4" />} text={STATUS_TEXT[v]} /> : <StatusBadge status={v} />)}
+      renderOption={(o) => <StatusBadge status={o.value} />}
+      aria-label="Status"
+    />
+  );
+  const priorityField = (
+    <Select
+      variant="property"
+      className={chip}
+      value={task.priority}
+      onValueChange={(priority) => set({ priority })}
+      options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_TEXT[p] }))}
+      renderValue={(_, v) => (phone ? <ChipLabel icon={<PriorityIcon priority={v} className="h-4 w-4" />} text={PRIORITY_TEXT[v]} /> : <PriorityLabel priority={v} />)}
+      renderOption={(o) => <PriorityLabel priority={o.value} />}
+      aria-label="Priority"
+    />
+  );
+  const assigneeField = (
+    <Select
+      variant="property"
+      className={chip}
+      value={task.assigneeId}
+      onValueChange={(assigneeId) => set({ assigneeId })}
+      options={assigneeOptions}
+      renderValue={(_, v) => <Person id={v} getUser={getUserById} />}
+      renderOption={(o) => <Person id={o.value} getUser={getUserById} />}
+      aria-label="Assignee"
+    />
+  );
+  const dueField = (
+    <DatePicker
+      {...dateProps}
+      className={cn(chip, phone && overdue && 'cal-tone-red bg-(--ce-bg)')}
+      icon={!!phone}
+      value={task.dueDate}
+      onValueChange={(dueDate) => set({ dueDate })}
+      presets={duePresets}
+      placeholder={phone ? 'Due date' : 'Add due date'}
+      labelClassName={overdue ? 'cal-tone-red font-medium text-[var(--ce-text)]' : undefined}
+      aria-label="Due date"
+    />
+  );
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-24">
+  const commentForm = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!comment.trim()) return;
+        postedFrom.current = commentCount;
+        addTaskComment(task.id, comment.trim());
+      }}
+      className={cn(
+        'flex items-end gap-2 px-3 py-2 transition-shadow duration-150',
+        phone
+          ? 'rounded-[26px] bg-background/90 py-1.5 pl-4 pr-1.5 shadow-(--float-shadow-sm) backdrop-blur-xl'
+          : 'mt-4 rounded-lg shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]'
+      )}
+    >
+      <GrowingText
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        onKeyDown={(e) => {
+          if (isEnterToSend(e)) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+        placeholder="Leave a comment…"
+        aria-label="Comment"
+        className={cn(
+          'mx-0 w-full px-0 text-sm text-foreground hover:bg-transparent focus:bg-transparent',
+          phone && 'max-h-[min(8rem,30dvh)] self-center overflow-y-auto overscroll-contain text-base'
+        )}
+      />
+      <button
+        type="submit"
+        disabled={!comment.trim()}
+        aria-label="Post comment"
+        className={cn(
+          'grid shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[opacity,transform] duration-150 active:scale-[0.94] disabled:bg-muted disabled:text-fg-3 cursor-pointer disabled:cursor-default',
+          phone ? 'h-10 w-10' : 'h-7 w-7'
+        )}
+      >
+        <ArrowUp className="h-4 w-4" />
+      </button>
+    </form>
+  );
+
+  const header = (
+    <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+      <TypeIcon type={task.issueType} />
+      <span className="text-[13px] tabular-nums text-fg-3">{task.key ?? TYPE_TEXT[task.issueType ?? 'task']}</span>
+      <div className="flex-1" />
+      <Tooltip content="Close details" shortcut="Esc">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close details"
+          className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </Tooltip>
+    </div>
+  );
+
+  const body = (
+    <>
+      {!phone && header}
+      <div className={cn('min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5', phone ? 'pb-[calc(var(--composer-height,88px)+32px)]' : 'pb-24')}>
+        {phone && (
+          <div className="mb-1 flex min-w-0 items-center gap-1.5 text-[13px] tabular-nums text-fg-3">
+            <TypeIcon type={task.issueType} />
+            <span className="shrink-0">{task.key ?? TYPE_TEXT[task.issueType ?? 'task']}</span>
+            {project && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+                <span className="truncate">{project.name}</span>
+              </>
+            )}
+          </div>
+        )}
         <GrowingText
           aria-label="Title"
           value={task.title}
           onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })}
-          className="text-[17px] font-semibold leading-snug tracking-[-0.01em] text-foreground"
+          className={cn('font-semibold tracking-[-0.01em] text-foreground', phone ? 'text-[22px]! leading-tight' : 'text-[17px] leading-snug')}
         />
         <GrowingText
           aria-label="Description"
           value={task.notes ?? ''}
           onChange={(e) => set({ notes: e.target.value })}
           placeholder="Add a description…"
-          className="mt-1 text-sm leading-relaxed text-fg-2"
+          className={cn('mt-1 leading-relaxed text-fg-2', phone ? 'text-base' : 'text-sm')}
         />
 
         {blocker && (
           <button
             type="button"
             onClick={() => onOpenTask(blocker.id)}
-            className="cal-tone-red mt-3 inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)] transition-colors duration-150 hover:bg-[var(--ce-bg-hover)] cursor-pointer"
+            className="cal-tone-red mt-3 inline-flex h-7 max-md:h-10 max-md:px-3 items-center gap-1.5 rounded-md bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)] transition-colors duration-150 hover:bg-[var(--ce-bg-hover)] cursor-pointer"
           >
             <AlertCircle className="h-3.5 w-3.5" />
             Blocked by {task.blockedByKey}
           </button>
         )}
 
+        {phone && (
+          <div className="mt-4 flex flex-wrap gap-1.5">
+            {statusField}
+            {priorityField}
+            {dueField}
+            {assigneeField}
+          </div>
+        )}
+
         <dl className="mt-5 grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
-          <Prop label="Status">
-            <Select
-              variant="property"
-              value={task.status}
-              onValueChange={(status) => set({ status })}
-              options={STATUSES.map((s) => ({ value: s, label: STATUS_TEXT[s] }))}
-              renderValue={(_, v) => <StatusBadge status={v} />}
-              renderOption={(o) => <StatusBadge status={o.value} />}
-              aria-label="Status"
-            />
-          </Prop>
-          <Prop label="Priority">
-            <Select
-              variant="property"
-              value={task.priority}
-              onValueChange={(priority) => set({ priority })}
-              options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_TEXT[p] }))}
-              renderValue={(_, v) => <PriorityLabel priority={v} />}
-              renderOption={(o) => <PriorityLabel priority={o.value} />}
-              aria-label="Priority"
-            />
-          </Prop>
-          <Prop label="Assignee">
-            <Select
-              variant="property"
-              value={task.assigneeId}
-              onValueChange={(assigneeId) => set({ assigneeId })}
-              options={assigneeOptions}
-              renderValue={(_, v) => <Person id={v} getUser={getUserById} />}
-              renderOption={(o) => <Person id={o.value} getUser={getUserById} />}
-              aria-label="Assignee"
-            />
-          </Prop>
-          <Prop label="Due">
-            <DatePicker
-              {...dateProps}
-              value={task.dueDate}
-              onValueChange={(dueDate) => set({ dueDate })}
-              presets={duePresets}
-              placeholder="Add due date"
-              labelClassName={overdue ? 'cal-tone-red font-medium text-[var(--ce-text)]' : undefined}
-              aria-label="Due date"
-            />
-          </Prop>
+          {!phone && (
+            <>
+              <Prop label="Status">{statusField}</Prop>
+              <Prop label="Priority">{priorityField}</Prop>
+              <Prop label="Assignee">{assigneeField}</Prop>
+              <Prop label="Due">{dueField}</Prop>
+            </>
+          )}
           <Prop label="Start">
             <DatePicker {...dateProps} value={task.startDate ?? ''} onValueChange={(startDate) => set({ startDate })} placeholder="Add start date" aria-label="Start date" />
           </Prop>
@@ -296,7 +416,7 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
 
         {task.stepsToReproduce && (
           <Section title="Steps to reproduce">
-            <p className="whitespace-pre-wrap text-sm leading-relaxed text-fg-2">{task.stepsToReproduce}</p>
+            <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-fg-2">{task.stepsToReproduce}</p>
           </Section>
         )}
 
@@ -310,8 +430,8 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
             </div>
           )}
           {subtasks.map((st) => (
-            <div key={st.id} className="-mx-1 flex h-9 items-center gap-2 rounded-md px-1">
-              <CompleteCheck checked={st.done} label={st.title} onToggle={() => toggleTaskSubtask(task.id, st.id)} />
+            <div key={st.id} className="-mx-1 flex h-9 max-md:h-11 items-center gap-2 rounded-md px-1">
+              <CompleteCheck checked={st.done} label={st.title} onToggle={() => toggleTaskSubtask(task.id, st.id)} className="max-md:-mx-2 max-md:h-10 max-md:w-10" />
               <span className={cn('min-w-0 truncate text-sm', st.done ? 'text-fg-3 line-through decoration-border' : 'text-foreground')}>{st.title}</span>
             </div>
           ))}
@@ -322,7 +442,7 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
               addTaskSubtask(task.id, subtask.trim());
               setSubtask('');
             }}
-            className="-mx-1 flex h-9 items-center gap-2 rounded-md px-1 text-fg-3 transition-colors duration-150 hover:bg-hover focus-within:bg-hover"
+            className="-mx-1 flex h-9 max-md:h-11 items-center gap-2 rounded-md px-1 text-fg-3 transition-colors duration-150 hover:bg-hover focus-within:bg-hover"
           >
             <span className="grid h-6 w-6 shrink-0 place-items-center">
               <Plus className="h-4 w-4" />
@@ -332,7 +452,7 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
               onChange={(e) => setSubtask(e.target.value)}
               placeholder="Add subtask"
               aria-label="Add subtask"
-              className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-fg-3 focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-sm max-md:text-base text-foreground placeholder:text-fg-3 focus:outline-none"
             />
           </form>
         </Section>
@@ -346,63 +466,55 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
                 <span className="shrink-0 text-xs tabular-nums">{entry.timestamp}</span>
               </li>
             ))}
-            {(task.comments ?? []).map((c) => {
+            {(task.comments ?? []).map((c, i, all) => {
               const author = getUserById(c.authorId);
               return (
-                <li key={c.id} className="flex gap-2.5">
+                <li key={c.id} ref={i === all.length - 1 ? lastComment : undefined} className="flex scroll-mb-[calc(var(--composer-height,0px)+24px)] gap-2.5">
                   <UserAvatar user={author} size="xs" className="mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                       <span className="truncate text-[13px] font-medium text-foreground">{author.name}</span>
                       <span className="shrink-0 text-xs tabular-nums text-fg-3">{c.timestamp}</span>
                     </div>
-                    <p className="mt-0.5 text-sm leading-relaxed text-fg-2">{c.content}</p>
+                    <p className="mt-0.5 wrap-anywhere text-sm leading-relaxed text-fg-2">{c.content}</p>
                   </div>
                 </li>
               );
             })}
           </ol>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!comment.trim()) return;
-              addTaskComment(task.id, comment.trim());
-              setComment('');
-            }}
-            className="mt-4 flex items-end gap-2 rounded-lg px-3 py-2 shadow-[inset_0_0_0_1px_var(--border)] transition-shadow duration-150 focus-within:shadow-[inset_0_0_0_1px_var(--ring)]"
-          >
-            <GrowingText
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              onKeyDown={(e) => {
-                if (isEnterToSend(e)) {
-                  e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-              placeholder="Leave a comment…"
-              aria-label="Comment"
-              className="mx-0 w-full px-0 text-sm text-foreground hover:bg-transparent focus:bg-transparent"
-            />
-            <button
-              type="submit"
-              disabled={!comment.trim()}
-              aria-label="Post comment"
-              className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[opacity,transform] duration-150 active:scale-[0.94] disabled:bg-muted disabled:text-fg-3 cursor-pointer disabled:cursor-default"
-            >
-              <ArrowUp className="h-4 w-4" />
-            </button>
-          </form>
+          {!phone && commentForm}
+          <p ref={announcer} role="status" className="sr-only" />
         </Section>
       </div>
+    </>
+  );
+
+  const label = `${task.key ?? 'Task'} details`;
+  if (phone) {
+    return (
+      <PhoneTaskPage label={label} back={phone.back} onClose={onClose} footer={commentForm}>
+        {body}
+      </PhoneTaskPage>
+    );
+  }
+
+  return (
+    <aside aria-label={label} className="flex w-[420px] shrink-0 flex-col border-l border-border bg-background">
+      {body}
     </aside>
   );
 };
-
 
 const TypeLabel: React.FC<{ type: TaskIssueType }> = ({ type }) => (
   <span className="flex items-center gap-2">
     <TypeIcon type={type} />
     {TYPE_TEXT[type]}
+  </span>
+);
+
+const ChipLabel: React.FC<{ icon: React.ReactNode; text: string }> = ({ icon, text }) => (
+  <span className="flex items-center gap-1.5">
+    {icon}
+    {text}
   </span>
 );

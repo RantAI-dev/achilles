@@ -1,17 +1,31 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import type { UserProfile } from '../../types/achilles';
 
+const fit = (el: HTMLTextAreaElement | null) => {
+  if (!el) return;
+  el.style.height = '0px';
+  el.style.height = `${el.scrollHeight}px`;
+};
+
 /** A textarea that grows with its text, so the title and description never scroll inside themselves. */
 export const GrowingText: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement>> = ({ className, value, ...rest }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
+  useLayoutEffect(() => fit(ref.current), [value]);
+  // A new width (turning the phone, resizing the panel) wraps the text anew.
+  useEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    el.style.height = '0px';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   return (
     <textarea
       ref={ref}
@@ -29,8 +43,8 @@ export const GrowingText: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElem
 /** One row of the property list: a muted label on the left, the value (usually a borderless picker) on the right. */
 export const Prop: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <>
-    <dt className="flex h-8 items-center text-[13px] text-fg-3">{label}</dt>
-    <dd className="flex min-h-8 min-w-0 items-center">{children}</dd>
+    <dt className="flex h-8 items-center text-[13px] max-md:h-10 text-fg-3">{label}</dt>
+    <dd className="flex min-h-8 min-w-0 items-center max-md:min-h-10 max-md:[&>button]:h-10">{children}</dd>
   </>
 );
 
