@@ -6,6 +6,9 @@ use achilles_core::meetings::{ConferenceLink, ConferenceProvisioner, ProvisionCo
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::conference_link::{
+    clear_series_conference_for_meeting, store_series_conference, strip_achilles_conference_for_ooo,
+};
 use super::error::CalendarError;
 use super::recurrence::{fetch_addressed_series_id, fetch_series_exceptions_for_update};
 use super::service::EventService;
@@ -34,17 +37,7 @@ pub(crate) enum PostCommitConference {
     },
 }
 
-/// Returns the `meetingId` when `conference` is an Achilles-linked conference object
-/// (`{ provider: "achilles", meetingId: <uuid>, joinUrl: <string> }`).
-pub(crate) fn achilles_meeting_id(conference: Option<&Value>) -> Option<Uuid> {
-    let map = conference?.as_object()?;
-    if map.get("provider").and_then(Value::as_str) != Some("achilles") {
-        return None;
-    }
-    let _join_url = map.get("joinUrl").and_then(Value::as_str)?;
-    let raw_id = map.get("meetingId").and_then(Value::as_str)?;
-    Uuid::parse_str(raw_id).ok()
-}
+pub(crate) use super::conference_link::achilles_meeting_id;
 
 fn achilles_conference_value(link: &ConferenceLink) -> Value {
     json!({
@@ -88,9 +81,7 @@ pub(super) fn prepare_in_place_conference(
     attendees_changed: bool,
 ) -> PostCommitConference {
     let old_meeting_id = achilles_meeting_id(existing.conference.as_ref());
-    if valid.kind == "ooo" && achilles_meeting_id(valid.conference.as_ref()).is_some() {
-        valid.conference = None;
-    }
+    strip_achilles_conference_for_ooo(valid);
     let Some(meeting_id) = old_meeting_id else {
         return PostCommitConference::None;
     };
@@ -290,15 +281,13 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
     }
 
     let conf_val = achilles_conference_value(&link);
-    if let Err(err) = sqlx::query(
-        "UPDATE calendar_events \
-         SET conference = $3, updated_at = now() \
-         WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
+    if let Err(err) = store_series_conference(
+        &mut tx,
+        caller.org_id,
+        new_master_id,
+        locked.conference.as_ref(),
+        &conf_val,
     )
-    .bind(caller.org_id)
-    .bind(new_master_id)
-    .bind(&conf_val)
-    .execute(&mut *tx)
     .await
     {
         let _ = tx.rollback().await;
@@ -445,15 +434,13 @@ impl EventService {
             );
         }
 
-        sqlx::query(
-            "UPDATE calendar_events \
-             SET conference = $3, updated_at = now() \
-             WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
+        store_series_conference(
+            &mut tx,
+            caller.org_id,
+            event_id,
+            locked.conference.as_ref(),
+            &new_conf_val,
         )
-        .bind(caller.org_id)
-        .bind(event_id)
-        .bind(&new_conf_val)
-        .execute(&mut *tx)
         .await?;
 
         caller
@@ -564,15 +551,8 @@ impl EventService {
 
         let meeting_id = achilles_meeting_id(row.conference.as_ref());
         if let Some(meeting_id) = meeting_id {
-            sqlx::query(
-                "UPDATE calendar_events \
-                 SET conference = NULL, updated_at = now() \
-                 WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
-            )
-            .bind(caller.org_id)
-            .bind(event_id)
-            .execute(&mut *tx)
-            .await?;
+            clear_series_conference_for_meeting(&mut tx, caller.org_id, event_id, meeting_id)
+                .await?;
 
             caller
                 .audit(

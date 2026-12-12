@@ -6,6 +6,7 @@ use achilles_core::error::FieldError;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::conference_link::achilles_meeting_id;
 use super::validate::{
     MAX_ATTENDEES, MAX_CONFERENCE_BYTES, MAX_DESCRIPTION_LEN, MAX_LOCATION_LEN, MAX_TITLE_LEN,
 };
@@ -121,13 +122,33 @@ pub(super) fn check_conference_forgery(
     existing: Option<&Value>,
     errors: &mut Vec<FieldError>,
 ) {
+    check_conference_forgery_against(supplied, &[existing], errors);
+}
+
+/// For an exception patch, the locked master's current Achilles link is also accepted
+/// unchanged (whole object), so one occurrence can be given the series meeting back.
+pub(super) fn check_conference_forgery_exception(
+    supplied: Option<&Value>,
+    existing: Option<&Value>,
+    master_conference: Option<&Value>,
+    errors: &mut Vec<FieldError>,
+) {
+    let master_link = master_conference.filter(|v| achilles_meeting_id(Some(v)).is_some());
+    check_conference_forgery_against(supplied, &[existing, master_link], errors);
+}
+
+fn check_conference_forgery_against(
+    supplied: Option<&Value>,
+    allowed: &[Option<&Value>],
+    errors: &mut Vec<FieldError>,
+) {
     let Some(val) = supplied.filter(|v| !v.is_null()) else {
         return;
     };
     if val
         .as_object()
         .is_some_and(|map| map.contains_key("meetingId"))
-        && existing != Some(val)
+        && !allowed.iter().any(|value| *value == Some(val))
     {
         push_err(
             errors,

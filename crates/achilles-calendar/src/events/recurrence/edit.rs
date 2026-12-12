@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::super::conference::{
     PostCommitConference, prepare_in_place_conference, run_post_commit_conference,
 };
+use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
 use super::super::rrule::{index_of_instance_key, parse_rule};
 use super::super::service::EventService;
@@ -342,10 +343,17 @@ async fn update_exception_in_place(
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
-    let valid = validate_patch_event_for_exception(caller.user_id, &existing_values, patch)?;
+    let mut valid = validate_patch_event_for_exception(
+        caller.user_id,
+        &existing_values,
+        patch,
+        master_row.conference.as_ref(),
+    )?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 
+    // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
+    strip_achilles_conference_for_ooo(&mut valid);
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     if is_no_op(row, &valid, attendees_changed) {
         let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
