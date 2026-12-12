@@ -220,6 +220,7 @@ async fn update_single_event(
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
+    svc.check_guest_room_booking_before_validation(caller, patch, &existing_values)?;
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
     svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values)?;
 
@@ -368,6 +369,7 @@ async fn update_exception_in_place(
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
+    svc.check_guest_room_booking_before_validation(caller, patch, &existing_values)?;
     let mut valid = validate_patch_event_for_exception(
         caller.user_id,
         &existing_values,

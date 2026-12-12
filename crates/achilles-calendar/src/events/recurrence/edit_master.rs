@@ -61,6 +61,7 @@ pub(super) async fn update_master_all(
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(master, existing_non_org.clone());
+    svc.check_guest_room_booking_before_validation(caller, patch, &existing_values)?;
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
     svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values)?;
 
@@ -279,6 +280,7 @@ pub(super) async fn update_master_this(
         }
     };
 
+    svc.check_guest_room_booking_before_validation(caller, patch, &base_values)?;
     let mut valid = validate_patch_event_for_exception(
         caller.user_id,
         &base_values,
@@ -486,6 +488,7 @@ pub(super) async fn update_master_following(
         .collect();
     let master_values = existing_values_from_row(master, existing_non_org.clone());
     let base_values = shift_existing_values_to_occurrence(&master_values, occ);
+    svc.check_guest_room_booking_before_validation(caller, patch, &base_values)?;
     let mut valid = validate_patch_event(caller.user_id, &base_values, patch)?;
     svc.check_guest_event_rules_for_edit(caller, &valid, &base_values)?;
 
