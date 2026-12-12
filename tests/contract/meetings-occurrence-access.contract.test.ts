@@ -126,6 +126,23 @@ describeContract("meetings", (target) => {
     await join(target(), org.admin, meetingId);
   });
 
+  test("a host removal outlives another invitation, and the lobby holds a person added by one", async () => {
+    const org = await orgWithRoles(target());
+    const { master, key } = await dailySeries(org.member, "Claims backlog review", [org.admin.userId]);
+    const meetingId = await linkSeries(org.member, master);
+    await patchThis(org.member, master.id, key(1), { attendeeIds: [org.admin.userId, org.owner.userId] });
+    await join(target(), org.member, meetingId);
+    const control = (method: string, path: string, body: unknown) =>
+      api(target(), method, `/v1/meetings/${meetingId}${path}`, { cookie: org.member.cookie, body });
+    await json(await control("POST", `/participants/${org.owner.userId}/kick`, {}), 200);
+    await patchThis(org.member, master.id, key(2), { attendeeIds: [org.admin.userId, org.owner.userId] });
+    await expectErrorEnvelope(await joinRes(org.owner, meetingId), "meeting_rejected");
+
+    await json(await control("PATCH", "", { isLobbyEnabled: true }), 200);
+    await patchThis(org.member, master.id, key(3), { attendeeIds: [org.admin.userId, org.guest.userId] });
+    await expectErrorEnvelope(await joinRes(org.guest, meetingId), "meeting_not_admitted");
+  });
+
   test("a series meeting added after the invitation lets the invited person in", async () => {
     const org = await orgWithRoles(target());
     const { master, key } = await dailySeries(org.member, "Office move planning", [org.admin.userId]);
