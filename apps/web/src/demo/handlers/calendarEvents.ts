@@ -28,7 +28,7 @@ import {
   seriesStartOf,
   singleSpan,
 } from './calendarEventsShared';
-import { guestPatchRefusal } from './calendarGuestGuard';
+import { patchRoomBookingRefusal } from './calendarGuestGuard';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { forgedConferenceError } from './calendarConference';
@@ -300,11 +300,7 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
   if (refErr) return refErr;
 
   const v = validated.value;
-  const guestErr = guestPatchRefusal(ctx, auth.caller, event, v, singleSpan(v), event.id);
-  if (guestErr) return guestErr;
-  if (roomClashes(ctx, auth.caller.orgId, v.roomId, singleSpan(v), (h) => h.familyId === event.id)) {
-    return errorResponse('room_booking_conflict', ctx.requestId);
-  }
+  const refused = patchRoomBookingRefusal(ctx, auth.caller, event, v, singleSpan(v), (h) => h.familyId === event.id); if (refused) return refused;
 
   const nextAttendeeSet = new Set([event.organizerId, ...v.attendeeIds]);
   const prevAttendeeSet = new Set(event.attendees.map((a) => a.userId));
