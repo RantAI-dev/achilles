@@ -43,6 +43,7 @@ const tabBar = () => screen.queryByRole('navigation', { name: 'Primary navigatio
 
 afterEach(() => {
   window.matchMedia = originalMatchMedia;
+  window.localStorage.clear();
 });
 
 describe('phone shell', () => {
@@ -105,13 +106,14 @@ describe('phone shell', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
-  it('More lists every app, including ones past the tab bar', async () => {
+  it('More lists only the apps that do not fit on the bar', async () => {
     setPhone(true);
     mountShell('/home');
     await userEvent.click(screen.getByLabelText('More apps'));
     const sheet = await screen.findByRole('dialog');
-    for (const name of ['Home', 'Calendar', 'Chat', 'Mail', 'Tasks']) {
-      expect(within(sheet).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
+    expect(within(sheet).getByRole('button', { name: /^Tasks/ })).toBeTruthy();
+    for (const name of ['Home', 'Calendar', 'Chat', 'Mail']) {
+      expect(within(sheet).queryByRole('button', { name: new RegExp(`^${name}`) })).toBeNull();
     }
   });
 
