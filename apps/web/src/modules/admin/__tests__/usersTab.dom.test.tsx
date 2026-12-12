@@ -2,7 +2,7 @@
 // SessionGate, runtime and transport router (api door, server names admin and contacts).
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
@@ -134,18 +134,18 @@ describe('Admin Users tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Invite user' }));
     const dialog = await screen.findByRole('dialog', { name: 'Invite user' });
     const email = within(dialog).getByLabelText('Email');
-    await userEvent.type(within(dialog).getByLabelText('Display name'), 'Katherine Johnson');
+    // The shape rule runs at submit and reads the field value, so a change event leaves the
+    // identical state per-character typing would, without one macrotask per keystroke.
+    fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: 'Katherine Johnson' } });
 
     for (const bad of ['a@-b.com', 'a@.com', 'a@b..c', 'a(b)@c.com']) {
-      await userEvent.clear(email);
-      await userEvent.type(email, bad);
+      fireEvent.change(email, { target: { value: bad } });
       await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
       expect(within(dialog).getByText('Enter a valid email address, like name@company.com.')).toBeTruthy();
     }
     expect(calls.some((c) => c.key === 'POST /v1/admin/users/invites')).toBe(false);
 
-    await userEvent.clear(email);
-    await userEvent.type(email, 'name@company.com');
+    fireEvent.change(email, { target: { value: 'name@company.com' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
     await waitFor(() => expect(calls.some((c) => c.key === 'POST /v1/admin/users/invites')).toBe(true));
   });
