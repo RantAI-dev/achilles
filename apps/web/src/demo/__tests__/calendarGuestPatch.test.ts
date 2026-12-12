@@ -456,6 +456,15 @@ describe('guest PATCH of a team event', () => {
     expect(stored(world, id).teamId).toBe(TEAM1_ID);
   });
 
+  // The guest attendee refusal runs before attendee existence, so an unknown person is 403.
+  test('adding an unknown attendee to a single event is refused with no audit', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { attendeeIds: [JORDAN.id, crypto.randomUUID()] });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
   test('changing the team is refused with no audit', async () => {
     const { world, id } = await teamWorld();
     const before = blockedRows(world).length;
@@ -611,6 +620,19 @@ describe('guest PATCH of a booked series by scope', () => {
     await expectRefused(res, world, before, null, PLAIN_MESSAGE);
     expect(stored(world, id).title).toBe('Platform standup');
     expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
+  test('"all" adding an unknown attendee is refused with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, {
+      editScope: 'all',
+      title: 'Platform weekly',
+      attendeeIds: [JORDAN.id, crypto.randomUUID()],
+    });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
     expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
   });
 
