@@ -739,4 +739,133 @@ describe('recurring events in the Calendar form and views', () => {
       durationMinutes: 180,
     });
   });
+
+  const MONDAY_RULE = 'FREQ=WEEKLY;BYDAY=MO;COUNT=6';
+
+  async function openMondaySeriesEdit(user: ReturnType<typeof userEvent.setup>) {
+    await user.click((await screen.findAllByText('Platform standup'))[0]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByLabelText('Title');
+    await user.click(screen.getByRole('button', { name: 'Event date' }));
+    const days = await screen.findAllByRole('button', { name: /December 8th/ });
+    await user.click(days[days.length - 1]);
+    expect(await screen.findByText('Tue, Dec 8, 2026')).toBeTruthy();
+  }
+
+  function mondaySeriesEvents() {
+    return [{ ...occurrence(K0), rrule: MONDAY_RULE }];
+  }
+
+  it('moving a Monday series to Tuesday with "All events" moves the rule and keeps the count', async () => {
+    const { calls } = await setupRecurrence({
+      events: mondaySeriesEvents(),
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ rrule: MONDAY_RULE })),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=6' })),
+      },
+    });
+    const user = userEvent.setup();
+    // Before the move the series has 6 Monday occurrences; the preview says so.
+    await user.click((await screen.findAllByText('Platform standup'))[0]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(await screen.findByText('Next occurrences (6 in total)')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Event date' }));
+    const days = await screen.findAllByRole('button', { name: /December 8th/ });
+    await user.click(days[days.length - 1]);
+    expect(await screen.findByText('Tue, Dec 8, 2026')).toBeTruthy();
+
+    // The repeat control was not touched, but its chips and preview now show the Tuesday rule.
+    expect(screen.getByRole('button', { name: 'Tue' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Mon' }).getAttribute('aria-pressed')).toBe('false');
+    expect(await screen.findByText('Next occurrences (6 in total)')).toBeTruthy();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)[0]).toBe('Tue, Dec 8 · 10:00');
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    expect(writes(calls, 'PATCH')[0].body).toMatchObject({
+      editScope: 'all',
+      startLocal: '2026-12-08T10:00:00',
+      rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=6',
+    });
+    expect(writes(calls, 'PATCH')[0].body).not.toHaveProperty('instanceStart');
+  });
+
+  it('moving a Monday series to Tuesday with "This and following events" moves the rule and keeps the count', async () => {
+    const { calls } = await setupRecurrence({
+      events: mondaySeriesEvents(),
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ rrule: MONDAY_RULE })),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=6' })),
+      },
+    });
+    const user = userEvent.setup();
+    await openMondaySeriesEdit(user);
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This and following events/ }));
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    expect(writes(calls, 'PATCH')[0].body).toMatchObject({
+      editScope: 'following',
+      instanceStart: K0,
+      startLocal: '2026-12-08T10:00:00',
+      rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=6',
+    });
+  });
+
+  it('a server /rrule error is shown next to the repeat control and the form stays open', async () => {
+    await setupRecurrence({
+      events: mondaySeriesEvents(),
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ rrule: MONDAY_RULE })),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () =>
+          envelope(400, 'invalid_request', {
+            message: 'The first occurrence must fall on one of the repeat days.',
+            errors: [
+              { field: '/rrule', code: 'start_not_in_rule', message: 'The first occurrence must fall on one of the repeat days.' },
+            ],
+          }),
+      },
+    });
+    const user = userEvent.setup();
+    await openMondaySeriesEdit(user);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    expect(await screen.findByText('The first occurrence must fall on one of the repeat days.')).toBeTruthy();
+    expect(screen.getByLabelText('Title')).toBeTruthy();
+  });
+
+  it('a /rrule error with no repeat control in the form shows as the general error', async () => {
+    await setupRecurrence({
+      events: [
+        eventRow({
+          id: EXCEPTION,
+          seriesId: MASTER,
+          rrule: null,
+          recurrenceInstanceStart: K1,
+          startAt: '2026-12-09T10:00:00.000Z',
+          endAt: '2026-12-09T11:00:00.000Z',
+          startLocal: '2026-12-09T10:00:00',
+        }),
+      ],
+      handlers: {
+        [`PATCH /v1/calendar/events/${EXCEPTION}`]: () =>
+          envelope(400, 'invalid_request', {
+            message: 'The repeat pattern is not valid.',
+            errors: [{ field: '/rrule', code: 'invalid_format', message: 'The repeat pattern is not valid.' }],
+          }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Platform standup'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(screen.queryByRole('combobox', { name: 'Repeat' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This event/ }));
+
+    expect(await screen.findByText('The repeat pattern is not valid.')).toBeTruthy();
+    expect(screen.getByLabelText('Title')).toBeTruthy();
+  });
 });

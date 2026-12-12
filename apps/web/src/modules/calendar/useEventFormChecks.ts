@@ -215,6 +215,19 @@ export function useEventFormChecks({
   };
 }
 
+/** Fields the event form renders inline; any other field error belongs on the form itself. */
+const DEFAULT_RENDERED_FIELDS: ReadonlySet<string> = new Set([
+  'title',
+  'startLocal',
+  'durationMinutes',
+  'startOn',
+  'endOn',
+  'layer',
+  'location',
+  'teamId',
+  'roomId',
+]);
+
 export async function handleEventMutationError(
   err: unknown,
   opts: {
@@ -223,6 +236,8 @@ export async function handleEventMutationError(
     refreshRoomAvailability: (roomId: string) => Promise<void>;
     setFieldErrors: (errors: Record<string, string>) => void;
     setFormError: (msg: string | null) => void;
+    /** Inline-rendered fields for this form state (the repeat control only when it is shown). */
+    renderedFields?: ReadonlySet<string>;
   }
 ): Promise<void> {
   if (!isApiError(err)) {
@@ -241,13 +256,15 @@ export async function handleEventMutationError(
     return;
   }
   if (err.status === 400 && err.code === 'invalid_request') {
+    const rendered = opts.renderedFields ?? DEFAULT_RENDERED_FIELDS;
     const nextFields: Record<string, string> = {};
     let formMessage: string | null = null;
     for (const fe of err.fieldErrors) {
       const field = fe.field.replace(/^\//, '');
-      // No field renders a conference or eventId error, so the server's message belongs on the form.
-      if (field.startsWith('conference') || field === 'eventId') formMessage = fe.message;
-      else nextFields[field] = fe.message;
+      // A field with no place in the form (conference, eventId, a hidden repeat control, ...)
+      // shows as the form's general error, never nowhere.
+      if (rendered.has(field)) nextFields[field] = fe.message;
+      else if (formMessage === null) formMessage = fe.message;
     }
     opts.setFieldErrors(nextFields);
     if (formMessage !== null) opts.setFormError(formMessage);

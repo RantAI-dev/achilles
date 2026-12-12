@@ -127,6 +127,62 @@ describe('scopedPatchRequest', () => {
     expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null, startTouched: true })).toBeNull();
   });
 
+  it('moving the date with an untouched repeat sends the shifted rule for "following"', () => {
+    const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
+    const req = scopedPatchRequest({
+      ...base,
+      body: moved,
+      row: occurrence,
+      scope: 'following',
+      startTouched: true,
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
+    });
+    expect(req?.body.rrule).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=6');
+    expect(req?.body.startLocal).toBe('2027-01-12T10:00:00');
+  });
+
+  it('moving the date with an untouched repeat sends the shifted rule and series start for "all"', () => {
+    const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
+    const req = scopedPatchRequest({
+      ...base,
+      body: moved,
+      row: occurrence,
+      scope: 'all',
+      startTouched: true,
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
+    });
+    expect(req?.body.rrule).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=6');
+    expect(req?.body.startLocal).toBe('2027-01-05T10:00:00');
+  });
+
+  it('"this" never sends the shifted rule', () => {
+    const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
+    const req = scopedPatchRequest({
+      ...base,
+      body: moved,
+      row: occurrence,
+      scope: 'this',
+      startTouched: true,
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
+    });
+    expect(req?.body).not.toHaveProperty('rrule');
+  });
+
+  it('validateScopedRule refuses a monthly ordinal rule that cannot follow the date', () => {
+    const message = validateScopedRule({
+      scope: 'following',
+      rule: 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3',
+      ruleChanged: false,
+      startTouched: true,
+      formStart: { kind: 'timed', startLocal: '2027-01-12T10:00:00', timeZone: 'UTC', durationMinutes: 60 },
+      occurrenceStart: { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'UTC', durationMinutes: 60 },
+      masterStart: null,
+      hasRoom: false,
+      storedRule: 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3',
+    });
+    expect(message).toContain('cannot move');
+  });
+
   it('an exception row: "this" on its own id, "all" and "following" on the series id', () => {
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'this' })).toEqual({
       id: MOVED,

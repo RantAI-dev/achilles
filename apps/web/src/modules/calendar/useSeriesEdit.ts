@@ -5,6 +5,7 @@ import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { masterSeriesStart, scopedPatchRequest, type ScopedPatch } from './scopedPatch';
+import { effectiveRuleForScope } from './ruleShift';
 import { followingStart, seriesStartOfView, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
 import type { CalendarViewEvent } from './calendarMappers';
 
@@ -49,27 +50,38 @@ interface SeriesEditArgs {
   /** The form's current start, from which the "all" series start is shifted. */
   formStart: SeriesStart;
   masterSeries: MasterSeries;
+  /** The stored rule, so checks and scoped saves send the rule shifted to a moved date. */
+  storedRule?: string | null;
 }
 
 /**
  * Save and cancel for one occurrence of a series: which row to address, which scope to send, and the
  * room check that goes with each scope. The dialog opens on save; `scopedFor` builds the PATCH.
  */
-export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, formStart, masterSeries }: SeriesEditArgs) {
+export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, formStart, masterSeries, storedRule }: SeriesEditArgs) {
   const seriesEdit = enabled && editingEvent !== null && isSeriesOccurrence(editingEvent) ? editingEvent : null;
   const masterId = masterSeries.masterId;
   const [scopeOpen, setScopeOpen] = useState(false);
   const [pendingBody, setPendingBody] = useState<PatchEventRequest | null>(null);
   const occurrenceStart = seriesEdit ? seriesStartOfView(seriesEdit) : null;
+  const occurrenceKey = JSON.stringify(occurrenceStart);
+  const stored = storedRule ?? null;
   const allStart = shiftSeriesStartForAll({ formStart, occurrenceStart, masterStart: masterSeries.masterStart, touched: startTouched });
   const allStartKey = JSON.stringify(allStart);
+
+  const effectiveFor = (effectiveStart: SeriesStart | null) =>
+    effectiveRuleForScope({ storedRule: stored, builtRule: rule, ruleChanged, occurrenceStart, effectiveStart });
 
   /** The availability check before a scope is chosen: the whole series, with its own holds excluded. */
   const seriesCheck = useMemo<SeriesCheck | null>(() => {
     const parsed = JSON.parse(allStartKey) as SeriesStart | null;
-    if (seriesEdit) return { rrule: rule, excludeEventId: masterId, editScope: 'all', instanceStart: null, start: parsed?.kind === 'timed' ? parsed : null };
+    const occurrenceParsed = JSON.parse(occurrenceKey) as SeriesStart | null;
+    if (seriesEdit) {
+      const effective = effectiveRuleForScope({ storedRule: stored, builtRule: rule, ruleChanged, occurrenceStart: occurrenceParsed, effectiveStart: parsed });
+      return { rrule: effective.rule ?? stored ?? rule, excludeEventId: masterId, editScope: 'all', instanceStart: null, start: parsed?.kind === 'timed' ? parsed : null };
+    }
     return rule ? { rrule: rule, excludeEventId: null, editScope: null, instanceStart: null } : null;
-  }, [seriesEdit, masterId, rule, allStartKey]);
+  }, [seriesEdit, masterId, rule, ruleChanged, stored, allStartKey, occurrenceKey]);
 
   /** The availability check for the scope that was sent, used after a 409. */
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
@@ -87,7 +99,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null, start };
     }
     return {
-      rrule: scope !== 'this' && ruleChanged ? rule : null,
+      rrule: scope === 'this' ? null : effectiveFor(sent).rule,
       excludeEventId: target.id,
       editScope: scope,
       instanceStart: target.instanceStart,
@@ -106,6 +118,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       master: masterSeries.master,
       occurrenceStart,
       startTouched,
+      storedRule: stored,
     });
   };
 
