@@ -1,6 +1,6 @@
 // Which event row and which `editScope` an edit or a cancel sends for one occurrence. Rules follow
 // crates/achilles-calendar/src/events/recurrence/edit.rs and cancel.rs: a master takes all three
-// scopes, an exception row (a moved occurrence) takes "this" on its own id, and "all" and
+// scopes, an exception row (an occurrence with its own row) takes "this" on its own id, and "all" and
 // "following" go to the series id.
 
 export type SeriesScope = 'this' | 'following' | 'all';
@@ -25,7 +25,37 @@ export function isSeriesOccurrence(row: Pick<SeriesRowRef, 'rrule' | 'seriesId'>
   return Boolean(row.rrule) || Boolean(row.seriesId);
 }
 
-/** An exception row is a moved occurrence: its own id names it and `seriesId` names the series. A virtual
+/** The fields of an occurrence row that decide whether it moved from its instance start. */
+export interface OccurrenceStartRef {
+  isAllDay: boolean;
+  startAt: string;
+  startOn: string | null;
+  date: string;
+  recurrenceInstanceStart: string | null;
+}
+
+/**
+ * True when an occurrence starts somewhere other than the instance its row replaces. An exception
+ * row is not by itself a move: a rename or a cancel also gets its own row, at the same start. Timed
+ * keys are the occurrence instant; all-day keys are UTC midnight of the original date.
+ */
+export function isMovedOccurrence(row: OccurrenceStartRef): boolean {
+  const original = row.recurrenceInstanceStart;
+  if (original === null) return false;
+  if (row.isAllDay) {
+    const originalMs = Date.parse(original);
+    const originalDate = Number.isNaN(originalMs)
+      ? original.slice(0, 10)
+      : new Date(originalMs).toISOString().slice(0, 10);
+    return (row.startOn ?? row.date) !== originalDate;
+  }
+  const startMs = Date.parse(row.startAt);
+  const originalMs = Date.parse(original);
+  if (Number.isNaN(startMs) || Number.isNaN(originalMs)) return row.startAt !== original;
+  return startMs !== originalMs;
+}
+
+/** An exception row has its own id and `seriesId` names the series. A virtual
  * occurrence carries the master's id again, so it is not an exception row. */
 export function isExceptionRow(row: SeriesRowRef): boolean {
   return Boolean(row.seriesId) && row.id !== row.seriesId;
