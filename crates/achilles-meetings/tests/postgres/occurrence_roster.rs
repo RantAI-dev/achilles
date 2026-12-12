@@ -732,12 +732,11 @@ async fn two_concurrent_edits_converge_on_the_last_committed_roster() {
     assert!(!remaining.contains(&person_a), "got {remaining:?}");
     assert!(remaining.contains(&person_b), "got {remaining:?}");
     assert!(remaining.contains(&fx.attendee), "got {remaining:?}");
-    let calls = pausing.sync_requests.lock().unwrap();
+    let calls = pausing.sync_requests.lock().unwrap().clone();
     assert!(calls.len() >= 3, "sync calls: {:?}", calls.len());
     let last = calls.last().unwrap();
     assert!(last.attendee_user_ids.contains(&person_b));
     assert!(!last.attendee_user_ids.contains(&person_a));
-    drop(calls);
     join_as(&fx, person_b, OrgRole::Member).await.unwrap();
     db.finish().await;
 }
@@ -834,7 +833,7 @@ async fn sync_roster_racing_a_deactivation_of_the_same_member_does_not_deadlock(
     .await
     .unwrap();
     MeetingsMembershipHook::default()
-        .membership_changed(&mut *txd, fx.org, person, false)
+        .membership_changed(&mut txd, fx.org, person, false)
         .await
         .unwrap();
     txd.commit().await.expect("deactivation must not deadlock");
