@@ -523,17 +523,17 @@ impl EventService {
         Ok(())
     }
 
-    /// The guest rules on an edit, against the values the booking already had. A guest may
-    /// keep a booking exactly as it was, or remove the room; adding or changing the room or
-    /// moving the booked time is still a room booking and is refused as one, as is moving
-    /// onto the `rooms` layer, which create refuses too. An event already on `rooms` that
-    /// keeps its booking stays editable. The team and attendee refusals are the create rules
-    /// unchanged, so a guest cannot edit an event that already carries a team or attendees.
-    /// `existing` is the addressed row's own values (an occurrence shifted to its own start
-    /// where the edit addresses one occurrence). Paths that rebuild the holds also check
-    /// `books_new_slot` before writing: nothing new may be booked, which alone allows
-    /// shortening a series. The `all` and `following` paths parse a new recurrence before
-    /// this check, so an invalid rule answers 400 with no audit row (accepted).
+    /// The guest rules on an edit, against the values the booking already had. Values that
+    /// stay as they are never refuse, whether the patch omits or repeats them: a guest may
+    /// keep the room, layer, team and attendees, or remove the room, team or attendees.
+    /// Adding or changing the room, or moving onto the `rooms` layer, is a room booking and
+    /// is refused as one. Moving onto the `team` layer, adding or changing the team, or
+    /// adding an attendee who was not there is refused with no audit row; the organizer's
+    /// own id is never an addition. `existing` is the addressed row's own values (an
+    /// occurrence shifted to its own start where the edit addresses one occurrence). Paths
+    /// that rebuild the holds also refuse a rebuilt slot the series did not hold before, so
+    /// a time move needs no check here: renaming the zone at the same instant books nothing
+    /// new and passes, while shortening a series books nothing new either.
     pub(super) fn check_guest_event_rules_for_edit(
         &self,
         caller: &Caller,
@@ -543,19 +543,23 @@ impl EventService {
         if !caller.is_guest() {
             return Ok(());
         }
-        let booked_time_changed = valid.is_all_day != existing.is_all_day
-            || valid.start_local != existing.start_local
-            || valid.time_zone != existing.time_zone
-            || valid.duration_minutes != existing.duration_minutes
-            || valid.start_on != existing.start_on
-            || valid.end_on != existing.end_on;
-        if valid.room_id.is_some() && (valid.room_id != existing.room_id || booked_time_changed) {
+        if valid.room_id.is_some() && valid.room_id != existing.room_id {
             return Err(GuestEventBlock::Room(valid.room_id));
         }
         if valid.layer == "rooms" && existing.layer != "rooms" {
             return Err(GuestEventBlock::Room(valid.room_id));
         }
-        if valid.layer == "team" || valid.team_id.is_some() || !valid.attendee_ids.is_empty() {
+        if valid.layer == "team" && existing.layer != "team" {
+            return Err(GuestEventBlock::Denied);
+        }
+        if valid.team_id.is_some() && valid.team_id != existing.team_id {
+            return Err(GuestEventBlock::Denied);
+        }
+        if valid
+            .attendee_ids
+            .iter()
+            .any(|id| *id != caller.user_id && !existing.attendee_ids.contains(id))
+        {
             return Err(GuestEventBlock::Denied);
         }
         Ok(())
