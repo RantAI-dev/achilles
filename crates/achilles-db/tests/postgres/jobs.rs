@@ -446,9 +446,8 @@ async fn a_retry_waits_its_backoff_from_when_the_handler_finished() {
     );
     let (status, attempts, _, _) = job_state(&db.pool, job).await;
     assert_eq!((status.as_str(), attempts), ("pending", 1));
-    // The stored pair reads run time plus backoff: the 1.5 s sleep plus 1 s. Measured from the
-    // claim instead it would read exactly 1 s, and with no backoff about 1.5 s; both stay under
-    // 2 s, on any machine.
+    // The stored pair reads run time plus backoff: the 1.5 s sleep plus 1 s, or more on a slow
+    // machine. Measured from the claim it would read 1 s, and with no backoff about 1.5 s.
     let delay_secs = retry_delay_secs(&db.pool, job).await;
     assert!(delay_secs > 2.0, "the retry delay is {delay_secs} s");
     // The retry is due about a second after the write; a loaded machine can pass that before the

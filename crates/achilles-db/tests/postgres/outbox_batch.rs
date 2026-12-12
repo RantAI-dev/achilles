@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
-use crate::{RecordingFanout, WidgetHandler, event, insert, widget_router};
+use crate::{RecordingFanout, WidgetHandler, event, insert, retry_backoff_secs, widget_router};
 
 /// Panics inside `deliveries`, like a handler with a bug.
 struct PanickingHandler;
@@ -464,16 +464,7 @@ async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go
         .await
         .unwrap();
     assert_eq!(outcome.claimed, 2);
-    // The dispatcher writes both times from one `now()`, so this is its backoff on any machine.
-    let backoff_secs: f64 = sqlx::query_scalar(
-        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
-         FROM outbox_events WHERE id = $1",
-    )
-    .bind(poison.id)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(backoff_secs, 1.0);
+    assert_eq!(retry_backoff_secs(&db.pool, poison.id).await, 1.0);
     // The retry is due 1 s after the abort; a loaded machine can pass that before `drain`, and
     // the poison row is then claimed again and sent a second time, which the at-least-once
     // contract allows. Loosening the send assertion would give up the stream-order proof the
