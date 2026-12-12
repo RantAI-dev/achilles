@@ -834,6 +834,80 @@ describe('guest PATCH of a booked series by scope', () => {
   });
 });
 
+// For a readable id the server decides existence, visibility, organizer, cancellation and
+// scope before the room baseline, so a patch naming a new room answers those first, unaudited.
+describe('guest PATCH baseline ordering for a new room', () => {
+  async function expectNoAudit(res: Response, world: World, before: number, status: number, code: string): Promise<void> {
+    expect(res.status).toBe(status);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe(code);
+    expect(blockedRows(world).length).toBe(before);
+  }
+
+  test('a missing event answers 404 with no audit', async () => {
+    const world = await guestWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, crypto.randomUUID(), { roomId: ROOM2_ID });
+    await expectNoAudit(res, world, before, 404, 'not_found');
+  });
+
+  test("someone else's invisible event answers 404 with no audit", async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM2_ID });
+    await expectNoAudit(res, world, before, 404, 'not_found');
+  });
+
+  test('an event the guest only attends answers 403 with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      roomId: ROOM_ID,
+      attendeeIds: [TAYLOR.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM2_ID });
+    await expectNoAudit(res, world, before, 403, 'permission_denied');
+  });
+
+  test('an own cancelled event answers 409 conflict with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const cancel = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${id}`);
+    expect(cancel.status).toBe(204);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM2_ID });
+    await expectNoAudit(res, world, before, 409, 'conflict');
+  });
+
+  test('a single event with editScope answers 400 with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM2_ID, editScope: 'all' });
+    await expectNoAudit(res, world, before, 400, 'invalid_request');
+  });
+});
+
 describe('a member editing a booked event is unaffected', () => {
   test('moving a booked event is still allowed', async () => {
     const world = await guestWorld();
