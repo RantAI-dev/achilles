@@ -145,9 +145,12 @@ fn check_conference_forgery_against(
     let Some(val) = supplied.filter(|v| !v.is_null()) else {
         return;
     };
+    // A client never sets a meeting id or an occurrence's own link: the only accepted
+    // echoes are the addressed row's own stored link and, for an exception, the
+    // master's current link, matched as whole objects above.
     if val
         .as_object()
-        .is_some_and(|map| map.contains_key("meetingId"))
+        .is_some_and(|map| map.contains_key("meetingId") || map.contains_key("occurrenceEventId"))
         && !allowed.contains(&Some(val))
     {
         push_err(

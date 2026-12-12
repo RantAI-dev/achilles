@@ -107,16 +107,31 @@ pub(crate) async fn cancel_scoped_once(
     let parsed_scope = validate_cancel_target(&row, target)?;
 
     if row.cancelled_at.is_some() || master_row.cancelled_at.is_some() {
-        // A repeated whole-event cancel reaches the meeting again, because the first
-        // post-commit call may have failed after being only logged. When only the addressed
-        // occurrence is cancelled (the master still stands) nothing is called.
-        let repeated_meeting_id = if master_row.cancelled_at.is_some() {
-            achilles_meeting_id(master_row.conference.as_ref())
+        // A repeated whole-event cancel reaches every meeting of the family again
+        // (the series meeting and each occurrence's own meeting), because the first
+        // post-commit call may have failed after being only logged. When only the
+        // addressed occurrence is cancelled (the master still stands) nothing is called.
+        let repeated_meeting_ids: Vec<Uuid> = if master_row.cancelled_at.is_some() {
+            let conferences: Vec<Option<serde_json::Value>> = sqlx::query_scalar(
+                "SELECT conference FROM calendar_events \
+                 WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
+            )
+            .bind(caller.org_id)
+            .bind(master_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut ids: Vec<Uuid> = conferences
+                .iter()
+                .filter_map(|c| achilles_meeting_id(c.as_ref()))
+                .collect();
+            ids.sort();
+            ids.dedup();
+            ids
         } else {
-            None
+            Vec::new()
         };
         tx.commit().await?;
-        if let Some(meeting_id) = repeated_meeting_id {
+        for meeting_id in repeated_meeting_ids {
             event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
         }
         return Ok(());

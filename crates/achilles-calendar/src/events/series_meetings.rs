@@ -14,7 +14,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::conference::{cancel_quietly, event_cancelled_quietly};
-use super::conference_link::achilles_meeting_id;
+use super::conference_link::{achilles_meeting_id, is_own_link};
 use super::service::EventService;
 
 const MAX_SYNC_ROUNDS: usize = 5;
@@ -198,7 +198,7 @@ pub(crate) async fn read_family(
 impl FamilySnapshot {
     /// The roster to send when `store_series_conference` links this family to a new value:
     /// the master plus every standing non-`ooo` row whose stored conference is `previous`
-    /// or any Achilles link, minus the organizer.
+    /// or any Achilles link other than the row's own meeting link, minus the organizer.
     pub(crate) fn roster_after_linking(&self, previous: Option<&Value>) -> Vec<Uuid> {
         let Some(master) = self.rows.get(&self.master_id) else {
             return Vec::new();
@@ -210,7 +210,8 @@ impl FamilySnapshot {
                 continue;
             }
             let follows = row.conference.as_ref() == previous
-                || achilles_meeting_id(row.conference.as_ref()).is_some();
+                || (achilles_meeting_id(row.conference.as_ref()).is_some()
+                    && !is_own_link(*id, row.conference.as_ref()));
             if *id != self.master_id && !follows {
                 continue;
             }
@@ -226,6 +227,14 @@ impl FamilySnapshot {
     /// The computed roster of one meeting in this snapshot, when a standing row names it.
     pub(crate) fn meeting_roster(&self, meeting_id: Uuid) -> Option<Vec<Uuid>> {
         self.meetings.get(&meeting_id).map(|m| m.roster.clone())
+    }
+
+    /// The organizer, title and computed roster of one meeting in this snapshot, when a
+    /// standing row names it.
+    pub(crate) fn meeting_details(&self, meeting_id: Uuid) -> Option<(Uuid, String, Vec<Uuid>)> {
+        self.meetings
+            .get(&meeting_id)
+            .map(|m| (m.organizer_id, m.title.clone(), m.roster.clone()))
     }
 }
 

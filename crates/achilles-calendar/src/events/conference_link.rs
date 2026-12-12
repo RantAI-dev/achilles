@@ -18,6 +18,24 @@ pub(crate) fn achilles_meeting_id(conference: Option<&Value>) -> Option<Uuid> {
     Uuid::parse_str(raw_id).ok()
 }
 
+/// The `meetingId` when `conference` is the row's own Achilles link, stored by row
+/// `row_id` as `{ provider: "achilles", meetingId, joinUrl, occurrenceEventId: row_id }`.
+/// Every other Achilles link is the series' meeting, including on a tombstone that still
+/// names an earlier one.
+pub(crate) fn own_meeting_id(row_id: Uuid, conference: Option<&Value>) -> Option<Uuid> {
+    let own_id = row_id.to_string();
+    let map = conference?.as_object()?;
+    if map.get("occurrenceEventId").and_then(Value::as_str) != Some(own_id.as_str()) {
+        return None;
+    }
+    achilles_meeting_id(conference)
+}
+
+/// Whether `conference` is row `row_id`'s own Achilles link (see [`own_meeting_id`]).
+pub(crate) fn is_own_link(row_id: Uuid, conference: Option<&Value>) -> bool {
+    own_meeting_id(row_id, conference).is_some()
+}
+
 /// Strips an Achilles link from an out-of-office result; another provider's link stays.
 pub(super) fn strip_achilles_conference_for_ooo(valid: &mut ValidatedEvent) {
     if valid.kind == "ooo" && achilles_meeting_id(valid.conference.as_ref()).is_some() {
@@ -26,9 +44,10 @@ pub(super) fn strip_achilles_conference_for_ooo(valid: &mut ValidatedEvent) {
 }
 
 /// Stores `new_conference` on the master and on series rows that still follow the master's
-/// previous value or carry any Achilles link, except `ooo` rows. A row dropped from a linked
-/// series (null while the master held a link) and a row switched to another provider stay
-/// put; on a first add the previous value is null, so plain rows match it.
+/// previous value or carry any Achilles link, except `ooo` rows and rows carrying their
+/// own meeting's link, which names a different meeting and stays put. A row dropped from
+/// a linked series (null while the master held a link) and a row switched to another
+/// provider stay put; on a first add the previous value is null, so plain rows match it.
 pub(super) async fn store_series_conference(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -40,6 +59,8 @@ pub(super) async fn store_series_conference(
         "UPDATE calendar_events \
          SET conference = $4, updated_at = now() \
          WHERE org_id = $1 AND (id = $2 OR (series_id = $2 AND kind <> 'ooo' AND \
+             NOT (conference->>'provider' = 'achilles' \
+                  AND conference->>'occurrenceEventId' = id::text) AND \
              (conference IS NOT DISTINCT FROM $3::jsonb OR \
               (conference->>'provider' = 'achilles' \
                AND conference->>'meetingId' IS NOT NULL \
