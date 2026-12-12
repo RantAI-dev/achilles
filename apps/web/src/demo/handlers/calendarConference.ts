@@ -52,7 +52,7 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     id: meetingId,
     orgId: rec.orgId,
     hostOrgId: rec.orgId,
-    kind: 'instant',
+    kind: 'scheduled',
     status: 'idle',
     title: rec.title,
     hostId: rec.organizerId,
@@ -76,14 +76,23 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
   return { provider: 'achilles', meetingId, joinUrl: `${MEETING_ORIGIN}/meetings/${meetingId}` };
 }
 
-/** Ends a demo meeting the way the host ending it does: live meetings close, idle ones end at once. */
+/** Ends a demo meeting for good: live meetings close, idle ones end at once. */
 export function endEventMeeting(store: DemoStore, meetingId: string): void {
   const meeting = store.meetings.meetings.get(meetingId);
   if (!meeting || meeting.status === 'ended') return;
   const nowMs = store.meetings.nowMs();
-  if (meeting.status === 'live') {
+  if (meeting.status === 'live' && meeting.kind !== 'scheduled') {
     store.meetings.closeMeeting(meeting, 'host_ended', nowMs);
   } else {
+    // The server's conference cancel ends a scheduled meeting for good too (conference.rs
+    // cancel_impl); only a host end or a reap returns a scheduled meeting to idle.
+    if (meeting.status === 'live') {
+      for (const p of meeting.participants) {
+        p.livekitSid = null;
+        p.connectedAtMs = null;
+      }
+      meeting.reapEpoch += 1;
+    }
     meeting.status = 'ended';
     meeting.endedAt = new Date(nowMs).toISOString();
     meeting.endReason = 'host_ended';

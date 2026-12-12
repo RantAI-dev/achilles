@@ -309,6 +309,38 @@ describe('occurrence join gate on the demo transport', () => {
     expect(guest.admissionState).toBe('pending');
   });
 
+  test('a calendar meeting is provisioned scheduled and idle, and the gate keys on the kind', async () => {
+    const s = await setup();
+    const { master, meetingId, meeting } = await dailySeries(s, 3);
+    // The server provisioner inserts kind `scheduled`, status `idle` (conference.rs).
+    expect(meeting.kind).toBe('scheduled');
+    expect(meeting.status).toBe('idle');
+    const fetched = await call(s.fetch, s.alex, 'GET', `/v1/meetings/${meetingId}`);
+    expect(fetched.status).toBe(200);
+    expect(((await fetched.json()) as { kind: string; status: string }).kind).toBe('scheduled');
+
+    await cancelThis(s, master.id, 1);
+    s.setNow(at(1, 30));
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+
+    // The kind is the gate key, as in the server precheck: the same calendar link on a
+    // non-scheduled meeting does not refuse the join.
+    meeting.kind = 'instant';
+    await expectJoin(s, s.jordan, meetingId, 200);
+  });
+
+  test('removing the conference of a live scheduled meeting ends it for good', async () => {
+    const s = await setup();
+    const { master, meetingId, meeting } = await dailySeries(s, 3);
+    setLive(s, meetingId, at(0, 10));
+
+    // The server conference cancel ends a scheduled meeting (`ended`), unlike a host end,
+    // which returns it to idle for the next occurrence.
+    expect((await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${master.id}/conference`)).status).toBe(204);
+    expect(meeting.status).toBe('ended');
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
+  });
+
   test('an exception whose conference no longer names the meeting is skipped, and its slot is free', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 5);

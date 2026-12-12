@@ -423,9 +423,9 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   if (meeting.status === 'ended') {
     return errorResponse('meeting_ended', ctx.requestId);
   }
-  if (meeting.calendarEventId !== null) {
-    // The link, not the kind, marks the meetings the server gates: demo calendar meetings are
-    // provisioned as `instant`, where the server provisions its calendar meetings as `scheduled`.
+  if (meeting.kind === 'scheduled') {
+    // The kind marks the meetings the server gates (occurrence_gate.rs): a scheduled meeting
+    // refuses a join whose target occurrence is cancelled or whose series has ended.
     const occurrenceError = occurrenceJoinError(ctx.store.calendar.events, meeting, ctx.store.meetings.nowMs());
     if (occurrenceError) return errorResponse(occurrenceError, ctx.requestId);
   }
