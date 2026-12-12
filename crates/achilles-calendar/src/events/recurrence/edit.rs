@@ -43,6 +43,8 @@ pub(super) enum EditErr {
     Cal(CalendarError),
     ConflictRoom(Uuid),
     GuestRoomBlocked(Option<Uuid>),
+    /// A series (`all` or `following`) rebuild would book a released slot again.
+    GuestRoomRebooked(Option<Uuid>),
 }
 
 impl From<GuestEventBlock> for EditErr {
@@ -174,6 +176,12 @@ pub(crate) async fn update_once(
             svc.record_guest_room_blocked(caller, room_id, "event_update")
                 .await?;
             Err(ContactsError::PermissionDenied.into())
+        }
+        Err(EditErr::GuestRoomRebooked(room_id)) => {
+            tx.rollback().await?;
+            svc.record_guest_room_blocked(caller, room_id, "event_update")
+                .await?;
+            Err(CalendarError::GuestRoomRebooked)
         }
         Err(EditErr::Cal(err)) => Err(err),
     }
