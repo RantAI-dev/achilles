@@ -14,6 +14,7 @@ import {
   collectEventUnknownFields,
   MAX_EVENTS_BODY_BYTES,
   rejectCalendarBody,
+  sameConference,
   validateEventInput,
 } from './calendarEventsValidate';
 import {
@@ -284,13 +285,12 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
   if (event.cancelledAt !== null) {
     return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot be edited.' });
   }
+  if (hasRule(event) || isExceptionRecord(event) || 'editScope' in obj || 'instanceStart' in obj || 'rrule' in obj) {
+    return handleSeriesPatch(ctx, auth.caller as Caller, event, obj);
+  }
   if ('conference' in obj) {
     const forged = forgedConferenceError(obj.conference, event.conference);
     if (forged) return errorResponse('invalid_request', ctx.requestId, { errors: [forged] });
-  }
-
-  if (hasRule(event) || isExceptionRecord(event) || 'editScope' in obj || 'instanceStart' in obj || 'rrule' in obj) {
-    return handleSeriesPatch(ctx, auth.caller as Caller, event, obj);
   }
 
   const unknownErrs = collectEventUnknownFields(obj);
@@ -332,7 +332,7 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
     v.durationMinutes === event.durationMinutes &&
     v.startOn === event.startOn &&
     v.endOn === event.endOn &&
-    JSON.stringify(v.conference) === JSON.stringify(event.conference) &&
+    sameConference(v.conference, event.conference) &&
     v.reminderMinutes === event.reminderMinutes;
 
   const tz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId);

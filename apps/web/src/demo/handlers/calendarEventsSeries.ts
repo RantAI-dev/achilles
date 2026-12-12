@@ -5,7 +5,7 @@ import { formatIsoInstant } from '../../lib/rrule/date';
 import { occurrenceKeyMs, splitRuleAt } from '../../lib/rrule/split';
 import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswers';
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
-import { conferenceMeetingId, provisionMeeting } from './calendarConference';
+import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
 import {
   exceptionRecordOf,
   hasRule,
@@ -24,7 +24,7 @@ import {
   parseRawQuery,
 } from '../http';
 import type { RequestContext } from './auth';
-import { collectEventUnknownFields, validateEventInput } from './calendarEventsValidate';
+import { collectEventUnknownFields, isAchillesConference, sameConference, validateEventInput } from './calendarEventsValidate';
 import {
   applyValidated,
   type Caller,
@@ -232,6 +232,18 @@ export function handleSeriesPatch(
     if (parsed) base = shiftedBase(event, parsed.rule, parsed.start, keyMs);
   }
 
+  // A "this" edit may send back the link stored on the occurrence it lands on, or the master's
+  // current Achilles link; every other scope may only send back the stored row's own value.
+  const masterRec = isException ? events.get(event.seriesId!) : event;
+  const allowed: (Record<string, unknown> | null)[] = [(existingThis ?? event).conference];
+  if ((isException || scope === 'this') && masterRec && isAchillesConference(masterRec.conference)) {
+    allowed.push(masterRec.conference);
+  }
+  if ('conference' in obj) {
+    const forged = forgedConferenceErrorFor(obj.conference, allowed);
+    if (forged) return invalid(ctx, [forged]);
+  }
+
   const body: Record<string, unknown> = { ...obj };
   delete body.editScope;
   delete body.instanceStart;
@@ -383,13 +395,14 @@ export function handleSeriesPatch(
   );
   const nextId = newCalendarId();
   moveOccurrenceAnswers(ctx.store, event.id, nextId, (key) => Date.parse(key) >= splitMs);
-  const hadMeeting = conferenceMeetingId(event.conference) !== null;
+  const movedTombstones: CalendarEventRecord[] = [];
   for (const ex of tail) {
     if (ex.cancelledAt === null) {
       events.delete(ex.id);
     } else if (ex.recurrenceInstanceStart !== null && occurrenceAt(nextRule.rule, tailStart, Date.parse(ex.recurrenceInstanceStart))) {
       ex.seriesId = nextId;
       ex.updatedAt = now;
+      movedTombstones.push(ex);
     } else {
       events.delete(ex.id);
     }
@@ -410,9 +423,18 @@ export function handleSeriesPatch(
   next.cancelledAt = null;
   next.cancelledBy = null;
   applyValidated(next, v, now);
-  // The new series gets a meeting of its own; the old one stays with the occurrences before the split.
-  if (hadMeeting) next.conference = provisionMeeting(ctx.store, next);
+  // Only a split that keeps the old link hands the new series a meeting of its own; a cleared,
+  // replaced or out-of-office link stays as the patch left it, and the old meeting is untouched.
+  if (isAchillesConference(event.conference) && sameConference(v.conference, event.conference)) {
+    next.conference = provisionMeeting(ctx.store, next);
+  }
   events.set(next.id, next);
+  // Moved tombstones take the new series' conference, so a cancelled slot stays refused by its gate.
+  for (const ex of movedTombstones) {
+    if (ex.kind !== 'ooo' && (ex.conference === null || isAchillesConference(ex.conference))) {
+      ex.conference = next.conference ? { ...next.conference } : null;
+    }
+  }
   // The moved tombstones now belong to the new series, so they take its attendees.
   syncTombstoneAttendees(events, next);
   ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', next.id);

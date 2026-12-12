@@ -8,6 +8,7 @@ import { type CalendarEventRecord, newCalendarId, parseCalendarPathUuid, require
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { errorResponse, type FieldError, fieldError, jsonResponse, noContentResponse } from '../http';
 import type { RequestContext } from './auth';
+import { isAchillesConference, sameConference } from './calendarEventsValidate';
 import { canSeeEvent } from './calendarRsvp';
 
 /** The origin the demo puts in join links; the same origin the server's test web origin uses. */
@@ -18,13 +19,25 @@ export function conferenceMeetingId(conf: Record<string, unknown> | null | undef
 }
 
 /**
- * A client may not write a conference that names a meetingId. Sending back the link already stored on the
- * event is allowed, so an edit that keeps the link still passes.
+ * A client may not write a conference that names a meetingId. Sending back a link already stored where
+ * the edit lands is allowed, compared as a whole object, so an edit that keeps the link still passes.
  */
-export function forgedConferenceError(raw: unknown, current: Record<string, unknown> | null): FieldError | null {
+export function forgedConferenceErrorFor(
+  raw: unknown,
+  allowed: readonly (Record<string, unknown> | null | undefined)[],
+): FieldError | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('meetingId' in raw)) return null;
-  if (current && (raw as Record<string, unknown>).meetingId === current.meetingId) return null;
+  if (allowed.some((value) => value && sameConference(raw, value))) return null;
   return fieldError('/conference', 'invalid', 'A conference cannot name a meetingId. Use Add Achilles Meeting.');
+}
+
+export function forgedConferenceError(raw: unknown, current: Record<string, unknown> | null): FieldError | null {
+  return forgedConferenceErrorFor(raw, [current]);
+}
+
+/** The meeting an Achilles link names, or null for any other conference value. */
+export function achillesMeetingIdOf(conf: Record<string, unknown> | null | undefined): string | null {
+  return isAchillesConference(conf) ? (conf as Record<string, unknown>).meetingId as string : null;
 }
 
 function exceptionsOf(store: DemoStore, masterId: string): CalendarEventRecord[] {
@@ -131,7 +144,7 @@ export function syncEventConference(store: DemoStore, eventId: string, previousM
   if (previousMeetingId !== null && previousMeetingId !== current) {
     endEventMeeting(store, previousMeetingId);
     for (const ex of exceptionsOf(store, rec.id)) {
-      if (conferenceMeetingId(ex.conference) === previousMeetingId) ex.conference = rec.conference ? { ...rec.conference } : null;
+      if (achillesMeetingIdOf(ex.conference) === previousMeetingId) ex.conference = rec.conference ? { ...rec.conference } : null;
     }
   }
   if (current !== null) syncRoster(store, rec, current);
@@ -165,10 +178,18 @@ export function handleAddConference(ctx: RequestContext): Response {
   }
 
   if (conferenceMeetingId(event.conference) === null) {
+    const masterBefore = event.conference;
     const conference = provisionMeeting(ctx.store, event);
     event.conference = conference;
     if (hasRule(event)) {
-      for (const ex of exceptionsOf(ctx.store, event.id)) ex.conference = { ...conference };
+      // Rows holding the master's old value follow, and so do rows naming any Achilles meeting (a
+      // tombstone can still name an earlier, ended one); other-provider rows stay as they are.
+      for (const ex of exceptionsOf(ctx.store, event.id)) {
+        if (ex.kind === 'ooo') continue;
+        if (sameConference(ex.conference, masterBefore) || isAchillesConference(ex.conference)) {
+          ex.conference = { ...conference };
+        }
+      }
     }
     event.updatedAt = ctx.store.nowIso();
   }
@@ -199,12 +220,12 @@ export function handleRemoveConference(ctx: RequestContext): Response {
     return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot remove an Achilles meeting.' });
   }
 
-  const meetingId = conferenceMeetingId(event.conference);
+  const meetingId = achillesMeetingIdOf(event.conference);
   if (meetingId !== null) {
     endEventMeeting(ctx.store, meetingId);
     event.conference = null;
     for (const ex of exceptionsOf(ctx.store, event.id)) {
-      if (conferenceMeetingId(ex.conference) === meetingId) ex.conference = null;
+      if (achillesMeetingIdOf(ex.conference) === meetingId) ex.conference = null;
     }
     event.updatedAt = ctx.store.nowIso();
     ctx.store.audit(auth.caller.orgId, 'calendar.conference_removed', 'calendar_event', event.id);
