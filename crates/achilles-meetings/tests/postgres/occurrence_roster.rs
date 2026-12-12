@@ -12,7 +12,7 @@ use achilles_core::meetings::{
     BoxFuture, ConferenceError, ConferenceLink, ConferenceProvisioner, ProvisionConferenceRequest,
 };
 use achilles_meetings::{
-    MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner, MeetingsMembershipHook,
+    MediaPlane, MeetingError, MeetingsConferenceProvisioner, MeetingsMembershipHook,
 };
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PermissionService, PgPermissionService, Relation, Subject,

@@ -13,6 +13,7 @@ use super::super::conference::{
 use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
 use super::super::rrule::{index_of_instance_key, parse_rule};
+use super::super::series_meetings;
 use super::super::service::{EventService, GuestEventBlock};
 use super::super::store::{
     EventRow, clear_attendee_proposals, ensure_attendees_exist, ensure_team_access,
@@ -96,6 +97,8 @@ pub(crate) async fn update_once(
         return Err(ContactsError::NotFound.into());
     };
     let exceptions = fetch_series_exceptions_for_update(&mut tx, caller.org_id, master_id).await?;
+    // The family's meetings before the write; the after reading below derives the calls.
+    let series_before = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
 
     let row = if event_id == master_id {
         master_row.clone()
@@ -163,6 +166,18 @@ pub(crate) async fn update_once(
 
     match result {
         Ok((ev, follow_up)) => {
+            let series_after =
+                series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
+            // The in-transaction follow-up only survives as a split provision, which runs
+            // after the derived calls; its cancel/sync decisions are subsumed by the diff.
+            let provision_split = match follow_up {
+                PostCommitConference::ProvisionSplit { new_master_id } => Some(new_master_id),
+                _ => None,
+            };
+            let follow_up = PostCommitConference::Series {
+                follow_up: series_meetings::compare(&series_before, &series_after),
+                provision_split,
+            };
             tx.commit().await?;
             run_post_commit_conference(svc, caller, follow_up, ev).await
         }
