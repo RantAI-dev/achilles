@@ -53,6 +53,9 @@ mod guest_room_booking_audit;
 #[path = "postgres/guest_room_edit_keeps_booking.rs"]
 mod guest_room_edit_keeps_booking;
 
+#[path = "postgres/guest_room_edit_rebuilds_holds.rs"]
+mod guest_room_edit_rebuilds_holds;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
