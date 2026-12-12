@@ -7,13 +7,16 @@ use std::time::Duration;
 
 use achilles_auth::{MembershipHook, OrgRole};
 use achilles_calendar::events::EditTarget;
-use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
+use achilles_calendar::{
+    CreateEvent, EventService, PgConferenceSeries, PgLinkedMeetingReader, UpdateEvent,
+};
 use achilles_core::meetings::{
     BoxFuture, CalendarNotice, ConferenceError, ConferenceLink, ConferenceProvisioner,
     ProvisionConferenceRequest,
 };
 use achilles_meetings::{
     MediaPlane, MeetingError, MeetingsConferenceProvisioner, MeetingsMembershipHook,
+    PgMeetingOpenCheck,
 };
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PermissionService, PgPermissionService, Relation, Subject,
@@ -30,6 +33,15 @@ use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_ser
 const WEB_ORIGIN: &str = "https://work.example.test";
 
 fn real_provisioner(pool: &PgPool) -> Arc<dyn ConferenceProvisioner> {
+    Arc::new(
+        MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN)
+            .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
+    )
+}
+
+/// The unbound provisioner, kept where a test calls the port directly with a
+/// pushed title and roster the calendar does not hold.
+fn unbound_provisioner(pool: &PgPool) -> Arc<dyn ConferenceProvisioner> {
     Arc::new(MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN))
 }
 
@@ -457,7 +469,7 @@ fn sync_request(
 async fn sync_roster_on_missing_ended_other_org_or_wrong_event_meeting_changes_nothing() {
     let db = TestDb::new().await;
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
-    let port = real_provisioner(&fx.pool);
+    let port = unbound_provisioner(&fx.pool);
     let before = participants(&fx).await;
     let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
         .bind(fx.org)
@@ -506,7 +518,7 @@ async fn sync_roster_on_missing_ended_other_org_or_wrong_event_meeting_changes_n
 async fn sync_roster_works_when_the_organizer_is_now_a_guest() {
     let db = TestDb::new().await;
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
-    let port = real_provisioner(&fx.pool);
+    let port = unbound_provisioner(&fx.pool);
     sqlx::query("UPDATE org_members SET role = 'guest' WHERE org_id = $1 AND user_id = $2")
         .bind(fx.org)
         .bind(fx.host)
@@ -539,7 +551,9 @@ async fn series_without_meeting(pool: &PgPool, base_offset_min: i32, count: usiz
         role: OrgRole::Member,
         request_id: None,
     };
-    let calendar = EventService::new(pool.clone()).with_conference(real_provisioner(pool));
+    let calendar = EventService::new(pool.clone())
+        .with_conference(real_provisioner(pool))
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()));
     let master = calendar
         .create(
             &calendar_caller,
@@ -700,7 +714,8 @@ async fn two_concurrent_edits_converge_on_the_last_committed_roster() {
         sync_requests: Mutex::new(Vec::new()),
     });
     fx.calendar = EventService::new(fx.pool.clone())
-        .with_conference(pausing.clone() as Arc<dyn ConferenceProvisioner>);
+        .with_conference(pausing.clone() as Arc<dyn ConferenceProvisioner>)
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()));
 
     // First edit removes A and pauses in its post-commit sync, before the port applies it.
     let svc1 = fx.calendar.clone();

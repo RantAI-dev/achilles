@@ -9,7 +9,8 @@ use std::sync::Arc;
 use achilles_auth::OrgRole;
 use achilles_calendar::events::EditTarget;
 use achilles_calendar::{
-    CreateEvent, EventService, ListEventsQuery, PgConferenceSeries, UpdateEvent,
+    CreateEvent, EventService, ListEventsQuery, PgConferenceSeries, PgLinkedMeetingReader,
+    UpdateEvent,
 };
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
@@ -17,8 +18,8 @@ use achilles_core::meetings::ConferenceProvisioner;
 use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
 use achilles_meetings::{
     Caller, KIND_DELETE_ROOM, KIND_REAP, MediaPlane, MeetingError, MeetingService,
-    MeetingsConferenceProvisioner, UpdateMeetingSettingsInput, apply_livekit_webhook,
-    register_job_handlers,
+    MeetingsConferenceProvisioner, PgMeetingOpenCheck, UpdateMeetingSettingsInput,
+    apply_livekit_webhook, register_job_handlers,
 };
 use serde_json::json;
 use sqlx::{PgPool, Row};
@@ -84,9 +85,13 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn calendar_svc(pool: &PgPool) -> EventService {
-    let provisioner: Arc<dyn ConferenceProvisioner> =
-        Arc::new(MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN));
-    EventService::new(pool.clone()).with_conference(provisioner)
+    let provisioner: Arc<dyn ConferenceProvisioner> = Arc::new(
+        MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN)
+            .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
+    );
+    EventService::new(pool.clone())
+        .with_conference(provisioner)
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()))
 }
 
 async fn base_parts(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid, achilles_calendar::Caller) {

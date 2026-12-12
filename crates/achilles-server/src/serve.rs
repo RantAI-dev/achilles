@@ -166,6 +166,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .with_gateway(Arc::clone(&gateway))
         .with_live_meetings(meetings.live_meeting_availability())
         .with_conference(meetings.conference_provisioner(), meetings.has_media())
+        .with_meeting_open_check(meetings.meeting_open_check())
         .with_outbox_wake(Arc::clone(&notify))
         .with_pair_hook(Arc::new(CallsContactPairHook::with_wake(Arc::clone(
             &job_wake,
