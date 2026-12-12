@@ -1,14 +1,19 @@
-// The guest PATCH rule (docs/calendar-meetings.md "Calendar"): a guest organizer keeps the
-// room, layer, team and attendees already stored, repeating them or removing them is fine,
-// and booking anew is refused. A new room, a new slot or the rooms layer is a room booking
-// (one blocked audit, like create); a new team layer, team or attendee refuses quietly.
-import { roomHolds, type RoomHold } from '../calendarHolds';
+// The guest PATCH rule (docs/calendar-meetings.md "Calendar"), as the server runs it: values
+// that stay never refuse, whether omitted or repeated. Adding or changing the room, moving
+// onto the rooms layer, or rebuilding a booking onto a slot the event or series did not hold
+// is a room booking (one blocked audit); moving onto the team layer, adding or changing the
+// team, or adding an attendee is refused quietly. A series rebuild over a live exception
+// names the rebooking instead of the plain refusal.
+import { roomHolds } from '../calendarHolds';
 import type { CalendarEventRecord } from '../calendarStore';
+import { isExceptionRecord } from '../calendarSeriesRows';
 import { errorResponse } from '../http';
 import type { RequestContext } from './auth';
+import { roomClashes } from './calendarEventsShared';
 import type { ValidatedEventData } from './calendarEventsValidate';
 
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+const REBOOKED_MESSAGE = 'This change would book a room again for some occurrences. Edit single occurrences or remove the room.';
 
 interface GuestCaller {
   userId: string;
@@ -20,26 +25,48 @@ function slotKey(roomId: string, startAtMs: number, endAtMs: number): string {
   return `${roomId}|${startAtMs}|${endAtMs}`;
 }
 
-/** The `(room, start, end)` slots one family held before the edit, narrowed to the part the edit rebuilds. */
-function heldSlots(
-  ctx: RequestContext,
-  orgId: string,
-  base: CalendarEventRecord,
-  familyId: string,
-  keep: (hold: RoomHold) => boolean,
-): Set<string> {
+function roomBlocked(ctx: RequestContext, caller: GuestCaller, v: ValidatedEventData, message?: string): Response {
+  ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', v.roomId ?? ZERO_UUID);
+  return errorResponse('permission_denied', ctx.requestId, message === undefined ? undefined : { message });
+}
+
+/** The room a hold belongs to the family of `base`: its series master for an exception, else itself. */
+function familyIdOf(base: CalendarEventRecord): string {
+  return isExceptionRecord(base) ? base.seriesId : base.id;
+}
+
+/** Every `(room, start, end)` slot the event or series held before the edit, under any row. */
+function heldSlots(ctx: RequestContext, orgId: string, base: CalendarEventRecord): Set<string> {
   const slots = new Set<string>();
   if (base.roomId === null) return slots;
+  const familyId = familyIdOf(base);
   for (const hold of roomHolds(ctx.store.calendar.events.values(), orgId, base.roomId)) {
-    if (hold.familyId === familyId && keep(hold)) slots.add(slotKey(hold.roomId, hold.startAtMs, hold.endAtMs));
+    if (hold.familyId === familyId) slots.add(slotKey(hold.roomId, hold.startAtMs, hold.endAtMs));
   }
   return slots;
 }
 
 /**
+ * The room-booking part of the guest rule alone, for checks that must run before a new rule
+ * is parsed: adding or changing the room, or moving onto the rooms layer.
+ */
+export function guestRoomOrLayerRefusal(
+  ctx: RequestContext,
+  caller: GuestCaller,
+  base: CalendarEventRecord,
+  v: ValidatedEventData,
+): Response | null {
+  if (caller.role !== 'guest') return null;
+  if (v.layer === 'rooms' && base.layer !== 'rooms') return roomBlocked(ctx, caller, v);
+  if (v.roomId !== null && v.roomId !== base.roomId) return roomBlocked(ctx, caller, v);
+  return null;
+}
+
+/**
  * The refusal a guest PATCH earns against `base`, or null when it may proceed. `spans` are the
- * bookings the edit rebuilds and `keep` narrows the family's held slots to the addressed part
- * (one occurrence, or the tail a split rebuilds); every other family slot stays untouched.
+ * bookings the edit rebuilds; one on a slot the family did not hold is a new booking. Pass
+ * `rebooked` only for an `all`/`following` rebuild over a later/live exception, which the
+ * server names instead of the plain refusal.
  */
 export function guestPatchRefusal(
   ctx: RequestContext,
@@ -47,23 +74,41 @@ export function guestPatchRefusal(
   base: CalendarEventRecord,
   v: ValidatedEventData,
   spans: { startAtMs: number; endAtMs: number }[],
-  familyId: string,
-  keep: (hold: RoomHold) => boolean = () => true,
+  rebooked = false,
 ): Response | null {
   if (caller.role !== 'guest') return null;
-  const roomBlocked = (): Response => {
-    ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', v.roomId ?? ZERO_UUID);
-    return errorResponse('permission_denied', ctx.requestId);
-  };
-  if (v.layer === 'rooms' && base.layer !== 'rooms') return roomBlocked();
-  if (v.roomId !== null && v.roomId !== base.roomId) return roomBlocked();
+  const roomErr = guestRoomOrLayerRefusal(ctx, caller, base, v);
+  if (roomErr) return roomErr;
   if (v.roomId !== null) {
-    const held = heldSlots(ctx, caller.orgId, base, familyId, keep);
-    if (spans.some((s) => !held.has(slotKey(v.roomId!, s.startAtMs, s.endAtMs)))) return roomBlocked();
+    const held = heldSlots(ctx, caller.orgId, base);
+    if (spans.some((s) => !held.has(slotKey(v.roomId!, s.startAtMs, s.endAtMs)))) {
+      return roomBlocked(ctx, caller, v, rebooked ? REBOOKED_MESSAGE : undefined);
+    }
   }
   if (v.layer === 'team' && base.layer !== 'team') return errorResponse('permission_denied', ctx.requestId);
   if (v.teamId !== null && v.teamId !== base.teamId) return errorResponse('permission_denied', ctx.requestId);
   const previousAttendees = new Set(base.attendees.map((a) => a.userId));
   if (v.attendeeIds.some((id) => !previousAttendees.has(id))) return errorResponse('permission_denied', ctx.requestId);
+  return null;
+}
+
+/**
+ * The guest patch refusal, else the room clash over the same spans: a wanted slot the family
+ * already holds passes the guest check and clashes here like a member's edit.
+ */
+export function patchRoomBookingRefusal(
+  ctx: RequestContext,
+  caller: GuestCaller,
+  base: CalendarEventRecord,
+  v: ValidatedEventData,
+  spans: { startAtMs: number; endAtMs: number }[],
+  ignore: Parameters<typeof roomClashes>[4],
+  rebooked = false,
+): Response | null {
+  const guestErr = guestPatchRefusal(ctx, caller, base, v, spans, rebooked);
+  if (guestErr) return guestErr;
+  if (roomClashes(ctx, caller.orgId, v.roomId, spans, ignore)) {
+    return errorResponse('room_booking_conflict', ctx.requestId);
+  }
   return null;
 }
