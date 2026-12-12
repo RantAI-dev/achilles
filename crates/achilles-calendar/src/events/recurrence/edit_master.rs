@@ -33,7 +33,7 @@ use super::edit::{
     EditErr, insert_event_row, single_wanted_hold, timing_changed, update_event_row,
 };
 use super::holds::{
-    RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
+    RoomHold, books_new_slot, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
     lock_rooms_for_diff, wanted_holds_for_series,
 };
 use super::tombstones::{occurring_keys, sync_tombstone_attendees};
@@ -81,12 +81,7 @@ pub(super) async fn update_master_all(
     };
 
     let next_rrule_str = new_rule_and_start.as_ref().map(|(r, _)| r.canonical());
-    svc.check_guest_event_rules_for_edit(
-        caller,
-        &valid,
-        &existing_values,
-        next_rrule_str != master.rrule,
-    )?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values)?;
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     // Tombstones (cancelled occurrences) do not count: an `all` that changes nothing and has no
     // live exception is a no-op even when tombstones exist.
@@ -148,6 +143,9 @@ pub(super) async fn update_master_all(
         ),
         None => (single_wanted_hold(master.id, None, &valid), None),
     };
+    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+    }
 
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
@@ -277,7 +275,7 @@ pub(super) async fn update_master_this(
         patch,
         master.conference.as_ref(),
     )?;
-    svc.check_guest_event_rules_for_edit(caller, &valid, &base_values, false)?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &base_values)?;
 
     // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
     strip_achilles_conference_for_ooo(&mut valid);
@@ -322,6 +320,9 @@ pub(super) async fn update_master_this(
         .cloned()
         .collect();
     wanted_holds.extend(single_wanted_hold(exception_id, Some(instance_ts), &valid));
+    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+    }
 
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
@@ -493,16 +494,7 @@ pub(super) async fn update_master_following(
         None => inherited_following_rule(master_rule, &new_start, k, valid.room_id.is_some())
             .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?,
     };
-    let recurrence_changed = match &patch.rrule {
-        Some(Some(_)) => {
-            let inherited =
-                inherited_following_rule(master_rule, &new_start, k, valid.room_id.is_some())
-                    .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
-            new_rule.canonical() != inherited.canonical()
-        }
-        _ => false,
-    };
-    svc.check_guest_event_rules_for_edit(caller, &valid, &base_values, recurrence_changed)?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &base_values)?;
 
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     let has_later_exception = exceptions.iter().any(|e| {
@@ -579,6 +571,9 @@ pub(super) async fn update_master_following(
             .into_iter()
             .filter(|h| h.instance_key.is_none_or(|t| !reparented_keys.contains(&t))),
     );
+    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+    }
 
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;

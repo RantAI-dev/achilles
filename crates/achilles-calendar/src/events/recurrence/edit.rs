@@ -30,7 +30,7 @@ use super::edit_master::{
     update_master_this,
 };
 use super::holds::{
-    RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
+    RoomHold, books_new_slot, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
     lock_rooms_for_diff, wanted_holds_for_series,
 };
 use super::{
@@ -213,12 +213,7 @@ async fn update_single_event(
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
-    svc.check_guest_event_rules_for_edit(
-        caller,
-        &valid,
-        &existing_values,
-        matches!(patch.rrule, Some(Some(_))),
-    )?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values)?;
 
     let next_rule = match &patch.rrule {
         None | Some(None) => None,
@@ -259,6 +254,9 @@ async fn update_single_event(
         ),
         None => (single_wanted_hold(row.id, None, &valid), None, None),
     };
+    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+    }
 
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
@@ -369,7 +367,7 @@ async fn update_exception_in_place(
         patch,
         master_row.conference.as_ref(),
     )?;
-    svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values, false)?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values)?;
 
     // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
     strip_achilles_conference_for_ooo(&mut valid);
@@ -401,6 +399,9 @@ async fn update_exception_in_place(
         .cloned()
         .collect();
     wanted_holds.extend(single_wanted_hold(row.id, instance_key, &valid));
+    if caller.is_guest() && books_new_slot(&current_holds, &wanted_holds) {
+        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+    }
 
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;

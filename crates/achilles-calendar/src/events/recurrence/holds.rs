@@ -106,6 +106,20 @@ pub(crate) fn wanted_holds_for_series(
         .collect()
 }
 
+/// True when `wanted` holds a `(room, start, end)` slot that `current` does not hold, under
+/// any event row or instance key. A guest edit may never book a slot the series did not hold
+/// before the edit; re-holding the same slot under a new row (a split or an exception) is not
+/// a new booking. An unbounded series holds nothing materialized, so its wanted holds are
+/// empty and never book a new slot here; a room series must be bounded (`validate_room_rules`).
+#[must_use]
+pub(crate) fn books_new_slot(current: &[RoomHold], wanted: &[RoomHold]) -> bool {
+    wanted.iter().any(|w| {
+        !current
+            .iter()
+            .any(|c| c.room_id == w.room_id && c.start_at == w.start_at && c.end_at == w.end_at)
+    })
+}
+
 pub(crate) struct HoldDiff {
     pub to_delete: Vec<RoomHold>,
     pub to_insert: Vec<RoomHold>,
@@ -286,5 +300,40 @@ mod tests {
         assert_eq!(diff.to_insert.len(), 2);
         // room_a kept the same slot under exc (needs_active=false); room_b got a new slot (true).
         assert_eq!(diff.rooms_to_lock, vec![(room_a, false), (room_b, true)]);
+    }
+
+    #[test]
+    fn books_new_slot_ignores_the_holding_row_and_instance_key() {
+        let master = Uuid::from_u128(1);
+        let exc = Uuid::from_u128(2);
+        let room_a = Uuid::from_u128(10);
+        let room_b = Uuid::from_u128(20);
+        let k0 = ts("2027-01-04T03:00:00Z");
+        let hold = |event_id, room_id, start_at, end_at| RoomHold {
+            event_id,
+            instance_key: Some(k0),
+            room_id,
+            start_at,
+            end_at,
+        };
+        let current = vec![hold(master, room_a, k0, ts("2027-01-04T04:00:00Z"))];
+
+        // Same slot under the exception row: nothing new booked.
+        let same_slot = vec![hold(exc, room_a, k0, ts("2027-01-04T04:00:00Z"))];
+        assert!(!books_new_slot(&current, &same_slot));
+        // Shortening and an unbounded wanted set book nothing new.
+        assert!(!books_new_slot(&current, &[]));
+        // A moved time, another room, or a longer end is a new slot.
+        let moved = vec![hold(
+            exc,
+            room_a,
+            ts("2027-01-04T05:00:00Z"),
+            ts("2027-01-04T06:00:00Z"),
+        )];
+        assert!(books_new_slot(&current, &moved));
+        let other_room = vec![hold(exc, room_b, k0, ts("2027-01-04T04:00:00Z"))];
+        assert!(books_new_slot(&current, &other_room));
+        let longer = vec![hold(exc, room_a, k0, ts("2027-01-04T05:00:00Z"))];
+        assert!(books_new_slot(&current, &longer));
     }
 }
