@@ -335,6 +335,28 @@ describe('"this and following" from an occurrence that was moved on its own', ()
     expect(req?.body).not.toHaveProperty('rrule');
   });
 
+  it('reads a row that was stored in another zone in the zone of the series', () => {
+    // Monday 23:00 in Los Angeles is Tuesday 14:00 in Jakarta.
+    const inLa = { kind: 'timed', startLocal: '2027-01-11T23:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 } as const;
+    const title = scopedPatchRequest({ ...args, occurrenceStart: inLa, body: form });
+    expect(title?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 });
+  });
+
+  it('keeps the hour of the series on a day the clocks skip it', () => {
+    // Los Angeles has no 02:30 on Sunday 14 March 2027; that occurrence runs at 03:30.
+    const LA = 'America/Los_Angeles';
+    const nightMaster = { ...master, startLocal: '2027-03-07T02:30:00', timeZone: LA } as EventResponse;
+    const moved = { kind: 'timed', startLocal: '2027-03-14T09:00:00', timeZone: LA, durationMinutes: 60 } as const;
+    const req = scopedPatchRequest({
+      ...args,
+      row: { ...exception, recurrenceInstanceStart: '2027-03-14T10:30:00.000Z' },
+      master: nightMaster,
+      occurrenceStart: moved,
+      body: { ...body, startLocal: '2027-03-14T09:00:00', timeZone: LA },
+    });
+    expect(req?.body).toMatchObject({ startLocal: '2027-03-14T02:30:00', timeZone: LA });
+  });
+
   it('an all-day series keeps its own days too', () => {
     const allDayMaster = { isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-04', startLocal: null, timeZone: null, durationMinutes: null } as unknown as EventResponse;
     const req = scopedPatchRequest({
