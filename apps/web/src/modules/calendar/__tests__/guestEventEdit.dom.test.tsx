@@ -258,6 +258,50 @@ describe('a guest editing an event they organize', () => {
     expect(within(dialog).getByText('Grace Hopper')).toBeTruthy();
   });
 
+  it('hides the calendar layer select and the room subtitle for a guest edit', async () => {
+    await setup({
+      role: 'guest',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(await screen.findByLabelText('Title')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Calendar layer', hidden: true })).toBeNull());
+    expect(screen.getByLabelText(/Location/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/reserve a meeting room/)).toBeNull());
+  });
+
+  it('hides the calendar layer select for a guest create too', async () => {
+    await setup({ role: 'guest', events: [] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Event/i }));
+    expect(await screen.findByLabelText('Title')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Calendar layer', hidden: true })).toBeNull());
+  });
+
+  it('a guest switching a booked rooms event to all-day releases the room and leaves the rooms layer', async () => {
+    const { calls } = await setup({
+      role: 'guest',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({ isAllDay: true })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('switch', { name: 'All-day event' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    expect(patches(calls)[0].body).toMatchObject({
+      isAllDay: true,
+      roomId: null,
+      layer: 'personal',
+      color: 'emerald',
+    });
+  });
+
   it("a member's edit body still carries room, layer, color, team and attendees", async () => {
     const { calls } = await setup({
       role: 'member',
@@ -267,6 +311,7 @@ describe('a guest editing an event they organize', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Design review'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(await screen.findByRole('combobox', { name: 'Calendar layer' })).toBeTruthy();
     await retitleAndSave('Design review v2');
 
     await waitFor(() => expect(patches(calls).length).toBe(1));
