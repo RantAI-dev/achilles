@@ -146,13 +146,15 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
               {holiday && (
                 <div
                   title={`${holiday.kind === 'public' ? 'Public Holiday' : 'Company Off'}: ${holiday.name}`}
-                  className={`rounded border px-1.5 py-0.5 text-[11px] font-medium truncate ${
+                  className={`@container rounded border text-[11px] font-medium ${
                     holiday.kind === 'public'
                       ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
                       : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
                   }`}
                 >
-                  {holiday.name}
+                  <span className="block truncate px-1.5 py-0.5 @max-[6rem]:px-0.5 @max-[6rem]:[text-overflow:clip]">
+                    {holiday.name}
+                  </span>
                 </div>
               )}
 
@@ -163,16 +165,15 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   const triggerKey = `month-${cell.iso}-${occurrenceKey(ev)}`;
                   const isOpen = selectedEventKey === triggerKey;
 
-                  // Below 6rem a month chip has no room for its time, so every chip drops it for
-                  // the title; the time goes sr-only, never display none, so it stays in the
-                  // accessible name, and the title clips, not ellipsises. An ordinary chip's
-                  // narrow padding/gap sit on an inner row because a container query cannot
-                  // style the container element itself.
+                  // Below 6rem (a phone) the chip shows only its title, clipped without an ellipsis,
+                  // because the time and icons would leave room for one letter. The time and the
+                  // repeat mark stay in the accessible name. An ordinary chip's padding sits on an
+                  // inner row: a container query cannot style the container itself.
                   const chipBody = (
                     <>
                       {!cancelled && (
                         <span
-                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${COLOR_BAR[ev.color]}`}
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 @max-[6rem]:hidden ${COLOR_BAR[ev.color]}`}
                         />
                       )}
                       <span
@@ -183,12 +184,14 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                       <span
                         className={`truncate font-medium flex-1 min-w-0 @max-[6rem]:[text-overflow:clip] ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
                       >
-                        <SeriesMark row={ev} />
+                        <span className="@max-[6rem]:sr-only">
+                          <SeriesMark row={ev} />
+                        </span>
                         {ev.title}
                       </span>
                       {cancelled && <CancelledEventBadge />}
                       {room && (
-                        <Building2 className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                        <Building2 className="h-2.5 w-2.5 shrink-0 opacity-75 @max-[6rem]:hidden" />
                       )}
                     </>
                   );

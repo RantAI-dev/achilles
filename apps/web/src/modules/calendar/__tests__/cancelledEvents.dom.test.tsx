@@ -309,6 +309,8 @@ describe('cancelled events in the calendar views', () => {
     const sprintRow = [...sprintChip!.querySelectorAll('span')].find((s) => s.className.includes('@max-[6rem]:px-0.5'));
     expect(sprintRow).toBeTruthy();
     expect(sprintTitle.className).toContain('@max-[6rem]:[text-overflow:clip]');
+    // The color dot gives its width to the title too; the chip keeps its color.
+    expect(sprintRow!.firstElementChild?.className).toContain('@max-[6rem]:hidden');
     // The time stays in the chip's accessible name even when it is not shown.
     expect(screen.getByRole('button', { name: '10:00 Sprint planning' })).toBeTruthy();
 
