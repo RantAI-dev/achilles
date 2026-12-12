@@ -85,7 +85,8 @@ export function guestRoomBaselineRefusal(
   if (!hasRoom && !isRoomsLayer) return null;
   const bodyRoomId = typeof body.roomId === 'string' ? body.roomId : null;
   if (hasRoom && stored?.roomId !== body.roomId) return roomBlocked(ctx, caller, bodyRoomId);
-  if (isRoomsLayer && stored?.layer !== 'rooms') return roomBlocked(ctx, caller, bodyRoomId);
+  // The rooms-layer audit names the requested room, else the stored one, else no room.
+  if (isRoomsLayer && stored?.layer !== 'rooms') return roomBlocked(ctx, caller, hasRoom ? bodyRoomId : (stored?.roomId ?? null));
   return null;
 }
 
