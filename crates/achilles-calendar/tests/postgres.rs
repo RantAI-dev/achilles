@@ -50,6 +50,9 @@ mod series_noop_organizer;
 #[path = "postgres/guest_room_booking_audit.rs"]
 mod guest_room_booking_audit;
 
+#[path = "postgres/guest_room_edit_keeps_booking.rs"]
+mod guest_room_edit_keeps_booking;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
