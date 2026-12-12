@@ -23,6 +23,9 @@ mod split_keeps_tombstones;
 #[path = "postgres/conference.rs"]
 mod conference;
 
+#[path = "postgres/occurrence_conference.rs"]
+mod occurrence_conference;
+
 #[path = "postgres/reminders.rs"]
 mod reminders;
 
