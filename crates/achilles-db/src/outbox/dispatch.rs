@@ -2,6 +2,14 @@
 //! each by its `delivery_mode` in id order, retries a failed delivery with backoff, and commits the
 //! batch once.
 //!
+//! A batch is cut before its first previously-retried row: a row the dispatcher already
+//! recorded a retry for (`attempts > 0` with `available_at` past `created_at`). That row is
+//! processed in a batch of its own. It is the row that may break the batch transaction again,
+//! and cutting keeps a healthy row delivered before it from rolling back once per attempt:
+//! near a row that always breaks the batch, each healthy batch-mate is sent once in the batch
+//! that discovers it and once in the batch that publishes it. Rows past the cut stay pending
+//! and untouched.
+//!
 //! A row whose outcome cannot be recorded even outside the batch is set aside in memory and
 //! skipped by `claim` until its hold expires, so the rows behind it still go out. The hold backs
 //! off from 60s to 600s; when it passes, the owed attempt is stored first and only then is the
@@ -142,6 +150,11 @@ pub async fn process_one_outbox_row(
 /// reaches the attempt limit instead of stopping every batch behind it. Rows after it were never
 /// sent.
 ///
+/// The batch is cut before its first previously-retried row (see the module docs): fresh rows
+/// ahead of it commit together, and the retried row is processed alone from the next batch
+/// until it publishes or fails closed. [`BatchOutcome::claimed`] still counts every row the
+/// claim took, including the ones past the cut.
+///
 /// A row whose outcome cannot be recorded even outside the batch is set aside for this call only:
 /// it stays `pending` with nothing recorded, and the next call claims it first again like any
 /// other row. Only a caller that keeps one `SetAside` across calls (`run_dispatcher`) stores
@@ -181,7 +194,7 @@ pub async fn process_outbox_batch_with(
     write_closing_failures(pool, set_aside, now).await;
     let excluded = set_aside.active_ids(now);
     let mut tx = pool.begin().await?;
-    let rows = claim(&mut tx, limit, &excluded).await?;
+    let (rows, retried) = claim(&mut tx, limit, &excluded).await?;
     if rows.is_empty() {
         return Ok(BatchOutcome {
             claimed: 0,
@@ -189,10 +202,19 @@ pub async fn process_outbox_batch_with(
         });
     }
     let claimed = rows.len();
+    // Cut before the first previously-retried row, which is then processed alone: drawing it
+    // into a batch with fresh rows would let its next rollback undo their publishes again.
+    // Rows past the cut were claimed and locked but are never sent in this batch; the commit
+    // below leaves them pending for the next one.
+    let process_len = match retried.iter().position(|was_retried| *was_retried) {
+        None => rows.len(),
+        Some(0) => 1,
+        Some(first_retried) => first_retried,
+    };
 
     let mut published_ids: Vec<Uuid> = Vec::new();
     let mut recorded: Vec<Outcome<'_>> = Vec::new();
-    for row in &rows {
+    for row in rows.iter().take(process_len) {
         let failure = match CatchUnwind::wrap(deliver(&mut tx, row, router, fanout)).await {
             Ok(Ok(true)) => {
                 published_ids.push(row.id);
@@ -526,7 +548,8 @@ fn aborted(err: impl Into<OutboxError>) -> DeliverError {
 #[doc(hidden)]
 pub const CLAIM_SQL: &str = "SELECT id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, \
         target_org_id, target_user_id, payload, attempts, thread_seq, quoted_thread_seq, \
-        trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
+        trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
+        trunc(extract(epoch FROM available_at) * 1000)::bigint AS available_at_ms \
  FROM outbox_events \
  WHERE status = 'pending' AND available_at <= now() \
    AND NOT (id = ANY($2::uuid[])) \
@@ -534,18 +557,31 @@ pub const CLAIM_SQL: &str = "SELECT id, org_id, event_type, aggregate_type, aggr
  LIMIT $1 \
  FOR UPDATE SKIP LOCKED";
 
+/// Claims rows and, aligned with them, whether each row was previously retried by the
+/// dispatcher: `attempts > 0` and `available_at` past `created_at`. A retry write is the only
+/// outcome that moves `available_at` past `created_at` (`attempts > 0` alone also covers
+/// stored set-aside attempts and a preset count), so the marker needs no state of its own and
+/// every dispatcher reads the same one from the row.
 async fn claim(
     tx: &mut Transaction<'_, Postgres>,
     limit: usize,
     excluded: &[Uuid],
-) -> Result<Vec<ClaimedOutboxRow>, OutboxError> {
+) -> Result<(Vec<ClaimedOutboxRow>, Vec<bool>), OutboxError> {
     let rows = sqlx::query(CLAIM_SQL)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .bind(excluded)
         .fetch_all(&mut **tx)
         .await?;
 
-    rows.iter().map(claimed_row).collect()
+    let mut claimed = Vec::with_capacity(rows.len());
+    let mut retried = Vec::with_capacity(rows.len());
+    for pg_row in &rows {
+        let available_at_ms: i64 = pg_row.try_get("available_at_ms")?;
+        let row = claimed_row(pg_row)?;
+        retried.push(row.attempts > 0 && available_at_ms > row.created_at_ms);
+        claimed.push(row);
+    }
+    Ok((claimed, retried))
 }
 
 fn claimed_row(row: &sqlx::postgres::PgRow) -> Result<ClaimedOutboxRow, OutboxError> {
