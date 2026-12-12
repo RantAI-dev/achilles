@@ -34,7 +34,7 @@ import {
 } from '../../lib/permissions';
 import { addDays, formatHour, formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
-import { calendarNowInZone } from '../../modules/calendar/calendarNow';
+import { useCalendarTodayIso } from '../../modules/calendar/useCalendarTodayIso';
 import type { TaskProject } from '../../types/achilles';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { AssetIcon } from '../ui/AssetBadge';
@@ -82,7 +82,7 @@ export const CommandPalette: React.FC = () => {
 
   // The palette's calendar window and result dates live on the calendar zone's day, like the
   // Calendar itself, so the two never disagree about which day "today" is.
-  const zoneTodayIso = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
+  const zoneTodayIso = useCalendarTodayIso(primaryIanaTz);
   const paletteCalendarWindow = useMemo(() => {
     const fromAt = toWireInstant(startOfDayInstant(addDays(zoneTodayIso, -7), primaryIanaTz) ?? new Date());
     const toAt = toWireInstant(startOfDayInstant(addDays(zoneTodayIso, 30), primaryIanaTz) ?? new Date());

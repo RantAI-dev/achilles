@@ -2,7 +2,7 @@
 // is anchored on the calendar zone's day, not the computer's.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { createAppRuntime } from '../../../api/runtime';
@@ -105,5 +105,27 @@ describe('the command palette calendar window', () => {
     });
     expect(eventFromAts()).toContain('2026-12-04T08:00:00.000Z');
     expect(eventFromAts()).not.toContain('2026-12-05T00:00:00.000Z');
+  });
+
+  it('rolls its search window over at the zone midnight while open', async () => {
+    // The shim wraps the interval's creation, so the mounted tick runs at 20 ms in the test.
+    const realSetInterval = window.setInterval.bind(window);
+    window.setInterval = ((fn: () => void, ms: number) =>
+      realSetInterval(fn, ms === 60_000 ? 20 : ms)) as typeof window.setInterval;
+    try {
+      // 07:55Z is 23:55 on 11 Dec in Los Angeles; at 08:05Z the zone day is the 12th.
+      setSystemTime(new Date('2026-12-12T07:55:00.000Z'));
+      mount();
+      await act(async () => {
+        await tick(50);
+      });
+      act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+      await waitFor(() => expect(eventFromAts()).toContain('2026-12-04T08:00:00.000Z'));
+
+      setSystemTime(new Date('2026-12-12T08:05:00.000Z'));
+      await waitFor(() => expect(eventFromAts()).toContain('2026-12-05T08:00:00.000Z'), { timeout: 4000 });
+    } finally {
+      window.setInterval = realSetInterval;
+    }
   });
 });
