@@ -229,15 +229,15 @@ export async function handleEventMutationError(
   }
   if (err.status === 400 && err.code === 'invalid_request') {
     const nextFields: Record<string, string> = {};
-    let conferenceMessage: string | null = null;
+    let formMessage: string | null = null;
     for (const fe of err.fieldErrors) {
       const field = fe.field.replace(/^\//, '');
-      // No field renders a conference error, so the server's message belongs on the form itself.
-      if (field.startsWith('conference')) conferenceMessage = fe.message;
+      // No field renders a conference or eventId error, so the server's message belongs on the form.
+      if (field.startsWith('conference') || field === 'eventId') formMessage = fe.message;
       else nextFields[field] = fe.message;
     }
     opts.setFieldErrors(nextFields);
-    if (conferenceMessage !== null) opts.setFormError(conferenceMessage);
+    if (formMessage !== null) opts.setFormError(formMessage);
     else if (err.fieldErrors.length === 0) opts.setFormError(err.message);
     return;
   }
