@@ -4,7 +4,7 @@
 import { asRecord } from '../../../lib/frameRecord';
 
 export type MeetingStatusFrameStatus = 'idle' | 'live' | 'ended';
-export type MeetingStatusFrameEndReason = 'empty' | 'max_duration' | 'host_ended';
+export type MeetingStatusFrameEndReason = 'empty' | 'max_duration' | 'host_ended' | 'event_cancelled';
 
 export interface MeetingStatusFrame {
   meetingId: string;
@@ -16,7 +16,7 @@ export interface MeetingStatusFrame {
 }
 
 const STATUSES = new Set<string>(['idle', 'live', 'ended']);
-const END_REASONS = new Set<string>(['empty', 'max_duration', 'host_ended']);
+const END_REASONS = new Set<string>(['empty', 'max_duration', 'host_ended', 'event_cancelled']);
 
 function stringOrNull(value: unknown): string | null | undefined {
   if (value === null) return null;
