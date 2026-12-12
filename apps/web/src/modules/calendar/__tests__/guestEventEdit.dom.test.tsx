@@ -394,6 +394,51 @@ describe('a guest editing an event they organize', () => {
     }
   });
 
+  it('a guest saving an event with a meeting link sends no conference', async () => {
+    const conference = { provider: 'achilles', meetingId: '0193b2c4-0000-7000-8000-0000000000c9', joinUrl: 'https://meet.test/review' };
+    const { calls } = await setup({
+      role: 'guest',
+      events: [eventRow({ conference })],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({ title: 'Design review v2', conference })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await retitleAndSave('Design review v2');
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    expect(patches(calls)[0].body).not.toHaveProperty('conference');
+    expect(calls.filter((c) => c.path.includes('/conference'))).toEqual([]);
+  });
+
+  it("a member's unchanged save keeps the pre-existing request body", async () => {
+    const { calls } = await setup({
+      role: 'member',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    const sent = patches(calls)[0].body;
+    expect(sent).toMatchObject({
+      title: 'Design review',
+      layer: 'rooms',
+      color: 'amber',
+      roomId: ROOM_ID,
+      teamId: null,
+      attendeeIds: [GRACE_ID],
+      isAllDay: false,
+      startLocal: '2026-12-07T10:00:00',
+      timeZone: 'UTC',
+      durationMinutes: 60,
+    });
+    expect(sent).not.toHaveProperty('conference');
+  });
+
   it("a member's edit body still carries room, layer, color, team and attendees", async () => {
     const { calls } = await setup({
       role: 'member',
