@@ -134,8 +134,8 @@ describe('Admin Users tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Invite user' }));
     const dialog = await screen.findByRole('dialog', { name: 'Invite user' });
     const email = within(dialog).getByLabelText('Email');
-    // The shape rule runs at submit and reads the field value, so a change event leaves the
-    // identical state per-character typing would, without one macrotask per keystroke.
+    // The shape rule runs at submit on the state the change handler sets, so one change event leaves
+    // the same state as typing, without one macrotask per keystroke.
     fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: 'Katherine Johnson' } });
 
     for (const bad of ['a@-b.com', 'a@.com', 'a@b..c', 'a(b)@c.com']) {
