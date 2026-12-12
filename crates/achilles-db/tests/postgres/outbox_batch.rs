@@ -464,6 +464,11 @@ async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go
         .await
         .unwrap();
     assert_eq!(outcome.claimed, 2);
+    // Checked before the retry time is overwritten below, so it proves the dispatcher's own backoff.
+    assert_eq!(
+        retry_state(&db.pool, poison.id).await,
+        ("pending".to_owned(), 1, "targeted".to_owned(), true)
+    );
     // The retry is due 1 s after the abort; a loaded machine can pass that before `drain`, and
     // the poison row is then claimed again and sent a second time, which the at-least-once
     // contract allows. Loosening the send assertion would give up the stream-order proof the
