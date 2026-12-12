@@ -114,7 +114,7 @@ async function patchGuest(world: World, id: string, body: Record<string, unknown
 }
 
 const REBOOKED_MESSAGE = 'This change would book a room again for some occurrences. Edit single occurrences or remove the room.';
-const PLAIN_MESSAGE = 'You do not have permission to perform this action.';
+const PLAIN_MESSAGE = 'You do not have permission to do this.';
 
 async function expectRefused(res: Response, world: World, blockedBefore: number, objectId: string | null, message?: string): Promise<void> {
   expect(res.status).toBe(403);
