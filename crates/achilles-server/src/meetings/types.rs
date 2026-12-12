@@ -157,6 +157,7 @@ pub(crate) enum EndReasonResponse {
     Empty,
     MaxDuration,
     HostEnded,
+    EventCancelled,
 }
 
 impl From<EndReason> for EndReasonResponse {
@@ -165,6 +166,7 @@ impl From<EndReason> for EndReasonResponse {
             EndReason::Empty => Self::Empty,
             EndReason::MaxDuration => Self::MaxDuration,
             EndReason::HostEnded => Self::HostEnded,
+            EndReason::EventCancelled => Self::EventCancelled,
         }
     }
 }

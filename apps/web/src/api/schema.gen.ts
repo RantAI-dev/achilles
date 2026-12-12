@@ -2418,7 +2418,7 @@ export interface components {
          * @description Reason a meeting session ended.
          * @enum {string}
          */
-        EndReasonResponse: "empty" | "max_duration" | "host_ended";
+        EndReasonResponse: "empty" | "max_duration" | "host_ended" | "event_cancelled";
         ErrorBody: {
             code: string;
             errors?: components["schemas"]["FieldError"][];
