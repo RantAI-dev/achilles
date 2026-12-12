@@ -294,7 +294,7 @@ export function useAddEventConference() {
   );
 }
 
-/** A meeting for one occurrence of a series (`POST .../conference/occurrence`); hand-typed until the schema regenerates. */
+/** A meeting for one occurrence of a series (`POST .../conference/occurrence`). */
 export function useAddEventOccurrenceConference() {
   const transport = useFeatureTransport('calendar.rsvp');
   const invalidate = useInvalidate(EVENT_READS);

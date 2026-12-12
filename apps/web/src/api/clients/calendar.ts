@@ -200,7 +200,7 @@ export function addEventConference(t: Transport, eventId: string): Promise<Event
   return t.request<EventResponse>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/conference` });
 }
 
-/** Turns the meeting on for one occurrence of a series; typed by hand until the schema regenerates. */
+/** Turns the meeting on for one occurrence of a series. */
 export function addEventOccurrenceConference(t: Transport, eventId: string, instanceStart: string): Promise<EventResponse> {
   return t.request<EventResponse>({
     method: 'POST',

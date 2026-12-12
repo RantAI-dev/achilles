@@ -211,7 +211,7 @@ describe('series meeting roster on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('D15: a host-removed person invited to another occurrence is admitted again', async () => {
+  test('a host removal stands when the person is invited to another occurrence', async () => {
     const s = await setup();
     const { masterId, meetingId } = await seriesWithMeeting(s);
     await expectPatch200(patchThis(s, masterId, 1, { attendeeIds: [JORDAN.id, MAYA.id] }));
@@ -225,10 +225,19 @@ describe('series meeting roster on the demo transport', () => {
     await expectPatch200(patchThis(s, masterId, 1, { title: 'Series roster series, moved' }));
     expect(mayaRow()?.admissionState).toBe('rejected');
 
-    // Inviting her to another occurrence admits her again.
+    // Nor does another occurrence: only the host's own meeting invite admits her again.
     await expectPatch200(patchThis(s, masterId, 2, { attendeeIds: [JORDAN.id, MAYA.id] }));
-    expect(mayaRow()?.admissionState).toBe('admitted');
-    await expectJoin(s, s.maya, meetingId, 200);
+    expect(mayaRow()?.admissionState).toBe('rejected');
+  });
+
+  test('a person added while the lobby is on waits in it', async () => {
+    const s = await setup();
+    const { masterId, meetingId } = await seriesWithMeeting(s);
+    const meeting = s.store.meetings.meetings.get(meetingId)!;
+    meeting.isLobbyEnabled = true;
+
+    await expectPatch200(patchThis(s, masterId, 1, { attendeeIds: [JORDAN.id, MAYA.id] }));
+    expect(meeting.participants.find((p) => p.userId === MAYA.id)?.admissionState).toBe('pending');
   });
 });
 

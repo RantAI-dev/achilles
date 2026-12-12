@@ -165,7 +165,8 @@ Rules:
   Cancelling the occurrence that carries its own meeting reaches that meeting through
   `event_cancelled` and leaves the series meeting alone. Removing the own link from its row
   (a PATCH that drops or replaces it, or turns the row `ooo`) ends the own meeting at once,
-  live or idle, and leaves the series meeting alone.
+  live or idle, and leaves the series meeting alone. Repeating the cancel of one occurrence does not
+  send `event_cancelled` to its own meeting again; only a repeated whole-series cancel does.
 
 ## Meetings
 
@@ -229,8 +230,9 @@ Rules:
 - Who a series meeting lets in is the union of the invitations to the master and to every standing occurrence
   that carries the meeting. A person invited to one occurrence may join, sees the meeting in their list, and
   stays admitted while any standing occurrence still invites them. RSVP does not change this. Past occurrences
-  count. Two people each invited to a different occurrence see each other in the one meeting. Losing the last
-  standing invitation ends the access at once: the join answers 404, the meeting leaves their list, and a live
+  count. Two people each invited to a different occurrence see each other in the one meeting. Someone the
+  host removed from the call stays out when invited to another occurrence; the meeting's own invite lets them
+  back in. Losing the last standing invitation ends the access at once: the join answers 404, the meeting leaves their list, and a live
   call evicts them. A roster sync follows every calendar write that changes the union, and also any write to a
   series whose computed roster differs from the master's own attendees, which heals a series whose last sync
   failed or that an older server wrote. There is no reconcile pass for older series. An own meeting lets in
