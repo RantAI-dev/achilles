@@ -965,4 +965,55 @@ describe('recurring events in the Calendar form and views', () => {
     expect(await screen.findByText('The repeat pattern is not valid.')).toBeTruthy();
     expect(screen.getByLabelText('Title')).toBeTruthy();
   });
+
+  it('two server errors without a visible control are both shown', async () => {
+    await setupRecurrence({
+      events: [
+        eventRow({
+          id: EXCEPTION,
+          seriesId: MASTER,
+          rrule: null,
+          recurrenceInstanceStart: K1,
+          startAt: '2026-12-09T10:00:00.000Z',
+          endAt: '2026-12-09T11:00:00.000Z',
+          startLocal: '2026-12-09T10:00:00',
+        }),
+      ],
+      handlers: {
+        [`PATCH /v1/calendar/events/${EXCEPTION}`]: () =>
+          envelope(400, 'invalid_request', {
+            message: 'The repeat pattern is not valid.',
+            errors: [
+              { field: '/rrule', code: 'invalid_format', message: 'The repeat pattern is not valid.' },
+              { field: '/reminderMinutes', code: 'out_of_range', message: 'The reminder is not valid.' },
+            ],
+          }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Platform standup'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This event/ }));
+
+    expect(await screen.findByText('The repeat pattern is not valid. The reminder is not valid.')).toBeTruthy();
+    expect(screen.getByLabelText('Title')).toBeTruthy();
+  });
+
+  it('"All events" with a master that carries no start shows why nothing was sent', async () => {
+    const { calls } = await setupRecurrence({
+      events: [occurrence(K0), occurrence(K1)],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ startLocal: null, timeZone: null, durationMinutes: null })),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    expect(await screen.findByText('The series could not be loaded. Try again.')).toBeTruthy();
+    expect(writes(calls, 'PATCH')).toEqual([]);
+  });
 });
