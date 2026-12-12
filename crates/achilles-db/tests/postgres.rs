@@ -12,6 +12,8 @@ mod outbox_batch;
 mod outbox_claim_plan;
 #[path = "postgres/outbox_panic.rs"]
 mod outbox_panic;
+#[path = "postgres/outbox_retry_isolation.rs"]
+mod outbox_retry_isolation;
 #[path = "postgres/outbox_set_aside.rs"]
 mod outbox_set_aside;
 #[path = "postgres/outbox_two_dispatchers.rs"]
