@@ -236,14 +236,24 @@ add_mig "$fix" 20260103_c.sql
 run_migrations "$fix" origin/main
 check "a new untracked file with a later version passes" 0 "$mig_rc"
 
-# An unreadable base tree must not read as "no migrations on main".
-fix="$work/f18b"; copy_mig_base a "$fix"
-printf -- '-- edited\n' >>"$fix/migrations/20260101_a.sql"
-tree="$(git -C "$fix" rev-parse origin/main:migrations)"
-rm -f "$fix/.git/objects/${tree:0:2}/${tree:2}"
-run_migrations "$fix" origin/main
-check "an unreadable base tree fails" 1 "$mig_rc"
-check "the unreadable base tree is explained" 1 "$(named "$mig_out" "could not list the migrations")"
+# An unreadable tree must not read as "no migrations there". Main is one migration ahead of the
+# branch, so the base and the merge base have different trees and each listing is proven alone.
+drop_tree() { local t; t="$(git -C "$1" rev-parse "$2:migrations")"; rm -f "$1/.git/objects/${t:0:2}/${t:2}"; }
+for side in base merge-base; do
+  fix="$work/f18b-$side"; copy_mig_base a "$fix"
+  add_mig "$fix" 20260104_d.sql
+  git -C "$fix" add -A; git -C "$fix" commit -q -m main-advances
+  git -C "$fix" update-ref refs/remotes/origin/main HEAD
+  git -C "$fix" reset -q --hard HEAD~1
+  if [ "$side" = base ]; then
+    drop_tree "$fix" origin/main; add_mig "$fix" 20260103_c.sql
+  else
+    drop_tree "$fix" HEAD; printf -- '-- edited\n' >>"$fix/migrations/20260101_a.sql"
+  fi
+  run_migrations "$fix" origin/main
+  check "an unreadable $side tree fails" 1 "$mig_rc"
+  check "the unreadable $side tree is explained" 1 "$(named "$mig_out" "could not list the migrations")"
+done
 
 # No merge base (a shallow checkout, or unrelated histories): fail with a clear message instead
 # of passing silently.
