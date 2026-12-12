@@ -184,3 +184,25 @@ describe('viewer zone differs from the event zone', () => {
     expect(thisReq?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: JAKARTA, editScope: 'this' });
   });
 });
+
+describe('a viewer zone that changed its clocks between the series start and the opened occurrence', () => {
+  // Mondays 10:00 in Jakarta since 4 January; on 22 March Los Angeles is on summer time, so that
+  // occurrence reads 20:00 there while the first one read 19:00.
+  const LA = 'America/Los_Angeles';
+  const occurrenceStart = { ...OCCURRENCE_START, startLocal: '2027-03-22T10:00:00' } as const;
+  const masterStart = { ...OCCURRENCE_START, startLocal: '2027-01-04T10:00:00' } as const;
+  const shift = (startLocal: string, durationMinutes = 60) =>
+    shiftSeriesStartForAll({ formStart: { kind: 'timed', startLocal, timeZone: LA, durationMinutes }, occurrenceStart, masterStart, touched: true });
+
+  it('a new length keeps the hour of the series', () => {
+    expect(shift('2027-03-21T20:00:00', 90)).toEqual({ ...masterStart, durationMinutes: 90 });
+  });
+
+  it('one hour later is one hour later in the series zone', () => {
+    expect(shift('2027-03-21T21:00:00')).toEqual({ ...masterStart, startLocal: '2027-01-04T11:00:00' });
+  });
+
+  it('one day later moves the series by one day', () => {
+    expect(shift('2027-03-22T20:00:00')).toEqual({ ...masterStart, startLocal: '2027-01-05T10:00:00' });
+  });
+});
