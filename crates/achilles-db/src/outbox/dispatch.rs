@@ -434,9 +434,11 @@ impl Outcome<'_> {
         match self {
             Self::Retry(row, err) => record_outbox_retry(executor, row, err).await,
             Self::FailedClosed(row) => {
+                // `clock_timestamp()`, not `now()`: inside a batch transaction `now()` is when
+                // the batch began, however long the rows before this one took.
                 let written = sqlx::query(
                     "UPDATE outbox_events \
-                     SET attempts = attempts + 1, status = 'failed', updated_at = now() \
+                     SET attempts = attempts + 1, status = 'failed', updated_at = clock_timestamp() \
                      WHERE id = $1 AND status = 'pending'",
                 )
                 .bind(row.id)
@@ -663,7 +665,10 @@ async fn deliver(
 /// `SET`, `attempts` is the row's current value), so a stale claim neither overwrites a settled
 /// row (zero rows: [`Written::AlreadySettled`]) nor moves `available_at` earlier than a later
 /// retry set it. The backoff comes from the claimed attempts, so a stale, shorter backoff can
-/// only lose to `GREATEST`.
+/// only lose to `GREATEST`. It counts from `clock_timestamp()` at this write, the failure, not
+/// from `now()`: inside a batch transaction `now()` is when the batch began, so a handler slower
+/// than its backoff would leave the retry already due when the batch ends. One CTE timestamp
+/// stamps both `available_at` and `updated_at`, so their difference is exactly the backoff.
 async fn record_outbox_retry(
     executor: impl PgExecutor<'_>,
     row: &ClaimedOutboxRow,
@@ -671,15 +676,17 @@ async fn record_outbox_retry(
 ) -> Result<Written, OutboxError> {
     let backoff_secs = retry_backoff_secs(row.attempts);
     let written: Option<(i32, String, i64)> = sqlx::query_as(
-        "UPDATE outbox_events \
+        "WITH t AS (SELECT clock_timestamp() AS ts) \
+         UPDATE outbox_events \
          SET attempts = attempts + 1, \
              status = CASE WHEN attempts + 1 >= $3 THEN 'failed' ELSE 'pending' END, \
              available_at = CASE WHEN attempts + 1 >= $3 THEN available_at \
-                                 ELSE GREATEST(available_at, now() + make_interval(secs => $2)) END, \
-             updated_at = now() \
+                                 ELSE GREATEST(available_at, t.ts + make_interval(secs => $2)) END, \
+             updated_at = t.ts \
+         FROM t \
          WHERE id = $1 AND status = 'pending' \
          RETURNING attempts, status, \
-                   ceil(extract(epoch FROM available_at - now()))::bigint",
+                   ceil(extract(epoch FROM available_at - updated_at))::bigint",
     )
     .bind(row.id)
     .bind(backoff_secs)
