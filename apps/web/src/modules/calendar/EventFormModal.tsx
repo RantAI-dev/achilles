@@ -389,7 +389,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   /** Runs the plan's follow-up call after the save, then closes the form. A strict 400 stays open. */
   const finishSave = async (plan: ConferenceEditPlan, savedId: string) => {
-    await syncConference(plan, { masterId: editingEvent ? meetingTargetOf(editingEvent) : savedId, savedId });
+    await syncConference(plan, { masterId: editingEvent ? meetingTargetOf(editingEvent) : savedId, savedId, instanceStart: editingEvent?.recurrenceInstanceStart ?? null });
     onSaved(eventDate);
     onOpenChange(false);
   };

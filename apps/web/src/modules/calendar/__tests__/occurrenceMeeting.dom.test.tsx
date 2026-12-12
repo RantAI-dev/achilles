@@ -279,17 +279,26 @@ describe('one occurrence losing or regaining its meeting', () => {
     expect(conferenceCallList(calls)).toEqual([]);
   });
 
-  it('behaviour 4: "this" on without a master link patches no conference, then posts to the master', async () => {
+  it('behaviour 4: "this" on without a master link patches no conference, then posts to the occurrence route', async () => {
     const { calls } = await setup({
       listed: occurrenceRow({ conference: null }),
       masterConference: null,
-      handlers: { [`PATCH ${EVENT_PATH}`]: () => Response.json(exceptionRow({ conference: null })) },
+      handlers: {
+        [`PATCH ${EVENT_PATH}`]: () => Response.json(exceptionRow({ conference: null })),
+        [`POST ${EVENT_PATH}/conference/occurrence`]: () =>
+          Response.json(exceptionRow({ conference: { ...CONFERENCE, occurrenceEventId: EXCEPTION } })),
+      },
     });
     const user = await openEdit();
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
     await saveWithScope(user, /This event/);
 
-    await waitFor(() => expect(conferenceCallList(calls)).toEqual([`POST ${EVENT_PATH}/conference`]));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'POST' && c.path.startsWith(`${EVENT_PATH}/conference/occurrence`)).length).toBe(1),
+    );
+    const occurrenceCall = calls.find((c) => c.method === 'POST' && c.path.startsWith(`${EVENT_PATH}/conference/occurrence`))!;
+    expect(new URL(occurrenceCall.path, 'http://test').searchParams.get('instanceStart')).toBe(K0);
+    expect(conferenceCallList(calls)).toEqual([]);
     expect(patchBody(calls, EVENT_PATH)).not.toHaveProperty('conference');
     expect(patchBody(calls, EVENT_PATH)).toMatchObject({ editScope: 'this', instanceStart: K0 });
   });
@@ -404,7 +413,7 @@ describe('when the master link cannot be decided or has moved', () => {
       masterConference: null,
       handlers: {
         [`PATCH ${EXCEPTION_PATH}`]: () => Response.json(exceptionRow({ conference: null })),
-        [`POST ${EVENT_PATH}/conference`]: () => envelope(400, 'invalid_request', {
+        [`POST ${EVENT_PATH}/conference/occurrence`]: () => envelope(400, 'invalid_request', {
           errors: [{ field: 'eventId', code: 'invalid', message: 'Cannot attach an Achilles meeting to this event.' }],
         }),
       },
@@ -415,6 +424,7 @@ describe('when the master link cannot be decided or has moved', () => {
 
     expect(await screen.findByText('Cannot attach an Achilles meeting to this event.')).toBeTruthy();
     expect(screen.getByLabelText('Title')).toBeTruthy();
-    expect(conferenceCallList(calls)).toEqual([`POST ${EVENT_PATH}/conference`]);
+    expect(calls.some((c) => c.method === 'POST' && c.path.startsWith(`${EVENT_PATH}/conference/occurrence`))).toBe(true);
+    expect(conferenceCallList(calls)).toEqual([]);
   });
 });

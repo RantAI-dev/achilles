@@ -26,7 +26,7 @@ import { AddPeopleDialog } from './AddPeopleDialog';
 import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, type MeetingPanel } from './MeetingSidePanel';
 import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
-import { useMeetingAgendaDocId } from './state/meetingAgenda';
+import { useMeetingAgendaDocId, useVisibleMeetingEvent } from './state/meetingAgenda';
 import { useMeetingNotes } from './state/meetingNotes';
 import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
@@ -78,6 +78,7 @@ export const MeetingsModule: React.FC = () => {
   const { data: meeting = initialDetail } = useMeetingDetail(resolvedId, { pollMs });
   const notes = useMeetingNotes(meeting?.id);
   const eventAgendaId = useMeetingAgendaDocId(meeting);
+  const visibleEvent = useVisibleMeetingEvent(meeting);
 
   const patchMeeting = usePatchMeeting();
   const admitParticipant = useAdmitParticipant();
@@ -158,6 +159,13 @@ export const MeetingsModule: React.FC = () => {
   // Add people is the host's, on a meeting that is live or waiting and not tied to a calendar event or a call.
   const canAddPeople = isHost && meeting.status !== 'ended' && meeting.kind !== 'call' && meeting.calendarEventId === null;
   const openCalendarEvent = () => {
+    // The linked event may not be visible to this caller (invited to one occurrence only):
+    // open the visible occurrence the fallback found instead.
+    if (visibleEvent) {
+      useCalendarUiStore.getState().focusCalendarEvent(visibleEvent.id, visibleEvent.seriesId);
+      navigateToEntity('calendar');
+      return;
+    }
     if (!meeting.calendarEventId) return;
     useCalendarUiStore.getState().focusCalendarEvent(meeting.calendarEventId, null);
     navigateToEntity('calendar');
@@ -238,7 +246,7 @@ export const MeetingsModule: React.FC = () => {
         )
       }
       onAddPeople={canAddPeople ? () => setAddPeopleOpen(true) : undefined}
-      onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
+      onOpenCalendarEvent={meeting.calendarEventId || visibleEvent ? openCalendarEvent : undefined}
     />
   );
 

@@ -19,7 +19,7 @@ export interface ConferenceEditInput {
 
 export type ConferenceFollowUp =
   | { kind: 'none' }
-  | { kind: 'post'; target: 'master' | 'saved'; strict400: boolean }
+  | { kind: 'post'; target: 'master' | 'saved' | 'occurrence'; strict400: boolean }
   | { kind: 'delete'; target: 'master' | 'saved' }
   /** "following" off: only the returned row decides, and only once the save has returned. */
   | { kind: 'delete-saved-if-linked' };
@@ -45,7 +45,21 @@ function plan(patch: ConferenceEditPlan['patch'], followUp: ConferenceFollowUp):
  */
 export function conferenceEditPlan(input: ConferenceEditInput): ConferenceEditPlan {
   const { scope, want, had } = input;
-  if (want === had) return plan(OMIT, NONE);
+  if (want === had) {
+    // An occurrence's own meeting saved as "all"/"following" is reset with its row, but the
+    // switch still shows the meeting on: when the series itself has no link, post to the saved
+    // row so the meeting the form shows is the meeting the save keeps.
+    if (
+      want &&
+      had &&
+      (scope === 'all' || scope === 'following') &&
+      input.master !== null &&
+      achillesConferenceOf(input.master.conference) === null
+    ) {
+      return plan(OMIT, { kind: 'post', target: 'saved', strict400: false });
+    }
+    return plan(OMIT, NONE);
+  }
 
   if (scope === 'this') {
     if (!want) return plan({ present: true, value: null }, NONE);
@@ -60,7 +74,8 @@ export function conferenceEditPlan(input: ConferenceEditInput): ConferenceEditPl
     if (achillesConferenceOf(input.master.conference) !== null) {
       return plan({ present: true, value: input.master.conference }, NONE);
     }
-    return plan(OMIT, { kind: 'post', target: 'master', strict400: true });
+    // No series meeting to echo: the meeting belongs to this occurrence alone.
+    return plan(OMIT, { kind: 'post', target: 'occurrence', strict400: true });
   }
 
   if (scope === 'following' && !want) {

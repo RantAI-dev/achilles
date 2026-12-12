@@ -32,13 +32,29 @@ describe('conferenceEditPlan', () => {
     expect(plan.followUp).toEqual({ kind: 'none' });
   });
 
-  it('"this" on without a master Achilles link posts to the master afterwards', () => {
+  it('"this" on without a master Achilles link posts to the occurrence route afterwards', () => {
     expect(conferenceEditPlan({ ...base, master: { conference: null } }).followUp).toEqual({
       kind: 'post',
-      target: 'master',
+      target: 'occurrence',
+      strict400: true,
+    });
+    expect(conferenceEditPlan({ ...base, master: { conference: OTHER } }).followUp).toEqual({
+      kind: 'post',
+      target: 'occurrence',
       strict400: true,
     });
     expect(conferenceEditPlan({ ...base, master: { conference: OTHER } }).patch).toEqual({ present: false });
+  });
+
+  it('"all"/"following" with the switch left on over an own meeting and no series link posts to the saved row', () => {
+    for (const scope of ['all', 'following'] as const) {
+      expect(
+        conferenceEditPlan({ ...base, scope, want: true, had: true, master: { conference: null } }).followUp,
+      ).toEqual({ kind: 'post', target: 'saved', strict400: false });
+      expect(
+        conferenceEditPlan({ ...base, scope, want: true, had: true, master: { conference: MASTER_CONFERENCE } }).followUp,
+      ).toEqual({ kind: 'none' });
+    }
   });
 
   it('"this" on refuses while the master is loading or failed', () => {
