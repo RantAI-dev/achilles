@@ -12,18 +12,18 @@ afterEach(() => cleanup());
 
 const MEETING_ID = 'mtg-cancelled-live';
 
-function wireEvent(startAt: string, endAt: string): EventResponse {
+function wireEvent(over: { id: string; title: string; startAt: string; endAt: string; cancelledAt: string | null }): EventResponse {
   return {
-    id: 'ev-cancelled',
-    title: 'Cancelled sync',
+    id: over.id,
+    title: over.title,
     description: '',
     location: '',
     layer: 'personal',
     color: 'blue',
     isAllDay: false,
-    startAt,
-    endAt,
-    startLocal: startAt.slice(0, 19),
+    startAt: over.startAt,
+    endAt: over.endAt,
+    startLocal: over.startAt.slice(0, 19),
     timeZone: 'UTC',
     durationMinutes: 60,
     startOn: null,
@@ -42,9 +42,9 @@ function wireEvent(startAt: string, endAt: string): EventResponse {
     seriesId: null,
     recurrenceInstanceStart: null,
     reminderMinutes: null,
-    cancelledAt: '2026-12-06T12:00:00.000Z',
-    cancelledById: 'me',
-    cancelledByDisplayName: 'Ada',
+    cancelledAt: over.cancelledAt,
+    cancelledById: over.cancelledAt === null ? null : 'me',
+    cancelledByDisplayName: over.cancelledAt === null ? null : 'Ada',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
   };
@@ -56,7 +56,13 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
     const startAt = new Date(now - 30 * 60_000).toISOString();
     const endAt = new Date(now + 30 * 60_000).toISOString();
     const todayIso = startAt.slice(0, 10);
-    const schedule = buildHomeSchedule([wireEvent(startAt, endAt)], [], 'me', 'UTC', todayIso);
+    const schedule = buildHomeSchedule(
+      [wireEvent({ id: 'ev-cancelled', title: 'Cancelled sync', startAt, endAt, cancelledAt: '2026-12-06T12:00:00.000Z' })],
+      [],
+      'me',
+      'UTC',
+      todayIso
+    );
     expect(schedule.today).toHaveLength(1);
     expect(schedule.today[0].meetingId).toBe(MEETING_ID);
 
@@ -91,5 +97,70 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
     expect(screen.getByText('Cancelled sync').className).toContain('line-through');
     expect(screen.getByText('Cancelled')).toBeTruthy();
     expect(homeMeetingsTodayCount(schedule.today, [])).toBe(0);
+  });
+});
+
+describe('one live meeting shared by two of today occurrences', () => {
+  const now = Date.now();
+  const at = (mins: number) => new Date(now + mins * 60_000).toISOString();
+
+  it('focuses the occurrence that stands, not the cancelled earlier one', () => {
+    // The 09:00 occurrence is cancelled; the occurrence that stands was moved to the
+    // afternoon and holds the same meeting, which is running now.
+    const schedule = buildHomeSchedule(
+      [
+        wireEvent({ id: 'ev-cancelled', title: 'Cancelled sync', startAt: at(-300), endAt: at(-240), cancelledAt: '2026-12-06T12:00:00.000Z' }),
+        wireEvent({ id: 'ev-standing', title: 'Standing sync', startAt: at(0), endAt: at(60), cancelledAt: null }),
+      ],
+      [],
+      'me',
+      'UTC',
+      at(0).slice(0, 10)
+    );
+
+    const joined: string[] = [];
+    render(
+      <HomeSchedule
+        today={schedule.today}
+        upcoming={schedule.upcoming}
+        liveMeetings={[{ id: MEETING_ID, title: 'Standing sync' }]}
+        onOpen={() => {}}
+        onJoin={(id) => joined.push(id)}
+        onAll={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Standing sync' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Cancelled sync' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Join meeting' }));
+    expect(joined).toEqual([MEETING_ID]);
+    const rowTitle = screen.getByText('Cancelled sync');
+    expect(rowTitle.className).toContain('line-through');
+    expect(screen.getByText('Cancelled')).toBeTruthy();
+  });
+
+  it('marks the cancelled event on the focus card when only it holds the meeting', () => {
+    const schedule = buildHomeSchedule(
+      [wireEvent({ id: 'ev-cancelled', title: 'Cancelled sync', startAt: at(0), endAt: at(60), cancelledAt: '2026-12-06T12:00:00.000Z' })],
+      [],
+      'me',
+      'UTC',
+      at(0).slice(0, 10)
+    );
+
+    render(
+      <HomeSchedule
+        today={schedule.today}
+        upcoming={schedule.upcoming}
+        liveMeetings={[{ id: MEETING_ID, title: 'Cancelled sync' }]}
+        onOpen={() => {}}
+        onJoin={() => {}}
+        onAll={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Cancelled sync' })).toBeTruthy();
+    const badge = screen.getByText('Cancelled');
+    expect(badge.className).not.toContain('sr-only');
   });
 });

@@ -89,7 +89,12 @@ interface Focus {
 }
 
 /** The one thing the user has to be at next: filled with the event's colour while it runs. */
-const FocusCard: React.FC<{ focus: Focus; onOpen: () => void; onJoin: () => void }> = ({ focus, onOpen, onJoin }) => {
+const FocusCard: React.FC<{ focus: Focus; cancelled?: boolean; onOpen: () => void; onJoin: () => void }> = ({
+  focus,
+  cancelled = false,
+  onOpen,
+  onJoin,
+}) => {
   const [shown, setShown] = React.useState(0);
   // Start the live bar at zero so it grows into place once, then follows the clock.
   React.useEffect(() => {
@@ -109,6 +114,7 @@ const FocusCard: React.FC<{ focus: Focus; onOpen: () => void; onJoin: () => void
       <div className={cn('flex items-center gap-1.5 text-[12px] font-semibold tabular-nums', focus.live ? 'text-white' : 'text-[var(--ce-text)]')}>
         {focus.live && <span aria-hidden="true" className="h-[7px] w-[7px] animate-pulse rounded-full bg-current motion-reduce:animate-none" />}
         {focus.when}
+        {cancelled && <CancelledEventBadge wordAlways className="shrink-0" />}
       </div>
       <h3 className={cn('mt-1.5 truncate text-[17px] font-semibold leading-[22px] tracking-[-0.01em]', focus.live ? 'text-white' : 'text-foreground')}>
         {focus.title}
@@ -186,9 +192,12 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, liveMee
   let focus: Focus | null = null;
   // A cancelled event whose meeting is live still focuses the card: the meeting runs on until it
   // ends. The clock-only branch below stays uncancelled-only, so a cancelled event in its slot
-  // with no live meeting never poses as live.
+  // with no live meeting never poses as live. Several of today's occurrences can share one
+  // meeting, so the one that stands is preferred over the cancelled one.
   const liveEvent =
-    (liveList.length > 0 && timed.find((e) => e.meetingId !== null && liveIds.has(e.meetingId))) ||
+    (liveList.length > 0 &&
+      (timed.find((e) => !e.cancelledAt && e.meetingId !== null && liveIds.has(e.meetingId)) ||
+        timed.find((e) => e.meetingId !== null && liveIds.has(e.meetingId)))) ||
     timed.find((e) => !e.cancelledAt && isLive(e)) ||
     null;
   if (liveEvent) {
@@ -258,6 +267,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, liveMee
         <FocusCard
           key={focus.key}
           focus={focus}
+          cancelled={focusEvent?.cancelledAt != null}
           onOpen={() => focus.eventId && onOpen(focus.eventId)}
           onJoin={() => focus.meetingId && onJoin(focus.meetingId)}
         />
