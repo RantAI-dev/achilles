@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { EventResponse, PatchEventRequest } from '../../../api/clients/calendar';
 import { scopedPatchRequest } from '../scopedPatch';
+import { shiftSeriesStartForAll, startTouchedByForm } from '../seriesStartShift';
 import type { SeriesRowRef } from '../recurrenceScope';
 
 const MASTER = '0193b2c4-0000-7000-8000-0000000000c1';
@@ -139,5 +140,47 @@ describe('scopedPatchRequest', () => {
       id: MASTER,
       body: { ...body, editScope: 'following', instanceStart: K },
     });
+  });
+});
+
+// The form is filled in the viewer's zone; the row it edits carries its own zone. An untouched
+// fill must read untouched in any viewer zone, and a moved start must be sent in the series'
+// own zone so zone data cannot rewrite the series.
+describe('viewer zone differs from the event zone', () => {
+  const LA = 'America/Los_Angeles';
+  const JAKARTA = 'Asia/Jakarta';
+  // A Jakarta occurrence Mon 2027-01-11 10:00, opened from Los Angeles: Sun 19:00 PST there.
+  const view = {
+    isAllDay: false,
+    date: '2027-01-10',
+    endDate: '2027-01-10',
+    startHour: 19,
+    startLocal: '2027-01-11T10:00:00',
+    timeZone: JAKARTA,
+    durationMinutes: 60,
+  } as unknown as Parameters<typeof startTouchedByForm>[0]['editingEvent'];
+  const fill = { editingEvent: view, isAllDay: false, eventDate: '2027-01-10', endDate: '2027-01-10', startLocal: '2027-01-10T19:00:00', durationMinutes: 60 };
+
+  it('an untouched fill is untouched in the viewer zone', () => {
+    expect(startTouchedByForm(fill)).toBe(false);
+    expect(startTouchedByForm({ ...fill, startLocal: '2027-01-10T20:00:00' })).toBe(true);
+  });
+
+  it('the shifted "all" start is expressed in the master zone', () => {
+    const shifted = shiftSeriesStartForAll({
+      formStart: { kind: 'timed', startLocal: '2027-01-10T20:00:00', timeZone: LA, durationMinutes: 60 },
+      occurrenceStart: { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: JAKARTA, durationMinutes: 60 },
+      masterStart: { kind: 'timed', startLocal: '2027-01-04T10:00:00', timeZone: JAKARTA, durationMinutes: 45 },
+      touched: true,
+    });
+    expect(shifted).toEqual({ kind: 'timed', startLocal: '2027-01-04T11:00:00', timeZone: JAKARTA, durationMinutes: 60 });
+  });
+
+  it('"following" and "this" send the start in the stored zone, touched or not', () => {
+    const laBody: PatchEventRequest = { ...body, startLocal: '2027-01-10T19:00:00', timeZone: LA };
+    const following = scopedPatchRequest({ ...base, body: laBody, row: occurrence, scope: 'following' });
+    expect(following?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: JAKARTA, editScope: 'following' });
+    const thisReq = scopedPatchRequest({ ...base, body: laBody, row: occurrence, scope: 'this' });
+    expect(thisReq?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: JAKARTA, editScope: 'this' });
   });
 });
