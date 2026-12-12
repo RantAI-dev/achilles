@@ -287,6 +287,11 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
   if (event.cancelledAt !== null) {
     return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot be edited.' });
   }
+  // An exception of a cancelled master is cancelled with it, as the server refuses (edit.rs).
+  const master = event.seriesId !== null ? ctx.store.calendar.events.get(event.seriesId) : undefined;
+  if (master?.cancelledAt) {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot be edited.' });
+  }
   if (hasRule(event) || isExceptionRecord(event) || 'editScope' in obj || 'instanceStart' in obj || 'rrule' in obj) {
     return handleSeriesPatch(ctx, auth.caller as Caller, event, obj);
   }
