@@ -334,6 +334,26 @@ describe('guest PATCH of a single booked event', () => {
     expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
   });
 
+  // The server judges the unaudited refusals before the audited slot rebuild on every path,
+  // so a patch that earns both answers 403 with no audit row.
+  test('a time move plus a new attendee is refused with no audit', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { startLocal: '2027-01-04T11:00:00', attendeeIds: [JORDAN.id, MAYA.id] });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
+    expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
+  test('moving onto the team layer plus a time move is refused with no audit', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'team', teamId: TEAM1_ID, startLocal: '2027-01-04T11:00:00' });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
+    expect(stored(world, id).layer).toBe('personal');
+    expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+  });
+
   test('moving onto the team layer is refused with no audit', async () => {
     const { world, id } = await singleWorld();
     const before = blockedRows(world).length;
@@ -506,6 +526,22 @@ describe('guest PATCH of a booked series by scope', () => {
     await expectRefused(res, world, before, ROOM_ID);
     expect(stored(world, id).title).toBe('Platform standup');
     expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+  });
+
+  test('"all" with a time move plus a new attendee is refused with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, {
+      editScope: 'all',
+      title: 'Platform weekly',
+      startLocal: '2027-01-04T12:00:00',
+      attendeeIds: [JORDAN.id, MAYA.id],
+    });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
+    expect(stored(world, id).title).toBe('Platform standup');
+    expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
   });
 
   test('"all" removing the room is allowed', async () => {
