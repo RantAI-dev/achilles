@@ -105,7 +105,7 @@ async fn assert_one_blocked_audit(pool: &PgPool, org_id: Uuid, room_id: Uuid) {
     assert_eq!(rows[0].1, "guest");
     assert_eq!(rows[0].2.as_deref(), Some("meeting_room"));
     assert_eq!(rows[0].3, Some(room_id));
-    assert_eq!(rows[0].4.as_deref(), Some("req-w387"));
+    assert_eq!(rows[0].4.as_deref(), Some("req-guest-room"));
     assert_eq!(rows[0].5["operation"], "event_update");
 }
 
@@ -172,7 +172,7 @@ async fn assert_refused_unchanged_audited_once(
 async fn guest_adding_a_room_to_a_single_event_is_refused_and_audited_once() {
     let db = TestDb::new().await;
     let (org_id, owner, mut guest) = setup_org_and_users(&db.pool).await;
-    guest.request_id = Some(RequestId::from_header(Some("req-w387")));
+    guest.request_id = Some(RequestId::from_header(Some("req-guest-room")));
     let room_id = room(&db.pool, &owner).await;
     let event_id = guest_event(&db.pool, &guest, "Guest single", None).await;
 
@@ -193,7 +193,7 @@ async fn guest_adding_a_room_to_a_single_event_is_refused_and_audited_once() {
 async fn guest_adding_a_room_to_an_exception_is_refused_and_audited_once() {
     let db = TestDb::new().await;
     let (org_id, owner, mut guest) = setup_org_and_users(&db.pool).await;
-    guest.request_id = Some(RequestId::from_header(Some("req-w387")));
+    guest.request_id = Some(RequestId::from_header(Some("req-guest-room")));
     let room_id = room(&db.pool, &owner).await;
     let master_id = guest_event(
         &db.pool,
@@ -232,7 +232,7 @@ async fn guest_adding_a_room_to_an_exception_is_refused_and_audited_once() {
 async fn guest_adding_a_room_with_scope_all_is_refused_and_audited_once() {
     let db = TestDb::new().await;
     let (org_id, owner, mut guest) = setup_org_and_users(&db.pool).await;
-    guest.request_id = Some(RequestId::from_header(Some("req-w387")));
+    guest.request_id = Some(RequestId::from_header(Some("req-guest-room")));
     let room_id = room(&db.pool, &owner).await;
     let master_id = guest_event(
         &db.pool,
@@ -261,7 +261,7 @@ async fn guest_adding_a_room_with_scope_all_is_refused_and_audited_once() {
 async fn guest_adding_a_room_with_scope_this_is_refused_and_audited_once() {
     let db = TestDb::new().await;
     let (org_id, owner, mut guest) = setup_org_and_users(&db.pool).await;
-    guest.request_id = Some(RequestId::from_header(Some("req-w387")));
+    guest.request_id = Some(RequestId::from_header(Some("req-guest-room")));
     let room_id = room(&db.pool, &owner).await;
     let master_id = guest_event(
         &db.pool,
@@ -291,7 +291,7 @@ async fn guest_adding_a_room_with_scope_this_is_refused_and_audited_once() {
 async fn guest_adding_a_room_with_scope_following_is_refused_and_audited_once() {
     let db = TestDb::new().await;
     let (org_id, owner, mut guest) = setup_org_and_users(&db.pool).await;
-    guest.request_id = Some(RequestId::from_header(Some("req-w387")));
+    guest.request_id = Some(RequestId::from_header(Some("req-guest-room")));
     let room_id = room(&db.pool, &owner).await;
     let master_id = guest_event(
         &db.pool,
