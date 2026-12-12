@@ -45,4 +45,12 @@ describe('DatePicker', () => {
 
     expect(screen.getByRole('button', { name: 'Follow-up date' })).toBeTruthy();
   });
+
+  it('marks the given day as today instead of the browser day', async () => {
+    const user = userEvent.setup();
+    render(<DatePicker value="2031-03-15" todayIso="2031-03-20" onValueChange={() => {}} aria-label="Due date" />);
+    await user.click(screen.getByRole('button', { name: 'Due date' }));
+    const cell = [...screen.getByRole('grid', { name: 'March 2031' }).querySelectorAll('button')].find((b) => b.textContent === '20');
+    expect(cell?.className).toContain('var(--cal-today)');
+  });
 });

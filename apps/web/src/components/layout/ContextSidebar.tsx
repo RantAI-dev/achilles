@@ -352,6 +352,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                 mode="single"
                 compact
                 selected={parseIsoDate(calendarSelectedDate)}
+                today={parseIsoDate(zoneTodayIso)}
                 month={miniMonthDate}
                 onMonthChange={setMiniMonthDate}
                 weekStartsOn={weekStartsOn}

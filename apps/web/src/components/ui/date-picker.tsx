@@ -9,6 +9,8 @@ export interface DatePickerProps {
   value: string; // YYYY-MM-DD or ''
   onValueChange: (isoDate: string) => void;
   minDate?: string; // YYYY-MM-DD
+  /** The day marked as today (YYYY-MM-DD); the browser's own day when left out. */
+  todayIso?: string;
   placeholder?: string;
   disabled?: boolean;
   clearable?: boolean;
@@ -30,6 +32,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   value,
   onValueChange,
   minDate,
+  todayIso,
   placeholder = 'Pick a date',
   disabled = false,
   clearable = false,
@@ -137,6 +140,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
             <Calendar
               mode="single"
               selected={selectedDate}
+              today={todayIso ? parseIsoDate(todayIso) : undefined}
               month={month}
               onMonthChange={setMonth}
               weekStartsOn={weekStartsOn}

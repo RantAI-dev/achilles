@@ -10,6 +10,7 @@ import { createAppRuntime } from '../../../api/runtime';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import type { TimezoneId } from '../../../lib/schedule';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { TooltipProvider } from '../../ui/tooltip';
@@ -17,7 +18,7 @@ import { ContextSidebar } from '../ContextSidebar';
 
 const MIGRATED = ['calendar', 'calendar.settings'];
 
-function mountSidebar() {
+function mountSidebar(primaryTimezone: TimezoneId = 'UTC (GMT+0)') {
   const handlers: Record<string, () => Response> = {
     'GET /v1/calendar/settings': () =>
       Response.json({
@@ -50,7 +51,7 @@ function mountSidebar() {
     return null;
   }
 
-  return render(
+  const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RuntimeProvider runtime={runtime}>
         <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={MIGRATED} migrated={MIGRATED}>
@@ -64,6 +65,9 @@ function mountSidebar() {
       </RuntimeProvider>
     </QueryClientProvider>
   );
+  // The provider resets the zone to the stored preference on mount, so it is set after.
+  act(() => useCalendarUiStore.setState({ primaryTimezone }));
+  return view;
 }
 
 function dayCell(n: string): HTMLButtonElement {
@@ -78,7 +82,6 @@ beforeEach(() => {
   useCalendarUiStore.setState({
     selectedDate: '',
     viewMode: 'week',
-    primaryTimezone: 'UTC (GMT+0)',
     secondaryTimezone: 'none',
     layers: { personal: true, team: true, rooms: true },
     showNonWorkingDays: false,
@@ -117,6 +120,15 @@ describe('the sidebar mini calendar day', () => {
     } finally {
       window.setInterval = realSetInterval;
     }
+  });
+
+  it('marks the zone day when the browser is on another day', async () => {
+    // The 12th in Jakarta, still the 11th in UTC, where CI runs.
+    setSystemTime(new Date('2026-12-11T18:00:00.000Z'));
+    mountSidebar('WIB (GMT+7)');
+    expect(await screen.findByText('December 2026')).toBeTruthy();
+    expect(dayCell('12').className).toContain('var(--cal-today)');
+    expect(dayCell('11').className).not.toContain('var(--cal-today)');
   });
 
   it('keeps rendering when a day is picked and cleared again', async () => {

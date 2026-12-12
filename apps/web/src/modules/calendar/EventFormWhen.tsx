@@ -4,6 +4,9 @@ import type { CompanyHoliday, OrganizationCalendarSettings } from '../../types/a
 import { DatePicker } from '../../components/ui/date-picker';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
+import { getTimezoneIana } from '../../lib/schedule';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
+import { useCalendarTodayIso } from './useCalendarTodayIso';
 
 interface EventFormWhenProps {
   isAllDay: boolean;
@@ -44,7 +47,9 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
   selectedDateHoliday,
   selectedDateIsWorking,
   fieldErrors,
-}) => (
+}) => {
+  const todayIso = useCalendarTodayIso(getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone)));
+  return (
   <>
       <div className="flex items-center justify-between gap-2">
         <label htmlFor="event-all-day" className="text-xs font-medium text-foreground cursor-pointer">
@@ -68,6 +73,7 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
                 setEventDate(d);
                 if (endDate < d) setEndDate(d);
               }}
+              todayIso={todayIso}
               weekStartsOn={calSettings.weekStartsOn}
               workingDays={calSettings.workingDays}
               holidayByDate={holidayByDate}
@@ -83,6 +89,7 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
             <DatePicker
               value={endDate}
               onValueChange={setEndDate}
+              todayIso={todayIso}
               weekStartsOn={calSettings.weekStartsOn}
               workingDays={calSettings.workingDays}
               holidayByDate={holidayByDate}
@@ -101,6 +108,7 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
             <DatePicker
               value={eventDate}
               onValueChange={setEventDate}
+              todayIso={todayIso}
               weekStartsOn={calSettings.weekStartsOn}
               workingDays={calSettings.workingDays}
               holidayByDate={holidayByDate}
@@ -156,4 +164,5 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
         </div>
       )}
   </>
-);
+  );
+};
