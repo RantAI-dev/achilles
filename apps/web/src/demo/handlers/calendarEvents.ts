@@ -250,11 +250,13 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
     if (!preloadedObj) {
       return errorResponse('invalid_request', ctx.requestId, { message: 'Request body must be a JSON object.' });
     }
-    // The room baseline runs before the id or any field is validated, as the server pins.
-    const storedId = parseUuid(ctx.params.eventId ?? '');
-    const storedRec = storedId ? ctx.store.calendar.events.get(storedId) : undefined;
-    const baselineErr = guestRoomBaselineRefusal(ctx, auth.caller, storedRec && storedRec.orgId === auth.caller.orgId ? storedRec : null, preloadedObj);
-    if (baselineErr) return baselineErr;
+    // An unreadable id answers the raw room guard before the id is read, as the server pins.
+    // A readable id is judged later: after lookup, organizer, cancellation and scope checks,
+    // right before validation on each path (see below and handleSeriesPatch).
+    if (parseUuid(ctx.params.eventId ?? '') === null) {
+      const baselineErr = guestRoomBaselineRefusal(ctx, auth.caller, null, preloadedObj);
+      if (baselineErr) return baselineErr;
+    }
   }
 
   const idRes = parseCalendarPathUuid('eventId', ctx.params.eventId);
@@ -288,6 +290,8 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
   if (hasRule(event) || isExceptionRecord(event) || 'editScope' in obj || 'instanceStart' in obj || 'rrule' in obj) {
     return handleSeriesPatch(ctx, auth.caller as Caller, event, obj);
   }
+  const baselineErr = guestRoomBaselineRefusal(ctx, auth.caller, event, obj);
+  if (baselineErr) return baselineErr;
   if ('conference' in obj) {
     const forged = forgedConferenceError(obj.conference, event.conference);
     if (forged) return errorResponse('invalid_request', ctx.requestId, { errors: [forged] });
