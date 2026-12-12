@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import {
   DEFAULT_PRIMARY_TIMEZONE,
   DEFAULT_SECONDARY_TIMEZONE,
-  getTodayIso,
   type SecondaryTimezoneId,
   type TimezoneId,
 } from '../lib/schedule';
@@ -32,6 +31,7 @@ export interface CalendarFocusEvent {
  */
 export interface CalendarUiState {
   layers: Record<CalendarLayer, boolean>;
+  /** The day the user picked; '' while none was picked, so the Calendar shows the zone's today. */
   selectedDate: string;
   viewMode: CalendarViewMode;
   showNonWorkingDays: boolean;
@@ -66,7 +66,9 @@ function resolveUpdate<T>(next: StateUpdater<T>, prev: T): T {
 function viewDefaults() {
   return {
     layers: { personal: true, team: true, rooms: true } as Record<CalendarLayer, boolean>,
-    selectedDate: getTodayIso(),
+    // '' = no day picked: the Calendar derives the shown day from the zone's today, so it opens
+    // there and rolls at the zone midnight, while a day the user picked stays picked.
+    selectedDate: '',
     viewMode: 'week' as CalendarViewMode,
     createEventModalOpen: false,
     createEventPrefill: null,
