@@ -117,6 +117,19 @@ async fn row_state(pool: &PgPool, id: Uuid) -> (String, i32, String, bool) {
     .unwrap()
 }
 
+/// The backoff the dispatcher gave a row. It writes both times from one `now()`, so the machine's
+/// speed does not change this.
+async fn retry_backoff_secs(pool: &PgPool, id: Uuid) -> f64 {
+    sqlx::query_scalar(
+        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
+         FROM outbox_events WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 fn widget_router() -> OutboxRouter {
     OutboxRouter::new()
         .register(Arc::new(WidgetHandler))
@@ -289,16 +302,7 @@ async fn a_handler_error_schedules_a_retry_and_sends_nothing() {
         (status.as_str(), attempts, mode.as_str()),
         ("pending", 1, "aggregate")
     );
-    // The dispatcher writes both times from one `now()`, so this is its backoff on any machine.
-    let backoff_secs: f64 = sqlx::query_scalar(
-        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
-         FROM outbox_events WHERE id = $1",
-    )
-    .bind(ev.id)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(backoff_secs, 1.0);
+    assert_eq!(retry_backoff_secs(&db.pool, ev.id).await, 1.0);
     db.finish().await;
 }
 

@@ -24,7 +24,7 @@ use tracing::{Event, Metadata};
 use uuid::Uuid;
 
 use crate::pg::TestDb;
-use crate::{RecordingFanout, event, insert, row_state};
+use crate::{RecordingFanout, event, insert, retry_backoff_secs, row_state};
 
 /// Text that appears only in a row's payload, to prove the logs never carry the payload.
 const PAYLOAD_SECRET: &str = "super-secret-payload-42";
@@ -149,16 +149,7 @@ async fn a_handler_panic_retries_the_row_like_a_handler_error() {
         (status.as_str(), attempts, mode.as_str()),
         ("pending", 1, "aggregate")
     );
-    // The dispatcher writes both times from one `now()`, so this is its backoff on any machine.
-    let backoff_secs: f64 = sqlx::query_scalar(
-        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
-         FROM outbox_events WHERE id = $1",
-    )
-    .bind(ev.id)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(backoff_secs, 1.0);
+    assert_eq!(retry_backoff_secs(&db.pool, ev.id).await, 1.0);
     db.finish().await;
 }
 
@@ -222,16 +213,7 @@ async fn a_fanout_panic_retries_the_row_the_same_way() {
         (status.as_str(), attempts, mode.as_str()),
         ("pending", 1, "targeted")
     );
-    // The dispatcher writes both times from one `now()`, so this is its backoff on any machine.
-    let backoff_secs: f64 = sqlx::query_scalar(
-        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
-         FROM outbox_events WHERE id = $1",
-    )
-    .bind(ev.id)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(backoff_secs, 1.0);
+    assert_eq!(retry_backoff_secs(&db.pool, ev.id).await, 1.0);
     db.finish().await;
 }
 
