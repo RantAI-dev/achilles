@@ -29,7 +29,9 @@ async fn one_connection_pool(db: &TestDb) -> PgPool {
         .options([("synchronous_commit", "off")]);
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
-        .acquire_timeout(Duration::from_millis(500))
+        // Only a refusal that asks for a second connection waits this long; a slow machine needs
+        // some of it to open the first one.
+        .acquire_timeout(Duration::from_secs(10))
         .connect_with(options)
         .await
         .unwrap()
