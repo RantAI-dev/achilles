@@ -427,7 +427,8 @@ export const CalendarModule: React.FC = () => {
         viewModeOptions={viewModeOptions}
         smartScheduledLabel={smartScheduledLabel}
         onPrev={handlePrev}
-        onToday={() => setSelectedDate(todayIso)}
+        // Today clears the pick ('' = follow the zone's today), so the day follows midnight again.
+        onToday={() => setSelectedDate('')}
         onNext={handleNext}
         onViewModeChange={setViewMode}
         onSmartSchedule={() => void handleSmartSchedule()}
