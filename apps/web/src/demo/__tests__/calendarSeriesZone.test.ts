@@ -250,6 +250,40 @@ describe('a Los Angeles viewer edits a Jakarta series', () => {
     ]);
   });
 
+  test('"following" monthly on the 15th moved on the 7th occurrence keeps the total at 12', async () => {
+    const w = await owner();
+    const m = await create(w, { isAllDay: false, startLocal: '2027-01-15T10:00:00', timeZone: JAKARTA, durationMinutes: 60, rrule: 'FREQ=MONTHLY;BYMONTHDAY=15;COUNT=12' });
+    const before = await listSeries(w, m.id);
+    expect(before).toHaveLength(12);
+    expect(before[6].startAt).toBe('2027-07-15T03:00:00.000Z');
+    const r = await saveScoped(w, m.id, before[6], JAKARTA, { dateDelta: 1, title: 'Moved' }, 'following', m.rrule);
+    expect(r.problem).toBeNull();
+    expect(r.status).toBe(200);
+    expect(r.sent).toMatchObject({ rrule: 'FREQ=MONTHLY;BYMONTHDAY=16;COUNT=6', startLocal: '2027-07-16T10:00:00' });
+    const head = await listSeries(w, m.id);
+    const tail = await listSeries(w, r.savedId!);
+    expect(head).toHaveLength(6);
+    expect(tail).toHaveLength(6);
+    expect(head.length + tail.length).toBe(12);
+    expect(tail[0].startAt).toBe('2027-07-16T03:00:00.000Z');
+  });
+
+  test('"following" weekly MO,TH moved on the 7th occurrence keeps the total at 12', async () => {
+    const w = await owner();
+    const m = await create(w, { isAllDay: false, startLocal: '2027-01-04T10:00:00', timeZone: JAKARTA, durationMinutes: 60, rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=12' });
+    const before = await listSeries(w, m.id);
+    expect(before).toHaveLength(12);
+    expect(before[6].startAt).toBe('2027-01-25T03:00:00.000Z');
+    const r = await saveScoped(w, m.id, before[6], JAKARTA, { dateDelta: 1, title: 'Moved' }, 'following', m.rrule);
+    expect(r.problem).toBeNull();
+    expect(r.status).toBe(200);
+    expect(r.sent).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=TU,TH;COUNT=6', startLocal: '2027-01-26T10:00:00' });
+    const head = await listSeries(w, m.id);
+    const tail = await listSeries(w, r.savedId!);
+    expect(head.length + tail.length).toBe(12);
+    expect(tail[0].startAt).toBe('2027-01-26T03:00:00.000Z');
+  });
+
   test('same-zone control: a Jakarta viewer title-only "all" save is unchanged', async () => {
     const w = await owner();
     const m = await jakartaSeries(w);
