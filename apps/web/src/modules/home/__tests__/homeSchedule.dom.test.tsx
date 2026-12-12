@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { HomeSchedule } from '../HomeSide';
 import type { ScheduleEvent } from '../useHomeSchedule';
 
@@ -72,5 +72,101 @@ describe('HomeSchedule with a cancelled event', () => {
     expect(screen.queryByRole('heading', { name: 'Old Sync' })).toBeNull();
     expect(screen.getByText('Old Sync').className).toContain('line-through');
     expect(screen.getByText('Cancelled').className).not.toContain('sr-only');
+  });
+});
+
+describe('HomeSchedule with multiple live meetings', () => {
+  it('offers Join for every live meeting, each reaching its own meeting', () => {
+    const joined: string[] = [];
+    render(
+      <HomeSchedule
+        today={[]}
+        upcoming={[]}
+        liveMeetings={[
+          { id: 'mtg-alpha', title: 'Alpha sync' },
+          { id: 'mtg-beta', title: 'Beta sync' },
+        ]}
+        onOpen={() => {}}
+        onJoin={(id) => joined.push(id)}
+        onAll={() => {}}
+      />
+    );
+
+    // The first live meeting keeps the focus card; the second gets its own Join row.
+    expect(screen.getByRole('heading', { name: 'Alpha sync' })).toBeTruthy();
+    expect(screen.getByText('Beta sync')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Join meeting' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join Beta sync meeting' }));
+    expect(joined).toEqual(['mtg-alpha', 'mtg-beta']);
+  });
+
+  it('keeps the single-live look unchanged with one live meeting', () => {
+    render(
+      <HomeSchedule
+        today={[]}
+        upcoming={[]}
+        liveMeetings={[{ id: 'mtg-alpha', title: 'Alpha sync' }]}
+        onOpen={() => {}}
+        onJoin={() => {}}
+        onAll={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Alpha sync' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Join meeting' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Join Alpha sync meeting' })).toBeNull();
+    expect(screen.queryByText('Live now')).toBeNull();
+  });
+
+  it('focuses a live calendar event and still offers the other live meeting', () => {
+    const joined: string[] = [];
+    const now = Date.now();
+    const at = (h: number) => new Date(now + h * 3_600_000).toISOString();
+    render(
+      <HomeSchedule
+        today={[scheduleEvent({ id: 'Live Sync', meetingId: 'mtg-live', startAt: at(-1), endAt: at(1) })]}
+        upcoming={[]}
+        liveMeetings={[
+          { id: 'mtg-live', title: 'Live Sync' },
+          { id: 'mtg-beta', title: 'Beta sync' },
+        ]}
+        onOpen={() => {}}
+        onJoin={(id) => joined.push(id)}
+        onAll={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Live Sync' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Join Beta sync meeting' }));
+    expect(joined).toEqual(['mtg-beta']);
+    // The focused event is not repeated as a plain calendar row.
+    expect(screen.getAllByText('Live Sync')).toHaveLength(1);
+  });
+
+  it('does not repeat a second live calendar event as a plain row', () => {
+    const joined: string[] = [];
+    const now = Date.now();
+    const at = (h: number) => new Date(now + h * 3_600_000).toISOString();
+    render(
+      <HomeSchedule
+        today={[
+          scheduleEvent({ id: 'First Sync', meetingId: 'mtg-a', startAt: at(-1), endAt: at(1) }),
+          scheduleEvent({ id: 'Second Sync', meetingId: 'mtg-b', startAt: at(-1), endAt: at(1) }),
+        ]}
+        upcoming={[]}
+        liveMeetings={[
+          { id: 'mtg-a', title: 'First Sync' },
+          { id: 'mtg-b', title: 'Second Sync' },
+        ]}
+        onOpen={() => {}}
+        onJoin={(id) => joined.push(id)}
+        onAll={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'First Sync' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Join Second Sync meeting' }));
+    expect(joined).toEqual(['mtg-b']);
+    expect(screen.getAllByText('Second Sync')).toHaveLength(1);
   });
 });

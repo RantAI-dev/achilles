@@ -163,8 +163,8 @@ interface ScheduleProps {
   today: ScheduleEvent[];
   /** The caller's events after today, soonest first. */
   upcoming: ScheduleEvent[];
-  /** A meeting running right now, from the Meetings module. */
-  live?: { id: string; title: string } | null;
+  /** The meetings running right now, from the Meetings module. */
+  liveMeetings?: readonly { id: string; title: string }[] | null;
   onOpen: (id: string) => void;
   onJoin: (meetingId: string) => void;
   onAll: () => void;
@@ -174,8 +174,10 @@ interface ScheduleProps {
  * "Up next": one card for the thing the user has to be at next (live, later today, or the next
  * day with something on), then the rest as quiet one-line rows.
  */
-export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, onOpen, onJoin, onAll }) => {
+export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, liveMeetings, onOpen, onJoin, onAll }) => {
   const now = useNowMinute();
+  const liveList = liveMeetings ?? [];
+  const liveIds = new Set(liveList.map((m) => m.id));
   const timed = today.filter((e) => !e.isAllDay);
   const isLive = (e: ScheduleEvent) => !e.isAllDay && minutesOf(e.startAt) <= now && now < minutesOf(e.endAt);
   const isPast = (e: ScheduleEvent) => !e.isAllDay && minutesOf(e.endAt) <= now;
@@ -183,7 +185,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
   let focusEvent: ScheduleEvent | null = null;
   let focus: Focus | null = null;
   const liveEvent =
-    (live && timed.find((e) => !e.cancelledAt && e.meetingId === live.id)) ||
+    (liveList.length > 0 && timed.find((e) => !e.cancelledAt && e.meetingId !== null && liveIds.has(e.meetingId))) ||
     timed.find((e) => !e.cancelledAt && isLive(e)) ||
     null;
   if (liveEvent) {
@@ -198,10 +200,11 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
       when: `Now · ends ${liveEvent.range.split('–')[1] ?? ''}`,
       live: true,
       progress: Math.min(1, Math.max(0, (now - start) / Math.max(1, end - start))),
-      meetingId: liveEvent.meetingId ?? (live?.id ?? null),
+      meetingId: liveEvent.meetingId ?? (liveList[0]?.id ?? null),
       eventId: liveEvent.id,
     };
-  } else if (live) {
+  } else if (liveList.length > 0) {
+    const live = liveList[0];
     focus = { key: live.id, title: live.title, detail: 'Meeting', color: null, when: 'Now', live: true, progress: 0, meetingId: live.id, eventId: null };
   } else {
     const later = timed.find((e) => !e.cancelledAt && minutesOf(e.endAt) > now);
@@ -235,10 +238,15 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
     }
   }
 
+  // Live meetings the focus card does not already offer get their own Join row below it, and
+  // their calendar events stay out of the rows so each live meeting appears exactly once.
+  const focusMeetingId = focus?.meetingId ?? null;
+  const extraLive = liveList.filter((m) => m.id !== focusMeetingId);
+  const extraLiveIds = new Set(extraLive.map((m) => m.id));
   const rows = [...today.map((e) => ({ e, isToday: true })), ...upcoming.map((e) => ({ e, isToday: false }))]
-    .filter(({ e }) => e !== focusEvent)
+    .filter(({ e }) => e !== focusEvent && !(e.meetingId !== null && extraLiveIds.has(e.meetingId)))
     .slice(0, 4);
-  const freeToday = today.length === 0 && !live;
+  const freeToday = today.length === 0 && liveList.length === 0;
 
   return (
     <HomeCard title="Up next" icon={CalendarDays} action={<HomeLink onClick={onAll}>Calendar</HomeLink>}>
@@ -252,6 +260,25 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
         />
       ) : (
         <p className="py-1 text-[13px] text-fg-2">Nothing on your calendar for the next two weeks.</p>
+      )}
+      {extraLive.length > 0 && (
+        <div className="mt-2.5">
+          {extraLive.map((m) => (
+            <div key={m.id} className={cn(ROW_BASE, 'h-9 pr-1.5')}>
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />
+              <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{m.title}</span>
+              <span className="shrink-0 text-[12px] tabular-nums text-fg-2">Live now</span>
+              <button
+                type="button"
+                onClick={() => onJoin(m.id)}
+                aria-label={`Join ${m.title} meeting`}
+                className="h-7 shrink-0 cursor-pointer rounded-md bg-primary px-2.5 text-[12px] font-semibold text-primary-foreground outline-none transition-[transform,opacity] duration-150 hover:bg-primary-hover active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Join
+              </button>
+            </div>
+          ))}
+        </div>
       )}
       {rows.length > 0 && (
         <div className="mt-2.5">

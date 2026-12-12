@@ -31,7 +31,7 @@ interface HomeOverviewProps {
   dueTodayCount: number;
   assets: WorkspaceAsset[];
   scopedProject: TaskProject | null;
-  liveMeeting: { id: string; title: string } | null;
+  liveMeetings: { id: string; title: string }[];
   /** The Do not disturb and New buttons, already wired. */
   headerActions: React.ReactNode;
   /** The Copilot composer, shown by the Copilot widget. */
@@ -47,7 +47,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   dueTodayCount,
   assets,
   scopedProject,
-  liveMeeting,
+  liveMeetings,
   headerActions,
   composer,
 }) => {
@@ -125,7 +125,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           <HomeSchedule
             today={schedule.today}
             upcoming={schedule.upcoming}
-            live={liveMeeting}
+            liveMeetings={liveMeetings}
             onOpen={() => setActiveModule('calendar')}
             onJoin={(id) => navigateToEntity('meetings', id)}
             onAll={() => setActiveModule('calendar')}
@@ -230,7 +230,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               todayLabel={schedule.todayLabel}
               approvals={approvals.length}
               dueToday={dueTodayCount}
-              meetings={homeMeetingsTodayCount(schedule.today, liveMeeting)}
+              meetings={homeMeetingsTodayCount(schedule.today, liveMeetings)}
               onOpen={setActiveModule}
             />
           )}
