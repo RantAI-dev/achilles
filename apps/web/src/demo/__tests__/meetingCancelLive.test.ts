@@ -139,6 +139,41 @@ async function deleteEvent(s: Setup, path: string): Promise<void> {
   expect((await call(s.fetch, s.alex, 'DELETE', path)).status).toBe(204);
 }
 
+interface MeetingView {
+  id: string;
+  status: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  endReason: string | null;
+}
+
+/** The meeting as the API reads it back, stored `host_ended` and all. */
+async function readMeeting(s: Setup, cookie: string, meetingId: string): Promise<MeetingView> {
+  const res = await call(s.fetch, cookie, 'GET', `/v1/meetings/${meetingId}`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as MeetingView;
+}
+
+async function listMeeting(s: Setup, cookie: string, meetingId: string): Promise<MeetingView> {
+  const res = await call(s.fetch, cookie, 'GET', '/v1/meetings?limit=100');
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { data: MeetingView[] };
+  const found = body.data.find((m) => m.id === meetingId);
+  expect(found).toBeDefined();
+  return found!;
+}
+
+/** Every `meeting.status_changed` payload `userId` receives from now on. */
+function listenStatus(s: Setup, userId: string): Record<string, unknown>[] {
+  const received: Record<string, unknown>[] = [];
+  s.store.eventBus.subscribeUser(ORG_ID, userId, (frame) => {
+    if (frame.type === 'event' && frame.event.type === 'meeting.status_changed') {
+      received.push(frame.event.data as Record<string, unknown>);
+    }
+  });
+  return received;
+}
+
 describe('a cancelled occurrence and a cancelled series on the demo transport', () => {
   test('behaviour 1: host, attendee and guest join an idle meeting in a cancelled occurrence', async () => {
     const s = await setup();
@@ -194,6 +229,8 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     expect(after.reapEpoch).toBe(reapEpoch);
     expect(after.livekitRoomName).toBe(livekitRoomName);
     expect(after.participants.find((p) => p.role === 'host')!.connectedAtMs).toBe(hostConnectedAt);
+    // A meeting live at the cancel shows no end reason while it runs.
+    expect(await readMeeting(s, s.jordan, meetingId)).toMatchObject({ status: 'live', endReason: null });
 
     // The roster still joins, guest included, and the lock still works.
     await expectJoin(s, s.jordan, meetingId, 200);
@@ -216,6 +253,8 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     expect(ended.status).toBe('ended');
     expect(ended.endReason).toBe('host_ended');
     expect(ended.endedAt).not.toBeNull();
+    // It was live at the cancel, so the read keeps its own reason, not `event_cancelled`.
+    expect(await readMeeting(s, s.jordan, meetingId)).toMatchObject({ status: 'ended', endReason: 'host_ended' });
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
   });
 
@@ -269,12 +308,22 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
   test('behaviour 5: cancelling the whole series while idle ends the meeting at once', async () => {
     const s = await setup();
     const { masterId, meetingId } = await dailySeries(s, 3);
+    const jordanFrames = listenStatus(s, JORDAN.id);
     await deleteEvent(s, `/v1/calendar/events/${masterId}?editScope=all`);
 
     const ended = meetingOf(s, meetingId);
     expect(ended.status).toBe('ended');
     expect(ended.cancelledAtMs).not.toBeNull();
+    // The stored record keeps `host_ended`; nobody ended this meeting.
     expect(ended.endReason).toBe('host_ended');
+    expect(ended.startedAtMs).toBeNull();
+    // Reads and the frame answer `event_cancelled`, for host and attendee alike.
+    expect(await readMeeting(s, s.alex, meetingId)).toMatchObject({ status: 'ended', endReason: 'event_cancelled' });
+    expect(await readMeeting(s, s.jordan, meetingId)).toMatchObject({ status: 'ended', endReason: 'event_cancelled' });
+    expect(await listMeeting(s, s.jordan, meetingId)).toMatchObject({ status: 'ended', endReason: 'event_cancelled' });
+    expect(jordanFrames).toEqual([
+      expect.objectContaining({ meetingId, status: 'ended', startedAt: null, endReason: 'event_cancelled' }),
+    ]);
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
   });
 
@@ -360,6 +409,22 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     expect(meetingOf(s, meetingId).status).toBe('ended');
     expect(meetingOf(s, meetingId).cancelledAtMs).toBeNull();
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
+  });
+
+  test('behaviour 7: removing the conference while idle reads host_ended, not event_cancelled', async () => {
+    const s = await setup();
+    const { masterId, meetingId } = await dailySeries(s, 3);
+    const jordanFrames = listenStatus(s, JORDAN.id);
+
+    expect((await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${masterId}/conference`)).status).toBe(204);
+    const ended = meetingOf(s, meetingId);
+    expect(ended.status).toBe('ended');
+    expect(ended.cancelledAtMs).toBeNull();
+    expect(ended.endReason).toBe('host_ended');
+    expect(await readMeeting(s, s.jordan, meetingId)).toMatchObject({ status: 'ended', endReason: 'host_ended' });
+    expect(jordanFrames).toEqual([
+      expect.objectContaining({ meetingId, status: 'ended', startedAt: null, endReason: 'host_ended' }),
+    ]);
   });
 
   test('behaviour 7: a patch that drops the link while live ends the meeting at once', async () => {
