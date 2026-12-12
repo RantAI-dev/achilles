@@ -201,7 +201,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const wantMeeting = showMeetingSwitch ? addVideoRoom : hadMeeting;
   const reminderSend = showReminder ? reminderPatch(reminder, editingEvent) : undefined;
   const reminderChanged = reminderSend !== undefined && editingEvent !== null;
-  const hasRoom = !isGuest && !isAllDay && roomId !== '';
+  const hasRoom = !isAllDay && (isGuest ? editingEvent?.roomId != null && editingEvent.roomId !== '' : roomId !== '');
   const formStart: SeriesStart = isAllDay
     ? { kind: 'allDay', startOn: eventDate, endOn: endDate >= eventDate ? endDate : eventDate }
     : { kind: 'timed', startLocal, timeZone: ianaTimeZone, durationMinutes };
