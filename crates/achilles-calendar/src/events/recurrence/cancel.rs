@@ -6,8 +6,12 @@ use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::super::conference::{achilles_meeting_id, event_cancelled_quietly};
+use achilles_core::meetings::MeetingEnd;
+
+use super::super::conference::achilles_meeting_id;
+use super::super::conference_link::is_own_link;
 use super::super::error::CalendarError;
+use super::super::meeting_notice::{PendingNotice, insert_pending_notices, try_pending_notices};
 use super::super::rrule::{expand, index_of_instance_key};
 use super::super::series_meetings;
 use super::super::service::EventService;
@@ -27,8 +31,9 @@ use super::{
     series_start_from_row, shift_existing_values_to_occurrence,
 };
 
-/// Reads the family after the branch's writes, commits, then runs the derived
-/// follow-ups, so every cancel branch ends the same way.
+/// Reads the family after the branch's writes, inserts the derived notices
+/// in the transaction, commits, then tries them, so every cancel branch ends
+/// the same way.
 async fn commit_series_follow_ups(
     svc: &EventService,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
@@ -37,13 +42,10 @@ async fn commit_series_follow_ups(
     series_before: &series_meetings::FamilySnapshot,
 ) -> Result<(), CalendarError> {
     let series_after = series_meetings::read_family(&mut tx, org_id, master_id).await?;
+    let derived = series_meetings::compare(series_before, &series_after);
+    insert_pending_notices(&mut tx, org_id, &derived.notices).await?;
     tx.commit().await?;
-    series_meetings::run_series_follow_ups(
-        svc,
-        org_id,
-        &series_meetings::compare(series_before, &series_after),
-    )
-    .await;
+    series_meetings::run_series_follow_ups(svc, org_id, &derived).await;
     Ok(())
 }
 
@@ -108,32 +110,64 @@ pub(crate) async fn cancel_scoped_once(
 
     if row.cancelled_at.is_some() || master_row.cancelled_at.is_some() {
         // A repeated whole-event cancel reaches every meeting of the family again
-        // (the series meeting and each occurrence's own meeting), because the first
-        // post-commit call may have failed after being only logged. When only the
-        // addressed occurrence is cancelled (the master still stands) nothing is called.
-        let repeated_meeting_ids: Vec<Uuid> = if master_row.cancelled_at.is_some() {
-            let conferences: Vec<Option<serde_json::Value>> = sqlx::query_scalar(
-                "SELECT conference FROM calendar_events \
-                 WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
+        // (the series meeting and each occurrence's own meeting): the master's
+        // current link and each row's own link get an event-cancelled notice
+        // without a roster, because the roster at the first cancel is unknown
+        // here. Any other link still named by a tombstone was already dropped
+        // by the series, so it gets a link-removed notice instead: stamping it
+        // event-cancelled would stop its link-removed retry from ending the
+        // call. When only the addressed occurrence is cancelled (the master
+        // still stands) nothing is sent; a failed first notice is retried by
+        // the job runner.
+        let repeated_notices: Vec<PendingNotice> = if master_row.cancelled_at.is_some() {
+            let rows: Vec<(Uuid, Option<serde_json::Value>, bool)> = sqlx::query_as(
+                "SELECT id, conference, (cancelled_at IS NOT NULL) AS is_cancelled \
+                 FROM calendar_events \
+                 WHERE org_id = $1 AND (id = $2 OR series_id = $2) \
+                 ORDER BY id",
             )
             .bind(caller.org_id)
             .bind(master_id)
             .fetch_all(&mut *tx)
             .await?;
-            let mut ids: Vec<Uuid> = conferences
-                .iter()
-                .filter_map(|c| achilles_meeting_id(c.as_ref()))
-                .collect();
-            ids.sort();
-            ids.dedup();
-            ids
+            let master_link = achilles_meeting_id(master_row.conference.as_ref());
+            let mut verdicts: std::collections::BTreeMap<Uuid, MeetingEnd> =
+                std::collections::BTreeMap::new();
+            for (row_id, conference, row_cancelled) in &rows {
+                let Some(meeting_id) = achilles_meeting_id(conference.as_ref()) else {
+                    continue;
+                };
+                let verdict = if Some(meeting_id) == master_link
+                    || is_own_link(*row_id, conference.as_ref())
+                    || !*row_cancelled
+                {
+                    MeetingEnd::EventCancelled {
+                        last_attendee_ids: None,
+                    }
+                } else {
+                    MeetingEnd::LinkRemoved
+                };
+                // An event-cancelled verdict wins over link-removed for the
+                // same meeting (the series meeting also named by a tombstone).
+                let replace = match verdicts.get(&meeting_id) {
+                    None => true,
+                    Some(MeetingEnd::EventCancelled { .. }) => false,
+                    Some(_) => matches!(verdict, MeetingEnd::EventCancelled { .. }),
+                };
+                if replace {
+                    verdicts.insert(meeting_id, verdict);
+                }
+            }
+            verdicts
+                .into_iter()
+                .map(|(meeting_id, ended)| PendingNotice::ended(meeting_id, ended))
+                .collect()
         } else {
             Vec::new()
         };
+        insert_pending_notices(&mut tx, caller.org_id, &repeated_notices).await?;
         tx.commit().await?;
-        for meeting_id in repeated_meeting_ids {
-            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
-        }
+        try_pending_notices(svc, caller.org_id, &repeated_notices).await;
         return Ok(());
     }
 
