@@ -68,7 +68,8 @@ describe('month chips below 6rem', () => {
     const roomIcon = chip.querySelector('.lucide-building-2');
     expect(roomIcon?.classList.contains('@max-[6rem]:hidden')).toBe(true);
 
-    expect(screen.getByRole('button', { name: 'All day Stock count' })).toBeTruthy();
+    // A two-day event has a chip on each day.
+    expect(screen.getAllByRole('button', { name: 'All day Stock count' })).toHaveLength(2);
 
     const holiday = screen.getByTitle('Company Off: Founders Day');
     expect(holiday.classList.contains('@container')).toBe(true);
