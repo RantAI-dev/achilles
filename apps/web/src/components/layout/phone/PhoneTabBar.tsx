@@ -97,7 +97,7 @@ export const PhoneTabBar: React.FC = () => {
 
       <Drawer.Root open={moreOpen} onOpenChange={setMoreOpen} direction="bottom">
         <Drawer.Trigger asChild>
-          <button type="button" aria-label="More apps" aria-current={moreActive ? 'page' : undefined} className={tabClass}>
+          <button type="button" aria-label={moreUnread ? 'More apps, some unread' : 'More apps'} aria-current={moreActive ? 'page' : undefined} className={tabClass}>
             <span className={pillClass(moreActive)}>
               <LayoutGrid className="h-[22px] w-[22px]" />
               {moreUnread && (

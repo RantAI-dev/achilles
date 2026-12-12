@@ -19,14 +19,19 @@ const FLOAT_BUTTON =
  * notifications, the app's menu) on the left, search on the right, and the page title between.
  * They float over the page; Home's greeting is its heading, so Home shows no title here.
  */
-export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => void }> = ({ drawerOpen, onOpenDrawer }) => {
-  const { appMode, activeModule, setSearchOpen } = useAchilles();
+export const PhoneTitleBar: React.FC<{ module: ModuleId | null; drawerOpen: boolean; onOpenDrawer: () => void }> = ({
+  module,
+  drawerOpen,
+  onOpenDrawer,
+}) => {
+  const { appMode, setSearchOpen } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const canNotify = canAccess('notifications');
   const unread = useUnreadNotificationCount({ enabled: canNotify }).data?.unreadCount ?? 0;
-  const onPage = appMode === 'prototype' && shellModules.includes(activeModule);
-  const title = onPage ? MODULE_TITLES[activeModule] : 'Docs';
+  // The module the shell shows, which falls back to the first open one when the chosen module is not accessible.
+  const onPage = appMode === 'prototype' && module !== null && shellModules.includes(module);
+  const title = onPage ? MODULE_TITLES[module] : 'Docs';
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)]">
@@ -35,6 +40,7 @@ export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => 
           type="button"
           onClick={onOpenDrawer}
           aria-expanded={drawerOpen}
+          aria-haspopup="dialog"
           aria-label={canNotify && unread > 0 ? `Open menu, ${unread} unread notifications` : 'Open menu'}
           className={FLOAT_BUTTON}
         >
@@ -44,11 +50,11 @@ export const PhoneTitleBar: React.FC<{ drawerOpen: boolean; onOpenDrawer: () => 
           )}
         </button>
         <div className="min-w-0 flex-1">
-          {!(onPage && activeModule === 'home') && (
+          {!(onPage && module === 'home') && (
             <h1 className="truncate text-[20px] font-semibold tracking-tight text-foreground">{title}</h1>
           )}
         </div>
-        {onPage && SCOPED.includes(activeModule) && canAccess('tasks') && (
+        {onPage && SCOPED.includes(module) && canAccess('tasks') && (
           <div className="pointer-events-auto shrink-0 [&>div]:h-10">
             <ProjectScopeMenu />
           </div>

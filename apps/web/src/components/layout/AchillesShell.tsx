@@ -153,7 +153,7 @@ export const AchillesShell: React.FC = () => {
   const floatingTop = isPhone && !phoneDetail && effectiveModule !== 'home';
   const showTabBar = isPhone && !composing && !phoneDetail;
   const [drawerOpen, setDrawerOpen] = useState(false);
-  useEffect(() => setDrawerOpen(false), [effectiveModule, isPhone]);
+  useEffect(() => setDrawerOpen(false), [effectiveModule, effectiveAppMode, isPhone]);
   const swipe = usePhoneSwipeOpen(isPhone && !phoneDetail && !drawerOpen, () => setDrawerOpen(true));
   // The expanded call view portals into this element (see CallStageHostContext).
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
@@ -174,17 +174,18 @@ export const AchillesShell: React.FC = () => {
               className="relative flex-1 min-w-0 flex flex-col"
               {...(showTabBar && { 'data-phone-tabbar': '', style: { '--phone-tab-clear': 'calc(max(env(safe-area-inset-bottom), 12px) + 72px)' } as React.CSSProperties })}
             >
-              {isPhone ? !phoneDetail && <PhoneTitleBar drawerOpen={drawerOpen} onOpenDrawer={() => setDrawerOpen(true)} /> : <TopBar />}
+              {isPhone ? !phoneDetail && <PhoneTitleBar module={effectiveModule} drawerOpen={drawerOpen} onOpenDrawer={() => setDrawerOpen(true)} /> : <TopBar />}
               <div className={`flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0 ${floatingTop ? 'max-md:pt-[calc(env(safe-area-inset-top)+56px)]' : ''}`}>
                 {/* A real border, not an outer ring: the rail and top bar stack above the panel and hid
                     an outer ring's straight edges, leaving only the corner curve visible. `relative`
                     anchors the Copilot button that floats over the page on a phone. */}
                 <div {...swipe} className="relative flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
+                  {/* Outside the mode switch: Docs, opened from the drawer, must not unmount it while it is open. */}
+                  {isPhone && <PhoneDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />}
                   {effectiveAppMode === 'prototype' ? (
                     <>
                       {menuInRow && <ContextSidebar className={panes.sidebar} />}
                       {!isPhone && <SidebarEdgeToggle />}
-                      {isPhone && <PhoneDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />}
                       {isPhone && canCopilot && !composing && !phoneDetail && <PhoneCopilotButton />}
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
                         {effectiveModule === null ? (

@@ -29,8 +29,10 @@ export function usePhoneSwipeOpen(enabled: boolean, onOpen: () => void) {
   const handlers: Pick<React.DOMAttributes<HTMLElement>, 'onTouchStart' | 'onTouchMove' | 'onTouchEnd' | 'onTouchCancel'> = {
     onTouchStart: (e) => {
       const touch = e.touches[0];
+      // Touch events bubble through portals: a swipe inside a sheet or dialog opened from the page is its own.
+      const inPage = e.currentTarget.contains(e.target as Node);
       start.current =
-        enabled && e.touches.length === 1 && touch.clientX > EDGE && !ownsSidewaysDrag(e.target)
+        enabled && inPage && e.touches.length === 1 && touch.clientX > EDGE && !ownsSidewaysDrag(e.target)
           ? { x: touch.clientX, y: touch.clientY, t: e.timeStamp }
           : null;
     },
