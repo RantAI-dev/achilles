@@ -23,6 +23,13 @@ describe('parseMeetingStatusFrame', () => {
       endedAt: DATA.updatedAt,
       endReason: 'empty',
     });
+    expect(parseMeetingStatusFrame(frame({ ...DATA, status: 'ended', startedAt: null, endedAt: DATA.updatedAt, endReason: 'event_cancelled' }))).toEqual({
+      ...DATA,
+      status: 'ended',
+      startedAt: null,
+      endedAt: DATA.updatedAt,
+      endReason: 'event_cancelled',
+    });
   });
 
   it('returns null for other event types, other frame types and malformed payloads', () => {
