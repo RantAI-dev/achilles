@@ -39,7 +39,7 @@ import { useConferenceLink } from './useConferenceLink';
 import { roomConflictSummary } from './roomConflictLines';
 import { useRsvpEnabled } from './useRsvpEnabled';
 import {
-  buildEventRequestPayload,
+  buildEventRequestPayload, guestEditRoomRelease,
   handleEventMutationError,
   useEventFormChecks,
 } from './useEventFormChecks';
@@ -348,7 +348,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     const body = buildEventRequestPayload({
       title: trimmed,
       location,
-      ...(guestEdit ? {} : { layer: safeLayer, attendeeIds: resolvedAttendees, teamId: resolvedTeamId, roomId: resolvedRoomId }),
+      ...(guestEdit ? guestEditRoomRelease(editingEvent, isAllDay) : { layer: safeLayer, attendeeIds: resolvedAttendees, teamId: resolvedTeamId, roomId: resolvedRoomId }),
       ...(reminderSend !== undefined ? { reminderMinutes: reminderSend } : {}),
       isAllDay,
       eventDate,
@@ -414,7 +414,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={editingEvent ? 'Edit Event' : 'New Event'}
-        description="Schedule an event or reserve a meeting room."
+        description={isGuest ? 'Schedule an event.' : 'Schedule an event or reserve a meeting room.'}
         className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
       >
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
@@ -483,6 +483,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* A guest cannot change layer: a select stuck on Personal would lie about rooms/team events. */}
+              {!isGuest && (
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-foreground block">Calendar Layer</span>
                 <Select
@@ -496,8 +498,9 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
                   <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.layer}</p>
                 )}
               </div>
+              )}
 
-              <div className="space-y-1.5">
+              <div className={isGuest ? 'space-y-1.5 sm:col-span-2' : 'space-y-1.5'}>
                 <label
                   htmlFor="new-event-location"
                   className="text-xs font-medium text-foreground block"

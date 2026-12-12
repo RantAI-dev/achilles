@@ -57,6 +57,16 @@ export function buildEventRequestPayload(args: {
   };
 }
 
+// An all-day event holds no room, so a guest edit that turns one all-day must release the
+// stored room (and leave the rooms layer, which requires one); removing the room is allowed.
+export function guestEditRoomRelease(
+  editingEvent: { roomId: string | null; layer: CalendarLayer } | null,
+  isAllDay: boolean,
+): { roomId?: null; layer?: CalendarLayer } {
+  if (!editingEvent?.roomId || !isAllDay) return {};
+  return editingEvent.layer === 'rooms' ? { roomId: null, layer: 'personal' } : { roomId: null };
+}
+
 /** The series part of a room check: the rule being saved and which occurrences the edit replaces. */
 export interface SeriesCheck {
   rrule: string | null;
