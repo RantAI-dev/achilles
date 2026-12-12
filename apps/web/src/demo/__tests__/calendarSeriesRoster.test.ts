@@ -225,7 +225,7 @@ describe('series meeting roster on the demo transport', () => {
     await expectPatch200(patchThis(s, masterId, 1, { title: 'Series roster series, moved' }));
     expect(mayaRow()?.admissionState).toBe('rejected');
 
-    // Nor does another occurrence: only the host's own meeting invite admits her again.
+    // Nor does another occurrence: only the host's admit lets her back in.
     await expectPatch200(patchThis(s, masterId, 2, { attendeeIds: [JORDAN.id, MAYA.id] }));
     expect(mayaRow()?.admissionState).toBe('rejected');
   });
