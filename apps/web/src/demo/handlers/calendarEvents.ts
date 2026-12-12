@@ -28,6 +28,7 @@ import {
   seriesStartOf,
   singleSpan,
 } from './calendarEventsShared';
+import { guestPatchRefusal } from './calendarGuestGuard';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { forgedConferenceError } from './calendarConference';
@@ -249,8 +250,7 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
     if (!preloadedObj) {
       return errorResponse('invalid_request', ctx.requestId, { message: 'Request body must be a JSON object.' });
     }
-    const guestErr = checkGuestEventGuard(ctx, auth.caller, preloadedObj);
-    if (guestErr) return guestErr;
+    // The guest PATCH guard runs against the stored event once it is loaded (calendarGuestGuard.ts).
   }
 
   const idRes = parseCalendarPathUuid('eventId', ctx.params.eventId);
@@ -300,6 +300,8 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
   if (refErr) return refErr;
 
   const v = validated.value;
+  const guestErr = guestPatchRefusal(ctx, auth.caller, event, v, singleSpan(v), event.id);
+  if (guestErr) return guestErr;
   if (roomClashes(ctx, auth.caller.orgId, v.roomId, singleSpan(v), (h) => h.familyId === event.id)) {
     return errorResponse('room_booking_conflict', ctx.requestId);
   }

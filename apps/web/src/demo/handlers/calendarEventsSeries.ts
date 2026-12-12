@@ -7,6 +7,7 @@ import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswer
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
 import { isOwnAchillesLink } from './calendarSeriesMeetings';
+import { guestPatchRefusal } from './calendarGuestGuard';
 import {
   exceptionRecordOf,
   hasRule,
@@ -264,6 +265,7 @@ export function handleSeriesPatch(
 
   if (isException || scope === 'this') {
     const familyId = isException ? event.seriesId! : event.id;
+    const guestErr = guestPatchRefusal(ctx, caller, base, v, singleSpan(v), familyId, (h) => h.key === thisKey); if (guestErr) return guestErr;
     const clash = roomClashes(ctx, caller.orgId, v.roomId, singleSpan(v), (h) => h.familyId === familyId && h.key === thisKey);
     if (clash) return errorResponse('room_booking_conflict', ctx.requestId);
 
@@ -301,6 +303,7 @@ export function handleSeriesPatch(
   if (!isException && scope === null) {
     // A single event patched with an rrule turns into a series in place; without one it is an in-place single update.
     if (!('rrule' in obj) || obj.rrule === null) {
+      const guestErr = guestPatchRefusal(ctx, caller, event, v, singleSpan(v), event.id); if (guestErr) return guestErr;
       if (noop(event)) return respond(event);
       applyValidated(event, v, now);
       ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
@@ -310,6 +313,7 @@ export function handleSeriesPatch(
     if (!start) return invalid(ctx, [fieldError('/startLocal', 'required', 'startLocal is required.')]);
     const next = parseRuleField(obj.rrule, start, v.roomId !== null);
     if (!next.ok) return invalid(ctx, next.errors);
+    const guestErr = guestPatchRefusal(ctx, caller, event, v, occurrenceSpans(next.rule, start), event.id); if (guestErr) return guestErr;
     if (roomClashes(ctx, caller.orgId, v.roomId, occurrenceSpans(next.rule, start), (h) => h.familyId === event.id)) {
       return errorResponse('room_booking_conflict', ctx.requestId);
     }
@@ -330,6 +334,7 @@ export function handleSeriesPatch(
       if (!next.ok) return invalid(ctx, next.errors);
     }
     const spans = next?.ok ? occurrenceSpans(next.rule, start) : singleSpan(v);
+    const guestErr = guestPatchRefusal(ctx, caller, event, v, spans, event.id); if (guestErr) return guestErr;
     if (roomClashes(ctx, caller.orgId, v.roomId, spans, (h) => h.familyId === event.id)) {
       return errorResponse('room_booking_conflict', ctx.requestId);
     }
@@ -379,6 +384,7 @@ export function handleSeriesPatch(
   );
   if (!hasLaterException && !('rrule' in obj) && validatedMatches(base, v)) return respond(event);
 
+  const guestErr = guestPatchRefusal(ctx, caller, base, v, occurrenceSpans(nextRule.rule, start), event.id, (h) => h.key !== null && Date.parse(h.key) >= splitMs); if (guestErr) return guestErr;
   const clash = roomClashes(
     ctx,
     caller.orgId,
