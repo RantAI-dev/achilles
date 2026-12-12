@@ -1,11 +1,14 @@
 // The series start an "all events" save sends. The form edits one occurrence, so its start is
 // that occurrence's; applying it to the whole series would cut the occurrences before it.
 // Instead the series start moves by exactly what the user changed from the opened occurrence:
-// the master's date plus (form date minus occurrence date), with the form's time, zone,
-// duration or all-day span. An untouched start sends the master's own start unchanged.
+// the master's date plus (form date minus occurrence date), at the form's time and length.
+// The form works in the viewer's zone, but the result is expressed in the series' own zone,
+// so a viewer in another zone never rewrites it. An untouched start sends the master's own
+// start unchanged.
+import type { PatchEventRequest } from '../../api/clients/calendar';
 import type { SeriesStart } from '../../lib/rrule';
 import { instantToWallClock, wallClockToInstant } from '../../lib/zonedTime';
-import type { CalendarViewEvent } from './calendarMappers';
+import { buildStartLocal, type CalendarViewEvent } from './calendarMappers';
 
 const DAY_MS = 86_400_000;
 
@@ -30,6 +33,36 @@ function dateInZone(start: SeriesStart, timeZone: string | null): string {
   }
   const instant = wallClockToInstant(start.startLocal, start.timeZone);
   return instant ? instantToWallClock(instant, timeZone).slice(0, 10) : start.startLocal.slice(0, 10);
+}
+
+/** The timed instant of a start, expressed as a wall clock in the stored start's zone. */
+export function startInStoredZone(start: SeriesStart, stored: SeriesStart | null): SeriesStart {
+  if (start.kind !== 'timed' || stored?.kind !== 'timed' || start.timeZone === stored.timeZone) return start;
+  const instant = wallClockToInstant(start.startLocal, start.timeZone);
+  if (!instant) return start;
+  return { kind: 'timed', startLocal: instantToWallClock(instant, stored.timeZone), timeZone: stored.timeZone, durationMinutes: start.durationMinutes };
+}
+
+/** The form start a request body describes, or null when its fields cannot describe one. */
+export function seriesStartOfBody(body: PatchEventRequest): SeriesStart | null {
+  const bodyIsAllDay = body.isAllDay ?? body.startLocal === undefined;
+  if (bodyIsAllDay) {
+    return body.startOn && body.endOn ? { kind: 'allDay', startOn: body.startOn, endOn: body.endOn } : null;
+  }
+  return body.startLocal && body.timeZone && typeof body.durationMinutes === 'number'
+    ? { kind: 'timed', startLocal: body.startLocal, timeZone: body.timeZone, durationMinutes: body.durationMinutes }
+    : null;
+}
+
+/** Rewrites a timed body start in the stored zone, keeping the same instant. All-day bodies pass. */
+export function applyStoredZoneToBody(body: PatchEventRequest, stored: SeriesStart | null): void {
+  const start = seriesStartOfBody(body);
+  if (!start || start.kind !== 'timed') return;
+  const converted = startInStoredZone(start, stored);
+  if (converted.kind === 'timed' && converted.timeZone !== start.timeZone) {
+    body.startLocal = converted.startLocal;
+    body.timeZone = converted.timeZone;
+  }
 }
 
 /** The start a view row shows, or null when it cannot describe one. Timed rows keep their zone. */
@@ -64,15 +97,21 @@ export function shiftSeriesStartForAll(args: {
   if (args.formStart.kind === 'allDay') {
     return { kind: 'allDay', startOn: newDate, endOn: addDays(newDate, spanDays(args.formStart.startOn, args.formStart.endOn)) };
   }
-  return {
+  const moved: SeriesStart = {
     kind: 'timed',
     startLocal: `${newDate}T${args.formStart.startLocal.slice(11)}`,
     timeZone: args.formStart.timeZone,
     durationMinutes: args.formStart.durationMinutes,
   };
+  // The moved instant goes out in the master's zone, so the rule's weekday is read there too.
+  return startInStoredZone(moved, args.masterStart);
 }
 
-/** Whether the form's start fields moved from the opened row's own start, switch included. */
+/**
+ * Whether the form's start fields moved from the fill the form opened with, switch included.
+ * The fill is the viewer's-zone projection (`date`, `startHour`), not the row's stored-zone
+ * `startLocal`, so an untouched open reads untouched in every viewer zone.
+ */
 export function startTouchedByForm(args: {
   editingEvent: CalendarViewEvent | null;
   isAllDay: boolean;
@@ -82,11 +121,12 @@ export function startTouchedByForm(args: {
   durationMinutes: number;
 }): boolean {
   const { editingEvent, isAllDay, eventDate, endDate, startLocal, durationMinutes } = args;
-  return (
-    editingEvent === null ||
-    isAllDay !== editingEvent.isAllDay ||
-    (isAllDay
-      ? eventDate !== editingEvent.date || endDate !== editingEvent.endDate
-      : startLocal !== editingEvent.startLocal || durationMinutes !== editingEvent.durationMinutes)
-  );
+  if (editingEvent === null || isAllDay !== editingEvent.isAllDay) return true;
+  if (isAllDay) {
+    const fillDate = editingEvent.startOn ?? editingEvent.date;
+    const fillEndDate = editingEvent.endOn ?? editingEvent.endDate;
+    return eventDate !== fillDate || endDate !== fillEndDate;
+  }
+  const fillStartLocal = buildStartLocal(editingEvent.date, editingEvent.startHour);
+  return startLocal !== fillStartLocal || durationMinutes !== editingEvent.durationMinutes;
 }
