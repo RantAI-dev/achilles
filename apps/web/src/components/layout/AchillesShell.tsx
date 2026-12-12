@@ -105,8 +105,10 @@ const PageEnter: React.FC<{ pageKey: string; children: React.ReactNode }> = ({ p
 };
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen, homeInConversation } =
-    useAchilles();
+  const {
+    appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen,
+    homeInConversation, composeMailOpen, setComposeMailOpen,
+  } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const resolveActor = useNotificationActors();
@@ -142,13 +144,17 @@ export const AchillesShell: React.FC = () => {
   usePhoneModuleMenu(isPhone, effectiveModule, sidebarOpen, setSidebarOpen);
   const composing = usePhoneComposing();
   const mailReaderOpen = useMailReaderOpen();
-  // An open conversation, meeting or email is a full-screen page on a phone with its own back button.
   const inDocs = effectiveAppMode === 'docs';
+  // Compose belongs to Mail: left open elsewhere, it would keep the phone's tab bar hidden.
+  useEffect(() => {
+    if (composeMailOpen && (inDocs || effectiveModule !== 'mail')) setComposeMailOpen(false);
+  }, [composeMailOpen, inDocs, effectiveModule, setComposeMailOpen]);
+  // An open conversation, meeting, email or new email is a full-screen page on a phone with its own back button.
   const phoneDetail =
     !inDocs &&
     ((effectiveModule === 'chat' && openItem.chatConversationOpen) ||
       (effectiveModule === 'meetings' && openItem.meetingOpen) ||
-      (effectiveModule === 'mail' && mailReaderOpen));
+      (effectiveModule === 'mail' && (mailReaderOpen || composeMailOpen)));
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
   // The phone's top buttons float over the page; every page but Home's overview (whose art runs under them) starts below.
   const floatingTop = isPhone && !phoneDetail && (inDocs || effectiveModule !== 'home' || homeInConversation);
