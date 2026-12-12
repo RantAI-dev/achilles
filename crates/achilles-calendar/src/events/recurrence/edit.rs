@@ -213,7 +213,12 @@ async fn update_single_event(
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
-    svc.check_guest_event_rules(caller, &valid)?;
+    svc.check_guest_event_rules_for_edit(
+        caller,
+        &valid,
+        &existing_values,
+        matches!(patch.rrule, Some(Some(_))),
+    )?;
 
     let next_rule = match &patch.rrule {
         None | Some(None) => None,
@@ -364,7 +369,7 @@ async fn update_exception_in_place(
         patch,
         master_row.conference.as_ref(),
     )?;
-    svc.check_guest_event_rules(caller, &valid)?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &existing_values, false)?;
 
     // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
     strip_achilles_conference_for_ooo(&mut valid);
