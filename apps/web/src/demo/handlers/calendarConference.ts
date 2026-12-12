@@ -1,6 +1,7 @@
 // "Add Achilles Meeting" for calendar events (docs/calendar-meetings.md "Calendar"). A meeting is made by the
 // server, never by the client: the organizer posts to the event, the demo provisions a meeting in the demo
-// meetings store, and every occurrence of the series shows its link. Cancelling the event or clearing the link ends it.
+// meetings store, and every occurrence of the series shows its link. Clearing the link ends the meeting;
+// cancelling the event ends an idle one and lets a live one run to its own end.
 import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { DemoStore } from '../store';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
@@ -90,6 +91,17 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
   return { provider: 'achilles', meetingId, joinUrl: `${MEETING_ORIGIN}/meetings/${meetingId}` };
 }
 
+/** Ends an idle meeting at once, with no room to close. `markCancelled` stamps the calendar-cancel mark. */
+function endIdleMeetingNow(store: DemoStore, meeting: MeetingRecord, markCancelled: boolean): void {
+  const nowMs = store.meetings.nowMs();
+  if (markCancelled) meeting.cancelledAtMs = nowMs;
+  meeting.status = 'ended';
+  meeting.endedAt = new Date(nowMs).toISOString();
+  meeting.endReason = 'host_ended';
+  meeting.updatedAt = meeting.endedAt;
+  publishMeetingStatusChanged(store, meeting);
+}
+
 /** Ends a demo meeting for good: live meetings close, idle ones end at once. */
 export function endEventMeeting(store: DemoStore, meetingId: string): void {
   const meeting = store.meetings.meetings.get(meetingId);
@@ -99,12 +111,28 @@ export function endEventMeeting(store: DemoStore, meetingId: string): void {
     // As the server's conference cancel does (conference.rs cancel_impl).
     store.meetings.closeMeeting(meeting, 'host_ended', nowMs, true);
   } else {
-    meeting.status = 'ended';
-    meeting.endedAt = new Date(nowMs).toISOString();
-    meeting.endReason = 'host_ended';
-    meeting.updatedAt = meeting.endedAt;
-    publishMeetingStatusChanged(store, meeting);
+    endIdleMeetingNow(store, meeting, false);
   }
+  store.meetings.emitHostAction(meeting.id, { kind: 'end' });
+}
+
+/**
+ * The calendar cancel of a whole event or series, as the server's `event_cancelled` does: a live
+ * meeting runs on untouched apart from the mark (no status event, room or roster change), which
+ * makes its eventual close end it for good; an idle one ends at once with the mark; an ended one
+ * is left alone. A repeat cancel changes nothing.
+ */
+export function eventCancelledMeeting(store: DemoStore, meetingId: string): void {
+  const meeting = store.meetings.meetings.get(meetingId);
+  if (!meeting || meeting.status === 'ended') return;
+  if (meeting.status === 'live') {
+    if (meeting.cancelledAtMs === null) {
+      meeting.cancelledAtMs = store.meetings.nowMs();
+      meeting.updatedAt = new Date(meeting.cancelledAtMs).toISOString();
+    }
+    return;
+  }
+  endIdleMeetingNow(store, meeting, true);
   store.meetings.emitHostAction(meeting.id, { kind: 'end' });
 }
 
@@ -131,15 +159,24 @@ function syncRoster(store: DemoStore, rec: CalendarEventRecord, meetingId: strin
 }
 
 /**
- * After a write to an event: a cancelled event ends its meeting, a cleared link ends the meeting it had, and
- * an event that keeps its link takes new attendees onto the roster. Exception rows never own a meeting.
+ * After a write to an event: a cancelled event reaches its meeting through `eventCancelledMeeting`, a
+ * cleared or replaced link ends the meeting it had at once, and an event that keeps its link takes new
+ * attendees onto the roster. Exception rows never own a meeting, but a repeat delete under a cancelled
+ * master reaches the meeting again, as the server repeats its post-commit call.
  */
 export function syncEventConference(store: DemoStore, eventId: string, previousMeetingId: string | null): void {
   const rec = store.calendar.events.get(eventId);
-  if (!rec || isExceptionRecord(rec)) return;
+  if (!rec) return;
+  if (isExceptionRecord(rec)) {
+    const master = rec.seriesId !== null ? store.calendar.events.get(rec.seriesId) : undefined;
+    if (master && master.cancelledAt !== null && previousMeetingId !== null) {
+      eventCancelledMeeting(store, previousMeetingId);
+    }
+    return;
+  }
   const current = conferenceMeetingId(rec.conference);
   if (rec.cancelledAt !== null) {
-    if (previousMeetingId !== null) endEventMeeting(store, previousMeetingId);
+    if (previousMeetingId !== null) eventCancelledMeeting(store, previousMeetingId);
     return;
   }
   if (previousMeetingId !== null && previousMeetingId !== current) {
