@@ -25,7 +25,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::cancel_live::{Fixture, run_reap, single_fixture};
-use super::occurrence_join::series_times;
+use super::occurrence_join::{fixture as series_fixture, series_times};
 use crate::pg::TestDb;
 use crate::support::{caller, insert_member};
 
@@ -945,9 +945,40 @@ async fn notices_for_missing_other_org_ended_and_deleted_complete() {
     assert_eq!(report.succeeded, 1);
     assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "idle");
 
-    // Cancelled master: the meeting no longer reads as linked, so a `None`
-    // notice syncs nothing (its EventCancelled verdict carries the outcome).
-    let fx = single_fixture(&db.pool).await;
+    // Cancelled master with a standing occurrence row still naming the meeting:
+    // the meeting no longer reads as linked (the master must stand), so a `None`
+    // notice syncs nothing; its EventCancelled verdict carries the outcome.
+    let fx = series_fixture(&db.pool, -1_460, 5, 60).await;
+    fx.calendar
+        .update(
+            &fx.calendar_caller,
+            fx.master_id,
+            achilles_calendar::UpdateEvent {
+                edit_scope: Some("this".to_owned()),
+                instance_start: Some(fx.keys[1].clone()),
+                title: Some(Some("Occurrence title".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let exception_conference: Option<serde_json::Value> = sqlx::query_scalar(
+        "SELECT conference FROM calendar_events WHERE series_id = $1 ORDER BY id LIMIT 1",
+    )
+    .bind(fx.master_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let named = exception_conference
+        .as_ref()
+        .and_then(|c| c.get("meetingId"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+    assert_eq!(
+        named,
+        Some(fx.meeting_id),
+        "exception row names the meeting"
+    );
     set_event_title(&db.pool, fx.master_id, "Must not apply either").await;
     sqlx::query("UPDATE calendar_events SET cancelled_at = now() WHERE id = $1")
         .bind(fx.master_id)
