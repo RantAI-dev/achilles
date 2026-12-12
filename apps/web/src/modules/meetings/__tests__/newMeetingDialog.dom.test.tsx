@@ -161,4 +161,24 @@ describe('NewMeetingDialog today in the calendar zone', () => {
 
     expect(screen.getByLabelText('Meeting date').textContent).toContain('Dec 11');
   });
+
+  it('keeps the typed title when the day rolls over while the dialog is open', async () => {
+    setSystemTime(new Date('2026-12-12T23:59:30.000Z'));
+    const user = userEvent.setup();
+    mount();
+    const title = await screen.findByLabelText('Meeting Title');
+    // The provider pins its persisted zone while mounting, so the zone is set after it settles.
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'UTC (GMT+0)' }));
+
+    await user.type(title, 'Typed title');
+    // Midnight passes in the pinned zone; the next keystroke re-renders the dialog with its new
+    // zone today.
+    setSystemTime(new Date('2026-12-13T00:00:30.000Z'));
+    await user.type(title, 'x');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect((screen.getByLabelText('Meeting Title') as HTMLInputElement).value).toBe('Typed titlex');
+  });
 });
