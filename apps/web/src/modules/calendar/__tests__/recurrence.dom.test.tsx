@@ -756,6 +756,103 @@ describe('recurring events in the Calendar form and views', () => {
     return [{ ...occurrence(K0), rrule: MONDAY_RULE }];
   }
 
+  it('checks availability at the same start the "all" PATCH sends when Thursday moves to Friday', async () => {
+    const { calls } = await setupRecurrence({
+      events: [{ ...occurrence(K0), roomId: ROOM_ID }, { ...occurrence(K1), roomId: ROOM_ID }],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ roomId: ROOM_ID })),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Event date' }));
+    const days = await screen.findAllByRole('button', { name: /December 11th/ });
+    await user.click(days[days.length - 1]);
+    expect(await screen.findByText('Fri, Dec 11, 2026')).toBeTruthy();
+
+    await waitFor(() => {
+      const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+      expect(availability[availability.length - 1]?.body).toMatchObject({
+        startLocal: '2026-12-07T10:00:00', timeZone: 'UTC', rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6', editScope: 'all', excludeEventId: MASTER,
+      });
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    const patch = writes(calls, 'PATCH')[0];
+    expect(patch.body).toMatchObject({ editScope: 'all', startLocal: '2026-12-07T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6' });
+    const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+    const checked = availability[availability.length - 1].body as Record<string, unknown>;
+    expect(checked.startLocal).toBe((patch.body as Record<string, unknown>).startLocal);
+  });
+
+  const MONTHLY_ORDINAL = 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3';
+  const MK = '2027-01-11T10:00:00.000Z';
+  const monthlyOrdinalRow = () =>
+    eventRow({ rrule: MONTHLY_ORDINAL, startAt: MK, endAt: '2027-01-11T11:00:00.000Z', startLocal: '2027-01-11T10:00:00', recurrenceInstanceStart: MK });
+
+  async function openMonthlyOrdinalMovedToTuesday(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByText('Platform standup'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByLabelText('Title');
+    await user.click(screen.getByRole('button', { name: 'Event date' }));
+    const days = await screen.findAllByRole('button', { name: /January 12th/ });
+    await user.click(days[days.length - 1]);
+    expect(await screen.findByText('Tue, Jan 12, 2027')).toBeTruthy();
+    // The repeat control was not touched, so the moved date must not block the save.
+    expect(screen.queryByText(/cannot move/)).toBeNull();
+    expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(false);
+  }
+
+  function monthlyOrdinalSetup() {
+    act(() => useCalendarUiStore.setState({ selectedDate: '2027-01-11' }));
+    return setupRecurrence({
+      events: [monthlyOrdinalRow()],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyOrdinalRow()),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyOrdinalRow()),
+      },
+    });
+  }
+
+  it('monthly 2MO moved to Tuesday: an untouched repeat still saves "This event"', async () => {
+    const { calls } = await monthlyOrdinalSetup();
+    const user = userEvent.setup();
+    await openMonthlyOrdinalMovedToTuesday(user);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This event/ }));
+
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    const patch = writes(calls, 'PATCH')[0];
+    expect(patch.body).toMatchObject({ editScope: 'this', instanceStart: MK, startLocal: '2027-01-12T10:00:00' });
+    expect(patch.body).not.toHaveProperty('rrule');
+  });
+
+  it('monthly 2MO moved to Tuesday: "All events" shows the cannot-move message and sends nothing', async () => {
+    const { calls } = await monthlyOrdinalSetup();
+    const user = userEvent.setup();
+    await openMonthlyOrdinalMovedToTuesday(user);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    expect(await screen.findByText(/cannot move/)).toBeTruthy();
+    expect(writes(calls, 'PATCH')).toEqual([]);
+  });
+
+  it('monthly 2MO moved to Tuesday: "This and following events" shows the cannot-move message', async () => {
+    const { calls } = await monthlyOrdinalSetup();
+    const user = userEvent.setup();
+    await openMonthlyOrdinalMovedToTuesday(user);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This and following events/ }));
+
+    expect(await screen.findByText(/cannot move/)).toBeTruthy();
+    expect(writes(calls, 'PATCH')).toEqual([]);
+  });
+
   it('moving a Monday series to Tuesday with "All events" moves the rule and keeps the count', async () => {
     const { calls } = await setupRecurrence({
       events: mondaySeriesEvents(),
