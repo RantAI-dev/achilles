@@ -131,6 +131,14 @@ pub struct EventService {
     pub(crate) outbox_wake: Option<Arc<Notify>>,
 }
 
+/// Why a guest event write is refused; see `check_guest_event_rules`.
+pub(super) enum GuestEventBlock {
+    /// A room booking (or the rooms layer) was attempted. Carries the room id to audit.
+    Room(Option<Uuid>),
+    /// A team or attendees were attempted. No audit row is written.
+    Denied,
+}
+
 impl EventService {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
@@ -495,38 +503,69 @@ impl EventService {
         Ok(())
     }
 
+    /// The guest rules with no I/O, shared by create and edit. `Room` also writes a blocked
+    /// audit row, recorded by the caller once it holds no transaction or lock; `Denied` writes
+    /// none.
+    pub(super) fn check_guest_event_rules(
+        &self,
+        caller: &Caller,
+        valid: &ValidatedEvent,
+    ) -> Result<(), GuestEventBlock> {
+        if !caller.is_guest() {
+            return Ok(());
+        }
+        if valid.room_id.is_some() || valid.layer == "rooms" {
+            return Err(GuestEventBlock::Room(
+                valid.room_id.filter(|id| !id.is_nil()),
+            ));
+        }
+        if valid.layer == "team" || valid.team_id.is_some() || !valid.attendee_ids.is_empty() {
+            return Err(GuestEventBlock::Denied);
+        }
+        Ok(())
+    }
+
+    /// Writes the blocked audit row for a guest room booking in its own transaction. Callers
+    /// must hold no transaction or lock, or they would need a second pool connection.
+    pub(super) async fn record_guest_room_blocked(
+        &self,
+        caller: &Caller,
+        room_id: Option<Uuid>,
+        operation: &str,
+    ) -> Result<(), ContactsError> {
+        let event = AuditEvent {
+            org_id: Some(caller.org_id),
+            actor: caller.actor()?,
+            request_id: caller.request_id.clone(),
+            action: "calendar.room_booking_blocked".to_owned(),
+            object_type: Some("meeting_room".to_owned()),
+            object_id: room_id,
+            outcome: Outcome::Blocked,
+            metadata: json!({ "operation": operation }),
+        };
+        let mut tx = self.pool.begin().await?;
+        achilles_audit::record(&mut tx, &event)
+            .await
+            .map_err(ContactsError::Audit)?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub(super) async fn enforce_guest_event_rules(
         &self,
         caller: &Caller,
         valid: &ValidatedEvent,
         operation: &str,
     ) -> Result<(), CalendarError> {
-        if !caller.is_guest() {
-            return Ok(());
+        match self.check_guest_event_rules(caller, valid) {
+            Ok(()) => Ok(()),
+            Err(GuestEventBlock::Denied) => Err(ContactsError::PermissionDenied.into()),
+            Err(GuestEventBlock::Room(room_id)) => {
+                self.record_guest_room_blocked(caller, room_id, operation)
+                    .await?;
+                Err(ContactsError::PermissionDenied.into())
+            }
         }
-        if valid.room_id.is_some() || valid.layer == "rooms" {
-            let room_id = valid.room_id.filter(|id| !id.is_nil());
-            let event = AuditEvent {
-                org_id: Some(caller.org_id),
-                actor: caller.actor()?,
-                request_id: caller.request_id.clone(),
-                action: "calendar.room_booking_blocked".to_owned(),
-                object_type: Some("meeting_room".to_owned()),
-                object_id: room_id,
-                outcome: Outcome::Blocked,
-                metadata: json!({ "operation": operation }),
-            };
-            let mut tx = self.pool.begin().await?;
-            achilles_audit::record(&mut tx, &event)
-                .await
-                .map_err(ContactsError::Audit)?;
-            tx.commit().await?;
-            return Err(ContactsError::PermissionDenied.into());
-        }
-        if valid.layer == "team" || valid.team_id.is_some() || !valid.attendee_ids.is_empty() {
-            return Err(ContactsError::PermissionDenied.into());
-        }
-        Ok(())
     }
 
     pub(super) async fn record_room_conflict(
