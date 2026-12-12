@@ -123,12 +123,19 @@ Rules:
   cancelled series, where it is stored on the master, so removing one expanded occurrence hides the
   whole series for that caller while removing a tombstone hides only its slot.
 - Free/busy, profile availability, room availability and reminders stay live-only and never see a
-  cancelled row; cancelling a whole event or series also ends its meeting, so joining it is refused.
+  cancelled row. Cancelling a whole event or series follows the Feishu rules for a meeting link
+  (help centre article 360024861134, https://www.feishu.cn/hc/zh-CN/articles/360024861134):
+  cancelling one occurrence does not invalidate the series link; cancelling the event or all
+  occurrences while no meeting is running ends the meeting at once; cancelling while it runs lets
+  it continue, and people can still join by the link until it ends, after which the link stops
+  working for good. Removing only the meeting (`DELETE /conference`, a PATCH that drops or
+  replaces the link or turns the event `ooo`) still ends it at once, live or idle.
 
 ## Meetings
 
 - `meetings`: `org_id` (null only for cross-org calls), kind `scheduled | instant | call`, status, host,
-  `calendar_event_id`, `conversation_id`, lobby, locked, `livekit_room_name`.
+  `calendar_event_id`, `conversation_id`, lobby, locked, `livekit_room_name`, and `cancelled_at`, which
+  stamps a whole-event cancel received while the meeting was live (null otherwise).
 - `meeting_participants`: `(meeting_id, participant_org_id, user_id)`, role, admission state; tuples
   `meeting:{id}#host` and `#participant` are written per org.
 - LiveKit sits behind `MediaPlane`, which gains `remove_participant` and `delete_room`. Twirp RPC, join JWTs
@@ -147,8 +154,9 @@ Rules:
   `{ meetingId, status, startedAt, endedAt, endReason, updatedAt }` with times in
   `2026-11-11T08:30:00.000Z` format or null, read from the meeting row after the update. This covers
   create (a calendar-event create whose insert loses the conflict writes none), idle to live on the
-  first join, the revert to idle after a failed room creation, the reaper and host-end close (scheduled
-  back to idle, instant or call to ended), conference cancellation, and call end. A host end of an idle
+  first join, the revert to idle after a failed room creation (to ended when the event was cancelled
+  in between), the reaper and host-end close (scheduled back to idle, or to ended once `cancelled_at`
+  is stamped; instant or call to ended), conference cancellation, and call end. A host end of an idle
   scheduled meeting writes no status, so it emits nothing.
 - Lobby admission changes emit `meeting.roster_changed` to every participant row, actor included:
   admit, deny, a knock (a pending participant's join attempt moving them to waiting), and a lobby
@@ -156,22 +164,26 @@ Rules:
   `meeting.roster_changed` goes to every seated participant except the actor.
 - A reaper job ends calls with no participants for 60 s or older than 12 h. Evictions (kick, removal,
   deactivation) are `scheduled_jobs` rows written in the same transaction and run after commit with retries.
-- A join to a scheduled, calendar-backed meeting is refused when the calendar occurrence it targets is
-  cancelled. Every occurrence of a series shares the series meeting, so the server asks the calendar
-  (`ConferenceOccurrences`) which occurrence the join instant falls in: an occurrence's join span runs
-  from 15 minutes before its (moved) start to its end, and an open occurrence wins over a cancelled
-  one. A cancelled occurrence answers 409 `meeting_occurrence_cancelled`; a cancelled or finished
-  series answers 409 `meeting_ended`. The host gets no exemption, and a lookup failure refuses the
-  join. Cancelling an occurrence does not end a running session or evict anyone; an overrunning
-  session stays joinable past the next occurrence's start.
-- An occurrence whose row no longer names the meeting (its meeting was turned off for that occurrence
-  alone) does not count as the meeting's occurrence, so a join in its slot is allowed for attendee and
-  host alike, exactly as a join between occurrences, and the series meeting is not ended. The same
-  holds when such an occurrence is then cancelled: it had no meeting, so cancelling it does not make
-  the series meeting stricter. The exception is a dropped occurrence cancelled at or after a
-  `this and following` split: it follows the new series and its row takes the new series' meeting, so
-  its cancelled slot is refused. A tombstone relinked to a later meeting of the series by a re-add is
-  refused in its slot in the same way.
+- Cancelling follows the Feishu rules for a meeting link (help centre article 360024861134). One
+  cancelled occurrence never blocks a join, idle or live, for attendee, host or guest; the calendar
+  still shows that occurrence as cancelled with its Join disabled. Deleting occurrences one by one
+  until none is left does not end the meeting either. A whole-event or whole-series cancel reaches
+  the meeting through `event_cancelled`, while removing only the meeting (see the calendar rules
+  above) reaches it through `cancel`, which ends it at once. Under `event_cancelled`, an idle
+  meeting ends at once; a live meeting only records `cancelled_at` — nobody is disconnected, no
+  room delete is scheduled, the reap job is untouched — and every later close (host end, the empty
+  reaper, the 12 h limit, a failed room creation on the first join) ends it for good with that
+  close's own end reason instead of returning a scheduled meeting to idle. A repeated cancel is a
+  no-op, live or after the end.
+- A join to a scheduled, calendar-backed meeting asks the calendar (`ConferenceSeries`) once,
+  before its transaction, whether the series has ended: the event is cancelled, its bounded series
+  is finished (a moved last occurrence counts, as its end can extend the stored series end)
+  or was cut by "this and following", or its row no longer exists. The answer is used only under
+  the meeting row lock, and only when the locked meeting is idle: then an ended series answers
+  409 `meeting_ended` and a lookup failure answers 500, in the order ended, series ended, locked,
+  admission. A live meeting is never refused for calendar reasons, error included; the host gets
+  no exemption from the idle refusal. An idle meeting left with `cancelled_at` stamped (by an
+  older server) also counts as ended for a join.
 
 ## Calls
 
