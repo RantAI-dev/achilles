@@ -34,6 +34,7 @@ import {
   getWeekDates,
   getWeekday,
 } from '../lib/schedule';
+import { calendarNowInZone } from '../modules/calendar/calendarNow';
 import { startOfDayInstant, toWireInstant, wallClockToInstant } from '../lib/zonedTime';
 import {
   WORKSPACE_TODAY_ISO,
@@ -4129,7 +4130,9 @@ export const AchillesProvider: React.FC<{
                   .map((u) => u.id),
               ])
             );
-      const todayIso = getTodayIso();
+      // The slot lands on the calendar, in the calendar zone: its "next working day" runs from the
+      // zone's today, so the slot can never be proposed in the zone's past.
+      const todayIso = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
       const weekDates = getWeekDates(todayIso, orgCalSettings.weekStartsOn);
       const workingDaysSet = new Set(orgCalSettings.workingDays);
       const holidayDatesSet = new Set(
@@ -4952,7 +4955,8 @@ export const AchillesProvider: React.FC<{
         const resolvedDate =
           proposal.payload.date && /^\d{4}-\d{2}-\d{2}$/.test(proposal.payload.date.trim())
             ? proposal.payload.date.trim()
-            : getTodayIso();
+            : // The event is created in the calendar zone, so the fallback day is the zone's today.
+              calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
         const startHr = proposal.payload.startHour ?? 11;
         const totalMins = Math.round(startHr * 60);
         const hh = String(Math.floor(totalMins / 60) % 24).padStart(2, '0');
