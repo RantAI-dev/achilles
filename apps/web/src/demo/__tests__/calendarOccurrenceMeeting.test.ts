@@ -389,6 +389,19 @@ describe('splitting the series on the demo transport', () => {
     await expectJoin(s, s.jordan, newMeetingId!, 200);
   });
 
+  test('15: a dropped then cancelled tail occurrence keeps no link when the split takes another provider', async () => {
+    const s = await setup();
+    const { masterId } = await seriesWithMeeting(s);
+    await expectPatch200(patchThis(s, masterId, 3, { conference: null }));
+    const cancel = await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(3))}`);
+    expect(cancel.status).toBe(204);
+
+    const next = await expectPatch200(patchFollowing(s, masterId, 2, { title: 'Tail', conference: ZOOM }));
+    const tombstone = exceptionAt(s, next.id as string, 3)!;
+    expect(tombstone.cancelledAt).not.toBeNull();
+    expect(tombstone.conference).toBeNull();
+  });
+
   test('14: "following" at the first occurrence with conference null is an "all" edit and ends the meeting', async () => {
     const s = await setup();
     const { masterId, meetingId } = await seriesWithMeeting(s);

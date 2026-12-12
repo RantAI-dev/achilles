@@ -425,14 +425,19 @@ export function handleSeriesPatch(
   applyValidated(next, v, now);
   // Only a split that keeps the old link hands the new series a meeting of its own; a cleared,
   // replaced or out-of-office link stays as the patch left it, and the old meeting is untouched.
-  if (isAchillesConference(event.conference) && sameConference(v.conference, event.conference)) {
+  const keepsOldLink = isAchillesConference(event.conference) && sameConference(v.conference, event.conference);
+  if (keepsOldLink) {
     next.conference = provisionMeeting(ctx.store, next);
   }
   events.set(next.id, next);
-  // Moved tombstones take the new series' conference, so a cancelled slot stays refused by its gate.
+  // Moved tombstones follow the server's split rules: a row still naming an Achilles meeting takes
+  // the new series' conference; a row that dropped its meeting (null) or switched providers keeps
+  // its stored value, except under a provisioning split, where a null row follows the new meeting.
   for (const ex of movedTombstones) {
-    if (ex.kind !== 'ooo' && (ex.conference === null || isAchillesConference(ex.conference))) {
+    if (isAchillesConference(ex.conference)) {
       ex.conference = next.conference ? { ...next.conference } : null;
+    } else if (keepsOldLink && ex.kind !== 'ooo' && ex.conference === null) {
+      ex.conference = { ...next.conference };
     }
   }
   // The moved tombstones now belong to the new series, so they take its attendees.
