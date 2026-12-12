@@ -60,7 +60,7 @@ pub(super) async fn store_series_conference(
          SET conference = $4, updated_at = now() \
          WHERE org_id = $1 AND (id = $2 OR (series_id = $2 AND kind <> 'ooo' AND \
              NOT (conference->>'provider' = 'achilles' \
-                  AND conference->>'occurrenceEventId' = id::text) AND \
+                  AND conference->>'occurrenceEventId' IS NOT DISTINCT FROM id::text) AND \
              (conference IS NOT DISTINCT FROM $3::jsonb OR \
               (conference->>'provider' = 'achilles' \
                AND conference->>'meetingId' IS NOT NULL \
