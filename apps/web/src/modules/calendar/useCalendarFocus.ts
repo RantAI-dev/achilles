@@ -11,6 +11,7 @@ import {
 import { occurrenceKey } from './calendarOccurrence';
 import {
   earliestLiveRow,
+  fallbackWindowOf,
   findTargetRow,
   planSeriesSearch,
   searchWindowOf,
@@ -54,7 +55,7 @@ type Resolution =
 
 /**
  * Opens an event that a notification named. A series master opens its next live occurrence, the
- * one after a cancelled one, or else its last occurrence (see calendarFocusSeries.ts). The Calendar
+ * one after a cancelled one, or else the fallback of calendarFocusSeries.ts. The Calendar
  * moves to that day, opens the popover once the row is loaded, then clears the focus. A deleted or
  * hidden event clears it and reports `unavailable`. A date or view change the user makes while the
  * focus resolves drops the focus.
@@ -73,9 +74,12 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
   const resolvedFocus = resolution?.focus ?? null;
 
   const searchStep = resolution?.kind === 'search' ? resolution.step : 0;
+  // After the last window, one more request finds the fallback's row, which may have been moved.
+  const fallbackDay =
+    resolution?.kind === 'search' && searchStep >= resolution.plan.windows ? (resolution.plan.fallback?.date ?? null) : null;
   const searchWindow = useMemo(
-    () => searchWindowOf(todayIso, searchStep, ianaTimeZone),
-    [todayIso, searchStep, ianaTimeZone]
+    () => (fallbackDay ? fallbackWindowOf(fallbackDay, ianaTimeZone) : searchWindowOf(todayIso, searchStep, ianaTimeZone)),
+    [todayIso, searchStep, fallbackDay, ianaTimeZone]
   );
   const searchQuery = useCalendarEvents(searchWindow, {
     includeCancelled: true,
@@ -95,12 +99,12 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
   }, []);
 
   // A new focus clears the last notice. From here on, any other date or view is the user's choice,
-  // also before the event itself has loaded.
+  // also before the event has loaded or while the Calendar was closed.
   useEffect(() => {
     if (!focus) return;
     setUnavailable(false);
-    const ui = useCalendarUiStore.getState();
-    ownWrite.current = { selectedDate: ui.selectedDate, viewMode: ui.viewMode };
+    const { focusFrom } = useCalendarUiStore.getState();
+    if (focusFrom) ownWrite.current = focusFrom;
   }, [focus]);
 
   // A resolution belongs to the focus that started it. Another focus, or none, drops it.
@@ -131,24 +135,25 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
   }, [focus, resolvedFocus, eventQuery.data, todayIso, ianaTimeZone, openAt]);
 
   // One search window is loaded: the earliest live occurrence in it wins. Otherwise the next window
-  // is requested, and after the last window the series' last occurrence opens.
+  // is requested, and after the last window the plan's fallback occurrence opens.
   useEffect(() => {
     if (resolution?.kind !== 'search' || !searchReady || !searchData) return;
     const rows = seriesRowsOf(
       searchData.map((ev) => mapEventResponseToView(ev, ianaTimeZone)),
       resolution.focus.id
     );
+    const { plan, step } = resolution;
+    if (plan.fallback && step >= plan.windows) {
+      const row = findTargetRow(rows, { id: resolution.focus.id, slotKey: plan.fallback.key });
+      openAt(resolution.focus, row?.date ?? plan.fallback.date, row && targetOf(row));
+      return;
+    }
     const answer = earliestLiveRow(rows, todayIso);
     if (answer) {
       openAt(resolution.focus, answer.date, targetOf(answer));
       return;
     }
-    if (resolution.step + 1 < resolution.plan.windows) {
-      setResolution({ ...resolution, step: resolution.step + 1 });
-      return;
-    }
-    const last = resolution.plan.last;
-    if (last) openAt(resolution.focus, last.date, { id: resolution.focus.id, slotKey: last.key });
+    if (step + 1 < plan.windows || plan.fallback) setResolution({ ...resolution, step: step + 1 });
     else openAt(resolution.focus, resolution.fallbackDate, null);
   }, [resolution, searchReady, searchData, todayIso, ianaTimeZone, openAt]);
 
@@ -161,7 +166,7 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
   useEffect(() => {
     if (resolution?.kind !== 'open' || !eventsReady) return;
     const ui = useCalendarUiStore.getState();
-    if (ui.selectedDate !== resolution.date) return;
+    if (ui.selectedDate !== resolution.date || ui.viewMode !== ownWrite.current.viewMode) return;
     const match = resolution.target
       ? findTargetRow(seriesRowsOf(events, resolution.focus.id), resolution.target)
       : pickOccurrence(events, resolution.focus, ui.selectedDate, effectiveViewMode);

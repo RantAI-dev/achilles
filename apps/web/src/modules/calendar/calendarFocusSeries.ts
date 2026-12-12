@@ -1,6 +1,7 @@
 import { MAX_WINDOW_DAYS, type EventResponse } from '../../api/clients/calendar';
 import type { CalendarWindow } from '../../api/queries/useCalendar';
 import { expandRule, parseRule, type Occurrence, type SeriesStart, type Window } from '../../lib/rrule';
+import { occurrenceKeyMs } from '../../lib/rrule/split';
 import { addDays } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { isCancelledEvent } from './cancelledEvent';
@@ -15,8 +16,8 @@ export const SEARCH_WINDOW_DAYS = MAX_WINDOW_DAYS - 1;
 
 /**
  * The search makes at most this many list requests, one per window from today: about 1.5 years.
- * A yearly series' next occurrence falls inside that span. A series whose occurrences stay cancelled
- * for longer opens its last occurrence in the span instead. Each window is a fetch, so the cap stays small.
+ * A series with nothing live for longer opens its first occurrence past them without looking further.
+ * Each window is a fetch, so the cap stays small.
  */
 export const MAX_SEARCH_WINDOWS = 6;
 
@@ -36,17 +37,17 @@ export interface SeriesPlan {
   /** List requests to make, one per window from today, in order. */
   windows: number;
   /**
-   * The series' last occurrence in the searched span: the rule's final occurrence when bounded,
-   * else the span's last. Opened when no live occurrence is found. Cancelled or not.
+   * Opened when no window holds a live occurrence, cancelled or not: the rule's first occurrence
+   * past the windows, or else its last one.
    */
-  last: SeriesCandidate | null;
+  fallback: SeriesCandidate | null;
 }
 
 function candidateOf(occurrence: Occurrence, viewerTimeZone: string): SeriesCandidate {
-  if ('startOn' in occurrence) {
-    return { key: `${occurrence.startOn}T00:00:00.000Z`, date: occurrence.startOn };
-  }
-  return { key: occurrence.startAt, date: instantToWallClock(occurrence.startAt, viewerTimeZone).slice(0, 10) };
+  return {
+    key: new Date(occurrenceKeyMs(occurrence)).toISOString(),
+    date: 'startOn' in occurrence ? occurrence.startOn : instantToWallClock(occurrence.startAt, viewerTimeZone).slice(0, 10),
+  };
 }
 
 function intervalDays(freq: string, interval: number): number {
@@ -94,18 +95,24 @@ export function planSeriesSearch(master: EventResponse, viewerTimeZone: string, 
     Math.max(366, 2 * intervalDays(rule.freq, rule.interval) + 62),
     MAX_SEARCH_WINDOWS * SEARCH_WINDOW_DAYS
   );
-  // A bounded rule expands in full, so its last occurrence is the rule's own; an open one only within the span.
+  const windows = Math.ceil(spanDays / SEARCH_WINDOW_DAYS);
+  const searchEnd = addDays(todayIso, windows * SEARCH_WINDOW_DAYS);
+  // A bounded rule expands in full; an open one far enough to hold an occurrence past the windows.
   const bounded = rule.count !== null || rule.until !== null;
   let span: Window | undefined;
   if (!bounded) {
-    const window = spanWindow(start, todayIso, spanDays);
+    const window = spanWindow(
+      start,
+      todayIso,
+      windows * SEARCH_WINDOW_DAYS + 2 * intervalDays(rule.freq, rule.interval) + 62
+    );
     if (!window) return null;
     span = window;
   }
   const all = dedupeSorted(expandRule(rule, start, span).map((o) => candidateOf(o, viewerTimeZone)));
   return {
-    windows: Math.ceil(spanDays / SEARCH_WINDOW_DAYS),
-    last: all[all.length - 1] ?? null,
+    windows,
+    fallback: all.find((c) => c.date >= searchEnd) ?? all[all.length - 1] ?? null,
   };
 }
 
@@ -120,6 +127,11 @@ export function searchWindowOf(todayIso: string, index: number, viewerTimeZone: 
   const from = startOfDayInstant(fromDate, viewerTimeZone) ?? new Date(`${fromDate}T00:00:00.000Z`);
   const to = startOfDayInstant(toDate, viewerTimeZone) ?? new Date(`${toDate}T00:00:00.000Z`);
   return { fromAt: toWireInstant(from), toAt: toWireInstant(to) };
+}
+
+/** The window for the row of the fallback occurrence, wide enough to find it when it was moved by weeks. */
+export function fallbackWindowOf(date: string, viewerTimeZone: string): CalendarWindow {
+  return searchWindowOf(addDays(date, -SEARCH_WINDOW_DAYS / 2), 0, viewerTimeZone);
 }
 
 /** The rows of one series in a list: its occurrences (their id is the master's) and its exceptions (seriesId names it). */
