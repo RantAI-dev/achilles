@@ -41,6 +41,8 @@ export interface CalendarUiState {
   createEventPrefill: CreateEventPrefill | null;
   /** Set by a calendar notification; the Calendar jumps to the event, opens it, then clears this. */
   focusEvent: CalendarFocusEvent | null;
+  /** The date and view when the focus was asked for; a later change means the user moved on. */
+  focusFrom: { selectedDate: string; viewMode: CalendarViewMode } | null;
   /** Set by the profile card's "View Calendar"; the Calendar overlays this person's free/busy. */
   viewedUserId: string | null;
   toggleLayer: (layer: CalendarLayer) => void;
@@ -69,6 +71,7 @@ function viewDefaults() {
     createEventModalOpen: false,
     createEventPrefill: null,
     focusEvent: null as CalendarFocusEvent | null,
+    focusFrom: null as CalendarUiState['focusFrom'],
     viewedUserId: null as string | null,
   };
 }
@@ -87,8 +90,9 @@ export const useCalendarUiStore = create<CalendarUiState>()((set) => ({
   openCreateEventModal: (prefill) => set({ createEventModalOpen: true, createEventPrefill: prefill ?? null }),
   setCreateEventModalOpen: (open) =>
     set((s) => ({ createEventModalOpen: open, createEventPrefill: open ? s.createEventPrefill : null })),
-  focusCalendarEvent: (id, parentId) => set({ focusEvent: { id, parentId } }),
-  clearFocusEvent: () => set({ focusEvent: null }),
+  focusCalendarEvent: (id, parentId) =>
+    set((s) => ({ focusEvent: { id, parentId }, focusFrom: { selectedDate: s.selectedDate, viewMode: s.viewMode } })),
+  clearFocusEvent: () => set({ focusEvent: null, focusFrom: null }),
   viewUserCalendar: (userId) => set({ viewedUserId: userId }),
   clearViewedUser: () => set({ viewedUserId: null }),
 }));
