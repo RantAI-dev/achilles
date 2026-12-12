@@ -12,6 +12,8 @@ mod cancel_live;
 mod cancel_live_race;
 #[path = "postgres/conference.rs"]
 mod conference;
+#[path = "postgres/event_cancelled_reason.rs"]
+mod event_cancelled_reason;
 #[path = "postgres/host_controls.rs"]
 mod host_controls;
 #[path = "postgres/invite.rs"]
