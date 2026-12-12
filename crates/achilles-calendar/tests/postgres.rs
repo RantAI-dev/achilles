@@ -26,6 +26,9 @@ mod conference;
 #[path = "postgres/occurrence_conference.rs"]
 mod occurrence_conference;
 
+#[path = "postgres/occurrence_conference_split.rs"]
+mod occurrence_conference_split;
+
 #[path = "postgres/reminders.rs"]
 mod reminders;
 

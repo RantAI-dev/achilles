@@ -19,7 +19,7 @@ use super::pg::TestDb;
 use super::setup_org_and_users;
 
 #[derive(Clone, Debug)]
-enum ProvisionCall {
+pub(crate) enum ProvisionCall {
     Provision(ProvisionConferenceRequest),
     Cancel {
         #[allow(dead_code, reason = "recorded for call inspection")]
@@ -28,24 +28,24 @@ enum ProvisionCall {
     },
 }
 
-struct FakeProvisioner {
+pub(crate) struct FakeProvisioner {
     calls: Mutex<Vec<ProvisionCall>>,
     meetings: Mutex<HashMap<Uuid, Uuid>>,
 }
 
 impl FakeProvisioner {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
             meetings: Mutex::new(HashMap::new()),
         }
     }
 
-    fn calls(&self) -> Vec<ProvisionCall> {
+    pub(crate) fn calls(&self) -> Vec<ProvisionCall> {
         self.calls.lock().unwrap().clone()
     }
 
-    fn clear_calls(&self) {
+    pub(crate) fn clear_calls(&self) {
         self.calls.lock().unwrap().clear();
     }
 }
@@ -87,7 +87,7 @@ impl ConferenceProvisioner for FakeProvisioner {
     }
 }
 
-async fn member(pool: &sqlx::PgPool, org_id: Uuid) -> Caller {
+pub(crate) async fn member(pool: &sqlx::PgPool, org_id: Uuid) -> Caller {
     let user_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO users (id, display_name, password_hash, status) \
@@ -128,7 +128,7 @@ fn timed(title: &str, attendee_ids: Vec<String>) -> CreateEvent {
 }
 
 /// Instance keys of the five weekly occurrences of `timed` series used below.
-const OCC: [&str; 5] = [
+pub(crate) const OCC: [&str; 5] = [
     "2027-01-06T14:00:00.000Z",
     "2027-01-13T14:00:00.000Z",
     "2027-01-20T14:00:00.000Z",
@@ -136,7 +136,7 @@ const OCC: [&str; 5] = [
     "2027-02-03T14:00:00.000Z",
 ];
 
-fn meeting_id_of(conf: &Option<Value>) -> Uuid {
+pub(crate) fn meeting_id_of(conf: &Option<Value>) -> Uuid {
     let raw = conf
         .as_ref()
         .unwrap()
@@ -152,7 +152,7 @@ fn zoom() -> Value {
 }
 
 /// A weekly series with its Achilles meeting already linked to the master.
-async fn linked_series(
+pub(crate) async fn linked_series(
     svc: &EventService,
     owner: &Caller,
     attendee_ids: Vec<String>,
@@ -166,11 +166,11 @@ async fn linked_series(
     (linked, conf, meeting_id)
 }
 
-async fn conf_of(svc: &EventService, owner: &Caller, id: Uuid) -> Option<Value> {
+pub(crate) async fn conf_of(svc: &EventService, owner: &Caller, id: Uuid) -> Option<Value> {
     svc.get(owner, id).await.unwrap().conference
 }
 
-fn this_patch(index: usize) -> UpdateEvent {
+pub(crate) fn this_patch(index: usize) -> UpdateEvent {
     UpdateEvent {
         edit_scope: Some("this".to_owned()),
         instance_start: Some(OCC[index].to_owned()),
@@ -209,7 +209,11 @@ async fn audit_count(db_pool: &sqlx::PgPool, org_id: Uuid, object_id: Uuid) -> i
     .unwrap()
 }
 
-async fn row_conference(db_pool: &sqlx::PgPool, org_id: Uuid, id: Uuid) -> Option<Value> {
+pub(crate) async fn row_conference(
+    db_pool: &sqlx::PgPool,
+    org_id: Uuid,
+    id: Uuid,
+) -> Option<Value> {
     sqlx::query_scalar("SELECT conference FROM calendar_events WHERE org_id = $1 AND id = $2")
         .bind(org_id)
         .bind(id)
