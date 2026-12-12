@@ -7,6 +7,7 @@ import { Select, type SelectOption } from '../../components/ui/select';
 import { formatShortDate } from '../../lib/schedule';
 import { occurrenceWallClock, type RulePreview } from './recurrencePreview';
 import { isConflictedOccurrence } from './roomConflictLines';
+import { useCalendarTodayIso } from './useCalendarTodayIso';
 import { MAX_REPEAT_COUNT, type RepeatEnd, type RepeatFreq, type RepeatState } from './recurrenceRule';
 
 const FREQ_OPTIONS: SelectOption<RepeatFreq>[] = [
@@ -68,6 +69,7 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
   roomConflicts,
 }) => {
   const freqOptions = locked ? FREQ_OPTIONS.filter((o) => o.value !== 'none') : FREQ_OPTIONS;
+  const todayIso = useCalendarTodayIso(timeZone);
   const repeats = state.freq !== 'none';
   const endKind = state.end.kind;
 
@@ -183,6 +185,7 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
               <DatePicker
                 value={state.end.date}
                 onValueChange={(date) => onChange({ ...state, end: { kind: 'until', date } })}
+                todayIso={todayIso}
                 weekStartsOn={weekStartsOn}
                 workingDays={workingDays}
                 holidayByDate={holidayByDate}

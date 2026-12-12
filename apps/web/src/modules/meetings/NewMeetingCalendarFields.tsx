@@ -56,6 +56,7 @@ export const NewMeetingCalendarFields: React.FC<NewMeetingCalendarFieldsProps> =
               value={date}
               onValueChange={onDateChange}
               minDate={zoneToday}
+              todayIso={zoneToday}
               disabled={isInstant}
               weekStartsOn={calSettings.weekStartsOn}
               workingDays={calSettings.workingDays}
