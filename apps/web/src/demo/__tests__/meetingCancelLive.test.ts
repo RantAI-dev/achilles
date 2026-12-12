@@ -300,6 +300,25 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     expect(meetingOf(s, meetingId).cancelledAtMs).not.toBeNull();
   });
 
+  test('behaviour 3: a following cut at the first occurrence while live marks it and runs on', async () => {
+    const s = await setup();
+    const { masterId, meetingId } = await dailySeries(s, 3);
+    s.setNow(at(0, 30));
+    await expectJoin(s, s.alex, meetingId, 200);
+    const room = meetingOf(s, meetingId).livekitRoomName;
+
+    await deleteEvent(
+      s,
+      `/v1/calendar/events/${masterId}?editScope=following&instanceStart=${encodeURIComponent(keyAt(0))}`,
+    );
+
+    const after = meetingOf(s, meetingId);
+    expect(after.status).toBe('live');
+    expect(after.cancelledAtMs).toBe(at(0, 30));
+    expect(after.livekitRoomName).toBe(room);
+    await expectJoin(s, s.jordan, meetingId, 200);
+  });
+
   test('behaviour 6: a repeated whole cancel changes nothing while live or after the end', async () => {
     const s = await setup();
     const { masterId, meetingId } = await dailySeries(s, 3);
