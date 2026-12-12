@@ -15,13 +15,13 @@ import {
   DURATION_OPTIONS,
   clampEventSlot,
   getStartTimeOptions,
-  getTodayIso,
   getWeekday,
 } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
 import type { SeriesStart } from '../../lib/rrule';
+import { calendarNowInZone } from './calendarNow';
 import { buildStartLocal, type CalendarViewEvent } from './calendarMappers';
 import { EventFormRecurrence } from './EventFormRecurrence';
 import { EventFormReminder, DEFAULT_REMINDER, reminderPatch, reminderValueOf } from './EventFormReminder';
@@ -81,7 +81,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const patchEventMutation = usePatchEvent();
   const syncConference = useConferenceLink();
 
-  const todayIso = getTodayIso();
+  const todayIso = calendarNowInZone(Date.now(), ianaTimeZone).dateIso;
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
   const startTimeOptions = useMemo<SelectOption<string>[]>(
     () => getStartTimeOptions(calSettings.workStartHour, calSettings.workEndHour),
