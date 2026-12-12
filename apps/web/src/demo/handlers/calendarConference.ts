@@ -81,18 +81,10 @@ export function endEventMeeting(store: DemoStore, meetingId: string): void {
   const meeting = store.meetings.meetings.get(meetingId);
   if (!meeting || meeting.status === 'ended') return;
   const nowMs = store.meetings.nowMs();
-  if (meeting.status === 'live' && meeting.kind !== 'scheduled') {
-    store.meetings.closeMeeting(meeting, 'host_ended', nowMs);
+  if (meeting.status === 'live') {
+    // As the server's conference cancel does (conference.rs cancel_impl).
+    store.meetings.closeMeeting(meeting, 'host_ended', nowMs, true);
   } else {
-    // The server's conference cancel ends a scheduled meeting for good too (conference.rs
-    // cancel_impl); only a host end or a reap returns a scheduled meeting to idle.
-    if (meeting.status === 'live') {
-      for (const p of meeting.participants) {
-        p.livekitSid = null;
-        p.connectedAtMs = null;
-      }
-      meeting.reapEpoch += 1;
-    }
     meeting.status = 'ended';
     meeting.endedAt = new Date(nowMs).toISOString();
     meeting.endReason = 'host_ended';

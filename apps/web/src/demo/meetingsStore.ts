@@ -183,14 +183,15 @@ export class MeetingsStore {
     return m.participants.some((p) => p.connectedAtMs !== null);
   }
 
-  closeMeeting(m: MeetingRecord, reason: EndReason, nowMs: number): void {
+  /** A scheduled meeting goes back to idle for its next occurrence, unless `forGood` ends it. */
+  closeMeeting(m: MeetingRecord, reason: EndReason, nowMs: number, forGood = false): void {
     const nowIso = new Date(nowMs).toISOString();
     for (const p of m.participants) {
       p.livekitSid = null;
       p.connectedAtMs = null;
     }
 
-    if (m.kind === 'scheduled') {
+    if (m.kind === 'scheduled' && !forGood) {
       m.reapEpoch += 1;
       m.livekitRoomName = `m_${m.id}_${m.reapEpoch}`;
       m.status = 'idle';
