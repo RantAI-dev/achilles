@@ -68,7 +68,9 @@ function startDateOf(start: SeriesStart): string {
 export function instanceSeriesStart(args: { masterStart: SeriesStart; movedInstance: string }): SeriesStart {
   const { masterStart, movedInstance } = args;
   if (masterStart.kind === 'timed') {
-    return { kind: 'timed', startLocal: instantToWallClock(movedInstance, masterStart.timeZone), timeZone: masterStart.timeZone, durationMinutes: masterStart.durationMinutes };
+    // The master's hour, not the instance's: on a day the clocks skip that hour the instance reads later.
+    const date = instantToWallClock(movedInstance, masterStart.timeZone).slice(0, 10);
+    return { ...masterStart, startLocal: `${date}T${masterStart.startLocal.slice(11)}` };
   }
   const startOn = new Date(movedInstance).toISOString().slice(0, 10);
   return { kind: 'allDay', startOn, endOn: addDays(startOn, spanDays(masterStart.startOn, masterStart.endOn)) };
@@ -86,7 +88,9 @@ export function seriesFormStart(args: {
   masterStart: SeriesStart;
   instanceStart: SeriesStart;
 }): SeriesStart {
-  const { formStored, occurrenceStart, masterStart, instanceStart } = args;
+  const { formStored, masterStart, instanceStart } = args;
+  // A row edited on its own can carry another zone than its series.
+  const occurrenceStart = startInStoredZone(args.occurrenceStart, masterStart);
   if (formStored.kind === 'timed' && occurrenceStart.kind === 'timed' && masterStart.kind === 'timed' && instanceStart.kind === 'timed') {
     const date = startDateOf(formStored) === startDateOf(occurrenceStart) ? startDateOf(instanceStart) : startDateOf(formStored);
     const time = formStored.startLocal.slice(11) === occurrenceStart.startLocal.slice(11) ? instanceStart.startLocal.slice(11) : formStored.startLocal.slice(11);
