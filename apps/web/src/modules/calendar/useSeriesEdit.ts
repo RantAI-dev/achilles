@@ -5,6 +5,7 @@ import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { masterSeriesStart, scopedPatchRequest, type ScopedPatch } from './scopedPatch';
+import { seriesStartOfView, shiftSeriesStartForAll } from './seriesStartShift';
 import type { CalendarViewEvent } from './calendarMappers';
 
 /** The series master row behind an occurrence, once loaded. */
@@ -45,6 +46,8 @@ interface SeriesEditArgs {
   ruleChanged: boolean;
   /** Whether the start fields moved from the occurrence's own start. */
   startTouched: boolean;
+  /** The form's current start, from which the "all" series start is shifted. */
+  formStart: SeriesStart;
   masterSeries: MasterSeries;
 }
 
@@ -52,17 +55,21 @@ interface SeriesEditArgs {
  * Save and cancel for one occurrence of a series: which row to address, which scope to send, and the
  * room check that goes with each scope. The dialog opens on save; `scopedFor` builds the PATCH.
  */
-export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, masterSeries }: SeriesEditArgs) {
+export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, formStart, masterSeries }: SeriesEditArgs) {
   const seriesEdit = enabled && editingEvent !== null && isSeriesOccurrence(editingEvent) ? editingEvent : null;
   const masterId = masterSeries.masterId;
   const [scopeOpen, setScopeOpen] = useState(false);
   const [pendingBody, setPendingBody] = useState<PatchEventRequest | null>(null);
+  const occurrenceStart = seriesEdit ? seriesStartOfView(seriesEdit) : null;
+  const allStart = shiftSeriesStartForAll({ formStart, occurrenceStart, masterStart: masterSeries.masterStart, touched: startTouched });
+  const allStartKey = JSON.stringify(allStart);
 
   /** The availability check before a scope is chosen: the whole series, with its own holds excluded. */
   const seriesCheck = useMemo<SeriesCheck | null>(() => {
-    if (seriesEdit) return { rrule: rule, excludeEventId: masterId, editScope: 'all', instanceStart: null };
+    const parsed = JSON.parse(allStartKey) as SeriesStart | null;
+    if (seriesEdit) return { rrule: rule, excludeEventId: masterId, editScope: 'all', instanceStart: null, start: parsed?.kind === 'timed' ? parsed : null };
     return rule ? { rrule: rule, excludeEventId: null, editScope: null, instanceStart: null } : null;
-  }, [seriesEdit, masterId, rule]);
+  }, [seriesEdit, masterId, rule, allStartKey]);
 
   /** The availability check for the scope that was sent, used after a 409. */
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
@@ -78,6 +85,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       excludeEventId: target.id,
       editScope: scope,
       instanceStart: target.instanceStart,
+      start: scope === 'all' && allStart?.kind === 'timed' ? allStart : null,
     };
   };
 
@@ -90,6 +98,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       rule,
       ruleChanged,
       master: masterSeries.master,
+      occurrenceStart,
       startTouched,
     });
   };
@@ -116,6 +125,8 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       setScopeOpen(true);
     },
     masterStart: masterSeries.masterStart,
+    occurrenceStart,
+    allStart,
     allDisabledReason,
   };
 }

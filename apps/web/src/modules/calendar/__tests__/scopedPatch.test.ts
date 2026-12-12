@@ -133,7 +133,7 @@ describe('scopedPatchRequest', () => {
     });
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'all', startTouched: true })).toEqual({
       id: MASTER,
-      body: { ...body, editScope: 'all', startLocal: '2027-01-04T10:00:00' },
+      body: { ...body, editScope: 'all', isAllDay: false, startLocal: '2027-01-04T10:00:00' },
     });
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'following' })).toEqual({
       id: MASTER,
