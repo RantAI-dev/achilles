@@ -593,7 +593,7 @@ export const HomeModule: React.FC = () => {
       {liveMeeting && (
         <button
           type="button"
-          onClick={() => navigateToEntity('meetings', liveMeeting.id)}
+          onClick={() => (liveMeetings.length > 1 ? setActiveModule('meetings') : navigateToEntity('meetings', liveMeeting.id))}
           className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
@@ -832,7 +832,7 @@ export const HomeModule: React.FC = () => {
                   <span className="text-xs font-medium text-foreground truncate">{m.title}</span>
                   <span className="text-[11px] text-muted-foreground font-mono tabular-nums shrink-0">Live now</span>
                 </div>
-                <Button variant="default" size="sm" onClick={() => navigateToEntity('meetings', m.id)} className="h-7 px-2.5 text-xs shrink-0">
+                <Button variant="default" size="sm" aria-label={`Join ${m.title}`} onClick={() => navigateToEntity('meetings', m.id)} className="h-7 px-2.5 text-xs shrink-0">
                   Join
                 </Button>
               </div>
