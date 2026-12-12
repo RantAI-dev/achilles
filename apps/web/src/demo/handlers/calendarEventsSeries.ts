@@ -7,7 +7,7 @@ import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswer
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
 import { isOwnAchillesLink } from './calendarSeriesMeetings';
-import { guestPatchRefusal, guestRoomBaselineRefusal, guestRoomOrLayerRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestDeniedRefusal, guestPatchRefusal, guestRoomBaselineRefusal, guestRoomOrLayerRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
 import {
   exceptionRecordOf,
   hasRule,
@@ -258,6 +258,8 @@ export function handleSeriesPatch(
   if (!validated.ok) return invalid(ctx, validated.errors);
   const v = validated.value;
 
+  const deniedErr = guestDeniedRefusal(ctx, caller, base, v);
+  if (deniedErr) return deniedErr;
   const refErr = checkEventReferences(ctx, caller, validated);
   if (refErr) return refErr;
 

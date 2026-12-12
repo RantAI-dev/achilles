@@ -29,7 +29,7 @@ import {
   seriesStartOf,
   singleSpan,
 } from './calendarEventsShared';
-import { guestRawBodyRefusal, guestRoomBaselineRefusal, patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestDeniedRefusal, guestRawBodyRefusal, guestRoomBaselineRefusal, patchRoomBookingRefusal } from './calendarGuestGuard';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { forgedConferenceError } from './calendarConference';
@@ -336,6 +336,8 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
     return errorResponse('invalid_request', ctx.requestId, { errors: validated.errors });
   }
 
+  const deniedErr = guestDeniedRefusal(ctx, auth.caller, event, validated.value);
+  if (deniedErr) return deniedErr;
   const refErr = checkEventReferences(ctx, auth.caller, validated);
   if (refErr) return refErr;
 

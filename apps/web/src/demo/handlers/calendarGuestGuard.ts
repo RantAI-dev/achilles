@@ -136,6 +136,28 @@ export function guestRoomOrLayerRefusal(
  * `rebooked` only for an `all`/`following` rebuild that itself books nothing new (see
  * `isUnchangedRebuild`), which the server names instead of the plain refusal.
  */
+/**
+ * The unaudited guest refusals against the merged values (`check_guest_event_rules_for_edit`):
+ * moving onto the team layer, changing the team, widening a private team event to default
+ * visibility, or adding an attendee. Handlers run this before attendee and team existence
+ * checks, as the server does, so an unknown added attendee is 403 rather than 400.
+ */
+export function guestDeniedRefusal(
+  ctx: RequestContext,
+  caller: GuestCaller,
+  base: CalendarEventRecord,
+  v: ValidatedEventData,
+): Response | null {
+  if (caller.role !== 'guest') return null;
+  if (v.layer === 'team' && base.layer !== 'team') return errorResponse('permission_denied', ctx.requestId);
+  if (v.teamId !== null && v.teamId !== base.teamId) return errorResponse('permission_denied', ctx.requestId);
+  // Widening a private team event to default visibility is refused like adding a team; narrowing stays allowed.
+  if (v.layer === 'team' && v.visibility === 'default' && base.visibility !== 'default') return errorResponse('permission_denied', ctx.requestId);
+  const previousAttendees = new Set(base.attendees.map((a) => a.userId));
+  if (v.attendeeIds.some((id) => !previousAttendees.has(id))) return errorResponse('permission_denied', ctx.requestId);
+  return null;
+}
+
 export function guestPatchRefusal(
   ctx: RequestContext,
   caller: GuestCaller,
@@ -147,13 +169,8 @@ export function guestPatchRefusal(
   if (caller.role !== 'guest') return null;
   const roomErr = guestRoomOrLayerRefusal(ctx, caller, base, v);
   if (roomErr) return roomErr;
-  // The unaudited refusals run before the audited slot rebuild, as the server judges them first.
-  if (v.layer === 'team' && base.layer !== 'team') return errorResponse('permission_denied', ctx.requestId);
-  if (v.teamId !== null && v.teamId !== base.teamId) return errorResponse('permission_denied', ctx.requestId);
-  // Widening a private team event to default visibility is refused like adding a team; narrowing stays allowed.
-  if (v.layer === 'team' && v.visibility === 'default' && base.visibility !== 'default') return errorResponse('permission_denied', ctx.requestId);
-  const previousAttendees = new Set(base.attendees.map((a) => a.userId));
-  if (v.attendeeIds.some((id) => !previousAttendees.has(id))) return errorResponse('permission_denied', ctx.requestId);
+  const deniedErr = guestDeniedRefusal(ctx, caller, base, v);
+  if (deniedErr) return deniedErr;
   if (v.roomId !== null) {
     const held = heldSlots(ctx, caller.orgId, base);
     if (spans.some((s) => !held.has(slotKey(v.roomId!, s.startAtMs, s.endAtMs)))) {
