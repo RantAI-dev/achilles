@@ -383,6 +383,15 @@ describe('guest PATCH of a single booked event', () => {
     expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
   });
 
+  // The guest attendee refusal runs before attendee existence, so an unknown person is 403.
+  test('adding an unknown attendee to a single event is refused with no audit', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { attendeeIds: [JORDAN.id, crypto.randomUUID()] });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
   // The server judges the unaudited refusals before the audited slot rebuild on every path,
   // so a patch that earns both answers 403 with no audit row.
   test('a time move plus a new attendee is refused with no audit', async () => {
@@ -454,15 +463,6 @@ describe('guest PATCH of a team event', () => {
     await expectRefused(res, world, before, null, PLAIN_MESSAGE);
     expect(stored(world, id).layer).toBe('personal');
     expect(stored(world, id).teamId).toBe(TEAM1_ID);
-  });
-
-  // The guest attendee refusal runs before attendee existence, so an unknown person is 403.
-  test('adding an unknown attendee to a single event is refused with no audit', async () => {
-    const { world, id } = await singleWorld();
-    const before = blockedRows(world).length;
-    const res = await patchGuest(world, id, { attendeeIds: [JORDAN.id, crypto.randomUUID()] });
-    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
-    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
   });
 
   test('changing the team is refused with no audit', async () => {
