@@ -1745,3 +1745,144 @@ async fn an_all_zone_edit_racing_the_occurrence_provision_stores_the_locked_wall
     assert_eq!(on.start_local.as_deref(), Some(expected_wall.as_str()));
     db.finish().await;
 }
+
+/// Two occurrence calls race on a stored occurrence without a meeting: the first
+/// stored during the second's paused provision syncs the roster `last`, then the
+/// loser's stale provision finishes on the same meeting.
+async fn stale_roster_race(fx: &Fixture, first: Vec<Uuid>, last: Vec<Uuid>) -> Uuid {
+    let ids = |v: &Vec<Uuid>| Some(Some(v.iter().map(Uuid::to_string).collect::<Vec<_>>()));
+    fx.patch_this(
+        1,
+        UpdateEvent {
+            title: Some(Some("Handover A".to_owned())),
+            attendee_ids: ids(&first),
+            ..Default::default()
+        },
+    )
+    .await;
+    let racing = racing_call_paused_at_provision(fx).await;
+    let own = meeting_id_of(&fx.turn_on(1).await.conference).unwrap();
+    fx.patch_this(
+        1,
+        UpdateEvent {
+            attendee_ids: ids(&last),
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut want = last.clone();
+    want.push(fx.host);
+    want.sort();
+    assert_eq!(
+        fx.participants_of(own).await,
+        want,
+        "before the loser provisions"
+    );
+    fx.gate.release_provision.notify_one();
+    let ev = bounded("racing", racing).await.unwrap().unwrap();
+    assert_eq!(meeting_id_of(&ev.conference), Some(own));
+    assert_eq!(
+        fx.participants_of(own).await,
+        want,
+        "after the loser provisions"
+    );
+    own
+}
+
+#[tokio::test]
+async fn occurrence_race_loser_does_not_readmit_a_removed_person() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    let extra = insert_member(&fx.pool, fx.org, "Extra", OrgRole::Member).await;
+    let own = stale_roster_race(&fx, vec![fx.attendee, extra], vec![fx.attendee]).await;
+    let joined = fx.join(extra, OrgRole::Member, own).await;
+    assert!(joined.is_err(), "a removed person joined");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn occurrence_race_loser_does_not_drop_an_added_person() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    let extra = insert_member(&fx.pool, fx.org, "Extra", OrgRole::Member).await;
+    let own = stale_roster_race(&fx, vec![fx.attendee], vec![fx.attendee, extra]).await;
+    let joined = fx.join(extra, OrgRole::Member, own).await;
+    assert!(joined.is_ok(), "an invited person is refused: {joined:?}");
+    db.finish().await;
+}
+
+/// A racing `all` title edit lands while the provision is paused; `restore` then
+/// stores the occurrence again under a new row id, so the row the provision chose
+/// is gone by the time it finishes.
+async fn replaced_row_race(restore: bool) {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    let extra = insert_member(&fx.pool, fx.org, "Extra", OrgRole::Member).await;
+    let y = fx
+        .patch_this(
+            1,
+            UpdateEvent {
+                attendee_ids: Some(Some(vec![extra.to_string()])),
+                ..Default::default()
+            },
+        )
+        .await
+        .id;
+    let racing = racing_call_paused_at_provision(&fx).await;
+    fx.calendar
+        .update(
+            &fx.calendar_caller,
+            fx.master_id,
+            UpdateEvent {
+                edit_scope: Some("all".to_owned()),
+                title: Some(Some("Handover B".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    if restore {
+        fx.patch_this(
+            1,
+            UpdateEvent {
+                title: Some(Some("Handover C".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    fx.gate.release_provision.notify_one();
+    let ev = bounded("racing", racing).await.unwrap().unwrap();
+    let own = meeting_id_of(&ev.conference).unwrap();
+    assert_eq!(ev.id == y, !restore);
+    let (owner, title): (Uuid, String) =
+        sqlx::query_as("SELECT calendar_event_id, title FROM meetings WHERE id = $1")
+            .bind(own)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(owner, ev.id);
+    assert_eq!(title, if restore { "Handover C" } else { "Handover B" });
+    let mut want = vec![fx.host, fx.attendee];
+    want.sort();
+    assert_eq!(fx.participants_of(own).await, want);
+    fx.join(fx.attendee, OrgRole::Member, own).await.unwrap();
+    let open: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1 AND status <> 'ended'")
+            .bind(fx.org)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(open, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn occurrence_race_provision_syncs_the_current_title_after_a_racing_all_edit() {
+    replaced_row_race(false).await;
+}
+
+#[tokio::test]
+async fn occurrence_race_provision_restarts_on_the_replacement_row() {
+    replaced_row_race(true).await;
+}
