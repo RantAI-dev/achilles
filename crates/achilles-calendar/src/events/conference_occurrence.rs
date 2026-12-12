@@ -3,8 +3,8 @@
 //! inserts or updates that row under the master and exception locks, exactly as a `this` edit carries
 //! the occurrence's attendees, RSVPs and room hold over. When the series already has a meeting the
 //! occurrence simply gets that link back and nothing is provisioned. A lost race adopts the winner's
-//! row and cancels only the meeting this call made, and only when the locked row does not already
-//! hold that meeting id.
+//! row and settles the meeting this call made against it: synced when the row holds that meeting,
+//! cancelled otherwise.
 
 use achilles_contacts::{Caller, ContactsError};
 use achilles_core::meetings::ProvisionConferenceRequest;
@@ -551,23 +551,61 @@ impl EventService {
         }))
     }
 
-    /// Cancels the meeting this call provisioned, unless the stored row already holds
-    /// that meeting (the port gave both racing calls the same meeting).
-    async fn cancel_provisioned_unless_held(
+    /// Settles the meeting this call provisioned against the row it chose: syncs it
+    /// when that row now holds it, because this call's provision may have written a
+    /// stale roster or title on it, and cancels it otherwise. A failed lookup logs
+    /// and leaves the meeting alone rather than cancelling one another call stored.
+    async fn settle_provisioned_meeting(
         &self,
         org_id: Uuid,
-        exception_id: Uuid,
+        master_id: Uuid,
+        chosen_id: Uuid,
         meeting_id: Uuid,
     ) {
-        let held = match self.pool.acquire().await {
-            Ok(mut conn) => matches!(
-                fetch_event_row(&mut conn, org_id, exception_id, false).await,
-                Ok(Some(row)) if achilles_meeting_id(row.conference.as_ref()) == Some(meeting_id)
-            ),
-            Err(_) => false,
+        let held = {
+            let mut conn = match self.pool.acquire().await {
+                Ok(conn) => conn,
+                Err(err) => {
+                    tracing::error!(
+                        meeting_id = %meeting_id,
+                        event_id = %chosen_id,
+                        error = %err,
+                        "calendar conference provision lookup failed"
+                    );
+                    return;
+                }
+            };
+            match fetch_event_row(&mut conn, org_id, chosen_id, false).await {
+                Ok(row) => row
+                    .filter(|row| achilles_meeting_id(row.conference.as_ref()) == Some(meeting_id)),
+                Err(err) => {
+                    tracing::error!(
+                        meeting_id = %meeting_id,
+                        event_id = %chosen_id,
+                        error = %err,
+                        "calendar conference provision lookup failed"
+                    );
+                    return;
+                }
+            }
         };
-        if !held {
-            cancel_quietly(&*self.conference, org_id, meeting_id).await;
+        match held {
+            Some(row) => {
+                sync_meeting_after_commit(
+                    self,
+                    org_id,
+                    &MeetingSync {
+                        meeting_id,
+                        master_id,
+                        owner_event_id: chosen_id,
+                        organizer_id: row.organizer_id,
+                        title: row.title,
+                        attendee_ids: Vec::new(),
+                    },
+                )
+                .await;
+            }
+            None => cancel_quietly(&*self.conference, org_id, meeting_id).await,
         }
     }
 }
@@ -638,12 +676,13 @@ impl EventService {
                 .await
             {
                 Ok(StoreOutcome::Stored(stored)) => {
-                    // The master's link won under the lock: the meeting this call
-                    // provisioned is not the stored one, so cancel it instead of
-                    // leaving it open beside the series meeting.
+                    // The master's link won under the lock: settle the meeting this
+                    // call provisioned against the stored row instead of leaving
+                    // it open beside the series meeting.
                     if stored.target_meeting_id != link.meeting_id {
-                        self.cancel_provisioned_unless_held(
+                        self.settle_provisioned_meeting(
                             caller.org_id,
+                            master_id,
                             chosen_id,
                             link.meeting_id,
                         )
@@ -656,20 +695,35 @@ impl EventService {
                     return Ok(stored.event);
                 }
                 Ok(StoreOutcome::Adopted(ev)) => {
-                    self.cancel_provisioned_unless_held(caller.org_id, chosen_id, link.meeting_id)
-                        .await;
+                    self.settle_provisioned_meeting(
+                        caller.org_id,
+                        master_id,
+                        chosen_id,
+                        link.meeting_id,
+                    )
+                    .await;
                     return Ok(ev);
                 }
                 Err(StoreError::Restart) if attempt < 2 => {
-                    // The occurrence was stored under another row id: cancel what this
-                    // call provisioned and provision again for the stored row.
-                    self.cancel_provisioned_unless_held(caller.org_id, chosen_id, link.meeting_id)
-                        .await;
+                    // The occurrence was stored under another row id: settle what
+                    // this call provisioned, then provision again for the stored row.
+                    self.settle_provisioned_meeting(
+                        caller.org_id,
+                        master_id,
+                        chosen_id,
+                        link.meeting_id,
+                    )
+                    .await;
                     continue;
                 }
                 Err(err) => {
-                    self.cancel_provisioned_unless_held(caller.org_id, chosen_id, link.meeting_id)
-                        .await;
+                    self.settle_provisioned_meeting(
+                        caller.org_id,
+                        master_id,
+                        chosen_id,
+                        link.meeting_id,
+                    )
+                    .await;
                     return Err(match err {
                         StoreError::Cal(cal) => cal,
                         StoreError::Restart => {
