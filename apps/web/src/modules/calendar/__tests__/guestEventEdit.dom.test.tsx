@@ -335,6 +335,23 @@ describe('a guest editing an event they organize', () => {
     });
   });
 
+  it('a guest keeping the stored room is refused an unbounded repeat rule in the form', async () => {
+    const { calls } = await setup({
+      role: 'guest',
+      events: [occurrenceRow(K0), occurrenceRow(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(occurrenceRow(K0)) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Repeat ends' }));
+    await user.click(await screen.findByRole('option', { name: 'Never' }));
+
+    expect(await screen.findByText(/A repeating meeting room booking needs an end/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(patches(calls)).toEqual([]);
+  });
+
   it('a guest toggling all-day on an occurrence sends the switch with the master dates for "all events"', async () => {
     const { calls } = await setup({
       role: 'guest',
