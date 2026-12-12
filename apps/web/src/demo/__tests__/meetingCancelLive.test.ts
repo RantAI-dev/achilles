@@ -417,4 +417,23 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     s2.setNow(at(0, 30));
     await expectJoin(s2, s2.jordan, gone.meetingId, 409, 'meeting_ended');
   });
+
+  test('the series answer on a finished series outranks the lock', async () => {
+    const s = await setup();
+    const { meetingId } = await dailySeries(s, 3);
+    meetingOf(s, meetingId).isLocked = true;
+    s.setNow(at(3, 30));
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
+  });
+
+  test('the series answer on a finished series outranks the lobby and moves nobody', async () => {
+    const s = await setup();
+    const { meetingId } = await dailySeries(s, 3);
+    const meeting = meetingOf(s, meetingId);
+    meeting.isLobbyEnabled = true;
+    meeting.participants.find((p) => p.userId === JORDAN.id)!.admissionState = 'pending';
+    s.setNow(at(3, 30));
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
+    expect(meeting.participants.find((p) => p.userId === JORDAN.id)!.admissionState).toBe('pending');
+  });
 });
