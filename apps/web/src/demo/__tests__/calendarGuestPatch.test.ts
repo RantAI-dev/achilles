@@ -114,6 +114,7 @@ async function patchGuest(world: World, id: string, body: Record<string, unknown
 }
 
 const REBOOKED_MESSAGE = 'This change would book a room again for some occurrences. Edit single occurrences or remove the room.';
+const PLAIN_MESSAGE = 'You do not have permission to perform this action.';
 
 async function expectRefused(res: Response, world: World, blockedBefore: number, objectId: string | null, message?: string): Promise<void> {
   expect(res.status).toBe(403);
@@ -325,6 +326,46 @@ describe('guest PATCH of a team event', () => {
     expect(stored(world, id).layer).toBe('personal');
     expect(stored(world, id).teamId).toBeNull();
   });
+
+  test('widening a private team event to default visibility is refused with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Team sync',
+      layer: 'team',
+      teamId: TEAM1_ID,
+      visibility: 'private',
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { title: 'Team sync v2', visibility: 'default' });
+    await expectRefused(res, world, before, null);
+    expect(stored(world, id).visibility).toBe('private');
+    expect(stored(world, id).title).toBe('Team sync');
+  });
+
+  test('narrowing a default team event to private is allowed', async () => {
+    const { world, id } = await teamWorld();
+    const res = await patchGuest(world, id, { visibility: 'private' });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).visibility).toBe('private');
+    expect(stored(world, id).layer).toBe('team');
+  });
+
+  test('widening a private personal event to default visibility is allowed', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      visibility: 'private',
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const res = await patchGuest(world, id, { visibility: 'default' });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).visibility).toBe('default');
+  });
 });
 
 describe('guest PATCH of a booked series by scope', () => {
@@ -528,6 +569,106 @@ describe('guest PATCH of a booked series by scope', () => {
     await expectRefused(res, world, before, ROOM_ID, REBOOKED_MESSAGE);
     expect(stored(world, masterId).rrule).toBe('FREQ=WEEKLY;COUNT=6');
     expect(stored(world, masterId).title).toBe('Platform standup');
+  });
+
+  // The rebooking message fits only an edit that itself books nothing new: a time, rule or
+  // room change on the same series is an ordinary blocked booking.
+  test('"all" that moves the series after a moved occurrence gets the plain refusal', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-11T14:00:00',
+    });
+    expect(moved.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, { editScope: 'all', title: 'Platform weekly', startLocal: '2027-01-04T12:00:00' });
+    await expectRefused(res, world, before, ROOM_ID, PLAIN_MESSAGE);
+    expect(stored(world, masterId).title).toBe('Platform standup');
+  });
+
+  test('"all" that extends the rule after a moved occurrence gets the plain refusal', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-11T14:00:00',
+    });
+    expect(moved.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, { editScope: 'all', title: 'Platform weekly', rrule: 'FREQ=WEEKLY;COUNT=7' });
+    await expectRefused(res, world, before, ROOM_ID, PLAIN_MESSAGE);
+    expect(stored(world, masterId).rrule).toBe('FREQ=WEEKLY;COUNT=6');
+  });
+
+  test('"following" that moves the tail after a moved occurrence gets the plain refusal', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[4],
+      startLocal: '2027-02-01T14:00:00',
+    });
+    expect(moved.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, {
+      editScope: 'following',
+      instanceStart: K[3],
+      title: 'Platform sync',
+      startLocal: '2027-01-25T13:00:00',
+    });
+    await expectRefused(res, world, before, ROOM_ID, PLAIN_MESSAGE);
+    expect(stored(world, masterId).title).toBe('Platform standup');
+  });
+
+  test('"following" that sends a rule after a moved occurrence gets the plain refusal', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[4],
+      startLocal: '2027-02-01T14:00:00',
+    });
+    expect(moved.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, {
+      editScope: 'following',
+      instanceStart: K[3],
+      title: 'Platform sync',
+      rrule: 'FREQ=WEEKLY;COUNT=3',
+    });
+    await expectRefused(res, world, before, ROOM_ID, PLAIN_MESSAGE);
+    expect(stored(world, masterId).rrule).toBe('FREQ=WEEKLY;COUNT=6');
   });
 
   // The wanted slot is one the series already holds (another occurrence), so the guest slot
