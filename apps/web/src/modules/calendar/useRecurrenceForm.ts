@@ -31,6 +31,9 @@ interface RecurrenceFormArgs {
  */
 export function useRecurrenceForm({ open, openingKey, initial, start, previewStart, hasRoom }: RecurrenceFormArgs) {
   const [state, setState] = useState<RepeatState>(initial);
+  // The opening's initial, not the live one: after midnight the default start rolls, and an
+  // untouched rule must still read as unchanged against what this opening filled.
+  const [appliedInitial, setAppliedInitial] = useState<RepeatState>(initial);
   const initialKey = JSON.stringify(initial);
 
   // The initial rule applies once per opening; a later change of `initial` — the midnight roll of
@@ -43,7 +46,9 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
     }
     if (appliedRef.current === openingKey) return;
     appliedRef.current = openingKey;
-    setState(JSON.parse(initialKey) as RepeatState);
+    const applied = JSON.parse(initialKey) as RepeatState;
+    setAppliedInitial(applied);
+    setState(applied);
   }, [open, openingKey, initialKey]);
 
   const startKey = JSON.stringify(start);
@@ -71,6 +76,6 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
     rule,
     error,
     preview,
-    changed: !sameRepeatState(state, initial),
+    changed: !sameRepeatState(state, appliedInitial),
   };
 }
