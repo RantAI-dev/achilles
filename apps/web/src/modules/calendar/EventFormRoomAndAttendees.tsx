@@ -63,22 +63,22 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
   const [galleryRoom, setGalleryRoom] = useState<RoomResponse | null>(null);
 
   if (isGuest) {
-    if (!existingAttendees || existingAttendees.length === 0) return null;
+    const visibleAttendees = (existingAttendees ?? []).filter((a) => a.userId !== currentUser.id);
+    if (visibleAttendees.length === 0) return null;
     return (
       <div className="space-y-2">
         <span className="text-xs font-medium text-foreground tabular-nums block">
-          Attendees ({existingAttendees.length})
+          Attendees ({visibleAttendees.length})
         </span>
-        <div className="flex flex-wrap gap-1.5">
-          {existingAttendees.map((a) => (
-            <span
-              key={a.userId}
-              className="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground"
-            >
-              {a.displayName}
-            </span>
+        <ul aria-label="Attendees" className="flex flex-wrap gap-1.5">
+          {visibleAttendees.map((a) => (
+            <li key={a.userId}>
+              <span className="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground">
+                {a.displayName}
+              </span>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     );
   }
