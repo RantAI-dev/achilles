@@ -2,8 +2,8 @@
 // that stay never refuse, whether omitted or repeated. Adding or changing the room, moving
 // onto the rooms layer, or rebuilding a booking onto a slot the event or series did not hold
 // is a room booking (one blocked audit); moving onto the team layer, adding or changing the
-// team, or adding an attendee is refused quietly. A series rebuild over a live exception
-// names the rebooking instead of the plain refusal.
+// team, widening a private team event to default visibility, or adding an attendee is refused
+// quietly. An unchanged series rebuild names the rebooking instead of the plain refusal.
 import { roomHolds } from '../calendarHolds';
 import type { CalendarEventRecord } from '../calendarStore';
 import { isExceptionRecord } from '../calendarSeriesRows';
@@ -46,6 +46,25 @@ function heldSlots(ctx: RequestContext, orgId: string, base: CalendarEventRecord
   return slots;
 }
 
+/** The timing fields a rebuild can change: all-day, start, zone, duration and all-day dates. */
+function timingChanged(base: CalendarEventRecord, v: ValidatedEventData): boolean {
+  return base.isAllDay !== v.isAllDay
+    || base.startLocal !== v.startLocal
+    || base.timeZone !== v.timeZone
+    || base.durationMinutes !== v.durationMinutes
+    || base.startOn !== v.startOn
+    || base.endOn !== v.endOn;
+}
+
+/**
+ * Whether this rebuild itself books nothing new — no timing, rule or room change — so a new
+ * slot can only be one the rebuild released. Only then does a slot refusal earn the
+ * rebooking message; a moved series gets the plain refusal, as the server rules.
+ */
+export function isUnchangedRebuild(base: CalendarEventRecord, v: ValidatedEventData, ruleUnchanged: boolean): boolean {
+  return ruleUnchanged && v.roomId === base.roomId && !timingChanged(base, v);
+}
+
 /**
  * The room-booking part of the guest rule alone, for checks that must run before a new rule
  * is parsed: adding or changing the room, or moving onto the rooms layer.
@@ -65,8 +84,8 @@ export function guestRoomOrLayerRefusal(
 /**
  * The refusal a guest PATCH earns against `base`, or null when it may proceed. `spans` are the
  * bookings the edit rebuilds; one on a slot the family did not hold is a new booking. Pass
- * `rebooked` only for an `all`/`following` rebuild over a later/live exception, which the
- * server names instead of the plain refusal.
+ * `rebooked` only for an `all`/`following` rebuild that itself books nothing new (see
+ * `isUnchangedRebuild`), which the server names instead of the plain refusal.
  */
 export function guestPatchRefusal(
   ctx: RequestContext,
@@ -87,6 +106,8 @@ export function guestPatchRefusal(
   }
   if (v.layer === 'team' && base.layer !== 'team') return errorResponse('permission_denied', ctx.requestId);
   if (v.teamId !== null && v.teamId !== base.teamId) return errorResponse('permission_denied', ctx.requestId);
+  // Widening a private team event to default visibility is refused like adding a team; narrowing stays allowed.
+  if (v.layer === 'team' && v.visibility === 'default' && base.visibility !== 'default') return errorResponse('permission_denied', ctx.requestId);
   const previousAttendees = new Set(base.attendees.map((a) => a.userId));
   if (v.attendeeIds.some((id) => !previousAttendees.has(id))) return errorResponse('permission_denied', ctx.requestId);
   return null;

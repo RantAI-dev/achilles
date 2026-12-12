@@ -7,7 +7,7 @@ import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswer
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
 import { isOwnAchillesLink } from './calendarSeriesMeetings';
-import { guestPatchRefusal, guestRoomOrLayerRefusal, patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestPatchRefusal, guestRoomOrLayerRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
 import {
   exceptionRecordOf,
   hasRule,
@@ -333,7 +333,7 @@ export function handleSeriesPatch(
     const hiddenKeys = new Set(exceptionsOf(events, event.id).filter((ex) => ex.cancelledAt !== null).map((ex) => ex.recurrenceInstanceStart).filter((k) => k !== null));
     const spans = next?.ok ? occurrenceSpans(next.rule, start).filter((s) => !hiddenKeys.has(formatIsoInstant(s.startAtMs))) : singleSpan(v);
     const hasLiveException = exceptionsOf(events, event.id).some((ex) => ex.cancelledAt === null);
-    const refused = patchRoomBookingRefusal(ctx, caller, event, v, spans, (h) => h.familyId === event.id, hasLiveException); if (refused) return refused;
+    const refused = patchRoomBookingRefusal(ctx, caller, event, v, spans, (h) => h.familyId === event.id, isUnchangedRebuild(event, v, next?.ok ? next.text === event.rrule : event.rrule === null)); if (refused) return refused;
     // Untouched tombstones do not count, so an all that changes nothing is still a no-op.
     if (!hasLiveException && validatedMatches(event, v) && (next?.ok ? next.text === event.rrule : event.rrule === null)) {
       return respond(event);
@@ -383,7 +383,7 @@ export function handleSeriesPatch(
   // Reparented tombstones want no hold in the tail, as the server computes wanted holds.
   const tombstoneKeys = new Set(exceptionsOf(events, event.id).filter((ex) => ex.cancelledAt !== null && ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= splitMs).map((ex) => ex.recurrenceInstanceStart!));
   const tailSpans = occurrenceSpans(nextRule.rule, start).filter((s) => !tombstoneKeys.has(formatIsoInstant(s.startAtMs)));
-  const refused = patchRoomBookingRefusal(ctx, caller, base, v, tailSpans, (h) => h.familyId === event.id && h.key !== null && Date.parse(h.key) >= splitMs, hasLaterException); if (refused) return refused;
+  const refused = patchRoomBookingRefusal(ctx, caller, base, v, tailSpans, (h) => h.familyId === event.id && h.key !== null && Date.parse(h.key) >= splitMs, isUnchangedRebuild(base, v, !('rrule' in obj))); if (refused) return refused;
 
   // Live exceptions at or after the split go; tombstones move to the new series while they still
   // hide one of its occurrences, so the split does not bring a cancelled occurrence back.
