@@ -528,8 +528,9 @@ impl EventService {
     /// keep the room, layer, team and attendees, or remove the room, team or attendees.
     /// Adding or changing the room, or moving onto the `rooms` layer, is a room booking and
     /// is refused as one. Moving onto the `team` layer, adding or changing the team, or
-    /// adding an attendee who was not there is refused with no audit row; the organizer's
-    /// own id is never an addition. `existing` is the addressed row's own values (an
+    /// adding an attendee who was not there is refused with no audit row; widening a private
+    /// team event to `default` visibility is the same refusal, while narrowing to `private`
+    /// stays allowed. `existing` is the addressed row's own values (an
     /// occurrence shifted to its own start where the edit addresses one occurrence). Paths
     /// that rebuild the holds also refuse a rebuilt slot the series did not hold before, so
     /// a time move needs no check here: renaming the zone at the same instant books nothing
@@ -555,10 +556,17 @@ impl EventService {
         if valid.team_id.is_some() && valid.team_id != existing.team_id {
             return Err(GuestEventBlock::Denied);
         }
+        if valid.layer == "team"
+            && valid.visibility == "default"
+            && existing.visibility != "default"
+        {
+            return Err(GuestEventBlock::Denied);
+        }
+        // Validation already strips the organizer from `attendee_ids`.
         if valid
             .attendee_ids
             .iter()
-            .any(|id| *id != caller.user_id && !existing.attendee_ids.contains(id))
+            .any(|id| !existing.attendee_ids.contains(id))
         {
             return Err(GuestEventBlock::Denied);
         }
