@@ -2,6 +2,7 @@
 
 pub mod conference;
 mod conference_link;
+mod conference_occurrence;
 pub mod error;
 pub mod queries;
 pub mod recurrence;

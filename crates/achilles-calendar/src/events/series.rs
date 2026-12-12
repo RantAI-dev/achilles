@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::conference::achilles_meeting_id;
+use super::conference_link::is_own_link;
 use super::store::fetch_event_row;
 use super::time::{all_day_sort_at, parse_event_date};
 
@@ -91,6 +92,13 @@ impl PgConferenceSeries {
             // provisioner), so an idle join into its meeting is refused.
             return Ok(true);
         };
+        // An exception row answers for itself: it has ended when the row is cancelled
+        // or no longer stores its own meeting's link, and otherwise not at all, as a
+        // single event does. The master checks below still run first.
+        let exception_ended = addressed.series_id.map(|_| {
+            addressed.cancelled_at.is_some()
+                || !is_own_link(addressed.id, addressed.conference.as_ref())
+        });
         let master_id = addressed.series_id.unwrap_or(addressed.id);
         let master = if master_id == addressed.id {
             addressed
@@ -106,6 +114,9 @@ impl PgConferenceSeries {
 
         if master.cancelled_at.is_some() {
             return Ok(true);
+        }
+        if let Some(ended) = exception_ended {
+            return Ok(ended);
         }
         if master.rrule.is_none() {
             // A single event that is not cancelled has not ended.

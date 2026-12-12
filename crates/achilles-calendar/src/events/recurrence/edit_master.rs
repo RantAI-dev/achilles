@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::super::conference::{
     PostCommitConference, achilles_meeting_id, prepare_split_conference,
 };
-use super::super::conference_link::strip_achilles_conference_for_ooo;
+use super::super::conference_link::{is_own_link, strip_achilles_conference_for_ooo};
 use super::super::error::CalendarError;
 use super::super::rrule::{
     Occurrence, Rule, RuleError, SeriesStart, Window, expand, parse_rule, parse_stored_rule,
@@ -690,7 +690,8 @@ pub(super) async fn update_master_following(
         // Two series never share a meeting (item 27): every re-parented row whose stored
         // conference is Achilles-linked takes the new series' stored conference, whatever the
         // old master holds, so a tombstone that kept an old link after an unlink does not
-        // carry it onto the new series.
+        // carry it onto the new series. A tombstone carrying its own meeting's link keeps
+        // it instead: that link names the row itself, never the new series.
         let conf_by_id: HashMap<Uuid, Option<serde_json::Value>> = exceptions
             .iter()
             .map(|e| (e.id, e.conference.clone()))
@@ -700,7 +701,9 @@ pub(super) async fn update_master_following(
                 conf_by_id
                     .get(id)
                     .and_then(Option::as_ref)
-                    .is_some_and(|c| achilles_meeting_id(Some(c)).is_some())
+                    .is_some_and(|c| {
+                        achilles_meeting_id(Some(c)).is_some() && !is_own_link(**id, Some(c))
+                    })
             });
         if !linked_ids.is_empty() {
             sqlx::query(
@@ -780,7 +783,7 @@ pub(super) fn inherited_following_rule(
     parse_stored_rule(&raw, new_start, has_room)
 }
 
-pub(super) fn find_occurrence_by_key(
+pub(crate) fn find_occurrence_by_key(
     rule: &Rule,
     start: &SeriesStart,
     instance_ts: Timestamp,

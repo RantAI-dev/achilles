@@ -650,7 +650,7 @@ async fn update_master(
     .await
 }
 
-pub(super) async fn update_event_row(
+pub(crate) async fn update_event_row(
     tx: &mut PgConnection,
     org_id: Uuid,
     event_id: Uuid,
@@ -707,7 +707,7 @@ pub(super) async fn update_event_row(
 }
 
 #[allow(clippy::too_many_arguments, reason = "internal helper")]
-pub(super) async fn insert_event_row(
+pub(crate) async fn insert_event_row(
     tx: &mut PgConnection,
     org_id: Uuid,
     event_id: Uuid,
@@ -784,7 +784,7 @@ pub(super) fn timing_changed(row: &EventRow, valid: &ValidatedEvent) -> bool {
         || row.end_on != valid.end_on
 }
 
-pub(super) fn single_wanted_hold(
+pub(crate) fn single_wanted_hold(
     event_id: Uuid,
     instance_key: Option<Timestamp>,
     valid: &ValidatedEvent,
