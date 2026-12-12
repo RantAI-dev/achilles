@@ -179,13 +179,14 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   return (
     <div ref={scrollRef} className="relative h-full overflow-y-auto [scrollbar-gutter:stable]">
       <HomeBackdrop art={prefs.art} image={prefs.image} />
-      <div className="@container/home relative mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 pb-4 pt-6 sm:px-8">
-        <div className="flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap">
-          <h1 className="min-w-0 flex-1 basis-full truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground sm:basis-auto">
+      <div className="@container/home relative mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 pb-4 pt-6 max-md:pt-[calc(env(safe-area-inset-top)+64px)] sm:px-8">
+        <p className="mb-0.5 text-[13px] text-fg-2 md:hidden">{schedule.todayLabel}</p>
+        <div className="flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap max-md:flex-nowrap max-md:pt-0">
+          <h1 className="min-w-0 flex-1 basis-full truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground sm:basis-auto max-md:basis-auto">
             {getDynamicGreeting()}, {firstName}
           </h1>
-          {/* On a phone the greeting gets its own line and the actions wrap below it. */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* On a phone the actions shrink to icons so they share the greeting's line. */}
+          <div className="flex flex-wrap items-center gap-2 max-md:shrink-0 max-md:flex-nowrap max-md:gap-1">
             {editing ? (
               <>
                 <button type="button" data-home-add onClick={() => setGalleryOpen(true)} className={GHOST_BTN}>
@@ -212,9 +213,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               </>
             ) : (
               <>
-                <button type="button" onClick={() => setEditing(true)} className={GHOST_BTN}>
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Customize
+                <button type="button" onClick={() => setEditing(true)} aria-label="Customize" className={cn(GHOST_BTN, 'max-md:h-10 max-md:w-10 max-md:px-0')}>
+                  <SlidersHorizontal className="h-3.5 w-3.5 max-md:h-[18px] max-md:w-[18px]" />
+                  <span className="max-md:hidden">Customize</span>
                 </button>
                 {headerActions}
               </>

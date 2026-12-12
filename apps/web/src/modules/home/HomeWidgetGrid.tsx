@@ -334,6 +334,8 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
           e.preventDefault();
         }
       }}
+      // While editing, a sideways drag moves a widget; it must not also open the phone's side drawer.
+      data-no-swipe={editing || undefined}
       style={{ minHeight: (bottom + (frozen ? 60 : 0)) * ROW }}
       className="relative isolate grid auto-rows-[4px] grid-cols-12 gap-x-3 sm:gap-x-10"
     >

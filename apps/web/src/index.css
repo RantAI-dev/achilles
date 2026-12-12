@@ -78,6 +78,8 @@
   --card-lift: 0 0 #0000;
   /* Phone surfaces that float over the page: a button, and a sheet rising from the bottom. */
   --float-shadow: 0 0 0 1px var(--border), 0 8px 24px -8px rgb(16 24 64 / 0.28);
+  --bar-shadow: 0 0 0 1px var(--border), 0 10px 30px -12px rgb(16 24 64 / 0.28);
+  --float-shadow-sm: 0 0 0 1px var(--border), 0 4px 16px -6px rgb(16 24 64 / 0.18);
   --sheet-shadow: 0 0 0 1px var(--panel-ring), 0 -12px 40px -16px rgb(16 24 64 / 0.3);
   /* Today's date in calendars (Notion Calendar red). */
   --cal-today: var(--badge);
@@ -592,5 +594,15 @@ input[type='number']::-webkit-outer-spin-button {
   select,
   [contenteditable='true'] {
     font-size: 16px;
+  }
+
+  /* Pages scroll on under the floating tab bar; this spacer lets their last row clear it.
+     A scroller capped with max-h-* is an inline list (suggestions, pickers), never the page. */
+  [data-phone-tabbar] main :is(.overflow-y-auto, .overflow-auto):not([class*='max-h-'])::after {
+    content: '';
+    display: block;
+    flex-shrink: 0;
+    grid-column: 1 / -1;
+    height: var(--phone-tab-clear);
   }
 }
