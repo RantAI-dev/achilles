@@ -118,4 +118,18 @@ describe('the sidebar mini calendar day', () => {
       window.setInterval = realSetInterval;
     }
   });
+
+  it('keeps rendering when a day is picked and cleared again', async () => {
+    setSystemTime(new Date('2026-12-11T12:00:00.000Z'));
+    mountSidebar();
+    expect(await screen.findByText('December 2026')).toBeTruthy();
+    expect(dayCell('15').className).not.toContain('font-semibold');
+
+    act(() => useCalendarUiStore.setState({ selectedDate: '2026-12-15' }));
+    expect(dayCell('15').className).toContain('bg-accent text-foreground font-semibold');
+
+    act(() => useCalendarUiStore.setState({ selectedDate: '' }));
+    expect(await screen.findByText('December 2026')).toBeTruthy();
+    expect(dayCell('11').className).toContain('var(--cal-today)');
+  });
 });

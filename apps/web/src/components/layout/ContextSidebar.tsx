@@ -144,7 +144,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     primaryTimezone,
   } = useCalendarUiStore();
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
-  const calendarSelectedDate = pickedCalendarDate || useCalendarTodayIso(primaryIanaTz);
+  const zoneTodayIso = useCalendarTodayIso(primaryIanaTz);
+  const calendarSelectedDate = pickedCalendarDate || zoneTodayIso;
 
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
