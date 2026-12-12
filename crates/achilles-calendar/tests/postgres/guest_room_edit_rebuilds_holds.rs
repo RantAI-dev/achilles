@@ -491,3 +491,184 @@ async fn guest_all_title_edit_after_title_only_exception_succeeds() {
     assert_no_blocked_audit(&db.pool, s.org).await;
     db.finish().await;
 }
+
+// ---- A row that keeps its room but lost the hold row: keeping the room would book anew. ----
+
+#[tokio::test]
+async fn guest_single_event_that_lost_its_hold_cannot_be_edited() {
+    let db = TestDb::new().await;
+    let (org, owner, _g) = setup_org_and_users(&db.pool).await;
+    let room_a = room(&db.pool, &owner, "Room A").await;
+    let room_b = room(&db.pool, &owner, "Room B").await;
+    let member_caller = member(&db.pool, org).await;
+    let master = EventService::new(db.pool.clone())
+        .create(
+            &member_caller,
+            CreateEvent {
+                title: "Booked standup".to_owned(),
+                room_id: Some(room_a.to_string()),
+                is_all_day: Some(false),
+                start_local: Some("2027-01-04T10:00:00".to_owned()),
+                time_zone: Some("Asia/Jakarta".to_owned()),
+                duration_minutes: Some(60),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    let s = Series {
+        org,
+        room_a,
+        room_b,
+        master,
+        member: member_caller,
+    };
+    sqlx::query("DELETE FROM room_bookings WHERE org_id = $1")
+        .bind(s.org)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let guest = demote(&db.pool, &s.member).await;
+    let patch = UpdateEvent {
+        title: Some(Some("Retitled single".to_owned())),
+        ..Default::default()
+    };
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    assert!(slots(&db.pool, s.org).await.is_empty());
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn guest_occurrence_that_lost_its_hold_cannot_be_edited() {
+    let db = TestDb::new().await;
+    let s = series(&db, "FREQ=WEEKLY;COUNT=6", true).await;
+    sqlx::query(
+        "DELETE FROM room_bookings \
+         WHERE org_id = $1 AND recurrence_instance_start = $2::timestamptz",
+    )
+    .bind(s.org)
+    .bind(K1)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(slots(&db.pool, s.org).await.len(), 5);
+    let guest = demote(&db.pool, &s.member).await;
+    assert_refused_unchanged_audited_once(
+        &db,
+        &s,
+        &guest,
+        scoped("this", Some(K1), "Retitled occurrence"),
+        s.room_a,
+    )
+    .await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn guest_exception_that_lost_its_hold_cannot_be_edited() {
+    let db = TestDb::new().await;
+    let s = series(&db, "FREQ=WEEKLY;COUNT=6", true).await;
+    let mut retitle = this_at(K1);
+    retitle.title = Some(Some("Member retitled one".to_owned()));
+    let exception = EventService::new(db.pool.clone())
+        .update(&s.member, s.master, retitle)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM room_bookings WHERE org_id = $1 AND event_id = $2")
+        .bind(s.org)
+        .bind(exception.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let guest = demote(&db.pool, &s.member).await;
+    let events_before = events_snapshot(&db.pool, s.org).await;
+    let slots_before = slots(&db.pool, s.org).await;
+    let patch = UpdateEvent {
+        title: Some(Some("Retitled exception".to_owned())),
+        ..Default::default()
+    };
+    let result = EventService::new(db.pool.clone())
+        .update(&guest, exception.id, patch)
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(CalendarError::Contacts(ContactsError::PermissionDenied))
+        ),
+        "the guest edit must be refused with PermissionDenied, got {result:?}"
+    );
+    assert_eq!(events_snapshot(&db.pool, s.org).await, events_before);
+    assert_eq!(slots(&db.pool, s.org).await, slots_before);
+    assert_one_blocked_audit(&db.pool, s.org, s.room_a).await;
+    db.finish().await;
+}
+
+// ---- Adding a room to an endless series is a booking refusal, never a rule error. ----
+
+#[tokio::test]
+async fn guest_adding_a_room_to_an_unbounded_series_with_all_is_refused_and_audited_once() {
+    let db = TestDb::new().await;
+    let s = series(&db, "FREQ=WEEKLY", false).await;
+    let guest = demote(&db.pool, &s.member).await;
+    let patch = UpdateEvent {
+        room_id: Some(Some(s.room_a.to_string())),
+        edit_scope: Some("all".to_owned()),
+        ..Default::default()
+    };
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn guest_adding_a_room_to_an_unbounded_series_with_following_is_refused_audited_once() {
+    let db = TestDb::new().await;
+    let s = series(&db, "FREQ=WEEKLY", false).await;
+    let guest = demote(&db.pool, &s.member).await;
+    let patch = UpdateEvent {
+        room_id: Some(Some(s.room_a.to_string())),
+        edit_scope: Some("following".to_owned()),
+        instance_start: Some(K1.to_owned()),
+        ..Default::default()
+    };
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    db.finish().await;
+}
+
+// ---- The series rebuild refusal says why, with the permission_denied code kept. ----
+
+#[tokio::test]
+async fn guest_series_rebuild_refusal_names_the_rebooking() {
+    use achilles_core::error::ApiError;
+    use achilles_core::error_codes::ErrorCode;
+
+    let db = TestDb::new().await;
+    let s = series(&db, "FREQ=WEEKLY;COUNT=6", true).await;
+    member_this(
+        &db.pool,
+        &s.member,
+        s.master,
+        moved_to(K1, "2027-01-11T14:00:00"),
+    )
+    .await;
+    let guest = demote(&db.pool, &s.member).await;
+    let events_before = events_snapshot(&db.pool, s.org).await;
+    let slots_before = slots(&db.pool, s.org).await;
+
+    let result = EventService::new(db.pool.clone())
+        .update(&guest, s.master, scoped("all", None, "Retitled all"))
+        .await;
+    let err = result.expect_err("the rebuild must be refused");
+    let api = ApiError::from(err);
+    assert_eq!(api.code(), ErrorCode::PermissionDenied);
+    assert_eq!(api.status(), 403);
+    assert_eq!(
+        api.public_message(),
+        "This change would book a room again for some occurrences. \
+         Edit single occurrences or remove the room."
+    );
+    assert_eq!(events_snapshot(&db.pool, s.org).await, events_before);
+    assert_eq!(slots(&db.pool, s.org).await, slots_before);
+    assert_one_blocked_audit(&db.pool, s.org, s.room_a).await;
+    db.finish().await;
+}
