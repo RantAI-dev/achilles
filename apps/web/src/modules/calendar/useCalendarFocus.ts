@@ -1,10 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/errors';
-import { useCalendarEvent } from '../../api/queries/useCalendar';
+import { useCalendarEvent, useCalendarEvents } from '../../api/queries/useCalendar';
 import { useCalendarUiStore, type CalendarFocusEvent } from '../../store/calendarUiStore';
 import type { CalendarViewMode } from '../../types/achilles';
-import { eventOccursOnDate, mapEventResponseToView, type CalendarViewEvent } from './calendarMappers';
+import {
+  eventOccursOnDate,
+  mapEventResponseToView,
+  type CalendarViewEvent,
+} from './calendarMappers';
 import { occurrenceKey } from './calendarOccurrence';
+import {
+  earliestLiveRow,
+  findTargetRow,
+  planSeriesSearch,
+  searchWindowOf,
+  seriesRowsOf,
+  targetOf,
+  type SeriesPlan,
+  type SeriesTarget,
+} from './calendarFocusSeries';
 
 export interface CalendarFocusInput {
   effectiveViewMode: CalendarViewMode;
@@ -32,57 +46,139 @@ export function popoverKeyFor(view: CalendarViewMode, ev: CalendarViewEvent): st
   return null;
 }
 
+type Resolution =
+  /** A focused series is searched one list window at a time. The view does not move during the search. */
+  | { kind: 'search'; focus: CalendarFocusEvent; plan: SeriesPlan; step: number; fallbackDate: string }
+  /** The view moves to the target's day; the row opens once that day's rows are loaded. */
+  | { kind: 'open'; focus: CalendarFocusEvent; date: string; target: SeriesTarget | null };
+
 /**
- * Opens an event that a notification named. The Calendar moves to the event's date (a series
- * master goes to today, and opens its occurrence in the loaded window if there is one), then opens
- * the popover once that row is loaded, then clears the focus. A deleted or hidden event clears it
- * and reports `unavailable`.
+ * Opens an event that a notification named. A series master opens its next live occurrence, the
+ * one after a cancelled one, or else its last occurrence (see calendarFocusSeries.ts). The Calendar
+ * moves to that day, opens the popover once the row is loaded, then clears the focus. A deleted or
+ * hidden event clears it and reports `unavailable`. A date or view change the user makes while the
+ * focus resolves drops the focus.
  */
 export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
+  const { effectiveViewMode, todayIso, ianaTimeZone, events, eventsReady, setSelectedEventKey } = input;
   const focus = useCalendarUiStore((s) => s.focusEvent);
   const clearFocusEvent = useCalendarUiStore((s) => s.clearFocusEvent);
+  const selectedDate = useCalendarUiStore((s) => s.selectedDate);
+  const viewMode = useCalendarUiStore((s) => s.viewMode);
   const eventQuery = useCalendarEvent(focus?.id ?? null);
-  // The focus being resolved: its event's date is known and the view is moving to it.
-  const [pending, setPending] = useState<{ focus: CalendarFocusEvent; date: string } | null>(null);
+  const [resolution, setResolution] = useState<Resolution | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  // The date and view the hook wrote last. A store change to anything else came from the user.
+  const ownWrite = useRef({ selectedDate, viewMode });
+  const resolvedFocus = resolution?.focus ?? null;
+
+  const searchStep = resolution?.kind === 'search' ? resolution.step : 0;
+  const searchWindow = useMemo(
+    () => searchWindowOf(todayIso, searchStep, ianaTimeZone),
+    [todayIso, searchStep, ianaTimeZone]
+  );
+  const searchQuery = useCalendarEvents(searchWindow, {
+    includeCancelled: true,
+    enabled: resolution?.kind === 'search',
+  });
+  const searchReady = searchQuery.isSuccess && !searchQuery.isFetching;
+  const searchData = searchQuery.data;
+
+  // The hook's own move: a rooms view has no event popover, so it moves to the week view first.
+  const openAt = useCallback((next: CalendarFocusEvent, date: string, target: SeriesTarget | null) => {
+    const ui = useCalendarUiStore.getState();
+    const nextView = ui.viewMode === 'rooms' ? 'week' : ui.viewMode;
+    ownWrite.current = { selectedDate: date, viewMode: nextView };
+    if (nextView !== ui.viewMode) ui.setViewMode(nextView);
+    ui.setSelectedDate(date);
+    setResolution({ kind: 'open', focus: next, date, target });
+  }, []);
 
   // A new focus clears the last notice.
   useEffect(() => {
     if (focus) setUnavailable(false);
   }, [focus]);
 
-  // Once the focused event is known, move to its date. A rooms view has no event popover, so it
-  // moves to the week view first.
+  // A resolution belongs to the focus that started it. Another focus, or none, drops it.
   useEffect(() => {
-    if (!focus || pending?.focus === focus) return;
+    setResolution((current) => (current?.focus === focus ? current : null));
+  }, [focus]);
+
+  // Once the focused event is known: a series master searches for its next live occurrence; any
+  // other event opens on its own day, or on today for a master the search cannot expand.
+  useEffect(() => {
+    if (!focus || resolvedFocus === focus) return;
     const event = eventQuery.data;
     if (!event || event.id !== focus.id) return;
-    const ui = useCalendarUiStore.getState();
-    const date =
-      focus.parentId === null && event.rrule
-        ? input.todayIso
-        : mapEventResponseToView(event, input.ianaTimeZone).date;
-    if (ui.viewMode === 'rooms') ui.setViewMode('week');
-    ui.setSelectedDate(date);
-    setPending({ focus, date });
-  }, [focus, eventQuery.data, pending, input.todayIso, input.ianaTimeZone]);
+    const isMaster = focus.parentId === null && Boolean(event.rrule);
+    const plan = isMaster ? planSeriesSearch(event, ianaTimeZone, todayIso) : null;
+    if (plan) {
+      const ui = useCalendarUiStore.getState();
+      ownWrite.current = { selectedDate: ui.selectedDate, viewMode: ui.viewMode };
+      setResolution({
+        kind: 'search',
+        focus,
+        plan,
+        step: 0,
+        fallbackDate: mapEventResponseToView(event, ianaTimeZone).date,
+      });
+      return;
+    }
+    const date = isMaster ? todayIso : mapEventResponseToView(event, ianaTimeZone).date;
+    openAt(focus, date, null);
+  }, [focus, resolvedFocus, eventQuery.data, todayIso, ianaTimeZone, openAt]);
 
-  // Open the row once the view shows the target date and its rows are loaded.
+  // One search window is loaded: the earliest live occurrence in it wins. Otherwise the next window
+  // is requested, and after the last window the series' last occurrence opens.
   useEffect(() => {
-    if (!pending || !input.eventsReady) return;
+    if (resolution?.kind !== 'search' || !searchReady || !searchData) return;
+    const rows = seriesRowsOf(
+      searchData.map((ev) => mapEventResponseToView(ev, ianaTimeZone)),
+      resolution.focus.id
+    );
+    const answer = earliestLiveRow(rows, todayIso);
+    if (answer) {
+      openAt(resolution.focus, answer.date, targetOf(answer));
+      return;
+    }
+    if (resolution.step + 1 < resolution.plan.windows) {
+      setResolution({ ...resolution, step: resolution.step + 1 });
+      return;
+    }
+    const last = resolution.plan.last;
+    if (last) openAt(resolution.focus, last.date, { id: resolution.focus.id, slotKey: last.key });
+    else openAt(resolution.focus, resolution.fallbackDate, null);
+  }, [resolution, searchReady, searchData, todayIso, ianaTimeZone, openAt]);
+
+  // Open the row once the view shows the target day and its rows are loaded.
+  useEffect(() => {
+    if (resolution?.kind !== 'open' || !eventsReady) return;
     const ui = useCalendarUiStore.getState();
-    if (ui.selectedDate !== pending.date) return;
-    const match = pickOccurrence(input.events, pending, ui.selectedDate, input.effectiveViewMode);
+    if (ui.selectedDate !== resolution.date) return;
+    const match = resolution.target
+      ? findTargetRow(seriesRowsOf(events, resolution.focus.id), resolution.target)
+      : pickOccurrence(events, resolution.focus, ui.selectedDate, effectiveViewMode);
     if (match) {
       if (!ui.layers[match.layer]) ui.toggleLayer(match.layer);
-      const key = popoverKeyFor(input.effectiveViewMode, match);
-      if (key) input.setSelectedEventKey(key);
+      const key = popoverKeyFor(effectiveViewMode, match);
+      if (key) setSelectedEventKey(key);
       // The week view hides other non-working days, so the next occurrence may have no column yet.
-      if (input.effectiveViewMode === 'week') ui.setSelectedDate(match.date);
+      if (effectiveViewMode === 'week') {
+        ownWrite.current = { ...ownWrite.current, selectedDate: match.date };
+        ui.setSelectedDate(match.date);
+      }
     }
     clearFocusEvent();
-    setPending(null);
-  }, [pending, input.eventsReady, input.events, input.effectiveViewMode, input.setSelectedEventKey, clearFocusEvent]);
+    setResolution(null);
+  }, [resolution, eventsReady, events, effectiveViewMode, setSelectedEventKey, clearFocusEvent]);
+
+  // The user moved the date or the view while the focus resolved: drop it, so nothing opens later.
+  useEffect(() => {
+    if (!resolution) return;
+    if (selectedDate === ownWrite.current.selectedDate && viewMode === ownWrite.current.viewMode) return;
+    setResolution(null);
+    clearFocusEvent();
+  }, [resolution, selectedDate, viewMode, clearFocusEvent]);
 
   // A deleted or hidden event: the server answers 404 or 403.
   useEffect(() => {
@@ -92,23 +188,23 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
       setUnavailable(true);
     }
     clearFocusEvent();
-    setPending(null);
+    setResolution(null);
   }, [focus, eventQuery.isError, eventQuery.error, clearFocusEvent]);
 
   return { unavailable, dismissUnavailable: () => setUnavailable(false) };
 }
 
 /**
- * The row to open: the focused event's own row, or for a series master the occurrence on the
- * selected date or else the next one in the loaded window.
+ * The row of one event by id on or after the selected day, earliest first. Used when the focus names
+ * an exact occurrence (its own id, cancelled or not) or a single event.
  */
 function pickOccurrence(
   events: readonly CalendarViewEvent[],
-  pending: { focus: CalendarFocusEvent; date: string },
+  focus: CalendarFocusEvent,
   selectedDate: string,
   view: CalendarViewMode
 ): CalendarViewEvent | null {
-  const rows = events.filter((ev) => ev.id === pending.focus.id);
+  const rows = events.filter((ev) => ev.id === focus.id);
   const onOrAfter = rows
     .filter((ev) => ev.date >= selectedDate)
     .sort((a, b) => (a.date === b.date ? a.startAt.localeCompare(b.startAt) : a.date.localeCompare(b.date)));
