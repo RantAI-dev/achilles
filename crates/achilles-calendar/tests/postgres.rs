@@ -47,6 +47,9 @@ mod cancelled_events;
 #[path = "postgres/series_noop_organizer.rs"]
 mod series_noop_organizer;
 
+#[path = "postgres/guest_room_booking_audit.rs"]
+mod guest_room_booking_audit;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
