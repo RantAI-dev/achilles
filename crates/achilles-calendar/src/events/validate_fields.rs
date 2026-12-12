@@ -148,7 +148,7 @@ fn check_conference_forgery_against(
     if val
         .as_object()
         .is_some_and(|map| map.contains_key("meetingId"))
-        && !allowed.iter().any(|value| *value == Some(val))
+        && !allowed.contains(&Some(val))
     {
         push_err(
             errors,
