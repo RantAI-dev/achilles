@@ -7,14 +7,15 @@ pub(crate) mod webhook;
 
 use std::sync::Arc;
 
-use achilles_calendar::PgConferenceSeries;
+use achilles_calendar::{PgConferenceSeries, PgLinkedMeetingReader};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::meetings::{
-    ConferenceProvisioner, ConferenceSeries, LiveMeetingAvailability, NoopConferenceProvisioner,
-    NoopConferenceSeries, NoopLiveMeetingAvailability,
+    ConferenceProvisioner, ConferenceSeries, LinkedMeetingReader, LiveMeetingAvailability,
+    NoopConferenceProvisioner, NoopConferenceSeries, NoopLiveMeetingAvailability,
 };
 use achilles_core::request_id::RequestId;
+use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_meetings::{
     Caller, MediaPlane, MeetingService, MeetingsConferenceProvisioner, PgLiveMeetingAvailability,
 };
@@ -22,7 +23,7 @@ use achilles_perm::PermissionService;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts};
 use axum::http::request::Parts;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::auth::{AuthState, Session};
 
@@ -73,13 +74,29 @@ impl MeetingsState {
     #[must_use]
     pub fn conference_provisioner(&self) -> Arc<dyn ConferenceProvisioner> {
         if self.has_media() {
-            Arc::new(MeetingsConferenceProvisioner::new(
-                self.pool.clone(),
-                self.web_origin.clone(),
-            ))
+            Arc::new(
+                MeetingsConferenceProvisioner::new(self.pool.clone(), self.web_origin.clone())
+                    .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
+            )
         } else {
             Arc::new(NoopConferenceProvisioner)
         }
+    }
+
+    /// The calendar reader the durable notice handler settles against.
+    #[must_use]
+    pub fn calendar_notice_reader(&self) -> Arc<dyn LinkedMeetingReader<PgConnection>> {
+        Arc::new(PgLinkedMeetingReader::new())
+    }
+
+    /// Registers the calendar notice handler on `registry`. `serve` calls this
+    /// whether or not a media plane is configured, so a cancel made with meetings
+    /// disabled still ends its meeting when the media plane returns.
+    pub(crate) fn register_calendar_notice_handler(
+        &self,
+        registry: JobRegistry,
+    ) -> Result<JobRegistry, JobRegistryError> {
+        achilles_meetings::register_calendar_notice_handler(registry, self.calendar_notice_reader())
     }
 
     /// Binds the calendar series lookup for the join gate: real when a media plane is
@@ -227,5 +244,17 @@ mod tests {
             .await
             .unwrap();
         assert!(!ended);
+
+        // Without a media plane the calendar notice handler is still registered,
+        // through the same call `serve` makes.
+        let registry = state
+            .register_calendar_notice_handler(achilles_db::jobs::JobRegistry::new())
+            .unwrap();
+        assert!(
+            registry
+                .handler(achilles_core::meetings::KIND_CALENDAR_NOTICE)
+                .is_some()
+        );
+        assert!(!prov.delivers());
     }
 }
