@@ -460,6 +460,20 @@ async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go
     .unwrap();
     let fanout = RecordingFanout::default();
 
+    let outcome = process_outbox_batch(&db.pool, &OutboxRouter::new(), &fanout, 100)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 2);
+    // The retry is due 1 s after the abort; a loaded machine can pass that before `drain`, and
+    // the poison row is then claimed again and sent a second time, which the at-least-once
+    // contract allows. Loosening the send assertion would give up the stream-order proof the
+    // name promises, so the retry is held back instead: `drain` claims only the row behind.
+    sqlx::query("UPDATE outbox_events SET available_at = now() + interval '1 hour' WHERE id = $1")
+        .bind(poison.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
     drain(&db.pool, &OutboxRouter::new(), &fanout).await;
 
     assert_eq!(sent_ids(&fanout), vec![poison.id, behind.id]);
