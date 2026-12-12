@@ -28,6 +28,7 @@ import { usePhoneOpenItem } from './phone/usePhoneOpenItem';
 import { usePhoneSwipeOpen } from './phone/usePhoneSwipeOpen';
 import { mobilePaneClasses } from './mobilePanes';
 import { setMailReaderOpen, useMailReaderOpen } from '../../modules/mail/mailReaderState';
+import { useTaskPageOpen } from '../../modules/tasks/taskPageState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
 import { TopBar } from './TopBar';
@@ -143,6 +144,7 @@ export const AchillesShell: React.FC = () => {
   usePhoneModuleMenu(isPhone, effectiveModule, sidebarOpen, setSidebarOpen);
   const composing = usePhoneComposing();
   const mailReaderOpen = useMailReaderOpen();
+  const taskPageOpen = useTaskPageOpen();
   const inDocs = effectiveAppMode === 'docs';
   // Compose belongs to Mail: left open elsewhere, it would keep the phone's tab bar hidden.
   useEffect(() => {
@@ -152,12 +154,13 @@ export const AchillesShell: React.FC = () => {
   useEffect(() => {
     if (inDocs || effectiveModule !== 'mail') setMailReaderOpen(false);
   }, [inDocs, effectiveModule]);
-  // An open conversation, meeting, email or new email is a full-screen page on a phone with its own back button.
+  // An open conversation, meeting, email, new email or task is a full-screen page on a phone with its own back button.
   const phoneDetail =
     !inDocs &&
     ((effectiveModule === 'chat' && openItem.chatConversationOpen) ||
       (effectiveModule === 'meetings' && openItem.meetingOpen) ||
-      (effectiveModule === 'mail' && (mailReaderOpen || composeMailOpen)));
+      (effectiveModule === 'mail' && (mailReaderOpen || composeMailOpen)) ||
+      (effectiveModule === 'tasks' && taskPageOpen));
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
   // The phone's top buttons float over the page; every page but Home's overview (whose art runs under them) starts below.
   const floatingTop = isPhone && !phoneDetail && (inDocs || effectiveModule !== 'home' || homeInConversation);
