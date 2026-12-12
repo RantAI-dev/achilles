@@ -9,8 +9,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::super::conference::{
-    PostCommitConference, achilles_meeting_id, prepare_in_place_conference,
-    prepare_split_conference,
+    PostCommitConference, achilles_meeting_id, prepare_split_conference,
 };
 use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
@@ -98,7 +97,8 @@ pub(super) async fn update_master_all(
         ));
     }
 
-    let follow_up = prepare_in_place_conference(master, &mut valid, attendees_changed);
+    strip_achilles_conference_for_ooo(&mut valid);
+    let follow_up = PostCommitConference::None;
 
     if let Some(team_id) = valid.team_id
         && (valid.team_id != master.team_id || valid.layer != master.layer)
