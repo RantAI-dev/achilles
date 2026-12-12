@@ -53,8 +53,16 @@ export function createDesktopAlerts(): DesktopAlerts {
     }
   }
 
+  function closeAll(): void {
+    for (const userId of [...byUser.keys()]) {
+      closeAllFor(userId);
+    }
+  }
+
   return {
     track(userId, stackKey, alert) {
+      // A reload or close must leave no OS alert behind. Adding the same listener twice does nothing.
+      if (typeof window !== 'undefined') window.addEventListener('pagehide', closeAll);
       let own = byUser.get(userId);
       if (own === undefined) {
         own = new Map();
@@ -75,11 +83,7 @@ export function createDesktopAlerts(): DesktopAlerts {
       }
     },
     closeAllFor,
-    closeAll() {
-      for (const userId of [...byUser.keys()]) {
-        closeAllFor(userId);
-      }
-    },
+    closeAll,
   };
 }
 
@@ -88,11 +92,6 @@ export function createDesktopAlerts(): DesktopAlerts {
  * logout path and `pagehide` all act on this one set.
  */
 export const desktopAlerts: DesktopAlerts = createDesktopAlerts();
-
-// A reload or close must leave no OS alert behind.
-if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => desktopAlerts.closeAll());
-}
 
 export interface LogoutBusOptions {
   /** Defaults to a real BroadcastChannel on the tab-presence bus; tests inject a fake bus. */
