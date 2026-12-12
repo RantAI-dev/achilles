@@ -1,7 +1,7 @@
 // Whether a validated series edit changes anything: the no-op match for a series patch and the
 // attendee set helpers it compares with.
 import { type CalendarEventRecord } from '../calendarStore';
-import type { ValidatedEventData } from './calendarEventsValidate';
+import { sameConference, type ValidatedEventData } from './calendarEventsValidate';
 
 /** The non-organizer attendee user ids of a record, as a set. */
 export const nonOrganizerAttendeeIds = (ev: CalendarEventRecord): Set<string> =>
@@ -28,7 +28,7 @@ export function validatedMatches(base: CalendarEventRecord, v: ValidatedEventDat
     base.color === v.color &&
     base.roomId === v.roomId &&
     base.agendaDocId === v.agendaDocId &&
-    JSON.stringify(base.conference) === JSON.stringify(v.conference) &&
+    sameConference(base.conference, v.conference) &&
     base.isAllDay === v.isAllDay &&
     base.startLocal === v.startLocal &&
     base.timeZone === v.timeZone &&

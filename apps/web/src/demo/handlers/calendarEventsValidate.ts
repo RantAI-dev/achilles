@@ -143,6 +143,26 @@ export interface RawEventInput {
   endOn: unknown;
 }
 
+/** Whether a conference value names an Achilles meeting, as the server reads it. */
+export function isAchillesConference(conf: Record<string, unknown> | null | undefined): boolean {
+  return !!conf && conf.provider === 'achilles' && typeof conf.meetingId === 'string';
+}
+
+/** Whole-object JSON equality, without depending on key order: the server compares conference objects as values. */
+export function sameConference(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameConference(v, b[i]));
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  return (
+    keysA.length === keysB.length &&
+    keysA.every((k) => Object.hasOwn(b, k) && sameConference((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+  );
+}
+
 function pushErr(map: Map<string, FieldError>, field: string, code: string, message: string): void {
   if (!map.has(field)) {
     map.set(field, fieldError(field, code, message));
@@ -338,6 +358,8 @@ export function validateEventInput(
       conference = raw.conference as Record<string, unknown>;
     }
   }
+  // An out-of-office event has no Achilles meeting; another provider's link stays.
+  if (kind === 'ooo' && isAchillesConference(conference)) conference = null;
 
   // Reminders are series-wide minutes before start. Out-of-office never reminds.
   let reminderMinutes: number | null = null;
