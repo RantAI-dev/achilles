@@ -1,4 +1,4 @@
-import { canonicalRule, parseRule, type SeriesStart } from '../../lib/rrule';
+import { canonicalRule, expandRule, parseRule, type SeriesStart } from '../../lib/rrule';
 import { RULE_MESSAGES, isoWeekdayOf, seriesStartDate } from './recurrenceRule';
 import { addDays, daysBetween } from './seriesStartShift';
 
@@ -156,7 +156,6 @@ export function allStartAdjustmentForRule(args: {
 
   if (freq === 'MONTHLY' && parts.has('BYMONTHDAY') && !parts.has('BYDAY')) {
     const days = (parts.get('BYMONTHDAY') as string).split(',').map(Number);
-    if (new Set(days).size < 2) return { kind: 'keep' };
     const occurrenceDay = Number(args.occurrenceDate.slice(8, 10));
     if (!days.includes(occurrenceDay)) return { kind: 'refuse', message: REFUSE_MESSAGE };
     const newDay = Number(args.formDate.slice(8, 10));
@@ -183,11 +182,41 @@ export function effectiveRuleForScope(args: {
   ruleChanged: boolean;
   occurrenceStart: SeriesStart | null;
   effectiveStart: SeriesStart | null;
+  /** For "following": the tail keeps only the occurrences from the opened one on, as the server inherits it. */
+  following?: { masterStart: SeriesStart; instanceKey: string } | null;
 }): { rule: string | null; refuse: string | null } {
   if (args.ruleChanged || !args.storedRule) return { rule: args.builtRule, refuse: null };
   if (!args.occurrenceStart || !args.effectiveStart) return { rule: null, refuse: null };
   const shifted = shiftRuleForStart(args.storedRule, args.occurrenceStart, args.effectiveStart);
-  if (shifted.kind === 'shifted') return { rule: shifted.rule, refuse: null };
+  if (shifted.kind === 'shifted') {
+    if (!args.following) return { rule: shifted.rule, refuse: null };
+    const before = occurrencesBefore(args.storedRule, args.following.masterStart, args.following.instanceKey);
+    if (before === null) return { rule: shifted.rule, refuse: null };
+    const parts = ruleParts(shifted.rule);
+    const count = Number(parts.get('COUNT'));
+    if (!Number.isInteger(count) || count - before < 1) return { rule: null, refuse: REFUSE_MESSAGE };
+    return { rule: rebuildRule(parts, { COUNT: String(count - before) }), refuse: null };
+  }
   if (shifted.kind === 'refuse') return { rule: null, refuse: shifted.message };
   return { rule: null, refuse: null };
+}
+
+/**
+ * How many occurrences of `storedRule` from `masterStart` fall before `instanceKey`. Cancelled and
+ * moved occurrences are occurrences of the expansion, as on the server. Null when the rule has no
+ * COUNT (UNTIL never shrinks) or cannot be read.
+ */
+function occurrencesBefore(storedRule: string, masterStart: SeriesStart, instanceKey: string): number | null {
+  const parsed = parseRule(storedRule, masterStart, false, 'stored');
+  if (!parsed.ok || parsed.rule.count === null) return null;
+  const occurrences = expandRule(parsed.rule, masterStart);
+  if (masterStart.kind === 'timed') {
+    const boundary = Date.parse(instanceKey);
+    if (Number.isNaN(boundary)) return null;
+    return occurrences.filter((occurrence) => 'startAt' in occurrence && Date.parse(occurrence.startAt) < boundary).length;
+  }
+  const boundaryMs = Date.parse(instanceKey);
+  if (Number.isNaN(boundaryMs)) return null;
+  const boundary = new Date(boundaryMs).toISOString().slice(0, 10);
+  return occurrences.filter((occurrence) => 'startOn' in occurrence && occurrence.startOn < boundary).length;
 }
