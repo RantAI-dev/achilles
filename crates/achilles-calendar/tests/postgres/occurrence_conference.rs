@@ -26,6 +26,11 @@ pub(crate) enum ProvisionCall {
         org_id: Uuid,
         meeting_id: Uuid,
     },
+    EventCancelled {
+        #[allow(dead_code, reason = "recorded for call inspection")]
+        org_id: Uuid,
+        meeting_id: Uuid,
+    },
 }
 
 pub(crate) struct FakeProvisioner {
@@ -82,6 +87,20 @@ impl ConferenceProvisioner for FakeProvisioner {
                 .lock()
                 .unwrap()
                 .push(ProvisionCall::Cancel { org_id, meeting_id });
+            Ok(())
+        })
+    }
+
+    fn event_cancelled<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(ProvisionCall::EventCancelled { org_id, meeting_id });
             Ok(())
         })
     }
@@ -1284,7 +1303,7 @@ async fn dropping_with_all_from_a_single_event_or_by_cancelling_still_cancels_on
         [ProvisionCall::Cancel { meeting_id, .. }] if *meeting_id == single_meeting
     ));
 
-    // Cancelling the series.
+    // Cancelling the series calls event_cancelled, not cancel.
     let (master3, _conf3, meeting3) =
         linked_series(&svc, &owner, vec![att.user_id.to_string()]).await;
     fake.clear_calls();
@@ -1300,7 +1319,7 @@ async fn dropping_with_all_from_a_single_event_or_by_cancelling_still_cancels_on
     .unwrap();
     assert!(matches!(
         fake.calls().as_slice(),
-        [ProvisionCall::Cancel { meeting_id, .. }] if *meeting_id == meeting3
+        [ProvisionCall::EventCancelled { meeting_id, .. }] if *meeting_id == meeting3
     ));
 }
 

@@ -944,6 +944,10 @@ enum ProvisionCall {
         #[allow(dead_code, reason = "recorded for call inspection")] ProvisionConferenceRequest,
     ),
     Cancel {
+        #[allow(dead_code, reason = "recorded for call inspection")]
+        meeting_id: Uuid,
+    },
+    EventCancelled {
         meeting_id: Uuid,
     },
 }
@@ -989,12 +993,26 @@ impl ConferenceProvisioner for FakeProvisioner {
             Ok(())
         })
     }
+
+    fn event_cancelled<'a>(
+        &'a self,
+        _org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(ProvisionCall::EventCancelled { meeting_id });
+            Ok(())
+        })
+    }
 }
 
 #[tokio::test]
-async fn cancelling_a_single_and_a_series_ends_their_meeting_so_join_is_refused() {
-    // Ending the meeting through the provisioner is what makes the meetings
-    // service refuse a join token for it afterwards (its status is ended).
+async fn cancelling_a_single_and_a_series_calls_event_cancelled_on_their_meeting() {
+    // A whole-event cancel reaches the meeting through event_cancelled: an idle
+    // meeting ends at once, a live one finishes and then ends for good.
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let fake = Arc::new(FakeProvisioner {
@@ -1019,7 +1037,7 @@ async fn cancelling_a_single_and_a_series_ends_their_meeting_so_join_is_refused(
     svc.cancel(&owner, single.id).await.unwrap();
     assert!(matches!(
         &fake.calls.lock().unwrap()[..],
-        [ProvisionCall::Cancel { meeting_id: m }] if *m == meeting_id
+        [ProvisionCall::EventCancelled { meeting_id: m }] if *m == meeting_id
     ));
 
     let master = svc
@@ -1040,7 +1058,7 @@ async fn cancelling_a_single_and_a_series_ends_their_meeting_so_join_is_refused(
         .unwrap();
     assert!(matches!(
         &fake.calls.lock().unwrap()[..],
-        [ProvisionCall::Cancel { meeting_id: m }] if *m == meeting_id
+        [ProvisionCall::EventCancelled { meeting_id: m }] if *m == meeting_id
     ));
 
     db.finish().await;

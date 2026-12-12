@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::super::conference::{achilles_meeting_id, cancel_quietly};
+use super::super::conference::{achilles_meeting_id, event_cancelled_quietly};
 use super::super::error::CalendarError;
 use super::super::rrule::{expand, index_of_instance_key};
 use super::super::service::EventService;
@@ -86,7 +86,18 @@ pub(crate) async fn cancel_scoped_once(
     let parsed_scope = validate_cancel_target(&row, target)?;
 
     if row.cancelled_at.is_some() || master_row.cancelled_at.is_some() {
+        // A repeated whole-event cancel reaches the meeting again, because the first
+        // post-commit call may have failed after being only logged. When only the addressed
+        // occurrence is cancelled (the master still stands) nothing is called.
+        let repeated_meeting_id = if master_row.cancelled_at.is_some() {
+            achilles_meeting_id(master_row.conference.as_ref())
+        } else {
+            None
+        };
         tx.commit().await?;
+        if let Some(meeting_id) = repeated_meeting_id {
+            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+        }
         return Ok(());
     }
 
@@ -158,7 +169,7 @@ pub(crate) async fn cancel_scoped_once(
 
         tx.commit().await?;
         if let Some(meeting_id) = achilles_meeting_id(row.conference.as_ref()) {
-            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
         }
         return Ok(());
     }
@@ -175,7 +186,7 @@ pub(crate) async fn cancel_scoped_once(
         .await?;
         tx.commit().await?;
         if let Some(meeting_id) = achilles_meeting_id(master_row.conference.as_ref()) {
-            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
         }
         return Ok(());
     }
@@ -220,7 +231,7 @@ pub(crate) async fn cancel_scoped_once(
         .await?;
         tx.commit().await?;
         if let Some(meeting_id) = achilles_meeting_id(master_row.conference.as_ref()) {
-            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
         }
         return Ok(());
     }
