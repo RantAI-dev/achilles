@@ -100,6 +100,13 @@
   --sidebar-accent-foreground: #1c1c1c;
   --sidebar-border: #eaeaea;
   --sidebar-ring: #050a30;
+  /* The theme picker's little screens draw each theme as it looks, so these stay the same in dark mode. */
+  --pv-light: #ffffff;
+  --pv-light-ink: #e8ebf0;
+  --pv-light-line: #e6e9ee;
+  --pv-dark: #141824;
+  --pv-dark-ink: #2a3040;
+  --pv-dark-bar: #232838;
 }
 
 .dark {
