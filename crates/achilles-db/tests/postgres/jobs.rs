@@ -240,8 +240,8 @@ async fn effects(pool: &PgPool, job_id: Uuid) -> i64 {
 }
 
 /// `run_at - updated_at` in seconds: `run_at` counts from `clock_timestamp()` when the retry was
-/// written and `updated_at` is `now()` when the claim began, so this is the handler's run time
-/// plus its backoff, whatever happens after the write.
+/// written and `updated_at` is `now()` when the claim began, so this is at least the handler's run
+/// time plus its backoff, and a pause after the write does not change it.
 async fn retry_delay_secs(pool: &PgPool, id: Uuid) -> f64 {
     sqlx::query_scalar(
         "SELECT extract(epoch FROM run_at - updated_at)::float8 FROM scheduled_jobs WHERE id = $1",
@@ -414,9 +414,11 @@ async fn a_retryable_error_backs_off_and_fails_at_ten_attempts() {
     );
     let (status, attempts, has_error, wait) = job_state(&db.pool, id).await;
     assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
+    // At least 1 s from the write, and at most 1 s from any later moment, however slow the machine.
+    let delay_secs = retry_delay_secs(&db.pool, id).await;
     assert!(
-        (0.5..=1.5).contains(&wait),
-        "first retry waits 1 s, got {wait}"
+        delay_secs >= 1.0 && wait <= 1.0,
+        "first retry waits 1 s, got {delay_secs} s stored and {wait} s left"
     );
 
     sqlx::query("UPDATE scheduled_jobs SET attempts = 9, run_at = now() - interval '1 second' WHERE id = $1")
@@ -449,7 +451,7 @@ async fn a_retry_waits_its_backoff_from_when_the_handler_finished() {
     // The stored pair reads run time plus backoff: the 1.5 s sleep plus 1 s, or more on a slow
     // machine. Measured from the claim it would read 1 s, and with no backoff about 1.5 s.
     let delay_secs = retry_delay_secs(&db.pool, job).await;
-    assert!(delay_secs > 2.0, "the retry delay is {delay_secs} s");
+    assert!(delay_secs > 2.4, "the retry delay is {delay_secs} s");
     // The retry is due about a second after the write; a loaded machine can pass that before the
     // next claim, so hold it back before expecting no due job.
     sqlx::query("UPDATE scheduled_jobs SET run_at = now() + interval '1 hour' WHERE id = $1")
@@ -499,11 +501,10 @@ async fn a_handler_past_its_time_limit_is_retried_with_backoff() {
         ("test.dropped_sql", Act::DroppedInSql),
     ]);
 
-    // The stored delay is run time plus the 1 s backoff. Each handler's run time has a floor
-    // (its time limit plus the drop grace, its statement timeout, or its sleep plus its
-    // statement timeout), and each bound below sits half a second under the delay that floor
-    // implies; with no backoff the delay would read the run time alone, under that bound.
-    for (job, min_delay_secs) in [(outside, 2.5), (inside, 1.5), (dropped, 3.0)] {
+    // The stored delay is at least the run time plus the 1 s backoff. The run times are 2 s (time
+    // limit plus drop grace), 1 s (statement timeout) and 2.5 s (sleep plus statement timeout).
+    // Each bound sits 0.1 s under the sum, so a missing backoff falls 0.9 s short of it.
+    for (job, min_delay_secs) in [(outside, 2.9), (inside, 1.9), (dropped, 3.4)] {
         let started = std::time::Instant::now();
         assert_eq!(
             run_due_job(&db.pool, &reg).await.unwrap(),
@@ -589,12 +590,10 @@ async fn a_handler_that_swallows_an_sql_error_is_retried_and_does_not_block_othe
         run_due_job(&db.pool, &reg).await.unwrap(),
         Some(JobOutcome::Retried)
     );
-    let (status, attempts, has_error, wait) = job_state(&db.pool, poison).await;
+    let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
     assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
-    assert!(
-        wait > 0.0,
-        "the retry waits, so the next claim is another job"
-    );
+    assert!(retry_delay_secs(&db.pool, poison).await >= 1.0);
+    // `fine` was due first, so the next claim takes it even when the retry is due again.
 
     assert_eq!(
         run_due_job(&db.pool, &reg).await.unwrap(),
@@ -670,10 +669,10 @@ async fn a_job_that_fails_after_its_caller_is_dropped_still_records_an_attempt()
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let (status, attempts, has_error, wait) = job_state(&db.pool, poison).await;
+        let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
         if attempts == 1 {
             assert_eq!((status.as_str(), has_error), ("pending", true));
-            assert!(wait > 0.0);
+            assert!(retry_delay_secs(&db.pool, poison).await >= 1.0);
             break;
         }
         assert!(
@@ -708,12 +707,10 @@ async fn a_job_whose_commit_fails_records_an_attempt_and_does_not_block_other_or
         run_due_job(&db.pool, &reg).await.unwrap(),
         Some(JobOutcome::Retried)
     );
-    let (status, attempts, has_error, wait) = job_state(&db.pool, poison).await;
+    let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
     assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
-    assert!(
-        wait > 0.0,
-        "the retry waits, so the next claim is another job"
-    );
+    assert!(retry_delay_secs(&db.pool, poison).await >= 1.0);
+    // `fine` was due first, so the next claim takes it even when the retry is due again.
 
     assert_eq!(
         run_due_job(&db.pool, &reg).await.unwrap(),
