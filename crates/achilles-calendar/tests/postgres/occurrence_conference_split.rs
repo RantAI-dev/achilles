@@ -333,6 +333,7 @@ async fn operations_on_one_series_leave_another_series_conferences_byte_for_byte
                 meeting_id == touched_meeting || meeting_id == new_meeting,
                 "cancel outside the touched series: {call:?}"
             ),
+            ProvisionCall::EventCancelled { .. } => panic!("no event was cancelled: {call:?}"),
         }
     }
 
