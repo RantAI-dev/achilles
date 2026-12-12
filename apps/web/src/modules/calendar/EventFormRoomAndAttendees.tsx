@@ -32,6 +32,8 @@ interface EventFormRoomAndAttendeesProps {
   attendeeIds: readonly string[];
   onToggleAttendee: (uid: string) => void;
   attendeeWarnings: readonly string[];
+  /** The stored attendees a guest keeps as they are; shown read-only, with nothing to toggle. */
+  existingAttendees?: readonly { userId: string; displayName: string }[];
 }
 
 export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps> = ({
@@ -56,10 +58,30 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
   attendeeIds,
   onToggleAttendee,
   attendeeWarnings,
+  existingAttendees,
 }) => {
   const [galleryRoom, setGalleryRoom] = useState<RoomResponse | null>(null);
 
-  if (isGuest) return null;
+  if (isGuest) {
+    if (!existingAttendees || existingAttendees.length === 0) return null;
+    return (
+      <div className="space-y-2">
+        <span className="text-xs font-medium text-foreground tabular-nums block">
+          Attendees ({existingAttendees.length})
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {existingAttendees.map((a) => (
+            <span
+              key={a.userId}
+              className="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground"
+            >
+              {a.displayName}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
