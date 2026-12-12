@@ -1584,3 +1584,164 @@ async fn a_failing_provisioner_leaves_no_exception_row_and_no_link() {
     assert_eq!(meetings, 0);
     db.finish().await;
 }
+
+/// Pauses the first provision of an occurrence call for `keys[1]` and returns the spawned
+/// call: the test commits its racing write between the pause and the release.
+async fn racing_call_paused_at_provision(
+    fx: &Fixture,
+) -> tokio::task::JoinHandle<Result<achilles_calendar::CalendarEvent, CalendarError>> {
+    fx.gate.pause_provision_at.store(1, Ordering::SeqCst);
+    let calendar = fx.calendar.clone();
+    let caller = fx.calendar_caller.clone();
+    let master_id = fx.master_id;
+    let key = fx.keys[1].clone();
+    let racing = tokio::spawn(async move {
+        calendar
+            .add_occurrence_conference(&caller, master_id, Some(&key))
+            .await
+    });
+    wait_entered(&fx.gate.entered_provision, "the provision to pause").await;
+    racing
+}
+
+/// A `this` edit that stores the virtual occurrence while the provision is paused moves
+/// the occurrence under a row id the racing call never chose: its meeting must end up on
+/// the row that stores the link, and the orphan provisioned first must not stay open.
+#[tokio::test]
+async fn a_this_edit_racing_the_occurrence_provision_keeps_the_meeting_on_the_stored_row() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    let racing = racing_call_paused_at_provision(&fx).await;
+
+    fx.patch_this(
+        1,
+        UpdateEvent {
+            title: Some(Some("Rotation handover, room 4".to_owned())),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    fx.gate.release_provision.notify_one();
+    let on = bounded("the racing call", racing).await.unwrap().unwrap();
+    let own = meeting_id_of(&on.conference).expect("own meeting");
+    let row: Uuid = sqlx::query_scalar(
+        "SELECT id FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 AND recurrence_instance_start = $3::timestamptz",
+    )
+    .bind(fx.org)
+    .bind(fx.master_id)
+    .bind(&fx.keys[1])
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(on.id, row, "the racing call answers the stored row");
+    let meeting_row: Uuid =
+        sqlx::query_scalar("SELECT calendar_event_id FROM meetings WHERE id = $1")
+            .bind(own)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        meeting_row, row,
+        "the meeting belongs to the row that stores it"
+    );
+    assert_eq!(
+        on.conference
+            .as_ref()
+            .and_then(|c| c.get("occurrenceEventId")),
+        Some(&serde_json::Value::String(row.to_string()))
+    );
+
+    fx.join(fx.attendee, OrgRole::Member, own).await.unwrap();
+    fx.patch_this(
+        1,
+        UpdateEvent {
+            attendee_ids: Some(Some(vec![])),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(!fx.participants_of(own).await.contains(&fx.attendee));
+
+    let linked = fx
+        .calendar
+        .add_conference(&fx.calendar_caller, fx.master_id)
+        .await
+        .unwrap();
+    let series = meeting_id_of(&linked.conference).expect("series meeting");
+    assert_eq!(
+        fx.links().await,
+        vec![
+            Some(series),
+            Some(own),
+            Some(series),
+            Some(series),
+            Some(series)
+        ]
+    );
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
+        .bind(fx.org)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let open: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1 AND status <> 'ended'")
+            .bind(fx.org)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (total, open),
+        (3, 2),
+        "the meeting provisioned first was cancelled"
+    );
+    db.finish().await;
+}
+
+/// An `all` edit that moves the zone while the provision is paused must not let the
+/// stored occurrence row carry the pre-edit wall clock: the occurrence read under the
+/// lock is the one stored, and the occurrence keeps its absolute time.
+#[tokio::test]
+async fn an_all_zone_edit_racing_the_occurrence_provision_stores_the_locked_wall_clock() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    let racing = racing_call_paused_at_provision(&fx).await;
+
+    let wall: String = sqlx::query_scalar(
+        "SELECT to_char($1::timestamptz AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD\"T\"HH24:MI:SS')",
+    )
+    .bind(&fx.keys[0])
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    bounded(
+        "the all edit",
+        fx.calendar.update(
+            &fx.calendar_caller,
+            fx.master_id,
+            UpdateEvent {
+                edit_scope: Some("all".to_owned()),
+                start_local: Some(Some(wall)),
+                time_zone: Some(Some("Asia/Jakarta".to_owned())),
+                ..Default::default()
+            },
+        ),
+    )
+    .await
+    .unwrap();
+
+    fx.gate.release_provision.notify_one();
+    let on = bounded("the racing call", racing).await.unwrap().unwrap();
+    let expected_wall: String = sqlx::query_scalar(
+        "SELECT to_char($1::timestamptz AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD\"T\"HH24:MI:SS')",
+    )
+    .bind(&fx.keys[1])
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(on.start_at, fx.keys[1], "the occurrence keeps its time");
+    assert_eq!(on.time_zone.as_deref(), Some("Asia/Jakarta"));
+    assert_eq!(on.start_local.as_deref(), Some(expected_wall.as_str()));
+    db.finish().await;
+}
