@@ -1,8 +1,9 @@
 //! Outbox retry timing and batch isolation: a retry's backoff counts from the failure, not from
-//! the start of the claiming transaction, a row that breaks its batch (a panic, or an error
-//! that leaves the transaction unusable) is isolated by the next batches, so a healthy batch-mate
-//! is delivered at most twice in total instead of once per poison attempt, and the batches the
-//! isolation cuts drain at once instead of one row per poll interval.
+//! the start of the claiming transaction; a row that breaks its batch (a panic, or an error
+//! that leaves the transaction unusable) is remembered in memory and processed alone by later
+//! batches, so a healthy batch-mate is delivered at most twice in total instead of once per
+//! poison attempt; rows that merely failed with an ordinary error are not cut, so a backlog of
+//! due retries drains at batch speed; and a batch that cannot record anything does not spin.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use achilles_db::BoxFuture;
 use achilles_db::outbox::{
     ClaimedOutboxRow, Delivery, DeliveryMode, NewOutboxEvent, OutboxAggregateHandler, OutboxError,
-    OutboxRouter, process_outbox_batch, run_dispatcher,
+    OutboxRouter, SetAside, process_outbox_batch, process_outbox_batch_with, run_dispatcher,
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
@@ -193,8 +194,17 @@ fn panicking_row(id: Uuid, org: Uuid) -> NewOutboxEvent {
     )
 }
 
-/// Makes `ids` claimable again at once, as the backoff expiring would. `available_at = now()`
-/// stays after `created_at`, so a row the dispatcher retried keeps that history.
+/// The set-aside tests share across batches, as `run_dispatcher` keeps one: batch-breaker
+/// memory lives in it, so a row that broke one batch is remembered by the next.
+fn shared_set_aside() -> SetAside {
+    SetAside::with_backoff(
+        Duration::from_secs(60),
+        Duration::from_secs(600),
+        Arc::new(Instant::now),
+    )
+}
+
+/// Makes `ids` claimable again at once, as the backoff expiring would.
 async fn make_due(pool: &PgPool, ids: &[Uuid]) {
     sqlx::query(
         "UPDATE outbox_events SET available_at = now() \
@@ -207,19 +217,19 @@ async fn make_due(pool: &PgPool, ids: &[Uuid]) {
 }
 
 /// Runs one batch per round until every poison row is `failed`, making each due again before
-/// every batch so no test sleeps out a real backoff. One batch per round is the loaded-machine
-/// shape: each batch starts only after the poison row's backoff has elapsed, so the poison row
-/// is claimed together with its rolled-back batch-mates again and again instead of the
-/// batch-mates slipping out alone during the backoff window.
+/// every batch so no test sleeps out a real backoff. All rounds share one `SetAside`, as
+/// `run_dispatcher` keeps one, so a row that broke a batch is remembered and processed alone
+/// in the rounds after its discovery batch instead of rolling its batch-mates back each time.
 async fn run_until_failed(
     pool: &PgPool,
     router: &OutboxRouter,
     fanout: &RecordingFanout,
     poison: &[Uuid],
 ) {
+    let mut set_aside = shared_set_aside();
     for _ in 0..60 {
         make_due(pool, poison).await;
-        process_outbox_batch(pool, router, fanout, 100)
+        process_outbox_batch_with(pool, router, fanout, 100, &mut set_aside)
             .await
             .unwrap();
         let mut all_failed = true;
@@ -232,7 +242,7 @@ async fn run_until_failed(
             // A few more batches publish whatever the failing batches left behind.
             for _ in 0..20 {
                 make_due(pool, poison).await;
-                if !process_outbox_batch(pool, router, fanout, 100)
+                if !process_outbox_batch_with(pool, router, fanout, 100, &mut set_aside)
                     .await
                     .unwrap()
                     .progressed()
@@ -262,6 +272,18 @@ fn assert_delivered_at_most_twice(sent: &[Uuid], id: Uuid, label: &str) {
     );
 }
 
+/// The first delivery of each `expected` row appears in `expected` order: per-aggregate order
+/// holds even though a rolled-back row is delivered again.
+fn assert_first_delivery_order(sent: &[Uuid], expected: &[Uuid]) {
+    let mut firsts: Vec<Uuid> = Vec::new();
+    for id in sent {
+        if expected.contains(id) && !firsts.contains(id) {
+            firsts.push(*id);
+        }
+    }
+    assert_eq!(firsts, expected, "first deliveries keep id order");
+}
+
 #[tokio::test]
 async fn a_healthy_row_around_a_panicking_row_is_delivered_at_most_twice() {
     let db = TestDb::new().await;
@@ -281,6 +303,7 @@ async fn a_healthy_row_around_a_panicking_row_is_delivered_at_most_twice() {
     let sent = sent_ids(&fanout);
     assert_delivered_at_most_twice(&sent, before.id, "the row before the poison row");
     assert_delivered_at_most_twice(&sent, after.id, "the row after the poison row");
+    assert_first_delivery_order(&sent, &[before.id, after.id]);
     assert_eq!(count_of(&sent, poison.id), 0, "the panic sends nothing");
     assert_eq!(row_state(&db.pool, before.id).await.0, "published");
     assert_eq!(row_state(&db.pool, after.id).await.0, "published");
@@ -292,6 +315,10 @@ async fn a_healthy_row_around_a_panicking_row_is_delivered_at_most_twice() {
     db.finish().await;
 }
 
+/// Bound with two breakers in one stream: still at most twice per healthy row. A healthy row
+/// is rolled back only by the first breaker behind it that discovers it; once that breaker is
+/// remembered it is processed alone, so the row is sent once more when it publishes, and a
+/// later breaker never shares the row's publishing batch.
 #[tokio::test]
 async fn two_panicking_rows_in_one_batch_leave_healthy_rows_delivered_at_most_twice() {
     let db = TestDb::new().await;
@@ -325,6 +352,7 @@ async fn two_panicking_rows_in_one_batch_leave_healthy_rows_delivered_at_most_tw
         assert_delivered_at_most_twice(&sent, row.id, label);
         assert_eq!(row_state(&db.pool, row.id).await.0, "published");
     }
+    assert_first_delivery_order(&sent, &[before.id, middle.id, after.id]);
     for row in [&poison_one, &poison_two] {
         assert_eq!(count_of(&sent, row.id), 0, "a panic sends nothing");
         assert_eq!(
@@ -361,10 +389,11 @@ async fn a_panicking_row_that_recovers_on_its_second_try_is_published() {
         .register(Arc::new(FlakyPanicHandler(AtomicUsize::new(0))))
         .unwrap();
     let fanout = RecordingFanout::default();
+    let mut set_aside = shared_set_aside();
 
     for _ in 0..10 {
         make_due(&db.pool, &[recovering.id]).await;
-        process_outbox_batch(&db.pool, &router, &fanout, 100)
+        process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
             .await
             .unwrap();
         let mut all_published = true;
@@ -381,6 +410,7 @@ async fn a_panicking_row_that_recovers_on_its_second_try_is_published() {
     let sent = sent_ids(&fanout);
     assert_delivered_at_most_twice(&sent, before.id, "the row before the recovering row");
     assert_delivered_at_most_twice(&sent, after.id, "the row after the recovering row");
+    assert_first_delivery_order(&sent, &[before.id, recovering.id, after.id]);
     assert_eq!(
         count_of(&sent, recovering.id),
         1,
@@ -446,6 +476,7 @@ async fn a_row_that_breaks_the_batch_transaction_leaves_healthy_rows_delivered_a
     let sent = sent_ids(&fanout);
     assert_delivered_at_most_twice(&sent, before.id, "the row before the breaking row");
     assert_delivered_at_most_twice(&sent, after.id, "the row after the breaking row");
+    assert_first_delivery_order(&sent, &[before.id, poison.id, after.id]);
     assert_eq!(
         count_of(&sent, poison.id),
         10,
@@ -461,17 +492,279 @@ async fn a_row_that_breaks_the_batch_transaction_leaves_healthy_rows_delivered_a
     db.finish().await;
 }
 
+/// 300 rows that already failed ordinarily once (attempts 1, due again) ahead of 10 fresh
+/// rows: ordinary retries are not batch breakers, so no batch is cut before them. All 310 rows
+/// drain in 4 batches of 100 and the first fresh row publishes in batch 4, instead of one
+/// retried row per batch with fresh rows waiting behind all 300.
 #[tokio::test]
-async fn a_dispatcher_drains_cut_batches_without_a_poll_sleep_between_them() {
+async fn many_due_ordinary_retries_drain_at_batch_speed_with_fresh_rows_behind_them() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let base = Uuid::now_v7();
+    let mut retried = Vec::new();
+    for seq in 0..300usize {
+        let ev = with_id(
+            targeted(org, user, stream, seq),
+            id_after(base, seq as u128),
+        );
+        insert(&db.pool, &ev).await;
+        retried.push(ev.id);
+    }
+    sqlx::query(
+        "UPDATE outbox_events \
+         SET attempts = 1, created_at = now() - interval '2 minutes', \
+             available_at = now() - interval '1 minute' \
+         WHERE id = ANY($1)",
+    )
+    .bind(retried.clone())
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let mut fresh = Vec::new();
+    for seq in 300..310usize {
+        let ev = with_id(
+            targeted(org, user, stream, seq),
+            id_after(base, seq as u128),
+        );
+        insert(&db.pool, &ev).await;
+        fresh.push(ev.id);
+    }
+    let fanout = RecordingFanout::default();
+
+    let mut first_fresh_batch = None;
+    let mut batches = 0_usize;
+    while batches < 20 {
+        process_outbox_batch(&db.pool, &OutboxRouter::new(), &fanout, 100)
+            .await
+            .unwrap();
+        batches += 1;
+        if first_fresh_batch.is_none() && row_state(&db.pool, fresh[0]).await.0 == "published" {
+            first_fresh_batch = Some(batches);
+        }
+        let published: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM outbox_events WHERE id = ANY($1) AND status = 'published'",
+        )
+        .bind(retried.iter().chain(&fresh).copied().collect::<Vec<_>>())
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        if published as usize == retried.len() + fresh.len() {
+            break;
+        }
+    }
+
+    assert!(
+        batches <= 5,
+        "310 due rows took {batches} batches, near rows/100 means at most 5"
+    );
+    assert!(
+        matches!(first_fresh_batch, Some(1..=4)),
+        "first fresh row published in batch {first_fresh_batch:?}, about batch 4"
+    );
+    assert_eq!(
+        sent_ids(&fanout).len(),
+        310,
+        "every row delivered exactly once"
+    );
+    db.finish().await;
+}
+
+/// `[healthy, poison]`: the healthy row is sent in the discovery batch and rolled back with
+/// it, so its outcome was not written and the batch reports work left over. The next batch,
+/// with the poison row due again, cuts before the remembered breaker and publishes it.
+#[tokio::test]
+async fn an_abandoned_batch_reports_its_rolled_back_rows_as_left_over() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let base = Uuid::now_v7();
+    let healthy = with_id(targeted(org, user, stream, 0), id_after(base, 0));
+    let poison = panicking_row(id_after(base, 1), org);
+    insert(&db.pool, &healthy).await;
+    insert(&db.pool, &poison).await;
+    let fanout = RecordingFanout::default();
+    let mut set_aside = shared_set_aside();
+
+    let outcome =
+        process_outbox_batch_with(&db.pool, &panic_router(), &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+    assert_eq!(outcome.claimed, 2);
+    assert!(
+        outcome.has_more,
+        "the rolled-back healthy row is left over, so the next batch runs at once"
+    );
+
+    make_due(&db.pool, &[poison.id]).await;
+    process_outbox_batch_with(&db.pool, &panic_router(), &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        row_state(&db.pool, healthy.id).await.0,
+        "published",
+        "the next batch publishes the healthy row"
+    );
+    assert_eq!(
+        count_of(&sent_ids(&fanout), healthy.id),
+        2,
+        "sent once in the rolled-back discovery batch and once when published"
+    );
+    db.finish().await;
+}
+
+/// A row no UPDATE can mark is sent, its publish breaks the batch, and even the retry
+/// recorded outside the batch is refused. The batch records nothing, so it must not report
+/// `has_more`: following it at once would claim, send and fail to record the same row forever.
+#[tokio::test]
+async fn a_batch_that_can_record_nothing_does_not_report_more_work() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stuck = with_id(targeted(org, user, Uuid::now_v7(), 0), Uuid::now_v7());
+    insert(&db.pool, &stuck).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_stuck_update() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE TRIGGER refuse_stuck_update BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (OLD.id = '{}') EXECUTE FUNCTION refuse_stuck_update();",
+        stuck.id
+    )))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let fanout = RecordingFanout::default();
+
+    let outcome = process_outbox_batch(&db.pool, &OutboxRouter::new(), &fanout, 100)
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.claimed, 1);
+    assert_eq!(
+        outcome.progressed, 0,
+        "nothing about the row could be recorded"
+    );
+    assert!(
+        !outcome.has_more,
+        "a batch that recorded nothing is not followed at once"
+    );
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("pending".to_owned(), 0, "targeted".to_owned(), false),
+        "the row stays pending with nothing recorded"
+    );
+    db.finish().await;
+}
+
+/// Succeeds after a pause longer than the batch stamp gap, recording the database clock at
+/// completion like `SlowFailHandler`.
+struct SlowOkHandler(Arc<Mutex<Option<i64>>>);
+
+impl OutboxAggregateHandler for SlowOkHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "slow_ok_widget"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let done_us: i64 = sqlx::query_scalar(
+                "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint",
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+            *self.0.lock().unwrap() = Some(done_us);
+            let user_id: Uuid = serde_json::from_value(row.payload["user"].clone()).unwrap();
+            Ok(vec![Delivery {
+                org_id: row.org_id.unwrap(),
+                user_id,
+                data: row.payload.clone(),
+            }])
+        })
+    }
+}
+
+/// A slow row publishes and an unknown aggregate behind it fails closed in the same batch.
+/// Both rows' `updated_at` is the time of their own write, at or after the slow handler
+/// completed, not `now()` at the claiming transaction's start (about 3 s earlier).
+#[tokio::test]
+async fn publish_and_fail_close_stamps_are_the_write_time_not_the_batch_start() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let done_us = Arc::new(Mutex::new(None));
+    let router = OutboxRouter::new()
+        .register(Arc::new(SlowOkHandler(Arc::clone(&done_us))))
+        .unwrap();
+    let base = Uuid::now_v7();
+    let slow = with_id(
+        event(
+            DeliveryMode::Aggregate,
+            "slow_ok_widget",
+            org,
+            None,
+            json!({ "user": user }),
+        ),
+        id_after(base, 0),
+    );
+    let unknown = with_id(
+        event(
+            DeliveryMode::Aggregate,
+            "no_such_widget",
+            org,
+            None,
+            json!({}),
+        ),
+        id_after(base, 1),
+    );
+    insert(&db.pool, &slow).await;
+    insert(&db.pool, &unknown).await;
+    let fanout = RecordingFanout::default();
+
+    let outcome = process_outbox_batch(&db.pool, &router, &fanout, 100)
+        .await
+        .unwrap();
+
+    assert!(outcome.progressed());
+    assert_eq!(row_state(&db.pool, slow.id).await.0, "published");
+    assert_eq!(
+        row_state(&db.pool, unknown.id).await,
+        ("failed".to_owned(), 1, "aggregate".to_owned(), false),
+        "the unknown aggregate fails closed"
+    );
+    let done_us = (*done_us.lock().unwrap()).expect("the handler recorded its completion");
+    // One statement on the database clock, so a pause in this process cannot flake it. The
+    // 1 s tolerance absorbs only the gap between completion and the two writes.
+    let stamped_at_completion: bool = sqlx::query_scalar(
+        "SELECT bool_and(updated_at >= to_timestamp($2::float8 / 1000000.0) \
+                         - interval '1 second') \
+         FROM outbox_events WHERE id = ANY($1)",
+    )
+    .bind(vec![slow.id, unknown.id])
+    .bind(done_us)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert!(
+        stamped_at_completion,
+        "both updated_at stamps are the write time, not the batch start"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_dispatcher_drains_due_retried_rows_at_batch_speed() {
     let db = TestDb::new().await;
     let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
     let stream = Uuid::now_v7();
     let base = Uuid::now_v7();
     let mut rows = Vec::new();
-    // 20 rows the dispatcher already retried once and made due again: attempts 1, available_at
-    // after created_at and in the past. The claim cuts every batch before the first of them, so
-    // before the fix each was processed alone behind a one-second poll sleep: fewer than 100 due
-    // rows never drained a full batch, and publishing all of these took more than 20 s.
+    // 20 rows the dispatcher already retried ordinarily once and made due again: attempts 1,
+    // available_at after created_at and in the past. Ordinary retries never broke a batch, so
+    // nothing isolates them: one batch claims all 25 rows below instead of one row per poll.
     for seq in 0..20usize {
         let ev = with_id(
             targeted(org, user, stream, seq),
@@ -490,8 +783,7 @@ async fn a_dispatcher_drains_cut_batches_without_a_poll_sleep_between_them() {
         .unwrap();
         rows.push(ev.id);
     }
-    // 5 fresh rows behind them: claimed into the same batches, left past the cut until the
-    // retried rows are done.
+    // 5 fresh rows behind them, claimed into the same batch.
     for seq in 20..25usize {
         let ev = with_id(
             targeted(org, user, stream, seq),
@@ -512,9 +804,8 @@ async fn a_dispatcher_drains_cut_batches_without_a_poll_sleep_between_them() {
         shutdown,
     ));
 
-    // Fewer than 10 one-second sleeps: before the fix the 20 cut batches each slept a second,
-    // so this needed more than 20 s. After the fix the batches run back to back, and even a
-    // machine slow enough to spend half the budget on 21 batches passes with room to spare.
+    // Fewer than 10 one-second sleeps: one batch publishes everything, so even a slow machine
+    // passes with room to spare; a per-row poll loop would need more than 20 s.
     let started = Instant::now();
     loop {
         let published: i64 = sqlx::query_scalar(
@@ -530,7 +821,7 @@ async fn a_dispatcher_drains_cut_batches_without_a_poll_sleep_between_them() {
         }
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "25 rows still unpublished after {:?}: the cut batches slept a second each",
+            "25 rows still unpublished after {:?}: the dispatcher slept instead of batching",
             started.elapsed()
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -546,8 +837,13 @@ async fn a_dispatcher_drains_cut_batches_without_a_poll_sleep_between_them() {
     db.finish().await;
 }
 
+/// What this pins: two concurrent dispatchers settle the rows, with each healthy row sent at
+/// most three times (one discovery rollback per dispatcher process, which each learn the
+/// breaker separately, plus the publishing send). It cannot pin repeated-rollback isolation:
+/// at attempts 9 one recorded panic already ends the poison row, so there is no second
+/// rollback to prevent. That proof is the single-dispatcher tests above.
 #[tokio::test]
-async fn two_dispatchers_leave_healthy_rows_around_a_panicking_row_delivered_at_most_twice() {
+async fn two_dispatchers_settle_rows_around_a_panicking_row_with_bounded_redelivery() {
     let db = TestDb::new().await;
     let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
     let stream = Uuid::now_v7();
@@ -558,9 +854,7 @@ async fn two_dispatchers_leave_healthy_rows_around_a_panicking_row_delivered_at_
     for ev in [&before, &poison, &after] {
         insert(&db.pool, ev).await;
     }
-    // attempts 9 and due, as a row whose attempt the set-aside stored: the claim marks it
-    // previously-retried, so every batch that takes it cuts before it and the panic never
-    // rolls a healthy batch-mate back. One more panic reaches the attempt limit, so the test
+    // attempts 9 and due: one more recorded panic reaches the attempt limit, so the test
     // waits out no real backoff.
     sqlx::query("UPDATE outbox_events SET attempts = 9, available_at = now() WHERE id = $1")
         .bind(poison.id)
@@ -583,9 +877,9 @@ async fn two_dispatchers_leave_healthy_rows_around_a_panicking_row_delivered_at_
     let first = spawn();
     let second = spawn();
 
-    // Two dispatches race for the same rows; SKIP LOCKED splits them, and whichever batch takes
-    // the poison cuts before it, panics and ends it. 30 s absorbs a machine that runs the first
-    // rounds slowly; the healthy rows settle in the first two rounds.
+    // Two dispatchers race for the same rows; SKIP LOCKED splits them, and whichever batch
+    // takes the poison panics and ends it. 30 s absorbs a machine that runs the first rounds
+    // slowly; the healthy rows settle in the first two rounds.
     let started = Instant::now();
     loop {
         let (before_state, poison_state, after_state) = (
@@ -613,8 +907,16 @@ async fn two_dispatchers_leave_healthy_rows_around_a_panicking_row_delivered_at_
     second.await.unwrap();
 
     let sent = sent_ids(&fanout);
-    assert_delivered_at_most_twice(&sent, before.id, "the row before the poison row");
-    assert_delivered_at_most_twice(&sent, after.id, "the row after the poison row");
+    for (id, label) in [
+        (before.id, "the row before the poison row"),
+        (after.id, "the row after the poison row"),
+    ] {
+        let count = count_of(&sent, id);
+        assert!(
+            (1..=3).contains(&count),
+            "{label} is delivered at most three times, was {count} times: {sent:?}"
+        );
+    }
     assert_eq!(count_of(&sent, poison.id), 0, "the panic sends nothing");
     assert_eq!(row_state(&db.pool, before.id).await.0, "published");
     assert_eq!(row_state(&db.pool, after.id).await.0, "published");
