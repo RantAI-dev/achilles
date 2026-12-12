@@ -25,8 +25,8 @@ import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState, repeatStateFromRule, seriesStartDate } from './recurrenceRule';
 import { isExceptionRow, isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
-import { validateScopedRule } from './scopedPatch';
-import { applyStoredZoneToBody, seriesStartOfView, shiftSeriesStartForAll, startInStoredZone, startTouchedByForm } from './seriesStartShift';
+import { scopedStartForScope, validateScopedRule } from './scopedPatch';
+import { applyStoredZoneToBody, seriesStartOfView, startInStoredZone, startTouchedByForm } from './seriesStartShift';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
 import { useMasterSeries, useSeriesEdit } from './useSeriesEdit';
@@ -182,7 +182,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const occurrenceStartView = editingEvent ? seriesStartOfView(editingEvent) : null;
   // An exception row has no repeat control, but its "all"/"following" saves still move the master's rule.
   const seriesStoredRule = storedRule ?? masterSeries.master?.rrule ?? null;
-  const shiftedAllStart = shiftSeriesStartForAll({ formStart, occurrenceStart: occurrenceStartView, masterStart: masterSeries.masterStart, touched: startTouched });
+  const shiftedAllStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart: occurrenceStartView, masterStart: masterSeries.masterStart, movedInstance: null, startTouched, storedRule: seriesStoredRule });
   /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
   const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
   const meetingInput = { want: wantMeeting, had: hadMeeting, master: masterSeries.master, masterError: masterSeries.isError, oldMasterId: editingEvent ? meetingTargetOf(editingEvent) : null };
@@ -360,7 +360,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   const chooseScope = async (scope: SeriesScope) => {
     // The rule must parse against the start this scope sends, not just the form's start.
-    const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, occurrenceStart: series.occurrenceStart, masterStart: series.masterStart, hasRoom, storedRule: seriesStoredRule });
+    const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, occurrenceStart: series.occurrenceStart, masterStart: series.masterStart, hasRoom, storedRule: seriesStoredRule, movedInstance: series.seriesEdit && isExceptionRow(series.seriesEdit) ? series.seriesEdit.recurrenceInstanceStart : null });
     if (problem) { setFormError(problem); series.setScopeOpen(false); return; }
     const plan = conferenceEditPlan({ ...meetingInput, scope });
     if (plan.refuse) { setFormError(plan.refuse); series.setScopeOpen(false); return; }
