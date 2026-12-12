@@ -28,6 +28,10 @@ pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// Repeats at which a held entry closes, on top of the attempt limit the database enforces.
 const MAX_REPEATS: u32 = MAX_OUTBOX_ATTEMPTS as u32;
 
+/// How long a remembered batch breaker stays remembered. Rows settled by another process are
+/// forgotten only by expiring here, so this bounds the set.
+const BREAKER_TTL: Duration = Duration::from_secs(600);
+
 /// Whether `err` is a refusal of the row itself: the database raised an error for the row's
 /// write with a SQLSTATE in class 22 (data exception), 23 (integrity constraint violation), 27
 /// (triggered data change violation) or P0 (PL/pgSQL `RAISE`, such as a trigger's `P0001`). Only
@@ -65,7 +69,10 @@ enum Entry {
     },
 }
 
-/// Outbox rows set aside until a hold expires, keyed by row id.
+/// Outbox rows set aside until a hold expires, keyed by row id, plus the batch breakers this
+/// process has remembered: rows that broke a batch transaction, cut out and processed alone
+/// until they publish or fail. Breaker ids expire after [`BREAKER_TTL`], so rows settled by
+/// another process do not pile up.
 ///
 /// A held entry whose hold passed, that owes nothing, and whose `until + max` has gone by is
 /// pruned when the active ids are listed at the start of a batch. The prune bounds the map; it
@@ -79,6 +86,7 @@ pub struct SetAside {
     max: Duration,
     clock: Clock,
     entries: HashMap<Uuid, Entry>,
+    breakers: HashMap<Uuid, Instant>,
 }
 
 impl fmt::Debug for SetAside {
@@ -87,6 +95,7 @@ impl fmt::Debug for SetAside {
             .field("base", &self.base)
             .field("max", &self.max)
             .field("entries", &self.entries)
+            .field("breakers", &self.breakers)
             .finish()
     }
 }
@@ -106,6 +115,7 @@ impl SetAside {
             max,
             clock,
             entries: HashMap::new(),
+            breakers: HashMap::new(),
         }
     }
 
@@ -298,6 +308,27 @@ impl SetAside {
         self.entries.remove(&id);
     }
 
+    /// Remembers `id` as a batch breaker: a row that broke its batch transaction and must be
+    /// processed alone until it settles. Expired breakers are pruned first, which bounds the
+    /// set to the breakers learned inside one [`BREAKER_TTL`].
+    pub(crate) fn remember_breaker(&mut self, id: Uuid) {
+        let now = self.now();
+        self.breakers.retain(|_, at| *at + BREAKER_TTL > now);
+        self.breakers.insert(id, now);
+    }
+
+    /// Forgets a batch breaker whose row settled (published or failed).
+    pub(crate) fn forget_breaker(&mut self, id: Uuid) {
+        self.breakers.remove(&id);
+    }
+
+    /// Whether `id` is a remembered batch breaker whose memory has not expired by `now`.
+    pub(crate) fn is_breaker(&self, id: Uuid, now: Instant) -> bool {
+        self.breakers
+            .get(&id)
+            .is_some_and(|at| *at + BREAKER_TTL > now)
+    }
+
     /// The held entries whose hold has passed by `now` and that still owe attempts, with the
     /// number owed.
     pub(crate) fn due_owed(&self, now: Instant) -> Vec<(Uuid, i32)> {
@@ -420,6 +451,40 @@ mod tests {
             set_aside
                 .active_ids(Instant::now() + Duration::from_secs(601))
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_remembered_breaker_expires_and_forgets() {
+        let (clock, secs, start) = fake_clock();
+        let mut set_aside = SetAside::with_backoff(Duration::ZERO, Duration::ZERO, clock);
+        let id = Uuid::from_u128(42);
+        let stale = Uuid::from_u128(43);
+        set_aside.remember_breaker(stale);
+        set_aside.remember_breaker(id);
+
+        assert!(set_aside.is_breaker(id, start));
+        assert!(set_aside.is_breaker(id, start + Duration::from_secs(599)));
+        assert!(
+            !set_aside.is_breaker(stale, start + Duration::from_secs(600)),
+            "a breaker memory expires after the TTL"
+        );
+        // Remembering a new breaker prunes the expired ones, bounding the set.
+        set_secs(&secs, 601);
+        set_aside.remember_breaker(Uuid::from_u128(44));
+        assert_eq!(
+            set_aside.breakers.len(),
+            1,
+            "only the fresh breaker remains"
+        );
+
+        set_aside.forget_breaker(id);
+        set_secs(&secs, 0);
+        set_aside.remember_breaker(id);
+        set_aside.forget_breaker(id);
+        assert!(
+            !set_aside.is_breaker(id, start),
+            "settled rows are forgotten at once"
         );
     }
 
