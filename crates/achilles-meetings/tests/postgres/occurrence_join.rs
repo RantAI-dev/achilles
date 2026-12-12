@@ -1,15 +1,15 @@
-//! The occurrence join gate against PostgreSQL, with the real calendar implementation bound:
-//! a join whose current occurrence is cancelled is refused for attendee and host alike, a moved
-//! occurrence wins over a cancelled slot, and a live overrunning session stays joinable.
+//! The series-ended join gate against PostgreSQL, with the real calendar implementation bound:
+//! one cancelled occurrence never blocks a join (idle or live, attendee or host); only a
+//! finished, cut or cancelled series refuses an idle meeting.
 
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::events::EditTarget;
-use achilles_calendar::{CreateEvent, EventService, PgConferenceOccurrences, UpdateEvent};
+use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use achilles_core::meetings::{ConferenceOccurrences, ConferenceProvisioner, OccurrenceState};
+use achilles_core::meetings::{ConferenceProvisioner, ConferenceSeries};
 use achilles_meetings::{MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -71,7 +71,7 @@ struct Fixture {
     calendar: EventService,
     calendar_caller: achilles_calendar::Caller,
     svc: MeetingService,
-    port: Arc<PgConferenceOccurrences>,
+    port: Arc<PgConferenceSeries>,
     master_id: Uuid,
     meeting_id: Uuid,
     keys: Vec<String>,
@@ -120,10 +120,10 @@ async fn fixture(pool: &PgPool, base_offset_min: i32, count: usize, duration_min
         .expect("meeting id is a string")
         .parse()
         .expect("meeting id is a uuid");
-    let port = Arc::new(PgConferenceOccurrences::new(pool.clone()));
+    let port = Arc::new(PgConferenceSeries::new(pool.clone()));
     let media = FakeMediaPlane::new();
-    let svc = make_service(pool.clone(), Some(media as Arc<dyn MediaPlane>))
-        .with_occurrences(port.clone());
+    let svc =
+        make_service(pool.clone(), Some(media as Arc<dyn MediaPlane>)).with_series(port.clone());
     Fixture {
         pool: pool.clone(),
         org,
@@ -211,10 +211,10 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn state_at(&self, offset_min: i32) -> OccurrenceState {
+    async fn ended_at(&self, offset_min: i32) -> bool {
         let at_ms = epoch_at(&self.pool, offset_min).await;
         self.port
-            .occurrence_at(self.org, self.master_id, at_ms)
+            .series_ended(self.org, self.master_id, at_ms)
             .await
             .unwrap()
     }
@@ -236,38 +236,23 @@ impl Fixture {
     }
 }
 
-fn assert_occurrence_cancelled(err: &MeetingError) {
-    assert!(
-        matches!(err, MeetingError::MeetingOccurrenceCancelled),
-        "expected occurrence-cancelled, got {err:?}"
-    );
-    let api = ApiError::from(MeetingError::MeetingOccurrenceCancelled);
-    assert_eq!(api.code(), ErrorCode::MeetingOccurrenceCancelled);
-    assert_eq!(api.status(), 409);
-}
-
 #[tokio::test]
-async fn join_refused_during_a_cancelled_occurrence_and_in_its_early_window() {
+async fn join_allowed_during_a_cancelled_occurrence_and_in_its_early_window() {
     let db = TestDb::new().await;
-    // Occurrence 1 started 20 minutes ago and runs for 60; cancel it.
+    // Occurrence 1 started 20 minutes ago and runs for 60; cancel it. The series link
+    // stays joinable for attendee and host alike.
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.cancel_this(1).await;
-    assert!(matches!(
-        fx.state_at(-10).await,
-        OccurrenceState::Cancelled { .. }
-    ));
-    assert_occurrence_cancelled(&fx.join_err(fx.attendee).await);
-    assert_occurrence_cancelled(&fx.join_err(fx.host).await);
+    assert!(!fx.ended_at(-10).await);
+    fx.join_ok(fx.attendee).await;
+    fx.join_ok(fx.host).await;
 
-    // The same series, with the occurrence starting in 10 minutes: its early-join window
-    // already covers now, so a join is refused before the occurrence has begun.
+    // The same series, with the occurrence starting in 10 minutes: a join in what was its
+    // early-join window is allowed too.
     let fx = fixture(&db.pool, -1_430, 5, 60).await;
     fx.cancel_this(1).await;
-    assert!(matches!(
-        fx.state_at(0).await,
-        OccurrenceState::Cancelled { .. }
-    ));
-    assert_occurrence_cancelled(&fx.join_err(fx.attendee).await);
+    assert!(!fx.ended_at(0).await);
+    fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
 
@@ -276,7 +261,7 @@ async fn join_between_occurrences_is_allowed() {
     let db = TestDb::new().await;
     // Occurrence 0 ended 90 minutes ago; the next one is tomorrow.
     let fx = fixture(&db.pool, -150, 3, 60).await;
-    assert_eq!(fx.state_at(0).await, OccurrenceState::None);
+    assert!(!fx.ended_at(0).await);
     fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
@@ -288,7 +273,7 @@ async fn an_open_occurrence_beside_a_cancelled_one_is_joinable() {
     // cancelled. The join targets the open one.
     let fx = fixture(&db.pool, -30, 3, 60).await;
     fx.cancel_this(1).await;
-    assert!(matches!(fx.state_at(0).await, OccurrenceState::Open { .. }));
+    assert!(!fx.ended_at(0).await);
     fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
@@ -299,21 +284,15 @@ async fn moved_occurrence_is_joinable_at_its_new_time_and_its_old_slot_is_free()
     // Occurrence 1 (started 20 minutes ago) moved to start 50 minutes ago; it still spans now.
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.move_this(1, wall_at(&db.pool, -50).await).await;
-    assert!(matches!(
-        fx.state_at(-10).await,
-        OccurrenceState::Open { .. }
-    ));
+    assert!(!fx.ended_at(-10).await);
     fx.join_ok(fx.attendee).await;
 
     // Occurrence 1 moved three hours later instead: its original slot no longer has an
     // occurrence, and a join there is allowed between occurrences.
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.move_this(1, wall_at(&db.pool, 160).await).await;
-    assert_eq!(fx.state_at(-10).await, OccurrenceState::None);
-    assert!(matches!(
-        fx.state_at(170).await,
-        OccurrenceState::Open { .. }
-    ));
+    assert!(!fx.ended_at(-10).await);
+    assert!(!fx.ended_at(170).await);
     fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
@@ -326,65 +305,56 @@ async fn an_overrunning_session_stays_joinable_past_a_cancelled_next_occurrence(
     let fx = fixture(&db.pool, -1_560, 3, 1_500).await;
     fx.cancel_this(1).await;
     fx.set_live(-1_500).await;
-    assert!(matches!(
-        fx.state_at(-1_500).await,
-        OccurrenceState::Open { .. }
-    ));
-    assert!(matches!(
-        fx.state_at(-30).await,
-        OccurrenceState::Cancelled { .. }
-    ));
+    assert!(!fx.ended_at(-1_500).await);
+    assert!(!fx.ended_at(-30).await);
     fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
 
 #[tokio::test]
-async fn the_host_cannot_start_the_meeting_in_a_cancelled_occurrence() {
+async fn the_host_can_start_the_meeting_in_a_cancelled_occurrence() {
     let db = TestDb::new().await;
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.cancel_this(1).await;
-    assert_occurrence_cancelled(&fx.join_err(fx.host).await);
-    assert_eq!(fx.meeting_status().await, "idle");
-    db.finish().await;
-}
-
-#[tokio::test]
-async fn cancelling_a_live_sessions_occurrence_keeps_the_session_but_refuses_new_joins() {
-    let db = TestDb::new().await;
-    let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.join_ok(fx.host).await;
-    fx.cancel_this(1).await;
-    assert_occurrence_cancelled(&fx.join_err(fx.attendee).await);
     assert_eq!(fx.meeting_status().await, "live");
     db.finish().await;
 }
 
 #[tokio::test]
-async fn a_session_started_before_a_cancelled_occurrence_is_refused_inside_it() {
+async fn cancelling_a_live_sessions_occurrence_keeps_the_session_and_new_joins() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool, -1_460, 5, 60).await;
+    fx.join_ok(fx.host).await;
+    fx.cancel_this(1).await;
+    fx.join_ok(fx.attendee).await;
+    assert_eq!(fx.meeting_status().await, "live");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_session_started_before_a_cancelled_occurrence_can_be_joined_inside_it() {
     let db = TestDb::new().await;
     // Occurrence 1 starts in 10 minutes; the live session started 10 minutes ago, 20 minutes
     // before that occurrence (outside its early-join window).
     let fx = fixture(&db.pool, -1_430, 5, 60).await;
     fx.cancel_this(1).await;
     fx.set_live(-10).await;
-    assert_eq!(fx.state_at(-10).await, OccurrenceState::None);
-    assert!(matches!(
-        fx.state_at(0).await,
-        OccurrenceState::Cancelled { .. }
-    ));
-    assert_occurrence_cancelled(&fx.join_err(fx.attendee).await);
+    assert!(!fx.ended_at(-10).await);
+    assert!(!fx.ended_at(0).await);
+    fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
 
 #[tokio::test]
-async fn a_moved_open_occurrence_wins_over_a_cancelled_slot() {
+async fn a_join_is_allowed_when_a_moved_occurrence_overlaps_a_cancelled_slot() {
     let db = TestDb::new().await;
     // Occurrence 1 (current) is cancelled; occurrence 2 is moved to start in 10 minutes, so
     // its early-join window already covers now.
     let fx = fixture(&db.pool, -1_460, 4, 60).await;
     fx.cancel_this(1).await;
     fx.move_this(2, wall_at(&db.pool, 10).await).await;
-    assert!(matches!(fx.state_at(0).await, OccurrenceState::Open { .. }));
+    assert!(!fx.ended_at(0).await);
     fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
@@ -394,7 +364,7 @@ async fn cancel_this_and_following_answers_meeting_ended_in_the_old_slot() {
     let db = TestDb::new().await;
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.cancel_following(1).await;
-    assert_eq!(fx.state_at(0).await, OccurrenceState::SeriesEnded);
+    assert!(fx.ended_at(0).await);
     let err = fx.join_err(fx.attendee).await;
     assert!(matches!(err, MeetingError::MeetingEnded), "got {err:?}");
     let api = ApiError::from(MeetingError::MeetingEnded);
@@ -421,14 +391,14 @@ async fn a_cancelled_master_answers_meeting_ended_even_when_the_meeting_was_not_
         .await
         .unwrap();
     assert_ne!(fx.meeting_status().await, "ended");
-    assert_eq!(fx.state_at(0).await, OccurrenceState::SeriesEnded);
+    assert!(fx.ended_at(0).await);
     let err = fx.join_err(fx.attendee).await;
     assert!(matches!(err, MeetingError::MeetingEnded), "got {err:?}");
     db.finish().await;
 }
 
 #[tokio::test]
-async fn a_session_of_a_cancelled_occurrence_rejoins_when_another_occurrence_moved_to_now() {
+async fn a_session_whose_occurrence_was_cancelled_stays_joinable() {
     let db = TestDb::new().await;
     // Occurrence 1 ran from 70 to 10 minutes ago; its session started 60 minutes ago and the
     // occurrence was then cancelled. Occurrence 3 is moved to start in 10 minutes.
@@ -436,21 +406,22 @@ async fn a_session_of_a_cancelled_occurrence_rejoins_when_another_occurrence_mov
     fx.cancel_this(1).await;
     fx.move_this(3, wall_at(&db.pool, 10).await).await;
     fx.set_live(-60).await;
-    assert!(matches!(
-        fx.state_at(-60).await,
-        OccurrenceState::Cancelled { .. }
-    ));
-    assert!(matches!(fx.state_at(0).await, OccurrenceState::Open { .. }));
+    assert!(!fx.ended_at(-60).await);
+    assert!(!fx.ended_at(0).await);
     fx.join_ok(fx.attendee).await;
     db.finish().await;
 }
 
 #[tokio::test]
-async fn a_locked_meeting_in_a_cancelled_slot_answers_the_occurrence_error_first() {
+async fn a_locked_meeting_in_a_cancelled_slot_answers_meeting_locked() {
     let db = TestDb::new().await;
     let fx = fixture(&db.pool, -1_460, 5, 60).await;
     fx.cancel_this(1).await;
     fx.set_locked(true).await;
-    assert_occurrence_cancelled(&fx.join_err(fx.attendee).await);
+    let err = fx.join_err(fx.attendee).await;
+    assert!(matches!(err, MeetingError::MeetingLocked), "got {err:?}");
+    let api = ApiError::from(MeetingError::MeetingLocked);
+    assert_eq!(api.code(), ErrorCode::MeetingLocked);
+    assert_eq!(api.status(), 409);
     db.finish().await;
 }

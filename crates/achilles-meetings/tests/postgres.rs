@@ -6,6 +6,10 @@
 mod calls_jobs_and_hooks;
 #[path = "postgres/calls_service.rs"]
 mod calls_service;
+#[path = "postgres/cancel_live.rs"]
+mod cancel_live;
+#[path = "postgres/cancel_live_race.rs"]
+mod cancel_live_race;
 #[path = "postgres/conference.rs"]
 mod conference;
 #[path = "postgres/host_controls.rs"]
