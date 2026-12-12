@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SeriesStart } from '../../lib/rrule';
 import { buildRepeatRule, type RepeatState } from './recurrenceRule';
 import { previewRule, type RulePreview } from './recurrencePreview';
@@ -15,6 +15,8 @@ export function sameRepeatState(a: RepeatState, b: RepeatState): boolean {
 
 interface RecurrenceFormArgs {
   open: boolean;
+  /** The opening this form belongs to; the initial rule applies once per opening, never per data change. */
+  openingKey: string;
   /** The state the control opens with: the stored rule of a series, or the default for a new event. */
   initial: RepeatState;
   start: SeriesStart;
@@ -27,13 +29,22 @@ interface RecurrenceFormArgs {
  * The repeat control's state, the rule it builds (or the message that stops submit), and the preview.
  * `changed` tells an edit whether the rule moved away from the stored one.
  */
-export function useRecurrenceForm({ open, initial, start, previewStart, hasRoom }: RecurrenceFormArgs) {
+export function useRecurrenceForm({ open, openingKey, initial, start, previewStart, hasRoom }: RecurrenceFormArgs) {
   const [state, setState] = useState<RepeatState>(initial);
   const initialKey = JSON.stringify(initial);
 
+  // The initial rule applies once per opening; a later change of `initial` — the midnight roll of
+  // the default start, or a refetch — must not wipe the rule the user is editing.
+  const appliedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (open) setState(JSON.parse(initialKey) as RepeatState);
-  }, [open, initialKey]);
+    if (!open) {
+      appliedRef.current = null;
+      return;
+    }
+    if (appliedRef.current === openingKey) return;
+    appliedRef.current = openingKey;
+    setState(JSON.parse(initialKey) as RepeatState);
+  }, [open, openingKey, initialKey]);
 
   const startKey = JSON.stringify(start);
   const altKey = JSON.stringify(previewStart ?? null);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import type { TeamResponse } from '../../api/clients/teams';
@@ -104,8 +104,14 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
+  // A different event or prefill is another opening; the same data changing later — a rooms or teams
+  // refetch, a live update, the midnight roll of today — must not wipe what the user is typing.
+  const openingIdentity = editingEvent ? `edit:${editingEvent.id}` : `new:${JSON.stringify(prefill ?? null)}`;
+  const openingRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) { openingRef.current = null; return; }
+    if (openingRef.current === openingIdentity) return;
+    openingRef.current = openingIdentity;
     setFieldErrors({});
     setFormError(null);
 
@@ -166,17 +172,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     setAddVideoRoom(false);
     setReminder(DEFAULT_REMINDER);
   }, [
-    open,
-    editingEvent,
-    prefill,
-    selectedDate,
-    todayIso,
-    calSettings.workStartHour,
-    calSettings.workEndHour,
-    isGuest,
-    roomById,
-    callerTeams,
-    callerId,
+    open, openingIdentity, editingEvent, prefill, selectedDate, todayIso,
+    calSettings.workStartHour, calSettings.workEndHour, isGuest, roomById, callerTeams, callerId,
   ]);
 
   const modalClampedSlot = useMemo(
@@ -222,6 +219,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const meetingInput = { want: wantMeeting, had: hadMeeting, master: masterSeries.master, masterError: masterSeries.isError, oldMasterId: editingEvent ? meetingTargetOf(editingEvent) : null };
   const repeat = useRecurrenceForm({
     open,
+    openingKey: openingIdentity,
     initial:
       storedRule && editingEvent
         ? repeatStateFromRule(storedRule, masterSeries.masterStart ? seriesStartDate(masterSeries.masterStart) : editingEvent.date, ianaTimeZone)
