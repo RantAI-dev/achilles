@@ -1,6 +1,6 @@
 // One occurrence gaining, losing or replacing its meeting on the demo transport: the demo answers
-// behaviours 7 to 14 of the occurrence-meeting plan as the server does, including the join gate
-// on a cancelled tail occurrence moved by a split. Stored rows are read from the demo store.
+// behaviours 7 to 14 of the occurrence-meeting plan as the server does. Stored rows are read
+// from the demo store.
 import { describe, expect, test } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
@@ -271,9 +271,9 @@ describe('adding and removing the series meeting on the demo transport', () => {
     expect(meetingIdOf(exceptionAt(s, masterId, 2)?.conference)).toBe(conference.meetingId);
     expect(exceptionAt(s, masterId, 3)?.conference).toBeNull();
 
-    // The tombstone took the new meeting, so its cancelled slot stays refused.
+    // The tombstone took the new meeting, and its cancelled slot no longer refuses a join.
     s.setNow(at(2, 30));
-    await expectJoin(s, s.jordan, conference.meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, conference.meetingId, 200);
   });
 
   test('13: a repeated add relinks nothing dropped or switched, and a tombstone naming an ended meeting follows', async () => {
@@ -367,7 +367,7 @@ describe('splitting the series on the demo transport', () => {
     expect(s2.store.meetings.meetings.get(second.meetingId)?.status).toBe('idle');
   });
 
-  test('15: a cancelled tail occurrence moved by a split takes the new meeting and its slot stays refused', async () => {
+  test('15: a cancelled tail occurrence moved by a split takes the new meeting and its slot joins', async () => {
     const s = await setup();
     const { masterId } = await seriesWithMeeting(s);
     const cancel = await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(3))}`);
@@ -383,7 +383,7 @@ describe('splitting the series on the demo transport', () => {
     expect(meetingIdOf(tombstone.conference)).toBe(newMeetingId);
 
     s.setNow(at(3, 30));
-    await expectJoin(s, s.jordan, newMeetingId!, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, newMeetingId!, 200);
     // The same slot joins against the old meeting's series as an open neighbouring occurrence.
     s.setNow(at(1, 30));
     await expectJoin(s, s.jordan, newMeetingId!, 200);

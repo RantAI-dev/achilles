@@ -1,7 +1,8 @@
-// Joining a series meeting whose current occurrence is cancelled, on the demo transport (door 1):
-// the same cases as the server gate in crates/achilles-meetings/src/occurrence_gate.rs (plan cases
-// 1 to 11), driven through the demo store's clock. The server runs its half in
-// crates/achilles-meetings/tests/postgres/occurrence_join.rs and tests/contract/meetings-occurrence.contract.test.ts.
+// Joining a series meeting around a cancelled occurrence, on the demo transport (door 1): one
+// cancelled occurrence never refuses a join; only an idle meeting whose series has ended does
+// (the server's `series_ended` gate in crates/achilles-meetings/src/series_gate.rs). The clock
+// is driven through the demo store. The server runs its half in
+// crates/achilles-meetings/tests/postgres/cancel_live.rs and the contract suite.
 import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
@@ -147,7 +148,7 @@ async function expectJoin(
 }
 
 describe('occurrence join gate on the demo transport', () => {
-  test('case 1 and 4: a cancelled occurrence refuses attendee and host in its span and early window; neighbours join', async () => {
+  test('cases 1 and 4: a cancelled occurrence refuses nobody in its span or early window; neighbours join', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 5);
     await cancelThis(s, master.id, 1);
@@ -156,7 +157,7 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
     resetIdle(s, meetingId);
 
-    // Between occurrences, and one millisecond before the early window opens, the join is allowed.
+    // Between occurrences, and one millisecond before the old early window opened, the join is allowed.
     s.setNow(at(0, 180));
     await expectJoin(s, s.jordan, meetingId, 200);
     resetIdle(s, meetingId);
@@ -164,15 +165,17 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
     resetIdle(s, meetingId);
 
-    // The early window opens exactly fifteen minutes before the cancelled start.
+    // Inside the cancelled span the series link still joins, for attendee and host alike.
     s.setNow(at(1, -15));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
+    resetIdle(s, meetingId);
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
-    // The host gets no exemption in a cancelled slot.
-    await expectJoin(s, s.alex, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
+    resetIdle(s, meetingId);
+    await expectJoin(s, s.alex, meetingId, 200);
 
-    // The span ends at the occurrence end, and the next occurrence joins normally.
+    // The next occurrence joins normally too.
+    resetIdle(s, meetingId);
     s.setNow(at(1, 60));
     await expectJoin(s, s.jordan, meetingId, 200);
     resetIdle(s, meetingId);
@@ -180,14 +183,15 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('case 2: a moved occurrence joins at its new time, and its original slot is free', async () => {
+  test('case 2: a moved occurrence joins at its new time, and its original and a cancelled slot join too', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 5);
     await moveThis(s, master.id, 1, '2027-01-05T12:00:00');
     await cancelThis(s, master.id, 2);
 
     s.setNow(at(2, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
+    resetIdle(s, meetingId);
     s.setNow(at(1, 210));
     await expectJoin(s, s.jordan, meetingId, 200);
     resetIdle(s, meetingId);
@@ -195,18 +199,18 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('case 3: an overrunning session stays joinable inside the next, cancelled occurrence', async () => {
+  test('case 3: a join inside the next, cancelled occurrence goes live and stays joinable', async () => {
     const s = await setup();
-    const { master, meetingId } = await dailySeries(s, 3);
+    const { master, meetingId, meeting } = await dailySeries(s, 3);
     await cancelThis(s, master.id, 1);
 
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
-    setLive(s, meetingId, at(0, 10));
     await expectJoin(s, s.jordan, meetingId, 200);
+    expect(meeting.status).toBe('live');
+    await expectJoin(s, s.alex, meetingId, 200);
   });
 
-  test('case 5: cancelling the live session occurrence keeps the people in it, and refuses a new join', async () => {
+  test('case 5: cancelling the live session occurrence keeps the people in it, and new joins work', async () => {
     const s = await setup();
     const { master, meetingId, meeting } = await dailySeries(s, 3);
     await cancelThis(s, master.id, 1);
@@ -215,33 +219,34 @@ describe('occurrence join gate on the demo transport', () => {
     host.connectedAtMs = at(1, 10);
 
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
     expect(meeting.status).toBe('live');
     expect(host.connectedAtMs).toBe(at(1, 10));
 
-    // After the cancelled span the session's own answer still refuses (decision step 3).
+    // After the cancelled span the live session still takes joins.
     s.setNow(at(1, 120));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('case 6: a session started twenty minutes before a cancelled occurrence cannot be joined inside it', async () => {
+  test('case 6: a session started twenty minutes before a cancelled occurrence joins inside it', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 3);
     await cancelThis(s, master.id, 1);
     setLive(s, meetingId, at(1, -20));
 
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('case 7: a moved open occurrence wins over a cancelled slot its early window reaches into', async () => {
+  test('case 7: a cancelled slot joins whether or not a moved occurrence reaches into it', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 3);
     await cancelThis(s, master.id, 2);
     await moveThis(s, master.id, 1, '2027-01-06T10:05:00');
 
     s.setNow(at(2, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
+    resetIdle(s, meetingId);
     s.setNow(at(2, 55));
     await expectJoin(s, s.jordan, meetingId, 200);
   });
@@ -278,7 +283,7 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, conference.meetingId, 409, 'meeting_ended');
   });
 
-  test('case 10: an open occurrence now wins over the live session cancelled occurrence', async () => {
+  test('case 10: a live session in a cancelled occurrence joins before and inside a moved neighbour', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 3);
     await cancelThis(s, master.id, 2);
@@ -286,27 +291,27 @@ describe('occurrence join gate on the demo transport', () => {
     setLive(s, meetingId, at(2, 10));
 
     s.setNow(at(2, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
     s.setNow(at(2, 55));
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('case 11: a locked meeting in a cancelled slot answers the occurrence error, before locked and lobby', async () => {
+  test('case 11: a locked meeting in a cancelled slot answers meeting_locked, before the lobby', async () => {
     const s = await setup();
     const { master, meetingId, meeting } = await dailySeries(s, 5);
     await cancelThis(s, master.id, 1);
     meeting.isLocked = true;
 
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_locked');
 
-    // The lobby branch is next in line: a pending participant is refused, not moved to waiting.
+    // The lobby branch is next in line: a pending participant is moved to waiting and refused.
     meeting.isLocked = false;
     meeting.isLobbyEnabled = true;
     const guest = meeting.participants.find((p) => p.userId === JORDAN.id)!;
     guest.admissionState = 'pending';
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
-    expect(guest.admissionState).toBe('pending');
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_not_admitted');
+    expect(guest.admissionState).toBe('waiting');
   });
 
   test('a calendar meeting is provisioned scheduled and idle, and the gate keys on the kind', async () => {
@@ -321,11 +326,12 @@ describe('occurrence join gate on the demo transport', () => {
 
     await cancelThis(s, master.id, 1);
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
 
     // The kind is the gate key, as in the server precheck: the same calendar link on a
-    // non-scheduled meeting does not refuse the join.
+    // non-scheduled meeting joins in a cancelled slot as well.
     meeting.kind = 'instant';
+    resetIdle(s, meetingId);
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
@@ -352,18 +358,19 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
   });
 
-  test('an exception whose conference no longer names the meeting is skipped, and its slot is free', async () => {
+  test('an exception whose conference no longer names the meeting does not affect the join', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 5);
     await cancelThis(s, master.id, 1);
 
     s.setNow(at(1, 30));
-    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_occurrence_cancelled');
+    await expectJoin(s, s.jordan, meetingId, 200);
 
     const tombstone = [...s.store.calendar.events.values()].find(
       (e) => e.seriesId === master.id && e.cancelledAt !== null,
     )!;
     tombstone.conference = null;
+    resetIdle(s, meetingId);
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 });
