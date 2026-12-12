@@ -17,7 +17,8 @@ const master = {
   startOn: null,
   endOn: null,
 } as unknown as EventResponse;
-const base = { body, rule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', ruleChanged: false, master, startTouched: false };
+const OCCURRENCE_START = { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
+const base = { body, rule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', ruleChanged: false, master, startTouched: false, occurrenceStart: OCCURRENCE_START };
 
 describe('scopedPatchRequest', () => {
   it('"this" on a master occurrence: its id, the instance key, and no rule', () => {
@@ -52,10 +53,55 @@ describe('scopedPatchRequest', () => {
     });
   });
 
-  it('"all" with an edited start uses the form start', () => {
-    const req = scopedPatchRequest({ ...base, row: occurrence, scope: 'all', startTouched: true });
-    expect(req.body.startLocal).toBe('2027-01-11T10:00:00');
-    expect(req.body.durationMinutes).toBe(60);
+  it('"all" with only the time edited keeps the series date and sends the form time', () => {
+    const timed: PatchEventRequest = { ...body, startLocal: '2027-01-11T11:00:00' };
+    const req = scopedPatchRequest({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-04T11:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
+  });
+
+  it('"all" with only the length edited keeps the series date and sends the form length', () => {
+    const longer: PatchEventRequest = { ...body, durationMinutes: 120 };
+    const req = scopedPatchRequest({ ...base, body: longer, row: occurrence, scope: 'all', startTouched: true });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-04T10:00:00', durationMinutes: 120 });
+  });
+
+  it('"all" with the date moved by one day moves the series by one day', () => {
+    const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
+    const req = scopedPatchRequest({ ...base, body: moved, row: occurrence, scope: 'all', startTouched: true });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-05T10:00:00' });
+  });
+
+  it('"all" with the date and time edited shifts the series start by the same amounts', () => {
+    const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T11:00:00', durationMinutes: 90 };
+    const req = scopedPatchRequest({ ...base, body: moved, row: occurrence, scope: 'all', startTouched: true });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-05T11:00:00', durationMinutes: 90 });
+  });
+
+  it('"all" keeps the occurrence count when the start shifts', () => {
+    const timed: PatchEventRequest = { ...body, startLocal: '2027-01-11T11:00:00' };
+    const sent = scopedPatchRequest({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true, ruleChanged: true, rule: 'FREQ=WEEKLY;COUNT=6' });
+    expect(sent?.body.rrule).toContain('COUNT=6');
+    expect(sent?.body.startLocal).toBe('2027-01-04T11:00:00');
+    const omitted = scopedPatchRequest({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true });
+    expect(omitted?.body).not.toHaveProperty('rrule');
+  });
+
+  it('"all" from a moved exception row shifts from the shown exception start', () => {
+    const movedOccurrenceStart = { kind: 'timed', startLocal: '2027-01-11T14:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
+    const retimed: PatchEventRequest = { ...body, startLocal: '2027-01-11T15:00:00' };
+    const req = scopedPatchRequest({ ...base, body: retimed, row: exception, scope: 'all', startTouched: true, occurrenceStart: movedOccurrenceStart });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-04T15:00:00' });
+    const redayed: PatchEventRequest = { ...body, startLocal: '2027-01-12T15:00:00' };
+    const shifted = scopedPatchRequest({ ...base, body: redayed, row: exception, scope: 'all', startTouched: true, occurrenceStart: movedOccurrenceStart });
+    expect(shifted?.body).toMatchObject({ startLocal: '2027-01-05T15:00:00' });
+  });
+
+  it('"all" reads the master date in the form zone across midnight', () => {
+    const nightMaster = { startLocal: '2027-01-04T01:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, isAllDay: false, startOn: null, endOn: null } as unknown as EventResponse;
+    const nightOccurrence = { kind: 'timed', startLocal: '2027-01-11T01:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
+    const form: PatchEventRequest = { ...body, startLocal: '2027-01-10T14:00:00', timeZone: 'America/New_York', durationMinutes: 60 };
+    const req = scopedPatchRequest({ ...base, body: form, row: occurrence, scope: 'all', startTouched: true, master: nightMaster, occurrenceStart: nightOccurrence });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-03T14:00:00', timeZone: 'America/New_York', durationMinutes: 60 });
   });
 
   it('"all" with only the all-day switch toggled sends the switch on the master dates', () => {
@@ -65,16 +111,19 @@ describe('scopedPatchRequest', () => {
     expect(req?.body).not.toHaveProperty('startLocal');
 
     const allDayMaster = { isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-06', startLocal: null, timeZone: null, durationMinutes: null } as unknown as EventResponse;
-    const timed = scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: allDayMaster, startTouched: true });
+    const allDayOccurrence = { kind: 'allDay', startOn: '2027-01-11', endOn: '2027-01-13' } as const;
+    const timed = scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: allDayMaster, startTouched: true, occurrenceStart: allDayOccurrence });
     expect(timed?.body).toMatchObject({ isAllDay: false, startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
     expect(timed?.body).not.toHaveProperty('startOn');
+
+    const redayed: PatchEventRequest = { title: 'Design review', isAllDay: true, startOn: '2027-01-12', endOn: '2027-01-14', layer: 'personal' };
+    const shiftedAllDay = scopedPatchRequest({ ...base, body: redayed, row: occurrence, scope: 'all', startTouched: true, master: allDayMaster, occurrenceStart: allDayOccurrence });
+    expect(shiftedAllDay?.body).toMatchObject({ isAllDay: true, startOn: '2027-01-05', endOn: '2027-01-07' });
   });
 
-  it('"all" with an untouched start and no master cannot be built', () => {
+  it('"all" with no master cannot be built, touched or not', () => {
     expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null })).toBeNull();
-    // An edited start is the caller's to own: the form's start is sent.
-    expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null, startTouched: true })?.body.startLocal)
-      .toBe('2027-01-11T10:00:00');
+    expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null, startTouched: true })).toBeNull();
   });
 
   it('an exception row: "this" on its own id, "all" and "following" on the series id', () => {
@@ -84,7 +133,7 @@ describe('scopedPatchRequest', () => {
     });
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'all', startTouched: true })).toEqual({
       id: MASTER,
-      body: { ...body, editScope: 'all' },
+      body: { ...body, editScope: 'all', startLocal: '2027-01-04T10:00:00' },
     });
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'following' })).toEqual({
       id: MASTER,
