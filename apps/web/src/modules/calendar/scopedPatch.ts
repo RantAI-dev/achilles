@@ -2,7 +2,7 @@ import type { EventResponse, PatchEventRequest } from '../../api/clients/calenda
 import type { SeriesStart } from '../../lib/rrule';
 import { ruleProblemsAgainst } from './recurrenceRule';
 import { scopeTargetFor, type SeriesRowRef, type SeriesScope } from './recurrenceScope';
-import { shiftSeriesStartForAll } from './seriesStartShift';
+import { seriesStartOfBody, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
 
 export interface ScopedPatchArgs {
   /** The form's request body, as a single-event save would send it. */
@@ -24,17 +24,6 @@ export interface ScopedPatchArgs {
 export interface ScopedPatch {
   id: string;
   body: PatchEventRequest;
-}
-
-/** The form start a request body describes, or null when its fields cannot describe one. */
-function seriesStartOfBody(body: PatchEventRequest): SeriesStart | null {
-  const bodyIsAllDay = body.isAllDay ?? body.startLocal === undefined;
-  if (bodyIsAllDay) {
-    return body.startOn && body.endOn ? { kind: 'allDay', startOn: body.startOn, endOn: body.endOn } : null;
-  }
-  return body.startLocal && body.timeZone && typeof body.durationMinutes === 'number'
-    ? { kind: 'timed', startLocal: body.startLocal, timeZone: body.timeZone, durationMinutes: body.durationMinutes }
-    : null;
 }
 
 /** The master's own start as a series start, or null when the row cannot describe one. */
@@ -80,6 +69,19 @@ export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch | null {
       delete body.startOn;
       delete body.endOn;
     }
+  } else {
+    // Every other scope sends the form's instant in the stored zone: "following" starts a new
+    // series in the master's zone, "this" and a plain patch keep the opened row's zone.
+    const formStart = seriesStartOfBody(body);
+    if (formStart?.kind === 'timed') {
+      const masterStart = args.master ? masterSeriesStart(args.master) : null;
+      const stored = args.scope === 'following' ? (masterStart ?? args.occurrenceStart) : args.occurrenceStart;
+      const converted = startInStoredZone(formStart, stored);
+      if (converted.kind === 'timed' && converted.timeZone !== formStart.timeZone) {
+        body.startLocal = converted.startLocal;
+        body.timeZone = converted.timeZone;
+      }
+    }
   }
 
   return { id: target.id, body };
@@ -104,6 +106,8 @@ export function validateScopedRule(args: {
   const effective =
     args.scope === 'all'
       ? shiftSeriesStartForAll({ formStart: args.formStart, occurrenceStart: args.occurrenceStart, masterStart: args.masterStart, touched: args.startTouched })
-      : args.formStart;
+      : args.scope === 'following'
+        ? startInStoredZone(args.formStart, args.masterStart ?? args.occurrenceStart)
+        : args.formStart;
   return effective === null ? null : ruleProblemsAgainst(args.rule, effective, args.hasRoom);
 }

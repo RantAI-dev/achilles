@@ -31,7 +31,7 @@ import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState, repeatStateFromRule, seriesStartDate } from './recurrenceRule';
 import { isExceptionRow, isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
 import { validateScopedRule } from './scopedPatch';
-import { seriesStartOfView, shiftSeriesStartForAll, startTouchedByForm } from './seriesStartShift';
+import { applyStoredZoneToBody, seriesStartOfView, shiftSeriesStartForAll, startTouchedByForm } from './seriesStartShift';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
 import { useMasterSeries, useSeriesEdit } from './useSeriesEdit';
@@ -367,6 +367,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     const plan = conferenceEditPlan({ ...meetingInput, scope: plainScope });
     if (plan.refuse) { setFormError(plan.refuse); return; }
     applyConferencePatch(body, plan);
+    applyStoredZoneToBody(body, editingEvent ? seriesStartOfView(editingEvent) : null);
     try {
       if (editingEvent) {
         const saved = await patchEventMutation.mutateAsync({ id: editingEvent.id, body });

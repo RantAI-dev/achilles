@@ -97,12 +97,12 @@ describe('scopedPatchRequest', () => {
     expect(shifted?.body).toMatchObject({ startLocal: '2027-01-05T15:00:00' });
   });
 
-  it('"all" reads the master date in the form zone across midnight', () => {
+  it('"all" reads the master date in the form zone across midnight, then sends it in the master zone', () => {
     const nightMaster = { startLocal: '2027-01-04T01:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, isAllDay: false, startOn: null, endOn: null } as unknown as EventResponse;
     const nightOccurrence = { kind: 'timed', startLocal: '2027-01-11T01:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
     const form: PatchEventRequest = { ...body, startLocal: '2027-01-10T14:00:00', timeZone: 'America/New_York', durationMinutes: 60 };
     const req = scopedPatchRequest({ ...base, body: form, row: occurrence, scope: 'all', startTouched: true, master: nightMaster, occurrenceStart: nightOccurrence });
-    expect(req?.body).toMatchObject({ startLocal: '2027-01-03T14:00:00', timeZone: 'America/New_York', durationMinutes: 60 });
+    expect(req?.body).toMatchObject({ startLocal: '2027-01-04T02:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
   });
 
   it('"all" with only the all-day switch toggled sends the switch on the master dates', () => {
