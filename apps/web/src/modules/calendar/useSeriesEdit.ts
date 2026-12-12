@@ -4,7 +4,7 @@ import { useCalendarEvent } from '../../api/queries/useCalendar';
 import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
-import { masterSeriesStart, scopedPatchRequest, scopedStartForScope, type ScopedPatch } from './scopedPatch';
+import { masterSeriesStart, scopedPatchRequest, scopedStartForScope, shiftBasisForScope, type ScopedPatch } from './scopedPatch';
 import { effectiveRuleForScope } from './ruleShift';
 import { seriesStartOfView, startInStoredZone } from './seriesStartShift';
 import type { CalendarViewEvent } from './calendarMappers';
@@ -66,14 +66,23 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
   const occurrenceStart = seriesEdit ? seriesStartOfView(seriesEdit) : null;
   const occurrenceKey = JSON.stringify(occurrenceStart);
   const stored = storedRule ?? null;
-  const allStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart, masterStart: masterSeries.masterStart, movedInstance: null, startTouched, ruleChanged, storedRule: stored });
+  const allStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart, masterStart: masterSeries.masterStart, movedInstance: seriesEdit && isExceptionRow(seriesEdit) ? seriesEdit.recurrenceInstanceStart : null, startTouched, ruleChanged, storedRule: stored });
   const allStartKey = JSON.stringify(allStart);
   // Rule shifts are read from the form date in the series zone, not the (possibly kept) series start.
   const formStoredStart = startInStoredZone(formStart, masterSeries.masterStart ?? occurrenceStart, occurrenceStart);
   const formStoredKey = JSON.stringify(formStoredStart);
 
-  const effectiveFor = () =>
-    effectiveRuleForScope({ storedRule: stored, builtRule: rule, ruleChanged, occurrenceStart, effectiveStart: formStoredStart });
+  const effectiveFor = (scope?: SeriesScope, instanceKey?: string | null) => {
+    const basis = shiftBasisForScope({
+      formStart, occurrenceStart, masterStart: masterSeries.masterStart,
+      movedInstance: seriesEdit && isExceptionRow(seriesEdit) ? seriesEdit.recurrenceInstanceStart : null,
+    });
+    return effectiveRuleForScope({
+      storedRule: stored, builtRule: rule, ruleChanged,
+      occurrenceStart: basis.occurrenceStart, effectiveStart: basis.effectiveStart,
+      following: scope === 'following' && masterSeries.masterStart !== null && instanceKey ? { masterStart: masterSeries.masterStart, instanceKey } : null,
+    });
+  };
 
   /** The availability check before a scope is chosen: the whole series, with its own holds excluded. */
   const seriesCheck = useMemo<SeriesCheck | null>(() => {
@@ -101,7 +110,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null, start };
     }
     return {
-      rrule: scope === 'this' ? null : effectiveFor().rule,
+      rrule: scope === 'this' ? null : effectiveFor(scope, target.instanceStart).rule,
       excludeEventId: target.id,
       editScope: scope,
       instanceStart: target.instanceStart,

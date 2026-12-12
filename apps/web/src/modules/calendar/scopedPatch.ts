@@ -2,7 +2,8 @@ import type { EventResponse, PatchEventRequest } from '../../api/clients/calenda
 import type { SeriesStart } from '../../lib/rrule';
 import { ruleProblemsAgainst, seriesStartDate } from './recurrenceRule';
 import { isExceptionRow, scopeTargetFor, type SeriesRowRef, type SeriesScope } from './recurrenceScope';
-import { addDays, applyStoredZoneToBody, daysBetween, followingStart, putStartInBody, seriesStartOfBody, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
+import { addDays, applyStoredZoneToBody, daysBetween, followingStart, instanceSeriesStart, putStartInBody, seriesFormStart, seriesStartOfBody, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
+import { wallClockToInstant } from '../../lib/zonedTime';
 import { allStartAdjustmentForRule, effectiveRuleForScope, REFUSE_MESSAGE } from './ruleShift';
 
 export interface ScopedPatchArgs {
@@ -43,6 +44,33 @@ function formStartInStoredZone(formStart: SeriesStart, masterStart: SeriesStart 
   return startInStoredZone(formStart, masterStart ?? occurrenceStart, occurrenceStart);
 }
 
+function instanceKeyOf(start: SeriesStart | null): string | null {
+  if (start === null) return null;
+  if (start.kind === 'allDay') return `${start.startOn}T00:00:00.000Z`;
+  const instant = wallClockToInstant(start.startLocal, start.timeZone);
+  return instant ? instant.toISOString() : null;
+}
+
+/**
+ * The pair a rule shift is counted from: for an exception row, the instance it replaced and the
+ * form read field by field against the moved row (see seriesStartShift.ts); otherwise the opened
+ * occurrence and the form in the series zone.
+ */
+export function shiftBasisForScope(args: {
+  formStart: SeriesStart;
+  occurrenceStart: SeriesStart | null;
+  masterStart: SeriesStart | null;
+  movedInstance: string | null;
+}): { occurrenceStart: SeriesStart | null; effectiveStart: SeriesStart } {
+  const formStored = formStartInStoredZone(args.formStart, args.masterStart, args.occurrenceStart);
+  const { occurrenceStart, masterStart, movedInstance } = args;
+  if (movedInstance !== null && masterStart !== null && occurrenceStart !== null && formStored.kind === occurrenceStart.kind && occurrenceStart.kind === masterStart.kind) {
+    const basis = instanceSeriesStart({ masterStart, movedInstance });
+    return { occurrenceStart: basis, effectiveStart: seriesFormStart({ formStored, occurrenceStart, masterStart, instanceStart: basis }) };
+  }
+  return { occurrenceStart, effectiveStart: formStored };
+}
+
 /**
  * The one start a scoped save sends for `scope`, in the series zone. The PATCH, validation, room
  * checks and preview all call this so they cannot disagree: "following" from an untouched
@@ -66,14 +94,20 @@ export function scopedStartForScope(args: {
   }
   const base = shiftSeriesStartForAll({ formStart: args.formStart, occurrenceStart: args.occurrenceStart, masterStart: args.masterStart, touched: args.startTouched });
   if (base === null || !args.startTouched || !args.storedRule || args.occurrenceStart === null || args.masterStart === null) return base;
-  const occurrenceDate = seriesStartDate(startInStoredZone(args.occurrenceStart, args.masterStart, args.occurrenceStart));
-  const formDate = seriesStartDate(formStartInStoredZone(args.formStart, args.masterStart, args.occurrenceStart));
+  // An exception row shifts from the instance it replaced, with the form read field by field.
+  const basis = shiftBasisForScope({ formStart: args.formStart, occurrenceStart: args.occurrenceStart, masterStart: args.masterStart, movedInstance: args.movedInstance });
+  const shiftedBase = args.movedInstance !== null && basis.occurrenceStart !== args.occurrenceStart
+    ? shiftSeriesStartForAll({ formStart: basis.effectiveStart, occurrenceStart: basis.occurrenceStart, masterStart: args.masterStart, touched: true })
+    : base;
+  if (shiftedBase === null) return null;
+  const occurrenceDate = seriesStartDate(startInStoredZone(basis.occurrenceStart ?? args.occurrenceStart, args.masterStart, basis.occurrenceStart ?? args.occurrenceStart));
+  const formDate = seriesStartDate(basis.effectiveStart);
   const adjustment = allStartAdjustmentForRule({ storedRule: args.storedRule, occurrenceDate, formDate, masterDate: seriesStartDate(args.masterStart) });
   // A rule the user picked is checked against the plain shifted start, so its refusal has a message.
-  if (adjustment.kind === 'refuse') return args.ruleChanged ? base : null;
-  if (adjustment.kind === 'keep') return base;
-  if (base.kind === 'timed') return { ...base, startLocal: `${adjustment.date}T${base.startLocal.slice(11)}` };
-  return { kind: 'allDay', startOn: adjustment.date, endOn: addDays(adjustment.date, daysBetween(base.startOn, base.endOn)) };
+  if (adjustment.kind === 'refuse') return args.ruleChanged ? shiftedBase : null;
+  if (adjustment.kind === 'keep') return shiftedBase;
+  if (shiftedBase.kind === 'timed') return { ...shiftedBase, startLocal: `${adjustment.date}T${shiftedBase.startLocal.slice(11)}` };
+  return { kind: 'allDay', startOn: adjustment.date, endOn: addDays(adjustment.date, daysBetween(shiftedBase.startOn, shiftedBase.endOn)) };
 }
 
 /**
@@ -95,7 +129,7 @@ export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch | null {
   // never the opened occurrence's own start.
   if (args.scope === 'all') {
     const allShifted = masterStart && originalFormStart
-      ? scopedStartForScope({ scope: 'all', formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance: null, startTouched: args.startTouched, ruleChanged: args.ruleChanged, storedRule: args.storedRule })
+      ? scopedStartForScope({ scope: 'all', formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance: isExceptionRow(args.row) ? args.row.recurrenceInstanceStart : null, startTouched: args.startTouched, ruleChanged: args.ruleChanged, storedRule: args.storedRule })
       : null;
     if (allShifted === null) return null;
     body.isAllDay = allShifted.kind === 'allDay';
@@ -116,12 +150,18 @@ export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch | null {
     // An untouched repeat control whose date moved sends the rule shifted to follow the date.
     // The shift is read from the form date in the series zone, which the "all" series start (and
     // an untouched exception row's following start) can differ from.
+    const movedInstance = isExceptionRow(args.row) ? args.row.recurrenceInstanceStart : null;
+    const basis = originalFormStart
+      ? shiftBasisForScope({ formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance })
+      : null;
+    const followingKey = args.scope === 'following' ? target.instanceStart ?? args.row.recurrenceInstanceStart : null;
     const effective = effectiveRuleForScope({
       storedRule: args.storedRule ?? null,
       builtRule: args.rule,
       ruleChanged: args.ruleChanged,
-      occurrenceStart: args.occurrenceStart,
-      effectiveStart: originalFormStart ? formStartInStoredZone(originalFormStart, masterStart, args.occurrenceStart) : null,
+      occurrenceStart: basis?.occurrenceStart ?? args.occurrenceStart,
+      effectiveStart: basis?.effectiveStart ?? null,
+      following: args.scope === 'following' && masterStart !== null && followingKey !== null ? { masterStart, instanceKey: followingKey } : null,
     });
     if (effective.refuse !== null) return null;
     if (effective.rule !== null) body.rrule = effective.rule;
@@ -162,12 +202,15 @@ export function validateScopedRule(args: {
   });
   if (!args.ruleChanged && args.storedRule) {
     if (args.occurrenceStart) {
+      const basis = shiftBasisForScope({ formStart: args.formStart, occurrenceStart: args.occurrenceStart, masterStart: args.masterStart, movedInstance: args.movedInstance ?? null });
+      const followingKey = args.scope === 'following' ? args.movedInstance ?? instanceKeyOf(args.occurrenceStart) : null;
       const shifted = effectiveRuleForScope({
         storedRule: args.storedRule,
         builtRule: args.rule,
         ruleChanged: false,
-        occurrenceStart: args.occurrenceStart,
-        effectiveStart: formStartInStoredZone(args.formStart, args.masterStart, args.occurrenceStart),
+        occurrenceStart: basis.occurrenceStart,
+        effectiveStart: basis.effectiveStart,
+        following: args.scope === 'following' && args.masterStart !== null && followingKey !== null ? { masterStart: args.masterStart, instanceKey: followingKey } : null,
       });
       if (shifted.refuse !== null) return shifted.refuse;
       if (effective === null) return args.scope === 'all' && args.masterStart === null ? null : REFUSE_MESSAGE;
