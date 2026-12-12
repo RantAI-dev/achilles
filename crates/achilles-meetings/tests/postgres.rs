@@ -24,6 +24,8 @@ mod occurrence_without_meeting;
 mod pg;
 #[path = "postgres/roster_frames.rs"]
 mod roster_frames;
+#[path = "postgres/series_end.rs"]
+mod series_end;
 #[path = "postgres/service_tests.rs"]
 mod service_tests;
 #[path = "postgres/status_events.rs"]

@@ -21,7 +21,7 @@ const WEB_ORIGIN: &str = "https://work.example.test";
 
 /// The wall clocks and instance keys of `count` occurrences from one `now()` snapshot, so every
 /// key matches the master's expansion exactly.
-async fn series_times(
+pub(crate) async fn series_times(
     pool: &PgPool,
     base_offset_min: i32,
     step_min: i32,
@@ -42,7 +42,7 @@ async fn series_times(
     .unwrap()
 }
 
-async fn wall_at(pool: &PgPool, offset_min: i32) -> String {
+pub(crate) async fn wall_at(pool: &PgPool, offset_min: i32) -> String {
     sqlx::query_scalar(
         "SELECT to_char((date_trunc('minute', now()) + make_interval(mins => $1)) \
                 AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')",
@@ -63,24 +63,48 @@ async fn epoch_at(pool: &PgPool, offset_min: i32) -> i64 {
     .unwrap()
 }
 
-struct Fixture {
-    pool: PgPool,
-    org: Uuid,
-    host: Uuid,
-    attendee: Uuid,
-    calendar: EventService,
-    calendar_caller: achilles_calendar::Caller,
-    svc: MeetingService,
-    port: Arc<PgConferenceSeries>,
-    master_id: Uuid,
-    meeting_id: Uuid,
-    keys: Vec<String>,
+pub(crate) struct Fixture {
+    pub(crate) pool: PgPool,
+    pub(crate) org: Uuid,
+    pub(crate) host: Uuid,
+    pub(crate) attendee: Uuid,
+    pub(crate) calendar: EventService,
+    pub(crate) calendar_caller: achilles_calendar::Caller,
+    pub(crate) svc: MeetingService,
+    pub(crate) port: Arc<PgConferenceSeries>,
+    pub(crate) master_id: Uuid,
+    pub(crate) meeting_id: Uuid,
+    pub(crate) keys: Vec<String>,
 }
 
 /// A daily series (60-minute occurrences unless `duration_min` says otherwise) whose first
 /// occurrence starts `base_offset_min` minutes from the truncated database minute, with its
 /// Achilles meeting provisioned and linked the way the server does it.
-async fn fixture(pool: &PgPool, base_offset_min: i32, count: usize, duration_min: i32) -> Fixture {
+pub(crate) async fn fixture(
+    pool: &PgPool,
+    base_offset_min: i32,
+    count: usize,
+    duration_min: i32,
+) -> Fixture {
+    fixture_rrule(
+        pool,
+        base_offset_min,
+        count,
+        duration_min,
+        &format!("FREQ=DAILY;COUNT={count}"),
+    )
+    .await
+}
+
+/// The same series with a caller-chosen rule; `count` only fixes how many occurrence keys are
+/// generated alongside it.
+pub(crate) async fn fixture_rrule(
+    pool: &PgPool,
+    base_offset_min: i32,
+    count: usize,
+    duration_min: i32,
+    rrule: &str,
+) -> Fixture {
     let org = insert_org(pool, "Org").await;
     let host = insert_member(pool, org, "Host", OrgRole::Member).await;
     let attendee = insert_member(pool, org, "Attendee", OrgRole::Member).await;
@@ -104,7 +128,7 @@ async fn fixture(pool: &PgPool, base_offset_min: i32, count: usize, duration_min
                 start_local: Some(times[0].0.clone()),
                 time_zone: Some("UTC".to_owned()),
                 duration_minutes: Some(i64::from(duration_min)),
-                rrule: Some(format!("FREQ=DAILY;COUNT={count}")),
+                rrule: Some(rrule.to_owned()),
                 ..Default::default()
             },
         )
@@ -140,7 +164,7 @@ async fn fixture(pool: &PgPool, base_offset_min: i32, count: usize, duration_min
 }
 
 impl Fixture {
-    async fn cancel_this(&self, index: usize) {
+    pub(crate) async fn cancel_this(&self, index: usize) {
         self.calendar
             .cancel_scoped(
                 &self.calendar_caller,
@@ -168,7 +192,7 @@ impl Fixture {
             .unwrap();
     }
 
-    async fn move_this(&self, index: usize, new_start_wall: String) {
+    pub(crate) async fn move_this(&self, index: usize, new_start_wall: String) {
         let mut patch = UpdateEvent {
             edit_scope: Some("this".to_owned()),
             instance_start: Some(self.keys[index].clone()),
@@ -203,10 +227,17 @@ impl Fixture {
             .unwrap();
     }
 
-    async fn meeting_status(&self) -> String {
+    pub(crate) async fn meeting_status(&self) -> String {
         sqlx::query_scalar("SELECT status FROM meetings WHERE id = $1")
             .bind(self.meeting_id)
             .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn ended_at_ms(&self, at_ms: i64) -> bool {
+        self.port
+            .series_ended(self.org, self.master_id, at_ms)
             .await
             .unwrap()
     }
@@ -219,7 +250,7 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn join_ok(&self, user_id: Uuid) {
+    pub(crate) async fn join_ok(&self, user_id: Uuid) {
         let who = caller(self.org, user_id, OrgRole::Member);
         self.svc
             .join_meeting(&who, self.meeting_id)
@@ -227,7 +258,7 @@ impl Fixture {
             .unwrap_or_else(|err| panic!("join by {user_id} should succeed, got {err:?}"));
     }
 
-    async fn join_err(&self, user_id: Uuid) -> MeetingError {
+    pub(crate) async fn join_err(&self, user_id: Uuid) -> MeetingError {
         let who = caller(self.org, user_id, OrgRole::Member);
         self.svc
             .join_meeting(&who, self.meeting_id)
