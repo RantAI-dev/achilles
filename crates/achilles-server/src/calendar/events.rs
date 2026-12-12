@@ -353,8 +353,10 @@ pub(crate) struct PatchEventRequest {
 
 /// Inspects raw JSON for guest restrictions. Create runs it before deserialization, so a
 /// booking attempt is refused before any field is read. Update runs it only when the path
-/// id or body cannot be read at all (the pinned 403-before-400 ordering); a well-formed
-/// patch goes to the service, which judges it once against the stored values.
+/// id or body cannot be read at all (the pinned 403-before-400 ordering). A readable patch
+/// goes to the service, which validates it before the guest rules, so an invalid field
+/// answers 400 with no audit row even when it names a room, and a valid one is judged once
+/// against the stored values.
 async fn guard_guest_event_json(
     state: &OrgState,
     caller: &Caller,
