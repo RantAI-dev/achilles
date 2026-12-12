@@ -71,6 +71,9 @@ struct StoredOutcome {
     event: CalendarEvent,
     follow_up: SeriesFollowUps,
     own_sync: Option<MeetingSync>,
+    /// The meeting the stored link names: this call's own provisioned meeting, or
+    /// the series meeting that won under the lock.
+    target_meeting_id: Uuid,
 }
 
 /// A store failure that is not an error response: the master lost its Achilles link
@@ -580,6 +583,7 @@ impl EventService {
             event: ev,
             follow_up,
             own_sync,
+            target_meeting_id,
         }))
     }
 
@@ -668,6 +672,17 @@ impl EventService {
                 .await
             {
                 Ok(StoreOutcome::Stored(stored)) => {
+                    // The master's link won under the lock: the meeting this call
+                    // provisioned is not the stored one, so cancel it instead of
+                    // leaving it open beside the series meeting.
+                    if stored.target_meeting_id != link.meeting_id {
+                        self.cancel_provisioned_unless_held(
+                            caller.org_id,
+                            chosen_id,
+                            link.meeting_id,
+                        )
+                        .await;
+                    }
                     run_series_follow_ups(self, caller.org_id, &stored.follow_up).await;
                     if let Some(sync) = &stored.own_sync {
                         sync_meeting_after_commit(self, caller.org_id, sync).await;

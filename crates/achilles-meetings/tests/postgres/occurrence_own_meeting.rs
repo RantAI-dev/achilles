@@ -1366,6 +1366,80 @@ async fn two_concurrent_calls_for_one_virtual_occurrence_leave_one_meeting_and_o
     db.finish().await;
 }
 
+/// The occurrence call provisions its own meeting, then loses the race to a series
+/// meeting added on the master meanwhile: the provisioned meeting must be cancelled,
+/// not left open beside the series one.
+#[tokio::test]
+async fn an_occurrence_meeting_orphaned_by_a_later_series_meeting_is_cancelled() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    fx.gate.pause_provision_at.store(1, Ordering::SeqCst);
+
+    let calendar = fx.calendar.clone();
+    let host_caller = fx.calendar_caller.clone();
+    let master_id = fx.master_id;
+    let key = fx.keys[1].clone();
+    let racing = tokio::spawn(async move {
+        calendar
+            .add_occurrence_conference(&host_caller, master_id, Some(&key))
+            .await
+    });
+    wait_entered(
+        &fx.gate.entered_provision,
+        "the occurrence provision to pause",
+    )
+    .await;
+
+    let linked = bounded(
+        "the series add",
+        fx.calendar
+            .add_conference(&fx.calendar_caller, fx.master_id),
+    )
+    .await
+    .unwrap();
+    let series_meeting = meeting_id_of(&linked.conference).expect("series meeting");
+
+    fx.gate.release_provision.notify_one();
+    let on = bounded("the occurrence call", racing)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(meeting_id_of(&on.conference), Some(series_meeting));
+    assert_eq!(fx.links().await[1], Some(series_meeting));
+    let open: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM meetings WHERE org_id = $1 AND status <> 'ended'")
+            .bind(fx.org)
+            .fetch_all(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(open, vec![series_meeting]);
+    let listed = fx
+        .svc
+        .list_meetings(&caller(fx.org, fx.attendee, OrgRole::Member), None, None)
+        .await
+        .unwrap();
+    // The list keeps ended meetings as history; the orphan must not be open in it.
+    let listed_open: Vec<Uuid> = listed
+        .data
+        .iter()
+        .filter(|m| m.status != achilles_meetings::MeetingStatus::Ended)
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(listed_open, vec![series_meeting]);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
+        .bind(fx.org)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(total, 2, "the orphaned meeting was cancelled, not kept");
+    assert_eq!(fx.meeting_status(series_meeting).await, "idle");
+    fx.join(fx.attendee, OrgRole::Member, series_meeting)
+        .await
+        .unwrap();
+    db.finish().await;
+}
+
 #[tokio::test]
 async fn a_call_racing_a_cancel_of_the_occurrence_leaves_no_open_meeting() {
     let db = TestDb::new().await;
