@@ -287,6 +287,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
     reapEpoch: 0,
     startedAtMs: null,
     emptySinceMs: null,
+    cancelledAtMs: null,
     endedAt: null,
     endReason: null,
     createdAt: now,
