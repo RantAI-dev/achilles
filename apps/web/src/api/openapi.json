@@ -12811,7 +12811,8 @@
         "enum": [
           "empty",
           "max_duration",
-          "host_ended"
+          "host_ended",
+          "event_cancelled"
         ]
       },
       "ErrorBody": {

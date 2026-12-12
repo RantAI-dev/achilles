@@ -62,13 +62,16 @@ impl MeetingStatus {
     }
 }
 
-/// Reason a meeting session ended.
+/// Reason a meeting session ended. `EventCancelled` is derived on read, never stored:
+/// the stored column keeps `host_ended` for a meeting that never ran, so a server version
+/// that knows only the other three values can still read the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EndReason {
     Empty,
     MaxDuration,
     HostEnded,
+    EventCancelled,
 }
 
 impl EndReason {
@@ -78,6 +81,7 @@ impl EndReason {
             Self::Empty => "empty",
             Self::MaxDuration => "max_duration",
             Self::HostEnded => "host_ended",
+            Self::EventCancelled => "event_cancelled",
         }
     }
 
@@ -86,6 +90,7 @@ impl EndReason {
             "empty" => Some(Self::Empty),
             "max_duration" => Some(Self::MaxDuration),
             "host_ended" => Some(Self::HostEnded),
+            "event_cancelled" => Some(Self::EventCancelled),
             _ => None,
         }
     }

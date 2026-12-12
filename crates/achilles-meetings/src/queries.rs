@@ -31,6 +31,19 @@ pub(crate) async fn db_now_ms(conn: &mut PgConnection) -> Result<i64, sqlx::Erro
         .await
 }
 
+/// The end reason a read answers, as a SQL expression aliased `end_reason` (`prefix` is
+/// `""` or an alias plus a dot). A meeting ended by a whole-event cancel before it ever ran
+/// stores `host_ended`, so a server that knows only the stored values can still read its
+/// row; reads answer `event_cancelled` for it instead. A meeting live at the cancel keeps
+/// its `started_at` when it closes, so it keeps its own stored reason.
+pub(crate) fn derived_end_reason_expr(prefix: &str) -> String {
+    format!(
+        "CASE WHEN {prefix}status = 'ended' AND {prefix}cancelled_at IS NOT NULL \
+                AND {prefix}started_at IS NULL \
+         THEN 'event_cancelled' ELSE {prefix}end_reason END AS end_reason"
+    )
+}
+
 pub(crate) fn reap_dedupe_key(meeting_id: Uuid, epoch: i32) -> String {
     format!("{meeting_id}:{epoch}")
 }
@@ -263,12 +276,12 @@ pub(crate) async fn fetch_meeting_detail(
     caller_org_id: Uuid,
     caller_user_id: Uuid,
 ) -> Result<Option<MeetingDetail>, MeetingError> {
-    let maybe_row = sqlx::query(
+    let maybe_row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT id, kind, status, title, host_user_id, calendar_event_id, conversation_id, \
                 is_lobby_enabled, is_locked, \
                 to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                end_reason, \
+                {}, \
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM meetings \
@@ -286,7 +299,8 @@ pub(crate) async fn fetch_meeting_detail(
                    ) \
                ) \
            )",
-    )
+        derived_end_reason_expr("")
+    )))
     .bind(meeting_id)
     .bind(caller_org_id)
     .bind(caller_user_id)
@@ -348,7 +362,7 @@ pub(crate) async fn list_meetings_page(
                 m.conversation_id, m.is_lobby_enabled, m.is_locked, \
                 to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                m.end_reason, \
+                {}, \
                 to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
@@ -369,6 +383,7 @@ pub(crate) async fn list_meetings_page(
            AND ($4::text IS NULL OR (m.created_at, m.id) < ($4::timestamptz, $5::uuid)) \
          ORDER BY m.created_at DESC, m.id DESC \
          LIMIT $6",
+        derived_end_reason_expr("m."),
         conversation_membership_from("m.conversation_id", Some("$2"), Some("$3"))
     )))
     .bind(perm_ids)

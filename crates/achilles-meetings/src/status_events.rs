@@ -42,14 +42,15 @@ pub(crate) async fn emit_status_changed(
     conn: &mut PgConnection,
     meeting_id: Uuid,
 ) -> Result<(), MeetingError> {
-    let row = sqlx::query(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT status, \
                 to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                end_reason, \
+                {}, \
                 to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM meetings WHERE id = $1",
-    )
+        crate::queries::derived_end_reason_expr("")
+    )))
     .bind(meeting_id)
     .fetch_optional(&mut *conn)
     .await?
