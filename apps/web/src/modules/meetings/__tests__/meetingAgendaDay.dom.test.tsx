@@ -2,7 +2,7 @@
 // past the zone's today, not the computer's.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import { createAppRuntime } from '../../../api/runtime';
@@ -75,8 +75,19 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   setSystemTime();
 });
+
+/** Clamps the minute interval to 20 ms so a mocked clock jump reaches the hook. */
+function clampMinuteInterval() {
+  const realSetInterval = window.setInterval.bind(window);
+  window.setInterval = ((fn: () => void, ms: number) =>
+    realSetInterval(fn, ms === 60_000 ? 20 : ms)) as typeof window.setInterval;
+  return () => {
+    window.setInterval = realSetInterval;
+  };
+}
 
 describe('the meeting agenda search window', () => {
   it('reaches thirty days past the calendar zone day, not the computer day', async () => {
@@ -88,5 +99,20 @@ describe('the meeting agenda search window', () => {
     await waitFor(() => expect(eventToAts.length).toBeGreaterThan(0));
     expect(eventToAts).toContain('2027-01-10T08:00:00.000Z');
     expect(eventToAts).not.toContain('2027-01-11T08:00:00.000Z');
+  });
+
+  it('rolls the window over at the zone midnight without a remount', async () => {
+    const restore = clampMinuteInterval();
+    try {
+      // 07:55Z is 23:55 on 11 Dec in Los Angeles; at 08:05Z the zone day is the 12th.
+      setSystemTime(new Date('2026-12-12T07:55:00.000Z'));
+      mountHook();
+      await waitFor(() => expect(eventToAts).toContain('2027-01-10T08:00:00.000Z'));
+
+      setSystemTime(new Date('2026-12-12T08:05:00.000Z'));
+      await waitFor(() => expect(eventToAts).toContain('2027-01-11T08:00:00.000Z'), { timeout: 4000 });
+    } finally {
+      restore();
+    }
   });
 });
