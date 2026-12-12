@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -192,6 +192,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  setSystemTime();
   await tick(10);
 });
 
@@ -387,5 +388,22 @@ describe('Smart Schedule free/busy and room timeline', () => {
     expect(creates()[0].body.roomId).toBeNull();
     expect(calls.some((c) => c.path.includes('free-busy'))).toBe(false);
     expect(calls.some((c) => c.path.includes('rooms'))).toBe(false);
+  });
+
+  it('starts the search from the calendar zone today, not the computer day', async () => {
+    // 2026-12-12T01:30Z is Saturday in UTC, still Friday 17:30 in Los Angeles: the zone today
+    // (11 Dec) leads the week's candidates, so the first free slot lands on it, in the zone.
+    setSystemTime(new Date('2026-12-12T01:30:00.000Z'));
+    const { creates } = setupSmartSchedule({ handlers: {} });
+
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: /Smart Schedule/i });
+    // The provider pins its persisted zone while mounting, so the zone is set after it settles.
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+    await user.click(button);
+
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    expect(creates()[0].body.startLocal).toBe('2026-12-11T14:00:00');
+    expect(creates()[0].body.timeZone).toBe('America/Los_Angeles');
   });
 });

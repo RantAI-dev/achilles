@@ -359,6 +359,35 @@ describe('proposing a new time', () => {
     });
   });
 
+  it('opens the form on the event day in the calendar zone, not the computer day', async () => {
+    // 01:30Z on the 12th is still 17:30 on the 11th in Los Angeles: the form starts there.
+    const { calls } = await setupRsvp({
+      events: [
+        invited({
+          startAt: '2026-12-12T01:30:00.000Z',
+          endAt: '2026-12-12T02:30:00.000Z',
+          startLocal: '2026-12-12T01:30:00',
+        }),
+      ],
+      handlers: { [`POST ${EVENT_PATH}/propose-time`]: (req) => Response.json(rsvpBody(req.body)) },
+    });
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Propose new time' }));
+
+    expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-12-11');
+    expect((screen.getByLabelText('Start') as HTMLInputElement).value).toBe('17:30');
+    expect((screen.getByLabelText('End') as HTMLInputElement).value).toBe('18:30');
+    await user.click(screen.getByRole('button', { name: 'Send proposal' }));
+
+    await waitFor(() => expect(callsTo(calls, 'POST', `${EVENT_PATH}/propose-time`).length).toBe(1));
+    expect(callsTo(calls, 'POST', `${EVENT_PATH}/propose-time`)[0].body).toEqual({
+      startAt: '2026-12-12T01:30:00.000Z',
+      endAt: '2026-12-12T02:30:00.000Z',
+    });
+  });
+
   it('a server 400 shows its message under the form', async () => {
     await setupRsvp({
       events: [invited()],
