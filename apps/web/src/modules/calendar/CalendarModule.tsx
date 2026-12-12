@@ -26,7 +26,6 @@ import {
   getHoursRange,
   getMonthGridDates,
   getTimezoneIana,
-  getTodayIso,
   getWeekDates,
   getWeekday,
   parseIsoDate,
@@ -39,6 +38,7 @@ import { CalendarHeader } from './CalendarHeader';
 import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
+import { calendarNowInZone } from './calendarNow';
 import { EventFormModal } from './EventFormModal';
 import { useCalendarFocus } from './useCalendarFocus';
 import { useViewedUser } from './useViewedUser';
@@ -96,7 +96,7 @@ export const CalendarModule: React.FC = () => {
     () => getHoursRange(calSettings.workStartHour, calSettings.workEndHour),
     [calSettings.workStartHour, calSettings.workEndHour]
   );
-  const todayIso = getTodayIso();
+  const todayIso = calendarNowInZone(Date.now(), ianaTimeZone).dateIso;
 
   const holidayByDate = useMemo(() => {
     const map = new Map<string, CompanyHoliday>();
@@ -283,8 +283,7 @@ export const CalendarModule: React.FC = () => {
 
   const { nowIndicatorTopPx, roomsNowLeftPct, currentHourFloat } = useMemo(() => {
     void nowMinuteTick;
-    const now = new Date();
-    const nowHour = now.getHours() + now.getMinutes() / 60;
+    const nowHour = calendarNowInZone(Date.now(), ianaTimeZone).hourFloat;
     if (nowHour < calSettings.workStartHour || nowHour > calSettings.workEndHour) {
       return { nowIndicatorTopPx: null, roomsNowLeftPct: null, currentHourFloat: nowHour };
     }
@@ -294,7 +293,7 @@ export const CalendarModule: React.FC = () => {
       roomsNowLeftPct: ((nowHour - calSettings.workStartHour) / totalHours) * 100,
       currentHourFloat: nowHour,
     };
-  }, [calSettings.workStartHour, calSettings.workEndHour, hours.length, nowMinuteTick]);
+  }, [calSettings.workStartHour, calSettings.workEndHour, hours.length, nowMinuteTick, ianaTimeZone]);
 
   const smartScheduledLabel = smartSlotByUser[callerId];
 
