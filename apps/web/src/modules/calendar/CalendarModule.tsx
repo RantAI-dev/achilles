@@ -113,11 +113,12 @@ export const CalendarModule: React.FC = () => {
 
   const visibleWeekDates = useMemo(() => {
     if (showNonWorkingDays) return fullWeekDates;
-    const workingOnly = fullWeekDates.filter((iso) =>
-      calSettings.workingDays.includes(getWeekday(iso))
+    // The selected date keeps its column: "Today", a saved event or a notification can land on a weekend.
+    const shown = fullWeekDates.filter(
+      (iso) => iso === selectedDate || calSettings.workingDays.includes(getWeekday(iso))
     );
-    return workingOnly.length > 0 ? workingOnly : fullWeekDates;
-  }, [fullWeekDates, showNonWorkingDays, calSettings.workingDays]);
+    return calSettings.workingDays.length > 0 ? shown : fullWeekDates;
+  }, [fullWeekDates, showNonWorkingDays, calSettings.workingDays, selectedDate]);
 
   const parsedSelectedDate = useMemo(() => parseIsoDate(selectedDate), [selectedDate]);
   const monthGridCells = useMemo(

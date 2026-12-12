@@ -77,6 +77,8 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
       if (!ui.layers[match.layer]) ui.toggleLayer(match.layer);
       const key = popoverKeyFor(input.effectiveViewMode, match);
       if (key) input.setSelectedEventKey(key);
+      // The week view hides other non-working days, so the next occurrence may have no column yet.
+      if (input.effectiveViewMode === 'week') ui.setSelectedDate(match.date);
     }
     clearFocusEvent();
     setPending(null);
