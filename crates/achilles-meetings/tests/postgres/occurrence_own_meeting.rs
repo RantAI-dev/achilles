@@ -9,12 +9,16 @@ use std::time::Duration;
 use achilles_auth::OrgRole;
 use achilles_calendar::events::EditTarget;
 use achilles_calendar::{CalendarError, ContactsError};
-use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
+use achilles_calendar::{
+    CreateEvent, EventService, PgConferenceSeries, PgLinkedMeetingReader, UpdateEvent,
+};
 use achilles_core::meetings::{
     BoxFuture, CalendarNotice, ConferenceError, ConferenceLink, ConferenceProvisioner,
     ConferenceSeries, ProvisionConferenceRequest,
 };
-use achilles_meetings::{MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner};
+use achilles_meetings::{
+    MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner, PgMeetingOpenCheck,
+};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -166,10 +170,15 @@ async fn fixture_inner(pool: &PgPool, with_room: bool) -> Fixture {
     };
     let gate = Arc::new(Gate::new());
     let controlled = Arc::new(ControlledProvisioner {
-        inner: Arc::new(MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN)),
+        inner: Arc::new(
+            MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN)
+                .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
+        ),
         gate: Arc::clone(&gate),
     });
-    let calendar = EventService::new(pool.clone()).with_conference(controlled);
+    let calendar = EventService::new(pool.clone())
+        .with_conference(controlled)
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()));
     let master = calendar
         .create(
             &calendar_caller,

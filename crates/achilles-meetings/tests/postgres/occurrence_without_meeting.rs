@@ -7,9 +7,13 @@ use std::sync::Arc;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::events::EditTarget;
-use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
+use achilles_calendar::{
+    CreateEvent, EventService, PgConferenceSeries, PgLinkedMeetingReader, UpdateEvent,
+};
 use achilles_core::meetings::{ConferenceProvisioner, ConferenceSeries};
-use achilles_meetings::{MediaPlane, MeetingService, MeetingsConferenceProvisioner};
+use achilles_meetings::{
+    MediaPlane, MeetingService, MeetingsConferenceProvisioner, PgMeetingOpenCheck,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -90,9 +94,13 @@ async fn fixture(pool: &PgPool, base_offset_min: i32, count: usize, duration_min
         role: OrgRole::Member,
         request_id: None,
     };
-    let provisioner: Arc<dyn ConferenceProvisioner> =
-        Arc::new(MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN));
-    let calendar = EventService::new(pool.clone()).with_conference(provisioner);
+    let provisioner: Arc<dyn ConferenceProvisioner> = Arc::new(
+        MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN)
+            .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
+    );
+    let calendar = EventService::new(pool.clone())
+        .with_conference(provisioner)
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()));
     let master = calendar
         .create(
             &calendar_caller,

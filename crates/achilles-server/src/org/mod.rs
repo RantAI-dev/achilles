@@ -24,7 +24,7 @@ use achilles_contacts::Caller;
 use achilles_contacts::external::ExternalContactService;
 use achilles_core::error::ApiError;
 use achilles_core::meetings::{
-    ConferenceProvisioner, LiveMeetingAvailability, NoopConferenceProvisioner,
+    ConferenceProvisioner, LiveMeetingAvailability, MeetingOpenCheck, NoopConferenceProvisioner,
     NoopLiveMeetingAvailability,
 };
 use achilles_core::request_id::RequestId;
@@ -33,7 +33,7 @@ use achilles_realtime::gateway::Gateway;
 use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 
 use crate::auth::{AuthState, Session};
@@ -51,6 +51,7 @@ pub struct OrgState {
     pair_hook: Arc<dyn ContactPairHook>,
     live_meetings: Arc<dyn LiveMeetingAvailability>,
     conference: Arc<dyn ConferenceProvisioner>,
+    meeting_open_check: Option<Arc<dyn MeetingOpenCheck<PgConnection>>>,
     /// Whether a media plane exists, so the conference routes can answer 503 before reading a path id.
     conference_available: bool,
     outbox_wake: Option<Arc<Notify>>,
@@ -70,6 +71,7 @@ impl OrgState {
             pair_hook: Arc::new(NoopContactPairHook),
             live_meetings: Arc::new(NoopLiveMeetingAvailability),
             conference: Arc::new(NoopConferenceProvisioner),
+            meeting_open_check: None,
             conference_available: false,
             outbox_wake: None,
             blobs: None,
@@ -128,6 +130,16 @@ impl OrgState {
         self
     }
 
+    /// Binds the calendar store guard checked after a provision.
+    #[must_use]
+    pub fn with_meeting_open_check(
+        mut self,
+        check: Arc<dyn MeetingOpenCheck<PgConnection>>,
+    ) -> Self {
+        self.meeting_open_check = Some(check);
+        self
+    }
+
     /// Attaches the shared outbox dispatcher wake.
     #[must_use]
     pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
@@ -139,6 +151,10 @@ impl OrgState {
     pub(crate) fn event_service(&self) -> EventService {
         let service =
             EventService::new(self.pool.clone()).with_conference(Arc::clone(&self.conference));
+        let service = match &self.meeting_open_check {
+            Some(check) => service.with_meeting_open_check(Arc::clone(check)),
+            None => service,
+        };
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,

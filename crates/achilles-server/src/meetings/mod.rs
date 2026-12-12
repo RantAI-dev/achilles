@@ -12,12 +12,13 @@ use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::meetings::{
     ConferenceProvisioner, ConferenceSeries, LinkedMeetingReader, LiveMeetingAvailability,
-    NoopConferenceProvisioner, NoopConferenceSeries, NoopLiveMeetingAvailability,
+    MeetingOpenCheck, NoopConferenceProvisioner, NoopConferenceSeries, NoopLiveMeetingAvailability,
 };
 use achilles_core::request_id::RequestId;
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_meetings::{
     Caller, MediaPlane, MeetingService, MeetingsConferenceProvisioner, PgLiveMeetingAvailability,
+    PgMeetingOpenCheck,
 };
 use achilles_perm::PermissionService;
 use axum::Router;
@@ -81,6 +82,13 @@ impl MeetingsState {
         } else {
             Arc::new(NoopConferenceProvisioner)
         }
+    }
+
+    /// The store guard the calendar checks after a provision and before it
+    /// stores the link.
+    #[must_use]
+    pub fn meeting_open_check(&self) -> Arc<dyn MeetingOpenCheck<PgConnection>> {
+        Arc::new(PgMeetingOpenCheck::new())
     }
 
     /// The calendar reader the durable notice handler settles against.
