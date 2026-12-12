@@ -166,7 +166,25 @@ Rules:
   `event_cancelled` and leaves the series meeting alone. Removing the own link from its row
   (a PATCH that drops or replaces it, or turns the row `ooo`) ends the own meeting at once,
   live or idle, and leaves the series meeting alone. Repeating the cancel of one occurrence does not
-  send `event_cancelled` to its own meeting again; only a repeated whole-series cancel does.
+  send `event_cancelled` to its own meeting again; only a repeated whole-series cancel does. A failed
+  notice from the first cancel is still retried by the job runner.
+- Every meeting change a calendar write makes is durable before the write commits. The write inserts
+  one `meetings.calendar_notice` job row for each affected meeting in its own transaction, so a
+  rollback writes none, tries each notice once after the commit, and cancels the row of each notice
+  that lands. A failed try is logged and the row stays for the job runner, which retries it with
+  backoff for 10 tries at most; then the row is `failed` in `scheduled_jobs` with the last error.
+  An invalid notice fails at once and is not retried. The request holds no calendar lock while it
+  tries a notice, and a failed try never fails the request.
+- A new meeting carries a `not_stored` notice due 60 seconds after it is made. It ends the meeting
+  if the calendar never stores its link, and it looks again after a live call closes instead of
+  ending that call. Storing a link cancels the pending `not_stored` notice in the same transaction.
+  Before a link this request made is stored, the calendar checks under its locks that the meeting
+  is still open, neither ended nor stamped cancelled. If it is not, the store rolls back, nothing
+  is delivered for that meeting, and the request makes a new meeting, at most three times, and then
+  answers 409 `conflict`. A split whose third try fails answers 200 without a link, as a failed
+  provision does today. Repeating a whole-series cancel reaches the master's current link and each
+  row's own link as an event cancel without a roster, and any other link a tombstone still names
+  as a link removal.
 
 ## Meetings
 
@@ -223,6 +241,13 @@ Rules:
   reaper, the 12 h limit, a failed room creation on the first join) ends it for good with that
   close's own end reason instead of returning a scheduled meeting to idle. A repeated cancel is a
   no-op, live or after the end.
+- Calendar changes reach a meeting through the durable notice in the calendar rules above. The
+  notice handler reads the calendar when it runs. A meeting the calendar still links takes the
+  current title and roster. A meeting whose link was removed ends at once. A meeting whose event
+  was cancelled ends at once when idle and only records `cancelled_at` when live, and people the
+  roster at the cancel no longer held leave the call. Running a notice twice, or an older one
+  after a newer one, leaves the same meeting as the newest notice alone. A `not_stored` notice
+  for a live, unlinked meeting writes nothing and schedules itself again in 60 seconds.
 - A join to a scheduled, calendar-backed meeting asks the calendar (`ConferenceSeries`) once,
   before its transaction, whether the series has ended: the event is cancelled, its bounded series
   is finished (a moved last occurrence counts, as its end can extend the stored series end)

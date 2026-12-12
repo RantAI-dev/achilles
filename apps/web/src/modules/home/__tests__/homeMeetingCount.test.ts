@@ -102,6 +102,17 @@ describe('homeMeetingsTodayCount', () => {
     ).toBe(1);
   });
 
+  it('counts an event that lost its link and its still-live meeting as two until the ended status arrives', () => {
+    // The link removal is committed but its notice has not ended the meeting yet:
+    // the event counts as scheduled and the live meeting counts on top of it.
+    const unlinked = [event({ meetingId: null })];
+    const stillLive = [liveMeeting('mtg-a', { kind: 'scheduled', calendarEventId: 'ev-1' })];
+    expect(homeMeetingsTodayCount(unlinked, stillLive, TODAY, TZ)).toBe(2);
+    // Once the ended status reaches the list, only the event counts.
+    const ended = [liveMeeting('mtg-a', { kind: 'scheduled', calendarEventId: 'ev-1', status: 'ended', endedAt: '2026-12-07T10:30:00.000Z' })];
+    expect(homeMeetingsTodayCount(unlinked, ended, TODAY, TZ)).toBe(1);
+  });
+
   it('counts scheduled only when nothing is live', () => {
     expect(homeMeetingsTodayCount([event(), event({ id: 'ev-2' })], null, TODAY, TZ)).toBe(2);
     expect(homeMeetingsTodayCount([], undefined, TODAY, TZ)).toBe(0);
