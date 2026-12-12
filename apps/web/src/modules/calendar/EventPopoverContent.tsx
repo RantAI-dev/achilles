@@ -21,7 +21,7 @@ import { EventAttendeeList } from './EventAttendeeList';
 import { EventRsvpBar } from './EventRsvpBar';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { summarizeRule } from './recurrenceSummary';
-import { cancelScopeQuery, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
+import { cancelScopeQuery, isMovedOccurrence, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRsvpEnabled } from './useRsvpEnabled';
 import {
@@ -192,7 +192,9 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
           <span>
             {ev.rrule
               ? summarizeRule(ev.rrule, ev.date, ev.timeZone ?? 'UTC')
-              : 'Moved occurrence of a repeating event'}
+              : isMovedOccurrence(ev)
+                ? 'Moved occurrence of a repeating event'
+                : 'Occurrence of a repeating event'}
           </span>
         </p>
       )}
