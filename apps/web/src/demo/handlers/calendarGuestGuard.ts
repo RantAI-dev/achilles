@@ -131,12 +131,6 @@ export function guestRoomOrLayerRefusal(
 }
 
 /**
- * The refusal a guest PATCH earns against `base`, or null when it may proceed. `spans` are the
- * bookings the edit rebuilds; one on a slot the family did not hold is a new booking. Pass
- * `rebooked` only for an `all`/`following` rebuild that itself books nothing new (see
- * `isUnchangedRebuild`), which the server names instead of the plain refusal.
- */
-/**
  * The unaudited guest refusals against the merged values (`check_guest_event_rules_for_edit`):
  * moving onto the team layer, changing the team, widening a private team event to default
  * visibility, or adding an attendee. Handlers run this before attendee and team existence
@@ -158,6 +152,12 @@ export function guestDeniedRefusal(
   return null;
 }
 
+/**
+ * The refusal a guest PATCH earns against `base`, or null when it may proceed. `spans` are the
+ * bookings the edit rebuilds; one on a slot the family did not hold is a new booking. Pass
+ * `rebooked` only for an `all`/`following` rebuild that itself books nothing new (see
+ * `isUnchangedRebuild`), which the server names instead of the plain refusal.
+ */
 export function guestPatchRefusal(
   ctx: RequestContext,
   caller: GuestCaller,

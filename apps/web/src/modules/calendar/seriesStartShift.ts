@@ -54,10 +54,13 @@ export function seriesStartOfBody(body: PatchEventRequest): SeriesStart | null {
     : null;
 }
 
-/** Rewrites a timed body start in the stored zone, keeping the same instant. All-day bodies pass. */
+/**
+ * Rewrites a timed body start in the stored zone, keeping the same instant. All-day bodies pass, and
+ * so does a body with a new rule: its weekdays were picked in the form's zone.
+ */
 export function applyStoredZoneToBody(body: PatchEventRequest, stored: SeriesStart | null): void {
   const start = seriesStartOfBody(body);
-  if (!start || start.kind !== 'timed') return;
+  if (!start || start.kind !== 'timed' || typeof body.rrule === 'string') return;
   const converted = startInStoredZone(start, stored);
   if (converted.kind === 'timed' && converted.timeZone !== start.timeZone) {
     body.startLocal = converted.startLocal;
@@ -77,8 +80,9 @@ export function seriesStartOfView(view: CalendarViewEvent): SeriesStart | null {
 
 /**
  * The series start for an "all" save: the master's start unchanged when the form start was
- * not touched, otherwise the master's date (read in the form's zone) shifted by the date the
- * user moved from the opened occurrence, at the form's time and length. Null when the master
+ * not touched, otherwise the master's date shifted by the date the user moved from the opened
+ * occurrence, at the form's time and length. Two timed starts are compared in the master's zone:
+ * in a viewer's zone with other clock changes the occurrence can sit an hour off the master. Null when the master
  * or, for a touched start, the opened occurrence cannot be read: "all" is never built then.
  */
 export function shiftSeriesStartForAll(args: {
@@ -90,21 +94,15 @@ export function shiftSeriesStartForAll(args: {
   if (args.masterStart === null) return null;
   if (!args.touched) return args.masterStart;
   if (args.occurrenceStart === null) return null;
-  const formZone = args.formStart.kind === 'timed' ? args.formStart.timeZone : null;
-  const formDate = args.formStart.kind === 'allDay' ? args.formStart.startOn : args.formStart.startLocal.slice(0, 10);
+  const formStart = startInStoredZone(args.formStart, args.masterStart);
+  const formZone = formStart.kind === 'timed' ? formStart.timeZone : null;
+  const formDate = formStart.kind === 'allDay' ? formStart.startOn : formStart.startLocal.slice(0, 10);
   const delta = daysBetween(dateInZone(args.occurrenceStart, formZone), formDate);
   const newDate = addDays(dateInZone(args.masterStart, formZone), delta);
-  if (args.formStart.kind === 'allDay') {
-    return { kind: 'allDay', startOn: newDate, endOn: addDays(newDate, spanDays(args.formStart.startOn, args.formStart.endOn)) };
+  if (formStart.kind === 'allDay') {
+    return { kind: 'allDay', startOn: newDate, endOn: addDays(newDate, spanDays(formStart.startOn, formStart.endOn)) };
   }
-  const moved: SeriesStart = {
-    kind: 'timed',
-    startLocal: `${newDate}T${args.formStart.startLocal.slice(11)}`,
-    timeZone: args.formStart.timeZone,
-    durationMinutes: args.formStart.durationMinutes,
-  };
-  // The moved instant goes out in the master's zone, so the rule's weekday is read there too.
-  return startInStoredZone(moved, args.masterStart);
+  return { ...formStart, startLocal: `${newDate}T${formStart.startLocal.slice(11)}` };
 }
 
 /**
