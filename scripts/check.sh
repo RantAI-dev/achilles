@@ -356,7 +356,7 @@ check_migrations() {
   fi
   # A process substitution hides its exit code, so an unreadable tree would look like no migrations.
   if ! git ls-tree -r "$mb" migrations/ >/dev/null || ! git ls-tree "$base" migrations/ >/dev/null; then
-    echo "check: migrations: git could not list the migrations on $base (see the git error above); fetch it again."
+    echo "check: migrations: git could not list the migrations on $base or at the merge base (see the git error above); fetch $base again."
     return 1
   fi
   while IFS= read -r -d '' entry; do
