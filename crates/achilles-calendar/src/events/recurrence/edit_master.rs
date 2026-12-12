@@ -800,7 +800,7 @@ pub(crate) fn find_occurrence_by_key(
         .find(|occ| occ.instance_key() == instance_ts)
 }
 
-fn shifted_occurrence_view(
+pub(in crate::events) fn shifted_occurrence_view(
     master: &EventRow,
     attendees: &[EventAttendee],
     occ: &Occurrence,

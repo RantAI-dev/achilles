@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::conference::{achilles_meeting_id, cancel_quietly};
 use super::error::CalendarError;
 use super::recurrence::edit::{insert_event_row, single_wanted_hold, update_event_row};
-use super::recurrence::edit_master::find_occurrence_by_key;
+use super::recurrence::edit_master::{find_occurrence_by_key, shifted_occurrence_view};
 use super::recurrence::holds::{
     RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
     lock_rooms_for_diff,
@@ -259,6 +259,19 @@ async fn phase0_read(
             if row.kind == "ooo" {
                 return Err(ooo_occurrence_err());
             }
+            // A virtual occurrence under a linked series already shows the series
+            // link: answer with that view and write nothing.
+            if achilles_meeting_id(row.conference.as_ref()).is_some() {
+                let caller_tz = load_caller_tz(&mut conn, caller.org_id, caller.user_id).await?;
+                let ev = shifted_occurrence_view(
+                    &row,
+                    &master_attendees,
+                    &occ,
+                    instance_ts,
+                    &caller_tz,
+                )?;
+                return Ok(Phase0::Adopt(ev));
+            }
             (
                 row.title.clone(),
                 sorted_roster(&master_attendees, row.organizer_id),
@@ -464,6 +477,7 @@ impl EventService {
         let found = exceptions
             .iter()
             .find(|e| parse_row_instance_key(e).ok().flatten() == Some(read.instance_ts));
+        let mut locked_occ: Option<Occurrence> = None;
         if let Some(ex) = found {
             if ex.cancelled_at.is_some() {
                 tx.rollback().await.ok();
@@ -488,9 +502,9 @@ impl EventService {
             }
             let master_start = series_start_from_row(&master)?;
             let rule = parse_row_rule(&master, &master_start)?;
-            if find_occurrence_by_key(&rule, &master_start, read.instance_ts, master.is_all_day)
-                .is_none()
-            {
+            let Some(occ) =
+                find_occurrence_by_key(&rule, &master_start, read.instance_ts, master.is_all_day)
+            else {
                 tx.rollback().await.ok();
                 return Err(ContactsError::field(
                     "/instanceStart",
@@ -498,13 +512,31 @@ impl EventService {
                     "instanceStart is not an occurrence of this series.",
                 )
                 .into());
-            }
+            };
+            locked_occ = Some(occ);
         }
 
         let master_link = master
             .conference
             .clone()
             .filter(|v| achilles_meeting_id(Some(v)).is_some());
+        // A virtual occurrence under a linked series stays virtual under the lock
+        // too: answer with the view it already shows and write nothing. A caller
+        // that provisioned an own meeting cancels it on this path.
+        if found.is_none() && master_link.is_some() {
+            let occ = locked_occ.ok_or(ContactsError::NotFound)?;
+            let master_attendees = fetch_event_attendees(&mut tx, master.id).await?;
+            let caller_tz = load_caller_tz(&mut tx, caller.org_id, caller.user_id).await?;
+            let ev = shifted_occurrence_view(
+                &master,
+                &master_attendees,
+                &occ,
+                read.instance_ts,
+                &caller_tz,
+            )?;
+            tx.commit().await?;
+            return Ok(StoreOutcome::Adopted(ev));
+        }
         let (target, target_meeting_id, is_own) = match (&master_link, own) {
             (Some(link_value), _) => {
                 let meeting_id =

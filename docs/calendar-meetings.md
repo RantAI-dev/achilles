@@ -90,10 +90,11 @@ Rules:
   event with 404, a non-recurring event, an exception id, a missing, malformed or off-rule `instanceStart`, and
   an `ooo` occurrence with 400, a cancelled series or occurrence with 409, and a missing media plane with 503.
   When the occurrence already carries an Achilles link the route answers 200 with it and makes nothing. When the
-  master carries an Achilles link the occurrence gets that link back and no meeting is made. Otherwise a meeting
-  is provisioned for the exception row and stored on it, with the row's attendees, RSVPs and room hold carried
-  over as a `this` edit carries them. Two calls racing on one occurrence leave one meeting and one exception row,
-  and both answers name it.
+  master carries an Achilles link a stored occurrence gets that link back and no meeting is made, and a virtual
+  occurrence stays virtual: the route answers 200 with the view it already shows and writes no exception row
+  and no audit entry. Otherwise a meeting is provisioned for the exception row and stored on it, with the row's
+  attendees, RSVPs and room hold carried over as a `this` edit carries them. Two calls racing on one occurrence
+  leave one meeting and one exception row, and both answers name it.
 - Results for an occurrence with its own meeting M1 on a series with none:
 
   | Write | Result |
@@ -102,24 +103,23 @@ Rules:
   | Cancel that occurrence | `event_cancelled(M1)`: idle ends now, live runs on and ends for good at its close. |
   | Cancel another occurrence | Nothing. |
   | `this` PATCH of title or attendees | M1's title and roster follow the row. Time changes do nothing. |
-  | `all` PATCH, or `following` at the first occurrence | The exception is reset as today, so it has no meeting; `event_cancelled(M1)`. |
+  | `all` PATCH, or `following` at the first occurrence | The exception is reset, so it has no meeting; `event_cancelled(M1)`. |
   | `following` PATCH or cancel at or before the occurrence | The row goes; `event_cancelled(M1)`. |
   | `following` after the occurrence | M1 unchanged. |
   | Whole-series cancel (and its repeat) | `event_cancelled` for M1 and every other own meeting, and for the series meeting. |
   | `POST /conference` on the master later | The series gets M2 on every row except `ooo`, other providers' and own links. M1 stays on its occurrence. |
   | `DELETE /conference` on the master | M2 ends, M1 stays. |
   | `this` PATCH echoing the master's link on the occurrence | It follows M2; M1 ends (`cancel`, the link was replaced). |
-- `DELETE /conference` on a master clears the master and only series rows whose Achilles `meetingId` is the
-  removed one, then cancels the meeting; another provider's link on an exception survives, and an occurrence's
-  own meeting survives too. `POST /conference`
-  on a master updates the master and, except `ooo` rows and rows with their own meeting's link, the series rows whose stored conference matches the
-  master's value read under the lock or is any Achilles link: a first add links plain exceptions and
-  tombstones, a tombstone naming an earlier meeting of the series follows the new one, and a repeated add
-  relinks nothing that was dropped or switched to another provider. The same storage rule links a split's
-  new series. An `all` edit resets every live exception, so an occurrence that had dropped the meeting gets
-  the series' meeting back, and `following` does the same from the split on. After the series meeting is
-  removed and added again, a dropped occurrence gets the new meeting too (its null equals the master's old
-  null; telling the two apart would need a migration).
+- `DELETE /conference` on a master clears the master and only series rows whose Achilles `meetingId` is the removed
+  one, then cancels the meeting; another provider's link on an exception survives, and an occurrence's own meeting
+  survives too. `POST /conference` on a master updates the master and, except `ooo` rows and rows with their own
+  meeting's link, the series rows whose stored conference matches the master's value read under the lock or is any
+  Achilles link: a first add links plain exceptions and tombstones, a tombstone naming an earlier meeting of the
+  series follows the new one, and a repeated add relinks nothing that was dropped or switched to another provider.
+  The same storage rule links a split's new series. An `all` edit resets every live exception, so an occurrence
+  that had dropped the meeting gets the series' meeting back, and `following` does the same from the split on.
+  After the series meeting is removed and added again, a dropped occurrence gets the new meeting too (its null
+  equals the master's old null; telling the two apart would need a migration).
 - `POST /v1/calendar/rooms/availability` returns booked dates for a room and a time or series, with
   `excludeEventId`, `editScope` and `instanceStart` for edits. A booking conflict returns 409
   `room_booking_conflict` with no extra fields; the form calls availability again to show the dates.

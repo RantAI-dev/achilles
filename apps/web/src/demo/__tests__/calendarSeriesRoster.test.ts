@@ -346,21 +346,35 @@ describe('a meeting of one occurrence on the demo transport', () => {
     const { masterId, meetingId } = await seriesWithMeeting(s);
     const before = s.store.meetings.meetings.size;
 
+    const auditsBeforeVirtual = s.store.auditLogs.length;
     const res = await addOccurrence(s, s.alex, masterId, 1);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { conference: Record<string, unknown> };
     expect(confMeetingId(body.conference)).toBe(meetingId);
     expect(s.store.meetings.meetings.size).toBe(before);
     expect(exceptionAt(s, masterId, 1)).toBeUndefined();
+    // A virtual occurrence stays virtual: nothing stored, nothing audited.
+    expect(s.store.auditLogs.length).toBe(auditsBeforeVirtual);
 
     // A dropped occurrence gets the series link back, and its invitee joins the roster.
     await expectPatch200(patchThis(s, masterId, 2, { attendeeIds: [JORDAN.id, MAYA.id], conference: null }));
     expect(participantIds(s, meetingId)).not.toContain(MAYA.id);
+    const auditsBeforeRelink = s.store.auditLogs.length;
     const relinked = await addOccurrence(s, s.alex, masterId, 2);
     expect(relinked.status).toBe(200);
     expect(confMeetingId(exceptionAt(s, masterId, 2)?.conference)).toBe(meetingId);
     expect(participantIds(s, meetingId)).toContain(MAYA.id);
+    // Storing the link on the dropped occurrence is audited.
+    expect(s.store.auditLogs.length).toBe(auditsBeforeRelink + 1);
     await expectJoin(s, s.maya, meetingId, 200);
+
+    // An occurrence that already carries the link answers with it and audits nothing.
+    const auditsBeforeAgain = s.store.auditLogs.length;
+    const again = await addOccurrence(s, s.alex, masterId, 2);
+    expect(again.status).toBe(200);
+    expect(confMeetingId(((await again.json()) as { conference: Record<string, unknown> }).conference)).toBe(meetingId);
+    expect(s.store.auditLogs.length).toBe(auditsBeforeAgain);
+    expect(s.store.meetings.meetings.size).toBe(before);
   });
 
   test("an occurrence's own meeting ends when turned off, cancelled or reset", async () => {
