@@ -13,7 +13,7 @@ use super::super::conference::{
 use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
 use super::super::rrule::{index_of_instance_key, parse_rule};
-use super::super::service::EventService;
+use super::super::service::{EventService, GuestEventBlock};
 use super::super::store::{
     EventRow, clear_attendee_proposals, ensure_attendees_exist, ensure_team_access,
     fetch_event_attendees, fetch_event_row, is_no_op, is_team_member, load_caller_tz,
@@ -42,6 +42,16 @@ use super::{
 pub(super) enum EditErr {
     Cal(CalendarError),
     ConflictRoom(Uuid),
+    GuestRoomBlocked(Option<Uuid>),
+}
+
+impl From<GuestEventBlock> for EditErr {
+    fn from(block: GuestEventBlock) -> Self {
+        match block {
+            GuestEventBlock::Room(room_id) => Self::GuestRoomBlocked(room_id),
+            GuestEventBlock::Denied => Self::Cal(ContactsError::PermissionDenied.into()),
+        }
+    }
 }
 
 impl From<CalendarError> for EditErr {
@@ -159,6 +169,12 @@ pub(crate) async fn update_once(
             svc.record_room_conflict(caller, room_id, "update").await?;
             Err(CalendarError::RoomBookingConflict)
         }
+        Err(EditErr::GuestRoomBlocked(room_id)) => {
+            tx.rollback().await?;
+            svc.record_guest_room_blocked(caller, room_id, "event_update")
+                .await?;
+            Err(ContactsError::PermissionDenied.into())
+        }
         Err(EditErr::Cal(err)) => Err(err),
     }
 }
@@ -197,8 +213,7 @@ async fn update_single_event(
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
-    svc.enforce_guest_event_rules(caller, &valid, "event_update")
-        .await?;
+    svc.check_guest_event_rules(caller, &valid)?;
 
     let next_rule = match &patch.rrule {
         None | Some(None) => None,
@@ -349,8 +364,7 @@ async fn update_exception_in_place(
         patch,
         master_row.conference.as_ref(),
     )?;
-    svc.enforce_guest_event_rules(caller, &valid, "event_update")
-        .await?;
+    svc.check_guest_event_rules(caller, &valid)?;
 
     // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
     strip_achilles_conference_for_ooo(&mut valid);

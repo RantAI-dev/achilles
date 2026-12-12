@@ -62,8 +62,7 @@ pub(super) async fn update_master_all(
         .collect();
     let existing_values = existing_values_from_row(master, existing_non_org.clone());
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
-    svc.enforce_guest_event_rules(caller, &valid, "event_update")
-        .await?;
+    svc.check_guest_event_rules(caller, &valid)?;
 
     let new_rule_and_start = match &patch.rrule {
         Some(None) => None,
@@ -273,8 +272,7 @@ pub(super) async fn update_master_this(
         patch,
         master.conference.as_ref(),
     )?;
-    svc.enforce_guest_event_rules(caller, &valid, "event_update")
-        .await?;
+    svc.check_guest_event_rules(caller, &valid)?;
 
     // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
     strip_achilles_conference_for_ooo(&mut valid);
@@ -474,8 +472,7 @@ pub(super) async fn update_master_following(
     let master_values = existing_values_from_row(master, existing_non_org.clone());
     let base_values = shift_existing_values_to_occurrence(&master_values, occ);
     let mut valid = validate_patch_event(caller.user_id, &base_values, patch)?;
-    svc.enforce_guest_event_rules(caller, &valid, "event_update")
-        .await?;
+    svc.check_guest_event_rules(caller, &valid)?;
 
     let new_start = series_start_from_validated(&valid)?;
     let new_rule = match &patch.rrule {
