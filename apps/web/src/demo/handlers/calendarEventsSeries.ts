@@ -7,7 +7,7 @@ import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswer
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
 import { isOwnAchillesLink } from './calendarSeriesMeetings';
-import { guestPatchRefusal, guestRoomOrLayerRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestPatchRefusal, guestRoomBaselineRefusal, guestRoomOrLayerRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
 import {
   exceptionRecordOf,
   hasRule,
@@ -232,6 +232,11 @@ export function handleSeriesPatch(
     const parsed = ruleOf(event);
     if (parsed) base = shiftedBase(event, parsed.rule, parsed.start, keyMs);
   }
+
+  // Scope, reminder and cancelled-occurrence checks above run before the room baseline,
+  // as the server judges them before delegating to the scoped edit.
+  const baselineErr = guestRoomBaselineRefusal(ctx, caller, base, obj);
+  if (baselineErr) return baselineErr;
 
   // A "this" edit may send back the link stored on the occurrence it lands on, or the master's
   // current Achilles link; every other scope may only send back the stored row's own value.

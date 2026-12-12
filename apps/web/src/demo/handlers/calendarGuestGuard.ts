@@ -67,10 +67,11 @@ export function isUnchangedRebuild(base: CalendarEventRecord, v: ValidatedEventD
 }
 
 /**
- * The pre-validation room baseline for a guest PATCH: the raw body against the stored event
- * (none when the id cannot be read or names no event in this org), before the id or any field
- * is validated. Only a new room or a move onto the rooms layer is judged here; the slot,
- * team, visibility and attendee rules stay after validation, against the merged values.
+ * The pre-validation room baseline for a guest PATCH: the raw body against the stored event.
+ * For an unreadable id it runs first with no stored event; for a readable one it runs right
+ * before validation, after lookup and scope checks (the caller places it). Only a new room
+ * or a move onto the rooms layer is judged here; the slot, team, visibility and attendee
+ * rules stay after validation, against the merged values.
  */
 export function guestRoomBaselineRefusal(
   ctx: RequestContext,
