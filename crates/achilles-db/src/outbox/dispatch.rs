@@ -4,8 +4,9 @@
 //!
 //! A row that breaks its batch (a panic, or an error that leaves the transaction unusable) is
 //! remembered in memory with the set-asides below: later batches are cut before it and process
-//! it alone until it publishes or fails, so a healthy batch-mate is sent once in the batch that
-//! discovers it and once when it publishes, instead of once per breaker attempt. Rows that
+//! it alone until it publishes or fails, so a healthy batch-mate is sent at most once per
+//! breaker that breaks a batch behind it, plus once when it publishes, instead of once per
+//! breaker attempt. Rows that
 //! merely failed with an ordinary error never break the transaction (their savepoint contains
 //! the failure) and are not remembered, so a backlog of due retries drains at batch speed. The
 //! memory is per process: a restart, or a second server process, learns the bad row again at
@@ -46,7 +47,7 @@ const DISPATCH_BATCH_LIMIT: usize = 100;
 const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub(crate) const MAX_OUTBOX_ATTEMPTS: i32 = 10;
 const SET_ASIDE_BASE: Duration = Duration::from_secs(60);
-const SET_ASIDE_MAX: Duration = Duration::from_secs(600);
+pub(crate) const SET_ASIDE_MAX: Duration = Duration::from_secs(600);
 
 /// What one batch did: how many rows it claimed, how many of them it made progress on, and
 /// whether the next batch may run at once.
@@ -507,7 +508,9 @@ impl Outcome<'_> {
 
     /// Whether recording this outcome settles its row: failed closed, or a retry that reaches
     /// the attempt limit. The claimed attempts predict the limit; the lock this batch held
-    /// makes the claim fresh.
+    /// makes the claim fresh. Forgetting the breaker on settlement is not observable in later
+    /// claims (a settled row is never claimed again); it only keeps this process's set small,
+    /// while the TTL in `SetAside` bounds ids settled by another process.
     fn settles_row(&self) -> bool {
         match self {
             Self::FailedClosed(_) => true,

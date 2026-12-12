@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::dispatch::MAX_OUTBOX_ATTEMPTS;
+use super::dispatch::{MAX_OUTBOX_ATTEMPTS, SET_ASIDE_MAX};
 
 /// The clock set-aside reads the current time from: the real one in production, a counter the
 /// test advances in tests. Every batch-time read of "now" goes through it, so a test can move
@@ -28,9 +28,8 @@ pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// Repeats at which a held entry closes, on top of the attempt limit the database enforces.
 const MAX_REPEATS: u32 = MAX_OUTBOX_ATTEMPTS as u32;
 
-/// How long a remembered batch breaker stays remembered. Rows settled by another process are
-/// forgotten only by expiring here, so this bounds the set.
-const BREAKER_TTL: Duration = Duration::from_secs(600);
+/// Twice the longest hold, so a breaker is never forgotten while its row is still held here.
+const BREAKER_TTL: Duration = Duration::from_secs(2 * SET_ASIDE_MAX.as_secs());
 
 /// Whether `err` is a refusal of the row itself: the database raised an error for the row's
 /// write with a SQLSTATE in class 22 (data exception), 23 (integrity constraint violation), 27
@@ -464,13 +463,13 @@ mod tests {
         set_aside.remember_breaker(id);
 
         assert!(set_aside.is_breaker(id, start));
-        assert!(set_aside.is_breaker(id, start + Duration::from_secs(599)));
+        assert!(set_aside.is_breaker(id, start + Duration::from_secs(1199)));
         assert!(
-            !set_aside.is_breaker(stale, start + Duration::from_secs(600)),
-            "a breaker memory expires after the TTL"
+            !set_aside.is_breaker(stale, start + Duration::from_secs(1200)),
+            "a breaker memory expires after the TTL (twice the longest hold)"
         );
         // Remembering a new breaker prunes the expired ones, bounding the set.
-        set_secs(&secs, 601);
+        set_secs(&secs, 1201);
         set_aside.remember_breaker(Uuid::from_u128(44));
         assert_eq!(
             set_aside.breakers.len(),
