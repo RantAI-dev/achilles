@@ -117,6 +117,27 @@ describe('phone shell', () => {
     }
   });
 
+  it('Settings → Bottom bar sets the bar size, and More goes away once every shown app fits', async () => {
+    setPhone(true);
+    mountShell('/home');
+    await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Bottom bar/ }));
+    const page = await screen.findByRole('dialog', { name: 'Bottom bar' });
+    fireEvent.click(within(page).getByRole('button', { name: '3' }));
+    // The open drawer hides the page from role queries, so read the bar's buttons directly.
+    const bar = () =>
+      [...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].map((b) => b.getAttribute('aria-label'));
+    expect(bar()).toEqual(['Home', expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/), 'More apps']);
+    for (const name of ['Calendar', 'Search', 'Tasks']) {
+      fireEvent.click(within(page).getByRole('switch', { name: `Show ${name} on the bar` }));
+    }
+    expect(bar()).toEqual(['Home', expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/)]);
+    fireEvent.click(within(page).getByRole('switch', { name: 'Show Home on the bar' }));
+    expect(bar()).toEqual([expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/)]);
+    fireEvent.click(within(page).getByRole('button', { name: /Reset to default/ }));
+    expect(bar()).toHaveLength(6);
+  });
+
   it('holds the chat list open on a phone, since the list is the page', () => {
     setPhone(true);
     mountShell('/chat');

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Drawer } from 'vaul';
 import { useAccess } from '../../../api/AccessProvider';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -8,12 +9,17 @@ import { ProfileMenuItems } from '../ProfileMenuItems';
 import { UserAvatar } from '../../ui/UserAvatar';
 import { TopBarNotificationCenter } from '../TopBarNotificationCenter';
 import { opensMenuAsSheet } from './phoneModuleMenu';
+import { PhoneBarSettings } from './PhoneBarSettings';
+import { useMyPhoneBar } from './PhoneTabBar';
+import { setMailSearchOpen } from '../../../modules/mail/mailSearchState';
+import type { BarItem } from '../railPrefs';
 
 /** A tap on one of these picks something, so the drawer closes; toggles and disclosure rows keep it open. */
 export function closesMenuSheet(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const hit = target.closest('button, a, [role="menuitem"], [role="option"]');
-  if (!hit) return false;
+  // The Bottom bar page portals to <body> but sits in the drawer's React tree, so its taps bubble here.
+  if (!hit || hit.closest('[data-own-page]')) return false;
   if (hit.matches('[role="switch"], [role="checkbox"], [aria-expanded], [aria-haspopup], [data-keep-sheet]')) return false;
   return !hit.closest('[role="dialog"] [role="dialog"]');
 }
@@ -25,7 +31,17 @@ export function closesMenuSheet(target: EventTarget | null): boolean {
  * right; picking a menu entry closes it.
  */
 export const PhoneDrawer: React.FC<{ open: boolean; onOpenChange: (open: boolean) => void }> = ({ open, onOpenChange }) => {
-  const { activeModule, currentUser } = useAchilles();
+  const { appMode, activeModule, currentUser, setActiveModule, setAppMode, setHomeInConversation, setSearchOpen } = useAchilles();
+  const bar = useMyPhoneBar();
+  const [barPageOpen, setBarPageOpen] = useState(false);
+  const openEntry = (id: BarItem) => {
+    setBarPageOpen(false);
+    onOpenChange(false);
+    if (id === 'search') return appMode === 'prototype' && activeModule === 'mail' ? setMailSearchOpen(true) : setSearchOpen(true);
+    setAppMode('prototype');
+    setActiveModule(id);
+    if (id === 'home') setHomeInConversation(false);
+  };
   const { canAccess } = useAccess();
   // Popovers inside portal here: the drawer is modal, so a popup portalled to <body> could not be clicked.
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -69,10 +85,25 @@ export const PhoneDrawer: React.FC<{ open: boolean; onOpenChange: (open: boolean
                 <ContextSidebar sheet className="!h-auto !w-full [&>aside]:!h-auto [&>aside]:!w-full [&>aside]:border-r-0" />
               )}
               <section aria-label="Settings" className={`px-2 py-2 ${hasMenu ? 'border-t border-border' : ''}`}>
-                <ProfileMenuItems size="drawer" />
+                <ProfileMenuItems
+                  size="drawer"
+                  afterPresence={
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      onClick={() => setBarPageOpen(true)}
+                      className="w-full h-12 flex items-center gap-3 rounded-xl pl-3 pr-2 text-left text-[15px] text-foreground transition-colors duration-100 active:bg-canvas-hover cursor-pointer outline-none focus-visible:bg-canvas-hover"
+                    >
+                      <span className="flex-1">Bottom bar</span>
+                      <span className="text-[14px] text-fg-3 tabular-nums">{bar.tabs.length} apps</span>
+                      <ChevronRight aria-hidden="true" className="h-[18px] w-[18px] text-fg-3" />
+                    </button>
+                  }
+                />
               </section>
             </div>
           </PortalContainerContext.Provider>
+          <PhoneBarSettings open={barPageOpen} onOpenChange={setBarPageOpen} onOpenEntry={openEntry} />
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>
