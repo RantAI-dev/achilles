@@ -113,10 +113,13 @@ async function patchGuest(world: World, id: string, body: Record<string, unknown
   return call(world.fetch, world.guest, 'PATCH', `/v1/calendar/events/${id}`, body);
 }
 
-async function expectRefused(res: Response, world: World, blockedBefore: number, objectId: string | null): Promise<void> {
+const REBOOKED_MESSAGE = 'This change would book a room again for some occurrences. Edit single occurrences or remove the room.';
+
+async function expectRefused(res: Response, world: World, blockedBefore: number, objectId: string | null, message?: string): Promise<void> {
   expect(res.status).toBe(403);
-  const body = (await res.json()) as { error: { code: string } };
+  const body = (await res.json()) as { error: { code: string; message: string } };
   expect(body.error.code).toBe('permission_denied');
+  if (message !== undefined) expect(body.error.message).toBe(message);
   const rows = blockedRows(world);
   if (objectId === null) {
     expect(rows.length).toBe(blockedBefore);
@@ -229,6 +232,44 @@ describe('guest PATCH of a single booked event', () => {
     expect(stored(world, id).roomId).toBe(ROOM_ID);
   });
 
+  test('switching a booked rooms event to all-day releases the room and leaves the layer', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      layer: 'rooms',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const res = await patchGuest(world, id, {
+      isAllDay: true,
+      startOn: '2027-01-04',
+      endOn: '2027-01-04',
+      roomId: null,
+      layer: 'personal',
+    });
+    expect(res.status).toBe(200);
+    const rec = stored(world, id);
+    expect(rec.isAllDay).toBe(true);
+    expect(rec.roomId).toBeNull();
+    expect(rec.layer).toBe('personal');
+    expect(attendeeIds(rec)).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
+  test('switching a booked personal event to all-day releases the room', async () => {
+    const { world, id } = await singleWorld();
+    const res = await patchGuest(world, id, {
+      isAllDay: true,
+      startOn: '2027-01-04',
+      endOn: '2027-01-04',
+      roomId: null,
+    });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).roomId).toBeNull();
+    expect(stored(world, id).isAllDay).toBe(true);
+  });
+
   test('adding an attendee who was not there is refused with no audit', async () => {
     const { world, id } = await singleWorld();
     const before = blockedRows(world).length;
@@ -300,17 +341,65 @@ describe('guest PATCH of a booked series by scope', () => {
     expect(blockedRows(world).length).toBe(before);
   });
 
-  test('"all" that would rebook a cancelled occurrence is refused as a room booking', async () => {
+  // The server wants no hold for a tombstone's instant, so an `all` rebuild books nothing new
+  // for a cancelled occurrence and the tombstone keeps hiding it.
+  test('"all" after a cancelled occurrence succeeds and the occurrence stays cancelled', async () => {
     const world = await guestWorld();
     const id = await createGuestBookedSeries(world);
     const cancel = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${id}?editScope=this&instanceStart=${encodeURIComponent(K[2])}`);
     expect(cancel.status).toBe(204);
     const before = blockedRows(world).length;
     const res = await patchGuest(world, id, { editScope: 'all', title: 'Platform weekly' });
-    await expectRefused(res, world, before, ROOM_ID);
-    expect(stored(world, id).title).toBe('Platform standup');
+    expect(res.status).toBe(200);
+    expect(stored(world, id).title).toBe('Platform weekly');
+    expect(stored(world, id).roomId).toBe(ROOM_ID);
     const tombstone = [...world.store.calendar.events.values()].find((e) => e.seriesId === id && e.recurrenceInstanceStart === K[2]);
     expect(tombstone?.cancelledAt).not.toBeNull();
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('"all" after a moved occurrence is refused with the rebooking message', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-11T14:00:00',
+    });
+    expect(moved.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, { editScope: 'all', title: 'Platform weekly' });
+    await expectRefused(res, world, before, ROOM_ID, REBOOKED_MESSAGE);
+    expect(stored(world, masterId).title).toBe('Platform standup');
+  });
+
+  test('"all" after the room was removed from an occurrence is refused with the rebooking message', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const stripped = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      roomId: null,
+    });
+    expect(stripped.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, { editScope: 'all', title: 'Platform weekly' });
+    await expectRefused(res, world, before, ROOM_ID, REBOOKED_MESSAGE);
+    expect(stored(world, masterId).title).toBe('Platform standup');
   });
 
   test('"all" that moves the series is refused as a room booking', async () => {
@@ -401,16 +490,99 @@ describe('guest PATCH of a booked series by scope', () => {
     expect(blockedRows(world).length).toBe(before);
   });
 
-  test('"following" that would rebook a cancelled tail occurrence is refused as a room booking', async () => {
+  // As with `all`, the tail wants no hold for a reparented tombstone's instant.
+  test('"following" after a cancelled tail occurrence succeeds and it stays cancelled in the tail', async () => {
     const world = await guestWorld();
     const id = await createGuestBookedSeries(world);
     const cancel = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${id}?editScope=this&instanceStart=${encodeURIComponent(K[4])}`);
     expect(cancel.status).toBe(204);
     const before = blockedRows(world).length;
     const res = await patchGuest(world, id, { editScope: 'following', instanceStart: K[3], title: 'Platform sync' });
+    expect(res.status).toBe(200);
+    const tail = (await res.json()) as { id: string };
+    expect(stored(world, tail.id).title).toBe('Platform sync');
+    expect(stored(world, tail.id).roomId).toBe(ROOM_ID);
+    const tombstone = [...world.store.calendar.events.values()].find((e) => e.seriesId === tail.id && e.recurrenceInstanceStart === K[4]);
+    expect(tombstone?.cancelledAt).not.toBeNull();
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('"following" after a moved tail occurrence is refused with the rebooking message', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[4],
+      startLocal: '2027-02-01T14:00:00',
+    });
+    expect(moved.status).toBe(200);
+    transfer(world, masterId);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, masterId, { editScope: 'following', instanceStart: K[3], title: 'Platform sync' });
+    await expectRefused(res, world, before, ROOM_ID, REBOOKED_MESSAGE);
+    expect(stored(world, masterId).rrule).toBe('FREQ=WEEKLY;COUNT=6');
+    expect(stored(world, masterId).title).toBe('Platform standup');
+  });
+
+  // The wanted slot is one the series already holds (another occurrence), so the guest slot
+  // check passes and the ordinary clash check refuses it as a 409, like a member.
+  test('"this" moving onto another occurrence of the series is a 409 clash, not a guest refusal', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-18T10:00:00',
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe('room_booking_conflict');
+    expect(blockedRows(world).length).toBe(before);
+    const exceptions = [...world.store.calendar.events.values()].filter((e) => e.seriesId === id);
+    expect(exceptions).toEqual([]);
+  });
+
+  test('adding a room to an endless series is a room booking before the rule is parsed', async () => {
+    for (const scope of ['all', 'following'] as const) {
+      const world = await guestWorld();
+      const id = await createBooked(world, {
+        title: 'Platform standup',
+        attendeeIds: [JORDAN.id],
+        ...timed('2027-01-04T10:00:00'),
+        rrule: 'FREQ=WEEKLY;COUNT=6',
+      });
+      transfer(world, id);
+      const before = blockedRows(world).length;
+      const body: Record<string, unknown> = { roomId: ROOM_ID, rrule: 'FREQ=WEEKLY' };
+      if (scope === 'all') body.editScope = 'all';
+      else { body.editScope = 'following'; body.instanceStart = K[3]; }
+      const res = await patchGuest(world, id, body);
+      await expectRefused(res, world, before, ROOM_ID);
+      expect(stored(world, id).roomId).toBeNull();
+      expect(stored(world, id).rrule).toBe('FREQ=WEEKLY;COUNT=6');
+    }
+  });
+
+  test('adding a room with an endless rule to a single event is a room booking, not a 400', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM_ID, rrule: 'FREQ=WEEKLY' });
     await expectRefused(res, world, before, ROOM_ID);
-    expect(stored(world, id).rrule).toBe('FREQ=WEEKLY;COUNT=6');
-    expect(stored(world, id).title).toBe('Platform standup');
+    expect(stored(world, id).roomId).toBeNull();
+    expect(stored(world, id).rrule).toBeNull();
   });
 
   test('"following" that moves the tail is refused as a room booking', async () => {
