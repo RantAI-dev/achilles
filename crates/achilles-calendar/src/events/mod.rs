@@ -4,6 +4,7 @@ pub mod conference;
 mod conference_link;
 mod conference_occurrence;
 pub mod error;
+mod linked_meeting;
 pub mod queries;
 pub mod recurrence;
 pub mod retry;
@@ -21,6 +22,7 @@ mod validate_fields;
 pub mod visibility;
 
 pub use error::CalendarError;
+pub use linked_meeting::PgLinkedMeetingReader;
 pub use queries::AvailabilityService;
 pub use rsvp::{ProposeTime, RsvpResponse, SetRsvp};
 pub use series::PgConferenceSeries;
