@@ -239,25 +239,32 @@ async fn assert_no_blocked_audit(pool: &PgPool, org: Uuid) {
 }
 
 /// The guest edit must be refused with 403, exactly one blocked audit row for
-/// `expected_room`, and no change to any event or booking.
+/// `expected_room`, and no change to any event or booking. A series rebuild refusal
+/// (`rebooked`) carries the rebooking message on the same `permission_denied` code.
 async fn assert_refused_unchanged_audited_once(
     db: &TestDb,
     s: &Series,
     guest: &Caller,
     patch: UpdateEvent,
     expected_room: Uuid,
+    rebooked: bool,
 ) {
     let events_before = events_snapshot(&db.pool, s.org).await;
     let slots_before = slots(&db.pool, s.org).await;
     let result = EventService::new(db.pool.clone())
         .update(guest, s.master, patch)
         .await;
-    assert!(
+    let refused = if rebooked {
+        matches!(result, Err(CalendarError::GuestRoomRebooked))
+    } else {
         matches!(
             result,
             Err(CalendarError::Contacts(ContactsError::PermissionDenied))
-        ),
-        "the guest edit must be refused with PermissionDenied (403), got {result:?}"
+        )
+    };
+    assert!(
+        refused,
+        "the guest edit must be refused with 403, got {result:?}"
     );
     assert_eq!(
         events_snapshot(&db.pool, s.org).await,
@@ -292,6 +299,7 @@ async fn p1_guest_all_title_edit_after_moved_occurrence_is_refused() {
         &guest,
         scoped("all", None, "Retitled all"),
         s.room_a,
+        true,
     )
     .await;
     db.finish().await;
@@ -309,6 +317,7 @@ async fn p2_guest_all_title_edit_after_room_move_is_refused() {
         &guest,
         scoped("all", None, "Retitled all"),
         s.room_a,
+        true,
     )
     .await;
     db.finish().await;
@@ -326,6 +335,7 @@ async fn p3_guest_all_title_edit_after_room_removed_from_occurrence_is_refused()
         &guest,
         scoped("all", None, "Retitled all"),
         s.room_a,
+        true,
     )
     .await;
     db.finish().await;
@@ -345,6 +355,7 @@ async fn p4_guest_following_title_edit_with_later_roomless_occurrence_is_refused
         &guest,
         scoped("following", Some(K1), "Retitled following"),
         s.room_a,
+        true,
     )
     .await;
     db.finish().await;
@@ -362,6 +373,7 @@ async fn p5_guest_following_title_edit_at_roomless_occurrence_is_refused() {
         &guest,
         scoped("following", Some(K1), "Retitled following"),
         s.room_a,
+        true,
     )
     .await;
     db.finish().await;
@@ -385,6 +397,7 @@ async fn p6_guest_following_title_edit_at_moved_occurrence_is_refused() {
         &guest,
         scoped("following", Some(K1), "Retitled following"),
         s.room_a,
+        true,
     )
     .await;
     db.finish().await;
@@ -402,7 +415,7 @@ async fn guest_layer_change_to_rooms_keeping_the_room_is_refused() {
         edit_scope: Some("all".to_owned()),
         ..Default::default()
     };
-    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a, false).await;
     db.finish().await;
 }
 
@@ -417,7 +430,7 @@ async fn guest_layer_change_to_rooms_without_a_room_before_is_refused() {
         edit_scope: Some("all".to_owned()),
         ..Default::default()
     };
-    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a, false).await;
     db.finish().await;
 }
 
@@ -534,7 +547,7 @@ async fn guest_single_event_that_lost_its_hold_cannot_be_edited() {
         title: Some(Some("Retitled single".to_owned())),
         ..Default::default()
     };
-    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a, false).await;
     assert!(slots(&db.pool, s.org).await.is_empty());
     db.finish().await;
 }
@@ -560,6 +573,7 @@ async fn guest_occurrence_that_lost_its_hold_cannot_be_edited() {
         &guest,
         scoped("this", Some(K1), "Retitled occurrence"),
         s.room_a,
+        false,
     )
     .await;
     db.finish().await;
@@ -616,7 +630,7 @@ async fn guest_adding_a_room_to_an_unbounded_series_with_all_is_refused_and_audi
         edit_scope: Some("all".to_owned()),
         ..Default::default()
     };
-    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a, false).await;
     db.finish().await;
 }
 
@@ -631,7 +645,7 @@ async fn guest_adding_a_room_to_an_unbounded_series_with_following_is_refused_au
         instance_start: Some(K1.to_owned()),
         ..Default::default()
     };
-    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a).await;
+    assert_refused_unchanged_audited_once(&db, &s, &guest, patch, s.room_a, false).await;
     db.finish().await;
 }
 

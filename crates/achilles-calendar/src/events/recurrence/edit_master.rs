@@ -145,7 +145,13 @@ pub(super) async fn update_master_all(
     };
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     if caller.is_guest() && diff.books_new_slot() {
-        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+        // Only a rebuild over live exceptions books a released slot again; a plain move
+        // of the whole series is an ordinary blocked booking.
+        return Err(if has_live_exception {
+            EditErr::GuestRoomRebooked(valid.room_id)
+        } else {
+            EditErr::GuestRoomBlocked(valid.room_id)
+        });
     }
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
@@ -571,7 +577,11 @@ pub(super) async fn update_master_following(
     );
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     if caller.is_guest() && diff.books_new_slot() {
-        return Err(EditErr::GuestRoomBlocked(valid.room_id));
+        return Err(if has_later_exception {
+            EditErr::GuestRoomRebooked(valid.room_id)
+        } else {
+            EditErr::GuestRoomBlocked(valid.room_id)
+        });
     }
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
