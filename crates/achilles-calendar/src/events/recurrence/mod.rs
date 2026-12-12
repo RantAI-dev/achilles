@@ -3,6 +3,7 @@
 pub mod cancel;
 pub mod edit;
 pub(crate) mod edit_master;
+pub(super) mod exception_insert;
 pub mod holds;
 mod singles;
 mod tombstones;
