@@ -1,0 +1,282 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createAppRuntime } from '../../../api/runtime';
+import { SessionGate } from '../../../auth/SessionGate';
+import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { CalendarModule } from '../CalendarModule';
+
+const AT = '2026-12-01T00:00:00.000Z';
+const TEAM_ID = '0193b2c4-0000-7000-8000-000000000101';
+const ROOM_ID = '0193b2c4-0000-7000-8000-000000000201';
+const GRACE_ID = '0193b2c4-0000-7000-8000-0000000000a1';
+const SINGLE = '0193b2c4-0000-7000-8000-0000000000d9';
+const MASTER = '0193b2c4-0000-7000-8000-0000000000d1';
+const K0 = '2026-12-07T10:00:00.000Z';
+const K1 = '2026-12-10T10:00:00.000Z';
+
+/** One EventResponse row: a booked event with Grace invited, organized by the caller. */
+function eventRow(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: SINGLE,
+    title: 'Design review',
+    description: '',
+    location: '',
+    layer: 'rooms',
+    color: 'amber',
+    isAllDay: false,
+    startAt: K0,
+    endAt: '2026-12-07T11:00:00.000Z',
+    startLocal: '2026-12-07T10:00:00',
+    timeZone: 'UTC',
+    durationMinutes: 60,
+    startOn: null,
+    endOn: null,
+    organizerId: ME.user.id,
+    organizerDisplayName: ME.user.displayName,
+    roomId: ROOM_ID,
+    teamId: null,
+    attendees: [
+      { userId: ME.user.id, displayName: ME.user.displayName, rsvp: 'accepted' },
+      { userId: GRACE_ID, displayName: 'Grace Hopper', rsvp: 'needs_action' },
+    ],
+    kind: 'event',
+    showAs: 'busy',
+    visibility: 'default',
+    conference: null,
+    agendaDocId: null,
+    rrule: null,
+    seriesId: null,
+    recurrenceInstanceStart: null,
+    reminderMinutes: null,
+    cancelledAt: null,
+    createdAt: AT,
+    updatedAt: AT,
+    ...over,
+  };
+}
+
+function occurrenceRow(key: string): Record<string, unknown> {
+  return eventRow({
+    id: MASTER,
+    title: 'Platform standup',
+    rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6',
+    recurrenceInstanceStart: key,
+    startAt: key,
+    endAt: new Date(Date.parse(key) + 3_600_000).toISOString(),
+    startLocal: key.slice(0, 19),
+  });
+}
+
+type Handler = (req: { method: string; path: string; body: unknown }) => Response | Promise<Response>;
+interface Call {
+  method: string;
+  path: string;
+  body: Record<string, unknown>;
+}
+
+async function setup(opts: {
+  role: 'guest' | 'member';
+  events: Record<string, unknown>[];
+  handlers?: Record<string, Handler>;
+}) {
+  const calls: Call[] = [];
+  const me = {
+    ...ME,
+    organization: { ...ME.organization, role: opts.role },
+    capabilities: ['calendar', 'calendar.settings', 'calendar.events', 'calendar.recurrence', 'contacts', 'teams', 'chat'],
+  };
+  const defaults: Record<string, Handler> = {
+    'GET /v1/auth/me': () => Response.json(me),
+    'GET /v1/calendar/settings': () =>
+      Response.json({
+        defaultTimeZone: 'UTC',
+        weekStartsOn: 'monday',
+        workingHours: { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
+        updatedAt: AT,
+      }),
+    'GET /v1/calendar/holidays': () => Response.json({ data: [], nextCursor: null }),
+    'GET /v1/calendar/rooms': () =>
+      Response.json({
+        data: [
+          {
+            id: ROOM_ID,
+            name: 'Boardroom',
+            capacity: 8,
+            floor: '3F',
+            equipment: [],
+            color: 'amber',
+            isApprovalRequired: false,
+            notes: '',
+            archivedAt: null,
+            createdAt: AT,
+            updatedAt: AT,
+          },
+        ],
+        nextCursor: null,
+      }),
+    'GET /v1/teams': () =>
+      Response.json({
+        data: [
+          { id: TEAM_ID, handle: 'core', name: 'Core Platform', description: '', leadId: ME.user.id, autoSpace: false, defaultSpaceId: null, memberCount: 2, createdAt: AT, updatedAt: AT },
+        ],
+        nextCursor: null,
+      }),
+    'GET /v1/contacts/directory': () =>
+      Response.json({
+        data: [
+          { id: ME.user.id, displayName: ME.user.displayName, email: ME.user.email, role: 'owner', managerId: null, teamIds: [TEAM_ID] },
+          { id: GRACE_ID, displayName: 'Grace Hopper', email: 'grace@test', role: 'member', managerId: null, teamIds: [TEAM_ID] },
+        ],
+        nextCursor: null,
+      }),
+    [`GET /v1/teams/${TEAM_ID}/members`]: () =>
+      Response.json({
+        data: [
+          { userId: ME.user.id, displayName: ME.user.displayName, role: 'lead', joinedAt: AT },
+          { userId: GRACE_ID, displayName: 'Grace Hopper', role: 'member', joinedAt: AT },
+        ],
+        nextCursor: null,
+      }),
+    'GET /v1/calendar/events': () => Response.json({ data: opts.events, nextCursor: null }),
+    [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(occurrenceRow(K0)),
+    'POST /v1/calendar/free-busy': () => Response.json({ data: [], nextCursor: null }),
+    'GET /v1/calendar/rooms/timeline': () => Response.json({ data: [], nextCursor: null }),
+    'POST /v1/calendar/rooms/availability': () => Response.json({ roomId: ROOM_ID, isAvailable: true, conflicts: [] }),
+  };
+  const merged = { ...defaults, ...opts.handlers };
+  const fetch = async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    const pathOnly = input.split('?')[0];
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    calls.push({ method, path: input, body });
+    const handler = merged[`${method} ${pathOnly}`];
+    return handler ? handler({ method, path: input, body }) : envelope(404, 'not_found');
+  };
+  const runtime = createAppRuntime(API_ONLY, null, {
+    fetch,
+    migrated: ['calendar', 'calendar.settings', 'contacts', 'teams', 'chat', 'calendar.recurrence'],
+  });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
+        <TooltipProvider>
+          <CalendarModule />
+        </TooltipProvider>
+      </SessionGate>
+    </QueryClientProvider>
+  );
+  await screen.findByRole('button', { name: /New Event/i });
+  act(() => useCalendarUiStore.setState({ primaryTimezone: 'UTC (GMT+0)' }));
+  return { calls };
+}
+
+function patches(calls: Call[]): Call[] {
+  return calls.filter((c) => c.method === 'PATCH' && c.path.startsWith('/v1/calendar/events'));
+}
+
+async function retitleAndSave(nextTitle: string) {
+  const user = userEvent.setup();
+  const title = await screen.findByLabelText('Title');
+  await user.clear(title);
+  await user.type(title, nextTitle);
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+  return user;
+}
+
+beforeEach(() => {
+  useCalendarUiStore.setState({
+    selectedDate: '2026-12-07',
+    viewMode: 'week',
+    primaryTimezone: 'UTC (GMT+0)',
+    secondaryTimezone: 'none',
+    layers: { personal: true, team: true, rooms: true },
+    showNonWorkingDays: false,
+    createEventModalOpen: false,
+    createEventPrefill: null,
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  await tick(10);
+});
+
+describe('a guest editing an event they organize', () => {
+  it('sends no roomId, layer, teamId, color or attendeeIds for a single event', async () => {
+    const { calls } = await setup({
+      role: 'guest',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({ title: 'Design review v2' })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await retitleAndSave('Design review v2');
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    const body = patches(calls)[0].body;
+    expect(body).toMatchObject({ title: 'Design review v2' });
+    for (const field of ['roomId', 'layer', 'teamId', 'color', 'attendeeIds'] as const) {
+      expect(body).not.toHaveProperty(field);
+    }
+  });
+
+  it('sends no locked fields for an "all events" series edit either', async () => {
+    const { calls } = await setup({
+      role: 'guest',
+      events: [occurrenceRow(K0), occurrenceRow(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(occurrenceRow(K0)) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await retitleAndSave('Platform weekly');
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    const body = patches(calls)[0].body;
+    expect(body).toMatchObject({ title: 'Platform weekly', editScope: 'all' });
+    for (const field of ['roomId', 'layer', 'teamId', 'color', 'attendeeIds'] as const) {
+      expect(body).not.toHaveProperty(field);
+    }
+  });
+
+  it('still shows the guest the current attendees read-only', async () => {
+    await setup({
+      role: 'guest',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Grace Hopper')).toBeTruthy();
+  });
+
+  it("a member's edit body still carries room, layer, color, team and attendees", async () => {
+    const { calls } = await setup({
+      role: 'member',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({ title: 'Design review v2' })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await retitleAndSave('Design review v2');
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    expect(patches(calls)[0].body).toMatchObject({
+      title: 'Design review v2',
+      layer: 'rooms',
+      color: 'amber',
+      roomId: ROOM_ID,
+      teamId: null,
+      attendeeIds: [GRACE_ID],
+    });
+  });
+});
