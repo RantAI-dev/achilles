@@ -177,6 +177,79 @@ check "the clash alongside a no-prefix file is reported" 1 "$(named "$mig_out" "
 check "the clash alongside a no-prefix file names the main file" 1 "$(named "$mig_out" "20260101_a.sql")"
 check "the clash alongside a no-prefix file names the new file" 1 "$(named "$mig_out" "20260101_z.sql")"
 
+# Applied migrations are immutable: sqlx checksums their bytes and keys them by version, so an
+# edit, a rename or a deletion of a migration already on the base fails staging's migrate on start.
+fix="$work/f14"; copy_mig_base a "$fix"
+printf -- '-- edited\n' >>"$fix/migrations/20260101_a.sql"
+run_migrations "$fix" origin/main
+check "an edited applied migration fails" 1 "$mig_rc"
+check "the edited migration is named as edited" 1 "$(named "$mig_out" "20260101_a.sql was edited")"
+
+fix="$work/f14b"; copy_mig_base a "$fix"
+printf -- '-- edited\n' >>"$fix/migrations/20260101_a.sql"
+git -C "$fix" add migrations/20260101_a.sql
+run_migrations "$fix" origin/main
+check "a staged edit of an applied migration fails" 1 "$mig_rc"
+check "the staged edit is named as edited" 1 "$(named "$mig_out" "20260101_a.sql was edited")"
+
+fix="$work/f15"; copy_mig_base a "$fix"
+git -C "$fix" mv migrations/20260102_b.sql migrations/20260103_b.sql
+run_migrations "$fix" origin/main
+check "an applied migration renamed to a later version fails" 1 "$mig_rc"
+check "the rename reports the old name" 1 "$(named "$mig_out" "20260102_b.sql was renamed to")"
+check "the rename reports the new name" 1 "$(named "$mig_out" "migrations/20260103_b.sql")"
+
+# git diff pairs a rename with its intent-to-add target and lists only the new path.
+fix="$work/f15b"; copy_mig_base a "$fix"
+mv "$fix/migrations/20260102_b.sql" "$fix/migrations/20260103_b.sql"
+git -C "$fix" add -N migrations/20260103_b.sql
+run_migrations "$fix" origin/main
+check "a rename marked intent-to-add fails" 1 "$mig_rc"
+check "the intent-to-add rename reports the old name" 1 "$(named "$mig_out" "20260102_b.sql was renamed to")"
+
+# A directory in a migration's place cannot be hashed; the later edit must not slip past with it.
+fix="$work/f15c"; copy_mig_base a "$fix"
+rm "$fix/migrations/20260101_a.sql"; mkdir "$fix/migrations/20260101_a.sql"
+printf -- '-- edited\n' >>"$fix/migrations/20260102_b.sql"
+run_migrations "$fix" origin/main
+check "a migration git cannot hash fails" 1 "$mig_rc"
+check "the hashing failure is explained" 1 "$(named "$mig_out" "could not hash every changed file")"
+
+fix="$work/f16"; copy_mig_base a "$fix"
+rm "$fix/migrations/20260101_a.sql"
+run_migrations "$fix" origin/main
+check "a deleted applied migration fails" 1 "$mig_rc"
+check "the deleted migration is named as deleted" 1 "$(named "$mig_out" "20260101_a.sql was deleted")"
+
+# Main gains a migration after the branch point: the branch does not have it yet, so nothing it
+# did can have changed it. Comparing with the base tip instead would report it as deleted.
+fix="$work/f17"; copy_mig_base a "$fix"
+add_mig "$fix" 20260103_c.sql
+git -C "$fix" add -A; git -C "$fix" commit -q -m main-advances
+git -C "$fix" update-ref refs/remotes/origin/main HEAD
+git -C "$fix" reset -q --hard HEAD~1
+run_migrations "$fix" origin/main
+check "a branch behind main passes" 0 "$mig_rc"
+
+fix="$work/f18"; copy_mig_base a "$fix"
+add_mig "$fix" 20260103_c.sql
+run_migrations "$fix" origin/main
+check "a new untracked file with a later version passes" 0 "$mig_rc"
+
+# No merge base (a shallow checkout, or unrelated histories): fail with a clear message instead
+# of passing silently.
+fix="$work/f19"; new_mig_repo "$fix"
+add_mig "$fix" 20260101_a.sql; commit_main "$fix"
+orig_branch="$(git -C "$fix" symbolic-ref --short HEAD)"
+git -C "$fix" checkout -q --orphan side
+git -C "$fix" rm -q -rf .
+printf 'x\n' >"$fix/README.md"; git -C "$fix" add README.md; git -C "$fix" commit -q -m side
+git -C "$fix" update-ref refs/remotes/origin/main HEAD
+git -C "$fix" checkout -q -f "$orig_branch"
+run_migrations "$fix" origin/main
+check "no merge base with the base fails" 1 "$mig_rc"
+check "no merge base is explained" 1 "$(named "$mig_out" "cannot find a merge base")"
+
 # ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
 sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
 sed -n '/^report_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/report_repo_checks.sh"

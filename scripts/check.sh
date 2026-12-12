@@ -341,6 +341,83 @@ check_migrations() {
       fail=1
     fi
   done
+  # Applied migrations are immutable: sqlx checksums their bytes and keys them by version, so a
+  # migration in the merge-base tree must keep its name and bytes in the working tree (staged and
+  # unstaged alike, because the gate runs before commits). Compare with the merge-base of HEAD
+  # and $base, not the tip of $base: a branch behind main has not gained main's newest migrations
+  # yet, and that alone must not read as a deletion. Hashes come from three bulk listings plus one
+  # hash-object for the files the index cannot describe, never a process per migration file.
+  local mb entry rest typ p oid new_name
+  local -A base_map=() work_map=() by_oid=()
+  local -a rehash=() new_oids=() base_paths=()
+  if ! mb="$(git merge-base HEAD "$base" 2>/dev/null)" || [ -z "$mb" ]; then
+    echo "check: migrations: cannot find a merge base with $base; fetch the full history (git fetch --unshallow) so edited, renamed or deleted applied migrations can be detected."
+    return 1
+  fi
+  while IFS= read -r -d '' entry; do
+    [ -n "$entry" ] || continue
+    rest="${entry%%$'\t'*}"; p="${entry#*$'\t'}"
+    typ="${rest#* }"; typ="${typ%% *}"
+    [ "$typ" = blob ] || continue
+    case "$p" in migrations/*.sql) ;; *) continue ;; esac
+    case "${p#migrations/}" in */*) continue ;; esac
+    base_map["$p"]="${rest##* }"
+  done < <(git ls-tree -rz "$mb" migrations/)
+  while IFS= read -r -d '' entry; do
+    [ -n "$entry" ] || continue
+    rest="${entry%%$'\t'*}"; p="${entry#*$'\t'}"
+    case "$p" in migrations/*.sql) ;; *) continue ;; esac
+    case "${p#migrations/}" in */*) continue ;; esac
+    rest="${rest#* }"; work_map["$p"]="${rest%% *}"
+  done < <(git ls-files -s -z -- migrations/)
+  # --no-renames: a rename marked with git add -N would otherwise list only the new path.
+  while IFS= read -r -d '' p; do
+    [ -n "$p" ] || continue
+    case "$p" in migrations/*.sql) ;; *) continue ;; esac
+    case "${p#migrations/}" in */*) continue ;; esac
+    if [ -e "$p" ]; then rehash+=("$p"); else unset 'work_map[$p]'; fi
+  done < <(git diff --no-renames --name-only -z -- migrations/)
+  while IFS= read -r -d '' p; do
+    [ -n "$p" ] || continue
+    case "$p" in migrations/*.sql) ;; *) continue ;; esac
+    case "${p#migrations/}" in */*) continue ;; esac
+    [ -e "$p" ] && rehash+=("$p")
+  done < <(git ls-files --others --exclude-standard -z -- migrations/)
+  if [ "${#rehash[@]}" -gt 0 ]; then
+    mapfile -t new_oids < <(printf '%s\n' "${rehash[@]}" | git hash-object --stdin-paths)
+    if [ "${#new_oids[@]}" -ne "${#rehash[@]}" ]; then
+      echo "check: migrations: git could not hash every changed file in migrations/ (see the git error above), so edits cannot be ruled out."
+      return 1
+    fi
+    for ((i = 0; i < ${#rehash[@]}; i++)); do
+      work_map["${rehash[$i]}"]="${new_oids[$i]}"
+    done
+  fi
+  for p in "${!work_map[@]}"; do
+    [ -n "${base_map[$p]:-}" ] && continue
+    by_oid["${work_map[$p]}"]="$p"
+  done
+  if [ "${#base_map[@]}" -gt 0 ]; then
+    mapfile -t base_paths < <(printf '%s\n' "${!base_map[@]}" | sort)
+  fi
+  for p in "${base_paths[@]}"; do
+    oid="${base_map[$p]}"
+    if [ -n "${work_map[$p]:-}" ]; then
+      if [ "${work_map[$p]}" != "$oid" ]; then
+        echo "check: migrations: $p was edited, but it is already on $base; applied migrations are immutable because sqlx checksums their bytes. Restore it, or add a new migration instead."
+        fail=1
+      fi
+      continue
+    fi
+    new_name="${by_oid[$oid]:-}"
+    if [ -n "$new_name" ]; then
+      echo "check: migrations: $p was renamed to $new_name, but it is already on $base; applied migrations keep their version and name. Restore the name, or add a new migration instead."
+      unset 'by_oid[$oid]'
+    else
+      echo "check: migrations: $p was deleted, but it is already on $base; sqlx would refuse to start on a database that already applied it. Restore it, or add a new migration instead."
+    fi
+    fail=1
+  done
   return "$fail"
 }
 # The whole-repository checks (file size, error codes, hooks, the script tests, the ratchet,
