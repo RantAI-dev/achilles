@@ -50,6 +50,7 @@ import { CopilotMessageList } from '../../components/overlays/CopilotMessageList
 import { cn } from '../../lib/cn';
 import { useMeetingsList } from '../../api/queries/useMeetings';
 import { isListedMeeting } from '../meetings/state/listedMeetings';
+import { calendarNowInZone } from '../calendar/calendarNow';
 import { isEnterToSend } from '../../lib/enterToSend';
 import {
   canViewAgent,
@@ -262,6 +263,7 @@ export const HomeModule: React.FC = () => {
 
   const primaryTimezone = useCalendarUiStore((s) => s.primaryTimezone);
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
+  const meetingsTodayIso = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
   const todayWindow = useMemo(() => {
     const today = getTodayIso();
     const fromInstant = startOfDayInstant(today, primaryIanaTz) ?? new Date(`${today}T00:00:00Z`);
@@ -615,6 +617,9 @@ export const HomeModule: React.FC = () => {
     assets: recentAccessibleAssets.slice(0, 4),
     scopedProject,
     liveMeetings: liveMeetings.map((m) => ({ id: m.id, title: m.title })),
+    meetings: meetingsList,
+    meetingsTodayIso,
+    meetingsTimeZone: primaryIanaTz,
     headerActions: (
       <>
         {renderDndButton(true)}
