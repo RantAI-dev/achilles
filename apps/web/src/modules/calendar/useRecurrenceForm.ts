@@ -77,7 +77,9 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
       const fromSeries = shiftRuleForStart(stored, occurrenceParsed, previewParsed);
       if (fromSeries.kind === 'shifted') return { ok: true as const, rule: fromSeries.rule };
       if (fromSeries.kind === 'unchanged') return { ok: true as const, rule: stored };
-      return { ok: false as const, message: following.message };
+      // Untouched control: never block submit here. "This event" needs no rule; "all" and
+      // "following" are refused with this message by validateScopedRule in the scope dialog.
+      return { ok: true as const, rule: null };
     }
     const own = buildRepeatRule(state, startParsed, hasRoom);
     if (own.ok || altParsed === null || altKey === startKey) return own;
