@@ -25,23 +25,46 @@ function event(over: Partial<ScheduleEvent> = {}): ScheduleEvent {
 
 describe('homeMeetingsTodayCount', () => {
   it('counts a live meeting with nothing scheduled today', () => {
-    expect(homeMeetingsTodayCount([], { id: 'mtg-live' })).toBe(1);
+    expect(homeMeetingsTodayCount([], [{ id: 'mtg-live' }])).toBe(1);
+  });
+
+  it('counts every live meeting with nothing scheduled today', () => {
+    expect(homeMeetingsTodayCount([], [{ id: 'mtg-a' }, { id: 'mtg-b' }])).toBe(2);
   });
 
   it('does not double-count a scheduled meeting that has gone live', () => {
-    expect(homeMeetingsTodayCount([event({ meetingId: 'mtg-live' })], { id: 'mtg-live' })).toBe(1);
+    expect(homeMeetingsTodayCount([event({ meetingId: 'mtg-live' })], [{ id: 'mtg-live' }])).toBe(1);
   });
 
-  it('adds a live instant meeting to the scheduled ones', () => {
-    expect(homeMeetingsTodayCount([event()], { id: 'mtg-live' })).toBe(2);
+  it('counts each live meeting once when today events carry both', () => {
+    const today = [event({ meetingId: 'mtg-a' }), event({ id: 'ev-2', meetingId: 'mtg-b' })];
+    expect(homeMeetingsTodayCount(today, [{ id: 'mtg-a' }, { id: 'mtg-b' }])).toBe(2);
+  });
+
+  it('adds every live meeting no counted event carries', () => {
+    expect(homeMeetingsTodayCount([event()], [{ id: 'mtg-a' }, { id: 'mtg-b' }])).toBe(3);
+    expect(
+      homeMeetingsTodayCount([event({ meetingId: 'mtg-a' })], [{ id: 'mtg-a' }, { id: 'mtg-b' }])
+    ).toBe(2);
+  });
+
+  it('dedupes a repeated live meeting id', () => {
+    expect(homeMeetingsTodayCount([], [{ id: 'mtg-a' }, { id: 'mtg-a' }])).toBe(1);
   });
 
   it('ignores cancelled events, matching the header it feeds', () => {
     expect(homeMeetingsTodayCount([event({ cancelledAt: '2026-12-07T09:00:00.000Z' })], null)).toBe(0);
+    // A cancelled event does not carry its meeting, so the live meeting still counts.
+    expect(
+      homeMeetingsTodayCount([event({ cancelledAt: '2026-12-07T09:00:00.000Z', meetingId: 'mtg-a' })], [
+        { id: 'mtg-a' },
+      ])
+    ).toBe(1);
   });
 
   it('counts scheduled only when nothing is live', () => {
     expect(homeMeetingsTodayCount([event(), event({ id: 'ev-2' })], null)).toBe(2);
     expect(homeMeetingsTodayCount([], undefined)).toBe(0);
+    expect(homeMeetingsTodayCount([], [])).toBe(0);
   });
 });

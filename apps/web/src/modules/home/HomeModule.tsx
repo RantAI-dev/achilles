@@ -254,10 +254,11 @@ export const HomeModule: React.FC = () => {
   );
 
   const { data: meetingsList = [] } = useMeetingsList({ enabled: canAccess('meetings') });
-  const liveMeeting = useMemo(
-    () => meetingsList.find((m) => m.status === 'live' && isListedMeeting(m)),
+  const liveMeetings = useMemo(
+    () => meetingsList.filter((m) => m.status === 'live' && isListedMeeting(m)),
     [meetingsList]
   );
+  const liveMeeting = liveMeetings[0] ?? null;
 
   const primaryTimezone = useCalendarUiStore((s) => s.primaryTimezone);
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
@@ -583,7 +584,7 @@ export const HomeModule: React.FC = () => {
         </button>
       )}
 
-      {(overdueTaskCount > 0 || pendingApprovals.length > 0) && liveMeeting && (
+      {(overdueTaskCount > 0 || pendingApprovals.length > 0) && liveMeetings.length > 0 && (
         <span aria-hidden="true" className="text-muted-foreground/40">
           ·
         </span>
@@ -596,7 +597,7 @@ export const HomeModule: React.FC = () => {
           className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
-          <span>1 live meeting</span>
+          <span>{liveMeetings.length} live meeting{liveMeetings.length === 1 ? '' : 's'}</span>
         </button>
       )}
 
@@ -613,7 +614,7 @@ export const HomeModule: React.FC = () => {
     dueTodayCount: openTasks.filter((t) => isTaskDueToday(t.dueDate, t.completed, t.status)).length,
     assets: recentAccessibleAssets.slice(0, 4),
     scopedProject,
-    liveMeeting: liveMeeting ? { id: liveMeeting.id, title: liveMeeting.title } : null,
+    liveMeetings: liveMeetings.map((m) => ({ id: m.id, title: m.title })),
     headerActions: (
       <>
         {renderDndButton(true)}
@@ -822,25 +823,20 @@ export const HomeModule: React.FC = () => {
         </header>
 
         {/* Compact Live Meeting Strip */}
-        {liveMeeting && (
-          <div className="px-4 py-2.5 border-b border-border bg-card/70 flex items-center justify-between gap-2.5 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" aria-label="Live now" />
-              <span className="text-xs font-medium text-foreground truncate">
-                {liveMeeting.title}
-              </span>
-              <span className="text-[11px] text-muted-foreground font-mono tabular-nums shrink-0">
-                14:00
-              </span>
-            </div>
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => navigateToEntity('meetings', liveMeeting.id)}
-              className="h-7 px-2.5 text-xs shrink-0"
-            >
-              Join
-            </Button>
+        {liveMeetings.length > 0 && (
+          <div className="divide-y divide-border border-b border-border bg-card/70 shrink-0">
+            {liveMeetings.map((m) => (
+              <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" aria-label="Live now" />
+                  <span className="text-xs font-medium text-foreground truncate">{m.title}</span>
+                  <span className="text-[11px] text-muted-foreground font-mono tabular-nums shrink-0">14:00</span>
+                </div>
+                <Button variant="default" size="sm" onClick={() => navigateToEntity('meetings', m.id)} className="h-7 px-2.5 text-xs shrink-0">
+                  Join
+                </Button>
+              </div>
+            ))}
           </div>
         )}
 
