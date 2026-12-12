@@ -83,9 +83,8 @@ impl BatchOutcome {
 /// progress ([`BatchOutcome::has_more`]): a full batch, and one cut before a remembered batch
 /// breaker or abandoned on a failing row, is followed immediately, so isolated rows are not
 /// paced at the poll interval. Each batch that claimed a row, whatever its mode, also wakes
-/// `claimed`,
-/// which the notification consumer waits on: a row the dispatcher can claim is committed, so
-/// the consumer can read it too.
+/// `claimed`, which the notification consumer waits on: a row the dispatcher can claim is
+/// committed, so the consumer can read it too.
 pub async fn run_dispatcher(
     pool: PgPool,
     router: Arc<OutboxRouter>,
