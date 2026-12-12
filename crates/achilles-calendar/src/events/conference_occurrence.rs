@@ -6,8 +6,6 @@
 //! row and cancels only the meeting this call made, and only when the locked row does not already
 //! hold that meeting id.
 
-use std::collections::HashMap;
-
 use achilles_contacts::{Caller, ContactsError};
 use achilles_core::meetings::ProvisionConferenceRequest;
 use jiff::Timestamp;
@@ -16,7 +14,7 @@ use uuid::Uuid;
 
 use super::conference::{achilles_meeting_id, cancel_quietly};
 use super::error::CalendarError;
-use super::recurrence::edit::{insert_event_row, single_wanted_hold, update_event_row};
+use super::recurrence::edit::single_wanted_hold;
 use super::recurrence::edit_master::{find_occurrence_by_key, shifted_occurrence_view};
 use super::recurrence::holds::{
     RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
@@ -28,7 +26,6 @@ use super::recurrence::{
 };
 use super::retry::with_tx_retry;
 use super::rrule::Occurrence;
-use super::rsvp_state::{EffectiveRsvp, OccurrenceRef, effective_rsvps};
 use super::series_meetings::{
     MeetingSync, SeriesFollowUps, compare, read_family, run_series_follow_ups,
     sync_meeting_after_commit,
@@ -38,7 +35,7 @@ use super::store::{
     EventRow, fetch_event_attendees, fetch_event_row, is_team_member, load_caller_tz,
     load_event_by_id,
 };
-use super::time::{format_timestamp_ms, parse_rfc3339_instant};
+use super::time::parse_rfc3339_instant;
 use super::types::{CalendarEvent, EventAttendee, UpdateEvent};
 use super::validate::validate_patch_event_for_exception;
 use super::visibility::{EventAccess, event_access};
@@ -290,10 +287,10 @@ async fn phase0_read(
     }))
 }
 
-/// Stores `target` on the exception row for the occurrence, creating the row as a
-/// `this` edit does: the stored row's own values when it exists, otherwise the
-/// master's values shifted to the occurrence with its effective RSVPs, proposals
-/// and room hold carried over.
+/// Stores `target` on the exception row for the occurrence. A stored row only
+/// gets its conference column set; a virtual occurrence becomes a stored row as
+/// a `this` edit creates it, with the master's values shifted to the occurrence
+/// and its effective RSVPs, proposals and room hold carried over.
 #[allow(clippy::too_many_arguments, reason = "internal helper")]
 async fn write_exception_conference(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -307,21 +304,15 @@ async fn write_exception_conference(
     target: &Value,
 ) -> Result<Uuid, OccWriteError> {
     if let Some(ex) = found {
-        let attendees = fetch_event_attendees(&mut *tx, ex.id).await?;
-        let non_org: Vec<Uuid> = attendees
-            .iter()
-            .filter(|a| a.user_id != ex.organizer_id)
-            .map(|a| a.user_id)
-            .collect();
-        let values = existing_values_from_row(ex, non_org);
-        let mut valid = validate_patch_event_for_exception(
-            caller.user_id,
-            &values,
-            &UpdateEvent::default(),
-            master.conference.as_ref(),
-        )?;
-        valid.conference = Some(target.clone());
-        update_event_row(&mut *tx, caller.org_id, ex.id, &valid, None, None).await?;
+        sqlx::query(
+            "UPDATE calendar_events SET conference = $3, updated_at = now() \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(caller.org_id)
+        .bind(ex.id)
+        .bind(target)
+        .execute(&mut **tx)
+        .await?;
         return Ok(ex.id);
     }
 
@@ -354,86 +345,15 @@ async fn write_exception_conference(
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
-    let key_str = format_timestamp_ms(instance_ts);
-    insert_event_row(
+    super::recurrence::exception_insert::insert_exception_row(
         &mut *tx,
         caller.org_id,
+        master,
         exception_id,
-        master.organizer_id,
         &valid,
-        None,
-        Some(master.id),
-        Some(&key_str),
-        None,
-        None,
+        occ,
+        instance_ts,
     )
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO calendar_event_attendees (id, org_id, event_id, user_id, rsvp) \
-         VALUES ($1, $2, $3, $4, 'accepted')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(caller.org_id)
-    .bind(exception_id)
-    .bind(master.organizer_id)
-    .execute(&mut **tx)
-    .await?;
-
-    let eff = effective_rsvps(
-        &mut *tx,
-        caller.org_id,
-        OccurrenceRef::Virtual {
-            master_id: master.id,
-            instance_key: instance_ts,
-        },
-    )
-    .await?;
-    let eff_map: HashMap<Uuid, EffectiveRsvp> = eff.into_iter().map(|e| (e.user_id, e)).collect();
-    let keep_proposals = match occ {
-        Occurrence::Timed { start, end, .. } => {
-            !valid.is_all_day && valid.start_at == Some(*start) && valid.end_at == Some(*end)
-        }
-        Occurrence::AllDay { start_on, end_on } => {
-            valid.is_all_day
-                && valid.start_on.as_deref() == Some(crate::date::format_date(*start_on).as_str())
-                && valid.end_on.as_deref() == Some(crate::date::format_date(*end_on).as_str())
-        }
-    };
-    for &uid in &valid.attendee_ids {
-        let (rsvp, p_start, p_end) = match eff_map.get(&uid) {
-            Some(e) if keep_proposals => (
-                e.rsvp.as_str(),
-                e.proposed_start_at.as_deref(),
-                e.proposed_end_at.as_deref(),
-            ),
-            Some(e) => (e.rsvp.as_str(), None, None),
-            None => ("needs_action", None, None),
-        };
-        sqlx::query(
-            "INSERT INTO calendar_event_attendees \
-                 (id, org_id, event_id, user_id, rsvp, proposed_start_at, proposed_end_at) \
-             VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(caller.org_id)
-        .bind(exception_id)
-        .bind(uid)
-        .bind(rsvp)
-        .bind(p_start)
-        .bind(p_end)
-        .execute(&mut **tx)
-        .await?;
-    }
-
-    sqlx::query(
-        "DELETE FROM calendar_event_instance_rsvps \
-         WHERE org_id = $1 AND event_id = $2 AND instance_start = $3::timestamptz",
-    )
-    .bind(caller.org_id)
-    .bind(master.id)
-    .bind(&key_str)
-    .execute(&mut **tx)
     .await?;
 
     if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {
