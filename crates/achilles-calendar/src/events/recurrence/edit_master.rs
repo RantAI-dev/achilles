@@ -12,6 +12,7 @@ use super::super::conference::{
     PostCommitConference, achilles_meeting_id, prepare_in_place_conference,
     prepare_split_conference,
 };
+use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
 use super::super::rrule::{
     Occurrence, Rule, RuleError, SeriesStart, Window, expand, parse_rule, parse_stored_rule,
@@ -266,10 +267,17 @@ pub(super) async fn update_master_this(
         }
     };
 
-    let valid = validate_patch_event_for_exception(caller.user_id, &base_values, patch)?;
+    let mut valid = validate_patch_event_for_exception(
+        caller.user_id,
+        &base_values,
+        patch,
+        master.conference.as_ref(),
+    )?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 
+    // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
+    strip_achilles_conference_for_ooo(&mut valid);
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     let is_noop = match existing_ex {
         Some(ex) => is_no_op(ex, &valid, attendees_changed),
