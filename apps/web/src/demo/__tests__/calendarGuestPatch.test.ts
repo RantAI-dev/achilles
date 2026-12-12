@@ -203,6 +203,61 @@ describe('guest PATCH of a single booked event', () => {
     expect(stored(world, id).layer).toBe('personal');
   });
 
+  // The room/layer comparison with the stored event runs before the body is validated, so
+  // these answer 403 with one blocked audit row instead of the 400 validation would give.
+  test('moving onto the rooms layer without a room is refused before validation', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'rooms' });
+    await expectRefused(res, world, before, '00000000-0000-0000-0000-000000000000');
+    expect(stored(world, id).layer).toBe('personal');
+  });
+
+  test('naming a new room is refused before an invalid field is reported', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM2_ID, title: 7 });
+    await expectRefused(res, world, before, ROOM2_ID);
+    expect(stored(world, id).roomId).toBe(ROOM_ID);
+    expect(stored(world, id).title).toBe('Design review');
+  });
+
+  test('moving onto the rooms layer with the same room is refused before validation', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'rooms', roomId: ROOM_ID, title: 7 });
+    await expectRefused(res, world, before, ROOM_ID);
+  });
+
+  test('repeating the same room on the rooms layer with an invalid field answers 400, no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      layer: 'rooms',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'rooms', roomId: ROOM_ID, title: 7 });
+    expect(res.status).toBe(400);
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('an unreadable event id with a room is refused and audited before the id is read', async () => {
+    const { world } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await call(world.fetch, world.guest, 'PATCH', '/v1/calendar/events/%FF', { roomId: ROOM_ID });
+    await expectRefused(res, world, before, ROOM_ID);
+  });
+
   test('adding a room to an unbooked event is refused as a room booking', async () => {
     const world = await guestWorld();
     const created = await call(world.fetch, world.guest, 'POST', '/v1/calendar/events', {
