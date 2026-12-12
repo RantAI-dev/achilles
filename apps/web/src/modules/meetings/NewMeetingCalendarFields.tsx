@@ -37,8 +37,8 @@ export const NewMeetingCalendarFields: React.FC<NewMeetingCalendarFieldsProps> =
   const { workStartHour, workEndHour } = calSettings;
   const zoneToday = useCalendarTodayIso(getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone)));
   const startTimeOptions = useMemo(
-    () => getStartTimeOptions(workStartHour, workEndHour),
-    [workStartHour, workEndHour]
+    () => getStartTimeOptions(workStartHour, workEndHour, Number(startHour)),
+    [workStartHour, workEndHour, startHour]
   );
   const holidayByDate = useMemo(() => {
     const map = new Map<string, CompanyHoliday>();

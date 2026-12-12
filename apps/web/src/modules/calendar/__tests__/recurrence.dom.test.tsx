@@ -666,4 +666,77 @@ describe('recurring events in the Calendar form and views', () => {
     expect(rows).toContain('Wed, Dec 16 · 10:00 · room booked');
     expect(rows.filter((row) => row?.includes('room booked'))).toHaveLength(1);
   });
+
+  it('saving only a new title keeps a 23:31 start and notes the hours are outside working hours', async () => {
+    const { calls } = await setupRecurrence({
+      events: [
+        eventRow({
+          rrule: null,
+          seriesId: null,
+          recurrenceInstanceStart: null,
+          title: 'Night deploy',
+          startAt: '2026-12-07T23:31:00.000Z',
+          endAt: '2026-12-08T00:31:00.000Z',
+          startLocal: '2026-12-07T23:31:00',
+          durationMinutes: 60,
+        }),
+      ],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ title: 'Night deploy v2', rrule: null })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Night deploy'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const title = await screen.findByLabelText('Title');
+    await user.clear(title);
+    await user.type(title, 'Night deploy v2');
+
+    expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('23:31');
+    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    expect(writes(calls, 'PATCH')[0].body).toMatchObject({
+      title: 'Night deploy v2',
+      startLocal: '2026-12-07T23:31:00',
+      timeZone: 'UTC',
+      durationMinutes: 60,
+    });
+    expect(writes(calls, 'PATCH')[0].body).not.toHaveProperty('editScope');
+  });
+
+  it('saving only a new title keeps a three-hour length that runs past working hours', async () => {
+    const { calls } = await setupRecurrence({
+      events: [
+        eventRow({
+          rrule: null,
+          seriesId: null,
+          recurrenceInstanceStart: null,
+          title: 'Workshop',
+          startAt: '2026-12-07T16:00:00.000Z',
+          endAt: '2026-12-07T19:00:00.000Z',
+          startLocal: '2026-12-07T16:00:00',
+          durationMinutes: 180,
+        }),
+      ],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ title: 'Workshop v2', rrule: null })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Workshop'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const title = await screen.findByLabelText('Title');
+    await user.clear(title);
+    await user.type(title, 'Workshop v2');
+
+    expect(screen.getByRole('combobox', { name: 'Event duration' }).textContent).toContain('3 hours');
+    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    expect(writes(calls, 'PATCH')[0].body).toMatchObject({
+      title: 'Workshop v2',
+      startLocal: '2026-12-07T16:00:00',
+      timeZone: 'UTC',
+      durationMinutes: 180,
+    });
+  });
 });

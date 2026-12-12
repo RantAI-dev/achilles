@@ -5,7 +5,10 @@ import {
   clampEventSlot,
   DEFAULT_PRIMARY_TIMEZONE,
   DEFAULT_SECONDARY_TIMEZONE,
+  DURATION_OPTIONS,
+  getDurationOptions,
   getRoomConflicts,
+  getStartTimeOptions,
   getSecondaryTimezoneChoices,
   getTimezoneGmtLabel,
   getTimezoneIana,
@@ -220,6 +223,76 @@ describe('clampEventSlot', () => {
   it('honours custom work bounds', () => {
     expect(clampEventSlot(8, 3, 8, 12)).toEqual({ startHour: 8, durationHours: 3 });
     expect(clampEventSlot(11, 3, 8, 12)).toEqual({ startHour: 11, durationHours: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Start-time and duration option lists (the event form must offer the stored
+// values exactly, so an untouched save never moves or shortens the event)
+// ---------------------------------------------------------------------------
+
+describe('getStartTimeOptions', () => {
+  it('offers the whole day in half-hour steps, not only working hours', () => {
+    const options = getStartTimeOptions(9, 18);
+    expect(options).toHaveLength(48);
+    expect(options[0]).toEqual({ value: '0', label: '00:00' });
+    expect(options[options.length - 1]).toEqual({ value: '23.5', label: '23:30' });
+    expect(options.map((o) => o.value)).toContain('7');
+    expect(options.map((o) => o.value)).toContain('23.5');
+  });
+
+  it('adds an off-step stored start such as 23:31 in sorted position', () => {
+    const options = getStartTimeOptions(9, 18, 23 + 31 / 60);
+    expect(options).toHaveLength(49);
+    expect(options[options.length - 1]).toEqual({ value: String(1411 / 60), label: '23:31' });
+  });
+
+  it('adds a stored start before working hours such as 07:15', () => {
+    const options = getStartTimeOptions(9, 18, 7.25);
+    expect(options).toHaveLength(49);
+    const idx = options.findIndex((o) => o.value === '7.25');
+    expect(options[idx]).toEqual({ value: '7.25', label: '07:15' });
+    expect(options[idx - 1].value).toBe('7');
+    expect(options[idx + 1].value).toBe('7.5');
+  });
+
+  it('does not duplicate a stored start that is already on a half-hour step', () => {
+    const options = getStartTimeOptions(9, 18, 10.5);
+    expect(options).toHaveLength(48);
+    expect(options.filter((o) => o.value === '10.5')).toHaveLength(1);
+  });
+});
+
+describe('getDurationOptions', () => {
+  it('offers the usual lengths plus 3, 4, 6 and 8 hours', () => {
+    const options = getDurationOptions();
+    expect(options.map((o) => o.value)).toEqual(['0.5', '1', '1.5', '2', '3', '4', '6', '8']);
+    expect(options.map((o) => o.label)).toEqual([
+      '30 min',
+      '1 hour',
+      '1.5 hours',
+      '2 hours',
+      '3 hours',
+      '4 hours',
+      '6 hours',
+      '8 hours',
+    ]);
+    expect(DURATION_OPTIONS.map((o) => o.value)).toEqual(options.map((o) => o.value));
+  });
+
+  it('adds a stored length that is none of the usual ones, such as 45 minutes', () => {
+    const options = getDurationOptions(0.75);
+    expect(options).toHaveLength(9);
+    const idx = options.findIndex((o) => o.value === '0.75');
+    expect(options[idx]).toEqual({ value: '0.75', label: '45 min' });
+    expect(options[idx - 1].value).toBe('0.5');
+    expect(options[idx + 1].value).toBe('1');
+  });
+
+  it('does not duplicate a stored length that is already offered', () => {
+    const options = getDurationOptions(3);
+    expect(options).toHaveLength(8);
+    expect(options.filter((o) => o.value === '3')).toHaveLength(1);
   });
 });
 

@@ -172,8 +172,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                   <div className="h-full flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
-                        {formatHour(clampedSlot.startHour)} –{' '}
-                        {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
+                        {formatHour(item.startHour)} –{' '}
+                        {formatHour(item.startHour + item.durationHours)}
                       </span>
                       <span className="flex min-w-0 flex-1 items-center gap-1 text-xs font-semibold leading-none">
                         {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
@@ -198,8 +198,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[11px] opacity-75 tabular-nums leading-none">
-                            {formatHour(clampedSlot.startHour)} –{' '}
-                            {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
+                            {formatHour(item.startHour)} –{' '}
+                            {formatHour(item.startHour + item.durationHours)}
                           </span>
                           {ev && hasConference && (
                             <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none">
@@ -271,8 +271,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[11px] opacity-75 tabular-nums leading-none shrink-0">
-                          {formatHour(clampedSlot.startHour)} –{' '}
-                          {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
+                          {formatHour(item.startHour)} –{' '}
+                          {formatHour(item.startHour + item.durationHours)}
                         </span>
                         {ev && hasConference && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none shrink-0">
@@ -302,7 +302,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     {titleNode}
                   </span>
                   <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
-                    {formatHour(clampedSlot.startHour)}
+                    {formatHour(item.startHour)}
                   </span>
                 </div>
               ) : (
@@ -315,7 +315,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5 text-[11px] opacity-75 truncate tabular-nums leading-tight">
-                      <span className="shrink-0">{formatHour(clampedSlot.startHour)}</span>
+                      <span className="shrink-0">{formatHour(item.startHour)}</span>
                       {ev && room ? (
                         <span className="inline-flex items-center gap-1 truncate ">
                           <span>·</span>
