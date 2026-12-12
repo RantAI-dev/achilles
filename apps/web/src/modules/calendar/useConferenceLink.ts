@@ -1,5 +1,5 @@
 import { isApiError, formatMutationError } from '../../api/errors';
-import { useAddEventConference, useRemoveEventConference } from '../../api/queries/useCalendar';
+import { useAddEventConference, useAddEventOccurrenceConference, useRemoveEventConference } from '../../api/queries/useCalendar';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ConferenceEditPlan } from './conferenceEdit';
 
@@ -13,15 +13,16 @@ export const MEETINGS_UNAVAILABLE_TOAST =
 export function useConferenceLink() {
   const { showToast } = useAchilles();
   const addConference = useAddEventConference();
+  const addOccurrenceConference = useAddEventOccurrenceConference();
   const removeConference = useRemoveEventConference();
 
   return async function syncConference(
     plan: ConferenceEditPlan,
-    targets: { masterId: string; savedId: string }
+    targets: { masterId: string; savedId: string; instanceStart?: string | null }
   ): Promise<void> {
     const followUp = plan.followUp;
     if (followUp.kind === 'none' || followUp.kind === 'delete-saved-if-linked') return;
-    const eventId = followUp.target === 'master' ? targets.masterId : targets.savedId;
+    const eventId = followUp.target === 'master' || followUp.target === 'occurrence' ? targets.masterId : targets.savedId;
     if (followUp.kind === 'delete') {
       try {
         await removeConference.mutateAsync(eventId);
@@ -31,7 +32,11 @@ export function useConferenceLink() {
       return;
     }
     try {
-      await addConference.mutateAsync(eventId);
+      if (followUp.target === 'occurrence') {
+        await addOccurrenceConference.mutateAsync({ id: eventId, instanceStart: targets.instanceStart ?? '' });
+      } else {
+        await addConference.mutateAsync(eventId);
+      }
     } catch (err) {
       if (followUp.strict400 && isApiError(err) && err.status === 400) throw err;
       if (isApiError(err) && err.status === 503 && err.code === 'unavailable') {

@@ -200,6 +200,14 @@ export function addEventConference(t: Transport, eventId: string): Promise<Event
   return t.request<EventResponse>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/conference` });
 }
 
+/** Turns the meeting on for one occurrence of a series; typed by hand until the schema regenerates. */
+export function addEventOccurrenceConference(t: Transport, eventId: string, instanceStart: string): Promise<EventResponse> {
+  return t.request<EventResponse>({
+    method: 'POST',
+    path: `/v1/calendar/events/${enc(eventId)}/conference/occurrence?instanceStart=${enc(instanceStart)}`,
+  });
+}
+
 /** Hides a cancelled event from the caller's own calendar only; idempotent, 204. */
 export function removeEventFromCalendar(t: Transport, eventId: string): Promise<void> {
   return t.request<void>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/remove-from-calendar` });

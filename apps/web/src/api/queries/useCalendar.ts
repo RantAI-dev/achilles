@@ -5,6 +5,7 @@ import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   addEventConference,
+  addEventOccurrenceConference,
   archiveRoom,
   cancelEvent,
   proposeEventTime,
@@ -289,6 +290,20 @@ export function useAddEventConference() {
   const invalidate = useInvalidate(EVENT_READS);
   return useMutation(
     { mutationFn: (id: string) => addEventConference(transport, id), onSuccess: () => invalidate() },
+    useCalendarQueryClient()
+  );
+}
+
+/** A meeting for one occurrence of a series (`POST .../conference/occurrence`); hand-typed until the schema regenerates. */
+export function useAddEventOccurrenceConference() {
+  const transport = useFeatureTransport('calendar.rsvp');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    {
+      mutationFn: ({ id, instanceStart }: { id: string; instanceStart: string }) =>
+        addEventOccurrenceConference(transport, id, instanceStart),
+      onSuccess: () => invalidate(),
+    },
     useCalendarQueryClient()
   );
 }
