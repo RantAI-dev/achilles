@@ -28,7 +28,7 @@ import {
   seriesStartOf,
   singleSpan,
 } from './calendarEventsShared';
-import { patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestRoomBaselineRefusal, patchRoomBookingRefusal } from './calendarGuestGuard';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { forgedConferenceError } from './calendarConference';
@@ -250,7 +250,11 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
     if (!preloadedObj) {
       return errorResponse('invalid_request', ctx.requestId, { message: 'Request body must be a JSON object.' });
     }
-    // The guest PATCH guard runs against the stored event once it is loaded (calendarGuestGuard.ts).
+    // The room baseline runs before the id or any field is validated, as the server pins.
+    const storedId = parseUuid(ctx.params.eventId ?? '');
+    const storedRec = storedId ? ctx.store.calendar.events.get(storedId) : undefined;
+    const baselineErr = guestRoomBaselineRefusal(ctx, auth.caller, storedRec && storedRec.orgId === auth.caller.orgId ? storedRec : null, preloadedObj);
+    if (baselineErr) return baselineErr;
   }
 
   const idRes = parseCalendarPathUuid('eventId', ctx.params.eventId);

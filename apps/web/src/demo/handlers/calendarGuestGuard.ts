@@ -7,7 +7,7 @@
 import { roomHolds } from '../calendarHolds';
 import type { CalendarEventRecord } from '../calendarStore';
 import { isExceptionRecord } from '../calendarSeriesRows';
-import { errorResponse } from '../http';
+import { errorResponse, parseUuid } from '../http';
 import type { RequestContext } from './auth';
 import { roomClashes } from './calendarEventsShared';
 import type { ValidatedEventData } from './calendarEventsValidate';
@@ -25,8 +25,9 @@ function slotKey(roomId: string, startAtMs: number, endAtMs: number): string {
   return `${roomId}|${startAtMs}|${endAtMs}`;
 }
 
-function roomBlocked(ctx: RequestContext, caller: GuestCaller, v: ValidatedEventData, message?: string): Response {
-  ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', v.roomId ?? ZERO_UUID);
+function roomBlocked(ctx: RequestContext, caller: GuestCaller, roomId: string | null, message?: string): Response {
+  const objectId = roomId !== null && parseUuid(roomId) !== null && roomId !== ZERO_UUID ? roomId : ZERO_UUID;
+  ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', objectId);
   return errorResponse('permission_denied', ctx.requestId, message === undefined ? undefined : { message });
 }
 
@@ -66,6 +67,28 @@ export function isUnchangedRebuild(base: CalendarEventRecord, v: ValidatedEventD
 }
 
 /**
+ * The pre-validation room baseline for a guest PATCH: the raw body against the stored event
+ * (none when the id cannot be read or names no event in this org), before the id or any field
+ * is validated. Only a new room or a move onto the rooms layer is judged here; the slot,
+ * team, visibility and attendee rules stay after validation, against the merged values.
+ */
+export function guestRoomBaselineRefusal(
+  ctx: RequestContext,
+  caller: GuestCaller,
+  stored: CalendarEventRecord | null,
+  body: Record<string, unknown>,
+): Response | null {
+  if (caller.role !== 'guest') return null;
+  const hasRoom = 'roomId' in body && body.roomId !== null;
+  const isRoomsLayer = body.layer === 'rooms';
+  if (!hasRoom && !isRoomsLayer) return null;
+  const bodyRoomId = typeof body.roomId === 'string' ? body.roomId : null;
+  if (hasRoom && stored?.roomId !== body.roomId) return roomBlocked(ctx, caller, bodyRoomId);
+  if (isRoomsLayer && stored?.layer !== 'rooms') return roomBlocked(ctx, caller, bodyRoomId);
+  return null;
+}
+
+/**
  * The room-booking part of the guest rule alone, for checks that must run before a new rule
  * is parsed: adding or changing the room, or moving onto the rooms layer.
  */
@@ -76,8 +99,8 @@ export function guestRoomOrLayerRefusal(
   v: ValidatedEventData,
 ): Response | null {
   if (caller.role !== 'guest') return null;
-  if (v.layer === 'rooms' && base.layer !== 'rooms') return roomBlocked(ctx, caller, v);
-  if (v.roomId !== null && v.roomId !== base.roomId) return roomBlocked(ctx, caller, v);
+  if (v.layer === 'rooms' && base.layer !== 'rooms') return roomBlocked(ctx, caller, v.roomId);
+  if (v.roomId !== null && v.roomId !== base.roomId) return roomBlocked(ctx, caller, v.roomId);
   return null;
 }
 
@@ -101,7 +124,7 @@ export function guestPatchRefusal(
   if (v.roomId !== null) {
     const held = heldSlots(ctx, caller.orgId, base);
     if (spans.some((s) => !held.has(slotKey(v.roomId!, s.startAtMs, s.endAtMs)))) {
-      return roomBlocked(ctx, caller, v, rebooked ? REBOOKED_MESSAGE : undefined);
+      return roomBlocked(ctx, caller, v.roomId, rebooked ? REBOOKED_MESSAGE : undefined);
     }
   }
   if (v.layer === 'team' && base.layer !== 'team') return errorResponse('permission_denied', ctx.requestId);
