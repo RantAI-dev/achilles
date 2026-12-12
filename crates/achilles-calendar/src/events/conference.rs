@@ -73,6 +73,16 @@ pub(crate) async fn cancel_quietly(
     }
 }
 
+pub(crate) async fn event_cancelled_quietly(
+    provisioner: &dyn ConferenceProvisioner,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) {
+    if let Err(err) = provisioner.event_cancelled(org_id, meeting_id).await {
+        tracing::error!(meeting_id = %meeting_id, error = %err, "calendar conference event-cancelled call failed");
+    }
+}
+
 /// Applies D13/item-27 rules before updating a single event or series master in place, and returns
 /// the post-commit conference action.
 pub(super) fn prepare_in_place_conference(

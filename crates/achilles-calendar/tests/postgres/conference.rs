@@ -25,6 +25,11 @@ enum ProvisionCall {
         org_id: Uuid,
         meeting_id: Uuid,
     },
+    EventCancelled {
+        #[allow(dead_code, reason = "recorded for call inspection")]
+        org_id: Uuid,
+        meeting_id: Uuid,
+    },
 }
 
 struct FakeProvisioner {
@@ -98,6 +103,20 @@ impl ConferenceProvisioner for FakeProvisioner {
                 .lock()
                 .unwrap()
                 .push(ProvisionCall::Cancel { org_id, meeting_id });
+            Ok(())
+        })
+    }
+
+    fn event_cancelled<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(ProvisionCall::EventCancelled { org_id, meeting_id });
             Ok(())
         })
     }
@@ -438,7 +457,7 @@ async fn item_27_followups_and_split_and_exception_patch() {
         [ProvisionCall::Cancel { meeting_id, .. }] if *meeting_id == m2
     ));
 
-    // Cancel of a single event calls cancel.
+    // Cancel of a single event calls event_cancelled.
     let ev3 = svc.create(&owner, timed("Single 3", vec![])).await.unwrap();
     let linked3 = svc.add_conference(&owner, ev3.id).await.unwrap();
     let m3 = meeting_id_of(&linked3.conference);
@@ -446,11 +465,11 @@ async fn item_27_followups_and_split_and_exception_patch() {
     svc.cancel(&owner, ev3.id).await.unwrap();
     assert!(matches!(
         fake.calls().as_slice(),
-        [ProvisionCall::Cancel { meeting_id, .. }] if *meeting_id == m3
+        [ProvisionCall::EventCancelled { meeting_id, .. }] if *meeting_id == m3
     ));
 
     // Series: exception patch never calls provisioner; following split at k > 0 gives new series
-    // its own meeting; cancel all calls cancel.
+    // its own meeting; cancel all calls event_cancelled.
     let mut series_in = timed("Series", vec![att1.user_id.to_string()]);
     series_in.rrule = Some("FREQ=WEEKLY;COUNT=4".to_owned());
     let master = svc.create(&owner, series_in).await.unwrap();
@@ -517,7 +536,7 @@ async fn item_27_followups_and_split_and_exception_patch() {
     .unwrap();
     assert!(matches!(
         fake.calls().as_slice(),
-        [ProvisionCall::Cancel { meeting_id, .. }] if *meeting_id == m_master
+        [ProvisionCall::EventCancelled { meeting_id, .. }] if *meeting_id == m_master
     ));
 }
 
