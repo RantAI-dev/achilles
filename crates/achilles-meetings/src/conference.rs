@@ -1,27 +1,25 @@
 //! The real `ConferenceProvisioner` and `LiveMeetingAvailability` (W3-6) that `achilles-server` binds
 //! for Calendar.
 
-use std::collections::{HashMap, HashSet};
-use std::str::FromStr;
+use std::collections::HashSet;
 
 use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_auth::OrgRole;
 use achilles_core::meetings::{
-    AvailabilityError, BoxFuture, ConferenceError, ConferenceLink, ConferenceProvisioner,
-    LiveMeetingAvailability, ProvisionConferenceRequest,
+    AvailabilityError, BoxFuture, CalendarNotice, ConferenceError, ConferenceLink,
+    ConferenceProvisioner, KIND_CALENDAR_NOTICE, LinkedMeetingReader, LiveMeetingAvailability,
+    MeetingEnd, ProvisionConferenceRequest, not_stored_dedupe_key,
 };
-use achilles_db::jobs::cancel_job;
+use achilles_db::jobs::{NewScheduledJob, cancel_job, schedule_job};
 use achilles_perm::{ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Tuple, TupleSubject};
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use crate::calendar_notice::settle_on;
 use crate::caller::subject_for;
 use crate::error::MeetingError;
-use crate::presence::{ReapClock, any_connected, restart_empty_timer};
-use crate::queries::{
-    KIND_REAP, find_active_org_members, reap_dedupe_key, schedule_delete_room,
-    schedule_remove_participant,
-};
+use crate::queries::{KIND_REAP, find_active_org_members, reap_dedupe_key, schedule_delete_room};
+use crate::roster::{evict_removed_participants, load_existing_participants};
 use crate::validation::MAX_TITLE_CHARS;
 
 const MAX_PROVISION_ATTEMPTS: usize = 3;
@@ -29,10 +27,21 @@ const MAX_PROVISION_ATTEMPTS: usize = 3;
 /// Makes the scheduled meeting behind a calendar event or series, keeps its roster in step with
 /// the event's attendees, and applies a whole-event cancel: an idle meeting ends at once, while
 /// a live one is only stamped `cancelled_at` and ends at its next close.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MeetingsConferenceProvisioner {
     pool: PgPool,
     web_origin: String,
+    reader: Option<std::sync::Arc<dyn LinkedMeetingReader<PgConnection>>>,
+}
+
+impl std::fmt::Debug for MeetingsConferenceProvisioner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeetingsConferenceProvisioner")
+            .field("pool", &self.pool)
+            .field("web_origin", &self.web_origin)
+            .field("reader_bound", &self.reader.is_some())
+            .finish()
+    }
 }
 
 impl MeetingsConferenceProvisioner {
@@ -42,7 +51,35 @@ impl MeetingsConferenceProvisioner {
         Self {
             pool,
             web_origin: web_origin.into(),
+            reader: None,
         }
+    }
+
+    /// Binds the calendar reader: `deliver` and `sync_roster` then settle against
+    /// the calendar in their own transaction, and a new meeting gets a durable
+    /// `NotStored` notice. Unbound, everything behaves as before.
+    #[must_use]
+    pub fn with_calendar(
+        mut self,
+        reader: std::sync::Arc<dyn LinkedMeetingReader<PgConnection>>,
+    ) -> Self {
+        self.reader = Some(reader);
+        self
+    }
+
+    /// Runs one notice through the settle in its own transaction.
+    async fn settle_in_tx(
+        &self,
+        org_id: Uuid,
+        notice: &CalendarNotice,
+    ) -> Result<(), ConferenceError> {
+        let Some(reader) = &self.reader else {
+            return Ok(());
+        };
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        settle_on(&mut tx, reader.as_ref(), org_id, notice).await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(())
     }
 
     fn join_url(&self, meeting_id: Uuid) -> String {
@@ -64,7 +101,39 @@ impl ConferenceProvisioner for MeetingsConferenceProvisioner {
         meeting_id: Uuid,
         request: ProvisionConferenceRequest,
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
-        Box::pin(async move { sync_roster_impl(&self.pool, meeting_id, request).await })
+        Box::pin(async move {
+            if self.reader.is_some() {
+                // Bound: the pushed title and roster are ignored; the calendar is
+                // read again inside the settle.
+                let notice = CalendarNotice {
+                    meeting_id,
+                    ended: None,
+                };
+                return self.settle_in_tx(request.org_id, &notice).await;
+            }
+            sync_roster_impl(&self.pool, meeting_id, request).await
+        })
+    }
+
+    fn deliver<'a>(
+        &'a self,
+        org_id: Uuid,
+        notice: CalendarNotice,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move {
+            if self.reader.is_some() {
+                return self.settle_in_tx(org_id, &notice).await;
+            }
+            match notice.ended {
+                Some(MeetingEnd::LinkRemoved | MeetingEnd::NotStored) => {
+                    cancel_impl(&self.pool, org_id, notice.meeting_id).await
+                }
+                Some(MeetingEnd::EventCancelled { .. }) => {
+                    event_cancelled_impl(&self.pool, org_id, notice.meeting_id).await
+                }
+                None => Ok(()),
+            }
+        })
     }
 
     fn cancel<'a>(
@@ -84,25 +153,55 @@ impl ConferenceProvisioner for MeetingsConferenceProvisioner {
     }
 }
 
-struct LockedMeeting {
-    id: Uuid,
-    status: String,
-    host_user_id: Uuid,
-    org_id: Option<Uuid>,
-    calendar_event_id: Option<Uuid>,
-    cancelled_stamp: bool,
-    is_lobby_enabled: bool,
-    livekit_room_name: String,
-    reap_epoch: i32,
-    started_at_ms: Option<i64>,
-    now_ms: i64,
+pub(crate) struct LockedMeeting {
+    pub(crate) id: Uuid,
+    pub(crate) status: String,
+    pub(crate) host_user_id: Uuid,
+    pub(crate) host_org_id: Uuid,
+    pub(crate) org_id: Option<Uuid>,
+    pub(crate) calendar_event_id: Option<Uuid>,
+    pub(crate) cancelled_stamp: bool,
+    pub(crate) is_lobby_enabled: bool,
+    pub(crate) livekit_room_name: String,
+    pub(crate) reap_epoch: i32,
+    pub(crate) started_at_ms: Option<i64>,
+    pub(crate) now_ms: i64,
 }
 
-fn locked_meeting_from_row(row: &sqlx::postgres::PgRow) -> Result<LockedMeeting, ConferenceError> {
+/// The meeting row locked FOR UPDATE, with every field the roster and ending
+/// helpers read, or `None` when it does not exist.
+pub(crate) async fn lock_meeting_for_update(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+) -> Result<Option<LockedMeeting>, ConferenceError> {
+    let maybe_row = sqlx::query(
+        "SELECT id, status, host_user_id, host_org_id, org_id, calendar_event_id, \
+                (cancelled_at IS NOT NULL) AS cancelled_stamp, \
+                is_lobby_enabled, livekit_room_name, reap_epoch, \
+                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
+                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
+         FROM meetings \
+         WHERE id = $1 \
+         FOR UPDATE",
+    )
+    .bind(meeting_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    match maybe_row {
+        Some(row) => Ok(Some(locked_meeting_from_row(&row)?)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn locked_meeting_from_row(
+    row: &sqlx::postgres::PgRow,
+) -> Result<LockedMeeting, ConferenceError> {
     Ok(LockedMeeting {
         id: row.try_get("id").map_err(db_err)?,
         status: row.try_get("status").map_err(db_err)?,
         host_user_id: row.try_get("host_user_id").map_err(db_err)?,
+        host_org_id: row.try_get("host_org_id").map_err(db_err)?,
         org_id: row.try_get("org_id").map_err(db_err)?,
         calendar_event_id: row.try_get("calendar_event_id").map_err(db_err)?,
         cancelled_stamp: row.try_get("cancelled_stamp").map_err(db_err)?,
@@ -112,14 +211,6 @@ fn locked_meeting_from_row(row: &sqlx::postgres::PgRow) -> Result<LockedMeeting,
         started_at_ms: row.try_get("started_at_ms").map_err(db_err)?,
         now_ms: row.try_get("now_ms").map_err(db_err)?,
     })
-}
-
-struct ExistingParticipant {
-    id: Uuid,
-    participant_org_id: Uuid,
-    user_id: Uuid,
-    role: String,
-    is_connected: bool,
 }
 
 /// Validates a provision or sync request and normalizes its roster: the trimmed title, the
@@ -165,6 +256,37 @@ fn normalize_request(
     Ok((title, attendees, member_ids))
 }
 
+/// The perm/audit values a roster write for one meeting needs, built once for provision,
+/// sync and settle alike.
+pub(crate) struct RosterContext {
+    pub(crate) org: OrgId,
+    pub(crate) ctx: AuditContext,
+    pub(crate) meeting_obj: ObjectRef,
+    pub(crate) host_rel: Relation,
+    pub(crate) participant_rel: Relation,
+}
+
+pub(crate) fn roster_context(
+    meeting_id: Uuid,
+    org_id: Uuid,
+    host_user_id: Uuid,
+) -> Result<RosterContext, ConferenceError> {
+    Ok(RosterContext {
+        org: OrgId::new(org_id).map_err(internal_err)?,
+        ctx: AuditContext {
+            actor: Actor::new(ActorType::User, host_user_id).map_err(internal_err)?,
+            request_id: None,
+        },
+        meeting_obj: ObjectRef::new(
+            ObjectType::new("meeting").map_err(internal_err)?,
+            meeting_id,
+        )
+        .map_err(internal_err)?,
+        host_rel: Relation::new("host").map_err(internal_err)?,
+        participant_rel: Relation::new("participant").map_err(internal_err)?,
+    })
+}
+
 async fn provision_impl(
     provisioner: &MeetingsConferenceProvisioner,
     request: ProvisionConferenceRequest,
@@ -208,18 +330,7 @@ async fn provision_impl(
         ));
     }
 
-    let org = OrgId::new(request.org_id).map_err(internal_err)?;
-    let meeting_obj = ObjectRef::new(
-        ObjectType::new("meeting").map_err(internal_err)?,
-        meeting.id,
-    )
-    .map_err(internal_err)?;
-    let host_rel = Relation::new("host").map_err(internal_err)?;
-    let participant_rel = Relation::new("participant").map_err(internal_err)?;
-    let ctx = AuditContext {
-        actor: Actor::new(ActorType::User, request.host_user_id).map_err(internal_err)?,
-        request_id: None,
-    };
+    let rc = roster_context(meeting.id, request.org_id, request.host_user_id)?;
 
     if is_new {
         insert_new_roster(
@@ -228,16 +339,42 @@ async fn provision_impl(
             request.org_id,
             (request.host_user_id, host_role),
             &active_attendees,
-            org,
-            &ctx,
-            &meeting_obj,
-            &host_rel,
-            &participant_rel,
+            rc.org,
+            &rc.ctx,
+            &rc.meeting_obj,
+            &rc.host_rel,
+            &rc.participant_rel,
         )
         .await?;
         crate::status_events::emit_status_changed(&mut tx, meeting.id)
             .await
             .map_err(meeting_err)?;
+        if provisioner.reader.is_some() {
+            // A process that dies before the calendar stores the link must leave
+            // no orphan: the notice ends this meeting if it is still unlinked
+            // when it runs (the calendar cancels it once it stores the link).
+            let payload = serde_json::to_value(CalendarNotice {
+                meeting_id: meeting.id,
+                ended: Some(MeetingEnd::NotStored),
+            })
+            .map_err(internal_err)?;
+            schedule_job(
+                &mut *tx,
+                &NewScheduledJob {
+                    id: Uuid::now_v7(),
+                    org_id: request.org_id,
+                    kind: KIND_CALENDAR_NOTICE.to_owned(),
+                    run_at_ms: meeting.now_ms.saturating_add(60_000),
+                    payload,
+                    dedupe_key: Some(not_stored_dedupe_key(meeting.id)),
+                },
+            )
+            .await
+            .map_err(db_err)?;
+        }
+    } else if provisioner.reader.is_some() {
+        // Bound and existing: the host checks above stand, but no roster write
+        // and no settle here; the store that follows carries its own notice.
     } else {
         sync_existing_roster(
             &mut tx,
@@ -245,10 +382,10 @@ async fn provision_impl(
             request.org_id,
             &title,
             &active_attendees,
-            org,
-            &ctx,
-            &meeting_obj,
-            &participant_rel,
+            rc.org,
+            &rc.ctx,
+            &rc.meeting_obj,
+            &rc.participant_rel,
         )
         .await?;
     }
@@ -282,25 +419,9 @@ async fn sync_roster_impl(
         .filter_map(|uid| active_members.get(uid).map(|role| (*uid, *role)))
         .collect();
 
-    let maybe_row = sqlx::query(
-        "SELECT id, status, host_user_id, org_id, calendar_event_id, \
-                (cancelled_at IS NOT NULL) AS cancelled_stamp, \
-                is_lobby_enabled, livekit_room_name, reap_epoch, \
-                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
-                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
-         FROM meetings \
-         WHERE id = $1 \
-         FOR UPDATE",
-    )
-    .bind(meeting_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_err)?;
-
-    let Some(row) = maybe_row else {
+    let Some(meeting) = lock_meeting_for_update(&mut tx, meeting_id).await? else {
         return Ok(());
     };
-    let meeting = locked_meeting_from_row(&row)?;
     if meeting.org_id != Some(request.org_id)
         || meeting.status == "ended"
         || meeting.cancelled_stamp
@@ -310,17 +431,7 @@ async fn sync_roster_impl(
         return Ok(());
     }
 
-    let org = OrgId::new(request.org_id).map_err(internal_err)?;
-    let meeting_obj = ObjectRef::new(
-        ObjectType::new("meeting").map_err(internal_err)?,
-        meeting.id,
-    )
-    .map_err(internal_err)?;
-    let participant_rel = Relation::new("participant").map_err(internal_err)?;
-    let ctx = AuditContext {
-        actor: Actor::new(ActorType::User, request.host_user_id).map_err(internal_err)?,
-        request_id: None,
-    };
+    let rc = roster_context(meeting.id, request.org_id, request.host_user_id)?;
 
     sync_existing_roster(
         &mut tx,
@@ -328,10 +439,10 @@ async fn sync_roster_impl(
         request.org_id,
         &title,
         &active_attendees,
-        org,
-        &ctx,
-        &meeting_obj,
-        &participant_rel,
+        rc.org,
+        &rc.ctx,
+        &rc.meeting_obj,
+        &rc.participant_rel,
     )
     .await?;
 
@@ -368,7 +479,7 @@ async fn insert_or_lock_meeting(
         .map_err(db_err)?;
 
         let maybe_row = sqlx::query(
-            "SELECT id, status, host_user_id, org_id, calendar_event_id, \
+            "SELECT id, status, host_user_id, host_org_id, org_id, calendar_event_id, \
                     (cancelled_at IS NOT NULL) AS cancelled_stamp, \
                     is_lobby_enabled, livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
@@ -461,8 +572,8 @@ async fn insert_new_roster(
 }
 
 #[allow(clippy::too_many_arguments, reason = "transaction roster sync helper")]
-async fn sync_existing_roster(
-    tx: &mut Transaction<'_, Postgres>,
+pub(crate) async fn sync_existing_roster(
+    tx: &mut PgConnection,
     meeting: &LockedMeeting,
     org_id: Uuid,
     title: &str,
@@ -475,38 +586,16 @@ async fn sync_existing_roster(
     sqlx::query("UPDATE meetings SET title = $2, updated_at = now() WHERE id = $1")
         .bind(meeting.id)
         .bind(title)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await
         .map_err(db_err)?;
 
-    let existing_rows = sqlx::query(
-        "SELECT id, participant_org_id, user_id, role, (connected_at IS NOT NULL) AS is_connected \
-         FROM meeting_participants \
-         WHERE meeting_id = $1 \
-         ORDER BY user_id ASC \
-         FOR UPDATE",
-    )
-    .bind(meeting.id)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(db_err)?;
-
-    let mut existing = Vec::with_capacity(existing_rows.len());
-    let mut existing_org_users = HashSet::with_capacity(existing_rows.len());
-    for row in existing_rows {
-        let participant_org_id: Uuid = row.try_get("participant_org_id").map_err(db_err)?;
-        let user_id: Uuid = row.try_get("user_id").map_err(db_err)?;
-        if participant_org_id == org_id {
-            existing_org_users.insert(user_id);
-        }
-        existing.push(ExistingParticipant {
-            id: row.try_get("id").map_err(db_err)?,
-            participant_org_id,
-            user_id,
-            role: row.try_get("role").map_err(db_err)?,
-            is_connected: row.try_get("is_connected").map_err(db_err)?,
-        });
-    }
+    let existing = load_existing_participants(tx, meeting.id).await?;
+    let existing_org_users: HashSet<Uuid> = existing
+        .iter()
+        .filter(|p| p.participant_org_id == org_id)
+        .map(|p| p.user_id)
+        .collect();
 
     let admission_state = if meeting.is_lobby_enabled {
         "pending"
@@ -530,7 +619,7 @@ async fn sync_existing_roster(
         .bind(org_id)
         .bind(uid)
         .bind(admission_state)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await
         .map_err(db_err)?;
         tuples_to_write.push(Tuple {
@@ -546,124 +635,48 @@ async fn sync_existing_roster(
     }
 
     let wanted: HashSet<Uuid> = active_attendees.iter().map(|(uid, _)| *uid).collect();
-    let removed: Vec<ExistingParticipant> = existing
-        .into_iter()
-        .filter(|p| {
-            p.role != "host" && !(p.participant_org_id == org_id && wanted.contains(&p.user_id))
-        })
-        .collect();
-
-    if removed.is_empty() {
-        if inserted_any {
-            crate::status_events::emit_roster_changed_to_all(tx, meeting.id)
-                .await
-                .map_err(meeting_err)?;
-        }
-        return Ok(());
-    }
-
-    let removed_user_ids: Vec<Uuid> = removed.iter().map(|p| p.user_id).collect();
-    let role_map = load_member_roles(&mut *tx, org_id, &removed_user_ids).await?;
-
-    let mut tuples_to_delete = Vec::with_capacity(removed.len());
-    for p in &removed {
-        if let Some(&role) = role_map.get(&p.user_id) {
-            tuples_to_delete.push(Tuple {
-                object: meeting_obj.clone(),
-                relation: participant_rel.clone(),
-                subject: TupleSubject::Subject(subject_for(p.user_id, role).map_err(meeting_err)?),
-            });
-        }
-    }
-    if !tuples_to_delete.is_empty() {
-        PgTupleWriter::delete(tx, org, ctx, &tuples_to_delete)
-            .await
-            .map_err(internal_err)?;
-    }
-
-    let removed_ids: Vec<Uuid> = removed.iter().map(|p| p.id).collect();
-    sqlx::query("DELETE FROM meeting_participants WHERE id = ANY($1)")
-        .bind(&removed_ids)
-        .execute(&mut **tx)
-        .await
-        .map_err(db_err)?;
-
-    if meeting.status == "live" {
-        let mut any_was_connected = false;
-        for p in &removed {
-            any_was_connected |= p.is_connected;
-            schedule_remove_participant(
-                tx,
-                meeting.id,
-                org_id,
-                &meeting.livekit_room_name,
-                &p.id.hyphenated().to_string(),
-                false,
-            )
-            .await
-            .map_err(db_err)?;
-        }
-        if any_was_connected && !any_connected(tx, meeting.id).await.map_err(db_err)? {
-            restart_empty_timer(
-                tx,
-                meeting.id,
-                &ReapClock {
-                    host_org_id: org_id,
-                    reap_epoch: meeting.reap_epoch,
-                    now_ms: meeting.now_ms,
-                    started_at_ms: meeting.started_at_ms,
-                },
-            )
+    let removed_any = evict_removed_participants(
+        tx,
+        meeting,
+        org_id,
+        &wanted,
+        org,
+        ctx,
+        meeting_obj,
+        participant_rel,
+    )
+    .await?;
+    if !removed_any && inserted_any {
+        crate::status_events::emit_roster_changed_to_all(tx, meeting.id)
             .await
             .map_err(meeting_err)?;
-        }
     }
-
-    crate::status_events::emit_roster_changed_to_all(tx, meeting.id)
-        .await
-        .map_err(meeting_err)?;
-
     Ok(())
 }
 
-async fn load_member_roles(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    user_ids: &[Uuid],
-) -> Result<HashMap<Uuid, OrgRole>, ConferenceError> {
-    if user_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT user_id, role FROM org_members WHERE org_id = $1 AND user_id = ANY($2)",
-    )
-    .bind(org_id)
-    .bind(user_ids)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db_err)?;
-
-    let mut map = HashMap::with_capacity(rows.len());
-    for (uid, role_str) in rows {
-        let role = OrgRole::from_str(&role_str)
-            .map_err(|_| ConferenceError::Internal(format!("unknown org role: {role_str}")))?;
-        map.insert(uid, role);
-    }
-    Ok(map)
+pub(crate) struct CancelRow {
+    pub(crate) status: String,
+    pub(crate) host_org_id: Uuid,
+    pub(crate) room_name: String,
+    pub(crate) reap_epoch: i32,
 }
 
-struct CancelRow {
-    status: String,
-    host_org_id: Uuid,
-    room_name: String,
-    reap_epoch: i32,
+impl From<&LockedMeeting> for CancelRow {
+    fn from(meeting: &LockedMeeting) -> Self {
+        Self {
+            status: meeting.status.clone(),
+            host_org_id: meeting.host_org_id,
+            room_name: meeting.livekit_room_name.clone(),
+            reap_epoch: meeting.reap_epoch,
+        }
+    }
 }
 
 /// Ends a meeting now (the shared end behind link removal and an idle calendar cancel):
 /// a live meeting disconnects everyone, cancels its reap job and deletes its room; an idle
 /// one simply ends. `mark_cancelled` also stamps `cancelled_at` on the idle branch.
-async fn end_meeting_now_in_tx(
-    tx: &mut Transaction<'_, Postgres>,
+pub(crate) async fn end_meeting_now_in_tx(
+    tx: &mut PgConnection,
     meeting_id: Uuid,
     row: &CancelRow,
     mark_cancelled: bool,
@@ -675,7 +688,7 @@ async fn end_meeting_now_in_tx(
              WHERE meeting_id = $1 AND connected_at IS NOT NULL",
         )
         .bind(meeting_id)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await
         .map_err(db_err)?;
 
@@ -686,7 +699,7 @@ async fn end_meeting_now_in_tx(
              WHERE id = $1",
         )
         .bind(meeting_id)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await
         .map_err(db_err)?;
 
@@ -712,7 +725,7 @@ async fn end_meeting_now_in_tx(
         )
         .bind(meeting_id)
         .bind(mark_cancelled)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await
         .map_err(db_err)?;
     }
@@ -853,14 +866,14 @@ impl LiveMeetingAvailability for PgLiveMeetingAvailability {
     }
 }
 
-fn db_err(err: sqlx::Error) -> ConferenceError {
+pub(crate) fn db_err(err: sqlx::Error) -> ConferenceError {
     ConferenceError::Internal(err.to_string())
 }
 
-fn internal_err(err: impl std::fmt::Display) -> ConferenceError {
+pub(crate) fn internal_err(err: impl std::fmt::Display) -> ConferenceError {
     ConferenceError::Internal(err.to_string())
 }
 
-fn meeting_err(err: MeetingError) -> ConferenceError {
+pub(crate) fn meeting_err(err: MeetingError) -> ConferenceError {
     ConferenceError::Internal(err.to_string())
 }
