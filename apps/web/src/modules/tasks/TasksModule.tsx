@@ -23,6 +23,7 @@ import { TaskFilterMenu } from './TaskFilterMenu';
 import { TaskListTable } from './TaskListTable';
 import { countOpenProjectIssues, provenanceColumn } from './taskProvenance';
 import { TaskDetailPanel } from './TaskDetailPanel';
+import { setTaskPageOpen } from './taskPageState';
 import { TaskBoard } from './TaskBoard';
 import { SprintBar, TaskBacklog } from './TaskSprints';
 import { TaskTimeline } from './TaskTimeline';
@@ -498,6 +499,10 @@ export const TasksModule: React.FC = () => {
     }
     return null;
   }, [tasks, selectedTaskId, projects, currentUser, teams, isGuest]);
+  // A task open on a phone is a full page: the shell hides its title bar and tab bar meanwhile.
+  const phoneTaskOpen = isPhone && selectedTask !== null;
+  useEffect(() => setTaskPageOpen(phoneTaskOpen), [phoneTaskOpen]);
+  useEffect(() => () => setTaskPageOpen(false), []);
 
   const selectedTaskSprints = useMemo(() => {
     if (!selectedTask?.projectId) return [];
@@ -737,6 +742,15 @@ export const TasksModule: React.FC = () => {
     (taskScope === 'project' && projectView === 'board') ||
     (taskScope === 'my' && myView === 'board' && !phoneMy);
 
+  const pageTitle =
+    taskScope === 'project' && activeProject
+      ? activeProject.name
+      : taskScope === 'triage'
+        ? 'Triage'
+        : taskScope === 'reported'
+          ? 'Reported by me'
+          : filterLabelMap[tasksFilter] ?? 'Today';
+
   const currentTabIsList =
     (taskScope === 'project' && projectView === 'list') ||
     (taskScope === 'my' && myView === 'list' && !phoneMy);
@@ -744,15 +758,7 @@ export const TasksModule: React.FC = () => {
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
       <PageHeader
-        title={
-          taskScope === 'project' && activeProject
-            ? activeProject.name
-            : taskScope === 'triage'
-              ? 'Triage'
-              : taskScope === 'reported'
-                ? 'Reported by me'
-                : filterLabelMap[tasksFilter] ?? 'Today'
-        }
+        title={pageTitle}
         count={
           taskScope === 'triage'
               ? allTriageIssues.length
@@ -1109,6 +1115,7 @@ export const TasksModule: React.FC = () => {
             weekStartsOn={calSettings.weekStartsOn}
             workingDays={calSettings.workingDays}
             holidayByDate={holidayByDate}
+            phone={isPhone ? { back: pageTitle } : undefined}
           />
         )}
           </>
