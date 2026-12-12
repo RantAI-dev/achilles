@@ -464,11 +464,16 @@ async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go
         .await
         .unwrap();
     assert_eq!(outcome.claimed, 2);
-    // Checked before the retry time is overwritten below, so it proves the dispatcher's own backoff.
-    assert_eq!(
-        retry_state(&db.pool, poison.id).await,
-        ("pending".to_owned(), 1, "targeted".to_owned(), true)
-    );
+    // The dispatcher writes both times from one `now()`, so this is its backoff on any machine.
+    let backoff_secs: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
+         FROM outbox_events WHERE id = $1",
+    )
+    .bind(poison.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(backoff_secs, 1.0);
     // The retry is due 1 s after the abort; a loaded machine can pass that before `drain`, and
     // the poison row is then claimed again and sent a second time, which the at-least-once
     // contract allows. Loosening the send assertion would give up the stream-order proof the
@@ -482,9 +487,10 @@ async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go
     drain(&db.pool, &OutboxRouter::new(), &fanout).await;
 
     assert_eq!(sent_ids(&fanout), vec![poison.id, behind.id]);
+    let (status, attempts, mode, _) = retry_state(&db.pool, poison.id).await;
     assert_eq!(
-        retry_state(&db.pool, poison.id).await,
-        ("pending".to_owned(), 1, "targeted".to_owned(), true)
+        (status.as_str(), attempts, mode.as_str()),
+        ("pending", 1, "targeted")
     );
     assert_eq!(retry_state(&db.pool, behind.id).await.0, "published");
     db.finish().await;
