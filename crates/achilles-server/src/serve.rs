@@ -239,6 +239,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
     }
     let job_registry = achilles_meetings::register_job_handlers(job_registry, media.clone())?;
+    let job_registry = meetings.register_calendar_notice_handler(job_registry)?;
     let job_registry = register_call_job_handlers(job_registry, media)?;
     let job_registry = achilles_calendar::reminders::register_job_handlers(job_registry)?;
     // Without object storage there are no blobs to reclaim, so the job is not registered.
