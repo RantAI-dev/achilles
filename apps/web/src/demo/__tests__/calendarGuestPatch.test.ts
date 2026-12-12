@@ -1,0 +1,448 @@
+// The guest PATCH rule on the demo transport: values that stay never refuse, a new or moved
+// room booking refuses as a room booking (403 plus one blocked audit), and a new team or
+// attendee refuses quietly (403, no audit). Events are created booked by the owner and then
+// handed to the guest organizer in the store, since a guest cannot book a room herself.
+import { describe, expect, test } from 'bun:test';
+import calendarFixture from '../fixtures/calendar.json';
+import usersFixture from '../fixtures/users.json';
+import type { CalendarEventRecord } from '../calendarStore';
+import { DemoStore } from '../store';
+import { createDemoFetchWithStore } from '../transport';
+
+const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
+const TAYLOR = usersFixture.find((u) => u.email === 'taylor@northstar.test')!;
+const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
+const MAYA = usersFixture.find((u) => u.email === 'maya@rantai.test')!;
+const ROOM_ID = calendarFixture.rooms[0].id;
+const ROOM2_ID = calendarFixture.rooms[1].id;
+const TEAM1_ID = '43fb3d14-2c6c-594c-8efe-de00350e82e7';
+const TEAM2_ID = 'abba459e-8f2d-5ac3-900c-5b961a21b6ff';
+
+const K = [
+  '2027-01-04T03:00:00.000Z',
+  '2027-01-11T03:00:00.000Z',
+  '2027-01-18T03:00:00.000Z',
+  '2027-01-25T03:00:00.000Z',
+  '2027-02-01T03:00:00.000Z',
+  '2027-02-08T03:00:00.000Z',
+];
+
+type Fetch = ReturnType<typeof createDemoFetchWithStore>;
+
+async function login(fetch: Fetch, email: string): Promise<string> {
+  const res = await fetch('/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'anything' }),
+  });
+  expect(res.status).toBe(200);
+  const line = res.headers.getSetCookie().find((l) => l.startsWith('achilles_session='));
+  return line!.split(';')[0];
+}
+
+async function call(fetch: Fetch, cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(path, {
+    method,
+    headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+function timed(startLocal: string, durationMinutes = 60): Record<string, unknown> {
+  return { isAllDay: false, startLocal, timeZone: 'Asia/Jakarta', durationMinutes };
+}
+
+/** A fresh store where Taylor is a guest of the owner's org and a member of every team. */
+async function guestWorld() {
+  const store = new DemoStore();
+  const fetch = createDemoFetchWithStore(store, { browserSession: false });
+  const alex = await login(fetch, ALEX.email);
+  const orgId = store.memberships.find((m) => m.userId === ALEX.id)!.orgId;
+  await store.contractFixtures().addMembership(orgId, TAYLOR.id, 'guest');
+  for (const teamId of [TEAM1_ID, TEAM2_ID]) {
+    store.teamMembers.push({ id: crypto.randomUUID(), orgId, teamId, userId: TAYLOR.id, addedAt: store.nowIso() });
+  }
+  const guest = await login(fetch, TAYLOR.email);
+  return { store, fetch, alex, guest };
+}
+
+type World = Awaited<ReturnType<typeof guestWorld>>;
+
+/** Hands the event (and its exceptions) to the guest organizer, keeping its booking and guests. */
+function transfer(world: World, masterId: string): void {
+  for (const rec of world.store.calendar.events.values()) {
+    if (rec.id !== masterId && rec.seriesId !== masterId) continue;
+    rec.organizerId = TAYLOR.id;
+    rec.attendees = rec.attendees.map((a) => (a.userId === ALEX.id ? { ...a, userId: TAYLOR.id, rsvp: 'accepted' as const } : a));
+  }
+}
+
+async function createBooked(world: World, body: Record<string, unknown>): Promise<string> {
+  const res = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', body);
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+async function createGuestBookedSeries(world: World): Promise<string> {
+  const id = await createBooked(world, {
+    title: 'Platform standup',
+    roomId: ROOM_ID,
+    attendeeIds: [JORDAN.id],
+    ...timed('2027-01-04T10:00:00'),
+    rrule: 'FREQ=WEEKLY;COUNT=6',
+  });
+  transfer(world, id);
+  return id;
+}
+
+function stored(world: World, id: string): CalendarEventRecord {
+  const rec = world.store.calendar.events.get(id);
+  if (!rec) throw new Error(`no stored event ${id}`);
+  return rec;
+}
+
+function attendeeIds(rec: CalendarEventRecord): string[] {
+  return rec.attendees.map((a) => a.userId);
+}
+
+function blockedRows(world: World) {
+  return world.store.auditLogs.filter((a) => a.action === 'calendar.room_booking_blocked');
+}
+
+async function patchGuest(world: World, id: string, body: Record<string, unknown>): Promise<Response> {
+  return call(world.fetch, world.guest, 'PATCH', `/v1/calendar/events/${id}`, body);
+}
+
+async function expectRefused(res: Response, world: World, blockedBefore: number, objectId: string | null): Promise<void> {
+  expect(res.status).toBe(403);
+  const body = (await res.json()) as { error: { code: string } };
+  expect(body.error.code).toBe('permission_denied');
+  const rows = blockedRows(world);
+  if (objectId === null) {
+    expect(rows.length).toBe(blockedBefore);
+  } else {
+    expect(rows.length).toBe(blockedBefore + 1);
+    expect(rows[rows.length - 1].objectId).toBe(objectId);
+  }
+}
+
+describe('guest PATCH of a single booked event', () => {
+  async function singleWorld(): Promise<{ world: World; id: string }> {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    return { world, id };
+  }
+
+  test('omitting room, layer, team and attendees keeps them all', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { title: 'Design review v2' });
+    expect(res.status).toBe(200);
+    const rec = stored(world, id);
+    expect(rec.title).toBe('Design review v2');
+    expect(rec.roomId).toBe(ROOM_ID);
+    expect(rec.layer).toBe('personal');
+    expect(attendeeIds(rec)).toEqual([TAYLOR.id, JORDAN.id]);
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('repeating the same room, layer and attendees is allowed', async () => {
+    const { world, id } = await singleWorld();
+    const res = await patchGuest(world, id, {
+      title: 'Design review v2',
+      roomId: ROOM_ID,
+      layer: 'personal',
+      teamId: null,
+      attendeeIds: [JORDAN.id],
+    });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).roomId).toBe(ROOM_ID);
+    expect(attendeeIds(stored(world, id))).toContain(JORDAN.id);
+  });
+
+  test('changing the room is refused as a room booking', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { title: 'Design review v2', roomId: ROOM2_ID });
+    await expectRefused(res, world, before, ROOM2_ID);
+    expect(stored(world, id).roomId).toBe(ROOM_ID);
+    expect(stored(world, id).title).toBe('Design review');
+  });
+
+  test('moving a booked event is refused as a room booking', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { startLocal: '2027-01-04T11:00:00' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+  });
+
+  test('extending a booked event is refused as a room booking', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { durationMinutes: 120 });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).durationMinutes).toBe(60);
+  });
+
+  test('moving onto the rooms layer is refused as a room booking', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'rooms', roomId: ROOM_ID });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).layer).toBe('personal');
+  });
+
+  test('adding a room to an unbooked event is refused as a room booking', async () => {
+    const world = await guestWorld();
+    const created = await call(world.fetch, world.guest, 'POST', '/v1/calendar/events', {
+      title: 'Guest review',
+      ...timed('2027-01-05T10:00:00'),
+    });
+    expect(created.status).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { roomId: ROOM_ID });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).roomId).toBeNull();
+  });
+
+  test('removing the room is allowed and keeps the attendees', async () => {
+    const { world, id } = await singleWorld();
+    const res = await patchGuest(world, id, { roomId: null });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).roomId).toBeNull();
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
+  test('removing attendees is allowed and keeps the room', async () => {
+    const { world, id } = await singleWorld();
+    const res = await patchGuest(world, id, { attendeeIds: [] });
+    expect(res.status).toBe(200);
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id]);
+    expect(stored(world, id).roomId).toBe(ROOM_ID);
+  });
+
+  test('adding an attendee who was not there is refused with no audit', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { attendeeIds: [JORDAN.id, MAYA.id] });
+    await expectRefused(res, world, before, null);
+    expect(attendeeIds(stored(world, id))).toEqual([TAYLOR.id, JORDAN.id]);
+  });
+
+  test('moving onto the team layer is refused with no audit', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'team', teamId: TEAM1_ID });
+    await expectRefused(res, world, before, null);
+    expect(stored(world, id).layer).toBe('personal');
+    expect(stored(world, id).teamId).toBeNull();
+  });
+});
+
+describe('guest PATCH of a team event', () => {
+  async function teamWorld(): Promise<{ world: World; id: string }> {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Team sync',
+      layer: 'team',
+      teamId: TEAM1_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    return { world, id };
+  }
+
+  test('repeating the same team is allowed', async () => {
+    const { world, id } = await teamWorld();
+    const res = await patchGuest(world, id, { title: 'Team sync v2', layer: 'team', teamId: TEAM1_ID, attendeeIds: [JORDAN.id] });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).teamId).toBe(TEAM1_ID);
+    expect(stored(world, id).layer).toBe('team');
+  });
+
+  test('changing the team is refused with no audit', async () => {
+    const { world, id } = await teamWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'team', teamId: TEAM2_ID });
+    await expectRefused(res, world, before, null);
+    expect(stored(world, id).teamId).toBe(TEAM1_ID);
+  });
+
+  test('leaving the team layer is allowed', async () => {
+    const { world, id } = await teamWorld();
+    const res = await patchGuest(world, id, { layer: 'personal' });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).layer).toBe('personal');
+    expect(stored(world, id).teamId).toBeNull();
+  });
+});
+
+describe('guest PATCH of a booked series by scope', () => {
+  test('"all" with only a title change keeps the room and the attendees', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 'all', title: 'Platform weekly' });
+    expect(res.status).toBe(200);
+    const rec = stored(world, id);
+    expect(rec.title).toBe('Platform weekly');
+    expect(rec.roomId).toBe(ROOM_ID);
+    expect(attendeeIds(rec)).toEqual([TAYLOR.id, JORDAN.id]);
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('"all" that would rebook a cancelled occurrence is refused as a room booking', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const cancel = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${id}?editScope=this&instanceStart=${encodeURIComponent(K[2])}`);
+    expect(cancel.status).toBe(204);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 'all', title: 'Platform weekly' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).title).toBe('Platform standup');
+    const tombstone = [...world.store.calendar.events.values()].find((e) => e.seriesId === id && e.recurrenceInstanceStart === K[2]);
+    expect(tombstone?.cancelledAt).not.toBeNull();
+  });
+
+  test('"all" that moves the series is refused as a room booking', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 'all', title: 'Platform weekly', startLocal: '2027-01-04T12:00:00' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).title).toBe('Platform standup');
+    expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+  });
+
+  test('"all" removing the room is allowed', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const res = await patchGuest(world, id, { editScope: 'all', roomId: null });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).roomId).toBeNull();
+  });
+
+  test('"this" with only a title change keeps the room on the exception', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 'this', instanceStart: K[1], title: 'Moved one' });
+    expect(res.status).toBe(200);
+    const exception = [...world.store.calendar.events.values()].find((e) => e.seriesId === id && e.recurrenceInstanceStart === K[1]);
+    expect(exception?.roomId).toBe(ROOM_ID);
+    expect(exception?.title).toBe('Moved one');
+    expect(exception ? attendeeIds(exception) : []).toEqual([TAYLOR.id, JORDAN.id]);
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('"this" that moves the occurrence is refused as a room booking and writes nothing', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-12T15:00:00',
+    });
+    await expectRefused(res, world, before, ROOM_ID);
+    const exceptions = [...world.store.calendar.events.values()].filter((e) => e.seriesId === id);
+    expect(exceptions).toEqual([]);
+    expect(stored(world, id).title).toBe('Platform standup');
+  });
+
+  test('an exception row keeps its room on a title edit and refuses a move', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const moved = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      title: 'Moved one',
+    });
+    expect(moved.status).toBe(200);
+    const exceptionId = ((await moved.json()) as { id: string }).id;
+    transfer(world, masterId);
+
+    const renamed = await patchGuest(world, exceptionId, { title: 'Moved again' });
+    expect(renamed.status).toBe(200);
+    expect(stored(world, exceptionId).roomId).toBe(ROOM_ID);
+    expect(stored(world, exceptionId).title).toBe('Moved again');
+
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, exceptionId, { startLocal: '2027-01-12T15:00:00' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, exceptionId).startLocal).toBe('2027-01-11T10:00:00');
+  });
+
+  test('"following" with only a title change splits and keeps the room on the tail', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 'following', instanceStart: K[3], title: 'Platform sync' });
+    expect(res.status).toBe(200);
+    const tail = (await res.json()) as { id: string };
+    expect(tail.id).not.toBe(id);
+    expect(stored(world, tail.id).roomId).toBe(ROOM_ID);
+    expect(stored(world, tail.id).title).toBe('Platform sync');
+    expect(blockedRows(world).length).toBe(before);
+  });
+
+  test('"following" that would rebook a cancelled tail occurrence is refused as a room booking', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const cancel = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${id}?editScope=this&instanceStart=${encodeURIComponent(K[4])}`);
+    expect(cancel.status).toBe(204);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { editScope: 'following', instanceStart: K[3], title: 'Platform sync' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).rrule).toBe('FREQ=WEEKLY;COUNT=6');
+    expect(stored(world, id).title).toBe('Platform standup');
+  });
+
+  test('"following" that moves the tail is refused as a room booking', async () => {
+    const world = await guestWorld();
+    const id = await createGuestBookedSeries(world);
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, {
+      editScope: 'following',
+      instanceStart: K[3],
+      title: 'Platform sync',
+      startLocal: '2027-01-25T13:00:00',
+    });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).rrule).toBe('FREQ=WEEKLY;COUNT=6');
+    const series = [...world.store.calendar.events.values()].filter((e) => e.id === id || e.seriesId === id);
+    expect(series.length).toBe(1);
+  });
+});
+
+describe('a member editing a booked event is unaffected', () => {
+  test('moving a booked event is still allowed', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Design review',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    const before = blockedRows(world).length;
+    const res = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${id}`, { startLocal: '2027-01-04T11:00:00' });
+    expect(res.status).toBe(200);
+    expect(stored(world, id).startLocal).toBe('2027-01-04T11:00:00');
+    expect(blockedRows(world).length).toBe(before);
+  });
+});
