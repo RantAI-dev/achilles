@@ -94,9 +94,13 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
     setResolution({ kind: 'open', focus: next, date, target });
   }, []);
 
-  // A new focus clears the last notice.
+  // A new focus clears the last notice. From here on, any other date or view is the user's choice,
+  // also before the event itself has loaded.
   useEffect(() => {
-    if (focus) setUnavailable(false);
+    if (!focus) return;
+    setUnavailable(false);
+    const ui = useCalendarUiStore.getState();
+    ownWrite.current = { selectedDate: ui.selectedDate, viewMode: ui.viewMode };
   }, [focus]);
 
   // A resolution belongs to the focus that started it. Another focus, or none, drops it.
@@ -113,8 +117,6 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
     const isMaster = focus.parentId === null && Boolean(event.rrule);
     const plan = isMaster ? planSeriesSearch(event, ianaTimeZone, todayIso) : null;
     if (plan) {
-      const ui = useCalendarUiStore.getState();
-      ownWrite.current = { selectedDate: ui.selectedDate, viewMode: ui.viewMode };
       setResolution({
         kind: 'search',
         focus,
@@ -150,6 +152,11 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
     else openAt(resolution.focus, resolution.fallbackDate, null);
   }, [resolution, searchReady, searchData, todayIso, ianaTimeZone, openAt]);
 
+  // A search request failed: go to today and open what the view has loaded there.
+  useEffect(() => {
+    if (resolution?.kind === 'search' && searchQuery.isError) openAt(resolution.focus, todayIso, null);
+  }, [resolution, searchQuery.isError, todayIso, openAt]);
+
   // Open the row once the view shows the target day and its rows are loaded.
   useEffect(() => {
     if (resolution?.kind !== 'open' || !eventsReady) return;
@@ -174,11 +181,11 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
 
   // The user moved the date or the view while the focus resolved: drop it, so nothing opens later.
   useEffect(() => {
-    if (!resolution) return;
+    if (!focus) return;
     if (selectedDate === ownWrite.current.selectedDate && viewMode === ownWrite.current.viewMode) return;
     setResolution(null);
     clearFocusEvent();
-  }, [resolution, selectedDate, viewMode, clearFocusEvent]);
+  }, [focus, resolution, selectedDate, viewMode, clearFocusEvent]);
 
   // A deleted or hidden event: the server answers 404 or 403.
   useEffect(() => {

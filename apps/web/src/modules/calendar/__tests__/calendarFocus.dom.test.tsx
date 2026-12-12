@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { addDays, getTodayIso } from '../../../lib/schedule';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { GRACE, eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
-import { tick } from '../../../auth/__tests__/fakeServer';
+import { envelope, tick } from '../../../auth/__tests__/fakeServer';
 
 const SYNC = '0193b2c4-0000-7000-8000-0000000000e1';
 const STANDUP = '0193b2c4-0000-7000-8000-0000000000d1';
@@ -487,6 +487,58 @@ describe('calendar focus series resolution', () => {
     act(() => useCalendarUiStore.getState().setSelectedDate('2026-12-15'));
     await tick(50);
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(useCalendarUiStore.getState().focusEvent).toBeNull();
+  });
+
+  it('drops the focus when the user navigates before the event has loaded', async () => {
+    const user = userEvent.setup();
+    const sync = eventRow({ id: SYNC, title: 'Weekly product sync' });
+    let releaseGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    mountCalendar({
+      events: [sync],
+      handlers: {
+        [`GET /v1/calendar/events/${SYNC}`]: async () => {
+          await gate;
+          return Response.json(sync);
+        },
+      },
+    });
+    await ready();
+
+    act(() => useCalendarUiStore.getState().focusCalendarEvent(SYNC, null));
+    await user.click(screen.getByRole('button', { name: 'Next period' }));
+    releaseGate();
+    await tick(50);
+
+    expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-28');
+    expect(useCalendarUiStore.getState().focusEvent).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+
+  it('opens what today has loaded when the search request fails', async () => {
+    setSystemTime(new Date('2026-12-16T09:00:00.000Z'));
+    const master = wednesdayMaster('2026-12-16');
+    const inWindow = windowHandler([occurrenceRow('2026-12-16')]);
+    mountCalendar({
+      eventsById: { [STANDUP]: master },
+      handlers: {
+        // Only the search asks for more than the weeks around the view.
+        'GET /v1/calendar/events': (req) => {
+          const query = new URLSearchParams(req.path.split('?')[1] ?? '');
+          const days = (Date.parse(query.get('toAt') ?? '') - Date.parse(query.get('fromAt') ?? '')) / 86_400_000;
+          return days > 60 ? envelope(400, 'invalid') : inWindow(req);
+        },
+      },
+    });
+    await ready();
+
+    act(() => useCalendarUiStore.getState().focusCalendarEvent(STANDUP, null));
+
+    expect(await popoverOpen()).toBeTruthy();
+    expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-16');
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
   });
 });
