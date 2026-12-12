@@ -131,8 +131,9 @@ pub(crate) fn targeted(org: Uuid, user: Uuid, stream: Uuid, seq: usize) -> NewOu
 }
 
 /// `(status, attempts, delivery_mode, a retry is scheduled)` of one outbox row. A retry sets
-/// `available_at` to the claim time plus the backoff, so it is always after `created_at`; comparing
-/// with `now()` instead fails once a loaded machine takes longer than the first 1 s backoff.
+/// `available_at` to the failure time plus the backoff, so it is always after `created_at`;
+/// comparing with `now()` instead fails once a loaded machine takes longer than the first 1 s
+/// backoff.
 async fn retry_state(pool: &PgPool, id: Uuid) -> (String, i32, String, bool) {
     sqlx::query_as(
         "SELECT status, attempts, delivery_mode, available_at > created_at \
