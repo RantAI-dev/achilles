@@ -292,14 +292,21 @@ pub(crate) async fn run_series_follow_ups(
         event_cancelled_quietly(&*svc.conference, org_id, *meeting_id).await;
     }
     for sync in &follow_up.syncs {
-        sync_meeting(svc, org_id, sync).await;
+        sync_meeting_after_commit(svc, org_id, sync).await;
     }
 }
 
 /// Reads title and roster again after commit, calls the port, then reads again and repeats
 /// while the answer changed (at most [`MAX_SYNC_ROUNDS`] rounds), so two concurrent edits
 /// converge on the last committed roster. The connection is released before each port call.
-async fn sync_meeting(svc: &EventService, org_id: Uuid, entry: &MeetingSync) {
+/// The add paths resync with this same loop when the roster they read inside their
+/// transaction differs from the one already provisioned: a snapshot taken under the lock
+/// goes stale the moment the transaction commits, and a later edit must win.
+pub(crate) async fn sync_meeting_after_commit(
+    svc: &EventService,
+    org_id: Uuid,
+    entry: &MeetingSync,
+) {
     let mut sent: Option<(String, Vec<Uuid>)> = None;
     for _ in 0..MAX_SYNC_ROUNDS {
         let Some((organizer_id, title, roster)) = read_current(svc, org_id, entry).await else {

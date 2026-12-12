@@ -7,9 +7,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::super::conference::{
-    PostCommitConference, prepare_in_place_conference, run_post_commit_conference,
-};
+use super::super::conference::{PostCommitConference, run_post_commit_conference};
 use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
 use super::super::rrule::{index_of_instance_key, parse_rule};
@@ -258,7 +256,8 @@ async fn update_single_event(
         ));
     }
 
-    let follow_up = prepare_in_place_conference(row, &mut valid, attendees_changed);
+    strip_achilles_conference_for_ooo(&mut valid);
+    let follow_up = PostCommitConference::None;
 
     if let Some(team_id) = valid.team_id
         && (valid.team_id != row.team_id || valid.layer != row.layer)

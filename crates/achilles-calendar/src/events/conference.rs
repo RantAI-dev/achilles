@@ -6,33 +6,27 @@ use achilles_core::meetings::{ConferenceLink, ConferenceProvisioner, ProvisionCo
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::conference_link::{
-    clear_series_conference_for_meeting, store_series_conference, strip_achilles_conference_for_ooo,
-};
+use super::conference_link::{clear_series_conference_for_meeting, store_series_conference};
 use super::error::CalendarError;
 use super::recurrence::{fetch_addressed_series_id, fetch_series_exceptions_for_update};
-use super::series_meetings::{SeriesFollowUps, read_family, run_series_follow_ups};
+use super::series_meetings::{
+    MeetingSync, SeriesFollowUps, read_family, run_series_follow_ups, sync_meeting_after_commit,
+};
 use super::service::EventService;
 use super::store::{
     EventRow, fetch_event_attendees, fetch_event_row, is_team_member, load_caller_tz,
     load_event_by_id,
 };
-use super::types::{CalendarEvent, EventAttendee};
+use super::types::CalendarEvent;
 use super::validate::ValidatedEvent;
 use super::visibility::{EventAccess, event_access};
 
-/// Follow-up work to run after a calendar event mutation commits.
+/// Follow-up work to run after a calendar event mutation commits. Cancels and roster
+/// syncs of in-place edits are derived from the family before/after difference
+/// (`series_meetings::compare`); only the split's new-meeting provision is decided
+/// ahead of the write, because the new master does not exist yet.
 pub(crate) enum PostCommitConference {
     None,
-    Cancel {
-        meeting_id: Uuid,
-    },
-    SyncRoster {
-        event_id: Uuid,
-        organizer_id: Uuid,
-        title: String,
-        attendee_ids: Vec<Uuid>,
-    },
     ProvisionSplit {
         new_master_id: Uuid,
     },
@@ -54,22 +48,6 @@ fn achilles_conference_value(link: &ConferenceLink) -> Value {
     })
 }
 
-fn non_org_attendee_ids(attendees: &[EventAttendee], organizer_id: Uuid) -> Vec<Uuid> {
-    let mut ids: Vec<Uuid> = attendees
-        .iter()
-        .filter(|a| a.user_id != organizer_id)
-        .map(|a| a.user_id)
-        .collect();
-    ids.sort();
-    ids
-}
-
-fn sorted_ids(ids: &[Uuid]) -> Vec<Uuid> {
-    let mut out = ids.to_vec();
-    out.sort();
-    out
-}
-
 pub(crate) async fn cancel_quietly(
     provisioner: &dyn ConferenceProvisioner,
     org_id: Uuid,
@@ -88,32 +66,6 @@ pub(crate) async fn event_cancelled_quietly(
     if let Err(err) = provisioner.event_cancelled(org_id, meeting_id).await {
         tracing::error!(meeting_id = %meeting_id, error = %err, "calendar conference event-cancelled call failed");
     }
-}
-
-/// Applies D13/item-27 rules before updating a single event or series master in place, and returns
-/// the post-commit conference action.
-pub(super) fn prepare_in_place_conference(
-    existing: &EventRow,
-    valid: &mut ValidatedEvent,
-    attendees_changed: bool,
-) -> PostCommitConference {
-    let old_meeting_id = achilles_meeting_id(existing.conference.as_ref());
-    strip_achilles_conference_for_ooo(valid);
-    let Some(meeting_id) = old_meeting_id else {
-        return PostCommitConference::None;
-    };
-    if achilles_meeting_id(valid.conference.as_ref()) != Some(meeting_id) {
-        return PostCommitConference::Cancel { meeting_id };
-    }
-    if valid.title != existing.title || attendees_changed {
-        return PostCommitConference::SyncRoster {
-            event_id: existing.id,
-            organizer_id: existing.organizer_id,
-            title: valid.title.clone(),
-            attendee_ids: sorted_ids(&valid.attendee_ids),
-        };
-    }
-    PostCommitConference::None
 }
 
 /// Applies item-27 rules before inserting the new master of a `following` split at `k > 0`.
@@ -142,31 +94,6 @@ pub(crate) async fn run_post_commit_conference(
 ) -> Result<CalendarEvent, CalendarError> {
     match follow_up {
         PostCommitConference::None => Ok(ev),
-        PostCommitConference::Cancel { meeting_id } => {
-            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
-            Ok(ev)
-        }
-        PostCommitConference::SyncRoster {
-            event_id,
-            organizer_id,
-            title,
-            attendee_ids,
-        } => {
-            if let Err(err) = svc
-                .conference
-                .provision(ProvisionConferenceRequest {
-                    org_id: caller.org_id,
-                    host_user_id: organizer_id,
-                    calendar_event_id: event_id,
-                    title,
-                    attendee_user_ids: attendee_ids,
-                })
-                .await
-            {
-                tracing::error!(event_id = %event_id, error = %err, "calendar conference sync failed");
-            }
-            Ok(ev)
-        }
         PostCommitConference::Series {
             follow_up,
             provision_split,
@@ -330,15 +257,6 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         return false;
     }
 
-    let current_attendees = match fetch_event_attendees(&mut tx, new_master_id).await {
-        Ok(attendees) => attendees,
-        Err(err) => {
-            let _ = tx.rollback().await;
-            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference attendee read failed");
-            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
-            return false;
-        }
-    };
     let family = match read_family(&mut tx, caller.org_id, new_master_id).await {
         Ok(family) => family,
         Err(err) => {
@@ -348,29 +266,27 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             return false;
         }
     };
-    let current_roster = family
-        .meeting_roster(link.meeting_id)
-        .unwrap_or_else(|| non_org_attendee_ids(&current_attendees, locked.organizer_id));
+    let current_roster = family.meeting_roster(link.meeting_id).unwrap_or_default();
     if let Err(err) = tx.commit().await {
         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference commit failed");
         cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
         return false;
     }
 
-    let current_non_org = current_roster;
-    if (locked.title != step1_title || current_non_org != step1_attendees)
-        && let Err(err) = svc
-            .conference
-            .provision(ProvisionConferenceRequest {
-                org_id: caller.org_id,
-                host_user_id: locked.organizer_id,
-                calendar_event_id: new_master_id,
-                title: locked.title,
-                attendee_user_ids: current_non_org,
-            })
-            .await
-    {
-        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference resync failed");
+    if locked.title != step1_title || current_roster != step1_attendees {
+        sync_meeting_after_commit(
+            svc,
+            caller.org_id,
+            &MeetingSync {
+                meeting_id: link.meeting_id,
+                master_id: new_master_id,
+                owner_event_id: new_master_id,
+                organizer_id: locked.organizer_id,
+                title: locked.title.clone(),
+                attendee_ids: current_roster,
+            },
+        )
+        .await;
     }
 
     true
@@ -500,27 +416,24 @@ impl EventService {
             )
             .await?;
 
-        let current_attendees = fetch_event_attendees(&mut tx, event_id).await?;
         let family = read_family(&mut tx, caller.org_id, event_id).await?;
-        let current_roster = family
-            .meeting_roster(link.meeting_id)
-            .unwrap_or_else(|| non_org_attendee_ids(&current_attendees, locked.organizer_id));
+        let current_roster = family.meeting_roster(link.meeting_id).unwrap_or_default();
         tx.commit().await?;
 
-        let current_non_org = current_roster;
-        if (locked.title != step1_title || current_non_org != step1_attendees)
-            && let Err(err) = self
-                .conference
-                .provision(ProvisionConferenceRequest {
-                    org_id: caller.org_id,
-                    host_user_id: locked.organizer_id,
-                    calendar_event_id: event_id,
-                    title: locked.title,
-                    attendee_user_ids: current_non_org,
-                })
-                .await
-        {
-            tracing::error!(event_id = %event_id, error = %err, "calendar conference resync failed");
+        if locked.title != step1_title || current_roster != step1_attendees {
+            sync_meeting_after_commit(
+                self,
+                caller.org_id,
+                &MeetingSync {
+                    meeting_id: link.meeting_id,
+                    master_id: event_id,
+                    owner_event_id: event_id,
+                    organizer_id: locked.organizer_id,
+                    title: locked.title.clone(),
+                    attendee_ids: current_roster,
+                },
+            )
+            .await;
         }
 
         let mut conn = self.pool.acquire().await?;

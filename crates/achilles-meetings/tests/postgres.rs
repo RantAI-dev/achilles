@@ -18,6 +18,8 @@ mod host_controls;
 mod invite;
 #[path = "postgres/occurrence_join.rs"]
 mod occurrence_join;
+#[path = "postgres/occurrence_own_meeting.rs"]
+mod occurrence_own_meeting;
 #[path = "postgres/occurrence_roster.rs"]
 mod occurrence_roster;
 #[path = "postgres/occurrence_without_meeting.rs"]
