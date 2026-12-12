@@ -2,6 +2,7 @@ import React from 'react';
 import { Menu, Search } from 'lucide-react';
 import { useAccess } from '../../../api/AccessProvider';
 import { useUnreadNotificationCount } from '../../../api/queries/useNotifications';
+import { setMailSearchOpen } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { MODULE_TITLES, ProjectScopeMenu } from '../ProjectScopeMenu';
@@ -31,6 +32,7 @@ export const PhoneTitleBar: React.FC<{ module: ModuleId | null; drawerOpen: bool
   const unread = useUnreadNotificationCount({ enabled: canNotify }).data?.unreadCount ?? 0;
   // The module the shell shows, which falls back to the first open one when the chosen module is not accessible.
   const onPage = appMode === 'prototype' && module !== null && shellModules.includes(module);
+  const inMail = onPage && module === 'mail';
   const title = onPage ? MODULE_TITLES[module] : 'Docs';
 
   return (
@@ -60,7 +62,13 @@ export const PhoneTitleBar: React.FC<{ module: ModuleId | null; drawerOpen: bool
           </div>
         )}
         {canAccess('search') && (
-          <button type="button" onClick={() => setSearchOpen(true)} aria-label="Search or jump to…" className={FLOAT_BUTTON}>
+          <button
+            type="button"
+            // In Mail, search searches mail, as Gmail's does; elsewhere it opens the app-wide search.
+            onClick={() => (inMail ? setMailSearchOpen(true) : setSearchOpen(true))}
+            aria-label={inMail ? 'Search mail' : 'Search or jump to…'}
+            className={FLOAT_BUTTON}
+          >
             <Search aria-hidden="true" className="h-5 w-5" />
           </button>
         )}
