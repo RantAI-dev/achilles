@@ -1,8 +1,9 @@
 // Cancelled events on the demo transport (door 1), mirroring the server suite in
 // crates/achilles-calendar/tests/postgres/cancelled_events.rs: an inclusive list shows a
 // cancelled single, series or occurrence to its organizer and attendees (with who cancelled
-// it) until each person removes it, while free/busy, availability, room holds, reminders and
-// meeting join keep ignoring it. PATCH and RSVP on a cancelled event stay 409.
+// it) until each person removes it, while free/busy, availability, room holds and reminders
+// keep ignoring it. A live meeting of a cancelled event runs on (meetingCancelLive.test.ts).
+// PATCH and RSVP on a cancelled event stay 409.
 import { describe, expect, test } from 'bun:test';
 import { fireDueReminders } from '../calendarReminders';
 import calendarFixture from '../fixtures/calendar.json';
@@ -667,8 +668,8 @@ describe('cancelled events on the demo transport', () => {
     expect(store.calendar.deliveredReminders.has(`${single.id}|single`)).toBe(false);
   });
 
-  test('joining the meeting of a cancelled single or series is refused', async () => {
-    const { fetch } = setup();
+  test('a cancelled single or series lets its live meeting run on, then ends with it', async () => {
+    const { fetch, store } = setup();
     const alex = await login(fetch, ALEX.email);
 
     const attachAndJoin = async (eventId: string): Promise<string> => {
@@ -678,14 +679,22 @@ describe('cancelled events on the demo transport', () => {
       return body.conference.meetingId;
     };
     const joinStatus = async (meetingId: string): Promise<Response> => call(fetch, alex, 'POST', `/v1/meetings/${meetingId}/join`);
+    const endAndRefuse = async (meetingId: string) => {
+      expect((await call(fetch, alex, 'POST', `/v1/meetings/${meetingId}/end`)).status).toBe(200);
+      expect(store.meetings.meetings.get(meetingId)?.status).toBe('ended');
+      const refused = await joinStatus(meetingId);
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { error: { code: string } }).error.code).toBe('meeting_ended');
+    };
 
     const single = await createEvent(fetch, alex, { title: 'Meeting single cancelled', ...timed('2027-01-05T10:00:00') });
     const singleMeeting = await attachAndJoin(single.id);
     expect((await joinStatus(singleMeeting)).status).toBe(200);
     expect((await call(fetch, alex, 'DELETE', `/v1/calendar/events/${single.id}`)).status).toBe(204);
-    const refusedSingle = await joinStatus(singleMeeting);
-    expect(refusedSingle.status).not.toBe(200);
-    expect(((await refusedSingle.json()) as { error: { code: string } }).error.code).toBe('meeting_ended');
+    // The cancel lands while the meeting is live: it runs on and still takes joins.
+    expect(store.meetings.meetings.get(singleMeeting)?.status).toBe('live');
+    expect((await joinStatus(singleMeeting)).status).toBe(200);
+    await endAndRefuse(singleMeeting);
 
     const master = await createEvent(fetch, alex, {
       title: 'Meeting series cancelled',
@@ -695,9 +704,9 @@ describe('cancelled events on the demo transport', () => {
     const seriesMeeting = await attachAndJoin(master.id);
     expect((await joinStatus(seriesMeeting)).status).toBe(200);
     expect((await call(fetch, alex, 'DELETE', `/v1/calendar/events/${master.id}?editScope=all`)).status).toBe(204);
-    const refusedSeries = await joinStatus(seriesMeeting);
-    expect(refusedSeries.status).not.toBe(200);
-    expect(((await refusedSeries.json()) as { error: { code: string } }).error.code).toBe('meeting_ended');
+    expect(store.meetings.meetings.get(seriesMeeting)?.status).toBe('live');
+    expect((await joinStatus(seriesMeeting)).status).toBe(200);
+    await endAndRefuse(seriesMeeting);
   });
 });
 
