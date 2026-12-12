@@ -335,6 +335,48 @@ describe('a guest editing an event they organize', () => {
     });
   });
 
+  it('a guest toggling all-day on an occurrence sends the switch with the master dates for "all events"', async () => {
+    const { calls } = await setup({
+      role: 'guest',
+      events: [occurrenceRow(K0), occurrenceRow(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(occurrenceRow(K0)) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('switch', { name: 'All-day event' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    const sent = patches(calls)[0].body;
+    expect(sent).toMatchObject({ editScope: 'all', isAllDay: true, startOn: '2026-12-07', endOn: '2026-12-07' });
+    for (const field of ['startLocal', 'timeZone', 'durationMinutes'] as const) {
+      expect(sent).not.toHaveProperty(field);
+    }
+  });
+
+  it('a member toggling all-day on an occurrence sends the switch with the master dates for "all events"', async () => {
+    const { calls } = await setup({
+      role: 'member',
+      events: [occurrenceRow(K0), occurrenceRow(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(occurrenceRow(K0)) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('switch', { name: 'All-day event' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    const sent = patches(calls)[0].body;
+    expect(sent).toMatchObject({ editScope: 'all', isAllDay: true, startOn: '2026-12-07', endOn: '2026-12-07' });
+    for (const field of ['startLocal', 'timeZone', 'durationMinutes'] as const) {
+      expect(sent).not.toHaveProperty(field);
+    }
+  });
+
   it("a member's edit body still carries room, layer, color, team and attendees", async () => {
     const { calls } = await setup({
       role: 'member',
