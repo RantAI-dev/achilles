@@ -329,6 +329,17 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
+  test('a host end returns a live calendar meeting to idle, and the next occurrence can be joined', async () => {
+    const s = await setup();
+    const { meetingId, meeting } = await dailySeries(s, 3);
+    setLive(s, meetingId, at(0, 10));
+
+    expect((await call(s.fetch, s.alex, 'POST', `/v1/meetings/${meetingId}/end`)).status).toBe(200);
+    expect(meeting.status).toBe('idle');
+    s.setNow(at(1, 5));
+    await expectJoin(s, s.jordan, meetingId, 200);
+  });
+
   test('removing the conference of a live scheduled meeting ends it for good', async () => {
     const s = await setup();
     const { master, meetingId, meeting } = await dailySeries(s, 3);
