@@ -343,13 +343,12 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     const resolvedTeamId = !isGuest && safeLayer === 'team' && teamId ? teamId : null;
     const resolvedAttendees = isGuest ? [] : attendeeIds;
 
+    // A guest edit omits the fields it may not change, so the server keeps the stored values.
+    const guestEdit = isGuest && editingEvent !== null;
     const body = buildEventRequestPayload({
       title: trimmed,
-      layer: safeLayer,
       location,
-      attendeeIds: resolvedAttendees,
-      teamId: resolvedTeamId,
-      roomId: resolvedRoomId,
+      ...(guestEdit ? {} : { layer: safeLayer, attendeeIds: resolvedAttendees, teamId: resolvedTeamId, roomId: resolvedRoomId }),
       ...(reminderSend !== undefined ? { reminderMinutes: reminderSend } : {}),
       isAllDay,
       eventDate,
@@ -559,6 +558,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               attendeeIds={attendeeIds}
               onToggleAttendee={toggleAttendee}
               attendeeWarnings={attendeeWarnings}
+              existingAttendees={isGuest && editingEvent ? editingEvent.attendees : undefined}
             />
           </div>
 

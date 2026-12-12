@@ -15,11 +15,12 @@ import { LAYER_COLOR_MAP, formatInstantRange } from './calendarMappers';
 
 export function buildEventRequestPayload(args: {
   title: string;
-  layer: CalendarLayer;
+  /** Omitted from the body when undefined, so an unchanged field is not sent (a guest edit). */
+  layer?: CalendarLayer;
   location: string;
-  attendeeIds: string[];
-  teamId: string | null;
-  roomId: string | null;
+  attendeeIds?: string[];
+  teamId?: string | null;
+  roomId?: string | null;
   /** Omitted from the body when undefined, so an unchanged field is not sent. */
   reminderMinutes?: number | null;
   isAllDay: boolean;
@@ -32,12 +33,11 @@ export function buildEventRequestPayload(args: {
   // The Achilles meeting is not part of the body: the server refuses a conference that names a meeting.
   const base = {
     title: args.title,
-    layer: args.layer,
-    color: LAYER_COLOR_MAP[args.layer],
+    ...(args.layer !== undefined ? { layer: args.layer, color: LAYER_COLOR_MAP[args.layer] } : {}),
     location: args.location.trim() || undefined,
-    attendeeIds: args.attendeeIds,
-    teamId: args.teamId,
-    roomId: args.roomId,
+    ...(args.attendeeIds !== undefined ? { attendeeIds: args.attendeeIds } : {}),
+    ...(args.teamId !== undefined ? { teamId: args.teamId } : {}),
+    ...(args.roomId !== undefined ? { roomId: args.roomId } : {}),
     ...(args.reminderMinutes !== undefined ? { reminderMinutes: args.reminderMinutes } : {}),
   };
   if (args.isAllDay) {
