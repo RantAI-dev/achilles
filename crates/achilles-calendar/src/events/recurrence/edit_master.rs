@@ -62,7 +62,6 @@ pub(super) async fn update_master_all(
         .collect();
     let existing_values = existing_values_from_row(master, existing_non_org.clone());
     let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
-    svc.check_guest_event_rules(caller, &valid)?;
 
     let new_rule_and_start = match &patch.rrule {
         Some(None) => None,
@@ -82,6 +81,12 @@ pub(super) async fn update_master_all(
     };
 
     let next_rrule_str = new_rule_and_start.as_ref().map(|(r, _)| r.canonical());
+    svc.check_guest_event_rules_for_edit(
+        caller,
+        &valid,
+        &existing_values,
+        next_rrule_str != master.rrule,
+    )?;
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     // Tombstones (cancelled occurrences) do not count: an `all` that changes nothing and has no
     // live exception is a no-op even when tombstones exist.
@@ -272,7 +277,7 @@ pub(super) async fn update_master_this(
         patch,
         master.conference.as_ref(),
     )?;
-    svc.check_guest_event_rules(caller, &valid)?;
+    svc.check_guest_event_rules_for_edit(caller, &valid, &base_values, false)?;
 
     // Stripped before the no-op check so an ooo echo of the link changes and audits nothing.
     strip_achilles_conference_for_ooo(&mut valid);
@@ -472,7 +477,6 @@ pub(super) async fn update_master_following(
     let master_values = existing_values_from_row(master, existing_non_org.clone());
     let base_values = shift_existing_values_to_occurrence(&master_values, occ);
     let mut valid = validate_patch_event(caller.user_id, &base_values, patch)?;
-    svc.check_guest_event_rules(caller, &valid)?;
 
     let new_start = series_start_from_validated(&valid)?;
     let new_rule = match &patch.rrule {
@@ -489,6 +493,16 @@ pub(super) async fn update_master_following(
         None => inherited_following_rule(master_rule, &new_start, k, valid.room_id.is_some())
             .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?,
     };
+    let recurrence_changed = match &patch.rrule {
+        Some(Some(_)) => {
+            let inherited =
+                inherited_following_rule(master_rule, &new_start, k, valid.room_id.is_some())
+                    .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+            new_rule.canonical() != inherited.canonical()
+        }
+        _ => false,
+    };
+    svc.check_guest_event_rules_for_edit(caller, &valid, &base_values, recurrence_changed)?;
 
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     let has_later_exception = exceptions.iter().any(|e| {
