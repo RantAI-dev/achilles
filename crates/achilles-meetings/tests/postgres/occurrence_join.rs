@@ -218,7 +218,7 @@ impl Fixture {
         .unwrap();
     }
 
-    async fn set_locked(&self, locked: bool) {
+    pub(crate) async fn set_locked(&self, locked: bool) {
         sqlx::query("UPDATE meetings SET is_locked = $1 WHERE id = $2")
             .bind(locked)
             .bind(self.meeting_id)
