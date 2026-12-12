@@ -16,7 +16,7 @@ use super::conference::achilles_meeting_id;
 use super::error::CalendarError;
 use super::meeting_notice::{
     PendingNotice, cancel_not_stored_notice, deliver_not_stored, insert_pending_notices,
-    try_pending_notices,
+    meeting_is_open, try_pending_notices,
 };
 use super::recurrence::edit::single_wanted_hold;
 use super::recurrence::edit_master::{find_occurrence_by_key, shifted_occurrence_view};
@@ -83,6 +83,9 @@ struct StoredOutcome {
 enum StoreError {
     Cal(CalendarError),
     Restart,
+    /// The meeting this request provisioned failed the store guard: roll back,
+    /// deliver nothing for it, and provision again.
+    GuardFailed,
 }
 
 impl From<CalendarError> for StoreError {
@@ -480,6 +483,13 @@ impl EventService {
             tx.rollback().await.ok();
             return Err(StoreError::Restart);
         }
+        // Store guard (D9), only for a link this request provisioned: a meeting
+        // that is no longer open must not be stored. The master's link copied
+        // to an occurrence is never guarded.
+        if is_own && !meeting_is_open(self, &mut tx, caller.org_id, target_meeting_id).await? {
+            tx.rollback().await.ok();
+            return Err(StoreError::GuardFailed);
+        }
 
         // For a virtual occurrence the occurrence computed under the lock is the one
         // stored: an `all` edit may have moved the zone while the provision ran, which
@@ -661,6 +671,13 @@ impl EventService {
                         .into());
                     }
                     Err(StoreError::Cal(err)) => return Err(err),
+                    // No own meeting was provisioned on this path, so the guard never fires.
+                    Err(StoreError::GuardFailed) => {
+                        return Err(ContactsError::Conflict(
+                            "Event conference was modified concurrently.",
+                        )
+                        .into());
+                    }
                 }
             }
 
@@ -716,6 +733,13 @@ impl EventService {
                     .await;
                     return Ok(ev);
                 }
+                Err(StoreError::GuardFailed) if attempt < 2 => continue,
+                Err(StoreError::GuardFailed) => {
+                    return Err(ContactsError::Conflict(
+                        "Event conference was modified concurrently.",
+                    )
+                    .into());
+                }
                 Err(StoreError::Restart) if attempt < 2 => {
                     // The occurrence was stored under another row id: settle what
                     // this call provisioned, then provision again for the stored row.
@@ -738,7 +762,7 @@ impl EventService {
                     .await;
                     return Err(match err {
                         StoreError::Cal(cal) => cal,
-                        StoreError::Restart => {
+                        StoreError::Restart | StoreError::GuardFailed => {
                             ContactsError::Conflict("Event conference was modified concurrently.")
                                 .into()
                         }
