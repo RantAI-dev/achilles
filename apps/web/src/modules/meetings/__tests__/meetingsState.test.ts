@@ -173,6 +173,9 @@ describe('formatMeetingStatusLabel', () => {
     expect(formatMeetingStatusLabel({ status: 'ended', endReason: 'host_ended' })).toBe(
       'Ended · Ended by host'
     );
+    expect(formatMeetingStatusLabel({ status: 'ended', endReason: 'event_cancelled' })).toBe(
+      'Ended · Event cancelled'
+    );
     expect(formatMeetingStatusLabel({ status: 'ended', endReason: null })).toBe('Ended');
   });
 });
