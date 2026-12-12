@@ -314,7 +314,6 @@ export function handleAddOccurrenceConference(ctx: RequestContext): Response {
   const before = snapshotFamily(ctx.store, event.id);
 
   if (existing && achillesLinkOf(existing.conference) !== null) {
-    ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', existing.id);
     return respond(existing);
   }
   if (achillesLinkOf(event.conference) !== null) {
@@ -325,7 +324,6 @@ export function handleAddOccurrenceConference(ctx: RequestContext): Response {
       ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', existing.id);
       return respond(existing);
     }
-    ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', event.id);
     const view: CalendarEventRecord = {
       ...event,
       attendees: event.attendees.map((a) => ({ ...a })),

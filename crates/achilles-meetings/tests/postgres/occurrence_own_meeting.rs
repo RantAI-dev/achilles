@@ -525,6 +525,83 @@ async fn a_virtual_occurrence_gets_an_own_meeting_on_its_row_only() {
     db.finish().await;
 }
 
+/// A virtual occurrence under a linked series already shows the series link: the
+/// route answers with that view and writes no exception row and no audit entry.
+/// A stored exception without a link still gets the master's link stored.
+#[tokio::test]
+async fn a_virtual_occurrence_under_a_linked_series_stays_virtual() {
+    let db = TestDb::new().await;
+    let fx = fixture(&db.pool).await;
+    let linked = fx
+        .calendar
+        .add_conference(&fx.calendar_caller, fx.master_id)
+        .await
+        .unwrap();
+    let series_meeting = meeting_id_of(&linked.conference).expect("series meeting");
+    let audits = |pool: PgPool, org: Uuid| async move {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_logs \
+             WHERE org_id = $1 AND action = 'calendar.conference_added'",
+        )
+        .bind(org)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let audits_before = audits(fx.pool.clone(), fx.org).await;
+
+    let on = fx.turn_on(1).await;
+    assert_eq!(on.id, fx.master_id);
+    assert_eq!(on.series_id, Some(fx.master_id));
+    assert_eq!(
+        on.recurrence_instance_start.as_deref(),
+        Some(fx.keys[1].as_str())
+    );
+    assert_eq!(meeting_id_of(&on.conference), Some(series_meeting));
+
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM calendar_events WHERE org_id = $1 AND series_id = $2",
+    )
+    .bind(fx.org)
+    .bind(fx.master_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0, "no exception row was written");
+    assert_eq!(audits(fx.pool.clone(), fx.org).await, audits_before);
+    let meetings: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
+        .bind(fx.org)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(meetings, 1);
+
+    // A stored exception that dropped the meeting gets the master's link back.
+    let dropped = fx
+        .patch_this(
+            2,
+            UpdateEvent {
+                conference: Some(None),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(fx.conference_of(dropped.id).await, None);
+    let audits_before_relink = audits(fx.pool.clone(), fx.org).await;
+    let relinked = fx.turn_on(2).await;
+    assert_eq!(relinked.id, dropped.id);
+    assert_eq!(meeting_id_of(&relinked.conference), Some(series_meeting));
+    assert_eq!(
+        meeting_id_of(&fx.conference_of(dropped.id).await),
+        Some(series_meeting)
+    );
+    assert_eq!(
+        audits(fx.pool.clone(), fx.org).await,
+        audits_before_relink + 1
+    );
+    db.finish().await;
+}
+
 async fn insert_room(pool: &PgPool, org: Uuid) -> Uuid {
     let id = Uuid::now_v7();
     sqlx::query(
@@ -1407,6 +1484,15 @@ async fn an_occurrence_meeting_orphaned_by_a_later_series_meeting_is_cancelled()
 
     assert_eq!(meeting_id_of(&on.conference), Some(series_meeting));
     assert_eq!(fx.links().await[1], Some(series_meeting));
+    let exception_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM calendar_events WHERE org_id = $1 AND series_id = $2",
+    )
+    .bind(fx.org)
+    .bind(fx.master_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(exception_rows, 0, "the virtual occurrence stayed virtual");
     let open: Vec<Uuid> =
         sqlx::query_scalar("SELECT id FROM meetings WHERE org_id = $1 AND status <> 'ended'")
             .bind(fx.org)
