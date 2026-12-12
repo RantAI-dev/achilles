@@ -48,7 +48,19 @@ pub trait ConferenceProvisioner: Send + Sync {
         request: ProvisionConferenceRequest,
     ) -> BoxFuture<'a, Result<ConferenceLink, ConferenceError>>;
 
+    /// The link was removed from the event: end the meeting now, live or idle, and keep it
+    /// ended. This is for `DELETE /conference`, a PATCH that drops or replaces the link or
+    /// turns the event `ooo`, and the rollbacks of a failed add or split.
     fn cancel<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>>;
+
+    /// The calendar event or series itself was cancelled. An idle meeting ends now, as with
+    /// [`Self::cancel`], and records the cancel; a live meeting keeps running and records the
+    /// cancel so that it ends for good when the session closes, instead of returning to idle.
+    fn event_cancelled<'a>(
         &'a self,
         org_id: Uuid,
         meeting_id: Uuid,
@@ -74,6 +86,14 @@ impl ConferenceProvisioner for NoopConferenceProvisioner {
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         Box::pin(async { Ok(()) })
     }
+
+    fn event_cancelled<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -90,57 +110,34 @@ pub trait LiveMeetingAvailability: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<Uuid>, AvailabilityError>>;
 }
 
-/// How long before an occurrence's start its join span opens, in epoch milliseconds.
-pub const EARLY_JOIN_MS: i64 = 15 * 60 * 1000;
-
-/// Which occurrence of a calendar series a join at one instant targets. Times are epoch
-/// milliseconds from the database clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OccurrenceState {
-    /// An open occurrence's join span `[start_ms - EARLY_JOIN_MS, end_ms)` contains the instant.
-    Open {
-        /// The occurrence start, epoch milliseconds.
-        start_ms: i64,
-        /// The occurrence end, epoch milliseconds.
-        end_ms: i64,
-    },
-    /// A cancelled occurrence's join span contains the instant.
-    Cancelled {
-        /// The occurrence start, epoch milliseconds.
-        start_ms: i64,
-        /// The occurrence end, epoch milliseconds.
-        end_ms: i64,
-    },
-    /// The series is over: it was cancelled as a whole, or the instant is at or after its last end.
-    SeriesEnded,
-    /// No occurrence's join span contains the instant, and the series is not over.
-    None,
-}
-
-/// Tells the meetings join path which calendar occurrence a join targets, so a cancelled
-/// occurrence of a series can be refused even though every occurrence shares one meeting.
-pub trait ConferenceOccurrences: Send + Sync {
-    /// The state of the occurrence of `calendar_event_id` in `org_id` at `at_ms`.
-    fn occurrence_at<'a>(
+/// Tells the meetings join path whether the series behind a scheduled, calendar-backed meeting
+/// has ended, so an idle meeting of a finished series is refused while a live one runs on.
+/// One cancelled occurrence never ends the series. Times are epoch milliseconds from the
+/// database clock.
+pub trait ConferenceSeries: Send + Sync {
+    /// Whether `calendar_event_id` in `org_id` has ended at `at_ms`: the event is cancelled,
+    /// its bounded series is finished or was cut, or its row no longer exists. A single event
+    /// that is not cancelled has not ended.
+    fn series_ended<'a>(
         &'a self,
         org_id: Uuid,
         calendar_event_id: Uuid,
         at_ms: i64,
-    ) -> BoxFuture<'a, Result<OccurrenceState, AvailabilityError>>;
+    ) -> BoxFuture<'a, Result<bool, AvailabilityError>>;
 }
 
-/// The default without a calendar bound: no occurrence ever blocks a join.
+/// The default without a calendar bound: no series ever ends a join.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct NoopConferenceOccurrences;
+pub struct NoopConferenceSeries;
 
-impl ConferenceOccurrences for NoopConferenceOccurrences {
-    fn occurrence_at<'a>(
+impl ConferenceSeries for NoopConferenceSeries {
+    fn series_ended<'a>(
         &'a self,
         _org_id: Uuid,
         _calendar_event_id: Uuid,
         _at_ms: i64,
-    ) -> BoxFuture<'a, Result<OccurrenceState, AvailabilityError>> {
-        Box::pin(async { Ok(OccurrenceState::None) })
+    ) -> BoxFuture<'a, Result<bool, AvailabilityError>> {
+        Box::pin(async { Ok(false) })
     }
 }
 
@@ -190,16 +187,19 @@ mod tests {
             Err(ConferenceError::Unavailable)
         );
         assert_eq!(ready(port.cancel(Uuid::nil(), Uuid::nil())), Ok(()));
+        assert_eq!(
+            ready(port.event_cancelled(Uuid::nil(), Uuid::nil())),
+            Ok(())
+        );
     }
 
     #[test]
-    fn the_noop_occurrences_never_block_a_join() {
-        let port: Arc<dyn ConferenceOccurrences> = Arc::new(NoopConferenceOccurrences);
+    fn the_noop_series_never_ends_a_join() {
+        let port: Arc<dyn ConferenceSeries> = Arc::new(NoopConferenceSeries);
         assert_eq!(
-            ready(port.occurrence_at(Uuid::nil(), Uuid::nil(), 0)),
-            Ok(OccurrenceState::None)
+            ready(port.series_ended(Uuid::nil(), Uuid::nil(), 0)),
+            Ok(false)
         );
-        assert_eq!(EARLY_JOIN_MS, 15 * 60 * 1000);
     }
 
     #[test]
