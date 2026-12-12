@@ -200,7 +200,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, liveMee
       when: `Now · ends ${liveEvent.range.split('–')[1] ?? ''}`,
       live: true,
       progress: Math.min(1, Math.max(0, (now - start) / Math.max(1, end - start))),
-      meetingId: liveEvent.meetingId ?? (liveList[0]?.id ?? null),
+      meetingId: liveEvent.meetingId,
       eventId: liveEvent.id,
     };
   } else if (liveList.length > 0) {

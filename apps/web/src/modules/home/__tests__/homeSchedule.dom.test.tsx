@@ -169,4 +169,25 @@ describe('HomeSchedule with multiple live meetings', () => {
     expect(joined).toEqual(['mtg-b']);
     expect(screen.getAllByText('Second Sync')).toHaveLength(1);
   });
+
+  it('never joins an unrelated live meeting from the card of an event that has none', () => {
+    const joined: string[] = [];
+    const now = Date.now();
+    const at = (h: number) => new Date(now + h * 3_600_000).toISOString();
+    render(
+      <HomeSchedule
+        today={[scheduleEvent({ id: 'Design review', meetingId: null, startAt: at(-1), endAt: at(1) })]}
+        upcoming={[]}
+        liveMeetings={[{ id: 'mtg-sprint', title: 'Sprint sync' }]}
+        onOpen={() => {}}
+        onJoin={(id) => joined.push(id)}
+        onAll={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Design review' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Join Sprint sync meeting' }));
+    expect(joined).toEqual(['mtg-sprint']);
+  });
 });
