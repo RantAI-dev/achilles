@@ -79,21 +79,42 @@ struct FamilyRow {
     conference: Option<Value>,
     is_cancelled: bool,
     updated_at: String,
+    resolved_master_id: Uuid,
+    attendee_ids: Vec<Uuid>,
 }
 
 /// Reads the family of `master_id` (the master row plus its exception rows) and their
-/// attendees in one query. The caller must already hold the master and exception locks.
+/// attendees in one statement. `master_id` may name any row of the family: the master
+/// is resolved from that row (`series_id`, or the row itself) inside the same
+/// statement, so one READ COMMITTED snapshot sees the master, every row and every
+/// attendee together. The caller must already hold the master and exception locks
+/// when it needs them; a lock-free reader (the meetings settle) relies on the single
+/// snapshot instead.
 pub(crate) async fn read_family(
     conn: &mut PgConnection,
     org_id: Uuid,
     master_id: Uuid,
 ) -> Result<FamilySnapshot, sqlx::Error> {
     let db_rows: Vec<FamilyRow> = sqlx::query_as(
-        "SELECT e.id, e.organizer_id, e.kind, e.title, e.conference, \
+        "WITH resolved AS ( \
+             SELECT COALESCE(\
+                 (SELECT series_id FROM calendar_events WHERE org_id = $1 AND id = $2), \
+                 $2) AS master_id \
+         ) \
+         SELECT e.id, e.organizer_id, e.kind, e.title, e.conference, \
                 (e.cancelled_at IS NOT NULL) AS is_cancelled, \
-                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS updated_at \
-         FROM calendar_events e \
-         WHERE e.org_id = $1 AND (e.id = $2 OR e.series_id = $2) \
+                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS updated_at, \
+                r.master_id AS resolved_master_id, \
+                COALESCE(att.attendee_ids, ARRAY[]::uuid[]) AS attendee_ids \
+         FROM resolved r \
+         JOIN calendar_events e \
+           ON e.org_id = $1 AND (e.id = r.master_id OR e.series_id = r.master_id) \
+         LEFT JOIN LATERAL ( \
+             SELECT COALESCE(array_agg(a.user_id ORDER BY a.user_id), ARRAY[]::uuid[]) \
+                    AS attendee_ids \
+             FROM calendar_event_attendees a \
+             WHERE a.org_id = $1 AND a.event_id = e.id \
+         ) att ON true \
          ORDER BY e.id ASC",
     )
     .bind(org_id)
@@ -101,8 +122,12 @@ pub(crate) async fn read_family(
     .fetch_all(&mut *conn)
     .await?;
 
+    let resolved_master_id = db_rows.first().map_or(master_id, |r| r.resolved_master_id);
+
     let mut rows: BTreeMap<Uuid, RowSnapshot> = BTreeMap::new();
+    let mut attendees: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
     for r in db_rows {
+        attendees.insert(r.id, r.attendee_ids);
         rows.insert(
             r.id,
             RowSnapshot {
@@ -116,25 +141,7 @@ pub(crate) async fn read_family(
         );
     }
 
-    let mut attendees: BTreeMap<Uuid, Vec<Uuid>> =
-        rows.keys().map(|id| (*id, Vec::new())).collect();
-    if !rows.is_empty() {
-        let ids: Vec<Uuid> = rows.keys().copied().collect();
-        let pairs: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT event_id, user_id FROM calendar_event_attendees \
-             WHERE org_id = $1 AND event_id = ANY($2) \
-             ORDER BY event_id ASC, user_id ASC",
-        )
-        .bind(org_id)
-        .bind(&ids)
-        .fetch_all(&mut *conn)
-        .await?;
-        for (event_id, user_id) in pairs {
-            attendees.entry(event_id).or_default().push(user_id);
-        }
-    }
-
-    let master_cancelled = rows.get(&master_id).is_some_and(|r| r.cancelled);
+    let master_cancelled = rows.get(&resolved_master_id).is_some_and(|r| r.cancelled);
 
     // D4: a meeting's roster is the union of the attendees of every standing row naming
     // it. The owner is the master when it names the meeting, else the first naming row.
@@ -152,9 +159,9 @@ pub(crate) async fn read_family(
         let owner_id = linking_ids
             .iter()
             .copied()
-            .find(|id| *id == master_id)
+            .find(|id| *id == resolved_master_id)
             .or_else(|| linking_ids.first().copied())
-            .unwrap_or(master_id);
+            .unwrap_or(resolved_master_id);
         let Some(owner) = rows.get(&owner_id) else {
             continue;
         };
@@ -187,7 +194,7 @@ pub(crate) async fn read_family(
     }
 
     Ok(FamilySnapshot {
-        master_id,
+        master_id: resolved_master_id,
         master_cancelled,
         rows,
         attendees,
@@ -235,6 +242,16 @@ impl FamilySnapshot {
         self.meetings
             .get(&meeting_id)
             .map(|m| (m.organizer_id, m.title.clone(), m.roster.clone()))
+    }
+
+    /// The same, only when the master itself stands (its row exists and is not
+    /// cancelled): the answer the meetings settle may act on as still linked.
+    pub(crate) fn linked_meeting(&self, meeting_id: Uuid) -> Option<(Uuid, String, Vec<Uuid>)> {
+        let master = self.rows.get(&self.master_id)?;
+        if master.cancelled {
+            return None;
+        }
+        self.meeting_details(meeting_id)
     }
 }
 
