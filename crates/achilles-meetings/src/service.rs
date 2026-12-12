@@ -371,6 +371,7 @@ impl MeetingService {
 
         let meeting_row = sqlx::query(
             "SELECT org_id AS meeting_org_id, kind, host_org_id, status, is_locked, is_lobby_enabled, \
+                    (cancelled_at IS NOT NULL) AS is_cancelled, \
                     livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM now()))::bigint AS now_secs, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
@@ -393,6 +394,7 @@ impl MeetingService {
             .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
         let host_org_id: Uuid = m_row.try_get("host_org_id")?;
         let status_str: String = m_row.try_get("status")?;
+        let is_cancelled: bool = m_row.try_get("is_cancelled")?;
         let is_locked: bool = m_row.try_get("is_locked")?;
         let is_lobby_enabled: bool = m_row.try_get("is_lobby_enabled")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;
@@ -424,6 +426,11 @@ impl MeetingService {
 
         if let Some(precheck) = series_precheck {
             precheck.check_locked(&status_str)?;
+        }
+        // An idle meeting stamped cancelled (left by an older server version that closed a
+        // marked meeting back to idle) counts as ended for a join.
+        if status_str == MeetingStatus::Idle.as_str() && is_cancelled {
+            return Err(MeetingError::MeetingEnded);
         }
 
         if is_lobby_enabled
