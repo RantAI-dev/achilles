@@ -5,7 +5,6 @@ import { addDays, getTimezoneIana } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { eventColorOf, type CalendarEventColor } from '../calendar/calendarMappers';
-import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 
 export interface ScheduleEvent {
   id: string;
@@ -105,10 +104,11 @@ export function buildHomeSchedule(
   };
 }
 
-/** The caller's meetings today, and the ones in the following two weeks, cancelled ones included. */
-export function useHomeSchedule(userId: string) {
+/** The caller's meetings today, and the ones in the following two weeks, cancelled ones included.
+ * `todayIso` is the caller's minute-tick day in the calendar zone, so all of Home runs on one clock. */
+export function useHomeSchedule(userId: string, todayIso: string) {
   const tz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
-  const today = useCalendarTodayIso(tz);
+  const today = todayIso;
   const wins = useMemo(
     () => ({ today: dayWindow(today, tz), ahead: window(addDays(today, 1), addDays(today, 15), tz) }),
     [today, tz]
