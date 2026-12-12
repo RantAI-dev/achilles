@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { EventResponse, PatchEventRequest } from '../../../api/clients/calendar';
-import { scopedPatchRequest } from '../scopedPatch';
-import { shiftSeriesStartForAll, startTouchedByForm } from '../seriesStartShift';
+import { scopedPatchRequest, validateScopedRule } from '../scopedPatch';
+import { applyStoredZoneToBody, shiftSeriesStartForAll, startTouchedByForm } from '../seriesStartShift';
 import type { SeriesRowRef } from '../recurrenceScope';
 
 const MASTER = '0193b2c4-0000-7000-8000-0000000000c1';
@@ -136,9 +136,10 @@ describe('scopedPatchRequest', () => {
       id: MASTER,
       body: { ...body, editScope: 'all', isAllDay: false, startLocal: '2027-01-04T10:00:00' },
     });
+    // The rest of the series keeps its own 45 minutes, not the 60 this occurrence was given.
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'following' })).toEqual({
       id: MASTER,
-      body: { ...body, editScope: 'following', instanceStart: K },
+      body: { ...body, durationMinutes: 45, editScope: 'following', instanceStart: K },
     });
   });
 });
@@ -205,4 +206,67 @@ describe('a viewer zone that changed its clocks between the series start and the
   it('one day later moves the series by one day', () => {
     expect(shift('2027-03-22T20:00:00')).toEqual({ ...masterStart, startLocal: '2027-01-05T10:00:00' });
   });
+});
+
+describe('an occurrence in the hour the viewer\'s clocks repeat', () => {
+  // Sunday 7 November 2027 16:30 in Jakarta is 01:30 in Los Angeles for the second time that night.
+  const LA = 'America/Los_Angeles';
+  const occurrenceStart = { ...OCCURRENCE_START, startLocal: '2027-11-07T16:30:00' } as const;
+  const repeated = { ...master, startLocal: '2027-10-31T16:30:00' } as EventResponse;
+  const form: PatchEventRequest = { ...body, startLocal: '2027-11-07T01:30:00', timeZone: LA };
+  const args = { ...base, body: form, row: occurrence, master: repeated, occurrenceStart };
+
+  it('a save that leaves the start alone keeps its instant in every scope', () => {
+    for (const scope of ['this', 'following'] as const) {
+      expect(scopedPatchRequest({ ...args, scope })?.body).toMatchObject({ startLocal: '2027-11-07T16:30:00', timeZone: 'Asia/Jakarta' });
+    }
+    const single: PatchEventRequest = { ...form };
+    applyStoredZoneToBody(single, occurrenceStart);
+    expect(single).toMatchObject({ startLocal: '2027-11-07T16:30:00', timeZone: 'Asia/Jakarta' });
+  });
+
+  it('a new length alone keeps the start of the series', () => {
+    const req = scopedPatchRequest({ ...args, body: { ...form, durationMinutes: 90 }, scope: 'all', startTouched: true });
+    expect(req?.body).toMatchObject({ startLocal: '2027-10-31T16:30:00', timeZone: 'Asia/Jakarta', durationMinutes: 90 });
+  });
+});
+
+describe('"this and following" from an occurrence that was moved on its own', () => {
+  // The series runs on Mondays at 10:00 for 45 minutes; this one was moved to Tuesday 14:00.
+  const occurrenceStart = { ...OCCURRENCE_START, startLocal: '2027-01-12T14:00:00' } as const;
+  const form: PatchEventRequest = { ...body, startLocal: '2027-01-12T14:00:00' };
+  const args = { ...base, row: exception, scope: 'following', occurrenceStart } as const;
+
+  it('a new title alone leaves the rest of the series at its own time and length', () => {
+    expect(scopedPatchRequest({ ...args, body: form })?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 });
+  });
+
+  it('a new time is the time of the rest of the series', () => {
+    const retimed = scopedPatchRequest({ ...args, body: { ...form, startLocal: '2027-01-12T15:00:00' }, startTouched: true });
+    expect(retimed?.body).toMatchObject({ startLocal: '2027-01-12T15:00:00', durationMinutes: 60 });
+  });
+
+  it('an all-day series keeps its own days too', () => {
+    const allDayMaster = { isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-04', startLocal: null, timeZone: null, durationMinutes: null } as unknown as EventResponse;
+    const req = scopedPatchRequest({
+      ...args,
+      row: { ...exception, recurrenceInstanceStart: '2027-01-11T00:00:00.000Z' },
+      master: allDayMaster,
+      occurrenceStart: { kind: 'allDay', startOn: '2027-01-12', endOn: '2027-01-13' },
+      body: { title: 'Design review', isAllDay: true, startOn: '2027-01-12', endOn: '2027-01-13' },
+    });
+    expect(req?.body).toMatchObject({ isAllDay: true, startOn: '2027-01-11', endOn: '2027-01-11' });
+  });
+});
+
+it('"following" checks a new rule against the weekday in the series zone, which is the one it sends', () => {
+  // Sunday evening in Los Angeles is Monday in Jakarta.
+  const check = (rule: string) => validateScopedRule({
+    scope: 'following', rule, ruleChanged: true, startTouched: false, hasRoom: false,
+    formStart: { kind: 'timed', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
+    occurrenceStart: OCCURRENCE_START,
+    masterStart: { ...OCCURRENCE_START, startLocal: '2027-01-04T10:00:00' },
+  });
+  expect(check('FREQ=WEEKLY;BYDAY=SU;COUNT=4')).not.toBeNull();
+  expect(check('FREQ=WEEKLY;BYDAY=MO;COUNT=4')).toBeNull();
 });

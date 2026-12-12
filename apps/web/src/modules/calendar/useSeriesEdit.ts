@@ -5,7 +5,7 @@ import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { masterSeriesStart, scopedPatchRequest, type ScopedPatch } from './scopedPatch';
-import { seriesStartOfView, shiftSeriesStartForAll } from './seriesStartShift';
+import { followingStart, seriesStartOfView, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
 import type { CalendarViewEvent } from './calendarMappers';
 
 /** The series master row behind an occurrence, once loaded. */
@@ -75,17 +75,23 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
     if (!seriesEdit) return seriesCheck;
     const target = scopeTargetFor(seriesEdit, scope);
+    const sent = scope === 'all'
+      ? allStart
+      : scope === 'following'
+        ? followingStart({ formStart, occurrenceStart, masterStart: masterSeries.masterStart, movedInstance: isExceptionRow(seriesEdit) ? seriesEdit.recurrenceInstanceStart : null })
+        : startInStoredZone(formStart, occurrenceStart);
+    const start = sent?.kind === 'timed' ? sent : null;
     if (scope === 'this' && isExceptionRow(seriesEdit)) {
       // No scope: the availability call rejects "this" without an instanceStart, and the exception row
       // itself is the hold the edit replaces.
-      return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null };
+      return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null, start };
     }
     return {
       rrule: scope !== 'this' && ruleChanged ? rule : null,
       excludeEventId: target.id,
       editScope: scope,
       instanceStart: target.instanceStart,
-      start: scope === 'all' && allStart?.kind === 'timed' ? allStart : null,
+      start,
     };
   };
 
