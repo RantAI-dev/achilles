@@ -4,10 +4,48 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Boxed future so the ports stay object-safe without `async-trait` or a runtime in this crate.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The durable calendar-to-meeting notice job kind.
+pub const KIND_CALENDAR_NOTICE: &str = "meetings.calendar_notice";
+
+/// One calendar write's verdict for one meeting, carried by a `scheduled_jobs` row.
+/// `ended: None` means the title or people changed and the handler must read the
+/// calendar; `ended: Some(..)` is the verdict the calendar reached under its locks,
+/// used only when the calendar no longer links the meeting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarNotice {
+    pub meeting_id: Uuid,
+    pub ended: Option<MeetingEnd>,
+}
+
+/// Why a meeting is no longer linked, as the calendar write decided it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum MeetingEnd {
+    /// The link was removed from a standing event: end the meeting now.
+    LinkRemoved,
+    /// The event itself was cancelled. `last_attendee_ids` is the meeting's roster
+    /// just before that write, without the organizer; `None` when unknown.
+    EventCancelled {
+        last_attendee_ids: Option<Vec<Uuid>>,
+    },
+    /// A new meeting whose link the calendar has not stored (yet): end it if it is
+    /// still idle and unlinked, or look again after a live call closes.
+    NotStored,
+}
+
+/// The fixed dedupe key of the `NotStored` notice for `meeting_id`, so the calendar
+/// can cancel that one pending job when it stores the link.
+#[must_use]
+pub fn not_stored_dedupe_key(meeting_id: Uuid) -> String {
+    format!("{meeting_id}:not_stored")
+}
 
 /// What "Add Achilles Meeting" on a calendar event asks for. Provisioning the same `calendar_event_id`
 /// again (a recurring series passes its series id) returns the same meeting and makes its roster match
@@ -84,6 +122,66 @@ pub trait ConferenceProvisioner: Send + Sync {
         org_id: Uuid,
         meeting_id: Uuid,
     ) -> BoxFuture<'a, Result<(), ConferenceError>>;
+
+    /// Delivers one durable calendar notice. The default body maps the verdict onto
+    /// the calls above (`None` does nothing), so implementers and test fakes that
+    /// only count those calls still see exactly the same calls.
+    fn deliver<'a>(
+        &'a self,
+        org_id: Uuid,
+        notice: CalendarNotice,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async move {
+            match notice.ended {
+                Some(MeetingEnd::LinkRemoved | MeetingEnd::NotStored) => {
+                    self.cancel(org_id, notice.meeting_id).await
+                }
+                Some(MeetingEnd::EventCancelled { .. }) => {
+                    self.event_cancelled(org_id, notice.meeting_id).await
+                }
+                None => Ok(()),
+            }
+        })
+    }
+
+    /// Whether notices delivered through [`Self::deliver`] reach a real meeting, so a
+    /// caller can skip an immediate try and leave the durable row to the sweeper.
+    fn delivers(&self) -> bool {
+        true
+    }
+}
+
+/// The calendar state behind one meeting: its host, title and roster without the host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedMeeting {
+    pub host_user_id: Uuid,
+    pub title: String,
+    pub attendee_user_ids: Vec<Uuid>,
+}
+
+/// Reads, on the caller's connection, whether the calendar still links `meeting_id`
+/// through `calendar_event_id` in `org_id`, and with what host, title and roster.
+/// Generic over the connection so this crate keeps no sqlx.
+pub trait LinkedMeetingReader<C>: Send + Sync {
+    fn linked<'a>(
+        &'a self,
+        conn: &'a mut C,
+        org_id: Uuid,
+        calendar_event_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<LinkedMeeting>, ConferenceError>>;
+}
+
+/// Tells whether a meeting is still open (neither ended nor stamped cancelled),
+/// locking its row FOR SHARE on the caller's connection: the store guard a calendar
+/// write runs after provisioning and before it stores the link.
+pub trait MeetingOpenCheck<C>: Send + Sync {
+    fn is_open<'a>(
+        &'a self,
+        conn: &'a mut C,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool, ConferenceError>>;
 }
 
 /// The default without a media plane: nothing can be provisioned, and cancelling is a no-op.
@@ -120,6 +218,10 @@ impl ConferenceProvisioner for NoopConferenceProvisioner {
         _request: ProvisionConferenceRequest,
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         Box::pin(async { Ok(()) })
+    }
+
+    fn delivers(&self) -> bool {
+        false
     }
 }
 
@@ -183,7 +285,7 @@ impl LiveMeetingAvailability for NoopLiveMeetingAvailability {
 }
 
 #[cfg(test)]
-#[allow(clippy::panic, reason = "tests")]
+#[allow(clippy::panic, clippy::unwrap_used, reason = "tests")]
 mod tests {
     use std::sync::Arc;
     use std::task::{Context, Poll, Waker};
@@ -239,6 +341,83 @@ mod tests {
         assert_eq!(
             ready(port.series_ended(Uuid::nil(), Uuid::nil(), 0)),
             Ok(false)
+        );
+    }
+
+    #[derive(Default)]
+    struct RecordingFake {
+        calls: std::sync::Mutex<Vec<&'static str>>,
+    }
+
+    impl ConferenceProvisioner for RecordingFake {
+        fn provision<'a>(
+            &'a self,
+            _request: ProvisionConferenceRequest,
+        ) -> BoxFuture<'a, Result<ConferenceLink, ConferenceError>> {
+            Box::pin(async { Err(ConferenceError::Unavailable) })
+        }
+
+        fn cancel<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _meeting_id: Uuid,
+        ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push("cancel");
+                Ok(())
+            })
+        }
+
+        fn event_cancelled<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _meeting_id: Uuid,
+        ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push("event_cancelled");
+                Ok(())
+            })
+        }
+    }
+
+    #[test]
+    fn deliver_maps_the_verdict_onto_the_existing_calls() {
+        let fake = RecordingFake::default();
+        let port: &dyn ConferenceProvisioner = &fake;
+        let meeting = Uuid::nil();
+        for ended in [
+            Some(MeetingEnd::LinkRemoved),
+            Some(MeetingEnd::NotStored),
+            Some(MeetingEnd::EventCancelled {
+                last_attendee_ids: None,
+            }),
+            None,
+        ] {
+            assert_eq!(
+                ready(port.deliver(
+                    Uuid::nil(),
+                    CalendarNotice {
+                        meeting_id: meeting,
+                        ended,
+                    },
+                )),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            vec!["cancel", "cancel", "event_cancelled"]
+        );
+        assert!(port.delivers());
+        assert!(!NoopConferenceProvisioner.delivers());
+    }
+
+    #[test]
+    fn the_not_stored_key_is_fixed_per_meeting() {
+        let meeting = Uuid::nil();
+        assert_eq!(
+            not_stored_dedupe_key(meeting),
+            format!("{meeting}:not_stored")
         );
     }
 
