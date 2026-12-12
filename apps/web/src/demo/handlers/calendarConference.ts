@@ -6,11 +6,15 @@ import { publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { DemoStore } from '../store';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
 import { type CalendarEventRecord, newCalendarId, parseCalendarPathUuid, requireCalendarCaller } from '../calendarStore';
-import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
-import { errorResponse, type FieldError, fieldError, jsonResponse, noContentResponse } from '../http';
+import { expandRule, parseRule, type Occurrence } from '../../lib/rrule';
+import { formatIsoInstant } from '../../lib/rrule/date';
+import { adoptOccurrenceAnswers } from '../calendarAnswers';
+import { exceptionRecordOf, hasRule, isExceptionRecord, occurrenceKey, seriesStartOf, wallClockIn } from '../calendarSeriesRows';
+import { parseRfc3339Instant } from '../calendarTime';
+import { errorResponse, type FieldError, fieldError, jsonResponse, noContentResponse, parseRawQuery } from '../http';
 import type { RequestContext } from './auth';
 import { isAchillesConference, sameConference } from './calendarEventsValidate';
-import { applyFamilyDiff, snapshotFamily } from './calendarSeriesMeetings';
+import { achillesLinkOf, applyFamilyDiff, isOwnAchillesLink, snapshotFamily } from './calendarSeriesMeetings';
 import { canSeeEvent } from './calendarRsvp';
 
 /** The origin the demo puts in join links; the same origin the server's test web origin uses. */
@@ -174,6 +178,8 @@ export function handleAddConference(ctx: RequestContext): Response {
       // tombstone can still name an earlier, ended one); other-provider rows stay as they are.
       for (const ex of exceptionsOf(ctx.store, event.id)) {
         if (ex.kind === 'ooo') continue;
+        // An occurrence's own meeting stays on its occurrence; the series meeting skips it.
+        if (isOwnAchillesLink(ex.conference, ex.id)) continue;
         if (sameConference(ex.conference, masterBefore) || isAchillesConference(ex.conference)) {
           ex.conference = { ...conference };
         }
@@ -221,4 +227,129 @@ export function handleRemoveConference(ctx: RequestContext): Response {
     ctx.store.audit(auth.caller.orgId, 'calendar.conference_removed', 'calendar_event', event.id);
   }
   return noContentResponse(ctx.requestId);
+}
+
+/** The occurrence a series rule generates at `keyMs`, or null when it generates none there. */
+function occurrenceAt(master: CalendarEventRecord, keyMs: number): Occurrence | null {
+  const start = seriesStartOf(master);
+  if (!start || !hasRule(master)) return null;
+  const parsed = parseRule(master.rrule, start, false, 'stored');
+  if (!parsed.ok) return null;
+  const window =
+    start.kind === 'timed'
+      ? { fromAt: formatIsoInstant(keyMs - 1), toAt: formatIsoInstant(keyMs + 1) }
+      : { fromOn: new Date(keyMs).toISOString().slice(0, 10), toOn: new Date(keyMs + 86_400_000).toISOString().slice(0, 10) };
+  const key = formatIsoInstant(keyMs);
+  return expandRule(parsed.rule, start, window).find((o) => occurrenceKey(o) === key) ?? null;
+}
+
+/** Shifts a record's times onto the slot its occurrence occupies in the series. */
+function shiftRecordToOccurrence(rec: CalendarEventRecord, master: CalendarEventRecord, occ: Occurrence, keyMs: number): void {
+  if ('startAt' in occ) {
+    rec.startLocal = master.timeZone ? wallClockIn(keyMs, master.timeZone) : rec.startLocal;
+    rec.startAt = occ.startAt;
+    rec.endAt = occ.endAt;
+    rec.startAtMs = Date.parse(occ.startAt);
+    rec.endAtMs = Date.parse(occ.endAt);
+    rec.startOn = null;
+    rec.endOn = null;
+  } else {
+    rec.startLocal = null;
+    rec.timeZone = null;
+    rec.durationMinutes = null;
+    rec.startAt = null;
+    rec.endAt = null;
+    rec.startAtMs = null;
+    rec.endAtMs = null;
+    rec.startOn = occ.startOn;
+    rec.endOn = occ.endOn;
+  }
+}
+
+/**
+ * Turns the meeting on for one occurrence of a series (`POST .../conference/occurrence`): the
+ * occurrence carries the series meeting when the master has one, and its own meeting otherwise.
+ * An occurrence that already carries an Achilles link answers 200 with it and makes nothing.
+ */
+export function handleAddOccurrenceConference(ctx: RequestContext): Response {
+  const auth = requireCalendarCaller(ctx);
+  if (!auth.ok) return auth.response;
+  const idRes = parseCalendarPathUuid('eventId', ctx.params.eventId);
+  if (!idRes.ok) return errorResponse('invalid_request', ctx.requestId, { errors: [idRes.error] });
+
+  const event = ctx.store.calendar.events.get(idRes.id);
+  if (!event || event.orgId !== auth.caller.orgId || !canSeeEvent(ctx.store, auth.caller, event)) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (event.organizerId !== auth.caller.userId) return notFoundOrDenied(ctx, auth.caller, event);
+  if (isExceptionRecord(event) || !hasRule(event)) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('eventId', 'invalid', 'Cannot attach an Achilles meeting to this event.')],
+    });
+  }
+
+  const rawKey = parseRawQuery(ctx.rawQuery).values.get('instanceStart');
+  const keyMs = rawKey === undefined ? null : parseRfc3339Instant(rawKey);
+  const occ = keyMs !== null ? occurrenceAt(event, keyMs) : null;
+  if (keyMs === null || occ === null) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('instanceStart', rawKey === undefined ? 'required' : 'invalid', 'instanceStart must name an occurrence of this series.')],
+    });
+  }
+  const key = formatIsoInstant(keyMs);
+  const existing = exceptionsOf(ctx.store, event.id).find((e) => e.recurrenceInstanceStart === key);
+  if (event.cancelledAt !== null || (existing !== undefined && existing.cancelledAt !== null)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot attach an Achilles meeting.' });
+  }
+  if (existing?.kind === 'ooo' || event.kind === 'ooo') {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('eventId', 'invalid', 'Cannot attach an Achilles meeting to this event.')],
+    });
+  }
+
+  const tz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId);
+  const respond = (rec: CalendarEventRecord) =>
+    jsonResponse(ctx.store.calendar.toEventResponse(ctx.store, rec, tz), 200, ctx.requestId);
+  const now = ctx.store.nowIso();
+  const before = snapshotFamily(ctx.store, event.id);
+
+  if (existing && achillesLinkOf(existing.conference) !== null) {
+    ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', existing.id);
+    return respond(existing);
+  }
+  if (achillesLinkOf(event.conference) !== null) {
+    if (existing) {
+      existing.conference = event.conference ? { ...event.conference } : null;
+      existing.updatedAt = now;
+      applyFamilyDiff(ctx.store, before, snapshotFamily(ctx.store, event.id));
+      ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', existing.id);
+      return respond(existing);
+    }
+    ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', event.id);
+    const view: CalendarEventRecord = {
+      ...event,
+      attendees: event.attendees.map((a) => ({ ...a })),
+      conference: event.conference ? { ...event.conference } : null,
+      seriesId: event.id,
+      recurrenceInstanceStart: key,
+      cancelledAt: null,
+      cancelledBy: null,
+    };
+    shiftRecordToOccurrence(view, event, occ, keyMs);
+    return respond(view);
+  }
+
+  let rec = existing;
+  if (!rec) {
+    rec = exceptionRecordOf(event, key, newCalendarId(), newCalendarId(), now);
+    shiftRecordToOccurrence(rec, event, occ, keyMs);
+    adoptOccurrenceAnswers(ctx.store, event.id, key, rec);
+  }
+  const link = provisionMeeting(ctx.store, rec);
+  rec.conference = { ...link, occurrenceEventId: rec.id };
+  rec.updatedAt = now;
+  if (!existing) ctx.store.calendar.events.set(rec.id, rec);
+  applyFamilyDiff(ctx.store, before, snapshotFamily(ctx.store, event.id));
+  ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', rec.id);
+  return respond(rec);
 }

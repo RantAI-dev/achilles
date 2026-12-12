@@ -62,6 +62,17 @@ export function seriesEnded(
   if (!master || (orgId !== null && master.orgId !== orgId)) return true;
 
   if (master.cancelledAt !== null) return true;
+
+  // An exception row answers for itself, as a single event: gone or cancelled, a gone or
+  // cancelled master, or a row no longer storing its own meeting link counts as ended.
+  if (addressed.seriesId !== null) {
+    if (addressed.cancelledAt !== null) return true;
+    const conf = addressed.conference;
+    const storesOwnLink =
+      achillesMeetingId(conf) !== null && conf !== null && conf.occurrenceEventId === addressed.id;
+    return !storesOwnLink;
+  }
+
   if (master.rrule === null) return false;
   const start = seriesStartOf(master);
   if (!start) return false;

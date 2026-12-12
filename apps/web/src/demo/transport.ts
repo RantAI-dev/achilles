@@ -37,7 +37,7 @@ import {
   handleListEvents,
   handlePatchEvent,
 } from './handlers/calendarEvents';
-import { handleAddConference, handleRemoveConference } from './handlers/calendarConference';
+import { handleAddConference, handleAddOccurrenceConference, handleRemoveConference } from './handlers/calendarConference';
 import { handleRemoveFromCalendar } from './handlers/calendarEventRemovals';
 import { handlePropose, handleRsvp } from './handlers/calendarRsvp';
 import { startReminderClock } from './calendarReminders';
@@ -298,6 +298,9 @@ const ROUTES: RouteEntry[] = [
   route('/v1/calendar/events/:eventId/conference', true, {
     POST: handleAddConference,
     DELETE: handleRemoveConference,
+  }),
+  route('/v1/calendar/events/:eventId/conference/occurrence', true, {
+    POST: handleAddOccurrenceConference,
   }),
   route('/v1/calendar/free-busy', true, { POST: handleFreeBusy }),
   route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),

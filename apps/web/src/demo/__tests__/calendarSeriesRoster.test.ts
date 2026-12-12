@@ -2,13 +2,16 @@
 // occurrence is on the series meeting's roster while that invitation stands, and loses it —
 // participant row and live connection — when the last standing invitation ends.
 import { describe, expect, test } from 'bun:test';
+import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
+import { seriesEnded } from '../seriesEnded';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
 const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
 const MAYA = usersFixture.find((u) => u.email === 'maya@rantai.test')!;
+const TAYLOR = usersFixture.find((u) => u.email === 'taylor@northstar.test')!;
 const DAY_MS = 86_400_000;
 /** 09:00 UTC on 2027-01-04: the first occurrence of every series below. */
 const FIRST_MS = Date.parse('2027-01-04T09:00:00.000Z');
@@ -226,5 +229,232 @@ describe('series meeting roster on the demo transport', () => {
     await expectPatch200(patchThis(s, masterId, 2, { attendeeIds: [JORDAN.id, MAYA.id] }));
     expect(mayaRow()?.admissionState).toBe('admitted');
     await expectJoin(s, s.maya, meetingId, 200);
+  });
+});
+
+function exceptionAt(s: Setup, masterId: string, index: number) {
+  return [...s.store.calendar.events.values()].find(
+    (e) => e.seriesId === masterId && e.recurrenceInstanceStart === keyAt(index),
+  );
+}
+
+function confMeetingId(conf: Record<string, unknown> | null | undefined): string | null {
+  return conf && typeof conf.meetingId === 'string' ? conf.meetingId : null;
+}
+
+function addOccurrence(s: Setup, cookie: string, masterId: string, index?: number): Promise<Response> {
+  const q = index === undefined ? '' : `?instanceStart=${encodeURIComponent(keyAt(index))}`;
+  return call(s.fetch, cookie, 'POST', `/v1/calendar/events/${masterId}/conference/occurrence${q}`);
+}
+
+async function expectError(res: Promise<Response>, status: number, code: string): Promise<void> {
+  const response = await res;
+  expect(response.status).toBe(status);
+  expect(((await response.json()) as { error: { code: string } }).error.code).toBe(code);
+}
+
+describe('a meeting of one occurrence on the demo transport', () => {
+  test('turning one occurrence on stays on that occurrence through a series add and remove', async () => {
+    const s = await setup();
+    const masterId = await createSeries(s);
+
+    const onRes = await addOccurrence(s, s.alex, masterId, 1);
+    expect(onRes.status).toBe(200);
+    const on = (await onRes.json()) as { id: string; seriesId: string; recurrenceInstanceStart: string; conference: Record<string, unknown> };
+    const own = confMeetingId(on.conference)!;
+    expect(own).not.toBeNull();
+    expect([on.seriesId, on.recurrenceInstanceStart]).toEqual([masterId, keyAt(1)]);
+    expect(on.conference.occurrenceEventId).toBe(on.id);
+    expect(s.store.meetings.meetings.get(own)?.calendarEventId).toBe(on.id);
+    expect(s.store.calendar.events.get(masterId)?.conference).toBeNull();
+
+    const againRes = await addOccurrence(s, s.alex, masterId, 1);
+    expect(againRes.status).toBe(200);
+    const again = (await againRes.json()) as { id: string; conference: Record<string, unknown> };
+    expect([again.id, confMeetingId(again.conference)]).toEqual([on.id, own]);
+
+    const linked = await call(s.fetch, s.alex, 'POST', `/v1/calendar/events/${masterId}/conference`);
+    expect(linked.status).toBe(200);
+    const seriesMeeting = confMeetingId(((await linked.json()) as { conference: Record<string, unknown> }).conference)!;
+    expect(seriesMeeting).not.toBe(own);
+    expect(confMeetingId(s.store.calendar.events.get(masterId)?.conference)).toBe(seriesMeeting);
+    expect(confMeetingId(exceptionAt(s, masterId, 1)?.conference)).toBe(own);
+
+    expect((await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${masterId}/conference`)).status).toBe(204);
+    expect(s.store.calendar.events.get(masterId)?.conference).toBeNull();
+    expect(confMeetingId(exceptionAt(s, masterId, 1)?.conference)).toBe(own);
+    expect(s.store.meetings.meetings.get(seriesMeeting)?.status).toBe('ended');
+    await expectJoin(s, s.jordan, own, 200);
+  });
+
+  test('turning a meeting on for one occurrence refuses what it cannot address', async () => {
+    const s = await setup();
+    const masterId = await createSeries(s);
+    const taylor = await login(s.fetch, TAYLOR.email);
+
+    await expectError(addOccurrence(s, taylor, masterId, 1), 403, 'permission_denied');
+    await expectError(addOccurrence(s, s.jordan, masterId, 1), 403, 'permission_denied');
+    await expectError(
+      addOccurrence(s, s.alex, '0193b2c4-0000-7000-8000-000000000099', 1), 404, 'not_found',
+    );
+
+    const singleRes = await call(s.fetch, s.alex, 'POST', '/v1/calendar/events', {
+      title: 'Private single',
+      attendeeIds: [],
+      isAllDay: false,
+      startLocal: '2027-01-04T11:00:00',
+      timeZone: 'UTC',
+      durationMinutes: 30,
+    });
+    expect(singleRes.status).toBe(201);
+    const singleId = ((await singleRes.json()) as { id: string }).id;
+    await expectError(addOccurrence(s, s.jordan, singleId, 1), 404, 'not_found');
+    await expectError(addOccurrence(s, s.alex, singleId, 1), 400, 'invalid_request');
+
+    await expectPatch200(patchThis(s, masterId, 3, { title: 'Facilities stand-up, east wing' }));
+    const stored = exceptionAt(s, masterId, 3)!;
+    await expectError(addOccurrence(s, s.alex, stored.id, 3), 400, 'invalid_request');
+
+    await expectError(addOccurrence(s, s.alex, masterId), 400, 'invalid_request');
+    await expectError(
+      call(s.fetch, s.alex, 'POST', `/v1/calendar/events/${masterId}/conference/occurrence?instanceStart=next%20Tuesday`),
+      400, 'invalid_request',
+    );
+    const off = new Date(Date.parse(keyAt(1)) + 60_000).toISOString();
+    await expectError(
+      call(s.fetch, s.alex, 'POST', `/v1/calendar/events/${masterId}/conference/occurrence?instanceStart=${encodeURIComponent(off)}`),
+      400, 'invalid_request',
+    );
+
+    const cancel = await call(
+      s.fetch, s.alex, 'DELETE',
+      `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(2))}`,
+    );
+    expect(cancel.status).toBe(204);
+    await expectError(addOccurrence(s, s.alex, masterId, 2), 409, 'conflict');
+
+    await expectPatch200(patchThis(s, masterId, 4, { kind: 'ooo' }));
+    await expectError(addOccurrence(s, s.alex, masterId, 4), 400, 'invalid_request');
+
+    const secondId = await createSeries(s);
+    expect((await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${secondId}?editScope=all`)).status).toBe(204);
+    await expectError(addOccurrence(s, s.alex, secondId, 0), 409, 'conflict');
+  });
+
+  test('an occurrence under a series meeting gets that link back and makes nothing', async () => {
+    const s = await setup();
+    const { masterId, meetingId } = await seriesWithMeeting(s);
+    const before = s.store.meetings.meetings.size;
+
+    const res = await addOccurrence(s, s.alex, masterId, 1);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { conference: Record<string, unknown> };
+    expect(confMeetingId(body.conference)).toBe(meetingId);
+    expect(s.store.meetings.meetings.size).toBe(before);
+    expect(exceptionAt(s, masterId, 1)).toBeUndefined();
+
+    // A dropped occurrence gets the series link back, and its invitee joins the roster.
+    await expectPatch200(patchThis(s, masterId, 2, { attendeeIds: [JORDAN.id, MAYA.id], conference: null }));
+    expect(participantIds(s, meetingId)).not.toContain(MAYA.id);
+    const relinked = await addOccurrence(s, s.alex, masterId, 2);
+    expect(relinked.status).toBe(200);
+    expect(confMeetingId(exceptionAt(s, masterId, 2)?.conference)).toBe(meetingId);
+    expect(participantIds(s, meetingId)).toContain(MAYA.id);
+    await expectJoin(s, s.maya, meetingId, 200);
+  });
+
+  test("an occurrence's own meeting ends when turned off, cancelled or reset", async () => {
+    const s = await setup();
+    const masterId = await createSeries(s);
+    const turnOn = async (index: number): Promise<string> => {
+      const res = await addOccurrence(s, s.alex, masterId, index);
+      expect(res.status).toBe(200);
+      return confMeetingId(((await res.json()) as { conference: Record<string, unknown> }).conference)!;
+    };
+
+    const off = await turnOn(1);
+    await expectJoin(s, s.alex, off, 200);
+    await expectPatch200(patchThis(s, masterId, 1, { conference: null }));
+    const offMeeting = s.store.meetings.meetings.get(off)!;
+    expect(offMeeting.status).toBe('ended');
+    expect(offMeeting.cancelledAtMs).toBeNull();
+
+    const cancelled = await turnOn(2);
+    await expectJoin(s, s.alex, cancelled, 200);
+    const cancelRes = await call(
+      s.fetch, s.alex, 'DELETE',
+      `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(2))}`,
+    );
+    expect(cancelRes.status).toBe(204);
+    const cancelledMeeting = s.store.meetings.meetings.get(cancelled)!;
+    expect(cancelledMeeting.status).toBe('live');
+    expect(cancelledMeeting.cancelledAtMs).not.toBeNull();
+
+    const reset = await turnOn(3);
+    await expectPatch200(call(s.fetch, s.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'all',
+      title: 'Series roster series, hall B',
+    }));
+    expect(exceptionAt(s, masterId, 3)).toBeUndefined();
+    const resetMeeting = s.store.meetings.meetings.get(reset)!;
+    expect(resetMeeting.status).toBe('ended');
+    expect(resetMeeting.cancelledAtMs).not.toBeNull();
+  });
+
+  test('a following split deleting a live own-meeting row stamps it and lets it run on', async () => {
+    const s = await setup();
+    const masterId = await createSeries(s);
+    const res = await addOccurrence(s, s.alex, masterId, 3);
+    expect(res.status).toBe(200);
+    const own = confMeetingId(((await res.json()) as { conference: Record<string, unknown> }).conference)!;
+    await expectJoin(s, s.alex, own, 200);
+
+    await expectPatch200(call(s.fetch, s.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'following',
+      instanceStart: keyAt(2),
+      title: 'Series roster series, tail',
+    }));
+
+    expect(exceptionAt(s, masterId, 3)).toBeUndefined();
+    const meeting = s.store.meetings.meetings.get(own)!;
+    expect(meeting.status).toBe('live');
+    expect(meeting.cancelledAtMs).not.toBeNull();
+  });
+
+  test('seriesEnded answers for an exception row itself', async () => {
+    const s = await setup();
+    const masterId = await createSeries(s);
+    const ended = (id: string, atMs: number) => seriesEnded(s.store.calendar.events, orgFixture.id, id, atMs);
+
+    const res = await addOccurrence(s, s.alex, masterId, 1);
+    expect(res.status).toBe(200);
+    const ownRow = exceptionAt(s, masterId, 1)!;
+    // Standing with its own link: not ended, whatever the series bound says.
+    expect(ended(ownRow.id, at(30, 0))).toBe(false);
+
+    // No longer storing its own link: ended.
+    const ownLink = { ...ownRow.conference! };
+    ownRow.conference = { provider: 'zoom', joinUrl: 'https://zoom.test/weekly' };
+    expect(ended(ownRow.id, at(1, 30))).toBe(true);
+    ownRow.conference = null;
+    expect(ended(ownRow.id, at(1, 30))).toBe(true);
+    ownRow.conference = ownLink;
+
+    // A standing exception carrying the series link is not an own-meeting row.
+    expect((await call(s.fetch, s.alex, 'POST', `/v1/calendar/events/${masterId}/conference`)).status).toBe(200);
+    await expectPatch200(patchThis(s, masterId, 2, { title: 'Moved' }));
+    const carrying = exceptionAt(s, masterId, 2)!;
+    expect(ended(carrying.id, at(2, 30))).toBe(true);
+
+    // Cancelled row, cancelled master, and a gone id each end it.
+    const cancel = await call(
+      s.fetch, s.alex, 'DELETE',
+      `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(2))}`,
+    );
+    expect(cancel.status).toBe(204);
+    expect(ended(carrying.id, at(2, 30))).toBe(true);
+    expect(ended('0193b2c4-0000-7000-8000-000000000099', at(2, 30))).toBe(true);
+    expect((await call(s.fetch, s.alex, 'DELETE', `/v1/calendar/events/${masterId}?editScope=all`)).status).toBe(204);
+    expect(ended(carrying.id, at(2, 30))).toBe(true);
   });
 });
