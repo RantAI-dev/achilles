@@ -58,6 +58,18 @@ describe('scopedPatchRequest', () => {
     expect(req.body.durationMinutes).toBe(60);
   });
 
+  it('"all" with only the all-day switch toggled sends the switch on the master dates', () => {
+    const allDayBody: PatchEventRequest = { title: 'Design review', isAllDay: true, startOn: '2027-01-11', endOn: '2027-01-12', layer: 'personal' };
+    const req = scopedPatchRequest({ ...base, body: allDayBody, row: occurrence, scope: 'all', startTouched: true });
+    expect(req?.body).toMatchObject({ isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-05' });
+    expect(req?.body).not.toHaveProperty('startLocal');
+
+    const allDayMaster = { isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-06', startLocal: null, timeZone: null, durationMinutes: null } as unknown as EventResponse;
+    const timed = scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: allDayMaster, startTouched: true });
+    expect(timed?.body).toMatchObject({ isAllDay: false, startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
+    expect(timed?.body).not.toHaveProperty('startOn');
+  });
+
   it('"all" with an untouched start and no master cannot be built', () => {
     expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null })).toBeNull();
     // An edited start is the caller's to own: the form's start is sent.
