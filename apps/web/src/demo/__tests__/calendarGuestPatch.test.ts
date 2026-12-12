@@ -219,6 +219,16 @@ describe('guest PATCH of a single booked event', () => {
     expect(stored(world, id).layer).toBe('personal');
   });
 
+  // A move onto the rooms layer names the requested room when the body has one, else the
+  // stored room, else no room, as the server audits it.
+  test('moving onto the rooms layer without a room audits the stored room', async () => {
+    const { world, id } = await singleWorld();
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'rooms' });
+    await expectRefused(res, world, before, ROOM_ID);
+    expect(stored(world, id).layer).toBe('personal');
+  });
+
   test('naming a new room is refused before an invalid field is reported', async () => {
     const { world, id } = await singleWorld();
     const before = blockedRows(world).length;
