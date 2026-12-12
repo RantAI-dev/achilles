@@ -524,19 +524,21 @@ impl EventService {
     }
 
     /// The guest rules on an edit, against the values the booking already had. A guest may
-    /// keep a booking exactly as it was, or remove the room; adding or changing the room,
-    /// moving the booked time, or changing the recurrence while a room stays is still a room
-    /// booking and is refused as one. The team and attendee refusals are the create rules
+    /// keep a booking exactly as it was, or remove the room; adding or changing the room or
+    /// moving the booked time is still a room booking and is refused as one, as is moving
+    /// onto the `rooms` layer, which create refuses too. An event already on `rooms` that
+    /// keeps its booking stays editable. The team and attendee refusals are the create rules
     /// unchanged, so a guest cannot edit an event that already carries a team or attendees.
     /// `existing` is the addressed row's own values (an occurrence shifted to its own start
-    /// where the edit addresses one occurrence), and `recurrence_changed` says the edit
-    /// changes the effective recurrence beyond keeping the booking.
+    /// where the edit addresses one occurrence). Paths that rebuild the holds also check
+    /// `books_new_slot` before writing: nothing new may be booked, which alone allows
+    /// shortening a series. The `all` and `following` paths parse a new recurrence before
+    /// this check, so an invalid rule answers 400 with no audit row (accepted).
     pub(super) fn check_guest_event_rules_for_edit(
         &self,
         caller: &Caller,
         valid: &ValidatedEvent,
         existing: &ExistingEventValues,
-        recurrence_changed: bool,
     ) -> Result<(), GuestEventBlock> {
         if !caller.is_guest() {
             return Ok(());
@@ -547,9 +549,10 @@ impl EventService {
             || valid.duration_minutes != existing.duration_minutes
             || valid.start_on != existing.start_on
             || valid.end_on != existing.end_on;
-        if valid.room_id.is_some()
-            && (valid.room_id != existing.room_id || booked_time_changed || recurrence_changed)
-        {
+        if valid.room_id.is_some() && (valid.room_id != existing.room_id || booked_time_changed) {
+            return Err(GuestEventBlock::Room(valid.room_id));
+        }
+        if valid.layer == "rooms" && existing.layer != "rooms" {
             return Err(GuestEventBlock::Room(valid.room_id));
         }
         if valid.layer == "team" || valid.team_id.is_some() || !valid.attendee_ids.is_empty() {
