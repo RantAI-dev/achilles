@@ -990,4 +990,35 @@ describe('a member editing a booked event is unaffected', () => {
     expect(stored(world, id).startLocal).toBe('2027-01-04T11:00:00');
     expect(blockedRows(world).length).toBe(before);
   });
+
+  // The cancelled occurrence wants no hold, so its slot may belong to another event and a
+  // member's series edit succeeds over it, as the server rebuilds around the tombstone.
+  test('editing a series whose cancelled slot another event holds succeeds', async () => {
+    const world = await guestWorld();
+    const masterId = await createBooked(world, {
+      title: 'Platform standup',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=6',
+    });
+    const cancel = await call(world.fetch, world.alex, 'DELETE', `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(K[2])}`);
+    expect(cancel.status).toBe(204);
+    const otherId = await createBooked(world, {
+      title: 'Other booking',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-18T10:00:00'),
+    });
+    const before = blockedRows(world).length;
+    const res = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, { editScope: 'all', title: 'Platform weekly' });
+    expect(res.status).toBe(200);
+    expect(stored(world, masterId).title).toBe('Platform weekly');
+    expect(stored(world, masterId).roomId).toBe(ROOM_ID);
+    const tombstone = [...world.store.calendar.events.values()].find((e) => e.seriesId === masterId && e.recurrenceInstanceStart === K[2]);
+    expect(tombstone?.cancelledAt).not.toBeNull();
+    expect(stored(world, otherId).title).toBe('Other booking');
+    expect(stored(world, otherId).roomId).toBe(ROOM_ID);
+    expect(blockedRows(world).length).toBe(before);
+  });
 });
