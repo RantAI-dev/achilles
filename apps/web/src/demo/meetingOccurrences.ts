@@ -191,14 +191,15 @@ export type OccurrenceJoinError = 'meeting_occurrence_cancelled' | 'meeting_ende
  * The join decision over the answers at `nowMs` and, for a live session, at its `startedAtMs`:
  * 1. now is open -> allow; 2. the session's start was open -> allow (an overrunning session);
  * 3. the session's start was cancelled or ended -> refuse; 4. now is cancelled or ended -> refuse;
- * 5. otherwise (between occurrences) -> allow. A meeting with no calendar link is never refused.
+ * 5. otherwise (between occurrences) -> allow. A meeting that is not scheduled, or has no
+ * calendar link, is never refused: the server precheck keys on the kind first.
  */
 export function occurrenceJoinError(
   events: ReadonlyMap<string, CalendarEventRecord>,
   meeting: MeetingRecord,
   nowMs: number,
 ): OccurrenceJoinError | null {
-  if (meeting.calendarEventId === null) return null;
+  if (meeting.kind !== 'scheduled' || meeting.calendarEventId === null) return null;
   const now = occurrenceAt(events, meeting.orgId, meeting.calendarEventId, nowMs);
   if (now.kind === 'open') return null;
   if (meeting.status === 'live' && meeting.startedAtMs !== null) {
