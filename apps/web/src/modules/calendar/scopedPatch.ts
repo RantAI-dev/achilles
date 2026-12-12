@@ -57,6 +57,7 @@ export function scopedStartForScope(args: {
   masterStart: SeriesStart | null;
   movedInstance: string | null;
   startTouched: boolean;
+  ruleChanged: boolean;
   storedRule?: string | null;
 }): SeriesStart | null {
   if (args.scope === 'this') return startInStoredZone(args.formStart, args.occurrenceStart);
@@ -68,7 +69,8 @@ export function scopedStartForScope(args: {
   const occurrenceDate = seriesStartDate(startInStoredZone(args.occurrenceStart, args.masterStart, args.occurrenceStart));
   const formDate = seriesStartDate(formStartInStoredZone(args.formStart, args.masterStart, args.occurrenceStart));
   const adjustment = allStartAdjustmentForRule({ storedRule: args.storedRule, occurrenceDate, formDate, masterDate: seriesStartDate(args.masterStart) });
-  if (adjustment.kind === 'refuse') return null;
+  // A rule the user picked is checked against the plain shifted start, so its refusal has a message.
+  if (adjustment.kind === 'refuse') return args.ruleChanged ? base : null;
   if (adjustment.kind === 'keep') return base;
   if (base.kind === 'timed') return { ...base, startLocal: `${adjustment.date}T${base.startLocal.slice(11)}` };
   return { kind: 'allDay', startOn: adjustment.date, endOn: addDays(adjustment.date, daysBetween(base.startOn, base.endOn)) };
@@ -93,7 +95,7 @@ export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch | null {
   // never the opened occurrence's own start.
   if (args.scope === 'all') {
     const allShifted = masterStart && originalFormStart
-      ? scopedStartForScope({ scope: 'all', formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance: null, startTouched: args.startTouched, storedRule: args.storedRule })
+      ? scopedStartForScope({ scope: 'all', formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance: null, startTouched: args.startTouched, ruleChanged: args.ruleChanged, storedRule: args.storedRule })
       : null;
     if (allShifted === null) return null;
     body.isAllDay = allShifted.kind === 'allDay';
@@ -102,7 +104,7 @@ export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch | null {
     // "Following" starts a new series, so it goes out in the master's zone.
     const movedInstance = isExceptionRow(args.row) ? args.row.recurrenceInstanceStart : null;
     const start = originalFormStart
-      ? scopedStartForScope({ scope: 'following', formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance, startTouched: args.startTouched, storedRule: args.storedRule })
+      ? scopedStartForScope({ scope: 'following', formStart: originalFormStart, occurrenceStart: args.occurrenceStart, masterStart, movedInstance, startTouched: args.startTouched, ruleChanged: args.ruleChanged, storedRule: args.storedRule })
       : null;
     if (start) putStartInBody(body, start);
   } else {
@@ -155,6 +157,7 @@ export function validateScopedRule(args: {
     masterStart: args.masterStart,
     movedInstance: args.movedInstance ?? null,
     startTouched: args.startTouched,
+    ruleChanged: args.ruleChanged,
     storedRule: args.storedRule,
   });
   if (!args.ruleChanged && args.storedRule) {
