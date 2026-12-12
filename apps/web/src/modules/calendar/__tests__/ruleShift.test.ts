@@ -52,6 +52,27 @@ describe('shiftRuleForStart', () => {
     if (result.kind === 'refuse') expect(result.message).toContain('cannot move');
   });
 
+  it('refuses moving Thursday onto Monday in a MO,TH rule instead of dropping a day', () => {
+    // 2026-12-14 is the Monday after Thursday 2026-12-10.
+    const result = shiftRuleForStart('FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', timed('2026-12-10'), timed('2026-12-14'));
+    expect(result.kind).toBe('refuse');
+    if (result.kind === 'refuse') expect(result.message).toContain('cannot move');
+  });
+
+  it('refuses moving Monday onto Thursday in a MO,TH rule', () => {
+    const result = shiftRuleForStart('FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', timed('2026-12-07'), timed('2026-12-10'));
+    expect(result.kind).toBe('refuse');
+  });
+
+  it('refuses moving the 20th onto the 15th in a 15,20 day-of-month rule', () => {
+    const result = shiftRuleForStart(
+      'FREQ=MONTHLY;BYMONTHDAY=15,20;COUNT=4',
+      timed('2027-01-20'),
+      timed('2027-01-15')
+    );
+    expect(result.kind).toBe('refuse');
+  });
+
   it('refuses when the opened occurrence weekday is not in the weekly rule', () => {
     const result = shiftRuleForStart('FREQ=WEEKLY;BYDAY=MO;COUNT=6', timed('2026-12-08'), timed('2026-12-09'));
     expect(result.kind).toBe('refuse');

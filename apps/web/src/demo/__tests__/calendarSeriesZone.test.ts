@@ -70,21 +70,23 @@ async function listSeries(w: W, seriesId: string): Promise<Row[]> {
 
 interface Edit {
   startHourDelta?: number;
+  dateDelta?: number;
   title?: string;
 }
 
 /** Builds the form body for one opened row in `viewerTz`, scopes it, and sends the PATCH. */
-async function saveScoped(w: W, masterId: string, row: Row, viewerTz: string, edit: Edit, scope: 'all' | 'following') {
+async function saveScoped(w: W, masterId: string, row: Row, viewerTz: string, edit: Edit, scope: 'all' | 'following', storedRule?: string | null) {
   const master = await getEvent(w, masterId);
   const view = mapEventResponseToView(row, viewerTz);
+  const eventDate = new Date(Date.parse(`${view.date}T00:00:00.000Z`) + (edit.dateDelta ?? 0) * 86_400_000).toISOString().slice(0, 10);
   const startHour = view.startHour + (edit.startHourDelta ?? 0);
-  const startLocal = buildStartLocal(view.date, startHour);
+  const startLocal = buildStartLocal(eventDate, startHour);
   const durationMinutes = view.durationMinutes ?? 60;
   const startTouched = startTouchedByForm({
     editingEvent: view,
     isAllDay: false,
-    eventDate: view.date,
-    endDate: view.date,
+    eventDate,
+    endDate: eventDate,
     startLocal,
     durationMinutes,
   });
@@ -96,8 +98,8 @@ async function saveScoped(w: W, masterId: string, row: Row, viewerTz: string, ed
     teamId: null,
     roomId: null,
     isAllDay: false,
-    eventDate: view.date,
-    endDate: view.date,
+    eventDate,
+    endDate: eventDate,
     startLocal,
     ianaTimeZone: viewerTz,
     durationMinutes,
@@ -112,8 +114,10 @@ async function saveScoped(w: W, masterId: string, row: Row, viewerTz: string, ed
     occurrenceStart,
     masterStart: masterSeriesStart(master),
     hasRoom: false,
+    storedRule,
+    movedInstance: view.seriesId && view.id !== view.seriesId ? view.recurrenceInstanceStart : null,
   });
-  const req = scopedPatchRequest({ body, row: view, scope, rule: master.rrule, ruleChanged: false, master, occurrenceStart, startTouched });
+  const req = scopedPatchRequest({ body, row: view, scope, rule: master.rrule, ruleChanged: false, master, occurrenceStart, startTouched, storedRule });
   expect(req).not.toBeNull();
   const res = await call(w, 'PATCH', `/v1/calendar/events/${req!.id}`, req!.body);
   const saved = res.status === 200 ? ((await res.json()) as EventResponse) : null;
@@ -221,6 +225,29 @@ describe('a Los Angeles viewer edits a Jakarta series', () => {
     expect(after.timeZone).toBe(JAKARTA);
     expect(after.startLocal).toBe('2027-01-06T10:00:00');
     expect(after.startAt).toBe('2027-01-06T03:00:00.000Z');
+  });
+
+  test('"all" Thu to Fri in MO,TH sends MO,FR from the same Monday and lists the new occurrences', async () => {
+    const w = await owner();
+    const m = await create(w, { isAllDay: false, startLocal: '2027-01-04T10:00:00', timeZone: JAKARTA, durationMinutes: 60, rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6' });
+    const before = await listSeries(w, m.id);
+    expect(before).toHaveLength(6);
+    expect(before[1].startAt).toBe('2027-01-07T03:00:00.000Z');
+    const r = await saveScoped(w, m.id, before[1], JAKARTA, { dateDelta: 1, title: 'Moved Thursday' }, 'all', m.rrule);
+    expect(r.problem).toBeNull();
+    expect(r.status).toBe(200);
+    expect(r.sent).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6', startLocal: '2027-01-04T10:00:00', timeZone: JAKARTA });
+    const master = await getEvent(w, m.id);
+    expect(master.rrule).toBe('FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6');
+    expect(master.startLocal).toBe('2027-01-04T10:00:00');
+    expect(starts(await listSeries(w, m.id))).toEqual([
+      '2027-01-04T03:00:00.000Z',
+      '2027-01-08T03:00:00.000Z',
+      '2027-01-11T03:00:00.000Z',
+      '2027-01-15T03:00:00.000Z',
+      '2027-01-18T03:00:00.000Z',
+      '2027-01-22T03:00:00.000Z',
+    ]);
   });
 
   test('same-zone control: a Jakarta viewer title-only "all" save is unchanged', async () => {
