@@ -258,16 +258,16 @@ export async function handleEventMutationError(
   if (err.status === 400 && err.code === 'invalid_request') {
     const rendered = opts.renderedFields ?? DEFAULT_RENDERED_FIELDS;
     const nextFields: Record<string, string> = {};
-    let formMessage: string | null = null;
+    const formMessages: string[] = [];
     for (const fe of err.fieldErrors) {
       const field = fe.field.replace(/^\//, '');
       // A field with no place in the form (conference, eventId, a hidden repeat control, ...)
       // shows as the form's general error, never nowhere.
       if (rendered.has(field)) nextFields[field] = fe.message;
-      else if (formMessage === null) formMessage = fe.message;
+      else formMessages.push(fe.message);
     }
     opts.setFieldErrors(nextFields);
-    if (formMessage !== null) opts.setFormError(formMessage);
+    if (formMessages.length > 0) opts.setFormError(formMessages.join(' '));
     else if (err.fieldErrors.length === 0) opts.setFormError(err.message);
     return;
   }

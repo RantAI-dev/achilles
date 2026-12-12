@@ -182,7 +182,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const occurrenceStartView = editingEvent ? seriesStartOfView(editingEvent) : null;
   // An exception row has no repeat control, but its "all"/"following" saves still move the master's rule.
   const seriesStoredRule = storedRule ?? masterSeries.master?.rrule ?? null;
-  const shiftedAllStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart: occurrenceStartView, masterStart: masterSeries.masterStart, movedInstance: null, startTouched, ruleChanged: true, storedRule: seriesStoredRule });
+  const shiftedAllStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart: occurrenceStartView, masterStart: masterSeries.masterStart, movedInstance: editingEvent && isExceptionRow(editingEvent) ? editingEvent.recurrenceInstanceStart : null, startTouched, ruleChanged: true, storedRule: seriesStoredRule });
   /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
   const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
   const meetingInput = { want: wantMeeting, had: hadMeeting, master: masterSeries.master, masterError: masterSeries.isError, oldMasterId: editingEvent ? meetingTargetOf(editingEvent) : null };
@@ -365,7 +365,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     const plan = conferenceEditPlan({ ...meetingInput, scope });
     if (plan.refuse) { setFormError(plan.refuse); series.setScopeOpen(false); return; }
     const req = series.scopedFor(scope);
-    if (!req) return;
+    if (!req) { setFormError('The series could not be loaded. Try again.'); series.setScopeOpen(false); return; }
     applyConferencePatch(req.body, plan);
     series.setScopeOpen(false);
     try {

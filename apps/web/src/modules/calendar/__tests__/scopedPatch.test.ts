@@ -369,7 +369,8 @@ describe('a moved date in a multi-day rule', () => {
   });
 
   it('"following" Thu to Fri: starts Friday with MO,FR and the remaining count', () => {
-    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-08'), row: occurrence, scope: 'following', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE, rule: RULE });
+    const thuRow = { ...occurrence, recurrenceInstanceStart: '2027-01-07T03:00:00.000Z' };
+    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-08'), row: thuRow, scope: 'following', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE, rule: RULE });
     // Thursday is the second occurrence: the tail keeps 5 of the 6.
     expect(req?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=5', startLocal: '2027-01-08T10:00:00' });
     expect(validate('following', '2027-01-08')).toBeNull();
