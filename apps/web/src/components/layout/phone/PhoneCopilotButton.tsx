@@ -8,6 +8,7 @@ export const PhoneCopilotButton: React.FC = () => {
   if (copilotOpen) return null;
   return (
     <button
+      data-phone-copilot
       type="button"
       aria-label="Open Copilot"
       aria-expanded={copilotOpen}

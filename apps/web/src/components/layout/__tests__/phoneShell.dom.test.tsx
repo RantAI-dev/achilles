@@ -140,6 +140,49 @@ describe('phone shell', () => {
     expect(opener().getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('lists no app menu in Docs, whichever app was open before', async () => {
+    setPhone(true);
+    mountShell('/mail', [...MODULES, 'docs']);
+    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
+    fireEvent.click(opener());
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).queryByText('Folders') !== null).toBe(true);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Profile, theme and persona switcher' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
+    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
+    fireEvent.click(opener());
+    expect(within(await screen.findByRole('dialog')).queryByText('Folders') === null).toBe(true);
+  });
+
+  it('browses months in the calendar drawer without closing it', async () => {
+    setPhone(true);
+    mountShell('/calendar');
+    fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    const drawer = within(await screen.findByRole('dialog'));
+    const month = () => drawer.getByRole('grid').getAttribute('aria-label');
+    const before = month();
+    fireEvent.click(drawer.getByRole('button', { name: /next month/i }));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(month() === before).toBe(false);
+    expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens the team filter inside the Tasks drawer, where it can be tapped', async () => {
+    setPhone(true);
+    mountShell('/tasks');
+    fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    const drawer = await screen.findByRole('dialog');
+    // Not userEvent: vaul reads computed transforms on pointer release, which happy-dom lacks.
+    const filter = within(drawer).getAllByRole('combobox')[0];
+    fireEvent.mouseDown(filter);
+    fireEvent.click(filter);
+    const option = (await screen.findAllByRole('option'))[1];
+    expect(drawer.contains(option)).toBe(true);
+    fireEvent.click(option);
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('New Space closes the drawer and leaves its dialog on the page', async () => {
     setPhone(true);
     mountShell('/workspace', [...MODULES, 'workspace']);

@@ -53,6 +53,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
             type="button"
             onClick={() => onChange('')}
             aria-label="Clear search"
+            data-keep-sheet
             className={cn(
               'absolute right-1.5 top-1/2 -translate-y-1/2 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer',
               'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95]',

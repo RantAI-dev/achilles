@@ -16,6 +16,9 @@ export const GHOST_BTN = cn(
   'h-8 gap-1.5 px-3 text-[13px] data-[popup-open]:bg-accent data-[popup-open]:text-foreground'
 );
 
+/** On a phone the edit buttons are icons, so all of them and Done fit one line. */
+export const PHONE_ICON_BTN = 'max-md:h-10 max-md:w-10 max-md:px-0 max-md:[&_svg]:h-[18px] max-md:[&_svg]:w-[18px]';
+
 const TILE = 'group/tile rounded-[10px] p-1 text-left outline-none transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring cursor-pointer';
 const PREVIEW = 'relative grid h-16 place-items-center overflow-hidden rounded-[7px] bg-muted text-fg-3 shadow-[inset_0_0_0_1px_var(--border)] transition-shadow duration-150';
 const PREVIEW_ON = 'shadow-[0_0_0_2px_var(--primary)]';
@@ -23,7 +26,7 @@ const PREVIEW_ON = 'shadow-[0_0_0_2px_var(--primary)]';
 const TileLabel: React.FC<{ on: boolean; children: React.ReactNode }> = ({ on, children }) => (
   <span className="mx-0.5 mb-0.5 mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
     {children}
-    <Check aria-hidden="true" className={cn('h-[13px] w-[13px] transition-opacity duration-150', on ? 'opacity-100' : 'opacity-0')} />
+    <Check aria-hidden="true" className={cn('max-md:hidden h-[13px] w-[13px] transition-opacity duration-150', on ? 'opacity-100' : 'opacity-0')} />
   </span>
 );
 
@@ -34,11 +37,11 @@ export const TemplatesMenu: React.FC<{ layout: PlacedWidget[]; onApply: (id: Tem
   const [open, setOpen] = useState(false);
   return (
     <PopoverRoot open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className={GHOST_BTN}>
+      <PopoverTrigger className={cn(GHOST_BTN, PHONE_ICON_BTN)}>
         <LayoutTemplate className="h-3.5 w-3.5" />
-        Templates
+        <span className="max-md:sr-only">Templates</span>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="end" aria-label="Templates" className="w-[360px] rounded-xl p-3">
+      <PopoverContent side="bottom" align="end" aria-label="Templates" className="w-[360px] max-w-[calc(100vw-16px)] rounded-xl p-3">
         <h4 className="text-[13px] font-semibold text-foreground">Templates</h4>
         <p className="mb-2.5 mt-px text-[12.5px] text-fg-3">Replaces your widgets. You can undo.</p>
         <div role="radiogroup" aria-label="Templates" className="grid grid-cols-3 gap-2">
@@ -128,11 +131,11 @@ export const BackgroundMenu: React.FC<{
 
   return (
     <PopoverRoot open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className={GHOST_BTN}>
+      <PopoverTrigger className={cn(GHOST_BTN, PHONE_ICON_BTN)}>
         <ImageIcon className="h-3.5 w-3.5" />
-        Background
+        <span className="max-md:sr-only">Background</span>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="end" aria-label="Background" className="w-[452px] rounded-xl p-3">
+      <PopoverContent side="bottom" align="end" aria-label="Background" className="w-[452px] max-w-[calc(100vw-16px)] rounded-xl p-3">
         <h4 className="text-[13px] font-semibold text-foreground">Background</h4>
         <p className="mb-2.5 mt-px text-[12.5px] text-fg-3">Only for you. Saved on this device.</p>
         <div role="radiogroup" aria-label="Background" className="grid grid-cols-4 gap-1.5">

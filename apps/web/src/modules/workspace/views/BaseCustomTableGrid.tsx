@@ -538,7 +538,7 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable; canEdit?: b
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-2 border-t border-border bg-card flex items-center justify-between text-xs text-muted-foreground shrink-0">
+      <div data-phone-footer className="px-4 py-2 border-t border-border bg-card flex items-center justify-between text-xs text-muted-foreground shrink-0">
         <span className="font-mono tabular-nums">
           <strong className="text-foreground">{filteredRows.length}</strong> records
           {canEdit

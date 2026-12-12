@@ -2844,7 +2844,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
       </div>
 
       {/* Bottom Record Count & Summary Footer */}
-      <div className="h-9 px-4 border-t border-border bg-card flex items-center justify-between gap-4 text-xs text-muted-foreground shrink-0">
+      <div data-phone-footer className="h-9 px-4 border-t border-border bg-card flex items-center justify-between gap-4 text-xs text-muted-foreground shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-mono tabular-nums font-medium text-foreground">
             {visibleCount} {visibleCount === 1 ? 'record' : 'records'}

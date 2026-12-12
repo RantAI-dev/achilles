@@ -24,6 +24,9 @@ export type CalendarProps = DayPickerProps & {
   activeWeekDates?: readonly string[];
 };
 
+/** Browsing months picks nothing, so a menu or drawer around the calendar stays open. */
+const MonthButton = (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} data-keep-sheet />;
+
 export function Calendar({
   className,
   classNames,
@@ -181,6 +184,8 @@ export function Calendar({
           }
           return <ChevronDown className={cn('h-3.5 w-3.5', iconClass)} />;
         },
+        PreviousMonthButton: MonthButton,
+        NextMonthButton: MonthButton,
         DayButton: CalendarDayButton,
         ...customComponents,
       }}

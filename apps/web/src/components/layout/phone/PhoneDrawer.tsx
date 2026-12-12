@@ -9,10 +9,13 @@ import { SidebarCreateSpaceDialog } from '../SidebarCreateSpaceDialog';
 import { TopBarNotificationCenter } from '../TopBarNotificationCenter';
 import { opensMenuAsSheet } from './phoneModuleMenu';
 
-/** A tap on one of these picks something, so the drawer closes; toggles and disclosure rows keep it open. */
+/**
+ * A tap on one of these picks something, so the drawer closes; toggles and disclosure rows keep it
+ * open, and so do a select's options, which only filter the menu.
+ */
 export function closesMenuSheet(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  const hit = target.closest('button, a, [role="menuitem"], [role="option"]');
+  const hit = target.closest('button, a, [role="menuitem"]');
   if (!hit) return false;
   if (hit.matches('[role="switch"], [role="checkbox"], [aria-expanded], [aria-haspopup], [data-keep-sheet]')) return false;
   return !hit.closest('[role="dialog"] [role="dialog"]');
@@ -24,11 +27,12 @@ export function closesMenuSheet(target: EventTarget | null): boolean {
  * from the avatar at the top left or by swiping right; picking a menu entry closes it.
  */
 export const PhoneDrawer: React.FC<{ open: boolean; onOpenChange: (open: boolean) => void }> = ({ open, onOpenChange }) => {
-  const { activeModule } = useAchilles();
+  const { appMode, activeModule } = useAchilles();
   const { canAccess } = useAccess();
   // Popovers inside portal here: the drawer is modal, so a popup portalled to <body> could not be clicked.
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const hasMenu = opensMenuAsSheet(activeModule);
+  // Docs keeps the last app as `activeModule`, but has no menu of its own.
+  const hasMenu = appMode !== 'docs' && opensMenuAsSheet(activeModule);
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
 
   return (
@@ -48,7 +52,7 @@ export const PhoneDrawer: React.FC<{ open: boolean; onOpenChange: (open: boolean
                   <ProfileMenu variant="drawer" />
                   {canAccess('notifications') && (
                     <div className="shrink-0 [&_button]:h-10 [&_button]:w-10 [&_button]:rounded-full [&_button_svg]:h-5 [&_button_svg]:w-5">
-                      <TopBarNotificationCenter />
+                      <TopBarNotificationCenter onOpened={() => onOpenChange(false)} />
                     </div>
                   )}
                 </div>

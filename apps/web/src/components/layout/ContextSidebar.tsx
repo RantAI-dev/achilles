@@ -584,6 +584,7 @@ export const ContextSidebar: React.FC<{
                         type="button"
                         variant="ghost"
                         size="sm"
+                        data-keep-sheet
                         className="h-7 text-xs"
                         onClick={() => {
                           setAddingBaseTable(false);

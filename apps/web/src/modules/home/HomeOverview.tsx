@@ -9,7 +9,7 @@ import { getDynamicGreeting } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ApprovalRequest, TaskItem, TaskProject, WorkspaceAsset } from '../../types/achilles';
 import { HomeBackdrop } from './HomeBackdrop';
-import { BackgroundMenu, GHOST_BTN, OUTLINE_BTN, TemplatesMenu } from './HomeCustomize';
+import { BackgroundMenu, GHOST_BTN, OUTLINE_BTN, PHONE_ICON_BTN, TemplatesMenu } from './HomeCustomize';
 import { HomeFiles } from './HomeFiles';
 import { HomeInbox } from './HomeInbox';
 import { HomeDueSoon, HomeSchedule } from './HomeSide';
@@ -181,15 +181,15 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
       <HomeBackdrop art={prefs.art} image={prefs.image} />
       <div className="@container/home relative mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 pb-4 pt-6 max-md:pt-[calc(env(safe-area-inset-top)+64px)] sm:px-8">
         <p className="mb-0.5 text-[13px] text-fg-2 md:hidden">{schedule.todayLabel}</p>
-        <div className="flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap max-md:flex-nowrap max-md:pt-0">
+        <div className={cn('flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap max-md:pt-0', editing ? 'max-md:flex-wrap' : 'max-md:flex-nowrap')}>
           <h1 className="min-w-0 flex-1 basis-full truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground sm:basis-auto max-md:basis-auto">
             {getDynamicGreeting()}, {firstName}
           </h1>
-          {/* On a phone the actions shrink to icons so they share the greeting's line. */}
-          <div className="flex flex-wrap items-center gap-2 max-md:shrink-0 max-md:flex-nowrap max-md:gap-1">
+          {/* On a phone the actions shrink to icons so they share the greeting's line; the edit tools get their own. */}
+          <div className={cn('flex flex-wrap items-center gap-2 max-md:shrink-0 max-md:flex-nowrap max-md:gap-1', editing && 'max-md:w-full')}>
             {editing ? (
               <>
-                <button type="button" data-home-add onClick={() => setGalleryOpen(true)} className={GHOST_BTN}>
+                <button type="button" data-home-add onClick={() => setGalleryOpen(true)} className={cn(GHOST_BTN, 'max-md:h-10')}>
                   <Plus className="h-3.5 w-3.5" />
                   Add widget
                 </button>
@@ -200,21 +200,21 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     type="button"
                     disabled={layout.every((w) => w.y === undefined)}
                     onClick={() => change(tidyLayout(layout), 'Widgets tidied up')}
-                    className={GHOST_BTN}
+                    className={cn(GHOST_BTN, PHONE_ICON_BTN)}
                   >
                     <ArrowUpToLine className="h-3.5 w-3.5" />
-                    Tidy up
+                    <span className="max-md:sr-only">Tidy up</span>
                   </button>
                 </Tooltip>
-                <button type="button" onClick={() => setEditing(false)} className={PRIMARY_BTN}>
+                <button type="button" onClick={() => setEditing(false)} className={cn(PRIMARY_BTN, 'max-md:ml-auto max-md:h-10')}>
                   <Check className="h-3.5 w-3.5" />
                   Done
                 </button>
               </>
             ) : (
               <>
-                <button type="button" onClick={() => setEditing(true)} aria-label="Customize" className={cn(GHOST_BTN, 'max-md:h-10 max-md:w-10 max-md:px-0')}>
-                  <SlidersHorizontal className="h-3.5 w-3.5 max-md:h-[18px] max-md:w-[18px]" />
+                <button type="button" onClick={() => setEditing(true)} aria-label="Customize" className={cn(GHOST_BTN, PHONE_ICON_BTN)}>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
                   <span className="max-md:hidden">Customize</span>
                 </button>
                 {headerActions}

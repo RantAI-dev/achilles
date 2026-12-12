@@ -857,7 +857,7 @@ export const AgentsModule: React.FC = () => {
               </div>
 
               {/* Grounded Bottom Composer */}
-              <div className="px-6 pb-5 pt-2 shrink-0 bg-background">
+              <div data-phone-footer className="px-6 pb-5 pt-2 shrink-0 bg-background">
                 <div className="max-w-3xl mx-auto space-y-2">
                   {activeAgent.status !== 'published' && (
                     <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">

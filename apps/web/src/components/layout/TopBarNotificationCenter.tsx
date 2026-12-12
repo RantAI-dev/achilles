@@ -16,7 +16,10 @@ import type { NotificationView } from '../notifications/types';
 import { useNotificationActors } from './useNotificationActors';
 import { useOpenNotification } from './useOpenNotification';
 
-export const TopBarNotificationCenter: React.FC = () => {
+export const TopBarNotificationCenter: React.FC<{
+  /** Runs after a notification opened its target, so the phone's drawer can step aside. */
+  onOpened?: () => void;
+}> = ({ onOpened }) => {
   const [open, setOpen] = useState(false);
   const { currentUser } = useAchilles();
   const resolveActor = useNotificationActors();
@@ -44,9 +47,10 @@ export const TopBarNotificationCenter: React.FC = () => {
     (n: NotificationView) => {
       if (openNotification(n)) {
         setOpen(false);
+        onOpened?.();
       }
     },
-    [openNotification]
+    [openNotification, onOpened]
   );
 
   const handleMarkRead = useCallback(

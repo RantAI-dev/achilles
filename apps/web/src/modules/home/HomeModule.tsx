@@ -727,7 +727,7 @@ export const HomeModule: React.FC = () => {
         </div>
 
         {/* Bottom Multi-Line Composer */}
-        <div className="px-6 pb-5 pt-2 shrink-0">
+        <div data-phone-footer className="px-6 pb-5 pt-2 shrink-0">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -794,8 +794,8 @@ export const HomeModule: React.FC = () => {
         </div>
       </section>
 
-      {/* RIGHT ZONE (~38%): Manual Control Rail */}
-      <aside className="w-full lg:w-[38%] lg:min-w-[360px] lg:max-w-[430px] shrink-0 min-h-0 border-t lg:border-t-0 lg:border-l border-border bg-muted/20 flex flex-col overflow-hidden">
+      {/* RIGHT ZONE (~38%): Manual Control Rail. Stacked under the chat it left a phone no room to read; Home has the same lists. */}
+      <aside className="max-md:hidden w-full lg:w-[38%] lg:min-w-[360px] lg:max-w-[430px] shrink-0 min-h-0 border-t lg:border-t-0 lg:border-l border-border bg-muted/20 flex flex-col overflow-hidden">
         {/* Slim Rail Header */}
         <header className="h-14 px-4 border-b border-border flex items-center justify-between gap-2 shrink-0">
           {/* Compact Segmented Tabs */}
