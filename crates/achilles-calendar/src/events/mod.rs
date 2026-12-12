@@ -10,6 +10,7 @@ pub mod rrule;
 pub mod rsvp;
 pub mod rsvp_state;
 pub mod series;
+pub(crate) mod series_meetings;
 pub mod service;
 pub mod store;
 pub mod time;

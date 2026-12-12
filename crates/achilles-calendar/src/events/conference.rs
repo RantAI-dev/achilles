@@ -11,6 +11,7 @@ use super::conference_link::{
 };
 use super::error::CalendarError;
 use super::recurrence::{fetch_addressed_series_id, fetch_series_exceptions_for_update};
+use super::series_meetings::{SeriesFollowUps, read_family, run_series_follow_ups};
 use super::service::EventService;
 use super::store::{
     EventRow, fetch_event_attendees, fetch_event_row, is_team_member, load_caller_tz,
@@ -34,6 +35,12 @@ pub(crate) enum PostCommitConference {
     },
     ProvisionSplit {
         new_master_id: Uuid,
+    },
+    /// The derived calls of one family write (see `series_meetings::compare`), plus the
+    /// split provision that runs after them when a `following` edit kept the link.
+    Series {
+        follow_up: SeriesFollowUps,
+        provision_split: Option<Uuid>,
     },
 }
 
@@ -160,38 +167,58 @@ pub(crate) async fn run_post_commit_conference(
             }
             Ok(ev)
         }
-        PostCommitConference::ProvisionSplit { new_master_id } => {
-            if provision_split_master(svc, caller, new_master_id).await {
-                let mut conn = match svc.pool.acquire().await {
-                    Ok(conn) => conn,
-                    Err(err) => {
-                        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
-                        return Ok(ev);
-                    }
-                };
-                let caller_tz = match load_caller_tz(&mut conn, caller.org_id, caller.user_id).await
-                {
-                    Ok(tz) => tz,
-                    Err(err) => {
-                        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
-                        return Ok(ev);
-                    }
-                };
-                match load_event_by_id(&mut conn, caller.org_id, new_master_id, &caller_tz).await {
-                    Ok(Some(updated)) => return Ok(updated),
-                    Ok(None) => {
-                        tracing::error!(new_master_id = %new_master_id, error = "event not found", "calendar split conference reload failed");
-                        return Ok(ev);
-                    }
-                    Err(err) => {
-                        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
-                        return Ok(ev);
-                    }
-                }
+        PostCommitConference::Series {
+            follow_up,
+            provision_split,
+        } => {
+            run_series_follow_ups(svc, caller.org_id, &follow_up).await;
+            match provision_split {
+                Some(new_master_id) => run_provision_split(svc, caller, new_master_id, ev).await,
+                None => Ok(ev),
             }
-            Ok(ev)
+        }
+        PostCommitConference::ProvisionSplit { new_master_id } => {
+            run_provision_split(svc, caller, new_master_id, ev).await
         }
     }
+}
+
+/// Provisions the split's new master meeting, then reloads the returned event with its
+/// new link when provisioning stored one.
+async fn run_provision_split(
+    svc: &EventService,
+    caller: &Caller,
+    new_master_id: Uuid,
+    ev: CalendarEvent,
+) -> Result<CalendarEvent, CalendarError> {
+    if provision_split_master(svc, caller, new_master_id).await {
+        let mut conn = match svc.pool.acquire().await {
+            Ok(conn) => conn,
+            Err(err) => {
+                tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
+                return Ok(ev);
+            }
+        };
+        let caller_tz = match load_caller_tz(&mut conn, caller.org_id, caller.user_id).await {
+            Ok(tz) => tz,
+            Err(err) => {
+                tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
+                return Ok(ev);
+            }
+        };
+        match load_event_by_id(&mut conn, caller.org_id, new_master_id, &caller_tz).await {
+            Ok(Some(updated)) => return Ok(updated),
+            Ok(None) => {
+                tracing::error!(new_master_id = %new_master_id, error = "event not found", "calendar split conference reload failed");
+                return Ok(ev);
+            }
+            Err(err) => {
+                tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
+                return Ok(ev);
+            }
+        }
+    }
+    Ok(ev)
 }
 
 async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_id: Uuid) -> bool {
@@ -217,18 +244,15 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         if row.cancelled_at.is_some() || row.kind != "event" || row.conference.is_some() {
             return false;
         }
-        let attendees = match fetch_event_attendees(&mut conn, new_master_id).await {
-            Ok(attendees) => attendees,
+        let family = match read_family(&mut conn, caller.org_id, new_master_id).await {
+            Ok(family) => family,
             Err(err) => {
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference attendee read failed");
                 return false;
             }
         };
-        (
-            row.title,
-            non_org_attendee_ids(&attendees, row.organizer_id),
-            row.organizer_id,
-        )
+        let roster = family.roster_after_linking(row.conference.as_ref());
+        (row.title, roster, row.organizer_id)
     };
 
     let link = match svc
@@ -315,13 +339,25 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             return false;
         }
     };
+    let family = match read_family(&mut tx, caller.org_id, new_master_id).await {
+        Ok(family) => family,
+        Err(err) => {
+            let _ = tx.rollback().await;
+            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference attendee read failed");
+            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            return false;
+        }
+    };
+    let current_roster = family
+        .meeting_roster(link.meeting_id)
+        .unwrap_or_else(|| non_org_attendee_ids(&current_attendees, locked.organizer_id));
     if let Err(err) = tx.commit().await {
         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference commit failed");
         cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
         return false;
     }
 
-    let current_non_org = non_org_attendee_ids(&current_attendees, locked.organizer_id);
+    let current_non_org = current_roster;
     if (locked.title != step1_title || current_non_org != step1_attendees)
         && let Err(err) = svc
             .conference
@@ -390,8 +426,9 @@ impl EventService {
                 )
                 .into());
             }
-            let non_org = non_org_attendee_ids(&attendees, row.organizer_id);
-            (row.conference, row.title, non_org, row.organizer_id)
+            let family = read_family(&mut conn, caller.org_id, event_id).await?;
+            let roster = family.roster_after_linking(row.conference.as_ref());
+            (row.conference, row.title, roster, row.organizer_id)
         };
 
         let link = self
@@ -464,9 +501,13 @@ impl EventService {
             .await?;
 
         let current_attendees = fetch_event_attendees(&mut tx, event_id).await?;
+        let family = read_family(&mut tx, caller.org_id, event_id).await?;
+        let current_roster = family
+            .meeting_roster(link.meeting_id)
+            .unwrap_or_else(|| non_org_attendee_ids(&current_attendees, locked.organizer_id));
         tx.commit().await?;
 
-        let current_non_org = non_org_attendee_ids(&current_attendees, locked.organizer_id);
+        let current_non_org = current_roster;
         if (locked.title != step1_title || current_non_org != step1_attendees)
             && let Err(err) = self
                 .conference

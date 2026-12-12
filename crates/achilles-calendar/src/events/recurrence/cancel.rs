@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::super::conference::{achilles_meeting_id, event_cancelled_quietly};
 use super::super::error::CalendarError;
 use super::super::rrule::{expand, index_of_instance_key};
+use super::super::series_meetings;
 use super::super::service::EventService;
 use super::super::store::{EventRow, fetch_event_attendees, fetch_event_row, is_team_member};
 use super::super::time::{format_timestamp_ms, parse_rfc3339_instant};
@@ -101,6 +102,10 @@ pub(crate) async fn cancel_scoped_once(
         return Ok(());
     }
 
+    // The family's meetings before the cancel; each branch below derives its calls from
+    // the difference to its after reading, then runs them after its commit.
+    let series_before = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
+
     if row.series_id.is_some() {
         sqlx::query(
             "UPDATE calendar_events SET cancelled_at = now(), cancelled_by_id = $3, updated_at = now() \
@@ -134,7 +139,14 @@ pub(crate) async fn cancel_scoped_once(
 
         crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_row.id).await?;
 
+        let series_after = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
         tx.commit().await?;
+        series_meetings::run_series_follow_ups(
+            svc,
+            caller.org_id,
+            &series_meetings::compare(&series_before, &series_after),
+        )
+        .await;
         return Ok(());
     }
 
@@ -167,10 +179,14 @@ pub(crate) async fn cancel_scoped_once(
 
         crate::reminders::cancel_event_reminder(&mut tx, caller.org_id, row.id).await?;
 
+        let series_after = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
         tx.commit().await?;
-        if let Some(meeting_id) = achilles_meeting_id(row.conference.as_ref()) {
-            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
-        }
+        series_meetings::run_series_follow_ups(
+            svc,
+            caller.org_id,
+            &series_meetings::compare(&series_before, &series_after),
+        )
+        .await;
         return Ok(());
     }
 
@@ -184,10 +200,14 @@ pub(crate) async fn cancel_scoped_once(
             json!({ "editScope": "all" }),
         )
         .await?;
+        let series_after = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
         tx.commit().await?;
-        if let Some(meeting_id) = achilles_meeting_id(master_row.conference.as_ref()) {
-            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
-        }
+        series_meetings::run_series_follow_ups(
+            svc,
+            caller.org_id,
+            &series_meetings::compare(&series_before, &series_after),
+        )
+        .await;
         return Ok(());
     }
 
@@ -229,10 +249,14 @@ pub(crate) async fn cancel_scoped_once(
             }),
         )
         .await?;
+        let series_after = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
         tx.commit().await?;
-        if let Some(meeting_id) = achilles_meeting_id(master_row.conference.as_ref()) {
-            event_cancelled_quietly(&*svc.conference, caller.org_id, meeting_id).await;
-        }
+        series_meetings::run_series_follow_ups(
+            svc,
+            caller.org_id,
+            &series_meetings::compare(&series_before, &series_after),
+        )
+        .await;
         return Ok(());
     }
 
@@ -360,7 +384,14 @@ pub(crate) async fn cancel_scoped_once(
 
         crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_row.id).await?;
 
+        let series_after = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
         tx.commit().await?;
+        series_meetings::run_series_follow_ups(
+            svc,
+            caller.org_id,
+            &series_meetings::compare(&series_before, &series_after),
+        )
+        .await;
         return Ok(());
     }
 
@@ -431,7 +462,14 @@ pub(crate) async fn cancel_scoped_once(
 
     crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_row.id).await?;
 
+    let series_after = series_meetings::read_family(&mut tx, caller.org_id, master_id).await?;
     tx.commit().await?;
+    series_meetings::run_series_follow_ups(
+        svc,
+        caller.org_id,
+        &series_meetings::compare(&series_before, &series_after),
+    )
+    .await;
     Ok(())
 }
 
