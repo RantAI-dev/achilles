@@ -163,6 +163,35 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   const triggerKey = `month-${cell.iso}-${occurrenceKey(ev)}`;
                   const isOpen = selectedEventKey === triggerKey;
 
+                  // Below 6rem a month chip has no room for its time, so every chip drops it for
+                  // the title; the time goes sr-only, never display none, so it stays in the
+                  // accessible name, and the title clips, not ellipsises. An ordinary chip's
+                  // narrow padding/gap sit on an inner row because a container query cannot
+                  // style the container element itself.
+                  const chipBody = (
+                    <>
+                      {!cancelled && (
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${COLOR_BAR[ev.color]}`}
+                        />
+                      )}
+                      <span
+                        className="text-[10px] opacity-75 tabular-nums shrink-0 @max-[6rem]:sr-only"
+                      >
+                        {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
+                      </span>
+                      <span
+                        className={`truncate font-medium flex-1 min-w-0 @max-[6rem]:[text-overflow:clip] ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
+                      >
+                        <SeriesMark row={ev} />
+                        {ev.title}
+                      </span>
+                      {cancelled && <CancelledEventBadge />}
+                      {room && (
+                        <Building2 className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                      )}
+                    </>
+                  );
                   return (
                     <Popover.Root
                       key={occurrenceKey(ev)}
@@ -174,28 +203,13 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                         className={
                           cancelled
                             ? `@container w-full rounded-[5px] border px-0.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-0.5 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${CANCELLED_CHIP_CLASS}`
-                            : `w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`
+                            : `@container w-full rounded-[5px] border text-left text-[11px] font-medium transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`
                         }
                       >
-                        {!cancelled && (
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${COLOR_BAR[ev.color]}`}
-                          />
-                        )}
-                        <span
-                          className={cancelled ? 'text-[10px] opacity-75 tabular-nums shrink-0 @max-[6rem]:hidden' : 'text-[10px] opacity-75 shrink-0 tabular-nums'}
-                        >
-                          {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
-                        </span>
-                        <span
-                          className={`truncate font-medium flex-1 min-w-0 ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
-                        >
-                          <SeriesMark row={ev} />
-                          {ev.title}
-                        </span>
-                        {cancelled && <CancelledEventBadge />}
-                        {room && (
-                          <Building2 className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                        {cancelled ? chipBody : (
+                          <span className="flex items-center gap-1 px-1.5 py-0.5 min-w-0 w-full @max-[6rem]:px-0.5 @max-[6rem]:gap-0.5">
+                            {chipBody}
+                          </span>
                         )}
                       </Popover.Trigger>
 

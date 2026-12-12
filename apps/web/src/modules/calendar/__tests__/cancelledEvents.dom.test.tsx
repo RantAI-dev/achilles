@@ -268,16 +268,20 @@ describe('cancelled events in the calendar views', () => {
 
     const user = userEvent.setup();
 
-    // Month chip: below 6rem the cancelled chip hides its time so the title and
-    // marker keep the width; from 6rem up the time is shrink-0 like a live chip.
+    // Month chip: below 6rem the cancelled chip's time goes screen-reader-only
+    // so the title and marker keep the width while the time stays in the name;
+    // from 6rem up the time is shrink-0 like a live chip.
     await user.click(screen.getByRole('button', { name: 'Month' }));
     const monthTitle = await screen.findByText(longTitle);
     const monthChip = monthTitle.closest('button');
     expect(monthChip?.className).toContain('@container');
     const monthTime = [...monthChip!.querySelectorAll('span')].find((s) => s.textContent === '10:00');
     expect(monthTime).toBeTruthy();
-    expect(monthTime!.className).toContain('@max-[6rem]:hidden');
+    expect(monthTime!.className).toContain('@max-[6rem]:sr-only');
+    expect(monthTime!.className).not.toContain('@max-[6rem]:hidden');
     expect(monthTime!.className).toContain('shrink-0');
+    // The cancelled time stays in the chip's accessible name below the threshold.
+    expect(screen.getByRole('button', { name: /10:00 Quarterly planning/ })).toBeTruthy();
     const monthBadge = screen.getAllByText('Cancelled').find((b) => monthChip?.contains(b));
     expect(monthBadge).toBeTruthy();
     expect(monthTitle.contains(monthBadge!)).toBe(false);
@@ -300,6 +304,10 @@ describe('cancelled events in the calendar views', () => {
     expect(sprintTime!.className).not.toContain('@max-[6rem]:hidden');
     expect(sprintTime!.className).not.toContain('truncate');
     expect(sprintChip!.className).toContain('@container');
+    // The narrow padding/gap sit on the inner row: a container query cannot
+    // style the container element (the chip button) itself.
+    const sprintRow = [...sprintChip!.querySelectorAll('span')].find((s) => s.className.includes('@max-[6rem]:px-0.5'));
+    expect(sprintRow).toBeTruthy();
     expect(sprintTitle.className).toContain('@max-[6rem]:[text-overflow:clip]');
     // The time stays in the chip's accessible name even when it is not shown.
     expect(screen.getByRole('button', { name: '10:00 Sprint planning' })).toBeTruthy();
