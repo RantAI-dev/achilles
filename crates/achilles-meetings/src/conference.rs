@@ -581,7 +581,7 @@ async fn end_meeting_now_in_tx(
         .map_err(db_err)?;
 
         cancel_job(
-            &mut **tx,
+            tx,
             row.host_org_id,
             KIND_REAP,
             &reap_dedupe_key(meeting_id, row.reap_epoch),
@@ -589,7 +589,7 @@ async fn end_meeting_now_in_tx(
         .await
         .map_err(db_err)?;
 
-        schedule_delete_room(&mut **tx, meeting_id, row.host_org_id, &row.room_name)
+        schedule_delete_room(tx, meeting_id, row.host_org_id, &row.room_name)
             .await
             .map_err(db_err)?;
     } else {
@@ -607,7 +607,7 @@ async fn end_meeting_now_in_tx(
         .map_err(db_err)?;
     }
 
-    crate::status_events::emit_status_changed(&mut **tx, meeting_id)
+    crate::status_events::emit_status_changed(tx, meeting_id)
         .await
         .map_err(meeting_err)?;
 
