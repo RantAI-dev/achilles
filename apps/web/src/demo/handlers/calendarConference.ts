@@ -25,16 +25,28 @@ export function conferenceMeetingId(conf: Record<string, unknown> | null | undef
 }
 
 /**
- * A client may not write a conference that names a meetingId. Sending back a link already stored where
- * the edit lands is allowed, compared as a whole object, so an edit that keeps the link still passes.
+ * A client may not write a conference that names a meetingId or an occurrenceEventId. Sending back a
+ * link already stored where the edit lands is allowed, compared as a whole object, so an edit that
+ * keeps the link still passes.
  */
 export function forgedConferenceErrorFor(
   raw: unknown,
   allowed: readonly (Record<string, unknown> | null | undefined)[],
 ): FieldError | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('meetingId' in raw)) return null;
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    (!('meetingId' in raw) && !('occurrenceEventId' in raw))
+  ) {
+    return null;
+  }
   if (allowed.some((value) => value && sameConference(raw, value))) return null;
-  return fieldError('/conference', 'invalid', 'A conference cannot name a meetingId. Use Add Achilles Meeting.');
+  return fieldError(
+    '/conference',
+    'invalid',
+    'A conference cannot name a meetingId or occurrenceEventId. Use Add Achilles Meeting.',
+  );
 }
 
 export function forgedConferenceError(raw: unknown, current: Record<string, unknown> | null): FieldError | null {
