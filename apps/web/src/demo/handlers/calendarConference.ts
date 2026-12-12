@@ -2,7 +2,7 @@
 // server, never by the client: the organizer posts to the event, the demo provisions a meeting in the demo
 // meetings store, and every occurrence of the series shows its link. Clearing the link ends the meeting;
 // cancelling the event ends an idle one and lets a live one run to its own end.
-import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
+import { publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { DemoStore } from '../store';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
 import { type CalendarEventRecord, newCalendarId, parseCalendarPathUuid, requireCalendarCaller } from '../calendarStore';
@@ -10,6 +10,7 @@ import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { errorResponse, type FieldError, fieldError, jsonResponse, noContentResponse } from '../http';
 import type { RequestContext } from './auth';
 import { isAchillesConference, sameConference } from './calendarEventsValidate';
+import { applyFamilyDiff, snapshotFamily } from './calendarSeriesMeetings';
 import { canSeeEvent } from './calendarRsvp';
 
 /** The origin the demo puts in join links; the same origin the server's test web origin uses. */
@@ -136,58 +137,6 @@ export function eventCancelledMeeting(store: DemoStore, meetingId: string): void
   store.meetings.emitHostAction(meeting.id, { kind: 'end' });
 }
 
-/** Adds attendees who joined the event since the meeting was made to its roster. */
-function syncRoster(store: DemoStore, rec: CalendarEventRecord, meetingId: string): void {
-  const meeting = store.meetings.meetings.get(meetingId);
-  if (!meeting || meeting.status === 'ended') return;
-  let addedAny = false;
-  for (const a of rec.attendees) {
-    if (a.userId === rec.organizerId || meeting.participants.some((p) => p.userId === a.userId)) continue;
-    addedAny = true;
-    meeting.participants.push({
-      id: newCalendarId(),
-      orgId: rec.orgId,
-      userId: a.userId,
-      role: 'participant',
-      admissionState: 'admitted',
-      livekitSid: null,
-      connectedAtMs: null,
-    });
-  }
-  meeting.updatedAt = store.nowIso();
-  if (addedAny) publishMeetingRosterChangedToAll(store, meeting);
-}
-
-/**
- * After a write to an event: a cancelled event reaches its meeting through `eventCancelledMeeting`, a
- * cleared or replaced link ends the meeting it had at once, and an event that keeps its link takes new
- * attendees onto the roster. Exception rows never own a meeting, but a repeat delete under a cancelled
- * master reaches the meeting again, as the server repeats its post-commit call.
- */
-export function syncEventConference(store: DemoStore, eventId: string, previousMeetingId: string | null): void {
-  const rec = store.calendar.events.get(eventId);
-  if (!rec) return;
-  if (isExceptionRecord(rec)) {
-    const master = rec.seriesId !== null ? store.calendar.events.get(rec.seriesId) : undefined;
-    if (master && master.cancelledAt !== null && previousMeetingId !== null) {
-      eventCancelledMeeting(store, previousMeetingId);
-    }
-    return;
-  }
-  const current = conferenceMeetingId(rec.conference);
-  if (rec.cancelledAt !== null) {
-    if (previousMeetingId !== null) eventCancelledMeeting(store, previousMeetingId);
-    return;
-  }
-  if (previousMeetingId !== null && previousMeetingId !== current) {
-    endEventMeeting(store, previousMeetingId);
-    for (const ex of exceptionsOf(store, rec.id)) {
-      if (achillesMeetingIdOf(ex.conference) === previousMeetingId) ex.conference = rec.conference ? { ...rec.conference } : null;
-    }
-  }
-  if (current !== null) syncRoster(store, rec, current);
-}
-
 function notFoundOrDenied(ctx: RequestContext, caller: { userId: string; orgId: string; role: string }, rec: CalendarEventRecord) {
   if (!canSeeEvent(ctx.store, caller, rec)) return errorResponse('not_found', ctx.requestId);
   return errorResponse('permission_denied', ctx.requestId, { message: 'Only the organizer can change the Achilles Meeting.' });
@@ -216,6 +165,7 @@ export function handleAddConference(ctx: RequestContext): Response {
   }
 
   if (conferenceMeetingId(event.conference) === null) {
+    const before = snapshotFamily(ctx.store, event.id);
     const masterBefore = event.conference;
     const conference = provisionMeeting(ctx.store, event);
     event.conference = conference;
@@ -230,6 +180,8 @@ export function handleAddConference(ctx: RequestContext): Response {
       }
     }
     event.updatedAt = ctx.store.nowIso();
+    // The first roster is the computed union, so occurrence invitees are on it from the start.
+    applyFamilyDiff(ctx.store, before, snapshotFamily(ctx.store, event.id));
   }
   ctx.store.audit(auth.caller.orgId, 'calendar.conference_added', 'calendar_event', event.id);
   const tz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId);

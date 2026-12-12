@@ -30,7 +30,8 @@ import {
 } from './calendarEventsShared';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
-import { conferenceMeetingId, forgedConferenceError, syncEventConference } from './calendarConference';
+import { forgedConferenceError } from './calendarConference';
+import { applyFamilyDiff, snapshotFamily, snapshotFamilyForEvent } from './calendarSeriesMeetings';
 
 export { handleListEvents } from './calendarEventsList';
 
@@ -227,17 +228,12 @@ export function handleGetEvent(ctx: RequestContext): Response {
   );
 }
 
-/** The event a path names, with the meeting it had before a write; a write that succeeds may end or change it. */
-function meetingBefore(ctx: RequestContext): { id: string; meetingId: string | null } | null {
-  const id = parseUuid(ctx.params.eventId ?? '');
-  const ev = id ? ctx.store.calendar.events.get(id) : undefined;
-  return id && ev ? { id, meetingId: conferenceMeetingId(ev.conference) } : null;
-}
-
 export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
-  const before = meetingBefore(ctx);
+  const before = snapshotFamilyForEvent(ctx.store, ctx.params.eventId ?? '');
   const res = await patchEvent(ctx);
-  if (before && res.status === 200) syncEventConference(ctx.store, before.id, before.meetingId);
+  if (before && res.status === 200) {
+    applyFamilyDiff(ctx.store, before, snapshotFamily(ctx.store, before.masterId));
+  }
   return res;
 }
 
@@ -346,9 +342,11 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
 }
 
 export function handleDeleteEvent(ctx: RequestContext): Response {
-  const before = meetingBefore(ctx);
+  const before = snapshotFamilyForEvent(ctx.store, ctx.params.eventId ?? '');
   const res = deleteEvent(ctx);
-  if (before && res.status === 204) syncEventConference(ctx.store, before.id, before.meetingId);
+  if (before && res.status === 204) {
+    applyFamilyDiff(ctx.store, before, snapshotFamily(ctx.store, before.masterId));
+  }
   return res;
 }
 
