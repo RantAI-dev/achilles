@@ -65,6 +65,29 @@ Rules:
 - Edit scopes: `this` writes an exception row; `following` deletes the old series' exceptions and holds from
   the split point, caps the old series and starts a new one; `all` clears exceptions and holds and rebuilds,
   aborting on any conflict. Moving or cancelling one occurrence updates its hold in the same transaction.
+- One occurrence can lose its meeting without ending the series meeting: a `this` PATCH with `conference: null`
+  (a virtual occurrence, or an existing exception addressed by the master id or its own id) clears only that
+  row. No provisioner call follows, the master and every other row keep the link, and later title, time or
+  attendee edits of that occurrence keep it without a meeting and leave the series roster unchanged. Turning
+  it back on with `this` echoes the master's stored Achilles link object unchanged in the PATCH: the whole
+  object must match, so the right `meetingId` with another `joinUrl` is still 400 `invalid` on `/conference`,
+  as is any other client-supplied `meetingId`. Besides the exception row's own stored value, the master's
+  current Achilles link is the only accepted echo, and only while the master still holds it. Scopes `all` and
+  `following`, single events, and the `/conference` endpoints on an exception id are unchanged.
+- Changing one occurrence to another provider's link changes only its own row and calls no provisioner.
+  Changing one occurrence to kind `ooo` strips its Achilles link and cancels nothing (the series meeting
+  continues); an `ooo` PATCH echoing the link ends with no link, and is a no-op with no audit row when the
+  `ooo` occurrence had none. Another provider's link on that occurrence stays.
+- `DELETE /conference` on a master clears the master and only series rows whose Achilles `meetingId` is the
+  removed one, then cancels the meeting; another provider's link on an exception survives. `POST /conference`
+  on a master updates the master and, except `ooo` rows, the series rows whose stored conference matches the
+  master's value read under the lock or is any Achilles link: a first add links plain exceptions and
+  tombstones, a tombstone naming an earlier meeting of the series follows the new one, and a repeated add
+  relinks nothing that was dropped or switched to another provider. The same storage rule links a split's
+  new series. An `all` edit resets every live exception, so an occurrence that had dropped the meeting gets
+  the series' meeting back, and `following` does the same from the split on. After the series meeting is
+  removed and added again, a dropped occurrence gets the new meeting too (its null equals the master's old
+  null; telling the two apart would need a migration).
 - `POST /v1/calendar/rooms/availability` returns booked dates for a room and a time or series, with
   `excludeEventId`, `editScope` and `instanceStart` for edits. A booking conflict returns 409
   `room_booking_conflict` with no extra fields; the form calls availability again to show the dates.
@@ -141,6 +164,14 @@ Rules:
   series answers 409 `meeting_ended`. The host gets no exemption, and a lookup failure refuses the
   join. Cancelling an occurrence does not end a running session or evict anyone; an overrunning
   session stays joinable past the next occurrence's start.
+- An occurrence whose row no longer names the meeting (its meeting was turned off for that occurrence
+  alone) does not count as the meeting's occurrence, so a join in its slot is allowed for attendee and
+  host alike, exactly as a join between occurrences, and the series meeting is not ended. The same
+  holds when such an occurrence is then cancelled: it had no meeting, so cancelling it does not make
+  the series meeting stricter. The exception is a dropped occurrence cancelled at or after a
+  `this and following` split: it follows the new series and its row takes the new series' meeting, so
+  its cancelled slot is refused. A tombstone relinked to a later meeting of the series by a re-add is
+  refused in its slot in the same way.
 
 ## Calls
 
