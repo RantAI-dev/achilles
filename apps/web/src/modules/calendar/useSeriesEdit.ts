@@ -66,7 +66,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
   const occurrenceStart = seriesEdit ? seriesStartOfView(seriesEdit) : null;
   const occurrenceKey = JSON.stringify(occurrenceStart);
   const stored = storedRule ?? null;
-  const allStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart, masterStart: masterSeries.masterStart, movedInstance: null, startTouched, storedRule: stored });
+  const allStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart, masterStart: masterSeries.masterStart, movedInstance: null, startTouched, ruleChanged, storedRule: stored });
   const allStartKey = JSON.stringify(allStart);
   // Rule shifts are read from the form date in the series zone, not the (possibly kept) series start.
   const formStoredStart = startInStoredZone(formStart, masterSeries.masterStart ?? occurrenceStart, occurrenceStart);
@@ -92,7 +92,7 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
     const sent = scopedStartForScope({
       scope, formStart, occurrenceStart, masterStart: masterSeries.masterStart,
       movedInstance: isExceptionRow(seriesEdit) ? seriesEdit.recurrenceInstanceStart : null,
-      startTouched, storedRule: stored,
+      startTouched, ruleChanged, storedRule: stored,
     });
     const start = sent?.kind === 'timed' ? sent : null;
     if (scope === 'this' && isExceptionRow(seriesEdit)) {

@@ -315,7 +315,7 @@ describe('"this and following" from an occurrence that was moved on its own', ()
   });
 });
 
-// Defect 1: moving a non-first weekday of a multi-weekday (or multi-day monthly) rule
+// Moving a non-first weekday of a multi-weekday (or multi-day monthly) rule
 // replaces only that day; the series start moves only when the master sits on the opened day.
 describe('a moved date in a multi-day rule', () => {
   const J = (startLocal: string, durationMinutes = 60) => ({ kind: 'timed', startLocal, timeZone: 'Asia/Jakarta', durationMinutes }) as const;
@@ -355,6 +355,15 @@ describe('a moved date in a multi-day rule', () => {
     expect(following).toBeNull();
   });
 
+  it('a rule the user changed is refused with a message, never dropped in silence', () => {
+    const picked = 'FREQ=WEEKLY;BYDAY=MO;COUNT=6';
+    const args = { rule: picked, ruleChanged: true, startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE } as const;
+    expect(validateScopedRule({ ...args, scope: 'all', hasRoom: false, formStart: J('2027-01-11T10:00:00'), masterStart })).not.toBeNull();
+    const fitting = 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6';
+    const req = scopedPatchRequest({ ...base, ...args, rule: fitting, body: formOn('2027-01-08'), row: occurrence, scope: 'all' });
+    expect(req?.body).toMatchObject({ rrule: fitting, startLocal: '2027-01-04T10:00:00' });
+  });
+
   it('"all" Thu plus seven days: rule unchanged, series moves a week', () => {
     const req = scopedPatchRequest({ ...base, body: formOn('2027-01-14'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE });
     expect(req?.body.startLocal).toBe('2027-01-11T10:00:00');
@@ -391,7 +400,7 @@ describe('a moved date in a multi-day rule', () => {
   });
 });
 
-describe('defect 3: "following" validation uses the start the PATCH sends', () => {
+describe('"following" validation uses the start the PATCH sends', () => {
   const RULE = 'FREQ=WEEKLY;BYDAY=MO;COUNT=6';
   const moved = { kind: 'timed', startLocal: '2027-01-12T14:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
   const form: PatchEventRequest = { ...body, startLocal: '2027-01-12T14:00:00' };
