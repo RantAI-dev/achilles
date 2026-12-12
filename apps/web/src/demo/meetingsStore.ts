@@ -51,6 +51,8 @@ export interface MeetingRecord {
   reapEpoch: number;
   startedAtMs: number | null;
   emptySinceMs: number | null;
+  /** Set when the calendar event or series was cancelled while this meeting was live (or idle). */
+  cancelledAtMs: number | null;
   endedAt: string | null;
   endReason: EndReason | null;
   createdAt: string;
@@ -140,6 +142,7 @@ export class MeetingsStore {
         reapEpoch: 0,
         startedAtMs: null,
         emptySinceMs: null,
+        cancelledAtMs: null,
         endedAt: null,
         endReason: null,
         createdAt: now,
@@ -183,7 +186,11 @@ export class MeetingsStore {
     return m.participants.some((p) => p.connectedAtMs !== null);
   }
 
-  /** A scheduled meeting goes back to idle for its next occurrence, unless `forGood` ends it. */
+  /**
+   * A scheduled meeting goes back to idle for its next occurrence, unless `forGood` ends it or
+   * its calendar event was cancelled while live (`cancelledAtMs` set): then every close ends it
+   * for good with the caller's own end reason.
+   */
   closeMeeting(m: MeetingRecord, reason: EndReason, nowMs: number, forGood = false): void {
     const nowIso = new Date(nowMs).toISOString();
     for (const p of m.participants) {
@@ -191,7 +198,7 @@ export class MeetingsStore {
       p.connectedAtMs = null;
     }
 
-    if (m.kind === 'scheduled' && !forGood) {
+    if (m.kind === 'scheduled' && !forGood && m.cancelledAtMs === null) {
       m.reapEpoch += 1;
       m.livekitRoomName = `m_${m.id}_${m.reapEpoch}`;
       m.status = 'idle';

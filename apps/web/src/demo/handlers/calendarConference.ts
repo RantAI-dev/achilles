@@ -77,6 +77,7 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     reapEpoch: 0,
     startedAtMs: null,
     emptySinceMs: null,
+    cancelledAtMs: null,
     endedAt: null,
     endReason: null,
     createdAt: now,
