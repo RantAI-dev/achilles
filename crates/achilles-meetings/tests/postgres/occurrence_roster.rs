@@ -659,7 +659,9 @@ impl ConferenceProvisioner for PausingProvisioner {
             };
             if !first {
                 self.entered.notify_one();
-                self.release.notified().await;
+                // Bounded so a test that fails before releasing unwinds instead of hanging.
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(30), self.release.notified()).await;
             }
             self.inner.sync_roster(meeting_id, request).await
         })
@@ -711,7 +713,12 @@ async fn two_concurrent_edits_converge_on_the_last_committed_roster() {
         .expect("first sync entered");
 
     // Second edit commits after the first and syncs straight through.
-    invite(&fx, 2, &[fx.attendee, person_b]).await;
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        invite(&fx, 2, &[fx.attendee, person_b]),
+    )
+    .await
+    .expect("second edit finished while the first sync is paused");
     assert!(participants(&fx).await.contains(&person_b));
 
     release.notify_one();
