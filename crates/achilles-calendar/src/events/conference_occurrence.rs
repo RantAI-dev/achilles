@@ -291,7 +291,7 @@ async fn write_exception_conference(
     target: &Value,
 ) -> Result<Uuid, OccWriteError> {
     if let Some(ex) = found {
-        let attendees = fetch_event_attendees(&mut **tx, ex.id).await?;
+        let attendees = fetch_event_attendees(&mut *tx, ex.id).await?;
         let non_org: Vec<Uuid> = attendees
             .iter()
             .filter(|a| a.user_id != ex.organizer_id)
@@ -309,7 +309,7 @@ async fn write_exception_conference(
         return Ok(ex.id);
     }
 
-    let master_attendees = fetch_event_attendees(&mut **tx, master.id).await?;
+    let master_attendees = fetch_event_attendees(&mut *tx, master.id).await?;
     let non_org: Vec<Uuid> = master_attendees
         .iter()
         .filter(|a| a.user_id != master.organizer_id)
