@@ -111,15 +111,15 @@ async fn assert_one_blocked_audit(pool: &PgPool, org_id: Uuid, room_id: Uuid, op
     assert_eq!(rows[0].5["operation"], operation);
 }
 
-type EventSnapshot = Vec<(String, Option<String>)>;
+type EventSnapshot = Vec<(Uuid, String, Option<String>, Option<String>)>;
 
-async fn event_snapshot(pool: &PgPool, org_id: Uuid, ids: &[Uuid]) -> EventSnapshot {
+/// Every event of the organization, so a split or a new changed occurrence shows too.
+async fn event_snapshot(pool: &PgPool, org_id: Uuid) -> EventSnapshot {
     sqlx::query_as(
-        "SELECT title, room_id::text \
-         FROM calendar_events WHERE org_id = $1 AND id = ANY($2) ORDER BY id",
+        "SELECT id, title, room_id::text, rrule \
+         FROM calendar_events WHERE org_id = $1 ORDER BY id",
     )
     .bind(org_id)
-    .bind(ids)
     .fetch_all(pool)
     .await
     .unwrap()
@@ -130,11 +130,10 @@ async fn assert_refused_unchanged_audited_once(
     org_id: Uuid,
     guest: &Caller,
     event_id: Uuid,
-    ids: &[Uuid],
     patch: UpdateEvent,
     room_id: Uuid,
 ) {
-    let before = event_snapshot(&db.pool, org_id, ids).await;
+    let before = event_snapshot(&db.pool, org_id).await;
     let holds_before: i64 =
         sqlx::query_scalar("SELECT count(*) FROM room_bookings WHERE org_id = $1")
             .bind(org_id)
@@ -156,7 +155,7 @@ async fn assert_refused_unchanged_audited_once(
         "guest adding a room must be refused with PermissionDenied, got {result:?}"
     );
     assert_eq!(
-        event_snapshot(&db.pool, org_id, ids).await,
+        event_snapshot(&db.pool, org_id).await,
         before,
         "the refused edit must not change the event"
     );
@@ -183,7 +182,6 @@ async fn guest_adding_a_room_to_a_single_event_is_refused_and_audited_once() {
         org_id,
         &guest,
         event_id,
-        &[event_id],
         room_patch(room_id),
         room_id,
     )
@@ -222,7 +220,6 @@ async fn guest_adding_a_room_to_an_exception_is_refused_and_audited_once() {
         org_id,
         &guest,
         exception.id,
-        &[master_id, exception.id],
         room_patch(room_id),
         room_id,
     )
@@ -246,16 +243,7 @@ async fn guest_adding_a_room_with_scope_all_is_refused_and_audited_once() {
 
     let mut patch = room_patch(room_id);
     patch.edit_scope = Some("all".to_owned());
-    assert_refused_unchanged_audited_once(
-        &db,
-        org_id,
-        &guest,
-        master_id,
-        &[master_id],
-        patch,
-        room_id,
-    )
-    .await;
+    assert_refused_unchanged_audited_once(&db, org_id, &guest, master_id, patch, room_id).await;
     db.finish().await;
 }
 
@@ -276,16 +264,7 @@ async fn guest_adding_a_room_with_scope_this_is_refused_and_audited_once() {
     let mut patch = room_patch(room_id);
     patch.edit_scope = Some("this".to_owned());
     patch.instance_start = Some(K1.to_owned());
-    assert_refused_unchanged_audited_once(
-        &db,
-        org_id,
-        &guest,
-        master_id,
-        &[master_id],
-        patch,
-        room_id,
-    )
-    .await;
+    assert_refused_unchanged_audited_once(&db, org_id, &guest, master_id, patch, room_id).await;
     db.finish().await;
 }
 
@@ -306,16 +285,7 @@ async fn guest_adding_a_room_with_scope_following_is_refused_and_audited_once() 
     let mut patch = room_patch(room_id);
     patch.edit_scope = Some("following".to_owned());
     patch.instance_start = Some(K2.to_owned());
-    assert_refused_unchanged_audited_once(
-        &db,
-        org_id,
-        &guest,
-        master_id,
-        &[master_id],
-        patch,
-        room_id,
-    )
-    .await;
+    assert_refused_unchanged_audited_once(&db, org_id, &guest, master_id, patch, room_id).await;
     db.finish().await;
 }
 
