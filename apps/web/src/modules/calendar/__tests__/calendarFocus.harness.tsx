@@ -64,10 +64,13 @@ export interface MountOptions {
   eventsById?: Record<string, Record<string, unknown> | null>;
   capabilities?: string[];
   handlers?: Record<string, Handler>;
+  /** Held by tests that refetch a query with changed data while a dialog is open. */
+  queryClient?: QueryClient;
 }
 
 /** Mounts the Calendar with the caller and two other people in the directory, and no teams. */
 export function mountCalendar(opts: MountOptions = {}) {
+  const queryClient = opts.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls: Call[] = [];
   const me = {
     ...ME,
@@ -116,7 +119,7 @@ export function mountCalendar(opts: MountOptions = {}) {
   };
   const runtime = createAppRuntime(API_ONLY, null, { fetch, migrated: ['calendar', 'calendar.settings', 'contacts', 'teams', 'chat'] });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
         <TooltipProvider>
           <CalendarModule />
@@ -124,7 +127,7 @@ export function mountCalendar(opts: MountOptions = {}) {
       </SessionGate>
     </QueryClientProvider>
   );
-  return { calls };
+  return { calls, queryClient };
 }
 
 /** Waits for the shell, then pins the primary zone to UTC so the fixture times read as written. */
