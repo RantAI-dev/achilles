@@ -3,7 +3,7 @@
 // today must still be pickable.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { createAppRuntime } from '../../../api/runtime';
@@ -99,5 +99,26 @@ describe('the meeting date picker minimum', () => {
     expect(dayCell('10').className).toContain('pointer-events-none');
     expect(dayCell('11').className).not.toContain('pointer-events-none');
     expect(dayCell('12').className).not.toContain('pointer-events-none');
+  });
+
+  it('moves the minimum over at the zone midnight while open', async () => {
+    // The shim wraps the interval's creation, so the mounted tick runs at 20 ms in the test.
+    const realSetInterval = window.setInterval.bind(window);
+    window.setInterval = ((fn: () => void, ms: number) =>
+      realSetInterval(fn, ms === 60_000 ? 20 : ms)) as typeof window.setInterval;
+    try {
+      // 07:55Z is 23:55 on 11 Dec in Los Angeles: the 11th is still open. At 08:05Z it closes.
+      setSystemTime(new Date('2026-12-12T07:55:00.000Z'));
+      mountFields();
+      const user = userEvent.setup();
+      await user.click(await screen.findByLabelText('Meeting date'));
+      expect(await screen.findByText('December 2026')).toBeTruthy();
+      expect(dayCell('11').className).not.toContain('pointer-events-none');
+
+      setSystemTime(new Date('2026-12-12T08:05:00.000Z'));
+      await waitFor(() => expect(dayCell('11').className).toContain('pointer-events-none'), { timeout: 4000 });
+    } finally {
+      window.setInterval = realSetInterval;
+    }
   });
 });
