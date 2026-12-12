@@ -938,3 +938,45 @@ async fn guest_series_rebuild_refusal_over_http_names_the_rebooking() {
     assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 1);
     db.finish().await;
 }
+
+/// The pinned ordering: an unreadable path id or body still gets the guest 403 (audited for
+/// a room) before the 400, while a well-formed patch is judged by the service above.
+#[tokio::test]
+async fn guest_patch_guard_ordering_is_kept_for_unreadable_requests() {
+    let db = TestDb::new().await;
+    assert_eq!(
+        db.run(&["migrate"]).status.code(),
+        Some(0),
+        "migrate failed"
+    );
+    let (p, auth_svc) = guest_patch_setup(&db).await;
+    let event_id = booked_single_event(&p, &db.pool).await;
+    let guest_cookie = demote_and_sign_in(&p, &db.pool, &auth_svc).await;
+
+    let res = request(
+        &p.app,
+        &guest_cookie,
+        "PATCH",
+        "/v1/calendar/events/%FF",
+        Some(json!({ "roomId": p.room_a.to_string() })),
+    )
+    .await;
+    let (status, body) = error_body(res).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "permission_denied");
+    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 1);
+
+    let res = request(
+        &p.app,
+        &guest_cookie,
+        "PATCH",
+        &format!("/v1/calendar/events/{event_id}"),
+        Some(json!({ "editScope": 7, "layer": "rooms" })),
+    )
+    .await;
+    let (status, body) = error_body(res).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "permission_denied");
+    assert_eq!(blocked_audit_count(&db.pool, p.org_id).await, 2);
+    db.finish().await;
+}

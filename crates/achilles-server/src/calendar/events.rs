@@ -351,8 +351,10 @@ pub(crate) struct PatchEventRequest {
     pub instance_start: Option<String>,
 }
 
-/// Inspects raw JSON for guest restrictions before typed deserialization, validation or path
-/// parsing.
+/// Inspects raw JSON for guest restrictions. Create runs it before deserialization, so a
+/// booking attempt is refused before any field is read. Update runs it only when the path
+/// id or body cannot be read at all (the pinned 403-before-400 ordering); a well-formed
+/// patch goes to the service, which judges it once against the stored values.
 async fn guard_guest_event_json(
     state: &OrgState,
     caller: &Caller,
@@ -573,19 +575,23 @@ pub(crate) async fn patch_event(
         Ok(v) => v,
         Err(err) => return err.into_response(),
     };
-    if let Err(resp) = guard_guest_event_json(&state, &caller, &val, "event_update").await {
-        return resp;
-    }
-
     let raw_id = super::raw_segment(&uri, "/v1/calendar/events/");
-    let event_id = match parse_path_uuid("eventId", raw_id) {
-        Ok(id) => id,
-        Err(err) => return ApiError::from(err).into_response(),
-    };
-
-    let req: PatchEventRequest = match deserialize_value(val) {
-        Ok(r) => r,
-        Err(err) => return err.into_response(),
+    let path_result = parse_path_uuid("eventId", raw_id);
+    let req_result = deserialize_value::<PatchEventRequest>(val.clone());
+    let (event_id, req) = match (path_result, req_result) {
+        (Ok(event_id), Ok(req)) => (event_id, req),
+        (Err(err), _) => {
+            if let Err(resp) = guard_guest_event_json(&state, &caller, &val, "event_update").await {
+                return resp;
+            }
+            return ApiError::from(err).into_response();
+        }
+        (_, Err(err)) => {
+            if let Err(resp) = guard_guest_event_json(&state, &caller, &val, "event_update").await {
+                return resp;
+            }
+            return err.into_response();
+        }
     };
 
     let service = state.event_service();
