@@ -145,13 +145,18 @@ pub(super) async fn update_master_all(
     };
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     if caller.is_guest() && diff.books_new_slot() {
-        // Only a rebuild over live exceptions books a released slot again; a plain move
-        // of the whole series is an ordinary blocked booking.
-        return Err(if has_live_exception {
-            EditErr::GuestRoomRebooked(valid.room_id)
-        } else {
-            EditErr::GuestRoomBlocked(valid.room_id)
-        });
+        // The rebooking message fits only when the edit itself books nothing new: no time,
+        // rule or room change, so a new slot can only be one the rebuild released.
+        return Err(
+            if !timing_changed(master, &valid)
+                && next_rrule_str == master.rrule
+                && valid.room_id == existing_values.room_id
+            {
+                EditErr::GuestRoomRebooked(valid.room_id)
+            } else {
+                EditErr::GuestRoomBlocked(valid.room_id)
+            },
+        );
     }
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
@@ -577,11 +582,16 @@ pub(super) async fn update_master_following(
     );
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     if caller.is_guest() && diff.books_new_slot() {
-        return Err(if has_later_exception {
-            EditErr::GuestRoomRebooked(valid.room_id)
-        } else {
-            EditErr::GuestRoomBlocked(valid.room_id)
-        });
+        return Err(
+            if !timing_changed_from_existing(&base_values, &valid)
+                && patch.rrule.is_none()
+                && valid.room_id == base_values.room_id
+            {
+                EditErr::GuestRoomRebooked(valid.room_id)
+            } else {
+                EditErr::GuestRoomBlocked(valid.room_id)
+            },
+        );
     }
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
@@ -879,6 +889,17 @@ pub(super) fn attendees_differ(next: &[Uuid], existing: &[Uuid]) -> bool {
     let next_set: HashSet<Uuid> = next.iter().copied().collect();
     let old_set: HashSet<Uuid> = existing.iter().copied().collect();
     next_set != old_set
+}
+
+/// The `timing_changed` fields against occurrence-shifted existing values: a `following`
+/// edit has no occurrence row to compare against, only the shifted base values.
+fn timing_changed_from_existing(existing: &ExistingEventValues, valid: &ValidatedEvent) -> bool {
+    existing.is_all_day != valid.is_all_day
+        || existing.start_local != valid.start_local
+        || existing.time_zone != valid.time_zone
+        || existing.duration_minutes != valid.duration_minutes
+        || existing.start_on != valid.start_on
+        || existing.end_on != valid.end_on
 }
 
 fn validated_matches_existing(valid: &ValidatedEvent, existing: &ExistingEventValues) -> bool {
