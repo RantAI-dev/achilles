@@ -239,6 +239,19 @@ async fn effects(pool: &PgPool, job_id: Uuid) -> i64 {
         .unwrap()
 }
 
+/// `run_at - updated_at` in seconds: `run_at` counts from `clock_timestamp()` when the retry was
+/// written and `updated_at` is `now()` when the claim began, so this is the handler's run time
+/// plus its backoff, whatever happens after the write.
+async fn retry_delay_secs(pool: &PgPool, id: Uuid) -> f64 {
+    sqlx::query_scalar(
+        "SELECT extract(epoch FROM run_at - updated_at)::float8 FROM scheduled_jobs WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 /// `(status, attempts, last_error is set, run_at - now() in seconds)`.
 async fn job_state(pool: &PgPool, id: Uuid) -> (String, i32, bool, f64) {
     sqlx::query_as(
@@ -431,10 +444,20 @@ async fn a_retry_waits_its_backoff_from_when_the_handler_finished() {
         run_due_job(&db.pool, &reg).await.unwrap(),
         Some(JobOutcome::Retried)
     );
-    let (status, attempts, _, wait) = job_state(&db.pool, job).await;
+    let (status, attempts, _, _) = job_state(&db.pool, job).await;
     assert_eq!((status.as_str(), attempts), ("pending", 1));
-    // Measured from the claim instead, the 1 s backoff would already be over.
-    assert!(wait > 0.5, "the retry is due {wait} s from now");
+    // The stored pair reads run time plus backoff: the 1.5 s sleep plus 1 s. Measured from the
+    // claim instead it would read exactly 1 s, and with no backoff about 1.5 s; both stay under
+    // 2 s, on any machine.
+    let delay_secs = retry_delay_secs(&db.pool, job).await;
+    assert!(delay_secs > 2.0, "the retry delay is {delay_secs} s");
+    // The retry is due about a second after the write; a loaded machine can pass that before the
+    // next claim, so hold it back before expecting no due job.
+    sqlx::query("UPDATE scheduled_jobs SET run_at = now() + interval '1 hour' WHERE id = $1")
+        .bind(job)
+        .execute(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(run_due_job(&db.pool, &reg).await.unwrap(), None);
     db.finish().await;
 }
@@ -477,16 +500,24 @@ async fn a_handler_past_its_time_limit_is_retried_with_backoff() {
         ("test.dropped_sql", Act::DroppedInSql),
     ]);
 
-    for job in [outside, inside, dropped] {
+    // The stored delay is run time plus the 1 s backoff. Each handler's run time has a floor
+    // (its time limit plus the drop grace, its statement timeout, or its sleep plus its
+    // statement timeout), and each bound below sits half a second under the delay that floor
+    // implies; with no backoff the delay would read the run time alone, under that bound.
+    for (job, min_delay_secs) in [(outside, 2.5), (inside, 1.5), (dropped, 3.0)] {
         let started = std::time::Instant::now();
         assert_eq!(
             run_due_job(&db.pool, &reg).await.unwrap(),
             Some(JobOutcome::Retried)
         );
         assert!(started.elapsed() < Duration::from_secs(5));
-        let (status, attempts, _, wait) = job_state(&db.pool, job).await;
+        let (status, attempts, _, _) = job_state(&db.pool, job).await;
         assert_eq!((status.as_str(), attempts), ("pending", 1));
-        assert!(wait > 0.5, "the retry is due {wait} s from now");
+        let delay_secs = retry_delay_secs(&db.pool, job).await;
+        assert!(
+            delay_secs > min_delay_secs,
+            "the retry delay is {delay_secs} s"
+        );
     }
     // Recorded on the claim, not after losing it, so the message is the handler's own.
     let error = last_error(&db.pool, outside).await;

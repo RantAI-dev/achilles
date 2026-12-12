@@ -284,10 +284,21 @@ async fn a_handler_error_schedules_a_retry_and_sends_nothing() {
             .progressed()
     );
     assert!(fanout.take().is_empty());
+    let (status, attempts, mode, _) = row_state(&db.pool, ev.id).await;
     assert_eq!(
-        row_state(&db.pool, ev.id).await,
-        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+        (status.as_str(), attempts, mode.as_str()),
+        ("pending", 1, "aggregate")
     );
+    // The dispatcher writes both times from one `now()`, so this is its backoff on any machine.
+    let backoff_secs: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM available_at - updated_at)::float8 \
+         FROM outbox_events WHERE id = $1",
+    )
+    .bind(ev.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(backoff_secs, 1.0);
     db.finish().await;
 }
 
