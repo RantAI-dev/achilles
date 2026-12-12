@@ -375,10 +375,12 @@ impl MeetingOpenCheck<PgConnection> for PgMeetingOpenCheck {
             .fetch_optional(&mut *conn)
             .await
             .map_err(db_err)?;
-            Ok(maybe_row.is_some_and(|row| {
-                row.try_get::<String, _>("status").unwrap_or_default() != "ended"
-                    && !row.try_get::<bool, _>("cancelled_stamp").unwrap_or(true)
-            }))
+            let Some(row) = maybe_row else {
+                return Ok(false);
+            };
+            let status: String = row.try_get("status").map_err(db_err)?;
+            let cancelled_stamp: bool = row.try_get("cancelled_stamp").map_err(db_err)?;
+            Ok(status != "ended" && !cancelled_stamp)
         })
     }
 }

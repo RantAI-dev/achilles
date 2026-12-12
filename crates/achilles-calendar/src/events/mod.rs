@@ -5,6 +5,7 @@ mod conference_link;
 mod conference_occurrence;
 pub mod error;
 mod linked_meeting;
+pub(crate) mod meeting_notice;
 pub mod queries;
 pub mod recurrence;
 pub mod retry;

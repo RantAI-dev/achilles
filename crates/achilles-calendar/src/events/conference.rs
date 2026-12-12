@@ -2,16 +2,18 @@
 //! post-commit lifecycle sync for Achilles-linked calendar events.
 
 use achilles_contacts::{Caller, ContactsError};
-use achilles_core::meetings::{ConferenceLink, ConferenceProvisioner, ProvisionConferenceRequest};
+use achilles_core::meetings::{ConferenceLink, MeetingEnd, ProvisionConferenceRequest};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::conference_link::{clear_series_conference_for_meeting, store_series_conference};
 use super::error::CalendarError;
-use super::recurrence::{fetch_addressed_series_id, fetch_series_exceptions_for_update};
-use super::series_meetings::{
-    MeetingSync, SeriesFollowUps, read_family, run_series_follow_ups, sync_meeting_after_commit,
+use super::meeting_notice::{
+    PendingNotice, cancel_not_stored_notice, deliver_not_stored, insert_pending_notices,
+    try_pending_notices,
 };
+use super::recurrence::{fetch_addressed_series_id, fetch_series_exceptions_for_update};
+use super::series_meetings::{MeetingSync, SeriesFollowUps, read_family, run_series_follow_ups};
 use super::service::EventService;
 use super::store::{
     EventRow, fetch_event_attendees, fetch_event_row, is_team_member, load_caller_tz,
@@ -46,26 +48,6 @@ fn achilles_conference_value(link: &ConferenceLink) -> Value {
         "meetingId": link.meeting_id.to_string(),
         "joinUrl": link.join_url,
     })
-}
-
-pub(crate) async fn cancel_quietly(
-    provisioner: &dyn ConferenceProvisioner,
-    org_id: Uuid,
-    meeting_id: Uuid,
-) {
-    if let Err(err) = provisioner.cancel(org_id, meeting_id).await {
-        tracing::error!(meeting_id = %meeting_id, error = %err, "calendar conference cancel failed");
-    }
-}
-
-pub(crate) async fn event_cancelled_quietly(
-    provisioner: &dyn ConferenceProvisioner,
-    org_id: Uuid,
-    meeting_id: Uuid,
-) {
-    if let Err(err) = provisioner.event_cancelled(org_id, meeting_id).await {
-        tracing::error!(meeting_id = %meeting_id, error = %err, "calendar conference event-cancelled call failed");
-    }
 }
 
 /// Applies item-27 rules before inserting the new master of a `following` split at `k > 0`.
@@ -204,7 +186,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         Ok(tx) => tx,
         Err(err) => {
             tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference tx begin failed");
-            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }
     };
@@ -213,13 +195,13 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         Ok(None) => {
             let _ = tx.rollback().await;
             tracing::error!(new_master_id = %new_master_id, error = "event not found", "calendar split conference locked read failed");
-            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }
         Err(err) => {
             let _ = tx.rollback().await;
             tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference locked read failed");
-            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }
     };
@@ -228,7 +210,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
     {
         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference exceptions read failed");
         let _ = tx.rollback().await;
-        cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+        deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
         return false;
     }
 
@@ -236,7 +218,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         let already_held = achilles_meeting_id(locked.conference.as_ref()) == Some(link.meeting_id);
         let _ = tx.rollback().await;
         if !already_held {
-            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
         }
         return false;
     }
@@ -253,7 +235,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
     {
         let _ = tx.rollback().await;
         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference store failed");
-        cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+        deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
         return false;
     }
 
@@ -262,33 +244,44 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         Err(err) => {
             let _ = tx.rollback().await;
             tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference attendee read failed");
-            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }
     };
     let current_roster = family.meeting_roster(link.meeting_id).unwrap_or_default();
+    // The store's notice and the pending NotStored cancellation ride in this
+    // transaction, after the store itself.
+    let store_notice = PendingNotice::none(
+        link.meeting_id,
+        (locked.title != step1_title || current_roster != step1_attendees).then(|| MeetingSync {
+            meeting_id: link.meeting_id,
+            master_id: new_master_id,
+            owner_event_id: new_master_id,
+            organizer_id: locked.organizer_id,
+            title: locked.title.clone(),
+            attendee_ids: current_roster,
+        }),
+    );
+    let store_notices = [store_notice];
+    if let Err(err) = insert_pending_notices(&mut tx, caller.org_id, &store_notices).await {
+        let _ = tx.rollback().await;
+        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference notice insert failed");
+        deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
+        return false;
+    }
+    if let Err(err) = cancel_not_stored_notice(&mut tx, caller.org_id, link.meeting_id).await {
+        let _ = tx.rollback().await;
+        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference notice cancel failed");
+        deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
+        return false;
+    }
     if let Err(err) = tx.commit().await {
         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference commit failed");
-        cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+        deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
         return false;
     }
 
-    if locked.title != step1_title || current_roster != step1_attendees {
-        sync_meeting_after_commit(
-            svc,
-            caller.org_id,
-            &MeetingSync {
-                meeting_id: link.meeting_id,
-                master_id: new_master_id,
-                owner_event_id: new_master_id,
-                organizer_id: locked.organizer_id,
-                title: locked.title.clone(),
-                attendee_ids: current_roster,
-            },
-        )
-        .await;
-    }
-
+    try_pending_notices(svc, caller.org_id, &store_notices).await;
     true
 }
 
@@ -366,7 +359,7 @@ impl EventService {
         let Some(locked) = fetch_event_row(&mut tx, caller.org_id, event_id, true).await? else {
             tx.rollback().await?;
             if !step1_held {
-                cancel_quietly(&*self.conference, caller.org_id, link.meeting_id).await;
+                deliver_not_stored(self, caller.org_id, link.meeting_id).await;
             }
             return Err(ContactsError::NotFound.into());
         };
@@ -378,7 +371,7 @@ impl EventService {
                 achilles_meeting_id(locked.conference.as_ref()) == Some(link.meeting_id);
             tx.rollback().await?;
             if !already_held {
-                cancel_quietly(&*self.conference, caller.org_id, link.meeting_id).await;
+                deliver_not_stored(self, caller.org_id, link.meeting_id).await;
             }
             return Err(
                 ContactsError::Conflict("Event can no longer attach an Achilles meeting.").into(),
@@ -390,7 +383,7 @@ impl EventService {
         if !same_as_step1 && !same_as_new {
             tx.rollback().await?;
             if !step1_held {
-                cancel_quietly(&*self.conference, caller.org_id, link.meeting_id).await;
+                deliver_not_stored(self, caller.org_id, link.meeting_id).await;
             }
             return Err(
                 ContactsError::Conflict("Event conference was modified concurrently.").into(),
@@ -418,23 +411,27 @@ impl EventService {
 
         let family = read_family(&mut tx, caller.org_id, event_id).await?;
         let current_roster = family.meeting_roster(link.meeting_id).unwrap_or_default();
-        tx.commit().await?;
-
-        if locked.title != step1_title || current_roster != step1_attendees {
-            sync_meeting_after_commit(
-                self,
-                caller.org_id,
-                &MeetingSync {
+        // The store's notice and the pending NotStored cancellation ride in
+        // this transaction, after the store itself.
+        let store_notice = PendingNotice::none(
+            link.meeting_id,
+            (locked.title != step1_title || current_roster != step1_attendees).then(|| {
+                MeetingSync {
                     meeting_id: link.meeting_id,
                     master_id: event_id,
                     owner_event_id: event_id,
                     organizer_id: locked.organizer_id,
                     title: locked.title.clone(),
                     attendee_ids: current_roster,
-                },
-            )
-            .await;
-        }
+                }
+            }),
+        );
+        let store_notices = [store_notice];
+        insert_pending_notices(&mut tx, caller.org_id, &store_notices).await?;
+        cancel_not_stored_notice(&mut tx, caller.org_id, link.meeting_id).await?;
+        tx.commit().await?;
+
+        try_pending_notices(self, caller.org_id, &store_notices).await;
 
         let mut conn = self.pool.acquire().await?;
         let caller_tz = load_caller_tz(&mut conn, caller.org_id, caller.user_id).await?;
@@ -514,6 +511,7 @@ impl EventService {
         }
 
         let meeting_id = achilles_meeting_id(row.conference.as_ref());
+        let mut removal_notice: Option<PendingNotice> = None;
         if let Some(meeting_id) = meeting_id {
             clear_series_conference_for_meeting(&mut tx, caller.org_id, event_id, meeting_id)
                 .await?;
@@ -527,11 +525,14 @@ impl EventService {
                     json!({ "meetingId": meeting_id.to_string() }),
                 )
                 .await?;
+
+            removal_notice = Some(PendingNotice::ended(meeting_id, MeetingEnd::LinkRemoved));
+            insert_pending_notices(&mut tx, caller.org_id, removal_notice.as_slice()).await?;
         }
 
         tx.commit().await?;
-        if let Some(meeting_id) = meeting_id {
-            cancel_quietly(&*self.conference, caller.org_id, meeting_id).await;
+        if let Some(notice) = &removal_notice {
+            try_pending_notices(self, caller.org_id, std::slice::from_ref(notice)).await;
         }
         Ok(())
     }

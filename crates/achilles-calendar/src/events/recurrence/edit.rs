@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::super::conference::{PostCommitConference, run_post_commit_conference};
 use super::super::conference_link::strip_achilles_conference_for_ooo;
 use super::super::error::CalendarError;
+use super::super::meeting_notice::insert_pending_notices;
 use super::super::rrule::{index_of_instance_key, parse_rule};
 use super::super::series_meetings;
 use super::super::service::{EventService, GuestEventBlock};
@@ -172,8 +173,12 @@ pub(crate) async fn update_once(
                 PostCommitConference::ProvisionSplit { new_master_id } => Some(new_master_id),
                 _ => None,
             };
+            let derived = series_meetings::compare(&series_before, &series_after);
+            // The notices are durable rows in this transaction; a rollback
+            // leaves none, and the try after the commit cancels each that lands.
+            insert_pending_notices(&mut tx, caller.org_id, &derived.notices).await?;
             let follow_up = PostCommitConference::Series {
-                follow_up: series_meetings::compare(&series_before, &series_after),
+                follow_up: derived,
                 provision_split,
             };
             tx.commit().await?;

@@ -12,8 +12,12 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::conference::{achilles_meeting_id, cancel_quietly};
+use super::conference::achilles_meeting_id;
 use super::error::CalendarError;
+use super::meeting_notice::{
+    PendingNotice, cancel_not_stored_notice, deliver_not_stored, insert_pending_notices,
+    try_pending_notices,
+};
 use super::recurrence::edit::single_wanted_hold;
 use super::recurrence::edit_master::{find_occurrence_by_key, shifted_occurrence_view};
 use super::recurrence::holds::{
@@ -26,10 +30,7 @@ use super::recurrence::{
 };
 use super::retry::with_tx_retry;
 use super::rrule::Occurrence;
-use super::series_meetings::{
-    MeetingSync, SeriesFollowUps, compare, read_family, run_series_follow_ups,
-    sync_meeting_after_commit,
-};
+use super::series_meetings::{MeetingSync, compare, read_family, sync_meeting_after_commit};
 use super::service::EventService;
 use super::store::{
     EventRow, fetch_event_attendees, fetch_event_row, is_team_member, load_caller_tz,
@@ -66,8 +67,9 @@ enum StoreOutcome {
 
 struct StoredOutcome {
     event: CalendarEvent,
-    follow_up: SeriesFollowUps,
-    own_sync: Option<MeetingSync>,
+    /// The notices inserted in the store transaction (the derived follow-ups
+    /// plus this store's own), to try once after the commit.
+    notices: Vec<PendingNotice>,
     /// The meeting the stored link names: this call's own provisioned meeting, or
     /// the series meeting that won under the lock.
     target_meeting_id: Uuid,
@@ -517,7 +519,7 @@ impl EventService {
         crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_id).await?;
 
         let after = read_family(&mut tx, caller.org_id, master_id).await?;
-        let own_sync = if is_own {
+        let own_sync: Option<MeetingSync> = if is_own {
             after
                 .meeting_details(target_meeting_id)
                 .and_then(|(organizer_id, title, roster)| {
@@ -541,12 +543,16 @@ impl EventService {
         let ev = load_event_by_id(&mut tx, caller.org_id, stored_id, &caller_tz)
             .await?
             .ok_or(ContactsError::NotFound)?;
-        let follow_up = compare(&before, &after);
+        // The store's own notice rides in this transaction after the store,
+        // with the pending NotStored cancellation of the stored meeting.
+        let mut notices = compare(&before, &after).notices;
+        notices.push(PendingNotice::none(target_meeting_id, own_sync));
+        insert_pending_notices(&mut tx, caller.org_id, &notices).await?;
+        cancel_not_stored_notice(&mut tx, caller.org_id, target_meeting_id).await?;
         tx.commit().await?;
         Ok(StoreOutcome::Stored(StoredOutcome {
             event: ev,
-            follow_up,
-            own_sync,
+            notices,
             target_meeting_id,
         }))
     }
@@ -603,9 +609,18 @@ impl EventService {
                         attendee_ids: Vec::new(),
                     },
                 )
-                .await;
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        meeting_id = %meeting_id,
+                        event_id = %chosen_id,
+                        error = %err,
+                        "calendar conference roster sync failed"
+                    );
+                })
+                .ok();
             }
-            None => cancel_quietly(&*self.conference, org_id, meeting_id).await,
+            None => deliver_not_stored(self, org_id, meeting_id).await,
         }
     }
 }
@@ -634,7 +649,7 @@ impl EventService {
                     .await
                 {
                     Ok(StoreOutcome::Stored(stored)) => {
-                        run_series_follow_ups(self, caller.org_id, &stored.follow_up).await;
+                        try_pending_notices(self, caller.org_id, &stored.notices).await;
                         return Ok(stored.event);
                     }
                     Ok(StoreOutcome::Adopted(ev)) => return Ok(ev),
@@ -688,10 +703,7 @@ impl EventService {
                         )
                         .await;
                     }
-                    run_series_follow_ups(self, caller.org_id, &stored.follow_up).await;
-                    if let Some(sync) = &stored.own_sync {
-                        sync_meeting_after_commit(self, caller.org_id, sync).await;
-                    }
+                    try_pending_notices(self, caller.org_id, &stored.notices).await;
                     return Ok(stored.event);
                 }
                 Ok(StoreOutcome::Adopted(ev)) => {

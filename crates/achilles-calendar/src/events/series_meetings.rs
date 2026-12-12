@@ -8,13 +8,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use achilles_core::meetings::ProvisionConferenceRequest;
+use achilles_core::meetings::{ConferenceError, MeetingEnd, ProvisionConferenceRequest};
 use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::conference::{cancel_quietly, event_cancelled_quietly};
 use super::conference_link::{achilles_meeting_id, is_own_link};
+use super::meeting_notice::{PendingNotice, try_pending_notices};
 use super::service::EventService;
 
 const MAX_SYNC_ROUNDS: usize = 5;
@@ -30,13 +30,12 @@ pub(crate) struct MeetingSync {
     pub attendee_ids: Vec<Uuid>,
 }
 
-/// The post-commit conference calls one calendar write derived: removals and whole-event
-/// cancels first, then roster syncs. Run in that order; one failure never stops the next.
+/// The durable notices one calendar write derived: verdict notices (removals
+/// and whole-event cancels) first, then roster syncs. The writer inserts them
+/// in its transaction before commit and tries them after it, in this order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SeriesFollowUps {
-    pub cancels: Vec<Uuid>,
-    pub event_cancelled: Vec<Uuid>,
-    pub syncs: Vec<MeetingSync>,
+    pub notices: Vec<PendingNotice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,21 +254,25 @@ impl FamilySnapshot {
     }
 }
 
-/// Derives the post-commit calls from a before/after pair. Nothing changed sends nothing,
-/// so a no-op write never syncs. A meeting that survives is synced when its roster or
-/// title changed, and also whenever its computed roster differs from its owner's own
-/// attendees (the union holds one-occurrence people), which heals a series whose last
-/// sync failed or predates the union rule. A meeting that disappears is cancelled only
-/// when a row that named it still stands (its link was dropped or replaced); when every
-/// naming row was cancelled or deleted, or the master itself was cancelled, it has ended
-/// with its event. Meetings named only by cancelled rows never appear here, so a link
-/// rewritten on a tombstone alone leads to no call at all.
+/// Derives the durable notices from a before/after pair. Nothing changed sends nothing,
+/// so a no-op write never syncs. A meeting that survives gets a sync notice when its
+/// roster or title changed, and also whenever its computed roster differs from its
+/// owner's own attendees (the union holds one-occurrence people), which heals a
+/// series whose last sync failed or predates the union rule. A meeting that
+/// disappears gets a link-removed notice only when a row that named it still stands
+/// (its link was dropped or replaced); when every naming row was cancelled or
+/// deleted, or the master itself was cancelled, it has ended with its event and gets
+/// an event-cancelled notice carrying the before snapshot's roster (without the
+/// organizer), so a late delivery still evicts people the cancel write removed.
+/// Meetings named only by cancelled rows never appear here, so a link rewritten on
+/// a tombstone alone leads to no notice at all.
 pub(crate) fn compare(before: &FamilySnapshot, after: &FamilySnapshot) -> SeriesFollowUps {
     if before.rows == after.rows && before.attendees == after.attendees {
         return SeriesFollowUps::default();
     }
 
-    let mut follow = SeriesFollowUps::default();
+    let mut verdicts: Vec<PendingNotice> = Vec::new();
+    let mut syncs: Vec<PendingNotice> = Vec::new();
     for (meeting_id, old) in &before.meetings {
         match after.meetings.get(meeting_id) {
             Some(current) => {
@@ -277,14 +280,14 @@ pub(crate) fn compare(before: &FamilySnapshot, after: &FamilySnapshot) -> Series
                     || current.title != old.title
                     || current.roster != current.owner_attendees
                 {
-                    follow.syncs.push(MeetingSync {
+                    syncs.push(PendingNotice::sync(MeetingSync {
                         meeting_id: *meeting_id,
                         master_id: after.master_id,
                         owner_event_id: current.owner_event_id,
                         organizer_id: current.organizer_id,
                         title: current.title.clone(),
                         attendee_ids: current.roster.clone(),
-                    });
+                    }));
                 }
             }
             None => {
@@ -294,32 +297,31 @@ pub(crate) fn compare(before: &FamilySnapshot, after: &FamilySnapshot) -> Series
                         .iter()
                         .all(|id| after.rows.get(id).is_none_or(|row| row.cancelled));
                 if ended_with_event {
-                    follow.event_cancelled.push(*meeting_id);
+                    verdicts.push(PendingNotice::ended(
+                        *meeting_id,
+                        MeetingEnd::EventCancelled {
+                            last_attendee_ids: Some(old.roster.clone()),
+                        },
+                    ));
                 } else {
-                    follow.cancels.push(*meeting_id);
+                    verdicts.push(PendingNotice::ended(*meeting_id, MeetingEnd::LinkRemoved));
                 }
             }
         }
     }
-    follow
+    let mut notices = verdicts;
+    notices.extend(syncs);
+    SeriesFollowUps { notices }
 }
 
-/// Runs the derived calls after commit: cancels and event-cancels first, then syncs.
-/// Failures are logged and never stop the next call or fail the request.
+/// Tries the derived notices once after the commit that inserted their rows.
+/// Failures are logged and never stop the next notice or fail the request.
 pub(crate) async fn run_series_follow_ups(
     svc: &EventService,
     org_id: Uuid,
     follow_up: &SeriesFollowUps,
 ) {
-    for meeting_id in &follow_up.cancels {
-        cancel_quietly(&*svc.conference, org_id, *meeting_id).await;
-    }
-    for meeting_id in &follow_up.event_cancelled {
-        event_cancelled_quietly(&*svc.conference, org_id, *meeting_id).await;
-    }
-    for sync in &follow_up.syncs {
-        sync_meeting_after_commit(svc, org_id, sync).await;
-    }
+    try_pending_notices(svc, org_id, &follow_up.notices).await;
 }
 
 /// Reads title and roster again after commit, calls the port, then reads again and repeats
@@ -327,22 +329,25 @@ pub(crate) async fn run_series_follow_ups(
 /// converge on the last committed roster. The connection is released before each port call.
 /// The add paths resync with this same loop when the roster they read inside their
 /// transaction differs from the one already provisioned: a snapshot taken under the lock
-/// goes stale the moment the transaction commits, and a later edit must win.
+/// goes stale the moment the transaction commits, and a later edit must win. A port or
+/// read failure is returned so the caller can leave the durable notice for the job
+/// runner; a meeting that is no longer linked stops the loop successfully, because
+/// the write that unlinked it carries its own notice.
 pub(crate) async fn sync_meeting_after_commit(
     svc: &EventService,
     org_id: Uuid,
     entry: &MeetingSync,
-) {
+) -> Result<(), ConferenceError> {
     let mut sent: Option<(String, Vec<Uuid>)> = None;
     for _ in 0..MAX_SYNC_ROUNDS {
-        let Some((organizer_id, title, roster)) = read_current(svc, org_id, entry).await else {
-            break;
+        let Some((organizer_id, title, roster)) = read_current(svc, org_id, entry).await? else {
+            return Ok(());
         };
         if sent
             .as_ref()
             .is_some_and(|(sent_title, sent_roster)| *sent_title == title && *sent_roster == roster)
         {
-            break;
+            return Ok(());
         }
         let request = ProvisionConferenceRequest {
             org_id,
@@ -351,65 +356,49 @@ pub(crate) async fn sync_meeting_after_commit(
             title: title.clone(),
             attendee_user_ids: roster.clone(),
         };
-        match svc.conference.sync_roster(entry.meeting_id, request).await {
-            Ok(()) => sent = Some((title, roster)),
-            Err(err) => {
-                tracing::error!(
-                    meeting_id = %entry.meeting_id,
-                    master_id = %entry.master_id,
-                    error = %err,
-                    "calendar conference roster sync failed"
-                );
-                break;
-            }
-        }
+        svc.conference
+            .sync_roster(entry.meeting_id, request)
+            .await?;
+        sent = Some((title, roster));
     }
+    Err(ConferenceError::Internal(
+        "calendar conference roster sync did not converge".to_owned(),
+    ))
 }
 
 /// The meeting's current title and roster, or `None` when the sync must stop without a
 /// call: the owning row is gone, cancelled, or no longer stores the meeting, or the
-/// master is cancelled. The pooled connection is dropped before this returns.
+/// master is cancelled. The pooled connection is dropped before this returns. A
+/// failed read is an error, so the durable notice stays for the job runner.
 async fn read_current(
     svc: &EventService,
     org_id: Uuid,
     entry: &MeetingSync,
-) -> Option<(Uuid, String, Vec<Uuid>)> {
-    let mut conn = match svc.pool.acquire().await {
-        Ok(conn) => conn,
-        Err(err) => {
-            tracing::error!(
-                meeting_id = %entry.meeting_id,
-                error = %err,
-                "calendar conference sync read failed"
-            );
-            return None;
-        }
-    };
-    let snapshot = match read_family(&mut conn, org_id, entry.master_id).await {
-        Ok(snapshot) => snapshot,
-        Err(err) => {
-            tracing::error!(
-                meeting_id = %entry.meeting_id,
-                master_id = %entry.master_id,
-                error = %err,
-                "calendar conference sync read failed"
-            );
-            return None;
-        }
-    };
+) -> Result<Option<(Uuid, String, Vec<Uuid>)>, ConferenceError> {
+    let mut conn = svc.pool.acquire().await.map_err(|err| {
+        ConferenceError::Internal(format!("calendar conference sync read failed: {err}"))
+    })?;
+    let snapshot = read_family(&mut conn, org_id, entry.master_id)
+        .await
+        .map_err(|err| {
+            ConferenceError::Internal(format!("calendar conference sync read failed: {err}"))
+        })?;
     drop(conn);
 
     if snapshot.master_cancelled {
-        return None;
+        return Ok(None);
     }
-    let owner = snapshot.rows.get(&entry.owner_event_id)?;
+    let Some(owner) = snapshot.rows.get(&entry.owner_event_id) else {
+        return Ok(None);
+    };
     if owner.cancelled || achilles_meeting_id(owner.conference.as_ref()) != Some(entry.meeting_id) {
-        return None;
+        return Ok(None);
     }
-    let meeting = snapshot.meetings.get(&entry.meeting_id)?;
-    Some((
-        meeting.organizer_id,
-        meeting.title.clone(),
-        meeting.roster.clone(),
-    ))
+    Ok(snapshot.meetings.get(&entry.meeting_id).map(|meeting| {
+        (
+            meeting.organizer_id,
+            meeting.title.clone(),
+            meeting.roster.clone(),
+        )
+    }))
 }
