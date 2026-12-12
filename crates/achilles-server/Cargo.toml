@@ -74,5 +74,9 @@ required-features = ["pg-tests"]
 name = "calendar_cancelled_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "calendar_guest_patch_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
