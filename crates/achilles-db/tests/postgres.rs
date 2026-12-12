@@ -119,8 +119,8 @@ async fn row_state(pool: &PgPool, id: Uuid) -> (String, i32, String, bool) {
     .unwrap()
 }
 
-/// The backoff the dispatcher gave a row. It writes both times from one `now()`, so the machine's
-/// speed does not change this.
+/// The backoff the dispatcher gave a row. It writes both times from one `clock_timestamp()`, so
+/// the machine's speed does not change this.
 async fn retry_backoff_secs(pool: &PgPool, id: Uuid) -> f64 {
     sqlx::query_scalar(
         "SELECT extract(epoch FROM available_at - updated_at)::float8 \
