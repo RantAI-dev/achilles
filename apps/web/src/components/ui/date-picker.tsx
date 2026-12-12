@@ -18,6 +18,8 @@ export interface DatePickerProps {
   presets?: ReadonlyArray<{ label: string; value: string }>;
   /** Extra class for the label, such as a red overdue date. */
   labelClassName?: string;
+  /** Show the calendar icon on a `property` trigger too, as on the phone's task chips. */
+  icon?: boolean;
   weekStartsOn?: 0 | 1;
   workingDays?: readonly number[];
   holidayByDate?: ReadonlyMap<string, CalendarHolidayMarker>;
@@ -36,6 +38,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   variant = 'default',
   presets,
   labelClassName,
+  icon = false,
   weekStartsOn = 1,
   workingDays,
   holidayByDate,
@@ -95,7 +98,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
         )}
       >
         <span className="inline-flex items-center gap-2 min-w-0 truncate">
-          {variant === 'default' && (
+          {(variant === 'default' || icon) && (
             <CalendarIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
           )}
           <span className={cn('truncate', !formattedLabel && 'text-muted-foreground', formattedLabel && labelClassName)}>

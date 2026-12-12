@@ -321,6 +321,13 @@
   background: oklch(0.65 0.01 220 / 0.65);
 }
 
+/* A phone page (a task) slides in from the right over the list. */
+@keyframes phone-page-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
 /* Page content enters with a short fade and 4px rise when the module changes. The shell never animates. */
 @keyframes page-in {
   from {
