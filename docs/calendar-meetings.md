@@ -75,12 +75,44 @@ Rules:
   current Achilles link is the only accepted echo, and only while the master still holds it. Scopes `all` and
   `following`, single events, and the `/conference` endpoints on an exception id are unchanged.
 - Changing one occurrence to another provider's link changes only its own row and calls no provisioner.
-  Changing one occurrence to kind `ooo` strips its Achilles link and cancels nothing (the series meeting
-  continues); an `ooo` PATCH echoing the link ends with no link, and is a no-op with no audit row when the
-  `ooo` occurrence had none. Another provider's link on that occurrence stays.
+  Changing one occurrence to kind `ooo` strips its Achilles link; the series meeting continues, and an own
+  meeting of that occurrence ends at once. An `ooo` PATCH echoing the link ends with no link, and is a no-op
+  with no audit row when the `ooo` occurrence had none. Another provider's link on that occurrence stays.
+- An occurrence can carry a meeting of its own. `POST /v1/calendar/events/{masterId}/conference/occurrence?instanceStart=<key>`
+  turns the meeting on for that one occurrence, virtual or stored, and answers 200 with that occurrence's event.
+  The stored link is `{ "provider": "achilles", "meetingId": ..., "joinUrl": ..., "occurrenceEventId": "<exception row id>" }`.
+  A link is the row's own when it is an Achilles link and `occurrenceEventId` equals the storing row's id. Series
+  and single links keep their three keys and never carry `occurrenceEventId`. A client can never set or copy
+  `occurrenceEventId` to another row: the only accepted echoes in a PATCH are the addressed row's own stored link
+  and, for an exception, the master's current Achilles link, each matched as a whole object. `POST` and
+  `DELETE /conference` on an exception id stay 400, and an `all`, `following` or single edit never carries an own
+  link to a master. The occurrence route refuses a guest or a non-organizer with 403, an unknown or invisible
+  event with 404, a non-recurring event, an exception id, a missing, malformed or off-rule `instanceStart`, and
+  an `ooo` occurrence with 400, a cancelled series or occurrence with 409, and a missing media plane with 503.
+  When the occurrence already carries an Achilles link the route answers 200 with it and makes nothing. When the
+  master carries an Achilles link the occurrence gets that link back and no meeting is made. Otherwise a meeting
+  is provisioned for the exception row and stored on it, with the row's attendees, RSVPs and room hold carried
+  over as a `this` edit carries them. Two calls racing on one occurrence leave one meeting and one exception row,
+  and both answers name it.
+- Results for an occurrence with its own meeting M1 on a series with none:
+
+  | Write | Result |
+  |---|---|
+  | `this` PATCH `conference: null`, another provider's link, or kind `ooo` | M1 ends at once, live or idle (`cancel`). |
+  | Cancel that occurrence | `event_cancelled(M1)`: idle ends now, live runs on and ends for good at its close. |
+  | Cancel another occurrence | Nothing. |
+  | `this` PATCH of title or attendees | M1's title and roster follow the row. Time changes do nothing. |
+  | `all` PATCH, or `following` at the first occurrence | The exception is reset as today, so it has no meeting; `event_cancelled(M1)`. |
+  | `following` PATCH or cancel at or before the occurrence | The row goes; `event_cancelled(M1)`. |
+  | `following` after the occurrence | M1 unchanged. |
+  | Whole-series cancel (and its repeat) | `event_cancelled` for M1 and every other own meeting, and for the series meeting. |
+  | `POST /conference` on the master later | The series gets M2 on every row except `ooo`, other providers' and own links. M1 stays on its occurrence. |
+  | `DELETE /conference` on the master | M2 ends, M1 stays. |
+  | `this` PATCH echoing the master's link on the occurrence | It follows M2; M1 ends (`cancel`, the link was replaced). |
 - `DELETE /conference` on a master clears the master and only series rows whose Achilles `meetingId` is the
-  removed one, then cancels the meeting; another provider's link on an exception survives. `POST /conference`
-  on a master updates the master and, except `ooo` rows, the series rows whose stored conference matches the
+  removed one, then cancels the meeting; another provider's link on an exception survives, and an occurrence's
+  own meeting survives too. `POST /conference`
+  on a master updates the master and, except `ooo` rows and rows with their own meeting's link, the series rows whose stored conference matches the
   master's value read under the lock or is any Achilles link: a first add links plain exceptions and
   tombstones, a tombstone naming an earlier meeting of the series follows the new one, and a repeated add
   relinks nothing that was dropped or switched to another provider. The same storage rule links a split's
@@ -130,6 +162,10 @@ Rules:
   it continue, and people can still join by the link until it ends, after which the link stops
   working for good. Removing only the meeting (`DELETE /conference`, a PATCH that drops or
   replaces the link or turns the event `ooo`) still ends it at once, live or idle.
+  Cancelling the occurrence that carries its own meeting reaches that meeting through
+  `event_cancelled` and leaves the series meeting alone. Removing the own link from its row
+  (a PATCH that drops or replaces it, or turns the row `ooo`) ends the own meeting at once,
+  live or idle, and leaves the series meeting alone.
 
 ## Meetings
 
@@ -170,7 +206,10 @@ Rules:
   still shows that occurrence as cancelled with its Join disabled. Deleting occurrences one by one
   until none is left does not end the meeting either. A whole-event or whole-series cancel reaches
   the meeting through `event_cancelled`, while removing only the meeting (see the calendar rules
-  above) reaches it through `cancel`, which ends it at once. Under `event_cancelled`, an idle
+  above) reaches it through `cancel`, which ends it at once. The same two paths reach an
+  occurrence's own meeting: cancelling its occurrence, or resetting it through `all` or
+  `following`, uses `event_cancelled`, and removing its link from its row uses `cancel`.
+  Under `event_cancelled`, an idle
   meeting ends at once; a live meeting only records `cancelled_at` — nobody is disconnected, no
   room delete is scheduled, the reap job is untouched — and every later close (host end, the empty
   reaper, the 12 h limit, a failed room creation on the first join) ends it for good with that
@@ -179,12 +218,23 @@ Rules:
 - A join to a scheduled, calendar-backed meeting asks the calendar (`ConferenceSeries`) once,
   before its transaction, whether the series has ended: the event is cancelled, its bounded series
   is finished (a moved last occurrence counts, as its end can extend the stored series end)
-  or was cut by "this and following", or its row no longer exists. The answer is used only under
+  or was cut by "this and following", or its row no longer exists. For an exception id the answer is about
+  that row: gone or cancelled, a gone or cancelled master, or a row that no longer stores its own link counts
+  as ended, and anything else counts as not ended. The answer is used only under
   the meeting row lock, and only when the locked meeting is idle: then an ended series answers
   409 `meeting_ended` and a lookup failure answers 500, in the order ended, series ended, locked,
   admission. A live meeting is never refused for calendar reasons, error included; the host gets
   no exemption from the idle refusal. An idle meeting left with `cancelled_at` stamped (by an
   older server) also counts as ended for a join.
+- Who a series meeting lets in is the union of the invitations to the master and to every standing occurrence
+  that carries the meeting. A person invited to one occurrence may join, sees the meeting in their list, and
+  stays admitted while any standing occurrence still invites them. RSVP does not change this. Past occurrences
+  count. Two people each invited to a different occurrence see each other in the one meeting. Losing the last
+  standing invitation ends the access at once: the join answers 404, the meeting leaves their list, and a live
+  call evicts them. A roster sync follows every calendar write that changes the union, and also any write to a
+  series whose computed roster differs from the master's own attendees, which heals a series whose last sync
+  failed or that an older server wrote. There is no reconcile pass for older series. An own meeting lets in
+  only the people on its own row, and losing that invitation ends their access the same way.
 
 ## Calls
 
