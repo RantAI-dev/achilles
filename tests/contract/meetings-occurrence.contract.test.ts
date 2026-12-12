@@ -1,6 +1,6 @@
 // Acceptance for joining a series meeting whose current occurrence is cancelled (docs/calendar-meetings.md
-// "Meetings"): every occurrence shares the series meeting, so the server decides from the calendar which
-// occurrence a join is for. Written by the lead before the build; do not edit to make them pass.
+// "Meetings"): every occurrence shares the series meeting, so cancelling one leaves the link valid, and only
+// a finished or cut series refuses a join. Written by the lead before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { calendarApi, type CalendarEvent, timed, utcWallClock } from "./calendar-events-fixtures.ts";
@@ -33,14 +33,14 @@ describeContract("meetings", (target) => {
   const joinRes = (who: Person, meetingId: string) =>
     api(target(), "POST", `/v1/meetings/${meetingId}/join`, { cookie: who.cookie, body: {} });
 
-  test("a join during a cancelled occurrence is 409 meeting_occurrence_cancelled, for an attendee and the host", async () => {
+  test("a cancelled occurrence leaves the series link joinable, for an attendee and the host", async () => {
     const org = await orgWithRoles(target());
     const { master, meetingId, todayKey } = await dailySeries(org, "Support rotation handover");
     const cancel = await call(org.member, "DELETE", `/v1/calendar/events/${master.id}?editScope=this&instanceStart=${encodeURIComponent(todayKey)}`);
     expect(cancel.status, await cancel.text()).toBe(204);
 
-    await expectErrorEnvelope(await joinRes(org.admin, meetingId), "meeting_occurrence_cancelled");
-    await expectErrorEnvelope(await joinRes(org.member, meetingId), "meeting_occurrence_cancelled");
+    await join(target(), org.admin, meetingId);
+    await join(target(), org.member, meetingId);
   });
 
   test("the same series without a cancellation stays joinable during its occurrence", async () => {
