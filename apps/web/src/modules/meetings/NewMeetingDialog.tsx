@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
 import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
@@ -45,17 +45,26 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // event POST runs cannot start a second flow.
   const [submitting, setSubmitting] = useState(false);
 
+  // The dialog fills once per opening. The zone is part of the opening: the persisted zone loads
+  // with the provider, and a deliberate zone change re-presets the date. The midnight roll of the
+  // zone today, or the calendar's selected date changing while the dialog is open, does not refill,
+  // so what the user is typing stays.
+  const filledRef = useRef<string | null>(null);
   useEffect(() => {
-    if (open) {
-      setTitle('');
-      setKind('instant');
-      setParticipantIds([]);
-      setIsLobbyEnabled(false);
-      setMeetingDate(calendarSelectedDate || zoneToday);
-      setStartHour('15');
-      setAddToCalendar(false);
+    if (!open) {
+      filledRef.current = null;
+      return;
     }
-  }, [open, calendarSelectedDate, zoneToday]);
+    if (filledRef.current === primaryIanaTz) return;
+    filledRef.current = primaryIanaTz;
+    setTitle('');
+    setKind('instant');
+    setParticipantIds([]);
+    setIsLobbyEnabled(false);
+    setMeetingDate(calendarSelectedDate || zoneToday);
+    setStartHour('15');
+    setAddToCalendar(false);
+  }, [open, calendarSelectedDate, zoneToday, primaryIanaTz]);
 
   const handleKindChange = (next: 'instant' | 'scheduled') => {
     setKind(next);
