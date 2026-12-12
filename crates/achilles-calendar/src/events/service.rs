@@ -515,9 +515,7 @@ impl EventService {
             return Ok(());
         }
         if valid.room_id.is_some() || valid.layer == "rooms" {
-            return Err(GuestEventBlock::Room(
-                valid.room_id.filter(|id| !id.is_nil()),
-            ));
+            return Err(GuestEventBlock::Room(valid.room_id));
         }
         if valid.layer == "team" || valid.team_id.is_some() || !valid.attendee_ids.is_empty() {
             return Err(GuestEventBlock::Denied);
@@ -533,22 +531,9 @@ impl EventService {
         room_id: Option<Uuid>,
         operation: &str,
     ) -> Result<(), ContactsError> {
-        let event = AuditEvent {
-            org_id: Some(caller.org_id),
-            actor: caller.actor()?,
-            request_id: caller.request_id.clone(),
-            action: "calendar.room_booking_blocked".to_owned(),
-            object_type: Some("meeting_room".to_owned()),
-            object_id: room_id,
-            outcome: Outcome::Blocked,
-            metadata: json!({ "operation": operation }),
-        };
-        let mut tx = self.pool.begin().await?;
-        achilles_audit::record(&mut tx, &event)
+        crate::rooms::RoomService::new(self.pool.clone())
+            .record_guest_blocked(caller, room_id, operation)
             .await
-            .map_err(ContactsError::Audit)?;
-        tx.commit().await?;
-        Ok(())
     }
 
     pub(super) async fn enforce_guest_event_rules(

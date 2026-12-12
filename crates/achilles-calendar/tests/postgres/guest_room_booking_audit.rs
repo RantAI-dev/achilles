@@ -89,7 +89,7 @@ type BlockedRow = (
     Value,
 );
 
-async fn assert_one_blocked_audit(pool: &PgPool, org_id: Uuid, room_id: Uuid) {
+async fn assert_one_blocked_audit(pool: &PgPool, org_id: Uuid, room_id: Uuid, operation: &str) {
     let rows: Vec<BlockedRow> = sqlx::query_as(
         "SELECT outcome, actor_type, object_type, object_id, request_id, metadata \
          FROM audit_logs \
@@ -106,7 +106,7 @@ async fn assert_one_blocked_audit(pool: &PgPool, org_id: Uuid, room_id: Uuid) {
     assert_eq!(rows[0].2.as_deref(), Some("meeting_room"));
     assert_eq!(rows[0].3, Some(room_id));
     assert_eq!(rows[0].4.as_deref(), Some("req-guest-room"));
-    assert_eq!(rows[0].5["operation"], "event_update");
+    assert_eq!(rows[0].5["operation"], operation);
 }
 
 type EventSnapshot = Vec<(String, Option<String>)>;
@@ -165,7 +165,7 @@ async fn assert_refused_unchanged_audited_once(
             .await
             .unwrap();
     assert_eq!(holds_after, holds_before, "no room booking may be written");
-    assert_one_blocked_audit(&db.pool, org_id, room_id).await;
+    assert_one_blocked_audit(&db.pool, org_id, room_id, "event_update").await;
 }
 
 #[tokio::test]
@@ -314,5 +314,78 @@ async fn guest_adding_a_room_with_scope_following_is_refused_and_audited_once() 
         room_id,
     )
     .await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn guest_creating_an_event_with_a_room_is_refused_and_audited_once() {
+    let db = TestDb::new().await;
+    let (org_id, owner, mut guest) = setup_org_and_users(&db.pool).await;
+    guest.request_id = Some(RequestId::from_header(Some("req-guest-room")));
+    let room_id = room(&db.pool, &owner).await;
+
+    let one = one_connection_pool(&db).await;
+    let result = EventService::new(one.clone())
+        .create(
+            &guest,
+            CreateEvent {
+                title: "Guest booking".to_owned(),
+                is_all_day: Some(false),
+                start_local: Some("2027-01-04T10:00:00".to_owned()),
+                time_zone: Some("Asia/Jakarta".to_owned()),
+                duration_minutes: Some(60),
+                room_id: Some(room_id.to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+    one.close().await;
+
+    assert!(
+        matches!(
+            result,
+            Err(CalendarError::Contacts(ContactsError::PermissionDenied))
+        ),
+        "a guest booking a room must be refused, got {result:?}"
+    );
+    assert_one_blocked_audit(&db.pool, org_id, room_id, "event_create").await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn guest_adding_an_attendee_is_refused_without_an_audit_row() {
+    let db = TestDb::new().await;
+    let (org_id, owner, guest) = setup_org_and_users(&db.pool).await;
+    let event_id = guest_event(&db.pool, &guest, "Guest single", None).await;
+
+    let one = one_connection_pool(&db).await;
+    let result = EventService::new(one.clone())
+        .update(
+            &guest,
+            event_id,
+            UpdateEvent {
+                attendee_ids: Some(Some(vec![owner.user_id.to_string()])),
+                ..Default::default()
+            },
+        )
+        .await;
+    one.close().await;
+
+    assert!(
+        matches!(
+            result,
+            Err(CalendarError::Contacts(ContactsError::PermissionDenied))
+        ),
+        "a guest adding an attendee must be refused, got {result:?}"
+    );
+    let blocked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs \
+         WHERE org_id = $1 AND action = 'calendar.room_booking_blocked'",
+    )
+    .bind(org_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(blocked, 0, "only a room booking is audited");
     db.finish().await;
 }
