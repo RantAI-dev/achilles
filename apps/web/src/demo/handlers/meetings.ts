@@ -13,7 +13,7 @@ import {
   trimWhitespace,
 } from '../http';
 import { seriesEnded } from '../seriesEnded';
-import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
+import { derivedEndReason, publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import { DEMO_LIVEKIT_URL, signJoinToken } from '../meetingsJwt';
 import type {
   MeetingDetailResponse,
@@ -52,7 +52,7 @@ export function toMeetingResponse(m: MeetingRecord): MeetingResponse {
     isLocked: m.isLocked,
     startedAt: m.startedAtMs !== null ? new Date(m.startedAtMs).toISOString() : null,
     endedAt: m.endedAt,
-    endReason: m.endReason,
+    endReason: derivedEndReason(m),
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };

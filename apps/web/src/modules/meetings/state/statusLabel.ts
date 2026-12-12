@@ -11,6 +11,8 @@ export function formatMeetingStatusLabel(meeting: Pick<MeetingResponse, 'status'
       return 'Ended · Reached 12 hours';
     case 'host_ended':
       return 'Ended · Ended by host';
+    case 'event_cancelled':
+      return 'Ended · Event cancelled';
     default:
       return 'Ended';
   }
