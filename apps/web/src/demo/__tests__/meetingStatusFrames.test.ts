@@ -305,4 +305,70 @@ describe('demo calendar conference status frames', () => {
       expect(got[1].data).toMatchObject({ meetingId: conference.meetingId, status: 'ended', endReason: 'host_ended' });
     }
   });
+
+  it('cancelling the whole event while idle publishes ended with event_cancelled, to organizer and attendees', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const login = async (email: string): Promise<string> => {
+      const res = await fetch('/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'anything' }),
+      });
+      expect(res.status).toBe(200);
+      const line = res.headers.getSetCookie().find((l) => l.startsWith('achilles_session='));
+      return line!.split(';')[0];
+    };
+    const call = (cookie: string, method: string, path: string, body?: unknown): Promise<Response> =>
+      fetch(path, {
+        method,
+        headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const listen = (userId: string): Received[] => {
+      const received: Received[] = [];
+      store.eventBus.subscribeUser(orgFixture.id, userId, (frame) => {
+        if (frame.type === 'event') received.push({ type: frame.event.type, data: frame.event.data as Record<string, unknown> });
+      });
+      return received;
+    };
+
+    const alex = await login(ALEX.email);
+    await login(CHRIS.email);
+    const created = await call(alex, 'POST', '/v1/calendar/events', {
+      title: 'Retrospective',
+      isAllDay: false,
+      startLocal: '2027-01-04T10:00:00',
+      timeZone: 'Asia/Jakarta',
+      durationMinutes: 60,
+      attendeeIds: [CHRIS.id],
+    });
+    expect(created.status).toBe(201);
+    const eventId = ((await created.json()) as { id: string }).id;
+    const added = await call(alex, 'POST', `/v1/calendar/events/${eventId}/conference`);
+    expect(added.status).toBe(200);
+    const { conference } = (await added.json()) as { conference: { meetingId: string } };
+    const alexFrames = listen(ALEX.id);
+    const chrisFrames = listen(CHRIS.id);
+
+    expect((await call(alex, 'DELETE', `/v1/calendar/events/${eventId}`)).status).toBe(204);
+
+    for (const frames of [alexFrames, chrisFrames]) {
+      const got = frames.filter((f) => f.type === 'meeting.status_changed');
+      expect(got).toHaveLength(1);
+      expect(got[0].data).toMatchObject({
+        meetingId: conference.meetingId,
+        status: 'ended',
+        startedAt: null,
+        endReason: 'event_cancelled',
+      });
+    }
+    // The frame answers what a read answers; only the stored record keeps `host_ended`.
+    const detail = (await (await call(alex, 'GET', `/v1/meetings/${conference.meetingId}`)).json()) as {
+      status: string;
+      endReason: string | null;
+    };
+    expect(detail).toMatchObject({ status: 'ended', endReason: 'event_cancelled' });
+    expect(store.meetings.meetings.get(conference.meetingId)?.endReason).toBe('host_ended');
+  });
 });
