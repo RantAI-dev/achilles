@@ -380,7 +380,7 @@ describe('when the master link cannot be decided or has moved', () => {
       handlers: {
         [`PATCH ${EVENT_PATH}`]: () => Response.json(exceptionRow({ conference: null })),
         [`POST ${EVENT_PATH}/conference`]: () => envelope(400, 'invalid_request', {
-          errors: [{ field: '/conference', code: 'invalid', message: 'The series meeting has changed. Reload and try again.' }],
+          errors: [{ field: 'eventId', code: 'invalid', message: 'Cannot attach an Achilles meeting to this event.' }],
         }),
       },
     });
@@ -388,7 +388,7 @@ describe('when the master link cannot be decided or has moved', () => {
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
     await saveWithScope(user, /This event/);
 
-    expect(await screen.findByText('The series meeting has changed. Reload and try again.')).toBeTruthy();
+    expect(await screen.findByText('Cannot attach an Achilles meeting to this event.')).toBeTruthy();
     expect(screen.getByLabelText('Title')).toBeTruthy();
     expect(conferenceCallList(calls)).toEqual([`POST ${EVENT_PATH}/conference`]);
   });
