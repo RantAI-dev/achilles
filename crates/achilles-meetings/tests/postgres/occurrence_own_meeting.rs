@@ -11,8 +11,8 @@ use achilles_calendar::events::EditTarget;
 use achilles_calendar::{CalendarError, ContactsError};
 use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
 use achilles_core::meetings::{
-    BoxFuture, ConferenceError, ConferenceLink, ConferenceProvisioner, ConferenceSeries,
-    ProvisionConferenceRequest,
+    BoxFuture, CalendarNotice, ConferenceError, ConferenceLink, ConferenceProvisioner,
+    ConferenceSeries, ProvisionConferenceRequest,
 };
 use achilles_meetings::{MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner};
 use sqlx::PgPool;
@@ -113,6 +113,18 @@ impl ConferenceProvisioner for ControlledProvisioner {
         meeting_id: Uuid,
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         self.inner.event_cancelled(org_id, meeting_id)
+    }
+
+    fn deliver<'a>(
+        &'a self,
+        org_id: Uuid,
+        notice: CalendarNotice,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        self.inner.deliver(org_id, notice)
+    }
+
+    fn delivers(&self) -> bool {
+        self.inner.delivers()
     }
 }
 
