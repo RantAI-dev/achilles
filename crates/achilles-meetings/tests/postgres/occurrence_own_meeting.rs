@@ -428,35 +428,24 @@ impl Fixture {
     /// The meeting id each of the five occurrences shows, from the stored rows: the
     /// master's own link for a virtual occurrence.
     async fn links(&self) -> Vec<Option<Uuid>> {
-        let rows: Vec<(Uuid, Option<Uuid>, Option<String>, Option<serde_json::Value>)> =
-            sqlx::query_as(
-                "SELECT id, series_id, \
-                        to_char(recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS key, \
-                        conference \
-                 FROM calendar_events WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
-            )
-            .bind(self.org)
-            .bind(self.master_id)
-            .fetch_all(&self.pool)
-            .await
-            .unwrap();
-        let master_conf = rows
-            .iter()
-            .find(|(id, _, _, _)| *id == self.master_id)
-            .and_then(|(_, _, _, c)| c.clone());
+        // The master is the only row without an occurrence key.
+        let rows: Vec<(Option<String>, Option<serde_json::Value>)> = sqlx::query_as(
+            "SELECT to_char(recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+                    conference \
+             FROM calendar_events WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
+        )
+        .bind(self.org)
+        .bind(self.master_id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        let stored = |key: Option<&str>| rows.iter().find(|(k, _)| k.as_deref() == key);
+        let master_conf = stored(None).and_then(|(_, c)| c.clone());
         let mut out = vec![meeting_id_of(&master_conf)];
         for key in &self.keys[1..] {
-            let ex_conf = rows
-                .iter()
-                .find(|(_, _, k, _)| k.as_deref() == Some(key.as_str()))
-                .and_then(|(_, _, _, c)| c.clone());
-            let has_row = rows
-                .iter()
-                .any(|(_, _, k, _)| k.as_deref() == Some(key.as_str()));
-            out.push(if has_row {
-                meeting_id_of(&ex_conf)
-            } else {
-                meeting_id_of(&master_conf)
+            out.push(match stored(Some(key.as_str())) {
+                Some((_, conference)) => meeting_id_of(conference),
+                None => meeting_id_of(&master_conf),
             });
         }
         out
