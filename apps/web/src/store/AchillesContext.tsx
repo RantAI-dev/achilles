@@ -30,7 +30,6 @@ import {
   formatShortDate,
   getCompatDayIndex,
   getTimezoneIana,
-  getTodayIso,
   getWeekDates,
   getWeekday,
 } from '../lib/schedule';
@@ -223,14 +222,14 @@ export const AchillesProvider: React.FC<{
   const calendarShowNonWorkingDays = useCalendarUiStore((s) => s.showNonWorkingDays);
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
   const orgCalSettings = useOrgCalendarSettings();
+  const currentWeekTodayIso = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
   const currentWeekWindow = useMemo(() => {
-    const today = getTodayIso();
-    const fromDate = addDays(today, -1);
-    const toDate = addDays(today, 8);
+    const fromDate = addDays(currentWeekTodayIso, -1);
+    const toDate = addDays(currentWeekTodayIso, 8);
     const fromInstant = startOfDayInstant(fromDate, primaryIanaTz) ?? new Date(`${fromDate}T00:00:00Z`);
     const toInstant = startOfDayInstant(toDate, primaryIanaTz) ?? new Date(`${toDate}T00:00:00Z`);
     return { fromAt: toWireInstant(fromInstant), toAt: toWireInstant(toInstant) };
-  }, [primaryIanaTz]);
+  }, [primaryIanaTz, currentWeekTodayIso]);
   const { data: currentWeekEvents = [] } = useCalendarEvents(currentWeekWindow);
   const createEventMutation = useCreateEvent();
 
