@@ -944,6 +944,23 @@ async fn notices_for_missing_other_org_ended_and_deleted_complete() {
     let report = run_notice(&db.pool, fx.org, notice(fx.meeting_id, None)).await;
     assert_eq!(report.succeeded, 1);
     assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "idle");
+
+    // Cancelled master: the meeting no longer reads as linked, so a `None`
+    // notice syncs nothing (its EventCancelled verdict carries the outcome).
+    let fx = single_fixture(&db.pool).await;
+    set_event_title(&db.pool, fx.master_id, "Must not apply either").await;
+    sqlx::query("UPDATE calendar_events SET cancelled_at = now() WHERE id = $1")
+        .bind(fx.master_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let report = run_notice(&db.pool, fx.org, notice(fx.meeting_id, None)).await;
+    assert_eq!(report.succeeded, 1);
+    assert_ne!(
+        meeting_title(&db.pool, fx.meeting_id).await,
+        "Must not apply either"
+    );
+    assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "idle");
     db.finish().await;
 }
 

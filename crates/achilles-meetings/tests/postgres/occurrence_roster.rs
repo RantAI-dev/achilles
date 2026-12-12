@@ -9,7 +9,8 @@ use achilles_auth::{MembershipHook, OrgRole};
 use achilles_calendar::events::EditTarget;
 use achilles_calendar::{CreateEvent, EventService, PgConferenceSeries, UpdateEvent};
 use achilles_core::meetings::{
-    BoxFuture, ConferenceError, ConferenceLink, ConferenceProvisioner, ProvisionConferenceRequest,
+    BoxFuture, CalendarNotice, ConferenceError, ConferenceLink, ConferenceProvisioner,
+    ProvisionConferenceRequest,
 };
 use achilles_meetings::{
     MediaPlane, MeetingError, MeetingsConferenceProvisioner, MeetingsMembershipHook,
@@ -642,6 +643,18 @@ impl ConferenceProvisioner for PausingProvisioner {
         meeting_id: Uuid,
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         self.inner.event_cancelled(org_id, meeting_id)
+    }
+
+    fn deliver<'a>(
+        &'a self,
+        org_id: Uuid,
+        notice: CalendarNotice,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        self.inner.deliver(org_id, notice)
+    }
+
+    fn delivers(&self) -> bool {
+        self.inner.delivers()
     }
 
     fn sync_roster<'a>(
