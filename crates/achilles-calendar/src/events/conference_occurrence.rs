@@ -73,9 +73,11 @@ struct StoredOutcome {
     target_meeting_id: Uuid,
 }
 
-/// A store failure that is not an error response: the master lost its Achilles link
-/// between the first read and the locked re-read, so the caller starts over and
-/// provisions an own meeting instead.
+/// A store failure that is not an error response: either the master lost its Achilles
+/// link between the first read and the locked re-read, so the next pass provisions an
+/// own meeting instead, or a racing `this` edit stored the occurrence under a row id
+/// other than the one the caller provisioned for, so the next pass provisions for the
+/// stored row.
 enum StoreError {
     Cal(CalendarError),
     Restart,
@@ -469,14 +471,24 @@ impl EventService {
                 return Err(StoreError::Restart);
             }
         };
+        // The caller provisioned for row `exception_id`; when a racing `this` edit stored
+        // the occurrence under another row id, the link would name a row that does not
+        // exist, so restart and provision for the stored row instead.
+        if is_own && found.is_some_and(|ex| ex.id != exception_id) {
+            tx.rollback().await.ok();
+            return Err(StoreError::Restart);
+        }
 
+        // For a virtual occurrence the occurrence computed under the lock is the one
+        // stored: an `all` edit may have moved the zone while the provision ran, which
+        // leaves `read.occ` stale. For a stored row the value is unused.
         let stored_id = match write_exception_conference(
             &mut tx,
             caller,
             &master,
             &exceptions,
             found,
-            &read.occ,
+            locked_occ.as_ref().unwrap_or(&read.occ),
             read.instance_ts,
             exception_id,
             &target,
@@ -567,8 +579,10 @@ impl EventService {
         master_id: Uuid,
         instance_start: Option<&str>,
     ) -> Result<CalendarEvent, CalendarError> {
-        // The loop only repeats when the master lost its Achilles link between the
-        // first read and the locked re-read, so the next pass provisions instead.
+        // The loop repeats when the locked re-read learned what the first read could not
+        // see: the master lost its Achilles link, so the next pass provisions instead, or
+        // a racing `this` edit stored the occurrence under a different row id, so the
+        // next pass reads again and provisions for the stored row.
         for attempt in 0..3 {
             let read = match phase0_read(self, caller, master_id, instance_start).await? {
                 Phase0::Adopt(ev) => return Ok(ev),
@@ -645,6 +659,13 @@ impl EventService {
                     self.cancel_provisioned_unless_held(caller.org_id, chosen_id, link.meeting_id)
                         .await;
                     return Ok(ev);
+                }
+                Err(StoreError::Restart) if attempt < 2 => {
+                    // The occurrence was stored under another row id: cancel what this
+                    // call provisioned and provision again for the stored row.
+                    self.cancel_provisioned_unless_held(caller.org_id, chosen_id, link.meeting_id)
+                        .await;
+                    continue;
                 }
                 Err(err) => {
                     self.cancel_provisioned_unless_held(caller.org_id, chosen_id, link.meeting_id)
