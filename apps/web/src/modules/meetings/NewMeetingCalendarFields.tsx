@@ -6,7 +6,7 @@ import { Select } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { getStartTimeOptions, getTimezoneIana } from '../../lib/schedule';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
-import { calendarNowInZone } from '../calendar/calendarNow';
+import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import type { CompanyHoliday } from '../../types/achilles';
 
 interface NewMeetingCalendarFieldsProps {
@@ -35,7 +35,7 @@ export const NewMeetingCalendarFields: React.FC<NewMeetingCalendarFieldsProps> =
 }) => {
   const calSettings = useOrgCalendarSettings();
   const { workStartHour, workEndHour } = calSettings;
-  const zoneToday = calendarNowInZone(Date.now(), getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone))).dateIso;
+  const zoneToday = useCalendarTodayIso(getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone)));
   const startTimeOptions = useMemo(
     () => getStartTimeOptions(workStartHour, workEndHour),
     [workStartHour, workEndHour]
