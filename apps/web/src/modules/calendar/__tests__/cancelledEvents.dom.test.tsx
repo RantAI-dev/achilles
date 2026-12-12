@@ -287,15 +287,22 @@ describe('cancelled events in the calendar views', () => {
     // No tooltip repeats the word on any chip.
     expect(monthBadge!.parentElement?.hasAttribute('title')).toBe(false);
 
-    // Ordinary month chip: the time span keeps the origin/main shrink-0 form.
+    // Ordinary month chip: below the same 6rem threshold as a cancelled chip it
+    // becomes a container and its time goes screen-reader-only (never display
+    // none), so the title keeps the width while the time stays in the accessible
+    // name; the title clips without an ellipsis eating its only letters.
     const sprintTitle = await screen.findByText('Sprint planning');
     const sprintChip = sprintTitle.closest('button');
     const sprintTime = [...sprintChip!.querySelectorAll('span')].find((s) => s.textContent === '10:00');
     expect(sprintTime).toBeTruthy();
     expect(sprintTime!.className).toContain('shrink-0');
+    expect(sprintTime!.className).toContain('@max-[6rem]:sr-only');
+    expect(sprintTime!.className).not.toContain('@max-[6rem]:hidden');
     expect(sprintTime!.className).not.toContain('truncate');
-    // Ordinary chips are not containers; only cancelled chips size their marker.
-    expect(sprintChip!.className).not.toContain('@container');
+    expect(sprintChip!.className).toContain('@container');
+    expect(sprintTitle.className).toContain('@max-[6rem]:[text-overflow:clip]');
+    // The time stays in the chip's accessible name even when it is not shown.
+    expect(screen.getByRole('button', { name: '10:00 Sprint planning' })).toBeTruthy();
 
     // Day all-day chip: bounded by the row width, title truncates, marker stays.
     await user.click(screen.getByRole('button', { name: 'Day' }));
