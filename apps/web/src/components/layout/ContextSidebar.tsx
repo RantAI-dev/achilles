@@ -23,7 +23,7 @@ import {
 import { MeetingsSidebarSection } from './MeetingsSidebarSection';
 import { useAccess } from '../../api/AccessProvider';
 import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/useCalendar';
-import { calendarNowInZone } from '../../modules/calendar/calendarNow';
+import { useCalendarTodayIso } from '../../modules/calendar/useCalendarTodayIso';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
@@ -144,7 +144,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     primaryTimezone,
   } = useCalendarUiStore();
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
-  const calendarSelectedDate = pickedCalendarDate || calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
+  const calendarSelectedDate = pickedCalendarDate || useCalendarTodayIso(primaryIanaTz);
 
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
