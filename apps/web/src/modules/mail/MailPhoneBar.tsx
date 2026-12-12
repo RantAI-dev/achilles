@@ -6,9 +6,9 @@ import { cn } from '../../lib/cn';
 import { useAchilles } from '../../store/AchillesContext';
 import type { EmailMessage } from '../../types/achilles';
 import { useShareEmailToChat } from '../chat/useShareEmailToChat';
+import { PHONE_ICON_BUTTON } from './phoneIconButton';
 
-const ICON_BUTTON =
-  'h-10 w-10 shrink-0 grid place-items-center rounded-full text-foreground transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.92] active:bg-accent motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const ICON_BUTTON = `${PHONE_ICON_BUTTON} text-foreground active:bg-accent`;
 
 /**
  * The phone's bar over an open email: back on the left, the frequent actions as icons on the

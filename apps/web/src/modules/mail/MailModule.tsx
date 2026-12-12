@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Mail, Pencil, Send, Star } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useExternalContacts } from '../../api/queries/useContacts';
@@ -11,6 +11,7 @@ import { MailSenderAvatar } from './MailSenderAvatar';
 import { setMailReaderOpen, useMailReaderOpen } from './mailReaderState';
 import { setMailSearchOpen, useMailSearchOpen } from './mailSearchState';
 import { useIsPhone } from '../../lib/phone';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import { canViewEmail } from '../../lib/permissions';
 import type { MailFolder } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
@@ -52,6 +53,16 @@ export const MailModule: React.FC = () => {
   // A phone opens one email at a time; leaving Mail or switching folders goes back to the list.
   useEffect(() => setMailReaderOpen(false), [mailFolder]);
   useEffect(() => () => setMailReaderOpen(false), []);
+  usePhoneBack(isPhone && readerOpen, () => setMailReaderOpen(false));
+
+  // Compose covers the page on a phone: what is behind it is out of reach, and focus returns on close.
+  const phoneCompose = isPhone && composeMailOpen;
+  const composeButton = useRef<HTMLButtonElement>(null);
+  const wasComposing = useRef(false);
+  useEffect(() => {
+    if (wasComposing.current && !phoneCompose) composeButton.current?.focus({ preventScroll: true });
+    wasComposing.current = phoneCompose;
+  }, [phoneCompose]);
 
   // Compose Modal state
   const [toInput, setToInput] = useState('');
@@ -136,7 +147,7 @@ export const MailModule: React.FC = () => {
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
       {/* Flush h-14 Top Toolbar */}
-      <header className={`h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-4 shrink-0 max-md:gap-2 max-md:px-4 max-md:border-b-0 max-md:bg-background ${readerOpen || !searchOpen ? 'max-md:hidden' : ''}`}>
+      <header inert={phoneCompose} className={`h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-4 shrink-0 max-md:gap-2 max-md:px-4 max-md:border-b-0 max-md:bg-background ${readerOpen || !searchOpen ? 'max-md:hidden' : ''}`}>
         <div className="flex items-center gap-2.5 min-w-0 max-md:hidden">
           <Mail className="h-5 w-5 text-primary shrink-0" />
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
@@ -184,7 +195,7 @@ export const MailModule: React.FC = () => {
       </header>
 
       {/* 2-Pane Split Client */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div inert={phoneCompose} className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left: Email List Pane */}
         <div className={`w-[340px] max-w-[44%] shrink-0 border-r border-border bg-card overflow-y-auto pb-20 divide-y divide-border max-md:w-full max-md:max-w-none max-md:border-r-0 max-md:bg-background max-md:divide-y-0 max-md:pt-1 max-md:pb-[calc(var(--phone-tab-clear,18px)+64px)] ${readerOpen ? 'max-md:hidden' : ''}`}>
           {folderEmails.length === 0 ? (
@@ -217,6 +228,8 @@ export const MailModule: React.FC = () => {
                       {em.unread && (
                         <span className="h-2 w-2 rounded-full bg-primary shrink-0 max-md:hidden" aria-label="Unread" />
                       )}
+                      {/* A phone marks unread by weight alone, as Gmail does, which a screen reader cannot tell. */}
+                      {em.unread && isPhone && <span className="sr-only">Unread</span>}
                       <span
                         className={`text-sm truncate ${
                           em.unread ? 'font-semibold text-foreground' : 'font-medium text-foreground max-md:font-normal max-md:text-foreground/80'
@@ -282,6 +295,7 @@ export const MailModule: React.FC = () => {
         {/* Gmail's compose button on a phone, floating over the list above the tab bar. */}
         {isPhone && !readerOpen && !searchOpen && (
           <button
+            ref={composeButton}
             type="button"
             onClick={() => openComposeMail()}
             className="md:hidden absolute right-4 bottom-[calc(var(--phone-tab-clear,18px)-2px)] z-30 h-11 inline-flex items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-[15px] font-medium text-primary-foreground shadow-(--fab-shadow) transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -302,6 +316,7 @@ export const MailModule: React.FC = () => {
       {isPhone ? (
         <MailPhoneCompose
           open={composeMailOpen}
+          prefilled={composeMailTo !== ''}
           from={currentUser.email}
           to={toInput}
           subject={subjectInput}
