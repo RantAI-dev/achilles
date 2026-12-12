@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -10,6 +10,7 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { NewMeetingDialog } from '../NewMeetingDialog';
 
 const ALEX_ID = usersFixture[0].id;
@@ -56,6 +57,7 @@ function mount() {
 
 afterEach(async () => {
   cleanup();
+  setSystemTime();
   resetAllStores();
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
@@ -143,5 +145,20 @@ describe('NewMeetingDialog submit guard', () => {
 
     await waitFor(() => expect(eventCount()).toBe(1));
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+  });
+});
+
+describe('NewMeetingDialog today in the calendar zone', () => {
+  it('presets the scheduled date on the calendar zone day, not the computer day', async () => {
+    // 2026-12-12T01:30Z is Saturday in UTC and Jakarta, still Friday 17:30 in Los Angeles.
+    setSystemTime(new Date('2026-12-12T01:30:00.000Z'));
+    const user = userEvent.setup();
+    mount();
+    await screen.findByLabelText('Meeting Title');
+    // The provider pins its persisted zone while mounting, so the zone is set after it settles.
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+
+    expect(screen.getByLabelText('Meeting date').textContent).toContain('Dec 11');
   });
 });

@@ -32,8 +32,9 @@ import {
   canViewProject,
   getAllowedAgentVisibilities,
 } from '../../lib/permissions';
-import { addDays, formatHour, formatShortDate, getTimezoneIana, getTodayIso } from '../../lib/schedule';
+import { addDays, formatHour, formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
+import { calendarNowInZone } from '../../modules/calendar/calendarNow';
 import type { TaskProject } from '../../types/achilles';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { AssetIcon } from '../ui/AssetBadge';
@@ -79,12 +80,14 @@ export const CommandPalette: React.FC = () => {
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { canAccess } = useAccess();
 
+  // The palette's calendar window and result dates live on the calendar zone's day, like the
+  // Calendar itself, so the two never disagree about which day "today" is.
+  const zoneTodayIso = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
   const paletteCalendarWindow = useMemo(() => {
-    const today = getTodayIso();
-    const fromAt = toWireInstant(startOfDayInstant(addDays(today, -7), primaryIanaTz) ?? new Date());
-    const toAt = toWireInstant(startOfDayInstant(addDays(today, 30), primaryIanaTz) ?? new Date());
+    const fromAt = toWireInstant(startOfDayInstant(addDays(zoneTodayIso, -7), primaryIanaTz) ?? new Date());
+    const toAt = toWireInstant(startOfDayInstant(addDays(zoneTodayIso, 30), primaryIanaTz) ?? new Date());
     return { fromAt, toAt };
-  }, [primaryIanaTz]);
+  }, [primaryIanaTz, zoneTodayIso]);
   const { data: calEvents = [] } = useCalendarEvents(paletteCalendarWindow, { enabled: searchOpen });
 
   const [query, setQuery] = useState('');
@@ -146,7 +149,7 @@ export const CommandPalette: React.FC = () => {
     () =>
       calEvents.map((e) => {
         const wall = e.isAllDay ? null : instantToWallClock(e.startAt, primaryIanaTz);
-        const date = e.isAllDay ? (e.startOn ?? getTodayIso()) : (wall ? wall.slice(0, 10) : getTodayIso());
+        const date = e.isAllDay ? (e.startOn ?? zoneTodayIso) : (wall ? wall.slice(0, 10) : zoneTodayIso);
         const hh = wall ? Number(wall.slice(11, 13)) || 0 : 0;
         const mm = wall ? Number(wall.slice(14, 16)) || 0 : 0;
         return {
@@ -157,7 +160,7 @@ export const CommandPalette: React.FC = () => {
           startHour: hh + mm / 60,
         };
       }),
-    [calEvents, primaryIanaTz]
+    [calEvents, primaryIanaTz, zoneTodayIso]
   );
 
   const visibleMeetings = meetings.filter(isListedMeeting);

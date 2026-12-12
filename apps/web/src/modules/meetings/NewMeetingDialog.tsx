@@ -9,9 +9,10 @@ import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Switch } from '../../components/ui/switch';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { getStartTimeOptions, getTimezoneIana, getTodayIso } from '../../lib/schedule';
+import { getStartTimeOptions, getTimezoneIana } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
+import { calendarNowInZone } from '../calendar/calendarNow';
 import { NewMeetingCalendarFields, resolveStartHour } from './NewMeetingCalendarFields';
 import { setActiveMeetingId } from './state/meetingsNav';
 
@@ -31,11 +32,13 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { workStartHour, workEndHour } = useOrgCalendarSettings();
 
+  const zoneToday = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
+
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<'instant' | 'scheduled'>('instant');
   const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [isLobbyEnabled, setIsLobbyEnabled] = useState(false);
-  const [meetingDate, setMeetingDate] = useState<string>(getTodayIso());
+  const [meetingDate, setMeetingDate] = useState<string>(zoneToday);
   const [startHour, setStartHour] = useState<string>('15');
   const [addToCalendar, setAddToCalendar] = useState(false);
   // Held until the whole submit flow ends (event, then conference), so a second click while the
@@ -48,20 +51,20 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       setKind('instant');
       setParticipantIds([]);
       setIsLobbyEnabled(false);
-      setMeetingDate(calendarSelectedDate || getTodayIso());
+      setMeetingDate(calendarSelectedDate || zoneToday);
       setStartHour('15');
       setAddToCalendar(false);
     }
-  }, [open, calendarSelectedDate]);
+  }, [open, calendarSelectedDate, zoneToday]);
 
   const handleKindChange = (next: 'instant' | 'scheduled') => {
     setKind(next);
-    if (next === 'instant') setMeetingDate(getTodayIso());
+    if (next === 'instant') setMeetingDate(zoneToday);
     setAddToCalendar(next === 'scheduled');
   };
 
   // Instant rooms always start today; scheduled meetings use the picked date.
-  const displayDate = kind === 'instant' ? getTodayIso() : meetingDate || getTodayIso();
+  const displayDate = kind === 'instant' ? zoneToday : meetingDate || zoneToday;
 
   const otherUsers = useMemo(
     () => users.filter((u) => u.id !== currentUser.id),
