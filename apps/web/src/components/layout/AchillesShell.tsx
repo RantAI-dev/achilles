@@ -106,7 +106,7 @@ const PageEnter: React.FC<{ pageKey: string; children: React.ReactNode }> = ({ p
 };
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen } =
+  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen, composeMailOpen, setComposeMailOpen } =
     useAchilles();
   const { canAccess } = useAccess();
   const { activeConversationId } = useChatNav();
@@ -147,11 +147,15 @@ export const AchillesShell: React.FC = () => {
   usePhoneModuleMenu(isPhone, effectiveModule, sidebarOpen, setSidebarOpen);
   const composing = usePhoneComposing();
   const mailReaderOpen = useMailReaderOpen();
-  // An open conversation, meeting or email is a full-screen page on a phone with its own back button.
+  // Compose belongs to Mail: left open elsewhere, it would keep the phone's tab bar hidden.
+  useEffect(() => {
+    if (composeMailOpen && effectiveModule !== 'mail') setComposeMailOpen(false);
+  }, [composeMailOpen, effectiveModule, setComposeMailOpen]);
+  // An open conversation, meeting, email or new email is a full-screen page on a phone with its own back button.
   const phoneDetail =
     (effectiveModule === 'chat' && Boolean(activeConversationId)) ||
     (effectiveModule === 'meetings' && activeMeetingId !== null) ||
-    (effectiveModule === 'mail' && mailReaderOpen);
+    (effectiveModule === 'mail' && (mailReaderOpen || composeMailOpen));
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
   // The phone's top buttons float over the page; every page but Home (whose art runs under them) starts below.
   const floatingTop = isPhone && !phoneDetail && effectiveModule !== 'home';
