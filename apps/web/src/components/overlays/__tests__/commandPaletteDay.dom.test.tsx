@@ -1,0 +1,109 @@
+// The command palette's calendar search reaches the same days the Calendar shows: its query window
+// is anchored on the calendar zone's day, not the computer's.
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render } from '@testing-library/react';
+import { useEffect } from 'react';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { createAppRuntime } from '../../../api/runtime';
+import { RuntimeProvider } from '../../../api/RuntimeProvider';
+import { API_ONLY, tick } from '../../../auth/__tests__/fakeServer';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import { resetAllStores } from '../../../store/resetRegistry';
+import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { TooltipProvider } from '../../ui/tooltip';
+import { CommandPalette } from '../CommandPalette';
+
+const MIGRATED = ['search', 'calendar', 'calendar.settings'];
+const calls: string[] = [];
+
+function OpenSearch() {
+  const { setSearchOpen } = useAchilles();
+  useEffect(() => {
+    setSearchOpen(true);
+  }, [setSearchOpen]);
+  return <CommandPalette />;
+}
+
+function mount() {
+  const handlers: Record<string, () => Response> = {
+    'GET /v1/calendar/settings': () =>
+      Response.json({
+        defaultTimeZone: 'UTC',
+        weekStartsOn: 'monday',
+        workingHours: { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      }),
+    'GET /v1/calendar/holidays': () => Response.json({ data: [], nextCursor: null }),
+    'GET /v1/calendar/events': () => {
+      calls.push('events');
+      return Response.json({ data: [], nextCursor: null });
+    },
+  };
+  const fetch = async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    const pathOnly = input.split('?')[0];
+    if (pathOnly === '/v1/calendar/events') {
+      calls.push(new URL(input, 'http://palette.test').searchParams.get('fromAt') ?? '');
+    }
+    const handler = handlers[`${method} ${pathOnly}`];
+    return handler
+      ? handler()
+      : Response.json({ error: { code: 'not_found', message: 'm', requestId: 'r1' } }, { status: 404 });
+  };
+  const runtime = createAppRuntime(API_ONLY, null, { fetch, migrated: MIGRATED });
+  runtime.setCapabilities(MIGRATED);
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={MIGRATED} migrated={MIGRATED}>
+          <AchillesProvider dataSource={seedWorkspaceDataSource}>
+            <TooltipProvider>
+              <OpenSearch />
+            </TooltipProvider>
+          </AchillesProvider>
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>
+  );
+}
+
+function eventFromAts(): string[] {
+  return calls.filter((c) => c.startsWith('2026-'));
+}
+
+beforeEach(() => {
+  calls.length = 0;
+  useCalendarUiStore.setState({
+    selectedDate: '',
+    viewMode: 'week',
+    primaryTimezone: 'PST (GMT-8)',
+    secondaryTimezone: 'none',
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  setSystemTime();
+  resetAllStores();
+  await tick(10);
+});
+
+describe('the command palette calendar window', () => {
+  it('anchors its search window on the calendar zone day, not the computer day', async () => {
+    // 2026-12-12T01:30Z is Saturday in UTC, still Friday 17:30 in Los Angeles.
+    setSystemTime(new Date('2026-12-12T01:30:00.000Z'));
+    mount();
+    await act(async () => {
+      await tick(50);
+    });
+    // The provider pins its persisted zone while mounting, so the zone is set after it settles.
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+    await act(async () => {
+      await tick(50);
+    });
+    expect(eventFromAts()).toContain('2026-12-04T08:00:00.000Z');
+    expect(eventFromAts()).not.toContain('2026-12-05T00:00:00.000Z');
+  });
+});
