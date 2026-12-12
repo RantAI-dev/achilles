@@ -354,6 +354,11 @@ check_migrations() {
     echo "check: migrations: cannot find a merge base with $base; fetch the full history (git fetch --unshallow) so edited, renamed or deleted applied migrations can be detected."
     return 1
   fi
+  # A process substitution hides its exit code, so an unreadable tree would look like no migrations.
+  if ! git ls-tree -r "$mb" migrations/ >/dev/null || ! git ls-tree "$base" migrations/ >/dev/null; then
+    echo "check: migrations: git could not list the migrations on $base (see the git error above); fetch it again."
+    return 1
+  fi
   while IFS= read -r -d '' entry; do
     [ -n "$entry" ] || continue
     rest="${entry%%$'\t'*}"; p="${entry#*$'\t'}"

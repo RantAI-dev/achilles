@@ -236,6 +236,15 @@ add_mig "$fix" 20260103_c.sql
 run_migrations "$fix" origin/main
 check "a new untracked file with a later version passes" 0 "$mig_rc"
 
+# An unreadable base tree must not read as "no migrations on main".
+fix="$work/f18b"; copy_mig_base a "$fix"
+printf -- '-- edited\n' >>"$fix/migrations/20260101_a.sql"
+tree="$(git -C "$fix" rev-parse origin/main:migrations)"
+rm -f "$fix/.git/objects/${tree:0:2}/${tree:2}"
+run_migrations "$fix" origin/main
+check "an unreadable base tree fails" 1 "$mig_rc"
+check "the unreadable base tree is explained" 1 "$(named "$mig_out" "could not list the migrations")"
+
 # No merge base (a shallow checkout, or unrelated histories): fail with a clear message instead
 # of passing silently.
 fix="$work/f19"; new_mig_repo "$fix"
