@@ -780,6 +780,56 @@ async fn cancelling_while_idle_ends_the_meeting_at_once() {
 }
 
 #[tokio::test]
+async fn cutting_following_at_the_first_occurrence_while_live_stamps_and_runs_on() {
+    let db = TestDb::new().await;
+    let fx = series_fixture(&db.pool).await;
+    fx.join_ok(&fx.host_caller()).await;
+
+    // The cut at the first occurrence is a whole-event cancel for the meeting: the
+    // session runs on with the mark, as for any event_cancelled while live.
+    fx.calendar
+        .cancel_scoped(
+            &fx.calendar_caller,
+            fx.master_id,
+            EditTarget {
+                edit_scope: Some("following".to_owned()),
+                instance_start: Some(fx.keys[0].clone()),
+            },
+        )
+        .await
+        .unwrap();
+
+    let row = fx.meeting_row().await;
+    assert_eq!(row.status, "live");
+    assert!(row.cancelled_at_ms.is_some(), "the cancel is recorded");
+    assert_eq!(fx.pending_meeting_jobs(KIND_REAP).await, 1);
+    assert_eq!(fx.pending_meeting_jobs(KIND_DELETE_ROOM).await, 0);
+    fx.join_ok(&fx.attendee_caller()).await;
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn cancelling_the_whole_series_while_idle_ends_the_meeting_at_once() {
+    let db = TestDb::new().await;
+    let fx = series_fixture(&db.pool).await;
+    assert_eq!(fx.meeting_row().await.status, "idle");
+
+    fx.cancel_whole_series().await;
+
+    let row = fx.meeting_row().await;
+    assert_eq!(row.status, "ended");
+    assert_eq!(row.end_reason.as_deref(), Some("host_ended"));
+    assert!(
+        row.cancelled_at_ms.is_some(),
+        "the whole-event cancel stamps the meeting"
+    );
+    assert_meeting_ended(&fx.join_err(&fx.attendee_caller()).await);
+
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn an_idle_meeting_stamped_cancelled_counts_as_ended() {
     let db = TestDb::new().await;
     let fx = single_fixture(&db.pool).await;

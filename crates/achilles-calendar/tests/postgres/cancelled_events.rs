@@ -23,6 +23,7 @@ use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::occurrence_conference::{OCC, linked_series};
 use super::pg::TestDb;
 use super::setup_org_and_users;
 
@@ -1059,6 +1060,18 @@ async fn cancelling_a_single_and_a_series_calls_event_cancelled_on_their_meeting
     assert!(matches!(
         &fake.calls.lock().unwrap()[..],
         [ProvisionCall::EventCancelled { meeting_id: m }] if *m == meeting_id
+    ));
+
+    // Cutting "this and following" at the first occurrence is the whole series for the
+    // meeting too: the same event_cancelled call, not cancel.
+    let (cut_master, _conf, cut_meeting) = linked_series(&svc, &owner, vec![]).await;
+    fake.calls.lock().unwrap().clear();
+    svc.cancel_scoped(&owner, cut_master.id, target("following", Some(&OCC[0])))
+        .await
+        .unwrap();
+    assert!(matches!(
+        &fake.calls.lock().unwrap()[..],
+        [ProvisionCall::EventCancelled { meeting_id: m }] if *m == cut_meeting
     ));
 
     db.finish().await;
