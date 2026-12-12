@@ -20,6 +20,7 @@ function mount() {
   const demo = createDemoRuntime();
   demo.fetch.setActingUser(ALEX_ID);
   let eventPosts = 0;
+  const eventBodies: unknown[] = [];
   let release: (() => void) | null = null;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const original = demo.fetch;
@@ -27,6 +28,7 @@ function mount() {
     async (path: string, init?: RequestInit) => {
       if (path === '/v1/calendar/events' && (init?.method ?? 'GET') === 'POST') {
         eventPosts += 1;
+        eventBodies.push(JSON.parse(String(init?.body ?? '{}')));
         await gate;
       }
       return original(path, init);
@@ -52,7 +54,7 @@ function mount() {
       </TooltipProvider>
     </QueryClientProvider>,
   );
-  return { eventCount: () => eventPosts, release: () => release?.() };
+  return { eventCount: () => eventPosts, eventBodies, release: () => release?.() };
 }
 
 afterEach(async () => {
@@ -180,5 +182,24 @@ describe('NewMeetingDialog today in the calendar zone', () => {
     });
 
     expect((screen.getByLabelText('Meeting Title') as HTMLInputElement).value).toBe('Typed titlex');
+  });
+
+  it('books an instant meeting on the day at submit, after midnight has passed', async () => {
+    setSystemTime(new Date('2026-12-12T23:59:30.000Z'));
+    const user = userEvent.setup();
+    const { eventBodies, release } = mount();
+    await screen.findByLabelText('Meeting Title');
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'UTC (GMT+0)' }));
+    await user.type(screen.getByLabelText('Meeting Title'), 'Midnight instant');
+    await user.click(screen.getByLabelText('Add to Calendar (Work Week)'));
+
+    // Midnight passes after the last render; the submit reads the clock itself.
+    setSystemTime(new Date('2026-12-13T00:00:30.000Z'));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+    await waitFor(() => expect(eventBodies.length).toBe(1));
+    release();
+
+    const startLocal = (eventBodies[0] as { startLocal: string }).startLocal;
+    expect(startLocal.startsWith('2026-12-13')).toBe(true);
   });
 });
