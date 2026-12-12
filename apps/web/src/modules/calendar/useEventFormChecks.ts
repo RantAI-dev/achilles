@@ -229,11 +229,16 @@ export async function handleEventMutationError(
   }
   if (err.status === 400 && err.code === 'invalid_request') {
     const nextFields: Record<string, string> = {};
+    let conferenceMessage: string | null = null;
     for (const fe of err.fieldErrors) {
-      nextFields[fe.field.replace(/^\//, '')] = fe.message;
+      const field = fe.field.replace(/^\//, '');
+      // No field renders a conference error, so the server's message belongs on the form itself.
+      if (field.startsWith('conference')) conferenceMessage = fe.message;
+      else nextFields[field] = fe.message;
     }
     opts.setFieldErrors(nextFields);
-    if (err.fieldErrors.length === 0) opts.setFormError(err.message);
+    if (conferenceMessage !== null) opts.setFormError(conferenceMessage);
+    else if (err.fieldErrors.length === 0) opts.setFormError(err.message);
     return;
   }
   opts.setFormError(err.message);

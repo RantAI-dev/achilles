@@ -29,11 +29,12 @@ import { EventFormRoomAndAttendees } from './EventFormRoomAndAttendees';
 import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState, repeatStateFromRule, seriesStartDate } from './recurrenceRule';
-import { isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
+import { isExceptionRow, isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
 import { validateScopedRule } from './scopedPatch';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
 import { useMasterSeries, useSeriesEdit } from './useSeriesEdit';
+import { applyConferencePatch, conferenceEditPlan, type ConferenceEditPlan, type ConferenceEditScope } from './conferenceEdit';
 import { useConferenceLink } from './useConferenceLink';
 import { roomConflictSummary } from './roomConflictLines';
 import { useRsvpEnabled } from './useRsvpEnabled';
@@ -200,6 +201,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   // An out-of-office row has no meeting, like it has no reminder.
   const isOoo = editingEvent?.kind === 'ooo';
   const showMeetingSwitch = rsvpOn && !isGuest && !isOoo && canAccess('meetings') && (editingEvent === null || editingEvent.organizerId === callerId);
+  const wantMeeting = showMeetingSwitch ? addVideoRoom : hadMeeting;
   const reminderSend = showReminder ? reminderPatch(reminder, editingEvent) : undefined;
   const reminderChanged = reminderSend !== undefined && editingEvent !== null;
   const hasRoom = !isGuest && !isAllDay && roomId !== '';
@@ -213,7 +215,11 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     (isAllDay
       ? eventDate !== editingEvent.date || endDate !== editingEvent.endDate
       : startLocal !== editingEvent.startLocal || durationMinutes !== editingEvent.durationMinutes);
-  const masterSeries = useMasterSeries({ enabled: recurrenceOn, open, editingEvent });
+  // An exception row loads its master even with recurrence off: turning its meeting on needs the master's link.
+  const masterSeries = useMasterSeries({ enabled: recurrenceOn || (editingEvent !== null && isExceptionRow(editingEvent)), open, editingEvent });
+  /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
+  const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
+  const meetingInput = { want: wantMeeting, had: hadMeeting, master: masterSeries.master, masterError: masterSeries.isError, oldMasterId: editingEvent ? meetingTargetOf(editingEvent) : null };
   const repeat = useRecurrenceForm({
     open,
     initial:
@@ -360,31 +366,30 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       return;
     }
 
+    // An exception row saved without a scope is a "this" edit: its meeting change rides in the PATCH.
+    const plainScope: ConferenceEditScope = editingEvent ? (isExceptionRow(editingEvent) ? 'this' : 'single') : 'new';
+    const plan = conferenceEditPlan({ ...meetingInput, scope: plainScope });
+    if (plan.refuse) { setFormError(plan.refuse); return; }
+    applyConferencePatch(body, plan);
     try {
       if (editingEvent) {
-        await patchEventMutation.mutateAsync({ id: editingEvent.id, body });
-        await finishSave(meetingTargetOf(editingEvent));
+        const saved = await patchEventMutation.mutateAsync({ id: editingEvent.id, body });
+        await finishSave(conferenceEditPlan({ ...meetingInput, scope: plainScope, saved }), saved.id);
       } else {
         const saved = await createEventMutation.mutateAsync(recurrenceOn && repeat.rule ? { ...body, rrule: repeat.rule } : body);
-        await finishSave(saved.id);
+        await finishSave(conferenceEditPlan({ ...meetingInput, scope: 'new', saved }), saved.id);
       }
     } catch (err) {
-      await handleEventMutationError(err, {
-        resolvedRoomId,
-        isAllDay,
-        refreshRoomAvailability,
-        setFieldErrors,
-        setFormError,
-      });
+      await onSaveError(err, resolvedRoomId);
     }
   };
 
-  /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
-  const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
+  const onSaveError = async (err: unknown, resolvedRoomId: string | null, refresh: (id: string) => Promise<void> = (id) => refreshRoomAvailability(id)) =>
+    handleEventMutationError(err, { resolvedRoomId, isAllDay, refreshRoomAvailability: refresh, setFieldErrors, setFormError });
 
-  /** Runs after the event is saved: the meeting follows the switch, and the form closes either way. */
-  const finishSave = async (savedId: string) => {
-    await syncConference(savedId, showMeetingSwitch ? addVideoRoom : hadMeeting, hadMeeting);
+  /** Runs the plan's follow-up call after the save, then closes the form. A strict 400 stays open. */
+  const finishSave = async (plan: ConferenceEditPlan, savedId: string) => {
+    await syncConference(plan, { masterId: editingEvent ? meetingTargetOf(editingEvent) : savedId, savedId });
     onSaved(eventDate);
     onOpenChange(false);
   };
@@ -393,21 +398,17 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     // The rule must parse against the start this scope sends, not just the form's start.
     const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, masterStart: series.masterStart, hasRoom });
     if (problem) { setFormError(problem); series.setScopeOpen(false); return; }
+    const plan = conferenceEditPlan({ ...meetingInput, scope });
+    if (plan.refuse) { setFormError(plan.refuse); series.setScopeOpen(false); return; }
     const req = series.scopedFor(scope);
     if (!req) return;
+    applyConferencePatch(req.body, plan);
     series.setScopeOpen(false);
     try {
       const saved = await patchEventMutation.mutateAsync(req);
-      // The split hands the meeting to the series the save returned; an exception row ("this") keeps the master's.
-      await finishSave(saved.seriesId === null ? saved.id : meetingTargetOf(editingEvent as CalendarViewEvent));
+      await finishSave(conferenceEditPlan({ ...meetingInput, scope, saved }), saved.id);
     } catch (err) {
-      await handleEventMutationError(err, {
-        resolvedRoomId: !isGuest && !isAllDay && roomId ? roomId : null,
-        isAllDay,
-        refreshRoomAvailability: (targetRoomId) => refreshRoomAvailability(targetRoomId, series.checkFor(scope)),
-        setFieldErrors,
-        setFormError,
-      });
+      await onSaveError(err, !isGuest && !isAllDay && roomId ? roomId : null, (id) => refreshRoomAvailability(id, series.checkFor(scope)));
     }
   };
 
