@@ -31,7 +31,7 @@ export const PhoneTitleBar: React.FC<{ module: ModuleId | null; drawerOpen: bool
   const unread = useUnreadNotificationCount({ enabled: canNotify }).data?.unreadCount ?? 0;
   // The module the shell shows, which falls back to the first open one when the chosen module is not accessible.
   const onPage = appMode === 'prototype' && module !== null && shellModules.includes(module);
-  const title = onPage ? MODULE_TITLES[module] : 'Docs';
+  const title = onPage ? MODULE_TITLES[module] : appMode === 'docs' ? 'Docs' : 'Achilles';
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)]">

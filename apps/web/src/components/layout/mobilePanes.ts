@@ -15,7 +15,7 @@ export interface MobilePaneClasses {
 /**
  * On a phone only one pane shows at a time: the list when nothing is open, the page when something
  * is. Below `md` the page would otherwise be a sliver beside the list. Every other module's menu
- * opens as a bottom sheet on a phone (see phone/phoneModuleMenu.ts). Desktop keeps both panes.
+ * opens in the side drawer on a phone (see phone/phoneModuleMenu.ts). Desktop keeps both panes.
  */
 export function mobilePaneClasses(
   module: ModuleId | null,

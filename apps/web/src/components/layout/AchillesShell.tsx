@@ -105,7 +105,7 @@ const PageEnter: React.FC<{ pageKey: string; children: React.ReactNode }> = ({ p
 };
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen } =
+  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen, homeInConversation } =
     useAchilles();
   const { canAccess } = useAccess();
   const { activeConversationId } = useChatNav();
@@ -149,8 +149,8 @@ export const AchillesShell: React.FC = () => {
   const phoneDetail =
     (effectiveModule === 'chat' && Boolean(activeConversationId)) || (effectiveModule === 'meetings' && activeMeetingId !== null);
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
-  // The phone's top buttons float over the page; every page but Home (whose art runs under them) starts below.
-  const floatingTop = isPhone && !phoneDetail && effectiveModule !== 'home';
+  // The phone's top buttons float over the page; every page but Home's overview (whose art runs under them) starts below.
+  const floatingTop = isPhone && !phoneDetail && (effectiveModule !== 'home' || homeInConversation);
   const showTabBar = isPhone && !composing && !phoneDetail;
   const [drawerOpen, setDrawerOpen] = useState(false);
   useEffect(() => setDrawerOpen(false), [effectiveModule, effectiveAppMode, isPhone]);

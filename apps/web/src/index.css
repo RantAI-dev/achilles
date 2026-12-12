@@ -597,12 +597,23 @@ input[type='number']::-webkit-outer-spin-button {
   }
 
   /* Pages scroll on under the floating tab bar; this spacer lets their last row clear it.
-     A scroller capped with max-h-* is an inline list (suggestions, pickers), never the page. */
-  [data-phone-tabbar] main :is(.overflow-y-auto, .overflow-auto):not([class*='max-h-'])::after {
+     `aside` is the chat and meetings list, the page itself until one is open. A scroller capped with max-h-* is an inline list (suggestions, pickers), never the page. */
+  [data-phone-tabbar] :is(main, aside) :is(.overflow-y-auto, .overflow-auto):not([class*='max-h-'], :has(~ [data-phone-footer], [data-phone-footer]))::after {
     content: '';
     display: block;
     flex-shrink: 0;
     grid-column: 1 / -1;
     height: var(--phone-tab-clear);
+  }
+
+  /* A composer or record count pinned under its scroller stands clear of the bar itself, so the
+     scroller above or around it needs no spacer. */
+  [data-phone-tabbar] [data-phone-footer] {
+    margin-bottom: var(--phone-tab-clear);
+  }
+
+  /* The floating Copilot button would sit on the composer's send button. */
+  [data-phone-tabbar]:has([data-phone-footer]) [data-phone-copilot] {
+    display: none;
   }
 }

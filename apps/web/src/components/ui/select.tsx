@@ -2,6 +2,7 @@ import React from 'react';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { usePortalContainer } from './portalContainer';
 
 export interface SelectOption<T extends string = string> {
   value: T;
@@ -42,6 +43,7 @@ export function Select<T extends string = string>({
   id,
   'aria-label': ariaLabel,
 }: SelectProps<T>) {
+  const container = usePortalContainer();
   return (
     <BaseSelect.Root
       items={options}
@@ -84,7 +86,7 @@ export function Select<T extends string = string>({
         )}
       </BaseSelect.Trigger>
 
-      <BaseSelect.Portal>
+      <BaseSelect.Portal container={container ?? undefined}>
         <BaseSelect.Positioner sideOffset={6} alignItemWithTrigger={false} className="z-50">
           <BaseSelect.Popup
             className={cn(

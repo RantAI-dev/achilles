@@ -4,14 +4,14 @@ import type { ModuleId } from '../../../types/achilles';
 /** Modules whose module menu is the page itself on a phone: their list fills the screen until an item opens. */
 export const PHONE_LIST_MODULES: readonly ModuleId[] = ['chat', 'meetings'];
 
-/** Whether the module menu opens as a bottom sheet on a phone (every module with a menu but the list ones). */
+/** Whether the module menu opens in the side drawer on a phone (every module with a menu but the list ones). */
 export const opensMenuAsSheet = (module: ModuleId | null) =>
   module !== null && module !== 'home' && !PHONE_LIST_MODULES.includes(module);
 
 /**
- * On a phone the module menu is a sheet, so every module opens with it closed; chat and meetings
+ * On a phone the module menu is a drawer, so every module opens with it closed; chat and meetings
  * show their list in the menu slot, so for them it is held open. Leaving the phone width puts back
- * the open state the desktop had. A layout effect, so a sheet never paints open first.
+ * the open state the desktop had. A layout effect, so a drawer never paints open first.
  */
 export function usePhoneModuleMenu(
   isPhone: boolean,
