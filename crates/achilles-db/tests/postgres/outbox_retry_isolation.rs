@@ -1,9 +1,10 @@
 //! Outbox retry timing and batch isolation: a retry's backoff counts from the failure, not from
 //! the start of the claiming transaction; a row that breaks its batch (a panic, or an error
 //! that leaves the transaction unusable) is remembered in memory and processed alone by later
-//! batches, so a healthy batch-mate is delivered at most twice in total instead of once per
-//! poison attempt; rows that merely failed with an ordinary error are not cut, so a backlog of
-//! due retries drains at batch speed; and a batch that cannot record anything does not spin.
+//! batches, so a healthy batch-mate is sent at most once per breaker that breaks a batch behind
+//! it, plus once when it publishes, instead of once per poison attempt; rows that merely failed
+//! with an ordinary error are not cut, so a backlog of due retries drains at batch speed; and a
+//! batch that cannot record anything does not spin.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,8 @@ use std::time::{Duration, Instant};
 use achilles_db::BoxFuture;
 use achilles_db::outbox::{
     ClaimedOutboxRow, Delivery, DeliveryMode, NewOutboxEvent, OutboxAggregateHandler, OutboxError,
-    OutboxRouter, SetAside, process_outbox_batch, process_outbox_batch_with, run_dispatcher,
+    OutboxRouter, SetAside, insert_outbox_event, process_outbox_batch, process_outbox_batch_with,
+    run_dispatcher,
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
@@ -90,10 +92,9 @@ async fn a_slow_failing_batch_schedules_its_retry_from_the_failure_not_the_batch
         "the slow failure is one recorded attempt"
     );
     let fail_us = (*fail_us.lock().unwrap()).expect("the handler recorded the failure time");
-    // All three comparisons run on the database clock inside one statement, so a pause anywhere
-    // in this process cannot flake them. The 1 s tolerance absorbs only the gap between the
-    // handler's timestamp and the retry write; the handler slept 3 s, so counting from the
-    // batch start falls short by about 3 s and fails the first comparison.
+    // One statement on the database clock, so a pause in this process cannot flake it; the 1 s
+    // tolerance absorbs only the handler-to-write gap (counting from the batch start falls
+    // short by the 3 s sleep).
     let (from_failure, still_future, backoff): (bool, bool, f64) = sqlx::query_as(
         "SELECT available_at >= to_timestamp($2::float8 / 1000000.0) \
                  + interval '32 seconds' - interval '1 second', \
@@ -260,6 +261,18 @@ fn sent_ids(fanout: &RecordingFanout) -> Vec<Uuid> {
     fanout.take().into_iter().map(|(_, _, e)| e.id).collect()
 }
 
+/// How many of `ids` are published, for drain loops that poll instead of sleeping a backoff.
+async fn published_count(pool: &PgPool, ids: &[Uuid]) -> usize {
+    let published: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events WHERE id = ANY($1) AND status = 'published'",
+    )
+    .bind(ids.to_vec())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    published as usize
+}
+
 fn count_of(sent: &[Uuid], id: Uuid) -> usize {
     sent.iter().filter(|sent_id| **sent_id == id).count()
 }
@@ -315,12 +328,13 @@ async fn a_healthy_row_around_a_panicking_row_is_delivered_at_most_twice() {
     db.finish().await;
 }
 
-/// Bound with two breakers in one stream: still at most twice per healthy row. A healthy row
-/// is rolled back only by the first breaker behind it that discovers it; once that breaker is
-/// remembered it is processed alone, so the row is sent once more when it publishes, and a
-/// later breaker never shares the row's publishing batch.
+/// Bound with two breakers behind healthy rows, on real backoffs and no forced due-ness: a
+/// healthy row ahead of both is sent 3 times (once when it publishes, plus once per bad row
+/// behind it that breaks a batch ahead of it), the row between them twice, the row behind
+/// both once. While an earlier breaker backs off, a later one shares a batch with the healthy
+/// rows and discovers itself by rolling them back; once remembered it is processed alone.
 #[tokio::test]
-async fn two_panicking_rows_in_one_batch_leave_healthy_rows_delivered_at_most_twice() {
+async fn a_healthy_row_ahead_of_two_panicking_rows_is_sent_once_per_bad_row_behind_it() {
     let db = TestDb::new().await;
     let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
     let stream = Uuid::now_v7();
@@ -333,32 +347,53 @@ async fn two_panicking_rows_in_one_batch_leave_healthy_rows_delivered_at_most_tw
     for ev in [&before, &poison_one, &middle, &poison_two, &after] {
         insert(&db.pool, ev).await;
     }
+    // poison_one at attempts 5: its discovery panic earns the real 32 s backoff, so it stays
+    // out of the next rounds on its own. Nothing is made due again by force in this test.
+    sqlx::query("UPDATE outbox_events SET attempts = 5, available_at = now() WHERE id = $1")
+        .bind(poison_one.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
     let fanout = RecordingFanout::default();
+    let mut set_aside = shared_set_aside();
+    let healthy = [before.id, middle.id, after.id];
 
-    run_until_failed(
-        &db.pool,
-        &panic_router(),
-        &fanout,
-        &[poison_one.id, poison_two.id],
-    )
-    .await;
+    // Back-to-back batches: batch 1 discovers poison_one, batch 2 (poison_one backing off)
+    // discovers poison_two, batch 3 after poison_two's real 1 s backoff is cut before the
+    // remembered poison_two and publishes before and middle, batch 4 is poison_two alone,
+    // batch 5 publishes after.
+    for batch in 1..=12 {
+        process_outbox_batch_with(&db.pool, &panic_router(), &fanout, 100, &mut set_aside)
+            .await
+            .unwrap();
+        if batch == 2 {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+        if published_count(&db.pool, &healthy).await == healthy.len() {
+            break;
+        }
+    }
 
     let sent = sent_ids(&fanout);
-    for (row, label) in [
-        (&before, "the first healthy row"),
-        (&middle, "the healthy row between the poison rows"),
-        (&after, "the last healthy row"),
+    for (row, expected, label) in [
+        (&before, 3, "once plus the 2 bad rows behind it"),
+        (&middle, 2, "once plus the 1 bad row behind it"),
+        (&after, 1, "once plus no bad rows behind it"),
     ] {
-        assert_delivered_at_most_twice(&sent, row.id, label);
+        assert_eq!(
+            count_of(&sent, row.id),
+            expected,
+            "sent {expected} times: {label}"
+        );
         assert_eq!(row_state(&db.pool, row.id).await.0, "published");
     }
-    assert_first_delivery_order(&sent, &[before.id, middle.id, after.id]);
+    assert_first_delivery_order(&sent, &healthy);
     for row in [&poison_one, &poison_two] {
         assert_eq!(count_of(&sent, row.id), 0, "a panic sends nothing");
         assert_eq!(
-            row_state(&db.pool, row.id).await,
-            ("failed".to_owned(), 10, "aggregate".to_owned(), false),
-            "each poison row ends failed at the attempt limit"
+            row_state(&db.pool, row.id).await.0,
+            "pending",
+            "the loop stops at healthy publish, before the poison rows fail"
         );
     }
     db.finish().await;
@@ -542,14 +577,8 @@ async fn many_due_ordinary_retries_drain_at_batch_speed_with_fresh_rows_behind_t
         if first_fresh_batch.is_none() && row_state(&db.pool, fresh[0]).await.0 == "published" {
             first_fresh_batch = Some(batches);
         }
-        let published: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM outbox_events WHERE id = ANY($1) AND status = 'published'",
-        )
-        .bind(retried.iter().chain(&fresh).copied().collect::<Vec<_>>())
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-        if published as usize == retried.len() + fresh.len() {
+        let all: Vec<Uuid> = retried.iter().chain(&fresh).copied().collect();
+        if published_count(&db.pool, &all).await == all.len() {
             break;
         }
     }
@@ -755,6 +784,52 @@ async fn publish_and_fail_close_stamps_are_the_write_time_not_the_batch_start() 
     db.finish().await;
 }
 
+/// 1000 due rows and no wake at all: full batches are followed at once through `has_more`, so
+/// the dispatcher drains in 10 back-to-back batches. Dropping that follow-up (a poll sleep
+/// after every batch) needs about 9 s here; the 5 s deadline sits between the two shapes.
+#[tokio::test]
+async fn a_dispatcher_without_a_wake_drains_full_batches_back_to_back() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut ids = Vec::with_capacity(1000);
+    let mut conn = db.pool.acquire().await.unwrap();
+    for seq in 0..1000usize {
+        let ev = targeted(org, user, Uuid::now_v7(), seq);
+        insert_outbox_event(&mut conn, &ev).await.unwrap();
+        ids.push(ev.id);
+    }
+    drop(conn);
+    let fanout = RecordingFanout::default();
+    let (wake, claimed) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (stop, shutdown) = watch::channel(false);
+    let handle = tokio::spawn(run_dispatcher(
+        db.pool.clone(),
+        Arc::new(OutboxRouter::new()),
+        wake,
+        claimed,
+        Arc::new(fanout.clone()),
+        shutdown,
+    ));
+
+    let started = Instant::now();
+    loop {
+        if published_count(&db.pool, &ids).await == ids.len() {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "1000 rows still unpublished after {:?}: full batches slept at the poll interval",
+            started.elapsed()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    stop.send(true).unwrap();
+    handle.await.unwrap();
+    assert_eq!(sent_ids(&fanout).len(), 1000);
+    db.finish().await;
+}
+
 #[tokio::test]
 async fn a_dispatcher_drains_due_retried_rows_at_batch_speed() {
     let db = TestDb::new().await;
@@ -808,15 +883,7 @@ async fn a_dispatcher_drains_due_retried_rows_at_batch_speed() {
     // passes with room to spare; a per-row poll loop would need more than 20 s.
     let started = Instant::now();
     loop {
-        let published: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM outbox_events \
-             WHERE status = 'published' AND id = ANY($1)",
-        )
-        .bind(rows.clone())
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-        if published as usize == rows.len() {
+        if published_count(&db.pool, &rows).await == rows.len() {
             break;
         }
         assert!(
