@@ -13,6 +13,7 @@ import { getStartTimeOptions, getTimezoneIana } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { calendarNowInZone } from '../calendar/calendarNow';
+import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import { NewMeetingCalendarFields, resolveStartHour } from './NewMeetingCalendarFields';
 import { setActiveMeetingId } from './state/meetingsNav';
 
@@ -32,7 +33,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { workStartHour, workEndHour } = useOrgCalendarSettings();
 
-  const zoneToday = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
+  const zoneToday = useCalendarTodayIso(primaryIanaTz);
 
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<'instant' | 'scheduled'>('instant');
@@ -116,8 +117,10 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   };
 
   // The calendar event both submit paths create: one hour at the chosen start, the creator and the
-  // participants invited.
+  // participants invited. An instant meeting books the day it is submitted on — the dialog may have
+  // been open across midnight — a scheduled one its picked date.
   const eventInput = (eventTitle: string): Parameters<typeof createEvent.mutateAsync>[0] => {
+    const day = kind === 'instant' ? calendarNowInZone(Date.now(), primaryIanaTz).dateIso : displayDate;
     const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
     const hh = String(Math.floor(hour)).padStart(2, '0');
     const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
@@ -129,7 +132,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       attendeeIds: [currentUser.id, ...participantIds],
       roomId: null,
       isAllDay: false,
-      startLocal: `${displayDate}T${hh}:${mm}:00`,
+      startLocal: `${day}T${hh}:${mm}:00`,
       timeZone: primaryIanaTz,
       durationMinutes: 60,
     };
