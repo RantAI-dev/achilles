@@ -830,7 +830,7 @@ export const HomeModule: React.FC = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" aria-label="Live now" />
                   <span className="text-xs font-medium text-foreground truncate">{m.title}</span>
-                  <span className="text-[11px] text-muted-foreground font-mono tabular-nums shrink-0">14:00</span>
+                  <span className="text-[11px] text-muted-foreground font-mono tabular-nums shrink-0">Live now</span>
                 </div>
                 <Button variant="default" size="sm" onClick={() => navigateToEntity('meetings', m.id)} className="h-7 px-2.5 text-xs shrink-0">
                   Join
