@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getTodayIso } from '../../../lib/schedule';
@@ -14,6 +14,7 @@ const UNAVAILABLE = 'This event is no longer available';
 beforeEach(() => resetCalendarStore('2026-12-21'));
 
 afterEach(async () => {
+  setSystemTime();
   cleanup();
   await tick(10);
 });
@@ -55,6 +56,44 @@ describe('calendar focus from a notification', () => {
     await waitFor(() => expect(useCalendarUiStore.getState().selectedDate).toBe(today));
     expect(await popoverOpen()).toBeTruthy();
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
+  });
+
+  it('opens an event on a weekend day the week view normally hides', async () => {
+    const release = eventRow({
+      id: SYNC,
+      title: 'Payroll release check',
+      startAt: '2026-12-19T10:00:00.000Z',
+      endAt: '2026-12-19T11:00:00.000Z',
+      startLocal: '2026-12-19T10:00:00',
+    });
+    mountCalendar({ events: [release], eventsById: { [SYNC]: release } });
+    await ready();
+
+    act(() => useCalendarUiStore.getState().focusCalendarEvent(SYNC, null));
+
+    expect(await popoverOpen()).toBeTruthy();
+    expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-19');
+    expect(useCalendarUiStore.getState().showNonWorkingDays).toBe(false);
+  });
+
+  it('opens the next occurrence of a series that only meets on a weekend', async () => {
+    setSystemTime(new Date('2026-12-16T09:00:00.000Z'));
+    const master = eventRow({
+      id: STANDUP,
+      title: 'Saturday support rota',
+      rrule: 'FREQ=WEEKLY;BYDAY=SA',
+      startAt: '2026-12-19T10:00:00.000Z',
+      endAt: '2026-12-19T11:00:00.000Z',
+      startLocal: '2026-12-19T10:00:00',
+      recurrenceInstanceStart: '2026-12-19T10:00:00.000Z',
+    });
+    mountCalendar({ events: [master], eventsById: { [STANDUP]: master } });
+    await ready();
+
+    act(() => useCalendarUiStore.getState().focusCalendarEvent(STANDUP, null));
+
+    expect(await popoverOpen()).toBeTruthy();
+    expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-19');
   });
 
   it('shows the unavailable message and clears the focus for a missing event', async () => {
