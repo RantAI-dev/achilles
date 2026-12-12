@@ -3,6 +3,7 @@
 //! controls, the calendar conference hook, and in-org calls (W3-7, the `calls` module).
 //! docs/calendar-meetings.md "Meetings" is the spec.
 
+mod calendar_notice;
 mod caller;
 pub mod calls;
 mod conference;
@@ -18,6 +19,7 @@ mod media;
 mod membership;
 mod presence;
 mod queries;
+mod roster;
 mod series_gate;
 mod service;
 mod status_events;
@@ -25,6 +27,9 @@ mod types;
 mod validation;
 mod webhook;
 
+pub use calendar_notice::{
+    CalendarNoticeHandler, PgMeetingOpenCheck, register_calendar_notice_handler,
+};
 pub use caller::Caller;
 pub use conference::{MeetingsConferenceProvisioner, PgLiveMeetingAvailability};
 pub use error::MeetingError;

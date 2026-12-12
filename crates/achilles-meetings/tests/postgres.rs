@@ -2,6 +2,8 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! PostgreSQL tests for achilles-meetings (W3-5, W3-6). scripts/contract.sh runs them with `pg-tests`.
 
+#[path = "postgres/calendar_notice.rs"]
+mod calendar_notice;
 #[path = "postgres/calls_jobs_and_hooks.rs"]
 mod calls_jobs_and_hooks;
 #[path = "postgres/calls_service.rs"]
