@@ -121,7 +121,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // been open across midnight — a scheduled one its picked date.
   const eventInput = (eventTitle: string): Parameters<typeof createEvent.mutateAsync>[0] => {
     const day = kind === 'instant' ? calendarNowInZone(Date.now(), primaryIanaTz).dateIso : displayDate;
-    const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
+    const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour, Number(startHour)), workStartHour));
     const hh = String(Math.floor(hour)).padStart(2, '0');
     const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
     return {

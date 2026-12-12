@@ -137,28 +137,71 @@ export function formatHour(hour: number): string {
 }
 
 export function getStartTimeOptions(
+  currentHour?: number | string | null
+): { value: string; label: string }[];
+export function getStartTimeOptions(
   workStartHour: number,
-  workEndHour: number
+  workEndHour: number,
+  currentHour?: number | string | null
+): { value: string; label: string }[];
+/**
+ * Every half-hour start in the day, plus `currentHour` when a stored start falls between steps
+ * (such as 23:31), so a form can show the stored start and send it back unchanged. The old
+ * two-argument form named working-hours bounds; the list now spans the whole day because stored
+ * events may start outside working hours, and the bounds no longer limit it.
+ */
+export function getStartTimeOptions(
+  currentOrWorkStart?: number | string | null,
+  workEndHour?: number,
+  currentHour?: number | string | null
 ): { value: string; label: string }[] {
-  const startHalf = Math.round(workStartHour * 2);
-  const endHalf = Math.round(workEndHour * 2);
-  const options: { value: string; label: string }[] = [];
-  for (let half = startHalf; half < endHalf; half++) {
-    const h = half / 2;
-    options.push({
-      value: String(h),
-      label: formatHour(h),
-    });
+  const current = currentHour ?? (workEndHour === undefined ? currentOrWorkStart : undefined);
+  const byMinutes = new Map<number, { value: string; label: string }>();
+  for (let half = 0; half < 48; half++) {
+    byMinutes.set(half * 30, { value: String(half / 2), label: formatHour(half / 2) });
   }
-  return options;
+  const currentNumber = typeof current === 'string' ? Number(current) : current;
+  if (typeof currentNumber === 'number' && Number.isFinite(currentNumber)) {
+    const minutes = Math.round(currentNumber * 60);
+    if (minutes % 30 !== 0 && minutes >= 0 && minutes < 24 * 60) {
+      byMinutes.set(minutes, { value: String(minutes / 60), label: formatHour(minutes / 60) });
+    }
+  }
+  return [...byMinutes.entries()].sort((a, b) => a[0] - b[0]).map(([, option]) => option);
+}
+
+function formatDurationLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = minutes / 60;
+  const label = Number.isInteger(hours) ? String(hours) : String(Math.round(hours * 10) / 10);
+  return `${label} ${hours === 1 ? 'hour' : 'hours'}`;
 }
 
 export const DURATION_OPTIONS: { value: string; label: string }[] = [
-  { value: '0.5', label: '30 min' },
-  { value: '1', label: '1 hour' },
-  { value: '1.5', label: '1.5 hours' },
-  { value: '2', label: '2 hours' },
-];
+  30, 60, 90, 120, 180, 240, 360, 480,
+].map((minutes) => ({ value: String(minutes / 60), label: formatDurationLabel(minutes) }));
+
+/**
+ * The usual lengths, plus `currentDurationHours` when a stored length is none of them (such as
+ * 45 minutes), so a form can show the stored length and send it back unchanged. Lengths may run
+ * past working hours and past midnight: the server accepts up to 10080 minutes.
+ */
+export function getDurationOptions(
+  currentDurationHours?: number | string | null
+): { value: string; label: string }[] {
+  const byMinutes = new Map<number, { value: string; label: string }>(
+    DURATION_OPTIONS.map((option) => [Math.round(Number(option.value) * 60), option])
+  );
+  const currentNumber =
+    typeof currentDurationHours === 'string' ? Number(currentDurationHours) : currentDurationHours;
+  if (typeof currentNumber === 'number' && Number.isFinite(currentNumber)) {
+    const minutes = Math.round(currentNumber * 60);
+    if (minutes > 0 && !byMinutes.has(minutes)) {
+      byMinutes.set(minutes, { value: String(minutes / 60), label: formatDurationLabel(minutes) });
+    }
+  }
+  return [...byMinutes.entries()].sort((a, b) => a[0] - b[0]).map(([, option]) => option);
+}
 
 export function formatDayHeader(iso: string): {
   weekdayShort: string;

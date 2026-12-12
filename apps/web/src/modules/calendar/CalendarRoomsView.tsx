@@ -337,8 +337,8 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         const leftPct =
                           ((clamped.startHour - workStartHour) / totalHours) * 100;
                         const widthPct = (clamped.durationHours / totalHours) * 100;
-                        const timeLabel = `${formatHour(clamped.startHour)}–${formatHour(
-                          clamped.startHour + clamped.durationHours
+                        const timeLabel = `${formatHour(booking.startHour)}–${formatHour(
+                          booking.startHour + booking.durationHours
                         )}`;
 
                         if (booking.title === null || booking.eventId === null) {

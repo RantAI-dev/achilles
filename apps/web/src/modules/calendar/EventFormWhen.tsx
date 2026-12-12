@@ -49,6 +49,13 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
   fieldErrors,
 }) => {
   const todayIso = useCalendarTodayIso(getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone)));
+  const startNumber = Number(startHour);
+  const durationNumber = Number(duration);
+  const outsideWorkingHours =
+    !isAllDay &&
+    Number.isFinite(startNumber) &&
+    Number.isFinite(durationNumber) &&
+    (startNumber < calSettings.workStartHour || startNumber + durationNumber > calSettings.workEndHour);
   return (
   <>
       <div className="flex items-center justify-between gap-2">
@@ -161,6 +168,13 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
               ? `${selectedDateHoliday.kind === 'public' ? 'Public holiday' : 'Company off day'}: ${selectedDateHoliday.name}`
               : 'This date is outside standard company working days.'}
           </span>
+        </div>
+      )}
+
+      {outsideWorkingHours && (
+        <div className="flex items-center gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>This time is outside standard working hours.</span>
         </div>
       )}
   </>

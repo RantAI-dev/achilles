@@ -11,12 +11,7 @@ import {
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { Select, type SelectOption } from '../../components/ui/select';
-import {
-  DURATION_OPTIONS,
-  clampEventSlot,
-  getStartTimeOptions,
-  getWeekday,
-} from '../../lib/schedule';
+import { getWeekday } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
@@ -39,6 +34,7 @@ import { applyConferencePatch, conferenceEditPlan, type ConferenceEditPlan, type
 import { useConferenceLink } from './useConferenceLink';
 import { roomConflictSummary } from './roomConflictLines';
 import { useRsvpEnabled } from './useRsvpEnabled';
+import { useEventFormTimes } from './useEventFormTimes';
 import {
   buildEventRequestPayload, guestEditRoomRelease,
   handleEventMutationError,
@@ -84,17 +80,18 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   const todayIso = calendarNowInZone(Date.now(), ianaTimeZone).dateIso;
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
-  const startTimeOptions = useMemo<SelectOption<string>[]>(
-    () => getStartTimeOptions(calSettings.workStartHour, calSettings.workEndHour),
-    [calSettings.workStartHour, calSettings.workEndHour]
-  );
+  const times = useEventFormTimes({
+    open,
+    editingEvent,
+    prefill,
+    workStartHour: calSettings.workStartHour,
+    workEndHour: calSettings.workEndHour,
+  });
 
   const [title, setTitle] = useState('');
   const [isAllDay, setIsAllDay] = useState(false);
   const [eventDate, setEventDate] = useState(selectedDate || todayIso);
   const [endDate, setEndDate] = useState(selectedDate || todayIso);
-  const [startHour, setStartHour] = useState('10');
-  const [duration, setDuration] = useState('1');
   const [layer, setLayer] = useState<CalendarLayer>('personal');
   const [teamId, setTeamId] = useState('');
   const [roomId, setRoomId] = useState('');
@@ -121,14 +118,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       setIsAllDay(editingEvent.isAllDay);
       setEventDate(editingEvent.isAllDay ? (editingEvent.startOn ?? editingEvent.date) : editingEvent.date);
       setEndDate(editingEvent.isAllDay ? (editingEvent.endOn ?? editingEvent.date) : editingEvent.date);
-      const clamped = clampEventSlot(
-        editingEvent.startHour,
-        editingEvent.durationHours,
-        calSettings.workStartHour,
-        calSettings.workEndHour
-      );
-      setStartHour(String(clamped.startHour));
-      setDuration(String(clamped.durationHours));
       setLayer(isGuest ? 'personal' : editingEvent.layer);
       setTeamId(editingEvent.teamId ?? callerTeams[0]?.id ?? '');
       setRoomId(!isGuest && editingEvent.roomId ? editingEvent.roomId : '');
@@ -146,16 +135,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     }
 
     const initialDate = prefill?.date || selectedDate || todayIso;
-    const rawStart =
-      typeof prefill?.startHour === 'number'
-        ? prefill.startHour
-        : Math.min(Math.max(calSettings.workStartHour, 10), calSettings.workEndHour - 1);
-    const clamped = clampEventSlot(
-      rawStart,
-      1,
-      calSettings.workStartHour,
-      calSettings.workEndHour
-    );
     const preferredRoomId =
       !isGuest && prefill?.roomId && roomById.has(prefill.roomId) ? prefill.roomId : '';
 
@@ -163,8 +142,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     setIsAllDay(false);
     setEventDate(initialDate);
     setEndDate(initialDate);
-    setStartHour(String(clamped.startHour));
-    setDuration(String(clamped.durationHours));
     setRoomId(preferredRoomId);
     setLayer(isGuest ? 'personal' : preferredRoomId ? 'rooms' : 'personal');
     setTeamId(callerTeams[0]?.id ?? '');
@@ -177,19 +154,10 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     calSettings.workStartHour, calSettings.workEndHour, isGuest, roomById, callerTeams, callerId,
   ]);
 
-  const modalClampedSlot = useMemo(
-    () =>
-      clampEventSlot(
-        Number(startHour),
-        Number(duration),
-        calSettings.workStartHour,
-        calSettings.workEndHour
-      ),
-    [startHour, duration, calSettings.workStartHour, calSettings.workEndHour]
-  );
+  const formSlot = { startHour: times.startHourValue, durationHours: times.durationHoursValue };
 
-  const startLocal = buildStartLocal(eventDate, modalClampedSlot.startHour);
-  const durationMinutes = Math.round(modalClampedSlot.durationHours * 60);
+  const startLocal = buildStartLocal(eventDate, formSlot.startHour);
+  const durationMinutes = Math.round(formSlot.durationHours * 60);
 
   const recurrenceOn = useRecurrenceEnabled();
   const rsvpOn = useRsvpEnabled();
@@ -208,7 +176,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     : { kind: 'timed', startLocal, timeZone: ianaTimeZone, durationMinutes };
   // Only a master (not an exception row) carries a rule the form can edit.
   const storedRule = editingEvent && !editingEvent.seriesId ? (editingEvent.rrule ?? null) : null;
-  const startTouched = startTouchedByForm({ editingEvent, isAllDay, eventDate, endDate, startLocal, durationMinutes });
+  const startTouched = startTouchedByForm({ editingEvent, isAllDay, eventDate, endDate, startLocal, durationMinutes, ianaTimeZone });
   // An exception row loads its master even with recurrence off: turning its meeting on needs the master's link.
   const masterSeries = useMasterSeries({ enabled: recurrenceOn || (editingEvent !== null && isExceptionRow(editingEvent)), open, editingEvent });
   const shiftedAllStart = shiftSeriesStartForAll({ formStart, occurrenceStart: editingEvent ? seriesStartOfView(editingEvent) : null, masterStart: masterSeries.masterStart, touched: startTouched });
@@ -252,25 +220,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     attendeeIds,
     series: series.seriesCheck,
   });
-
-  const availableDurationOptions = useMemo<SelectOption<string>[]>(() => {
-    const startNum = Number(startHour);
-    const safeStart = Number.isFinite(startNum) ? startNum : calSettings.workStartHour;
-    const maxDuration = Math.max(0.5, calSettings.workEndHour - safeStart);
-    const filtered = DURATION_OPTIONS.filter((opt) => Number(opt.value) <= maxDuration);
-    return filtered.length > 0 ? filtered : [DURATION_OPTIONS[0]];
-  }, [startHour, calSettings.workStartHour, calSettings.workEndHour]);
-
-  const handleStartHourChange = (nextStart: string) => {
-    setStartHour(nextStart);
-    const startNum = Number(nextStart);
-    const safeStart = Number.isFinite(startNum) ? startNum : calSettings.workStartHour;
-    const maxDuration = Math.max(0.5, calSettings.workEndHour - safeStart);
-    if (Number(duration) > maxDuration) {
-      const fallback = [...DURATION_OPTIONS].reverse().find((opt) => Number(opt.value) <= maxDuration);
-      setDuration(fallback ? fallback.value : '0.5');
-    }
-  };
 
   const handleLayerChange = (nextLayer: CalendarLayer) => {
     setLayer(nextLayer);
@@ -455,12 +404,12 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               endDate={endDate}
               setEventDate={setEventDate}
               setEndDate={setEndDate}
-              startHour={startHour}
-              onStartHourChange={handleStartHourChange}
-              startTimeOptions={startTimeOptions}
-              duration={duration}
-              setDuration={setDuration}
-              availableDurationOptions={availableDurationOptions}
+              startHour={times.startHour}
+              onStartHourChange={times.onStartHourChange}
+              startTimeOptions={times.startTimeOptions}
+              duration={times.duration}
+              setDuration={times.setDuration}
+              availableDurationOptions={times.durationOptions}
               calSettings={calSettings}
               holidayByDate={holidayByDate}
               selectedDateHoliday={selectedDateHoliday}
@@ -550,8 +499,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               roomConflicts={roomConflicts}
               roomCheckFailed={roomCheckFailed}
               eventDate={eventDate}
-              slotStartHour={modalClampedSlot.startHour}
-              slotDurationHours={modalClampedSlot.durationHours}
+              slotStartHour={formSlot.startHour}
+              slotDurationHours={formSlot.durationHours}
               ianaTimeZone={ianaTimeZone}
               showMeetingSwitch={showMeetingSwitch}
               addVideoRoom={addVideoRoom}
