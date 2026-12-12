@@ -26,6 +26,8 @@ import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskBoard } from './TaskBoard';
 import { SprintBar, TaskBacklog } from './TaskSprints';
 import { TaskTimeline } from './TaskTimeline';
+import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from './PhoneTaskList';
+import { useIsPhone } from '../../lib/phone';
 import { TriageEmpty, TriageIdle, TriageQueue, TriageReview } from './TaskTriage';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
@@ -182,6 +184,8 @@ export const TasksModule: React.FC = () => {
     getUserById,
     showToast,
   } = useAchilles();
+  const isPhone = useIsPhone();
+  const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
   const calSettings = useOrgCalendarSettings();
 
   const holidayByDate = useMemo(
@@ -726,13 +730,16 @@ export const TasksModule: React.FC = () => {
     return computeTimelineWindow(ranges);
   }, [projectSprints, timelineGroups]);
 
+  // My tasks on a phone is one grouped list; group by Status stands in for the Board.
+  const phoneMy = isPhone && taskScope === 'my';
+
   const currentTabIsBoard =
     (taskScope === 'project' && projectView === 'board') ||
-    (taskScope === 'my' && myView === 'board');
+    (taskScope === 'my' && myView === 'board' && !phoneMy);
 
   const currentTabIsList =
     (taskScope === 'project' && projectView === 'list') ||
-    (taskScope === 'my' && myView === 'list');
+    (taskScope === 'my' && myView === 'list' && !phoneMy);
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
@@ -788,6 +795,8 @@ export const TasksModule: React.FC = () => {
               { value: 'timeline', label: 'Timeline', icon: <GitBranch className="h-3.5 w-3.5" /> },
             ]}
           />
+        ) : phoneMy ? (
+          <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />
         ) : taskScope === 'my' ? (
           <SegmentedControl<MyViewTab>
             size="sm"
@@ -1001,6 +1010,18 @@ export const TasksModule: React.FC = () => {
                 resolvedActiveProjectId && createSprint(resolvedActiveProjectId, name || nextSprintName, goal)
               }
               nextSprintName={nextSprintName}
+            />
+          )}
+
+          {phoneMy && (
+            <PhoneTaskList
+              tasks={filteredTasks}
+              projects={projects}
+              grouping={phoneGrouping}
+              onOpen={setSelectedTaskId}
+              onToggle={toggleTask}
+              onMoveDue={(id, dueDate) => updateTask(id, { dueDate })}
+              empty={scopedProject ? `Nothing for you in ${scopedProject.name} here.` : 'Nothing here. Enjoy the quiet.'}
             />
           )}
 
