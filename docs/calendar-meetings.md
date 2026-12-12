@@ -195,7 +195,13 @@ Rules:
   first join, the revert to idle after a failed room creation (to ended when the event was cancelled
   in between), the reaper and host-end close (scheduled back to idle, or to ended once `cancelled_at`
   is stamped; instant or call to ended), conference cancellation, and call end. A host end of an idle
-  scheduled meeting writes no status, so it emits nothing.
+  scheduled meeting writes no status, so it emits nothing. The stored `end_reason` for a meeting that
+  a whole-event cancel ends before it ever runs is `host_ended`. A read answers `event_cancelled`
+  instead when the meeting has status `ended`, a `cancelled_at` stamp and no `started_at`. The list,
+  the detail and this frame all read that derived value, so they agree. The stored column keeps
+  `host_ended` because the previous server version reads the same row and knows only `empty`,
+  `max_duration` and `host_ended`; its CHECK constraint refuses any other value. A meeting that was
+  live at the cancel keeps its `started_at` when it closes, so it keeps its own end reason.
 - Lobby admission changes emit `meeting.roster_changed` to every participant row, actor included:
   admit, deny, a knock (a pending participant's join attempt moving them to waiting), and a lobby
   toggle that changed admission states. Adding participants keeps the older rule: its
