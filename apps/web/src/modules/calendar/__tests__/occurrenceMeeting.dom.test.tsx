@@ -240,19 +240,42 @@ describe('one occurrence losing or regaining its meeting', () => {
 
   it("behaviour 3: \"this\" on carries the master's stored conference object unchanged", async () => {
     const { calls } = await setup({
-      listed: occurrenceRow({ conference: null }),
+      listed: exceptionRow({ conference: null }),
       masterConference: MASTER_CONFERENCE,
-      handlers: { [`PATCH ${EVENT_PATH}`]: () => Response.json(exceptionRow({ conference: MASTER_CONFERENCE })) },
+      handlers: { [`PATCH ${EXCEPTION_PATH}`]: () => Response.json(exceptionRow({ conference: MASTER_CONFERENCE })) },
     });
     const user = await openEdit();
     expect(screen.getByRole('switch', { name: 'Add Achilles Meeting' }).getAttribute('aria-checked')).toBe('false');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
     await saveWithScope(user, /This event/);
 
-    await waitFor(() => expect(patchesTo(calls, EVENT_PATH).length).toBe(1));
-    expect(patchBody(calls, EVENT_PATH)).toMatchObject({
-      editScope: 'this', instanceStart: K0, conference: MASTER_CONFERENCE,
+    await waitFor(() => expect(patchesTo(calls, EXCEPTION_PATH).length).toBe(1));
+    expect(calls.some((c) => c.method === 'GET' && c.path.split('?')[0] === EVENT_PATH)).toBe(true);
+    const body = patchBody(calls, EXCEPTION_PATH);
+    expect(body).toMatchObject({ editScope: 'this', conference: MASTER_CONFERENCE });
+    expect(body).not.toHaveProperty('instanceStart');
+    expect(patchesTo(calls, EVENT_PATH)).toEqual([]);
+    expect(conferenceCallList(calls)).toEqual([]);
+  });
+
+  it('behaviour 3: "this" on for an exception row loads the master and patches its own id (recurrence off)', async () => {
+    const { calls } = await setup({
+      listed: exceptionRow({ conference: null }),
+      recurrence: false,
+      masterConference: MASTER_CONFERENCE,
+      handlers: { [`PATCH ${EXCEPTION_PATH}`]: () => Response.json(exceptionRow({ conference: MASTER_CONFERENCE })) },
     });
+    const user = await openEdit();
+    await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(patchesTo(calls, EXCEPTION_PATH).length).toBe(1));
+    expect(calls.some((c) => c.method === 'GET' && c.path.split('?')[0] === EVENT_PATH)).toBe(true);
+    const body = patchBody(calls, EXCEPTION_PATH);
+    expect(body.conference).toEqual(MASTER_CONFERENCE);
+    expect(body).not.toHaveProperty('editScope');
+    expect(body).not.toHaveProperty('instanceStart');
+    expect(patchesTo(calls, EVENT_PATH)).toEqual([]);
     expect(conferenceCallList(calls)).toEqual([]);
   });
 
@@ -327,7 +350,7 @@ describe('split and series scopes', () => {
 describe('when the master link cannot be decided or has moved', () => {
   it('behaviour 6: "this" on while the master is loading refuses with a form error and sends nothing', async () => {
     const { calls } = await setup({
-      listed: occurrenceRow({ conference: null }),
+      listed: exceptionRow({ conference: null }),
       masterGet: () => new Promise<Response>(() => {}),
     });
     const user = await openEdit();
@@ -337,12 +360,13 @@ describe('when the master link cannot be decided or has moved', () => {
     expect(await screen.findByText('Loading the series…')).toBeTruthy();
     expect(screen.getByLabelText('Title')).toBeTruthy();
     expect(patchesTo(calls, EVENT_PATH)).toEqual([]);
+    expect(patchesTo(calls, EXCEPTION_PATH)).toEqual([]);
     expect(conferenceCallList(calls)).toEqual([]);
   });
 
   it('behaviour 6: "this" on when the master failed to load refuses with a form error', async () => {
     const { calls } = await setup({
-      listed: occurrenceRow({ conference: null }),
+      listed: exceptionRow({ conference: null }),
       masterGet: () => envelope(500, 'internal'),
     });
     const user = await openEdit();
@@ -351,15 +375,16 @@ describe('when the master link cannot be decided or has moved', () => {
 
     expect(await screen.findByText('The series could not be loaded.')).toBeTruthy();
     expect(patchesTo(calls, EVENT_PATH)).toEqual([]);
+    expect(patchesTo(calls, EXCEPTION_PATH)).toEqual([]);
     expect(conferenceCallList(calls)).toEqual([]);
   });
 
   it('behaviour 6: a 400 on the patch conference field stays open with the server message', async () => {
     const { calls } = await setup({
-      listed: occurrenceRow({ conference: null }),
+      listed: exceptionRow({ conference: null }),
       masterConference: MASTER_CONFERENCE,
       handlers: {
-        [`PATCH ${EVENT_PATH}`]: () => envelope(400, 'invalid_request', {
+        [`PATCH ${EXCEPTION_PATH}`]: () => envelope(400, 'invalid_request', {
           errors: [{ field: '/conference', code: 'invalid', message: 'The series meeting has changed. Reload and try again.' }],
         }),
       },
@@ -375,10 +400,10 @@ describe('when the master link cannot be decided or has moved', () => {
 
   it('behaviour 6: a 400 on the follow-up post stays open with the server message', async () => {
     const { calls } = await setup({
-      listed: occurrenceRow({ conference: null }),
+      listed: exceptionRow({ conference: null }),
       masterConference: null,
       handlers: {
-        [`PATCH ${EVENT_PATH}`]: () => Response.json(exceptionRow({ conference: null })),
+        [`PATCH ${EXCEPTION_PATH}`]: () => Response.json(exceptionRow({ conference: null })),
         [`POST ${EVENT_PATH}/conference`]: () => envelope(400, 'invalid_request', {
           errors: [{ field: 'eventId', code: 'invalid', message: 'Cannot attach an Achilles meeting to this event.' }],
         }),
