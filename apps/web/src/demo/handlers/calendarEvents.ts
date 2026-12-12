@@ -61,7 +61,7 @@ function checkGuestEventGuard(
     // the nil id (no object; the fixtures read it as null) otherwise.
     const parsed = typeof obj.roomId === 'string' ? parseUuid(obj.roomId) : null;
     const objectId = parsed !== null && parsed !== ZERO_UUID ? parsed : ZERO_UUID;
-    ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', objectId);
+    ctx.store.audit(caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', objectId, { operation: 'event_create' });
     return errorResponse('permission_denied', ctx.requestId);
   }
   if (obj.layer === 'team' || ('teamId' in obj && obj.teamId !== null)) {
