@@ -208,10 +208,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   // Only a master (not an exception row) carries a rule the form can edit.
   const storedRule = editingEvent && !editingEvent.seriesId ? (editingEvent.rrule ?? null) : null;
   const startTouched =
-    editingEvent === null ||
-    (isAllDay
-      ? eventDate !== editingEvent.date || endDate !== editingEvent.endDate
-      : startLocal !== editingEvent.startLocal || durationMinutes !== editingEvent.durationMinutes);
+    editingEvent === null || isAllDay !== editingEvent.isAllDay ||
+    (isAllDay ? eventDate !== editingEvent.date || endDate !== editingEvent.endDate : startLocal !== editingEvent.startLocal || durationMinutes !== editingEvent.durationMinutes);
   // An exception row loads its master even with recurrence off: turning its meeting on needs the master's link.
   const masterSeries = useMasterSeries({ enabled: recurrenceOn || (editingEvent !== null && isExceptionRow(editingEvent)), open, editingEvent });
   /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
