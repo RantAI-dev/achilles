@@ -9,8 +9,7 @@ import usersFixture from '../fixtures/users.json';
 import type { EventResponse } from '../../api/clients/calendar';
 import { buildStartLocal, mapEventResponseToView } from '../../modules/calendar/calendarMappers';
 import { buildEventRequestPayload } from '../../modules/calendar/useEventFormChecks';
-import * as shiftModule from '../../modules/calendar/seriesStartShift';
-import { seriesStartOfView, startTouchedByForm } from '../../modules/calendar/seriesStartShift';
+import { applyStoredZoneToBody, seriesStartOfView, startTouchedByForm } from '../../modules/calendar/seriesStartShift';
 import { masterSeriesStart, scopedPatchRequest, validateScopedRule } from '../../modules/calendar/scopedPatch';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
@@ -215,7 +214,7 @@ describe('a Los Angeles viewer edits a Jakarta series', () => {
       ianaTimeZone: LA,
       durationMinutes: view.durationMinutes ?? 60,
     });
-    shiftModule.applyStoredZoneToBody?.(body, seriesStartOfView(view));
+    applyStoredZoneToBody(body, seriesStartOfView(view));
     const res = await call(w, 'PATCH', `/v1/calendar/events/${single.id}`, body);
     expect(res.status).toBe(200);
     const after = await getEvent(w, single.id);
