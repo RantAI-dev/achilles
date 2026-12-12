@@ -165,10 +165,8 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   const triggerKey = `month-${cell.iso}-${occurrenceKey(ev)}`;
                   const isOpen = selectedEventKey === triggerKey;
 
-                  // Below 6rem (a phone) the chip shows only its title, clipped without an ellipsis,
-                  // because the time and icons would leave room for one letter. The time and the
-                  // repeat mark stay in the accessible name. An ordinary chip's padding sits on an
-                  // inner row: a container query cannot style the container itself.
+                  // Below 6rem the time and icons would leave the title one letter, so only the title shows.
+                  // The padding sits on an inner row: a container query cannot style its own container.
                   const chipBody = (
                     <>
                       {!cancelled && (
@@ -206,7 +204,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                         className={
                           cancelled
                             ? `@container w-full rounded-[5px] border px-0.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-0.5 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${CANCELLED_CHIP_CLASS}`
-                            : `@container w-full rounded-[5px] border text-left text-[11px] font-medium transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`
+                            : `@container flex w-full rounded-[5px] border text-left text-[11px] font-medium transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`
                         }
                       >
                         {cancelled ? chipBody : (
