@@ -9,7 +9,7 @@ use std::time::Duration;
 use achilles_calendar::PgConferenceSeries;
 use achilles_core::meetings::{AvailabilityError, BoxFuture as CoreBoxFuture, ConferenceSeries};
 use achilles_meetings::{
-    BoxFuture, Caller, JoinGrant, JoinToken, KIND_DELETE_ROOM, MediaError, MediaPlane,
+    BoxFuture, Caller, EndReason, JoinGrant, JoinToken, KIND_DELETE_ROOM, MediaError, MediaPlane,
     MeetingError, RoomConfig,
 };
 use sqlx::{PgConnection, PgPool};
@@ -121,6 +121,12 @@ async fn create_room_failure_after_a_cancel_in_between_ends_the_meeting() {
     assert_eq!(row.end_reason.as_deref(), Some("empty"));
     assert!(row.cancelled_at_ms.is_some());
     assert_eq!(fx.pending_meeting_jobs(KIND_DELETE_ROOM).await, 1);
+    let view = fx
+        .svc()
+        .get_meeting(&fx.host_caller(), meeting_id)
+        .await
+        .unwrap();
+    assert_eq!(view.meeting.end_reason, Some(EndReason::EventCancelled));
 
     db.finish().await;
 }
