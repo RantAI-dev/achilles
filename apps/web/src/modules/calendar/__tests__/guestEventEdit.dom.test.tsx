@@ -258,6 +258,39 @@ describe('a guest editing an event they organize', () => {
     expect(within(dialog).getByText('Grace Hopper')).toBeTruthy();
   });
 
+  it('excludes the guest themself from the read-only attendee list and count', async () => {
+    await setup({
+      role: 'guest',
+      events: [eventRow({})],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Attendees (1)')).toBeTruthy();
+    const list = within(dialog).getByRole('list', { name: 'Attendees' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0].textContent).toContain('Grace Hopper');
+    expect(items[0].textContent).not.toContain(ME.user.displayName);
+  });
+
+  it('shows no attendee list when the guest is the only attendee', async () => {
+    await setup({
+      role: 'guest',
+      events: [eventRow({ attendees: [{ userId: ME.user.id, displayName: ME.user.displayName, rsvp: 'accepted' }] })],
+      handlers: { [`PATCH /v1/calendar/events/${SINGLE}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Design review'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Title')).toBeTruthy();
+    await waitFor(() => expect(within(dialog).queryByRole('list', { name: 'Attendees' })).toBeNull());
+    expect(within(dialog).queryByText(/Attendees \(/)).toBeNull();
+  });
+
   it('hides the calendar layer select and the room subtitle for a guest edit', async () => {
     await setup({
       role: 'guest',
