@@ -350,6 +350,22 @@ describe('a meeting of one occurrence on the demo transport', () => {
     await expectError(addOccurrence(s, s.alex, secondId, 0), 409, 'conflict');
   });
 
+  test('a this edit cannot write a conference that names an occurrenceEventId', async () => {
+    const s = await setup();
+    const masterId = await createSeries(s);
+    await expectError(
+      patchThis(s, masterId, 1, {
+        conference: {
+          provider: 'zoom',
+          joinUrl: 'https://zoom.example/j/1',
+          occurrenceEventId: '0193b2c4-0000-7000-8000-000000000099',
+        },
+      }),
+      400,
+      'invalid_request',
+    );
+  });
+
   test('an occurrence under a series meeting gets that link back and makes nothing', async () => {
     const s = await setup();
     const { masterId, meetingId } = await seriesWithMeeting(s);
