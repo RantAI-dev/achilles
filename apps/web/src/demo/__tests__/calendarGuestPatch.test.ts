@@ -207,6 +207,22 @@ describe('guest PATCH of a single booked event', () => {
     expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
   });
 
+  // The wanted slot is held by a different event in the same room, not by this family: the
+  // guest slot check must still refuse it as a booking, not pass it on to the clash check.
+  test('moving onto a slot held by another event is refused as a room booking', async () => {
+    const { world, id } = await singleWorld();
+    await createBooked(world, {
+      title: 'Other review',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T11:00:00'),
+    });
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { startLocal: '2027-01-04T11:00:00' });
+    await expectRefused(res, world, before, ROOM_ID, PLAIN_MESSAGE);
+    expect(stored(world, id).startLocal).toBe('2027-01-04T10:00:00');
+  });
+
   test('extending a booked event is refused as a room booking', async () => {
     const { world, id } = await singleWorld();
     const before = blockedRows(world).length;
@@ -414,6 +430,27 @@ describe('guest PATCH of a team event', () => {
     expect(res.status).toBe(200);
     expect(stored(world, id).teamId).toBe(TEAM1_ID);
     expect(stored(world, id).layer).toBe('team');
+  });
+
+  // Without a teamId in the body the merged team stays the stored one, so only the layer
+  // check can refuse this patch. A plain personal event would fail validation first (the
+  // server requires a teamId on the team layer), so the stored row keeps its teamId here.
+  test('moving onto the team layer without a teamId is refused with no audit', async () => {
+    const world = await guestWorld();
+    const id = await createBooked(world, {
+      title: 'Team sync',
+      layer: 'team',
+      teamId: TEAM1_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-04T10:00:00'),
+    });
+    transfer(world, id);
+    stored(world, id).layer = 'personal';
+    const before = blockedRows(world).length;
+    const res = await patchGuest(world, id, { layer: 'team' });
+    await expectRefused(res, world, before, null, PLAIN_MESSAGE);
+    expect(stored(world, id).layer).toBe('personal');
+    expect(stored(world, id).teamId).toBe(TEAM1_ID);
   });
 
   test('changing the team is refused with no audit', async () => {
