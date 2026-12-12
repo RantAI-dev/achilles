@@ -231,12 +231,13 @@ Rules:
   that carries the meeting. A person invited to one occurrence may join, sees the meeting in their list, and
   stays admitted while any standing occurrence still invites them. RSVP does not change this. Past occurrences
   count. Two people each invited to a different occurrence see each other in the one meeting. Someone the
-  host removed from the call stays out when invited to another occurrence; the meeting's own invite lets them
-  back in. Losing the last standing invitation ends the access at once: the join answers 404, the meeting leaves their list, and a live
-  call evicts them. A roster sync follows every calendar write that changes the union, and also any write to a
-  series whose computed roster differs from the master's own attendees, which heals a series whose last sync
-  failed or that an older server wrote. There is no reconcile pass for older series. An own meeting lets in
-  only the people on its own row, and losing that invitation ends their access the same way.
+  host removed from the call stays out when invited to another occurrence; the host's admit lets them back in,
+  and so does losing every invitation and being invited again. Losing the last standing invitation ends the
+  access at once: the join answers 404, the meeting leaves their list, and a live call evicts them. A roster
+  sync follows every calendar write that changes the union, and also any write to a series whose computed
+  roster differs from the master's own attendees, which heals a series whose last sync failed or that an
+  older server wrote. There is no reconcile pass for older series. An own meeting lets in only the people on
+  its own row, and losing that invitation ends their access the same way.
 
 ## Calls
 
