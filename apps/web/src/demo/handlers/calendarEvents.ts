@@ -12,6 +12,7 @@ import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQue
 import type { RequestContext } from './auth';
 import {
   collectEventUnknownFields,
+  EVENT_BODY_KEYS,
   MAX_EVENTS_BODY_BYTES,
   rejectCalendarBody,
   sameConference,
@@ -28,7 +29,7 @@ import {
   seriesStartOf,
   singleSpan,
 } from './calendarEventsShared';
-import { guestRoomBaselineRefusal, patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestRawBodyRefusal, guestRoomBaselineRefusal, patchRoomBookingRefusal } from './calendarGuestGuard';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { forgedConferenceError } from './calendarConference';
@@ -229,6 +230,27 @@ export function handleGetEvent(ctx: RequestContext): Response {
   );
 }
 
+const PATCH_STRING_FIELDS = ['title', 'layer', 'teamId', 'kind', 'showAs', 'visibility', 'description', 'location', 'color', 'roomId', 'agendaDocId', 'startLocal', 'timeZone', 'startOn', 'endOn', 'rrule', 'editScope', 'instanceStart'];
+const PATCH_INT_FIELDS = ['durationMinutes', 'reminderMinutes'];
+
+/** The first field a strict PATCH deserialization would refuse, or null when the body reads cleanly. */
+function unreadablePatchField(obj: Record<string, unknown>): string | null {
+  for (const key of Object.keys(obj)) {
+    if (!EVENT_BODY_KEYS.has(key) && key !== 'editScope' && key !== 'instanceStart') return `/${key}`;
+  }
+  for (const field of PATCH_STRING_FIELDS) {
+    if (field in obj && obj[field] !== null && typeof obj[field] !== 'string') return `/${field}`;
+  }
+  if ('isAllDay' in obj && obj.isAllDay !== null && typeof obj.isAllDay !== 'boolean') return '/isAllDay';
+  for (const field of PATCH_INT_FIELDS) {
+    if (field in obj && obj[field] !== null && !(typeof obj[field] === 'number' && Number.isInteger(obj[field]))) return `/${field}`;
+  }
+  if ('attendeeIds' in obj && obj.attendeeIds !== null && (!Array.isArray(obj.attendeeIds) || obj.attendeeIds.some((id) => typeof id !== 'string'))) {
+    return '/attendeeIds';
+  }
+  return null;
+}
+
 export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
   const before = snapshotFamilyForEvent(ctx.store, ctx.params.eventId ?? '');
   const res = await patchEvent(ctx);
@@ -250,12 +272,17 @@ async function patchEvent(ctx: RequestContext): Promise<Response> {
     if (!preloadedObj) {
       return errorResponse('invalid_request', ctx.requestId, { message: 'Request body must be a JSON object.' });
     }
-    // An unreadable id answers the raw room guard before the id is read, as the server pins.
-    // A readable id is judged later: after lookup, organizer, cancellation and scope checks,
-    // right before validation on each path (see below and handleSeriesPatch).
-    if (parseUuid(ctx.params.eventId ?? '') === null) {
-      const baselineErr = guestRoomBaselineRefusal(ctx, auth.caller, null, preloadedObj);
-      if (baselineErr) return baselineErr;
+    // An unreadable id or body answers the raw guest guard first, as the server pins: a body
+    // that cannot be deserialized never reaches lookup or scope checks. A readable id and
+    // body are judged later: after lookup, organizer, cancellation and scope checks, right
+    // before validation on each path (see below and handleSeriesPatch).
+    const unreadableField = unreadablePatchField(preloadedObj);
+    if (parseUuid(ctx.params.eventId ?? '') === null || unreadableField !== null) {
+      const rawErr = guestRawBodyRefusal(ctx, auth.caller, preloadedObj);
+      if (rawErr) return rawErr;
+      if (unreadableField !== null && parseUuid(ctx.params.eventId ?? '') !== null) {
+        return errorResponse('invalid_request', ctx.requestId, { errors: [fieldError(unreadableField, 'invalid', 'Request body is invalid.')] });
+      }
     }
   }
 
