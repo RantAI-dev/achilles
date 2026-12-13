@@ -756,6 +756,75 @@ async fn guest_who_does_not_organize_gets_403_for_any_id_and_posts_stay_403() {
 }
 
 #[tokio::test]
+async fn guest_who_organizes_an_event_in_another_org_keeps_its_meeting() {
+    let db = TestDb::new().await;
+    assert_eq!(
+        db.run(&["migrate"]).status.code(),
+        Some(0),
+        "migrate failed"
+    );
+    let (p, auth_svc) = setup(&db).await;
+    let svc = event_service(&db.pool);
+
+    // The second guest also belongs to another organization, where they are a member
+    // organizing a linked series. From this organization they are a guest, and the
+    // event id names nothing here.
+    let foreign_org = Uuid::now_v7();
+    let foreign_owner = Uuid::now_v7();
+    bootstrap_org(
+        &db.pool,
+        &auth_svc,
+        foreign_org,
+        foreign_owner,
+        "owner2@acme.test",
+        "Owner Two",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, 'member')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(foreign_org)
+    .bind(p.second_guest_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let foreign_member = Caller {
+        user_id: p.second_guest_id,
+        org_id: foreign_org,
+        role: OrgRole::Member,
+        request_id: None,
+    };
+    let master = svc
+        .create(&foreign_member, timed_series(vec![]))
+        .await
+        .unwrap();
+    let linked = svc
+        .add_conference(&foreign_member, master.id)
+        .await
+        .unwrap();
+    let meeting_id: Uuid = linked.conference.as_ref().unwrap()["meetingId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let second_cookie = login(&auth_svc, "second@acme.test").await;
+    let res = request(
+        &p.app,
+        &second_cookie,
+        "DELETE",
+        &format!("/v1/calendar/events/{}/conference", master.id),
+        None,
+    )
+    .await;
+    expect_forbidden(res).await;
+    assert_eq!(meeting_status(&db.pool, meeting_id).await, "idle");
+    assert_eq!(rows_naming(&db.pool, foreign_org, meeting_id).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn guest_organizer_delete_without_a_media_plane_answers_503() {
     let db = TestDb::new().await;
     assert_eq!(
