@@ -26,6 +26,8 @@ required-features = ["pg-tests"]
 
 [[test]]
 name = "request_tx"
+
+name = "jobs_recovery_pg"
 required-features = ["pg-tests"]
 
 [lints]

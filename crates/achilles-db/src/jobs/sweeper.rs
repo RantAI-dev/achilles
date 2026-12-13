@@ -7,6 +7,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
+use super::recovery;
 use super::{DueJob, JobContext, JobError, JobRegistry, ScheduledJobHandler, prune_finished_jobs};
 use crate::retry::retry_backoff_secs;
 
@@ -18,6 +19,15 @@ const MAX_JOB_ATTEMPTS: i32 = 10;
 /// and the job takes the ordinary retry path. The run itself is dropped only this much later.
 const DROP_GRACE: Duration = Duration::from_secs(1);
 const MAX_ERROR_CHARS: usize = 500;
+/// Stored on every permanent failure so recovery never runs the row again.
+pub(crate) const PERMANENT_ERROR_PREFIX: &str = "permanent: ";
+
+/// Whether a claimed run executes a pending job or recovers a failed one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunMode {
+    Pending,
+    Recovery,
+}
 
 /// Outcome of claiming and running one due job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +47,7 @@ pub struct RunReport {
 }
 
 impl RunReport {
-    fn record(&mut self, outcome: JobOutcome) {
+    pub(crate) fn record(&mut self, outcome: JobOutcome) {
         self.processed += 1;
         match outcome {
             JobOutcome::Succeeded => self.succeeded += 1,
@@ -158,7 +168,7 @@ pub async fn run_due_job(
     };
 
     let (job, ctx) = parse_claimed_row(&row)?;
-    let outcome = run_claimed_job(pool, tx, registry, job, ctx, 0).await?;
+    let outcome = run_claimed_job(pool, tx, registry, job, ctx, 0, RunMode::Pending).await?;
     Ok(Some(outcome))
 }
 
@@ -229,7 +239,8 @@ pub async fn run_due_jobs_for_org(
 
         let (job, ctx) = parse_claimed_row(&row)?;
         let job_id = job.id;
-        let outcome = run_claimed_job(pool, tx, registry, job, ctx, advance_secs).await?;
+        let outcome =
+            run_claimed_job(pool, tx, registry, job, ctx, advance_secs, RunMode::Pending).await?;
         report.record(outcome);
         if matches!(outcome, JobOutcome::Retried | JobOutcome::Failed) {
             excluded_ids.push(job_id);
@@ -239,7 +250,9 @@ pub async fn run_due_jobs_for_org(
     Ok(report)
 }
 
-fn parse_claimed_row(row: &sqlx::postgres::PgRow) -> Result<(DueJob, JobContext), sqlx::Error> {
+pub(crate) fn parse_claimed_row(
+    row: &sqlx::postgres::PgRow,
+) -> Result<(DueJob, JobContext), sqlx::Error> {
     let job = DueJob {
         id: row.try_get("id")?,
         org_id: row.try_get("org_id")?,
@@ -260,13 +273,14 @@ fn parse_claimed_row(row: &sqlx::postgres::PgRow) -> Result<(DueJob, JobContext)
 /// would be claimed first again on every sweep and hold up every other org's due jobs. A detached
 /// task records the attempt in a new transaction instead, so it is recorded even when the caller
 /// (the sweeper, an advance request) is dropped while the job runs.
-async fn run_claimed_job(
+pub(crate) async fn run_claimed_job(
     pool: &PgPool,
     tx: Transaction<'static, Postgres>,
     registry: &JobRegistry,
     job: DueJob,
     ctx: JobContext,
     advance_secs: i64,
+    mode: RunMode,
 ) -> Result<JobOutcome, sqlx::Error> {
     let handler = registry.handler(&job.kind).cloned();
     let pool = pool.clone();
@@ -276,23 +290,31 @@ async fn run_claimed_job(
         kind: job.kind.clone(),
     };
     let task = tokio::spawn(async move {
-        let error =
-            match tokio::spawn(execute_claimed_job(tx, handler, job, ctx, advance_secs)).await {
-                Ok(Ok(outcome)) => return Ok(outcome),
-                Ok(Err(err)) => format!("the job transaction failed: {err}"),
-                Err(err) if err.is_panic() => "the job handler panicked".to_owned(),
-                Err(err) => format!("the job task ended: {err}"),
-            };
-        record_lost_attempt(&pool, &lost, advance_secs, &error).await
+        let error = match tokio::spawn(execute_claimed_job(
+            tx,
+            handler,
+            job,
+            ctx,
+            advance_secs,
+            mode,
+        ))
+        .await
+        {
+            Ok(Ok(outcome)) => return Ok(outcome),
+            Ok(Err(err)) => format!("the job transaction failed: {err}"),
+            Err(err) if err.is_panic() => "the job handler panicked".to_owned(),
+            Err(err) => format!("the job task ended: {err}"),
+        };
+        record_lost_attempt(&pool, &lost, advance_secs, mode, &error).await
     });
     task.await
         .map_err(|err| sqlx::Error::Protocol(format!("the scheduled job task ended: {err}")))?
 }
 
-struct LostAttempt {
-    job_id: Uuid,
-    org_id: Uuid,
-    kind: String,
+pub(crate) struct LostAttempt {
+    pub(crate) job_id: Uuid,
+    pub(crate) org_id: Uuid,
+    pub(crate) kind: String,
 }
 
 /// Counts one more attempt on a job whose run was rolled back, with backoff, or fails it at the
@@ -303,8 +325,12 @@ async fn record_lost_attempt(
     pool: &PgPool,
     lost: &LostAttempt,
     advance_secs: i64,
+    mode: RunMode,
     error: &str,
 ) -> Result<JobOutcome, sqlx::Error> {
+    if mode == RunMode::Recovery {
+        return recovery::record_lost_recovery_attempt(pool, lost, error).await;
+    }
     let mut tx = pool.begin().await?;
     let attempts: Option<i32> = sqlx::query_scalar(
         "SELECT attempts FROM scheduled_jobs WHERE id = $1 AND status = 'pending' FOR UPDATE",
@@ -358,6 +384,7 @@ async fn execute_claimed_job(
     job: DueJob,
     ctx: JobContext,
     advance_secs: i64,
+    mode: RunMode,
 ) -> Result<JobOutcome, sqlx::Error> {
     let Some(handler) = handler else {
         let next_attempts = job.attempts.saturating_add(1);
@@ -431,6 +458,21 @@ async fn execute_claimed_job(
         }
         Err(JobError::Retry(err)) => {
             undo_handler(&mut tx, dropped).await?;
+            if mode == RunMode::Recovery {
+                let next_attempts = recovery::recovered_attempts(job.attempts);
+                let msg = truncate_error(&err);
+                tracing::warn!(
+                    job_id = %job.id,
+                    org_id = %job.org_id,
+                    kind = %job.kind,
+                    attempts = next_attempts,
+                    error = %msg,
+                    "scheduled job recovery failed; row stays failed"
+                );
+                recovery::mark_recovery_failed(&mut *tx, job.id, next_attempts, &msg).await?;
+                tx.commit().await?;
+                return Ok(JobOutcome::Failed);
+            }
             let next_attempts = job.attempts.saturating_add(1);
             let msg = truncate_error(&err);
             if next_attempts >= MAX_JOB_ATTEMPTS {
@@ -465,7 +507,8 @@ async fn execute_claimed_job(
         Err(JobError::Permanent(err)) => {
             undo_handler(&mut tx, dropped).await?;
             let next_attempts = job.attempts.saturating_add(1);
-            let msg = truncate_error(&err);
+            // The prefix counts inside the cut, so a long error cannot push it out.
+            let msg = truncate_error(&format!("{PERMANENT_ERROR_PREFIX}{err}"));
             tracing::error!(
                 job_id = %job.id,
                 org_id = %job.org_id,
@@ -474,7 +517,11 @@ async fn execute_claimed_job(
                 error = %msg,
                 "scheduled job permanently failed"
             );
-            mark_failed(&mut tx, job.id, next_attempts, &msg).await?;
+            if mode == RunMode::Recovery {
+                recovery::mark_recovery_failed(&mut *tx, job.id, next_attempts, &msg).await?;
+            } else {
+                mark_failed(&mut tx, job.id, next_attempts, &msg).await?;
+            }
             tx.commit().await?;
             Ok(JobOutcome::Failed)
         }
@@ -563,7 +610,7 @@ async fn mark_failed(
     Ok(())
 }
 
-fn truncate_error(raw: &str) -> String {
+pub(crate) fn truncate_error(raw: &str) -> String {
     raw.chars().take(MAX_ERROR_CHARS).collect()
 }
 
