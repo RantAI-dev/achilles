@@ -204,20 +204,49 @@ async fn idempotency_replay_across_states_conflicts_scopes_and_concurrency() {
     assert_eq!(wake_count.load(Ordering::SeqCst), wakes_before_m2_replay);
     let _ = wakes_before_replays;
 
-    // Two concurrent sends with one key give one message.
+    // Two concurrent sends with one key give one message (released together after meetings FOR UPDATE
+    // so both enter the replay/counter path simultaneously).
     svc.join_meeting(&host_c, m1).await.unwrap();
-    let barrier = Arc::new(Barrier::new(2));
+    let mut gate_tx = db.pool.begin().await.unwrap();
+    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate_tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM meetings WHERE id = $1 FOR UPDATE")
+        .bind(m1)
+        .fetch_one(&mut *gate_tx)
+        .await
+        .unwrap();
+
     let mut handles = Vec::new();
     for _ in 0..2 {
         let svc = Arc::clone(&svc);
         let c = host_c.clone();
-        let b = Arc::clone(&barrier);
         handles.push(tokio::spawn(async move {
-            b.wait().await;
             svc.send_meeting_message(&c, m1, send_input("concurrent once", "k-race"))
                 .await
         }));
     }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let blocked_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(gate_pid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        if blocked_count == 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for both sends to block on gate_tx (saw {blocked_count})"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    gate_tx.commit().await.unwrap();
     let res1 = handles.remove(0).await.unwrap().unwrap();
     let res2 = handles.remove(0).await.unwrap().unwrap();
     assert_eq!(res1, res2);
