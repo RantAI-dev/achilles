@@ -497,7 +497,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       Delete &ldquo;{team.name}&rdquo;?
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Projects and Spaces will remain intact. Team Spaces will become Company-visible.
+                      Projects and Spaces will remain intact. Team Spaces will become Company-visible. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes.
                     </p>
                   </div>
                   <div className="flex items-center justify-end gap-2">
