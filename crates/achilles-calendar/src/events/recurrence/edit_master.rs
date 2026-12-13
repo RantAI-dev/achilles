@@ -35,6 +35,7 @@ use super::holds::{
     lock_rooms_for_diff, wanted_holds_for_series,
 };
 use super::tombstones::{occurring_keys, sync_tombstone_attendees};
+use super::until::{adjust_until, series_start_at_occurrence};
 use super::{
     compute_recurrence_end_at, existing_values_from_row, format_opt_ts, format_wall_clock,
     parse_row_instance_key, series_start_from_validated, shift_existing_values_to_occurrence,
@@ -50,6 +51,7 @@ pub(super) async fn update_master_all(
     exceptions: &[EventRow],
     master_attendees: &[EventAttendee],
     master_rule: &Rule,
+    master_start: &SeriesStart,
     patch: &UpdateEvent,
     audit_meta: serde_json::Value,
 ) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
@@ -73,8 +75,9 @@ pub(super) async fn update_master_all(
         }
         None => {
             let start = series_start_from_validated(&valid)?;
-            let raw = master_rule.canonical();
-            let rule = parse_stored_rule(&raw, &start, valid.room_id.is_some())
+            let adjusted = adjust_until(master_rule, master_start, &start)
+                .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+            let rule = parse_stored_rule(&adjusted.canonical(), &start, valid.room_id.is_some())
                 .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
             Some((rule, start))
         }
@@ -431,8 +434,17 @@ pub(super) async fn update_master_following(
             )
             .into());
         }
-        None => inherited_following_rule(master_rule, &new_start, k, valid.room_id.is_some())
-            .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?,
+        None => {
+            let old_start = series_start_at_occurrence(master_start, occ);
+            inherited_following_rule(
+                master_rule,
+                &old_start,
+                &new_start,
+                k,
+                valid.room_id.is_some(),
+            )
+            .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?
+        }
     };
 
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
@@ -695,12 +707,14 @@ pub(super) async fn update_master_following(
 
 pub(super) fn inherited_following_rule(
     old_rule: &Rule,
+    old_start: &SeriesStart,
     new_start: &SeriesStart,
     k: usize,
     has_room: bool,
 ) -> Result<Rule, RuleError> {
-    let old_canonical = old_rule.canonical();
-    let raw = if let Some(n) = old_rule.count() {
+    let adjusted = adjust_until(old_rule, old_start, new_start)?;
+    let old_canonical = adjusted.canonical();
+    let raw = if let Some(n) = adjusted.count() {
         let k_u32 = u32::try_from(k).unwrap_or(u32::MAX);
         let remaining = n.saturating_sub(k_u32);
         let suffix = format!(";COUNT={n}");
