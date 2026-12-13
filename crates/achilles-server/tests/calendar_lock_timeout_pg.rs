@@ -26,7 +26,7 @@ use std::time::Duration;
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller as CalendarCaller, CreateEvent, CreateRoom, EventService, PgLinkedMeetingReader,
-    RoomService,
+    RoomService, UpdateEvent,
 };
 use achilles_core::config::{AppEnv, WebConfig};
 use achilles_core::meetings::{ConferenceProvisioner, ProvisionConferenceRequest};
@@ -782,6 +782,65 @@ async fn build_cases(db: &SharedDb, auth_svc: &achilles_auth::AuthService) -> Ve
                 format!(
                     "SELECT count(*)::text FROM calls WHERE org_id = '{}'",
                     org.org_id
+                ),
+            )],
+        ));
+    }
+
+    // Add a conference to another occurrence: the stored exception row of a
+    // different occurrence is locked. The lock-free first read must not wait
+    // on it; the locked store then answers 503 inside begin_request.
+    {
+        let org = make_org(db, auth_svc, "cal-occconf").await;
+        let owner = calendar_caller(org.org_id, org.owner_id, OrgRole::Owner);
+        let master = events
+            .create(
+                &owner,
+                CreateEvent {
+                    title: "Weekly blocked exception".to_owned(),
+                    attendee_ids: Some(Vec::new()),
+                    is_all_day: Some(false),
+                    start_local: Some("2027-01-06T14:00:00".to_owned()),
+                    time_zone: Some("UTC".to_owned()),
+                    duration_minutes: Some(60),
+                    rrule: Some("FREQ=WEEKLY;COUNT=5".to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let exception = events
+            .update(
+                &owner,
+                master.id,
+                UpdateEvent {
+                    title: Some(Some("Stored exception".to_owned())),
+                    edit_scope: Some("this".to_owned()),
+                    instance_start: Some("2027-01-13T14:00:00.000Z".to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        cases.push(case(
+            "add occurrence conference (stored exception row locked)",
+            "POST",
+            format!(
+                "/v1/calendar/events/{}/conference/occurrence?instanceStart=2027-01-20T14%3A00%3A00.000Z",
+                master.id
+            ),
+            org.owner_cookie.clone(),
+            None,
+            200,
+            vec![format!(
+                "SELECT id FROM calendar_events WHERE id = '{}' FOR UPDATE",
+                exception.id
+            )],
+            vec![(
+                "exception conference is null".to_owned(),
+                format!(
+                    "SELECT (conference IS NULL)::text FROM calendar_events WHERE id = '{}'",
+                    exception.id
                 ),
             )],
         ));

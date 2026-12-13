@@ -222,40 +222,60 @@ pub(super) async fn fetch_addressed_series_id(
         .await
 }
 
+macro_rules! select_exceptions_sql {
+    ($suffix:literal) => {
+        concat!(
+            "SELECT e.id, e.organizer_id, u.display_name AS organizer_display_name, \
+                    e.layer, e.team_id, e.kind, e.show_as, e.visibility, e.title, \
+                    e.description, e.location, e.color, e.room_id, e.conference, \
+                    e.agenda_doc_id, e.is_all_day, \
+                    to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
+                    e.time_zone, e.duration_minutes, \
+                    to_char(e.start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS start_at, \
+                    to_char(e.end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS end_at, \
+                    to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
+                    to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
+                    to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
+                    to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
+                    e.cancelled_by_id AS cancelled_by_id, \
+                    cb.display_name AS cancelled_by_display_name, \
+                    to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                    to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                    e.rrule, e.series_id, \
+                    to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
+                    CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, (SELECT m.reminder_minutes FROM calendar_events m WHERE m.id = e.series_id AND m.org_id = e.org_id)) END AS reminder_minutes \
+             FROM calendar_events e \
+             JOIN users u ON u.id = e.organizer_id \
+             LEFT JOIN users cb ON cb.id = e.cancelled_by_id \
+             WHERE e.org_id = $1 AND e.series_id = $2 \
+             ORDER BY e.id ASC",
+            $suffix
+        )
+    };
+}
+
+/// The series' exception rows without taking their locks, for a lock-free first read on a
+/// pooled connection: a caller that cannot wait must not reach `FOR UPDATE` here.
+pub(super) async fn fetch_series_exceptions(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    master_id: Uuid,
+) -> Result<Vec<EventRow>, sqlx::Error> {
+    sqlx::query_as(select_exceptions_sql!(""))
+        .bind(org_id)
+        .bind(master_id)
+        .fetch_all(&mut *conn)
+        .await
+}
+
 pub(super) async fn fetch_series_exceptions_for_update(
     conn: &mut PgConnection,
     org_id: Uuid,
     master_id: Uuid,
 ) -> Result<Vec<EventRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT e.id, e.organizer_id, u.display_name AS organizer_display_name, \
-                e.layer, e.team_id, e.kind, e.show_as, e.visibility, e.title, \
-                e.description, e.location, e.color, e.room_id, e.conference, \
-                e.agenda_doc_id, e.is_all_day, \
-                to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
-                e.time_zone, e.duration_minutes, \
-                to_char(e.start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS start_at, \
-                to_char(e.end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS end_at, \
-                to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
-                to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
-                to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
-                to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                e.cancelled_by_id AS cancelled_by_id, \
-                cb.display_name AS cancelled_by_display_name, \
-                to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                e.rrule, e.series_id, \
-                to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
-                CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, (SELECT m.reminder_minutes FROM calendar_events m WHERE m.id = e.series_id AND m.org_id = e.org_id)) END AS reminder_minutes \
-         FROM calendar_events e \
-         JOIN users u ON u.id = e.organizer_id \
-         LEFT JOIN users cb ON cb.id = e.cancelled_by_id \
-         WHERE e.org_id = $1 AND e.series_id = $2 \
-         ORDER BY e.id ASC \
-         FOR UPDATE OF e",
-    )
-    .bind(org_id)
-    .bind(master_id)
-    .fetch_all(&mut *conn)
-    .await
+    sqlx::query_as(select_exceptions_sql!(" FOR UPDATE OF e"))
+        .bind(org_id)
+        .bind(master_id)
+        .fetch_all(&mut *conn)
+        .await
 }

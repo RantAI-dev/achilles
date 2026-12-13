@@ -25,8 +25,9 @@ use super::recurrence::holds::{
     lock_rooms_for_diff,
 };
 use super::recurrence::{
-    existing_values_from_row, fetch_series_exceptions_for_update, parse_row_instance_key,
-    parse_row_rule, series_start_from_row, shift_existing_values_to_occurrence,
+    existing_values_from_row, fetch_series_exceptions, fetch_series_exceptions_for_update,
+    parse_row_instance_key, parse_row_rule, series_start_from_row,
+    shift_existing_values_to_occurrence,
 };
 use super::retry::with_tx_retry;
 use super::rrule::Occurrence;
@@ -235,8 +236,7 @@ async fn phase0_read(
         .into());
     };
 
-    let exceptions =
-        fetch_series_exceptions_for_update(&mut conn, caller.org_id, master_id).await?;
+    let exceptions = fetch_series_exceptions(&mut conn, caller.org_id, master_id).await?;
     let found = exceptions
         .into_iter()
         .find(|e| parse_row_instance_key(e).ok().flatten() == Some(instance_ts));
