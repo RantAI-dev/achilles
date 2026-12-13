@@ -309,6 +309,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         notify,
         shutdown_tx.subscribe(),
     ));
+    let session_repair_handle = tokio::spawn(achilles_meetings::run_session_repair(
+        db.pool().clone(),
+        shutdown_tx.subscribe(),
+    ));
 
     let mut server = std::pin::pin!(
         axum::serve(
@@ -332,20 +336,22 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 dispatcher_handle,
                 notify_consumer_handle,
                 sweeper_handle,
-                recovery_handle
+                recovery_handle,
+                session_repair_handle
             );
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _, _) = tokio::join!(
+                let (server_res, (), _, _, _, _, _) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,
                     recovery_handle,
+                    session_repair_handle,
                 );
                 server_res
             };

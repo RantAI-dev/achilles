@@ -483,6 +483,7 @@ impl MeetingService {
                 .bind(new_epoch)
                 .execute(&mut *tx)
                 .await?;
+                crate::sessions::sync_running_session(&mut tx, meeting_id).await?;
                 schedule_reap(
                     &mut tx,
                     meeting_id,
