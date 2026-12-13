@@ -840,3 +840,92 @@ async fn recovery_failures_stay_failed_and_pending_jobs_still_run() {
     assert_eq!(effects(&db.pool, held_row).await, 0);
     db.finish().await;
 }
+
+/// A row the pass listed but that someone else finished before the pass
+/// reaches it does not run: the claim rechecks that the row is still a due,
+/// recoverable `failed` row. A row completed meanwhile fails that check, and
+/// so does a row that failed again meanwhile, which is no longer due.
+#[tokio::test]
+async fn a_row_finished_by_someone_else_before_its_turn_does_not_run() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let held = insert_failed(
+        &db.pool,
+        org_id,
+        "test.race",
+        10,
+        Some("boom"),
+        7_200,
+        7_200,
+    )
+    .await;
+    let completed = insert_failed(
+        &db.pool,
+        org_id,
+        "test.race",
+        10,
+        Some("boom"),
+        7_200,
+        7_140,
+    )
+    .await;
+    let refailed = insert_failed(
+        &db.pool,
+        org_id,
+        "test.race",
+        10,
+        Some("boom"),
+        7_200,
+        7_080,
+    )
+    .await;
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (hold_handler, calls) = handler(
+        "test.race",
+        Some(WEEK),
+        Act::Hold {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+            then_retry: false,
+        },
+    );
+    let reg = Arc::new(registry(vec![hold_handler]));
+    let (_tx, rx) = watch::channel(false);
+    let pass = tokio::spawn({
+        let (pool, reg) = (db.pool.clone(), Arc::clone(&reg));
+        async move { recover_failed_jobs(&pool, &reg, &rx).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+
+    // While the pass is held on the first row, someone else completes the
+    // second row and fails the third again, which makes the third not due.
+    sqlx::query("UPDATE scheduled_jobs SET status = 'completed' WHERE id = $1")
+        .bind(completed)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE scheduled_jobs SET updated_at = now() WHERE id = $1")
+        .bind(refailed)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    release.notify_one();
+    let report = tokio::time::timeout(Duration::from_secs(10), pass)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(job_state(&db.pool, held).await.0, "completed");
+    assert_eq!(job_state(&db.pool, completed).await.0, "completed");
+    let (status, attempts, _, _, _) = job_state(&db.pool, refailed).await;
+    assert_eq!((status.as_str(), attempts), ("failed", 10));
+    assert_eq!(effects(&db.pool, completed).await, 0);
+    assert_eq!(effects(&db.pool, refailed).await, 0);
+    db.finish().await;
+}
