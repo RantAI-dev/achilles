@@ -1,10 +1,10 @@
 import { isApiError, formatMutationError } from '../../api/errors';
 import { useAddEventConference, useAddEventOccurrenceConference, useRemoveEventConference } from '../../api/queries/useCalendar';
 import { useAchilles } from '../../store/AchillesContext';
+import { isMeetingsUnavailable, MEETINGS_UNAVAILABLE_TOAST } from '../meetings/meetingsUnavailable';
 import type { ConferenceEditPlan } from './conferenceEdit';
 
-export const MEETINGS_UNAVAILABLE_TOAST =
-  'Event saved without an Achilles Meeting: meetings are not available on this server right now.';
+export { MEETINGS_UNAVAILABLE_TOAST } from '../meetings/meetingsUnavailable';
 
 /**
  * Runs the follow-up call a `conferenceEditPlan` allows after the event itself is saved. The event is
@@ -39,7 +39,7 @@ export function useConferenceLink() {
       }
     } catch (err) {
       if (followUp.strict400 && isApiError(err) && err.status === 400) throw err;
-      if (isApiError(err) && err.status === 503 && err.code === 'unavailable') {
+      if (isMeetingsUnavailable(err)) {
         showToast(MEETINGS_UNAVAILABLE_TOAST, undefined, 'info');
       } else {
         showToast('Event saved, but the Achilles Meeting could not be added.', formatMutationError(err), 'info');

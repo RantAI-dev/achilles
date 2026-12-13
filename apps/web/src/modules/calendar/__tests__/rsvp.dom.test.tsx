@@ -660,6 +660,44 @@ describe('Achilles Meeting on the event form', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
   });
 
+  it('a 503 with a short Retry-After is a busy server and shows the could-not-add toast', async () => {
+    const { calls } = await setupRsvp({
+      handlers: {
+        [`POST /v1/calendar/events/${NEW_EVENT}/conference`]: () =>
+          envelope(503, 'unavailable', {}, { 'Retry-After': '5' }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Event/i }));
+    await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
+    await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+
+    expect(await screen.findByText('Event saved, but the Achilles Meeting could not be added.')).toBeTruthy();
+    expect(screen.queryByText(MEETINGS_UNAVAILABLE_TOAST)).toBeNull();
+    expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
+  });
+
+  it('a 503 with Retry-After 60 still means meetings are missing on this server', async () => {
+    const { calls } = await setupRsvp({
+      handlers: {
+        [`POST /v1/calendar/events/${NEW_EVENT}/conference`]: () =>
+          envelope(503, 'unavailable', {}, { 'Retry-After': '60' }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Event/i }));
+    await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
+    await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+
+    expect(await screen.findByText(MEETINGS_UNAVAILABLE_TOAST)).toBeTruthy();
+    expect(screen.queryByText('Event saved, but the Achilles Meeting could not be added.')).toBeNull();
+    expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
+  });
+
   it('turning the switch on with "This and following" adds the meeting to the series the save returned', async () => {
     const { calls } = await setupRsvp({
       events: [occurrence()],

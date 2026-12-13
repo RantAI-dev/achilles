@@ -3,7 +3,7 @@ import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
 import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
 import { useAccess } from '../../api/AccessProvider';
-import { isApiError } from '../../api/errors';
+import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -15,6 +15,7 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { calendarNowInZone } from '../calendar/calendarNow';
 import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import { NewMeetingCalendarFields, resolveStartHour } from './NewMeetingCalendarFields';
+import { isMeetingsUnavailable, MEETINGS_UNAVAILABLE_TOAST } from './meetingsUnavailable';
 import { setActiveMeetingId } from './state/meetingsNav';
 
 interface NewMeetingDialogProps {
@@ -157,14 +158,10 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       }
       setActiveMeetingId(meetingId);
     } catch (err) {
-      if (isApiError(err, 'unavailable')) {
-        showToast(
-          'Event saved without an Achilles Meeting: meetings are not available on this server right now.',
-          undefined,
-          'info'
-        );
+      if (isMeetingsUnavailable(err)) {
+        showToast(MEETINGS_UNAVAILABLE_TOAST, undefined, 'info');
       } else {
-        showToast('Event saved, but the Achilles Meeting could not be added.', undefined, 'info');
+        showToast('Event saved, but the Achilles Meeting could not be added.', formatMutationError(err), 'info');
       }
     }
     onOpenChange(false);
