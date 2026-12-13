@@ -442,13 +442,15 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
 
 - **Method.** LiveKit `RoomComposite` Egress with the built-in `speaker` template, writing a single MP4
   (H.264 video, AAC audio) at 1280x720, 20 fps and 1.2 Mbps (roughly 570 MB per hour). This is the
-  measured P0 target on a 4 CPU / 8 GB host: 24 fps at 1.5 Mbps with a 2.0 CPU limit throttled Egress
-  heavily, while these settings passed all seven thresholds in a 10-minute run.
+  P0 target measured locally on a 4 CPU / 8 GB host: 24 fps at 1.5 Mbps with a 2.0 CPU limit throttled
+  Egress heavily, while these settings passed all seven thresholds in a 10-minute local run (the
+  full 60-minute local run and staging verification remain pending).
 - **The meeting wins.** One recording at a time per machine, enforced by the database rather than by
   Egress. The Egress container has a CPU limit, low CPU weight (`cpu_shares`), and a memory limit, and
   its config matches those bounds; the measured defaults are a container limit of 2.5 CPUs with
-  `cpu_shares` 256 and `mem_limit` 2560m, and `room_composite_cpu_cost` / `web_cpu_cost` 2.5,
-  `video_encoder_threads` 2, `memory_source` `cgroup`, `max_memory` 2.0, `memory_kill_grace_sec` 15,
+  `cpu_shares` 256, `mem_limit` 2560m, and `memswap_limit` 2560m, and `room_composite_cpu_cost` /
+  `web_cpu_cost` 2.5, `video_encoder_threads` 2 (an integer `uint`, so `floor(2.5) = 2`, intentionally
+  matching the 2.5 CPU budget), `memory_source` `cgroup`, `max_memory` 2.0, `memory_kill_grace_sec` 15,
   and `memory_cost` 0 (`max_memory` stays below the container memory limit and exceeds Egress's idle
   footprint plus 1 GB of headroom). If no capacity is available, start returns `503` with a clear
   error code and the meeting continues unaffected.
@@ -531,7 +533,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   the final 20 minutes; stop and hash while `backup.sh` runs. Stay on 4 CPU when packet loss is at
   most 1%, p95 jitter is at most 30 ms, dropped frames are at most 2%, audible audio gaps equal 0, API
   p99 is at most 250 ms, and total memory stays under 6.5 GB with zero swap (container throttling is
-  recorded to explain any failure); otherwise move to 8 CPU.
+  recorded to explain any failure); otherwise move to 8 CPU. Status: the 10-minute local smoke run
+  passed all seven thresholds; the 60-minute local run and staging verification are pending.
 
 ## Staging
 
