@@ -269,6 +269,32 @@ describe('weekday edits over a moved date', () => {
     expect(patch).toMatchObject({ startLocal: '2026-12-07T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6' });
   });
 
+  it('a picked Tuesday and the Monday beside it both stay when the date moves onto that Tuesday', async () => {
+    const desk = await demoDesk();
+    await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+    await desk.mount('2026-12-14');
+    await openEdit(desk);
+    await desk.user.click(weekday('Tue'));
+    await pickDate(desk, 'Event date', /December 15th/);
+    expect(weekday('Mon').getAttribute('aria-pressed')).toBe('true');
+    expect(weekday('Tue').getAttribute('aria-pressed')).toBe('true');
+    const { patch } = await saveFor(desk, 'following');
+    expect(patch).toMatchObject({ startLocal: '2026-12-15T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO,TU;COUNT=5' });
+  });
+
+  it('a weekday the user cleared does not come back on the new date', async () => {
+    const desk = await demoDesk();
+    await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+    await desk.mount('2026-12-14');
+    await openEdit(desk);
+    await desk.user.click(weekday('Wed'));
+    await desk.user.click(weekday('Mon'));
+    await pickDate(desk, 'Event date', /December 15th/);
+    expect(weekday('Tue').getAttribute('aria-pressed')).toBe('false');
+    const { patch } = await saveFor(desk, 'following');
+    expect(patch).toMatchObject({ startLocal: '2026-12-16T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=WE;COUNT=5' });
+  });
+
   it('a daily series moved to Tuesday and made weekly repeats on Tuesday', async () => {
     const desk = await demoDesk();
     await desk.create(timed('2026-12-07', 'FREQ=DAILY;COUNT=20'));
