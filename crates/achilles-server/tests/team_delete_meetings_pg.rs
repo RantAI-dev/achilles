@@ -62,6 +62,8 @@ use pg::TestDb;
 
 #[path = "team_delete_meetings_pg/cancelled.rs"]
 mod cancelled;
+#[path = "team_delete_meetings_pg/event_fk_race.rs"]
+mod event_fk_race;
 
 const WEB_ORIGIN: &str = "https://work.example.test";
 const PASSWORD: &str = "strong-password-1234";
