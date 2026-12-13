@@ -24,7 +24,7 @@ function expandKeys(rawRule: string, start: SeriesStart): string[] {
 const WEEKLY_A = 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125T030000Z';
 
 describe('adjustRuleUntil', () => {
-  it('row a: later time keeps the last Monday', () => {
+  it('later time keeps the last Monday', () => {
     const oldStart = timed('2027-01-04T10:00:00', 'Asia/Jakarta');
     const newStart = timed('2027-01-04T15:00:00', 'Asia/Jakarta');
     const adjusted = adjustRuleUntil(WEEKLY_A, oldStart, newStart);
@@ -34,7 +34,7 @@ describe('adjustRuleUntil', () => {
     expect(got[3]).toBe('2027-01-25T08:00:00.000Z');
   });
 
-  it('row b: earlier time keeps the last Monday', () => {
+  it('earlier time keeps the last Monday', () => {
     const oldStart = timed('2027-01-04T10:00:00', 'Asia/Jakarta');
     const newStart = timed('2027-01-04T08:00:00', 'Asia/Jakarta');
     const adjusted = adjustRuleUntil(WEEKLY_A, oldStart, newStart);
@@ -42,7 +42,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(4);
   });
 
-  it('row c: following from 11 Jan at 15:00 keeps the last Monday', () => {
+  it('following from 11 Jan at 15:00 keeps the last Monday', () => {
     const oldStart = timed('2027-01-11T10:00:00', 'Asia/Jakarta');
     const newStart = timed('2027-01-11T15:00:00', 'Asia/Jakarta');
     const adjusted = adjustRuleUntil(WEEKLY_A, oldStart, newStart);
@@ -50,7 +50,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(3);
   });
 
-  it('row d: timed to all-day keeps the last Monday as a date', () => {
+  it('timed to all-day keeps the last Monday as a date', () => {
     const oldStart = timed('2027-01-04T10:00:00', 'Asia/Jakarta');
     const newStart = allDay('2027-01-04');
     const adjusted = adjustRuleUntil(WEEKLY_A, oldStart, newStart);
@@ -58,7 +58,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(4);
   });
 
-  it('row e: all-day to timed keeps the last Monday', () => {
+  it('all-day to timed keeps the last Monday', () => {
     const oldStart = allDay('2027-01-04');
     const newStart = timed('2027-01-04T10:00:00', 'Asia/Jakarta');
     const adjusted = adjustRuleUntil('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125', oldStart, newStart);
@@ -66,7 +66,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(4);
   });
 
-  it('row f: UNTIL before the old time of day means the day before is the last day', () => {
+  it('UNTIL before the old time of day means the day before is the last day', () => {
     const oldStart = timed('2027-01-04T12:00:00', 'Asia/Jakarta');
     const newStart = timed('2027-01-04T09:00:00', 'Asia/Jakarta');
     const adjusted = adjustRuleUntil('FREQ=DAILY;UNTIL=20270125T030000Z', oldStart, newStart);
@@ -76,7 +76,7 @@ describe('adjustRuleUntil', () => {
     expect(got[got.length - 1]).toBe('2027-01-24T02:00:00.000Z');
   });
 
-  it('row g: New York later time keeps the last Monday', () => {
+  it('New York later time keeps the last Monday', () => {
     const oldStart = timed('2027-01-04T21:00:00', 'America/New_York');
     const newStart = timed('2027-01-04T22:00:00', 'America/New_York');
     const adjusted = adjustRuleUntil('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270126T020000Z', oldStart, newStart);
@@ -84,13 +84,13 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(4);
   });
 
-  it('row h: title only keeps UNTIL byte for byte', () => {
+  it('title only keeps UNTIL byte for byte', () => {
     const oldStart = timed('2027-01-04T10:00:00', 'Asia/Jakarta');
     expect(adjustRuleUntil(WEEKLY_A, oldStart, oldStart)).toBe(WEEKLY_A);
     expect(expandKeys(WEEKLY_A, oldStart)).toHaveLength(4);
   });
 
-  it('row i: same zone and time after a date move keeps UNTIL byte for byte', () => {
+  it('same zone and time after a date move keeps UNTIL byte for byte', () => {
     const oldStart = timed('2027-01-04T10:00:00', 'Asia/Jakarta');
     const newStart = timed('2027-01-05T10:00:00', 'Asia/Jakarta');
     const stored = 'FREQ=DAILY;UNTIL=20270125T030000Z';
@@ -99,7 +99,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(21);
   });
 
-  it('row j: same instant in another zone keeps UNTIL byte for byte', () => {
+  it('same instant in another zone keeps UNTIL byte for byte', () => {
     const oldStart = timed('2027-01-04T21:00:00', 'America/New_York');
     const newStart = timed('2027-01-05T09:00:00', 'Asia/Jakarta');
     const stored = 'FREQ=DAILY;UNTIL=20270126T020000Z';
@@ -108,7 +108,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toHaveLength(22);
   });
 
-  it('row k: following from the last Monday keeps that Monday', () => {
+  it('following from the last Monday keeps that Monday', () => {
     const oldStart = timed('2027-01-25T10:00:00', 'Asia/Jakarta');
     const newStart = timed('2027-01-25T15:00:00', 'Asia/Jakarta');
     const adjusted = adjustRuleUntil(WEEKLY_A, oldStart, newStart);
@@ -117,7 +117,7 @@ describe('adjustRuleUntil', () => {
     expect(got).toEqual(['2027-01-25T08:00:00.000Z']);
   });
 
-  it('row l: following to all-day keeps the last Monday as a date', () => {
+  it('following to all-day keeps the last Monday as a date', () => {
     const oldStart = timed('2027-01-11T10:00:00', 'Asia/Jakarta');
     const newStart = allDay('2027-01-11');
     const adjusted = adjustRuleUntil(WEEKLY_A, oldStart, newStart);
@@ -163,7 +163,7 @@ describe('adjustRuleUntil', () => {
     expect(parseRule(adjusted!, newStart, false)).toEqual({ ok: false, code: 'out_of_range' });
   });
 
-  it('row n: same instant in same zone across DST gap is a time change', () => {
+  it('same instant in same zone across DST gap is a time change', () => {
     const oldStart = timed('2027-03-14T02:30:00', 'America/New_York');
     const newStart = timed('2027-03-14T03:30:00', 'America/New_York');
     const adjusted = adjustRuleUntil('FREQ=WEEKLY;BYDAY=SU;UNTIL=20270321T063000Z', oldStart, newStart);
@@ -171,7 +171,7 @@ describe('adjustRuleUntil', () => {
     expect(expandKeys(adjusted!, newStart)).toEqual(['2027-03-14T07:30:00.000Z', '2027-03-21T07:30:00.000Z']);
   });
 
-  it('row o: same instant in another zone keeps the last Monday across DST', () => {
+  it('same instant in another zone keeps the last Monday across DST', () => {
     const oldStart = timed('2027-03-01T09:00:00', 'America/New_York');
     const newStart = timed('2027-03-01T14:00:00', 'UTC');
     const adjusted = adjustRuleUntil('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T130000Z', oldStart, newStart);
@@ -181,7 +181,7 @@ describe('adjustRuleUntil', () => {
     expect(got[4]).toBe('2027-03-29T14:00:00.000Z');
   });
 
-  it('row p: same instant in another zone shifts the last day with the start date', () => {
+  it('same instant in another zone shifts the last day with the start date', () => {
     const oldStart = timed('2027-03-01T19:30:00', 'America/New_York');
     const newStart = timed('2027-03-02T00:30:00', 'UTC');
     const adjusted = adjustRuleUntil('FREQ=DAILY;UNTIL=20270329T233000Z', oldStart, newStart);
