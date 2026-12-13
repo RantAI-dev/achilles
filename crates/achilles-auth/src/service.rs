@@ -144,15 +144,17 @@ impl AuthService {
         };
         let user_id = identity.user_id;
 
+        // The right password clears the email's failures and gives back its one IP attempt; the IP
+        // keeps the failures of other attempts. Before the writes, so a lock timeout below is not
+        // counted as a wrong password.
+        self.limiter.login_succeeded(client.ip, &email_key, attempt);
+
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let token = self
             .create_session(user_id, org_id, client, &mut *tx)
             .await?;
         let me = self.load_me(user_id, org_id, &mut *tx).await?;
         tx.commit().await?;
-        // A successful login clears the email's failures and gives back its one IP attempt; the
-        // IP keeps the failures of other attempts.
-        self.limiter.login_succeeded(client.ip, &email_key, attempt);
         Ok(NewSession { token, me })
     }
 
