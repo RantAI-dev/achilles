@@ -61,7 +61,8 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
     setStateRaw(applied);
     setEdits(EMPTY_EDITS);
     const seedEnd = stored !== null && occurrence !== null ? storedEndOf(stored, occurrence) : applied.end;
-    setRememberedEnd(seedEnd.kind === 'count' ? { count: seedEnd.count } : seedEnd.kind === 'until' ? { until: seedEnd.date } : {});
+    // A stored end date is read again when it comes back: it can move with the start (see storedRuleForCrossing).
+    setRememberedEnd(seedEnd.kind === 'count' ? { count: seedEnd.count } : seedEnd.kind === 'until' && stored === null ? { until: seedEnd.date } : {});
     // Seeded once per opening from the row that opened it; later prop changes must not reseed.
   }, [open, openingKey, initialKey]);
 
@@ -104,6 +105,7 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
   const setState = (next: RepeatState) => {
     if (isSeries && stored !== null && occurrence !== null) {
       const prev = displayState;
+      const baseEnd = storedEndOf(baseRule ?? stored, occurrence);
       const nextEdits: SeriesRuleEdits = { ...edits, addedWeekdays: [...edits.addedWeekdays], removedWeekdays: [...edits.removedWeekdays] };
       if (next.freq !== prev.freq) nextEdits.freq = next.freq;
       if (next.interval !== prev.interval) nextEdits.interval = next.interval;
@@ -113,13 +115,14 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
       if (!sameEnd(next.end, prev.end)) {
         let end: RepeatEnd = next.end;
         if (next.end.kind !== prev.end.kind) {
-          // The end date shown can have moved with the start since it was remembered.
-          remember(prev.end);
           if (next.end.kind === 'count') end = { kind: 'count', count: rememberedEnd.count ?? next.end.count };
-          else if (next.end.kind === 'until') end = { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(formStored) };
+          else if (next.end.kind === 'until') end = rememberedEnd.until === undefined && baseEnd.kind === 'until' ? baseEnd : { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(formStored) };
         }
-        nextEdits.end = end;
-        remember(end);
+        if (sameEnd(end, baseEnd)) delete nextEdits.end;
+        else {
+          nextEdits.end = end;
+          remember(end);
+        }
       }
       setEdits(nextEdits);
       return;

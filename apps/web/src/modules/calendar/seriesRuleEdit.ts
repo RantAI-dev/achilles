@@ -104,10 +104,12 @@ export function storedRuleForCrossing(args: {
     return { rule: args.storedRule, endMoved: false };
   }
   const viewerZone = formStart.kind === 'timed' ? formStart.timeZone : (args.viewerTimeZone ?? null);
-  const formInSeries = formStart.kind === 'allDay' ? formStart.startOn : dateInZone(formStart, openedStart.timeZone);
+  // A row edited on its own can carry another zone than its series; the series start moves in the series' own.
+  const seriesZone = args.oldStart?.kind === 'timed' ? args.oldStart.timeZone : openedStart.timeZone;
+  const formInSeries = formStart.kind === 'allDay' ? formStart.startOn : dateInZone(formStart, seriesZone);
   const formInViewer = formStart.kind === 'allDay' ? formStart.startOn : dateInZone(formStart, viewerZone);
   const crossing =
-    daysBetween(dateInZone(openedStart, openedStart.timeZone), formInSeries) -
+    daysBetween(dateInZone(openedStart, seriesZone), formInSeries) -
     daysBetween(dateInZone(openedStart, viewerZone), formInViewer);
   if (crossing === 0) return { rule: args.storedRule, endMoved: false };
   const basisStart = args.oldStart ?? openedStart;

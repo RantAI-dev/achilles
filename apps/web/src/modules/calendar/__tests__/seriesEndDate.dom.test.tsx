@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import type { TimezoneId } from '../../../lib/schedule';
-import { choose, demoDesk, openEdit, pickDate, saveFor, setNumber, type Desk } from './seriesRuleEdit.harness';
+import { choose, demoDesk, openEdit, pickDate, saveFor, setNumber, TITLE, type Desk } from './seriesRuleEdit.harness';
 
 const JAKARTA: TimezoneId = 'WIB (GMT+7)';
 const jakarta = (date: string, hour = 10) => ({ startLocal: `${date}T${hour}:00:00`, timeZone: 'Asia/Jakarta', durationMinutes: 60 });
@@ -177,15 +177,45 @@ describe('a time that crosses midnight only in the series zone', () => {
     expect(await desk.starts()).toEqual(mondays('08', ['04', '25']));
   });
 
-  it('Ends to Never and back gives the moved end date', async () => {
+  for (const order of ['before Never', 'while Never', 'after On a date again'] as const) {
+    it(`Ends to Never and back, the time changed ${order}, keeps the last Monday`, async () => {
+      const desk = await demoDesk();
+      await open(desk, '2027-01-11', SUNDAYS);
+      const later = () => choose(desk, 'Start time', '15:00');
+      if (order === 'before Never') await later();
+      await choose(desk, 'Repeat ends', 'Never');
+      if (order === 'while Never') await later();
+      await choose(desk, 'Repeat ends', 'On a date');
+      if (order === 'after On a date again') await later();
+      expect(screen.getByRole('button', { name: 'Repeat end date' }).textContent).toContain('Jan 25');
+      await saveFor(desk, 'all');
+      expect(await desk.starts()).toEqual(mondays('08'));
+    });
+  }
+
+  it('an end date the user picked stays as picked when the time changes after', async () => {
     const desk = await demoDesk();
     await open(desk, '2027-01-11', SUNDAYS);
+    await pickDate(desk, 'Repeat end date', /January 19th/);
     await choose(desk, 'Start time', '15:00');
-    const shown = () => screen.getByRole('button', { name: 'Repeat end date' }).textContent;
-    expect(shown()).toContain('Jan 25');
-    await choose(desk, 'Repeat ends', 'Never');
-    await choose(desk, 'Repeat ends', 'On a date');
-    expect(shown()).toContain('Jan 25');
+    expect(screen.getByRole('button', { name: 'Repeat end date' }).textContent).toContain('Jan 19');
+    await saveFor(desk, 'all');
+    expect(await desk.starts()).toEqual(mondays('08', ['04', '11', '18']));
+  });
+
+  it('an occurrence that was moved into another zone on its own', async () => {
+    const desk = await demoDesk();
+    const master = await desk.create(SUNDAYS);
+    const alone = await desk.call('PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this', instanceStart: '2027-01-11T02:00:00.000Z', ...jakarta('2027-01-11', 11),
+    });
+    expect(alone.status).toBe(200);
+    await desk.mount('2027-01-11', JAKARTA);
+    await desk.user.click((await screen.findAllByText(TITLE))[0]);
+    await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await choose(desk, 'Start time', '16:00');
+    await saveFor(desk, 'all');
+    expect((await desk.starts()).at(-1)).toBe('2027-01-25T09:00:00.000Z');
   });
 
   it('to all-day: the days the viewer saw stay', async () => {
