@@ -257,6 +257,60 @@ describe('the working-hours bands', () => {
   });
 });
 
+describe('the bands and the tint sit behind the slots', () => {
+  const settings = { 'GET /v1/calendar/settings': settingsHandler('08:30', '17:30') };
+
+  // A band or tint is the lowest layer of its isolated body. The slots above it are not positioned
+  // and stay transparent when idle, so the hour lines, the slot hover and the "+ hour" hint show.
+  function expectBehindSlots(layers: HTMLElement[]) {
+    expect(layers.length).toBeGreaterThan(0);
+    for (const layer of layers) {
+      expect(tokens(layer)).toContain('-z-10');
+      const body = layer.closest<HTMLElement>('.isolate');
+      expect(body).toBeTruthy();
+      const slots = [...(body?.querySelectorAll<HTMLElement>('[data-slot-key]') ?? [])];
+      expect(slots.length).toBeGreaterThan(0);
+      for (const slot of slots) {
+        expect(tokens(slot).filter((t) => /^(bg-|z-|relative$|absolute$)/.test(t))).toEqual([]);
+      }
+    }
+  }
+
+  it('puts the day grid bands behind its slots', async () => {
+    await mountView('day', '2026-12-15', { handlers: settings });
+    await waitFor(() => expect(document.querySelectorAll('[data-outside-hours-band]').length).toBe(2));
+    expectBehindSlots([...document.querySelectorAll<HTMLElement>('[data-outside-hours-band]')]);
+  });
+
+  it('puts the day grid non-working tint behind its slots', async () => {
+    await mountView('day', '2026-12-19', { handlers: settings });
+    const tint = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-working-tint]');
+      expect(found).toBeTruthy();
+      return found as HTMLElement;
+    });
+    expectBehindSlots([tint, ...document.querySelectorAll<HTMLElement>('[data-outside-hours-band]')]);
+  });
+
+  it('puts the week grid bands and the non-working tint behind the slots of each day', async () => {
+    await mountView('week', '2026-12-19', { handlers: settings });
+    act(() => useCalendarUiStore.setState({ showNonWorkingDays: true }));
+    const tint = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-working-tint]');
+      expect(found).toBeTruthy();
+      return found as HTMLElement;
+    });
+    await waitFor(() => expect(document.querySelectorAll('[data-outside-hours-band]').length).toBeGreaterThan(2));
+    expectBehindSlots([tint, ...document.querySelectorAll<HTMLElement>('[data-outside-hours-band]')]);
+  });
+
+  it('puts the rooms grid bands behind its slots', async () => {
+    await mountView('rooms', '2026-12-15', { handlers: { ...settings, ...roomsHandlers([]) } });
+    await waitFor(() => expect(document.querySelectorAll('[data-outside-hours-band]').length).toBeGreaterThan(0));
+    expectBehindSlots([...document.querySelectorAll<HTMLElement>('[data-outside-hours-band]')]);
+  });
+});
+
 function pressFromActive(key: string): HTMLElement {
   const el = document.activeElement as HTMLElement;
   fireEvent.keyDown(el, { key });
