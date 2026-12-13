@@ -109,11 +109,18 @@ export function useGridScroll({
     return width > 0 ? width : fallbackUnitRef.current;
   }, []);
 
+  // The sticky header grows when an all-day row appears. An untouched grid goes back to working hours,
+  // because the browser does not keep the first visible row once the header is taller.
+  const headerRef = useRef<{ node: HTMLElement; height: number } | null>(null);
   useLayoutEffect(() => {
     if (!element) return;
     const header = element.querySelector<HTMLElement>('[data-sticky-header]');
-    if (header && header.offsetHeight > 0) {
-      element.style.setProperty('--cal-sticky-header-height', `${header.offsetHeight}px`);
+    if (!header || header.offsetHeight <= 0) return;
+    element.style.setProperty('--cal-sticky-header-height', `${header.offsetHeight}px`);
+    const last = headerRef.current;
+    headerRef.current = { node: element, height: header.offsetHeight };
+    if (last?.node === element && last.height !== header.offsetHeight && holdRef.current === 'opening') {
+      setPosition(element, workStartHourRef.current * measureUnit(element));
     }
   });
 

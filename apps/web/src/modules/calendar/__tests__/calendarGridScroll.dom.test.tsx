@@ -15,6 +15,7 @@ import {
   scroller,
   scrollMax,
   sleep,
+  stickyHeader,
   stubRect,
   stubViewport,
   timedEvent,
@@ -131,6 +132,19 @@ describe('the all-day row scrolls its own chips', () => {
     act(() => useCalendarUiStore.getState().focusCalendarEvent('ev-allday', null));
     await waitFor(() => expect(row!.scrollTop).toBe(40));
     expect(container.scrollTop).toBe(648);
+  });
+});
+
+describe('a sticky header that grows', () => {
+  it('re-opens at working hours when the header grows and the user has not scrolled', async () => {
+    await mountView('day', '2026-12-15');
+    const container = stubViewport();
+    await waitFor(() => expect(container.scrollTop).toBe(648));
+    // The browser moved the grid when the header grew; no user scroll and no scroll event happened.
+    container.scrollTop = 690;
+    stickyHeader.px = 90;
+    act(() => useCalendarUiStore.setState({ showNonWorkingDays: true }));
+    await waitFor(() => expect(container.scrollTop).toBe(648));
   });
 });
 
