@@ -1,6 +1,6 @@
 //! The durable calendar notice settle: makes one meeting match the calendar inside
 //! the caller's transaction, and the `meetings.calendar_notice` job handler that
-//! runs it. Lock order is the settle's own (D12): org members FOR SHARE, then the
+//! runs it. Lock order is the settle's own: org members FOR SHARE, then the
 //! meeting, then participants; nothing here waits for a calendar lock, because the
 //! calendar is only read (one statement per read) and a write that commits after
 //! the second read has its own notice waiting on the meeting lock.
@@ -22,12 +22,11 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::conference::{
-    CancelRow, LockedMeeting, db_err, end_meeting_now_in_tx, lock_meeting_for_update, meeting_err,
-    roster_context, sync_existing_roster,
+    CancelRow, LockedMeeting, checked_title, db_err, end_meeting_now_in_tx,
+    lock_meeting_for_update, meeting_err, roster_context, sync_existing_roster,
 };
 use crate::queries::find_active_org_members;
 use crate::roster::evict_removed_participants;
-use crate::validation::MAX_TITLE_CHARS;
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_SETTLE_TRIES: usize = 3;
@@ -48,17 +47,6 @@ fn named_ids(linked: &LinkedMeeting) -> BTreeSet<Uuid> {
     let mut ids: BTreeSet<Uuid> = linked.attendee_user_ids.iter().copied().collect();
     ids.insert(linked.host_user_id);
     ids
-}
-
-/// The trimmed title a linked answer may set, validated as a provision title is.
-fn checked_title(raw: &str) -> Result<String, ConferenceError> {
-    let title = raw.trim().to_owned();
-    if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
-        return Err(ConferenceError::Invalid(
-            "title must be between 1 and 200 characters".to_owned(),
-        ));
-    }
-    Ok(title)
 }
 
 async fn release_settle_savepoint(conn: &mut PgConnection) -> Result<(), ConferenceError> {

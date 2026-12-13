@@ -213,6 +213,18 @@ pub(crate) fn locked_meeting_from_row(
     })
 }
 
+/// The trimmed meeting title: 1 to 200 characters after trimming. Provision, sync and the
+/// calendar notice settle all apply this one check to the title they write.
+pub(crate) fn checked_title(raw: &str) -> Result<String, ConferenceError> {
+    let title = raw.trim().to_owned();
+    if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
+        return Err(ConferenceError::Invalid(
+            "title must be between 1 and 200 characters".to_owned(),
+        ));
+    }
+    Ok(title)
+}
+
 /// Validates a provision or sync request and normalizes its roster: the trimmed title, the
 /// sorted attendee ids without nils or the host, and every member id whose row must be locked.
 fn normalize_request(
@@ -233,12 +245,7 @@ fn normalize_request(
             "calendar_event_id must not be nil".to_owned(),
         ));
     }
-    let title = request.title.trim().to_owned();
-    if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
-        return Err(ConferenceError::Invalid(
-            "title must be between 1 and 200 characters".to_owned(),
-        ));
-    }
+    let title = checked_title(&request.title)?;
 
     let mut attendees: Vec<Uuid> = request
         .attendee_user_ids
