@@ -289,10 +289,5 @@ async fn read_linked_families(
     let snapshots = read_families(conn, org_id, master_ids)
         .await
         .map_err(map_err)?;
-    Ok(master_ids
-        .iter()
-        .copied()
-        .zip(snapshots)
-        .map(|(master_id, snapshot)| (master_id, snapshot))
-        .collect())
+    Ok(master_ids.iter().copied().zip(snapshots).collect())
 }
