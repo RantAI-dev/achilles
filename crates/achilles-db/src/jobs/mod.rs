@@ -8,6 +8,7 @@
 //! updates the matching pending row and would wait on the running job. [`cancel_job`] uses
 //! `FOR UPDATE SKIP LOCKED` and is safe under domain locks.
 
+mod recovery;
 mod store;
 mod sweeper;
 
@@ -21,6 +22,9 @@ use uuid::Uuid;
 
 use crate::BoxFuture;
 
+pub use recovery::{
+    exists_recoverable_failed_job, recover_failed_jobs, run_recovery, run_recovery_every,
+};
 pub use store::{NewScheduledJob, cancel_job, prune_finished_jobs, schedule_job};
 pub use sweeper::{
     JobOutcome, RunReport, run_due_job, run_due_jobs_for_org, run_sweeper, run_sweeper_every,
@@ -59,6 +63,13 @@ pub enum JobError {
 /// How long a handler may run unless it sets its own [`ScheduledJobHandler::timeout`].
 pub const DEFAULT_JOB_HANDLER_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Opt-in recovery for exhausted jobs of one kind: a recovery pass runs its
+/// `failed` rows again in place while they are younger than `max_age`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecoveryPolicy {
+    pub max_age: Duration,
+}
+
 /// Handler for one `scheduled_jobs.kind`.
 pub trait ScheduledJobHandler: Send + Sync {
     /// The unique job kind this handler owns (for example, `contract.ping`).
@@ -70,6 +81,12 @@ pub trait ScheduledJobHandler: Send + Sync {
     /// the job is retried; a run that has used more than about half its limit can still reach it.
     fn timeout(&self) -> Duration {
         DEFAULT_JOB_HANDLER_TIMEOUT
+    }
+
+    /// Recovery policy for this kind's exhausted `failed` rows. The default
+    /// `None` leaves them untouched, exactly as before recovery existed.
+    fn recovery(&self) -> Option<RecoveryPolicy> {
+        None
     }
 
     /// Executes `job` on `conn` inside the claiming transaction.
@@ -126,5 +143,18 @@ impl JobRegistry {
     #[must_use]
     pub fn handler(&self, kind: &str) -> Option<&Arc<dyn ScheduledJobHandler>> {
         self.handlers.get(kind)
+    }
+
+    /// `(kind, max_age)` for every handler that opts into recovery, sorted by
+    /// kind so a recovery pass is deterministic.
+    #[must_use]
+    pub fn recovery_policies(&self) -> Vec<(&'static str, Duration)> {
+        let mut policies: Vec<(&'static str, Duration)> = self
+            .handlers
+            .iter()
+            .filter_map(|(kind, handler)| handler.recovery().map(|policy| (*kind, policy.max_age)))
+            .collect();
+        policies.sort_unstable();
+        policies
     }
 }
