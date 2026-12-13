@@ -355,6 +355,14 @@ describe('weekday clicks between date moves', () => {
     expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [2, 1, '2026-12-15', 1, '2026-12-16'])).toEqual([[1, 2], [2], [2], [1, 2], [1, 3]]);
   });
 
+  it('a pick that was undone does not hold on to the old Monday', () => {
+    expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [2, 2, '2026-12-15', 3, '2026-12-16'])).toEqual([[1, 2], [1], [2], [2, 3], [2, 3]]);
+  });
+
+  it("the event's own day picked again moves with the date", () => {
+    expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [1, '2026-12-15', 2, '2026-12-16'])).toEqual([[], [], [2], [3]]);
+  });
+
   it('the replaced Monday cleared again does not return on the next move', () => {
     expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [2, '2026-12-16', 1, 1, '2026-12-15'])).toEqual([[1, 2], [2, 3], [1, 2, 3], [2, 3], [2, 3]]);
   });

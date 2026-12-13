@@ -126,6 +126,8 @@ export function chosenWeekdaysOf(edits: SeriesRuleEdits, baseWeekdays: readonly 
  * clicking the day the move replaced, or a result that base cannot express starts again from the current base.
  */
 export function pickWeekdays(edits: SeriesRuleEdits, baseWeekdays: readonly number[], next: readonly number[]): SeriesRuleEdits {
+  // Back to the base days: nothing is picked any more, so a later pick must not count from an older base.
+  if (sameWeekdaySet(next, baseWeekdays)) return { ...edits, addedWeekdays: [], removedWeekdays: [], pickedOver: undefined };
   const shown = chosenWeekdaysOf(edits, baseWeekdays);
   const cleared = shown.filter((w) => !next.includes(w));
   const carried = {
