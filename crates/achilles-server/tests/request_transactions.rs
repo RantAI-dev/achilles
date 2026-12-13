@@ -43,12 +43,23 @@ const POOL_WRITE_ALLOW: &[(&str, usize, &str)] = &[
 #[rustfmt::skip]
 const ACQUIRED_ALLOW: &[(&str, usize, &str)] = &[];
 
+/// Error-propagating `.await` expressions after `.commit()` in the same function body: relative
+/// file, exact finding count, why the post-commit await is acceptable.
+#[rustfmt::skip]
+const POST_COMMIT_AWAIT_ALLOW: &[(&str, usize, &str)] = &[
+    ("achilles-auth/src/service.rs", 2, "issue_invite and issue_password_reset deliver mail after commit; mail is non-transactional"),
+    ("achilles-contacts/src/admin.rs", 2, "issue_password_reset and resend_invite deliver mail after commit; mail is non-transactional"),
+    ("achilles-calendar/src/events/recurrence/edit.rs", 1, "run_post_commit_conference logs failures and returns Ok(ev); no error is propagated"),
+    ("achilles-server/src/seed_dev/apply.rs", 1, "seed-dev command only; activates and logs out each seeded org owner after commit"),
+];
+
 /// Helpers whose last argument says whether they lock the rows they read.
 const LOCK_FLAG_HELPERS: &[&str] = &["fetch_event_row", "find_active_org_members"];
 
 const BEGIN_GUIDANCE: &str = "Use achilles_db::begin_request for a request transaction, or add a row with a reason when no request can reach the code.";
 const POOL_GUIDANCE: &str = "Run the write in a request transaction opened with achilles_db::begin_request, or add a row with a reason when no request can reach the code.";
 const ACQUIRED_GUIDANCE: &str = "Take the lock inside a request transaction opened with achilles_db::begin_request (a pooled connection must not wait), or add a row with a reason when no request can reach the code.";
+const POST_COMMIT_AWAIT_GUIDANCE: &str = "Move the read or check inside the transaction before commit, handle post-commit errors locally without propagating, or add a row with a reason when non-transactional.";
 
 #[rustfmt::skip]
 const BEGIN_PATTERNS: &[&str] = &[".begin(", ".begin_with(", ".try_begin", "Transaction::begin"];
@@ -61,6 +72,7 @@ struct Scan {
     begins: Vec<String>,
     pool_writes: Vec<String>,
     acquired: Vec<String>,
+    post_commit_awaits: Vec<String>,
 }
 
 /// Marks `#[cfg(test)] mod` bodies and `//` comment lines. A test module is the
@@ -340,6 +352,167 @@ fn scan_acquired(lines: &[&str], excluded: &[bool]) -> Vec<String> {
     findings
 }
 
+/// Whether a trimmed statement starts with an early-exit keyword (`return`, `continue`, `break`).
+fn is_early_exit(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    ["return", "continue", "break"].iter().any(|kw| {
+        trimmed
+            .strip_prefix(kw)
+            .is_some_and(|rest| rest.is_empty() || !word_char(rest.chars().next().unwrap_or(' ')))
+    })
+}
+
+/// Whether `text` begins a fresh transaction (`begin_request` or any `BEGIN_PATTERNS`).
+fn begins_transaction(text: &str) -> bool {
+    text.contains("begin_request(") || BEGIN_PATTERNS.iter().any(|p| text.contains(p))
+}
+
+/// Whether `text` is a statement that propagates an error from an `.await` expression:
+/// `.await?`, `.await.map_err(...)?`, a tail `.await` without `;`, or `return ... .await;`.
+fn is_error_propagating_await(text: &str, is_tail: bool) -> bool {
+    let trimmed = text.trim();
+    let joined: String = trimmed.split_whitespace().collect();
+    if joined.match_indices(".await").any(|(pos, _)| {
+        let after = &joined[pos + 6..];
+        after.starts_with('?')
+            || (after.starts_with('.') && (trimmed.ends_with("?;") || trimmed.ends_with('?')))
+    }) {
+        return true;
+    }
+    if is_tail && joined.ends_with(".await") {
+        return true;
+    }
+    let starts_return = trimmed
+        .strip_prefix("return")
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+    starts_return && (joined.ends_with(".await;") || joined.ends_with(".await"))
+}
+
+/// A function body tracked by the post-commit `.await` rule.
+#[derive(Default)]
+struct PostCommitBody {
+    close: String,
+    commit_indent: Option<usize>,
+    chunk_indent: usize,
+    start: usize,
+    chunk: String,
+    paren_depth: usize,
+}
+
+impl PostCommitBody {
+    fn end_statement(&mut self, is_tail: bool, findings: &mut Vec<String>) {
+        let text = std::mem::take(&mut self.chunk);
+        self.paren_depth = 0;
+        if text.trim().is_empty() {
+            return;
+        }
+        if begins_transaction(&text) {
+            self.commit_indent = None;
+            return;
+        }
+        if text.contains(".commit(") {
+            self.commit_indent = Some(self.chunk_indent);
+            return;
+        }
+        if let Some(ci) = self.commit_indent {
+            if is_error_propagating_await(&text, is_tail) {
+                findings.push(format!("line {}", self.start));
+            }
+            if self.chunk_indent == ci && is_early_exit(&text) {
+                self.commit_indent = None;
+            }
+        }
+    }
+}
+
+fn is_closing_brace(text: &str) -> bool {
+    text == "}"
+        || text == "};"
+        || text == "},"
+        || text.starts_with("} else")
+        || text.starts_with("} =>")
+}
+
+/// Findings for error-propagating `.await` expressions after `.commit()` within the same function
+/// body, before an early exit at the commit indent, another branch, or a fresh transaction begin.
+fn scan_post_commit_awaits(lines: &[&str], excluded: &[bool]) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut bodies: Vec<PostCommitBody> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if excluded[index] {
+            continue;
+        }
+        let text = line.trim();
+        let closing = line.trim_end();
+        let indent = line.len() - line.trim_start().len();
+
+        if let Some(depth) = bodies.iter().rposition(|body| body.close == closing) {
+            for mut body in bodies.split_off(depth) {
+                body.end_statement(true, &mut findings);
+            }
+            continue;
+        }
+        if opens_fn_body(text) {
+            if let Some(outer) = bodies.last_mut() {
+                outer.end_statement(false, &mut findings);
+            }
+            let fn_indent = &line[..indent];
+            bodies.push(PostCommitBody {
+                close: format!("{fn_indent}}}"),
+                start: index + 1,
+                ..PostCommitBody::default()
+            });
+            continue;
+        }
+        let Some(body) = bodies.last_mut() else {
+            continue;
+        };
+        if text.is_empty() {
+            body.end_statement(false, &mut findings);
+            continue;
+        }
+
+        if is_closing_brace(text) {
+            body.end_statement(true, &mut findings);
+            if let Some(ci) = body.commit_indent
+                && (indent < ci || (indent == ci && text.starts_with("} else")))
+            {
+                body.commit_indent = None;
+            }
+            continue;
+        }
+
+        if let Some(ci) = body.commit_indent
+            && indent < ci
+            && body.chunk.is_empty()
+        {
+            body.commit_indent = None;
+        }
+
+        if body.chunk.is_empty() {
+            body.start = index + 1;
+            body.chunk_indent = indent;
+        }
+        for ch in text.chars() {
+            match ch {
+                '(' => body.paren_depth += 1,
+                ')' => body.paren_depth = body.paren_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        body.chunk.push_str(text);
+        body.chunk.push('\n');
+
+        if text.ends_with(';') || (body.paren_depth == 0 && text.ends_with('{')) {
+            body.end_statement(false, &mut findings);
+        }
+    }
+    for mut body in bodies {
+        body.end_statement(true, &mut findings);
+    }
+    findings
+}
+
 fn scan_source(source: &str) -> Scan {
     let lines: Vec<&str> = source.lines().collect();
     let excluded = excluded_lines(&lines);
@@ -347,6 +520,7 @@ fn scan_source(source: &str) -> Scan {
         begins: Vec::new(),
         pool_writes: Vec::new(),
         acquired: scan_acquired(&lines, &excluded),
+        post_commit_awaits: scan_post_commit_awaits(&lines, &excluded),
     };
     for (index, line) in lines.iter().enumerate() {
         if excluded[index] {
@@ -399,12 +573,13 @@ fn scan_crates(
     begins: &mut Actual,
     pools: &mut Actual,
     acquired: &mut Actual,
+    post_commit: &mut Actual,
 ) {
     let entries = std::fs::read_dir(dir).expect("the crates directory is readable");
     for entry in entries {
         let path = entry.expect("directory entries are readable").path();
         if path.is_dir() {
-            scan_crates(&path, root, begins, pools, acquired);
+            scan_crates(&path, root, begins, pools, acquired, post_commit);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             let rel = path
                 .strip_prefix(root)
@@ -425,7 +600,10 @@ fn scan_crates(
                 pools.insert(rel.clone(), scan.pool_writes);
             }
             if !scan.acquired.is_empty() {
-                acquired.insert(rel, scan.acquired);
+                acquired.insert(rel.clone(), scan.acquired);
+            }
+            if !scan.post_commit_awaits.is_empty() {
+                post_commit.insert(rel, scan.post_commit_awaits);
             }
         }
     }
@@ -471,12 +649,14 @@ fn request_transactions_stay_bounded_and_pool_writes_are_listed() {
     let mut begin_actual: Actual = BTreeMap::new();
     let mut pool_actual: Actual = BTreeMap::new();
     let mut acquired_actual: Actual = BTreeMap::new();
+    let mut post_commit_actual: Actual = BTreeMap::new();
     scan_crates(
         &root,
         &root,
         &mut begin_actual,
         &mut pool_actual,
         &mut acquired_actual,
+        &mut post_commit_actual,
     );
     compare_counts(
         &mut problems,
@@ -498,6 +678,13 @@ fn request_transactions_stay_bounded_and_pool_writes_are_listed() {
         ACQUIRED_GUIDANCE,
         &acquired_actual,
         ACQUIRED_ALLOW,
+    );
+    compare_counts(
+        &mut problems,
+        "post-commit error-propagating await",
+        POST_COMMIT_AWAIT_GUIDANCE,
+        &post_commit_actual,
+        POST_COMMIT_AWAIT_ALLOW,
     );
     assert!(
         problems.is_empty(),
@@ -619,6 +806,58 @@ mod tests {
             ),
         ] {
             assert_eq!(scan_source(source).acquired.len(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn post_commit_error_propagating_awaits_are_caught_only_when_reachable() {
+        for (source, expected) in [
+            // Direct `.await?`, `.await.map_err(...)?`, and tail `.await` after `.commit()`.
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    self.load_me(&self.pool).await?;\n    Ok(())\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    self.load_me(&self.pool)\n        .await\n        .map_err(|e| e.to_string())?;\n    Ok(())\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    self.deliver(prepared).await\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    match res {\n        Ok(()) => {\n            tx.commit().await?;\n            run_follow_up().await\n        }\n        Err(e) => Err(e),\n    }\n}",
+                1,
+            ),
+            // Non-error-propagating `.await` and `Ok(expr.await)` are allowed.
+            (
+                "async fn f() -> Result<T, E> {\n    tx.commit().await?;\n    try_pending_notices().await;\n    Ok(attach_call().await)\n}",
+                0,
+            ),
+            // Early exit at commit indent, another branch, or fresh transaction begin clears the state.
+            (
+                "async fn f() -> Result<(), E> {\n    if fast {\n        tx.commit().await?;\n        return Ok(());\n    }\n    self.load_me().await?;\n    Ok(())\n}",
+                0,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    if fast {\n        tx.commit().await?;\n    } else {\n        self.load_me().await?;\n    }\n    Ok(())\n}",
+                0,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    let mut tx2 = achilles_db::begin_request(&self.pool).await?;\n    self.load_me(&mut *tx2).await?;\n    tx2.commit().await?;\n    Ok(())\n}",
+                0,
+            ),
+            // Early exit inside an inner `if` does not clear the outer commit indent.
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    if skip {\n        return Ok(());\n    }\n    self.load_me(&self.pool).await?;\n    Ok(())\n}",
+                1,
+            ),
+        ] {
+            assert_eq!(
+                scan_source(source).post_commit_awaits.len(),
+                expected,
+                "{source}"
+            );
         }
     }
 }
