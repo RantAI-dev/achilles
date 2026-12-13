@@ -292,6 +292,11 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open team dialog' }));
     const dialog2 = await screen.findByRole('dialog', { name: 'Manage Team' });
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Delete Team' }));
+    expect(
+      within(dialog2).getByText(
+        "Projects and Spaces will remain intact. Team Spaces will become Company-visible. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
+      )
+    ).toBeTruthy();
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Confirm Delete' }));
     expect(calls.some((c) => c.key === `DELETE /v1/teams/${seededTeam.id}`)).toBe(true);
   });
