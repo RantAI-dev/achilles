@@ -22,6 +22,8 @@ mod queries;
 mod roster;
 mod series_gate;
 mod service;
+mod session_access;
+mod sessions;
 mod status_events;
 mod types;
 mod validation;
@@ -42,6 +44,7 @@ pub use media::{BoxFuture, JoinGrant, JoinToken, MediaError, MediaPlane, RoomCon
 pub use membership::MeetingsMembershipHook;
 pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 pub use service::MeetingService;
+pub use session_access::{ReadableSessions, session_readers_for_test};
 pub use types::{
     AdmissionState, CreateMeetingInput, EndReason, JoinMeetingResponse, Meeting, MeetingDetail,
     MeetingKind, MeetingParticipant, MeetingStatus, Page, ParticipantRole, SeedMeetingInput,
