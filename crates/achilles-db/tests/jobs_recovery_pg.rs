@@ -638,16 +638,17 @@ async fn a_full_pass_with_a_success_restarts_at_once() {
         shutdown_rx,
     ));
     wait_for_calls(&calls, 101, "the restarted pass to finish the backlog").await;
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM job_effects")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-    assert_eq!(total, 101);
+    // The last call is counted before its transaction commits; the loop has ended after this.
     shutdown_tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(10), handle)
         .await
         .unwrap()
         .unwrap();
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM job_effects")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(total, 101);
     db.finish().await;
 }
 
