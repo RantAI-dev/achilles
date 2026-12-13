@@ -20,13 +20,7 @@ const BEGIN_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-contacts/src/bootstrap.rs", 1, "one-time organization bootstrap command; no request reaches it"),
     ("achilles-blobs/src/service/trusted_write.rs", 1, "trusted server-side writes such as seed-dev room photos; no request reaches it"),
     ("achilles-server/src/seed_dev/apply.rs", 3, "seed-dev command writes; no request reaches it"),
-];
-
-/// Whole crates still pending migration to `begin_request`, with the reason.
-#[rustfmt::skip]
-const BEGIN_PENDING_CRATES: &[(&str, &str)] = &[
-    ("achilles-calendar", "pending: calendar moves to begin_request in a later slice"),
-    ("achilles-meetings", "pending: meetings move to begin_request in a later slice"),
+    ("achilles-calendar/src/settings.rs", 1, "seed_with_id only; the seed-dev command calls it, no request reaches it"),
 ];
 
 /// Pool-direct writes: relative file, exact finding count, why the pool is acceptable there.
@@ -231,11 +225,8 @@ fn scan_crates(dir: &Path, root: &Path, begins: &mut Actual, pools: &mut Actual)
                 .to_string_lossy()
                 .replace('\\', "/");
             let mut parts = rel.split('/');
-            let crate_name = parts.next().unwrap_or_default();
-            let pending = BEGIN_PENDING_CRATES
-                .iter()
-                .any(|(name, _)| *name == crate_name);
-            if parts.next() != Some("src") || pending {
+            parts.next();
+            if parts.next() != Some("src") {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("source files are readable");
@@ -287,13 +278,6 @@ fn request_transactions_stay_bounded_and_pool_writes_are_listed() {
         .expect("the server manifest sits inside the crates directory")
         .to_path_buf();
     let mut problems: Vec<String> = Vec::new();
-    for (crate_name, reason) in BEGIN_PENDING_CRATES {
-        if !root.join(crate_name).join("src").is_dir() {
-            problems.push(format!(
-                "pending crate {crate_name} ({reason}) is not there"
-            ));
-        }
-    }
     let mut begin_actual: Actual = BTreeMap::new();
     let mut pool_actual: Actual = BTreeMap::new();
     scan_crates(&root, &root, &mut begin_actual, &mut pool_actual);

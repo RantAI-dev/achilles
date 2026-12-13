@@ -103,7 +103,7 @@ impl MeetingService {
         let kind =
             kind.ok_or_else(|| MeetingError::Internal("validated kind missing".to_owned()))?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         let mut lock_ids: Vec<Uuid> = Vec::with_capacity(parsed_uids.len() + 1);
         lock_ids.push(caller.user_id);
@@ -332,7 +332,7 @@ impl MeetingService {
             }
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         if pre_kind == MeetingKind::Call {
             let conv_id = pre_conversation_id.ok_or(MeetingError::NotFound)?;
             crate::calls::queries::lock_counter(&mut tx, conv_id).await?;
@@ -665,7 +665,7 @@ async fn revert_idle_after_create_failure(
     let kind_str: String = pre_row.try_get("kind")?;
     let conversation_id: Option<Uuid> = pre_row.try_get("conversation_id")?;
 
-    let mut tx = pool.begin().await?;
+    let mut tx = achilles_db::begin_request(pool).await?;
     let mut active_call: Option<(Uuid, Uuid, i32, i64)> = None;
     if kind_str == MeetingKind::Call.as_str()
         && let Some(conv_id) = conversation_id

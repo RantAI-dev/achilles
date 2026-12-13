@@ -27,7 +27,7 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
         self.require_host(caller, meeting_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let m_row = sqlx::query(
             "SELECT kind, host_org_id, status, livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
@@ -134,7 +134,7 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
         self.require_host(caller, meeting_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let m_row = sqlx::query(
             "SELECT host_org_id, kind, status, livekit_room_name, reap_epoch \
              FROM meetings \

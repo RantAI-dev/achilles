@@ -54,7 +54,7 @@ pub async fn apply_livekit_webhook(
         return Ok(WebhookOutcome::Invalid);
     }
 
-    let mut tx = pool.begin().await?;
+    let mut tx = achilles_db::begin_request(pool).await?;
 
     let inserted = sqlx::query(
         "INSERT INTO livekit_webhook_events (event_id) VALUES ($1) ON CONFLICT (event_id) DO NOTHING",

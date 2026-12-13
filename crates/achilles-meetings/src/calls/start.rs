@@ -55,7 +55,7 @@ impl CallService {
             ));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_counter(&mut tx, input.conversation_id).await?;
 
         if !is_conversation_member(
