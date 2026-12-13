@@ -79,7 +79,7 @@ impl MeetingsConferenceProvisioner {
         let mut tx = achilles_db::begin_request(&self.pool)
             .await
             .map_err(db_err)?;
-        settle_on(&mut tx, reader.as_ref(), org_id, notice).await?;
+        settle_on(&mut tx, reader.as_ref(), org_id, notice, false).await?;
         tx.commit().await.map_err(db_err)?;
         Ok(())
     }
