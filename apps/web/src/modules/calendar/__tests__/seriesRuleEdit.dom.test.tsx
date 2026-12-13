@@ -368,3 +368,28 @@ describe('the Ends choice', () => {
     expect((screen.getByLabelText('Occurrences') as HTMLInputElement).value).toBe('6');
   });
 });
+
+describe('a room that is taken on a later date', () => {
+  for (const scope of ['All events', 'This and following events']) {
+    it(`an unchanged rule: the clash stays listed after "${scope}" is refused`, async () => {
+      const desk = await demoDesk();
+      const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+      const taken = await desk.call('POST', '/v1/calendar/events', {
+        title: 'Supplier call', startLocal: '2026-12-28T10:00:00', timeZone: 'UTC', durationMinutes: 60, roomId: rooms.data[0].id,
+      });
+      expect(taken.status).toBe(201);
+      await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+      await desk.mount('2026-12-14');
+      await openEdit(desk);
+      await choose(desk, 'Calendar layer', 'Meeting Rooms');
+      await screen.findByText(/Room conflicts:.*Dec 28/);
+      await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await desk.user.click(await screen.findByRole('button', { name: new RegExp(scope) }));
+      await screen.findByText(/already booked/);
+      await tick(50);
+      const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+      expect(asked.rrule).toBe(scope === 'All events' ? 'FREQ=WEEKLY;BYDAY=MO;COUNT=6' : 'FREQ=WEEKLY;BYDAY=MO;COUNT=5');
+      expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
+    });
+  }
+});
