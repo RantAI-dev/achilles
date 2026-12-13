@@ -1510,6 +1510,7 @@ async fn a_held_event_row_stops_the_delete_at_the_lock_limit_and_a_retry_works()
         .await
         .unwrap();
 
+    let notices_before = notice_rows(&db.pool, w.org, meeting_id).await;
     let port = FlakyPort {
         inner: PgTeamEventsRemoval::new(),
         failures_left: AtomicUsize::new(0),
@@ -1543,7 +1544,11 @@ async fn a_held_event_row_stops_the_delete_at_the_lock_limit_and_a_retry_works()
     assert!(team_exists(&db.pool, w.org, team).await);
     assert!(event_exists(&db.pool, w.org, event_id).await);
     assert_eq!(meeting_row(&db.pool, meeting_id).await.status, "idle");
-    assert_eq!(notice_rows(&db.pool, w.org, meeting_id).await, 0);
+    assert_eq!(
+        notice_rows(&db.pool, w.org, meeting_id).await,
+        notices_before
+    );
+    assert_eq!(pending_notices(&db.pool, w.org, meeting_id).await, 0);
 
     holder.rollback().await.unwrap();
     delete_team(&w, &w.admin, team).await.unwrap();
@@ -1610,7 +1615,8 @@ async fn a_held_meeting_row_keeps_the_team_notice_pending_until_the_holder_lets_
     assert_eq!((report.retried, report.succeeded, report.failed), (1, 0, 0));
     let (status, attempts): (String, i32) = sqlx::query_as(
         "SELECT status, attempts FROM scheduled_jobs \
-         WHERE org_id = $1 AND kind = $2 AND payload->>'meetingId' = $3",
+         WHERE org_id = $1 AND kind = $2 AND payload->>'meetingId' = $3 \
+           AND payload->'ended' ? 'eventCancelled'",
     )
     .bind(w.org)
     .bind(KIND_CALENDAR_NOTICE)
