@@ -8,6 +8,16 @@ export type MeetingParticipant = components['schemas']['MeetingParticipantRespon
 export type CreateMeetingRequest = components['schemas']['CreateMeetingRequest'];
 export type PatchMeetingRequest = components['schemas']['PatchMeetingRequest'];
 export type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
+export type MeetingMessage = components['schemas']['MeetingMessageResponse'];
+export type MeetingMessagePage = components['schemas']['MeetingMessagePageResponse'];
+export type SendMeetingMessageRequest = components['schemas']['SendMeetingMessageRequest'];
+
+export interface MeetingMessageListPosition {
+  afterSeq?: number;
+  beforeSeq?: number;
+  cursor?: string;
+  limit?: number;
+}
 /** Hand-typed until the server's OpenAPI document carries the add route (POST /v1/meetings/{id}/participants). */
 export interface AddParticipantsRequest {
   userIds: string[];
@@ -66,4 +76,40 @@ export function muteAll(t: Transport, id: string): Promise<void> {
 
 export function endMeeting(t: Transport, id: string): Promise<MeetingDetail> {
   return t.request<MeetingDetail>({ method: 'POST', path: `${base(id)}/end`, body: {} });
+}
+
+/** One page of meeting chat messages, ascending by `seq`. Give at most one of the three positions. */
+export function listMeetingMessages(
+  t: Transport,
+  id: string,
+  position: MeetingMessageListPosition = {},
+  signal?: AbortSignal
+): Promise<MeetingMessagePage> {
+  const params = new URLSearchParams();
+  if (position.afterSeq !== undefined) params.set('afterSeq', String(position.afterSeq));
+  if (position.beforeSeq !== undefined) params.set('beforeSeq', String(position.beforeSeq));
+  if (position.cursor !== undefined) params.set('cursor', position.cursor);
+  if (position.limit !== undefined) params.set('limit', String(position.limit));
+  const query = params.toString();
+  return t.request<MeetingMessagePage>({
+    method: 'GET',
+    path: `${base(id)}/messages${query ? `?${query}` : ''}`,
+    signal,
+  });
+}
+
+/** Sends a meeting chat message with an idempotency key so retries never duplicate. */
+export function sendMeetingMessage(
+  t: Transport,
+  id: string,
+  idempotencyKey: string,
+  body: string
+): Promise<MeetingMessage> {
+  const payload: SendMeetingMessageRequest = { body };
+  return t.request<MeetingMessage>({
+    method: 'POST',
+    path: `${base(id)}/messages`,
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: payload,
+  });
 }
