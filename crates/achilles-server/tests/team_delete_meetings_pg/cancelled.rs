@@ -6,7 +6,7 @@ use achilles_calendar::{EditTarget, ListEventsQuery};
 
 use super::*;
 
-const KEY2: &str = "2027-01-08T14:00:00.000Z";
+const KEY2: &str = "2037-01-08T14:00:00.000Z";
 
 /// `(layer, team_id, cancelled, updated_at)` of one calendar row.
 async fn event_state(
@@ -135,8 +135,8 @@ async fn cancelled_moved_occurrence_stays_cancelled_when_its_team_is_deleted() {
     let day = list_starts(
         &w,
         &w.attendee,
-        "2027-01-07T00:00:00.000Z",
-        "2027-01-08T00:00:00.000Z",
+        "2037-01-07T00:00:00.000Z",
+        "2037-01-08T00:00:00.000Z",
     )
     .await;
     assert!(
@@ -146,8 +146,8 @@ async fn cancelled_moved_occurrence_stays_cancelled_when_its_team_is_deleted() {
     let week = list_starts(
         &w,
         &w.attendee,
-        "2027-01-06T00:00:00.000Z",
-        "2027-01-09T00:00:00.000Z",
+        "2037-01-06T00:00:00.000Z",
+        "2037-01-09T00:00:00.000Z",
     )
     .await;
     assert!(
