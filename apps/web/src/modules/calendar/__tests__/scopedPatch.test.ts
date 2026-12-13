@@ -412,7 +412,7 @@ describe('a moved date in a multi-day rule', () => {
     expect(following?.body).not.toHaveProperty('rrule');
   });
 
-  it('a rule the user changed is refused with a message, never dropped in silence', () => {
+  it('a rule the user changed is sent as chosen when the date moves too, never dropped in silence', () => {
     const picked = 'FREQ=WEEKLY;BYDAY=MO;COUNT=6';
     const args = { startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE } as const;
     // Dropping Thursday while moving Thu 7 to Mon 11 starts "all" on the master's Monday, because Monday is chosen, so it parses.
