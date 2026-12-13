@@ -2,7 +2,7 @@
 # The keys and secrets are public test values; staging renders its own via install.sh.
 port: 7880
 rtc:
-  node_ip: 127.0.0.1
+  # Omit node_ip so LiveKit advertises its Docker bridge IP, reachable by the Egress container.
   use_external_ip: false
   tcp_port: 7881
   udp_port: 7882

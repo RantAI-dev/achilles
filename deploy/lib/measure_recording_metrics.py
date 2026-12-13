@@ -208,7 +208,7 @@ def analyze_mp4_file(mp4: str, fps: float) -> dict[str, Any]:
     drop_stats = compute_dropped_frames(pts_list, fps)
 
     sil_proc = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-nostats", "-i", mp4, "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
+        ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", mp4, "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
         capture_output=True, text=True, check=False,
     )
     silence = parse_silencedetect(sil_proc.stderr + "\n" + sil_proc.stdout)
@@ -245,6 +245,8 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
     lines = Path(samples_path).read_text(encoding="utf-8").splitlines() if samples_path and os.path.exists(samples_path) else []
     samples = [json.loads(line) for line in lines if line.strip()]
     peak_stack_bytes = 0
+    peak_stack_swap_bytes = 0
+    has_cgroup_swap = False
     max_swap_used_kb = swap_baseline.get("swap_used_kb", 0)
     last_swap_pages = swap_baseline.get("swap_pages", 0)
     per_ctr: dict[str, dict[str, Any]] = {}
@@ -260,9 +262,13 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
         max_swap_used_kb = max(max_swap_used_kb, int(hs.get("swap_used_kb", 0)))
         last_swap_pages = max(last_swap_pages, int(hs.get("swap_pages", 0)))
         stack_sum = 0
+        stack_swap_sum = 0
         for name, c in s.get("containers", {}).items():
             mem_b = int(c.get("mem_bytes", 0))
             stack_sum += mem_b
+            if "swap_bytes" in c:
+                has_cgroup_swap = True
+                stack_swap_sum += int(c.get("swap_bytes", 0))
             rec = per_ctr.setdefault(name, {
                 "peak_mem_bytes": 0, "cpu_samples": [], "limit_mb": limits_mb.get(name, 0),
                 "throttled_periods": 0, "throttled_ms": 0.0,
@@ -280,6 +286,7 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
             elif "cpu_pct" in c:
                 rec["cpu_samples"].append(float(c["cpu_pct"]))
         peak_stack_bytes = max(peak_stack_bytes, stack_sum)
+        peak_stack_swap_bytes = max(peak_stack_swap_bytes, stack_swap_sum)
         prev_ts = ts
 
     for name, rec in per_ctr.items():
@@ -292,6 +299,7 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
 
     return {
         "peak_stack_gb": peak_stack_bytes / (1024.0**3),
+        "stack_swap_peak_mb": (peak_stack_swap_bytes / (1024.0**2)) if has_cgroup_swap else None,
         "swap_used_delta_mb": max(0.0, (max_swap_used_kb - swap_baseline.get("swap_used_kb", 0)) / 1024.0),
         "swap_pages_delta": max(0, last_swap_pages - swap_baseline.get("swap_pages", 0)),
         "containers": per_ctr,
@@ -308,6 +316,7 @@ def render_report(data: dict[str, Any]) -> tuple[str, bool]:
     peak_mem_gb = data.get("peak_stack_gb")
     swap_pages = data.get("swap_pages_delta", 0)
     swap_mb = data.get("swap_used_delta_mb", 0.0)
+    stack_swap_mb = data.get("stack_swap_peak_mb")
     range_206 = bool(data.get("range_206", False))
     faststart = bool(data.get("faststart", False))
     backup_ok = data.get("backup_ok")
@@ -321,7 +330,8 @@ def render_report(data: dict[str, Any]) -> tuple[str, bool]:
     aud_pass = (audio_gaps == 0) if audio_gaps is not None else None
     api_pass = (api_p99 <= 250.0) if api_p99 is not None else None
     mem_pass = (peak_mem_gb < 6.5) if peak_mem_gb is not None else None
-    swp_pass = swap_pages == 0 and swap_mb <= 0.0
+    swp_pass = (stack_swap_mb == 0.0 and swap_mb <= 0.0) if stack_swap_mb is not None else (swap_pages == 0 and swap_mb <= 0.0)
+    swp_label = f"stack {stack_swap_mb:.1f} MiB (host +{swap_mb:.1f} MiB, {swap_pages} pages)" if stack_swap_mb is not None else f"{swap_mb:.1f} MiB ({swap_pages} pages)"
     rng_pass = range_206
 
     rows = [
@@ -331,7 +341,7 @@ def render_report(data: dict[str, Any]) -> tuple[str, bool]:
         ("Audio gaps (>=100ms)", f"{audio_gaps} (max {data.get('audio_max_gap_ms', 0.0):.0f} ms)" if audio_gaps is not None else "N/A", "0", pf(aud_pass)),
         ("API p99", f"{api_p99:.1f} ms (p50 {data.get('api_p50_ms', 0.0):.1f} / p95 {data.get('api_p95_ms', 0.0):.1f})" if api_p99 is not None else "N/A", "<= 250 ms", pf(api_pass)),
         ("Peak stack memory", f"{peak_mem_gb:.2f} GB (cap {data.get('stack_mem_gb', 8)} GB)" if peak_mem_gb is not None else "N/A", "< 6.5 GB", pf(mem_pass)),
-        ("Swap delta", f"{swap_mb:.1f} MiB ({swap_pages} pages)", "0", pf(swp_pass)),
+        ("Swap delta", swp_label, "0", pf(swp_pass)),
         ("MP4 size & bitrate", f"{data.get('size_mb', 0.0):.2f} MB / {data.get('bitrate_kbps', 0.0):.0f} kbps ({data.get('duration_s', 0.0):.1f}s)", "info", "INFO"),
         ("Stop+upload / hash+backup time", f"stop+upload {data.get('stop_upload_s', 0.0):.1f}s / hash {data.get('hash_s', 0.0):.1f}s / backup {data.get('backup_s', 0.0):.1f}s ({'ok' if backup_ok else 'skipped' if backup_ok is None else 'FAIL'})", "info", "INFO" if backup_ok in (True, None) else "FAIL"),
         ("Range 206 / faststart", f"HTTP 206={'yes' if range_206 else 'no'} / moov-first={'yes' if faststart else 'no'}", "206=yes (faststart info)", pf(rng_pass)),

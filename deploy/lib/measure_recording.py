@@ -254,9 +254,12 @@ def cmd_sample_loop(args: argparse.Namespace) -> int:
                     cpu_stat = _read_kv_file(os.path.join(cg, "cpu.stat"))
                     mem_cur = int(Path(os.path.join(cg, "memory.current")).read_text(encoding="utf-8").strip())
                     mem_stat = _read_kv_file(os.path.join(cg, "memory.stat"))
+                    swap_p = os.path.join(cg, "memory.swap.current")
+                    swap_cur = int(Path(swap_p).read_text(encoding="utf-8").strip()) if os.path.exists(swap_p) else 0
                     entry["containers"][name] = {
                         "mem_bytes": max(0, mem_cur - mem_stat.get("inactive_file", 0)),
                         "mem_current_bytes": mem_cur,
+                        "swap_bytes": swap_cur,
                         "usage_usec": cpu_stat.get("usage_usec", 0),
                         "nr_throttled": cpu_stat.get("nr_throttled", 0),
                         "throttled_usec": cpu_stat.get("throttled_usec", 0),
@@ -322,6 +325,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         "stack_mem_gb": meta.get("stack_mem_gb", 8),
         "swap_pages_delta": sample_summary["swap_pages_delta"],
         "swap_used_delta_mb": sample_summary["swap_used_delta_mb"],
+        "stack_swap_peak_mb": sample_summary["stack_swap_peak_mb"],
         "size_mb": mp4["size_mb"],
         "bitrate_kbps": mp4["bitrate_kbps"],
         "duration_s": mp4["duration_s"],
