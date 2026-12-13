@@ -226,7 +226,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             return false;
         }
 
-        // Store guard (D9): a meeting this request provisioned that is no
+        // Store guard: a meeting this request provisioned that is no
         // longer open must not be stored; provision again instead, and
         // deliver nothing for the meeting that failed the check. The split
         // edit is already saved, so a third failure only logs.
@@ -424,7 +424,7 @@ impl EventService {
                 );
             }
 
-            // Store guard (D9): a meeting this request provisioned that is no
+            // Store guard: a meeting this request provisioned that is no
             // longer open must not be stored; provision again instead, and
             // deliver nothing for the meeting that failed the check.
             if !meeting_is_open(self, &mut tx, caller.org_id, link.meeting_id).await? {

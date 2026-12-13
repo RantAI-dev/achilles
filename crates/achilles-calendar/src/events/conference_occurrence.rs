@@ -483,7 +483,7 @@ impl EventService {
             tx.rollback().await.ok();
             return Err(StoreError::Restart);
         }
-        // Store guard (D9), only for a link this request provisioned: a meeting
+        // Store guard, only for a link this request provisioned: a meeting
         // that is no longer open must not be stored. The master's link copied
         // to an occurrence is never guarded.
         if is_own && !meeting_is_open(self, &mut tx, caller.org_id, target_meeting_id).await? {

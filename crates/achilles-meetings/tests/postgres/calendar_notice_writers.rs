@@ -533,7 +533,7 @@ impl ConferenceProvisioner for PauseProvisionProvisioner {
     }
 }
 
-/// Acceptance: a whole cancel whose first delivery fails still answers, the
+/// a whole cancel whose first delivery fails still answers, the
 /// meeting is unchanged, and the due job ends it with the cancel recorded.
 #[tokio::test]
 async fn whole_cancel_retries_after_failed_delivery() {
@@ -558,7 +558,7 @@ async fn whole_cancel_retries_after_failed_delivery() {
     db.finish().await;
 }
 
-/// Acceptance: a whole-series cancel retries the series meeting and an
+/// a whole-series cancel retries the series meeting and an
 /// occurrence's own meeting after a failed delivery each.
 #[tokio::test]
 async fn whole_series_cancel_retries_series_and_own_meetings() {
@@ -604,7 +604,7 @@ async fn whole_series_cancel_retries_series_and_own_meetings() {
     db.finish().await;
 }
 
-/// Acceptance: cancelling one occurrence with its own meeting retries.
+/// cancelling one occurrence with its own meeting retries.
 #[tokio::test]
 async fn occurrence_cancel_retries_after_failed_delivery() {
     let db = TestDb::new().await;
@@ -644,7 +644,7 @@ async fn occurrence_cancel_retries_after_failed_delivery() {
     db.finish().await;
 }
 
-/// Acceptance: `DELETE /conference` retries after a failed delivery.
+/// `DELETE /conference` retries after a failed delivery.
 #[tokio::test]
 async fn remove_conference_retries_after_failed_delivery() {
     let db = TestDb::new().await;
@@ -664,7 +664,7 @@ async fn remove_conference_retries_after_failed_delivery() {
     db.finish().await;
 }
 
-/// Acceptance: a PATCH that drops the link retries after a failed delivery.
+/// a PATCH that drops the link retries after a failed delivery.
 #[tokio::test]
 async fn patch_dropping_link_retries_after_failed_delivery() {
     let db = TestDb::new().await;
@@ -690,7 +690,7 @@ async fn patch_dropping_link_retries_after_failed_delivery() {
     db.finish().await;
 }
 
-/// Acceptance: a title change retries after a failed sync.
+/// a title change retries after a failed sync.
 #[tokio::test]
 async fn title_change_retries_after_failed_sync() {
     let db = TestDb::new().await;
@@ -717,7 +717,7 @@ async fn title_change_retries_after_failed_sync() {
     db.finish().await;
 }
 
-/// Acceptance: an attendee removal retries after a failed sync, evicts the
+/// an attendee removal retries after a failed sync, evicts the
 /// person from the live call, and the person cannot join again.
 #[tokio::test]
 async fn attendee_removal_retries_and_removed_person_cannot_join() {
@@ -820,7 +820,7 @@ async fn rolled_back_change_writes_no_notice_row() {
     db.finish().await;
 }
 
-/// Behaviour 3: running a notice twice, or an older one after a newer one,
+/// running a notice twice, or an older one after a newer one,
 /// leaves the same meeting as the newest alone.
 #[tokio::test]
 async fn notices_run_twice_or_old_after_new_match_newest() {
@@ -892,7 +892,7 @@ async fn notices_run_twice_or_old_after_new_match_newest() {
     db.finish().await;
 }
 
-/// Behaviour 4: a live call whose event was cancelled runs on after a failed
+/// a live call whose event was cancelled runs on after a failed
 /// first delivery and the retry, and ends for good at its close.
 #[tokio::test]
 async fn cancelled_live_call_runs_on_and_ends_at_close() {
@@ -925,7 +925,7 @@ async fn cancelled_live_call_runs_on_and_ends_at_close() {
     db.finish().await;
 }
 
-/// Behaviour 4: a `NotStored` notice that falls due after the occurrence was
+/// a `NotStored` notice that falls due after the occurrence was
 /// reset does not end the live call.
 #[tokio::test]
 async fn not_stored_after_occurrence_reset_does_not_end_live_call() {
@@ -976,7 +976,7 @@ async fn not_stored_after_occurrence_reset_does_not_end_live_call() {
     db.finish().await;
 }
 
-/// Behaviour 4: a cancel notice whose tombstone was deleted before the retry
+/// a cancel notice whose tombstone was deleted before the retry
 /// still stamps the live call.
 #[tokio::test]
 async fn cancel_notice_after_tombstone_deleted_still_stamps_live_call() {
@@ -1028,7 +1028,7 @@ async fn cancel_notice_after_tombstone_deleted_still_stamps_live_call() {
     db.finish().await;
 }
 
-/// Behaviour 5: a person removed from the event whose removal notice failed
+/// a person removed from the event whose removal notice failed
 /// is evicted from the live call by the cancel's notice and cannot rejoin; a
 /// later edit copying the series' people onto the cancelled occurrence
 /// changes nobody.
@@ -1146,7 +1146,7 @@ async fn removed_person_evicted_by_cancel_notice_and_later_edit_lets_nobody_in()
     db.finish().await;
 }
 
-/// Behaviour 6: two overlapping requests for one occurrence, the slower
+/// two overlapping requests for one occurrence, the slower
 /// arriving after a removal and a cancel of that occurrence while its call
 /// runs; the removed person stays out.
 #[tokio::test]
@@ -1268,7 +1268,7 @@ async fn linked_meeting_id(
         .unwrap()
 }
 
-/// Behaviour 7 (series, removal's delivery lands last): a removal commits
+/// Series, removal's delivery lands last: a removal commits
 /// and pauses in its delivery while the add re-stores the same meeting; the
 /// late delivery must not end it, and exactly one meeting is open.
 #[tokio::test]
@@ -1322,7 +1322,7 @@ async fn off_then_on_series_remove_first_stores_one_open_meeting() {
     db.finish().await;
 }
 
-/// Behaviour 7 (series, add provisions first): the removal lands before the
+/// Series, add provisions first: the removal lands before the
 /// store, the add answers 409 without storing the ended meeting, and the
 /// retry stores a new open meeting; exactly one meeting is open.
 #[tokio::test]
@@ -1376,7 +1376,7 @@ async fn off_then_on_series_add_first_conflicts_then_retry_stores_open_meeting()
     db.finish().await;
 }
 
-/// Behaviour 7 (occurrence, removal completes first): a `this` PATCH turning
+/// Occurrence, removal completes first: a `this` PATCH turning
 /// the occurrence's meeting off lands while the add is paused; the add then
 /// provisions for the stored row and stores one open meeting.
 #[tokio::test]
@@ -1446,7 +1446,7 @@ async fn off_then_on_occurrence_remove_first_stores_one_open_meeting() {
     db.finish().await;
 }
 
-/// Behaviour 7 (occurrence, add provisions first): the provisioned meeting
+/// Occurrence, add provisions first: the provisioned meeting
 /// is ended by its `NotStored` notice before the store; the guard rejects
 /// it, the add provisions again, and one open meeting is stored.
 #[tokio::test]
@@ -1526,7 +1526,7 @@ async fn create_unlinked_event(
     ev.id
 }
 
-/// Behaviour 8: a provision whose calendar transaction never happens is
+/// a provision whose calendar transaction never happens is
 /// ended once its 60-second notice runs.
 #[tokio::test]
 async fn provision_never_stored_ends_when_not_stored_notice_runs() {
@@ -1554,7 +1554,7 @@ async fn provision_never_stored_ends_when_not_stored_notice_runs() {
     db.finish().await;
 }
 
-/// Behaviour 8: a never-stored meeting somebody is in is ended on the first
+/// a never-stored meeting somebody is in is ended on the first
 /// look after the call closes.
 #[tokio::test]
 async fn provision_never_stored_live_ends_on_first_look_after_close() {
@@ -1600,7 +1600,7 @@ async fn provision_never_stored_live_ends_on_first_look_after_close() {
     db.finish().await;
 }
 
-/// Behaviour 8: a stored meeting has no `NotStored` notice left.
+/// a stored meeting has no `NotStored` notice left.
 #[tokio::test]
 async fn stored_meeting_has_no_not_stored_notice_left() {
     let db = TestDb::new().await;
