@@ -1,11 +1,12 @@
 import type { EventResponse, PatchEventRequest } from '../../api/clients/calendar';
 import type { SeriesStart } from '../../lib/rrule';
+import { adjustRuleUntil } from '../../lib/rrule/until';
 import { ruleProblemsAgainst, seriesStartDate } from './recurrenceRule';
 import { isExceptionRow, scopeTargetFor, type SeriesRowRef, type SeriesScope } from './recurrenceScope';
 import { addDays, applyStoredZoneToBody, daysBetween, followingStart, instanceSeriesStart, putStartInBody, seriesFormStart, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
 import { wallClockToInstant } from '../../lib/zonedTime';
 import { allStartAdjustmentForRule, REFUSE_MESSAGE } from './ruleShift';
-import { baseWeekdaysFor, ruleForScope, startOnRuleDay, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
+import { baseWeekdaysFor, ruleForScope, startOnRuleDay, storedRuleStart, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
 
 export interface ResolvedScope {
   start: SeriesStart | null;
@@ -161,7 +162,12 @@ export function resolveRowScope(args: {
   if (hardRefuse !== null) refuse = hardRefuse;
   else if (start === null) refuse = args.scope === 'all' && args.masterStart === null ? null : REFUSE_MESSAGE;
   else if (ruleToSend !== null) refuse = ruleProblemsAgainst(ruleToSend, start, args.hasRoom);
-  else if (!touchedAny && stored !== null) refuse = ruleProblemsAgainst(stored, start, args.hasRoom);
+  else if (!touchedAny && stored !== null) {
+    const judged = basisOccurrence !== null
+      ? (adjustRuleUntil(stored, storedRuleStart({ scope: args.scope, basisOccurrenceStart: basisOccurrence, masterStart: args.masterStart }), start) ?? stored)
+      : stored;
+    refuse = ruleProblemsAgainst(judged, start, args.hasRoom);
+  }
   return { start, rule: ruleToSend, refuse, carriesRule: ruleToSend !== null };
 }
 

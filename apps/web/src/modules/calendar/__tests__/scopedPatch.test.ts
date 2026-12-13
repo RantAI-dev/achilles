@@ -558,3 +558,40 @@ it('"following" checks a new rule against the weekday in the series zone, which 
     rrule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
   });
 });
+
+describe('untouched UNTIL series judged against the moved rule', () => {
+  const WEEKLY_UNTIL = 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125T030000Z';
+  const untilMaster = { ...master, durationMinutes: 60, rrule: WEEKLY_UNTIL } as EventResponse;
+  const untilRow: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: WEEKLY_UNTIL, recurrenceInstanceStart: K };
+
+  it('timed to all-day sends no rrule and is not refused for UNTIL format', () => {
+    const allDayBody: PatchEventRequest = { title: 'Design review', isAllDay: true, startOn: '2027-01-11', endOn: '2027-01-11', layer: 'personal' };
+    for (const scope of ['all', 'following'] as const) {
+      const saved = scopedSave({
+        body: allDayBody,
+        row: untilRow,
+        scope,
+        master: untilMaster,
+        occurrenceStart: OCCURRENCE_START,
+        startTouched: true,
+        storedRule: WEEKLY_UNTIL,
+      });
+      expect(saved.refuse).toBeNull();
+      expect(saved.request?.body).not.toHaveProperty('rrule');
+    }
+  });
+
+  it('moving past the last day is still refused', () => {
+    const pastBody: PatchEventRequest = { ...body, startLocal: '2027-01-26T15:00:00' };
+    const saved = scopedSave({
+      body: pastBody,
+      row: { ...untilRow, recurrenceInstanceStart: '2027-01-25T03:00:00.000Z' },
+      scope: 'following',
+      master: untilMaster,
+      occurrenceStart: { ...OCCURRENCE_START, startLocal: '2027-01-25T10:00:00' },
+      startTouched: true,
+      storedRule: WEEKLY_UNTIL,
+    });
+    expect(saved.refuse).not.toBeNull();
+  });
+});

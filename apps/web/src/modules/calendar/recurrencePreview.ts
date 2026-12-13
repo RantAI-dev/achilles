@@ -1,6 +1,7 @@
 import type { EventResponse, PatchEventRequest } from '../../api/clients/calendar';
 import { canonicalRule, expandRule, parseRule, type Occurrence, type SeriesStart } from '../../lib/rrule';
 import { splitRuleAt } from '../../lib/rrule/split';
+import { adjustRuleUntil, seriesStartAtOccurrence } from '../../lib/rrule/until';
 import { formatShortDate } from '../../lib/schedule';
 import { instantToWallClock, wallClockToInstant } from '../../lib/zonedTime';
 import type { SeriesScope } from './recurrenceScope';
@@ -64,21 +65,39 @@ export function previewOfPatch(body: PatchEventRequest, scope: SeriesScope, mast
   // The server takes "following" only with the opened occurrence's key, so the preview needs it too.
   if (scope === 'following' && Number.isNaN(Date.parse(body.instanceStart ?? ''))) return null;
   if (master === null) return null;
-  const rule = typeof body.rrule === 'string' ? body.rrule : keptRule(master, scope, body.instanceStart ?? null);
+  const rule = typeof body.rrule === 'string' ? body.rrule : keptRule(body, scope, master, start);
   return rule === null ? null : previewRule(rule, start);
 }
 
-/** The rule a save keeps when it sends none: the master's for "all", its tail from the opened occurrence for "following". */
-export function keptRule(master: EventResponse, scope: SeriesScope, instanceStart: string | null): string | null {
-  if (master.rrule === null) return null;
-  if (scope === 'all') return master.rrule;
-  const masterStart = masterSeriesStart(master);
-  if (masterStart === null) return null;
-  const parsed = parseRule(master.rrule, masterStart, false, 'stored');
-  const keyMs = Date.parse(instanceStart ?? '');
-  if (!parsed.ok || Number.isNaN(keyMs)) return null;
-  const tail = splitRuleAt(parsed.rule, masterStart, keyMs).tail;
-  return tail === null ? null : canonicalRule(tail);
+/** The rule kept when a scoped edit sends no rrule: master's for "all", tail for "following", with UNTIL moved to `start`. */
+export function keptRuleForScope(args: {
+  storedRule: string;
+  scope: 'following' | 'all';
+  start: SeriesStart;
+  masterStart: SeriesStart | null;
+  instanceStart: string | null;
+}): string | null {
+  if (args.masterStart === null) return null;
+  if (args.scope === 'all') return adjustRuleUntil(args.storedRule, args.masterStart, args.start);
+  const keyMs = Date.parse(args.instanceStart ?? '');
+  if (Number.isNaN(keyMs)) return null;
+  const parsed = parseRule(args.storedRule, args.masterStart, false, 'stored');
+  if (!parsed.ok) return null;
+  const tail = splitRuleAt(parsed.rule, args.masterStart, keyMs).tail;
+  if (tail === null) return null;
+  return adjustRuleUntil(canonicalRule(tail), seriesStartAtOccurrence(args.masterStart, keyMs), args.start);
+}
+
+/** The rule a save keeps when its body carries none: the master's for "all", its tail from the opened occurrence for "following". */
+function keptRule(body: PatchEventRequest, scope: SeriesScope, master: EventResponse, start: SeriesStart): string | null {
+  if (master.rrule === null || scope === 'this') return null;
+  return keptRuleForScope({
+    storedRule: master.rrule,
+    scope,
+    start,
+    masterStart: masterSeriesStart(master),
+    instanceStart: body.instanceStart ?? null,
+  });
 }
 
 function singleOccurrence(start: SeriesStart): Occurrence | null {
