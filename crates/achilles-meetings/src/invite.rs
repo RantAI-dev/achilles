@@ -188,7 +188,7 @@ async fn add_in_tx(
         added.push(*uid);
     }
     if !new_rows.is_empty() {
-        write_admission(&mut **tx, meeting_id, AdmissionWrite::Add(&new_rows)).await?;
+        write_admission(tx, meeting_id, AdmissionWrite::Add(&new_rows)).await?;
     }
     if !rejected_ids.is_empty() {
         let people: Vec<(Uuid, Uuid)> = rejected_ids
@@ -196,7 +196,7 @@ async fn add_in_tx(
             .map(|uid| (caller.org_id, *uid))
             .collect();
         write_admission(
-            &mut **tx,
+            tx,
             meeting_id,
             AdmissionWrite::People {
                 people: &people,

@@ -128,7 +128,7 @@ impl CallService {
         if call.state == CallState::Ringing && !any_still_ringing {
             end_call_in_tx(&mut tx, call.id, CallEndReason::Declined, true).await?;
             write_admission(
-                &mut *tx,
+                &mut tx,
                 call.meeting_id,
                 AdmissionWrite::People {
                     people: &people,
@@ -142,7 +142,7 @@ impl CallService {
                 .fetch_optional(&mut *tx)
                 .await?;
             write_admission(
-                &mut *tx,
+                &mut tx,
                 call.meeting_id,
                 AdmissionWrite::People {
                     people: &people,
@@ -264,7 +264,7 @@ impl CallService {
             end_call_in_tx(&mut tx, call.id, reason, true).await?;
             let people = [(caller.org_id, caller.user_id)];
             write_admission(
-                &mut *tx,
+                &mut tx,
                 call.meeting_id,
                 AdmissionWrite::People {
                     people: &people,
@@ -308,7 +308,7 @@ impl CallService {
                     let was_connected: bool = mp_row.try_get("was_connected")?;
                     if status == MeetingStatus::Live.as_str() {
                         write_admission(
-                            &mut *tx,
+                            &mut tx,
                             call.meeting_id,
                             AdmissionWrite::Row {
                                 participant_id: mp_id,
@@ -339,7 +339,7 @@ impl CallService {
                         .await?;
                     } else {
                         write_admission(
-                            &mut *tx,
+                            &mut tx,
                             call.meeting_id,
                             AdmissionWrite::Row {
                                 participant_id: mp_id,

@@ -220,7 +220,7 @@ impl CallService {
             role: ParticipantRole::Host,
             state: AdmissionState::Admitted,
         };
-        write_admission(&mut *tx, meeting_id, AdmissionWrite::Add(&[initiator_row])).await?;
+        write_admission(&mut tx, meeting_id, AdmissionWrite::Add(&[initiator_row])).await?;
 
         let audit = caller.audit_context()?;
         write_start_meeting_tuples(
@@ -245,7 +245,7 @@ impl CallService {
                     state: AdmissionState::Pending,
                 })
                 .collect();
-            write_admission(&mut *tx, meeting_id, AdmissionWrite::Add(&callee_rows)).await?;
+            write_admission(&mut tx, meeting_id, AdmissionWrite::Add(&callee_rows)).await?;
         }
 
         crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;

@@ -48,6 +48,14 @@ mod roster_frames;
 mod series_end;
 #[path = "postgres/service_tests.rs"]
 mod service_tests;
+#[path = "postgres/session_records_admission.rs"]
+mod session_records_admission;
+#[path = "postgres/session_records_integration.rs"]
+mod session_records_integration;
+#[path = "postgres/session_records_lifecycle.rs"]
+mod session_records_lifecycle;
+#[path = "postgres/session_records_repair.rs"]
+mod session_records_repair;
 #[path = "postgres/status_events.rs"]
 mod status_events;
 #[path = "postgres/support.rs"]
