@@ -1,4 +1,5 @@
 import { useCallback, useState, type KeyboardEvent } from 'react';
+import { escapedAttributeValue } from './useGridScroll';
 
 export interface SlotKeyInfo {
   key: string;
@@ -83,7 +84,7 @@ export function useSlotKeys({ slots, initialKey, mode }: UseSlotKeysArgs): UseSl
       }
       if (!next) return;
       event.preventDefault();
-      const selectorValue = next.key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const selectorValue = escapedAttributeValue(next.key);
       event.currentTarget.querySelector<HTMLElement>(`[data-slot-key="${selectorValue}"]`)?.focus();
     },
     [slots, mode]

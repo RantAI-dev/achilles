@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject, type UIEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { HOUR_HEIGHT } from './calendarSegments';
 
 export type GridScrollAxis = 'vertical' | 'horizontal';
@@ -22,7 +22,6 @@ interface UseGridScrollArgs {
 interface UseGridScrollResult {
   scrollRef: (node: HTMLElement | null) => void;
   onScroll: (event: UIEvent<HTMLElement>) => void;
-  scrollerRef: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -188,10 +187,11 @@ export function useGridScroll({
     [positionOf]
   );
 
-  return { scrollRef, onScroll, scrollerRef: elementRef };
+  return { scrollRef, onScroll };
 }
 
-function escapedAttributeValue(value: string): string {
+/** A value for a double-quoted attribute selector, such as `[data-slot-key="…"]`. */
+export function escapedAttributeValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
