@@ -160,6 +160,7 @@ import { resetAllStores } from './resetRegistry';
 import { initCalendarUiStore, useCalendarUiStore } from './calendarUiStore';
 import { initUiStore, useUiStore } from './uiStore';
 import { setThemePreference, useApplyTheme } from './themePreference';
+import { setMailReaderOpen } from '../modules/mail/mailReaderState';
 import { useMeetingsCalendarBridge } from '../modules/meetings/state/calendarBridge';
 import { seedMeetingNotes } from '../modules/meetings/state/meetingNotes';
 
@@ -1807,6 +1808,7 @@ export const AchillesProvider: React.FC<{
   const setMailFolder = useCallback(
     (folder: MailFolder) => {
       setMailFolderState(folder);
+      setMailReaderOpen(false);
       const matching = emails.filter(
         (e) =>
           canViewEmail(currentUser, e) &&
@@ -3841,7 +3843,12 @@ export const AchillesProvider: React.FC<{
           return;
         }
         setActiveModuleState('mail');
+        setMailFolderState((folder) =>
+          folder === 'starred' && targetEmail.starred ? folder : targetEmail.folder
+        );
         setActiveEmailId(targetEmail.id);
+        // A phone shows the list or one email, never both.
+        setMailReaderOpen(true);
         return;
       }
 

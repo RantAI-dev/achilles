@@ -8,24 +8,17 @@ import { buildMailContactSuggestions } from './contactSuggestions';
 import { MailPhoneCompose } from './MailPhoneCompose';
 import { MailReader } from './MailReader';
 import { MailSenderAvatar } from './MailSenderAvatar';
+import { MAIL_FOLDER_LABEL } from './mailFolders';
 import { setMailReaderOpen, useMailReaderOpen } from './mailReaderState';
 import { setMailSearchOpen, useMailSearchOpen } from './mailSearchState';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
 import { canViewEmail } from '../../lib/permissions';
-import type { MailFolder } from '../../types/achilles';
+import type { EmailMessage } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { Tooltip } from '../../components/ui/tooltip';
-
-const FOLDER_LABEL: Record<MailFolder, string> = {
-  inbox: 'Inbox',
-  starred: 'Starred',
-  sent: 'Sent',
-  drafts: 'Drafts',
-  archive: 'Archive',
-};
 
 export const MailModule: React.FC = () => {
   const {
@@ -40,6 +33,7 @@ export const MailModule: React.FC = () => {
     composeMailSubject,
     openComposeMail,
     sendEmail,
+    reportIssue,
     toggleStarEmail,
     users,
   } = useAchilles();
@@ -50,10 +44,19 @@ export const MailModule: React.FC = () => {
   const searchOpen = useMailSearchOpen();
   const isPhone = useIsPhone();
   useEffect(() => () => setMailSearchOpen(false), []);
-  // A phone opens one email at a time; leaving Mail or switching folders goes back to the list.
-  useEffect(() => setMailReaderOpen(false), [mailFolder]);
-  useEffect(() => () => setMailReaderOpen(false), []);
   usePhoneBack(isPhone && readerOpen, () => setMailReaderOpen(false));
+
+  // On a phone the list and the email replace each other, so focus moves along: to the back button
+  // when an email opens, and to the row it came from on return (Compose once that row is gone).
+  const phoneReading = isPhone && readerOpen;
+  const readerBack = useRef<HTMLButtonElement>(null);
+  const openRow = useRef<HTMLDivElement>(null);
+  const wasReading = useRef(false);
+  useEffect(() => {
+    if (phoneReading) readerBack.current?.focus({ preventScroll: true });
+    else if (wasReading.current) (openRow.current ?? composeButton.current)?.focus();
+    wasReading.current = phoneReading;
+  }, [phoneReading]);
 
   // Compose covers the page on a phone: what is behind it is out of reach, and focus returns on close.
   const phoneCompose = isPhone && composeMailOpen;
@@ -138,10 +141,24 @@ export const MailModule: React.FC = () => {
     setMailReaderOpen(true);
   };
 
+  const [reportedEmailIds, setReportedEmailIds] = useState<Record<string, boolean>>({});
+  const report = (email: EmailMessage) => {
+    reportIssue({
+      title: email.subject || `Issue from ${email.fromName}`,
+      notes: email.body,
+      issueType: 'bug',
+      sourceType: 'mail',
+      sourceLabel: `Mail: ${email.fromName}`,
+      sourceModule: 'mail',
+      sourceEntityId: email.id,
+    });
+    setReportedEmailIds((prev) => ({ ...prev, [email.id]: true }));
+  };
+
   const handleComposeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!toInput.trim() || !bodyInput.trim()) return;
-    sendEmail({ to: toInput, subject: subjectInput, body: bodyInput });
+    sendEmail({ to: toInput.trim(), subject: subjectInput, body: bodyInput });
   };
 
   return (
@@ -151,7 +168,7 @@ export const MailModule: React.FC = () => {
         <div className="flex items-center gap-2.5 min-w-0 max-md:hidden">
           <Mail className="h-5 w-5 text-primary shrink-0" />
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-            {FOLDER_LABEL[mailFolder]}
+            {MAIL_FOLDER_LABEL[mailFolder]}
           </h1>
           <span className="shrink-0 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
             {folderEmails.length}
@@ -197,10 +214,10 @@ export const MailModule: React.FC = () => {
       {/* 2-Pane Split Client */}
       <div inert={phoneCompose} className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left: Email List Pane */}
-        <div className={`w-[340px] max-w-[44%] shrink-0 border-r border-border bg-card overflow-y-auto pb-20 divide-y divide-border max-md:w-full max-md:max-w-none max-md:border-r-0 max-md:bg-background max-md:divide-y-0 max-md:pt-1 max-md:pb-[calc(var(--phone-tab-clear,18px)+64px)] ${readerOpen ? 'max-md:hidden' : ''}`}>
+        <div className={`w-[340px] max-w-[44%] shrink-0 border-r border-border bg-card overflow-y-auto pb-20 divide-y divide-border max-md:w-full max-md:max-w-none max-md:border-r-0 max-md:bg-background max-md:divide-y-0 max-md:pt-1 max-md:pb-16 ${readerOpen ? 'max-md:hidden' : ''}`}>
           {folderEmails.length === 0 ? (
             <div className="py-12 px-4 text-center text-sm text-muted-foreground">
-              No emails in {FOLDER_LABEL[mailFolder]}.
+              No emails in {MAIL_FOLDER_LABEL[mailFolder]}.
             </div>
           ) : (
             folderEmails.map((em) => {
@@ -208,6 +225,7 @@ export const MailModule: React.FC = () => {
               return (
                 <div
                   key={em.id}
+                  ref={selected ? openRow : undefined}
                   onClick={() => open(em.id)}
                   role="button"
                   tabIndex={0}
@@ -217,7 +235,7 @@ export const MailModule: React.FC = () => {
                       open(em.id);
                     }
                   }}
-                  className={`w-full px-4 py-3.5 max-md:py-2.5 max-md:flex max-md:gap-3 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer ${
+                  className={`w-full px-4 py-3.5 max-md:scroll-my-20 max-md:py-2.5 max-md:flex max-md:gap-3 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer ${
                     selected ? 'bg-primary/10 max-md:bg-transparent' : 'hover:bg-accent/50'
                   }`}
                 >
@@ -249,7 +267,7 @@ export const MailModule: React.FC = () => {
                             ev.stopPropagation();
                             toggleStarEmail(em.id);
                           }}
-                          className="p-1 rounded text-muted-foreground hover:text-amber-500 transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                          className="p-1 max-md:p-3.5 max-md:-m-2.5 rounded text-muted-foreground hover:text-amber-500 transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
                           aria-label={em.starred ? 'Unstar email' : 'Star email'}
                         >
                           <Star
@@ -305,8 +323,13 @@ export const MailModule: React.FC = () => {
           </button>
         )}
 
+        {/* Keyed: the reply being written and the scroll position belong to one email. */}
         <MailReader
+          key={activeEmail?.id ?? 'none'}
           activeEmail={activeEmail}
+          reported={activeEmail !== null && Boolean(reportedEmailIds[activeEmail.id])}
+          onReport={report}
+          backRef={readerBack}
           className={readerOpen ? '' : 'max-md:hidden'}
           onBack={() => setMailReaderOpen(false)}
         />
@@ -316,7 +339,8 @@ export const MailModule: React.FC = () => {
       {isPhone ? (
         <MailPhoneCompose
           open={composeMailOpen}
-          prefilled={composeMailTo !== ''}
+          initialTo={composeMailTo}
+          initialSubject={composeMailSubject}
           from={currentUser.email}
           to={toInput}
           subject={subjectInput}

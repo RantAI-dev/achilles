@@ -10,10 +10,21 @@ import { useShareEmailToChat } from '../chat/useShareEmailToChat';
 import { MailPhoneBar } from './MailPhoneBar';
 
 /** The reading pane: actions, the message and its thread, and a quick reply. Full screen on a phone. */
-export const MailReader: React.FC<{ activeEmail: EmailMessage | null; className?: string; onBack: () => void }> = ({
+export const MailReader: React.FC<{
+  activeEmail: EmailMessage | null;
+  reported: boolean;
+  onReport: (email: EmailMessage) => void;
+  className?: string;
+  onBack: () => void;
+  /** The phone's back button, which takes focus when the email opens. */
+  backRef: React.RefObject<HTMLButtonElement | null>;
+}> = ({
   activeEmail,
+  reported,
+  onReport,
   className,
   onBack,
+  backRef,
 }) => {
   const {
     currentUser,
@@ -24,7 +35,6 @@ export const MailReader: React.FC<{ activeEmail: EmailMessage | null; className?
     convertEmailToTask,
     setCopilotOpen,
     sendCopilotPrompt,
-    reportIssue,
   } = useAchilles();
   const { canAccess } = useAccess();
   const canChat = canAccess('chat');
@@ -33,21 +43,6 @@ export const MailReader: React.FC<{ activeEmail: EmailMessage | null; className?
   const [replyFocused, setReplyFocused] = useState(false);
   // On a phone the reply rests as a pill and opens full width while it is being written.
   const replyOpen = replyFocused || replyDraft.trim() !== '';
-  const [reportedEmailIds, setReportedEmailIds] = useState<Record<string, boolean>>({});
-
-  const report = (email: EmailMessage) => {
-    reportIssue({
-      title: email.subject || `Issue from ${email.fromName}`,
-      notes: email.body,
-      issueType: 'bug',
-      sourceType: 'mail',
-      sourceLabel: `Mail: ${email.fromName}`,
-      sourceModule: 'mail',
-      sourceEntityId: email.id,
-    });
-    setReportedEmailIds((prev) => ({ ...prev, [email.id]: true }));
-  };
-
   const handleReply = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEmail || !replyDraft.trim()) return;
@@ -67,7 +62,7 @@ export const MailReader: React.FC<{ activeEmail: EmailMessage | null; className?
         </div>
       ) : (
         <>
-          <MailPhoneBar email={activeEmail} reported={Boolean(reportedEmailIds[activeEmail.id])} onReport={report} onBack={onBack} />
+          <MailPhoneBar email={activeEmail} reported={reported} onReport={onReport} onBack={onBack} backRef={backRef} />
           {/* Reading Action Bar */}
           <div className="max-md:hidden px-6 py-2.5 border-b border-border bg-card/60 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -89,15 +84,15 @@ export const MailReader: React.FC<{ activeEmail: EmailMessage | null; className?
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => report(activeEmail)}
+                onClick={() => onReport(activeEmail)}
                 className={
-                  reportedEmailIds[activeEmail.id]
+                  reported
                     ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                     : ''
                 }
               >
                 <Bug className="h-3.5 w-3.5" />
-                {reportedEmailIds[activeEmail.id] ? 'Sent to Triage' : 'Report Issue'}
+                {reported ? 'Sent to Triage' : 'Report Issue'}
               </Button>
               {canChat && (
                 <Button

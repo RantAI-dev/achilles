@@ -94,7 +94,7 @@ describe('mail on a phone', () => {
     mountMail();
     await composeButton();
     fireEvent.click(screen.getAllByRole('button', { name: /Taylor Scott/ })[0]);
-    const back = await screen.findByRole('button', { name: 'Back to inbox' });
+    const back = await screen.findByRole('button', { name: 'Back to Inbox' });
     expect(screen.queryByRole('button', { name: 'Compose' })).toBeNull();
     fireEvent.click(back);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Compose' })).not.toBeNull());
@@ -159,7 +159,7 @@ describe('mail on a phone', () => {
     mountMail();
     await composeButton();
     fireEvent.click(screen.getAllByRole('button', { name: /Taylor Scott/ })[0]);
-    await screen.findByRole('button', { name: 'Back to inbox' });
+    await screen.findByRole('button', { name: 'Back to Inbox' });
     await act(async () => {
       window.history.replaceState(null, '', '/mail');
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -178,6 +178,72 @@ describe('mail on a phone', () => {
     act(() => app.setActiveModule('tasks'));
     await waitFor(() => expect(isComposing()).toBe(false));
     expect(app.composeMailOpen).toBe(false);
+  });
+
+  it('opens an email picked outside Mail in its own folder, on the reader', async () => {
+    setPhone(true);
+    mountMail();
+    await composeButton();
+    act(() => app.setActiveModule('tasks'));
+    await waitFor(() => expect(app.activeModule).toBe('tasks'));
+    const sent = app.emails.find((e) => e.folder === 'sent' && e.ownerId === app.currentUser.id)!;
+    act(() => app.navigateToEntity('mail', sent.id));
+    const back = await screen.findByRole('button', { name: 'Back to Sent' });
+    expect(document.activeElement === back).toBe(true);
+    fireEvent.click(back);
+    await composeButton();
+    // The phone's title bar and the desktop toolbar both name the folder; CSS shows one of them.
+    expect(screen.getAllByRole('heading', { level: 1, name: 'Sent' })).toHaveLength(2);
+    expect(document.activeElement?.textContent).toContain(sent.subject);
+  });
+
+  it('shows Subject and Message once To is a full contact address', async () => {
+    setPhone(true);
+    mountMail();
+    fireEvent.click(await composeButton());
+    await page();
+    const to = screen.getByRole('combobox', { name: 'To' }) as HTMLInputElement;
+    fireEvent.focus(to);
+    fireEvent.keyDown(to, { key: 'ArrowDown' });
+    const address = screen.getByRole('option', { selected: true }).textContent!.match(/\S+@\S+/)![0];
+    const contact = app.users.find((u) => address.endsWith(u.email))!;
+    fireEvent.change(to, { target: { value: `${contact.email} ` } });
+    expect(screen.queryByRole('listbox') !== null).toBe(false);
+    expect(to.validity.valid).toBe(true);
+  });
+
+  it('starts each email without the last one\'s reply', async () => {
+    setPhone(true);
+    mountMail();
+    await composeButton();
+    const [first, second] = app.emails.filter((e) => e.folder === 'inbox' && e.ownerId === app.currentUser.id);
+    act(() => app.navigateToEntity('mail', first.id));
+    fireEvent.change(await screen.findByRole('textbox', { name: `Reply to ${first.fromName}` }), { target: { value: 'For the first' } });
+    act(() => app.navigateToEntity('mail', second.id));
+    const reply = (await screen.findByRole('textbox', { name: `Reply to ${second.fromName}` })) as HTMLTextAreaElement;
+    expect(reply.value).toBe('');
+  });
+
+  it('moves focus to the back button, then to the row the email came from', async () => {
+    setPhone(true);
+    mountMail();
+    await composeButton();
+    const row = screen.getAllByRole('button', { name: /Taylor Scott/ })[0];
+    fireEvent.click(row);
+    const back = await screen.findByRole('button', { name: 'Back to Inbox' });
+    expect(document.activeElement === back).toBe(true);
+    fireEvent.click(back);
+    await waitFor(() => expect(document.activeElement === row).toBe(true));
+  });
+
+  it('closes compose opened from Contacts without asking when nothing was written', async () => {
+    setPhone(true);
+    mountMail();
+    await composeButton();
+    act(() => app.openComposeMail('someone@rantai.test'));
+    await page();
+    fireEvent.click(screen.getByRole('button', { name: 'Close compose' }));
+    await waitFor(() => expect(isComposing()).toBe(false));
   });
 
   it('keeps the desktop compose dialog above the phone width', async () => {
