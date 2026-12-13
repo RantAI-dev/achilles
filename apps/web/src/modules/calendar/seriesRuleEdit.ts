@@ -1,5 +1,6 @@
 import type { SeriesStart } from '../../lib/rrule';
-import { instantToWallClock, wallClockToInstant } from '../../lib/zonedTime';
+import { formatIsoDate, parseIsoDate } from '../../lib/rrule/date';
+import { adjustRuleUntil, lastDayOfUntil, untilForDate } from '../../lib/rrule/until';
 import { isoWeekdayOf, seriesStartDate, MAX_REPEAT_COUNT, type RepeatEnd, type RepeatFreq, type RepeatState } from './recurrenceRule';
 import { occurrencesBefore, rebuildRule, ruleParts, shiftRuleForStart, REFUSE_MESSAGE } from './ruleShift';
 import { addDays } from './seriesStartShift';
@@ -61,14 +62,8 @@ export function sameWeekdaySet(a: readonly number[], b: readonly number[]): bool
 export function untilDisplayDate(storedRule: string, occurrenceStart: SeriesStart): string | null {
   const until = ruleParts(storedRule).get('UNTIL');
   if (until === undefined) return null;
-  if (until.length === 8 || occurrenceStart.kind !== 'timed') {
-    return `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`;
-  }
-  const ms = Date.parse(`${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}T${until.slice(9, 11)}:${until.slice(11, 13)}:${until.slice(13, 15)}Z`);
-  if (Number.isNaN(ms)) return null;
-  const wall = instantToWallClock(ms, occurrenceStart.timeZone);
-  const date = wall.slice(0, 10);
-  return wall.slice(11, 19) < occurrenceStart.startLocal.slice(11, 19) ? addDays(date, -1) : date;
+  const day = lastDayOfUntil(until, occurrenceStart);
+  return day ? formatIsoDate(day) : null;
 }
 
 /** The stored end as the control reads it (UNTIL as its shown date in the series zone). */
@@ -203,15 +198,25 @@ export type RuleForScope =
   | { kind: 'none' }
   | { kind: 'refuse'; message: string };
 
-function compactUtc(ms: number): string {
-  return new Date(ms).toISOString().replace(/[-:]/g, '').replace('.000Z', 'Z');
-}
-
 /** A touched UNTIL date written at the scope start's time of day (plain date for all-day). */
 function untilValueFor(date: string, scopeStart: SeriesStart): string | null {
-  if (scopeStart.kind === 'allDay') return date.replace(/-/g, '');
-  const instant = wallClockToInstant(`${date}${scopeStart.startLocal.slice(10, 19)}`, scopeStart.timeZone);
-  return instant === null ? null : compactUtc(instant.getTime());
+  const parsed = parseIsoDate(date);
+  return parsed ? untilForDate(parsed, scopeStart) : null;
+}
+
+function storedRuleStart(args: {
+  scope: 'following' | 'all';
+  basisOccurrenceStart: SeriesStart;
+  masterStart: SeriesStart | null;
+}): SeriesStart {
+  if (args.scope === 'all') return args.masterStart ?? args.basisOccurrenceStart;
+  if (args.masterStart?.kind === 'timed' && args.basisOccurrenceStart.kind === 'timed') {
+    return {
+      ...args.masterStart,
+      startLocal: `${args.basisOccurrenceStart.startLocal.slice(0, 10)}T${args.masterStart.startLocal.slice(11)}`,
+    };
+  }
+  return args.basisOccurrenceStart;
 }
 
 function recountFollowing(args: {
@@ -263,10 +268,14 @@ export function ruleForScope(args: {
     if (shifted.kind === 'unchanged') return { kind: 'none' };
     if (shifted.kind === 'refuse') return { kind: 'refuse', message: shifted.message };
     const parts = ruleParts(shifted.rule);
-    if (args.scope !== 'following') return { kind: 'rule', rule: shifted.rule };
-    const recounted = recountFollowing({ parts, storedRule: args.storedRule, masterStart: args.masterStart, instanceKey: args.instanceKey });
-    if ('kind' in recounted) return recounted;
-    return { kind: 'rule', rule: rebuildRule(recounted.parts, {}) };
+    let rule = shifted.rule;
+    if (args.scope === 'following') {
+      const recounted = recountFollowing({ parts, storedRule: args.storedRule, masterStart: args.masterStart, instanceKey: args.instanceKey });
+      if ('kind' in recounted) return recounted;
+      rule = rebuildRule(recounted.parts, {});
+    }
+    const oldStart = storedRuleStart(args);
+    return { kind: 'rule', rule: adjustRuleUntil(rule, oldStart, args.scopeStart) ?? rule };
   }
 
   if (touched.chosenFreq === 'none') return { kind: 'none' };
@@ -318,12 +327,15 @@ export function ruleForScope(args: {
       if (until === null) return { kind: 'refuse', message: 'Choose a valid end date.' };
       parts.set('UNTIL', until);
     }
-  } else if (args.scope === 'following') {
+    return { kind: 'rule', rule: rebuildRule(parts, {}) };
+  }
+  if (args.scope === 'following') {
     const recounted = recountFollowing({ parts, storedRule: args.storedRule, masterStart: args.masterStart, instanceKey: args.instanceKey });
     if ('kind' in recounted) return recounted;
   }
-
-  return { kind: 'rule', rule: rebuildRule(parts, {}) };
+  const rebuilt = rebuildRule(parts, {});
+  const oldStart = storedRuleStart(args);
+  return { kind: 'rule', rule: adjustRuleUntil(rebuilt, oldStart, args.scopeStart) ?? rebuilt };
 }
 
 /**

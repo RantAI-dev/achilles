@@ -1,5 +1,7 @@
 import { canonicalRule, parseRule, type SeriesStart } from '../../lib/rrule';
-import { instantToWallClock, wallClockToInstant } from '../../lib/zonedTime';
+import { parseIsoDate } from '../../lib/rrule/date';
+import { untilForDate } from '../../lib/rrule/until';
+import { instantToWallClock } from '../../lib/zonedTime';
 
 // The repeat control's model and the RRULE it builds. The rule is checked by the repo's own
 // parser (lib/rrule), so the form accepts exactly what the server accepts.
@@ -61,15 +63,9 @@ export function ruleProblemsAgainst(raw: string, start: SeriesStart, hasRoom: bo
   return parsed.ok ? null : (RULE_MESSAGES[parsed.code] ?? RULE_MESSAGES.unsupported);
 }
 
-/** The compact UTC instant `YYYYMMDDTHHMMSSZ` that a timed UNTIL takes. */
-function compactUtc(ms: number): string {
-  return new Date(ms).toISOString().replace(/[-:]/g, '').replace('.000Z', 'Z');
-}
-
 function untilValue(end: { date: string }, start: SeriesStart): string | null {
-  if (start.kind === 'allDay') return end.date.replace(/-/g, '');
-  const instant = wallClockToInstant(`${end.date}${start.startLocal.slice(10, 19)}`, start.timeZone);
-  return instant === null ? null : compactUtc(instant.getTime());
+  const parsed = parseIsoDate(end.date);
+  return parsed ? untilForDate(parsed, start) : null;
 }
 
 /** Builds the rule the form sends, or the message to show when the parser refuses it. */
