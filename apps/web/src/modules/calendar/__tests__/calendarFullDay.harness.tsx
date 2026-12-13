@@ -15,6 +15,9 @@ export const TEAM_ID = '0193b2c4-0000-7000-8000-000000000101';
 // a request to the scrollable range, and a test sets this to reproduce that.
 export const scrollMax: Record<string, number> = {};
 
+// The sticky header's height in px. An all-day row adds to it once its events load.
+export const stickyHeader = { px: 50 };
+
 // happy-dom has no layout, so the calendar scrollers carry stubbed metrics: each
 // [data-calendar-scroll] element and each all-day row keeps its own scrollTop/scrollLeft, the
 // viewport is 600px tall and 900px wide, and the sticky header is 50px tall.
@@ -74,7 +77,7 @@ export function installLayoutStubs() {
   Object.defineProperty(proto, 'offsetHeight', {
     configurable: true,
     get(this: HTMLElement) {
-      if (this.hasAttribute('data-sticky-header')) return 50;
+      if (this.hasAttribute('data-sticky-header')) return stickyHeader.px;
       return this.hasAttribute('data-calendar-scroll') ? 600 : 0;
     },
   });
@@ -94,6 +97,7 @@ export function restoreLayoutStubs() {
   }
   savedDescriptors.clear();
   for (const key of Object.keys(scrollMax)) delete scrollMax[key];
+  stickyHeader.px = 50;
 }
 
 export function settingsHandler(start: string, end: string): Handler {
