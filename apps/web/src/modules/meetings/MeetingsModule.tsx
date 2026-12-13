@@ -202,6 +202,15 @@ export const MeetingsModule: React.FC = () => {
           }),
         'Could not update the lobby setting.'
       ),
+    onToggleChat: () =>
+      void runHostAction(
+        () =>
+          patchMeeting.mutateAsync({
+            id: meeting.id,
+            patch: { isChatEnabled: !meeting.isChatEnabled },
+          }),
+        'Could not update the chat setting.'
+      ),
     onMuteAll: () =>
       void runHostAction(
         () => muteAllParticipants.mutateAsync(meeting.id),

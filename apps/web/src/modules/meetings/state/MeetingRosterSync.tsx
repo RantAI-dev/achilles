@@ -4,7 +4,9 @@ import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetin
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';
+import { asRecord } from '../../../lib/frameRecord';
 import { parseMeetingRosterFrame } from './rosterFrame';
+import { parseMeetingSettingsFrame, type MeetingSettingsFrame } from './settingsFrame';
 import { isAtLeastAsNew, parseMeetingStatusFrame, type MeetingStatusFrame } from './statusFrame';
 
 /** The status fields a `meeting.status_changed` frame patches into a cached meeting. */
@@ -64,10 +66,49 @@ export function MeetingRosterSync(): null {
       }
     };
 
+    const applySettingsFrame = (frame: MeetingSettingsFrame): void => {
+      const listKey = meetingKeys.list(epoch);
+      const detailKey = meetingKeys.detail(epoch, frame.meetingId);
+      let inList = false;
+      queryClient.setQueryData<MeetingResponse[]>(listKey, (prev) => {
+        if (!prev) return prev;
+        const index = prev.findIndex((m) => m.id === frame.meetingId);
+        if (index < 0) return prev;
+        inList = true;
+        if (prev[index].isChatEnabled === frame.isChatEnabled) return prev;
+        const next = [...prev];
+        next[index] = { ...next[index], isChatEnabled: frame.isChatEnabled };
+        return next;
+      });
+      let detailCached = false;
+      queryClient.setQueryData<MeetingDetail>(detailKey, (prev) => {
+        if (!prev) return prev;
+        detailCached = true;
+        if (prev.isChatEnabled === frame.isChatEnabled) return prev;
+        return { ...prev, isChatEnabled: frame.isChatEnabled };
+      });
+      void queryClient.invalidateQueries({ queryKey: listKey });
+      if (inList || detailCached) {
+        void queryClient.invalidateQueries({ queryKey: detailKey });
+      }
+    };
+
     const offFrame = ws.onFrame((frame) => {
+      if (asRecord(frame)?.type === 'ready') {
+        void queryClient.invalidateQueries({
+          queryKey: meetingKeys.all(epoch),
+          predicate: (q) => q.state.fetchStatus !== 'fetching',
+        });
+        return;
+      }
       const status = parseMeetingStatusFrame(frame);
       if (status) {
         applyStatusFrame(status);
+        return;
+      }
+      const settings = parseMeetingSettingsFrame(frame);
+      if (settings) {
+        applySettingsFrame(settings);
         return;
       }
       const roster = parseMeetingRosterFrame(frame);

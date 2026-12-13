@@ -16,6 +16,7 @@ import type { UserProfile } from '../../../types/achilles';
 import { MeetingStage } from '../MeetingStage';
 import { DEFAULT_STAGE_VIEW } from '../stage/stageLayout';
 import { MeetingRosterSync } from '../state/MeetingRosterSync';
+import { parseMeetingSettingsFrame } from '../state/settingsFrame';
 import type { MeetingSessionState } from '../state/useMeetingSession';
 import {
   ALEX_ID,
@@ -43,6 +44,7 @@ function meeting(overrides: Partial<MeetingResponse> = {}): MeetingResponse {
     hostId: 'host-1',
     calendarEventId: null,
     conversationId: null,
+    isChatEnabled: true,
     isLobbyEnabled: false,
     isLocked: false,
     startedAt: null,
@@ -312,5 +314,141 @@ describe('meeting status sync (meeting.status_changed)', () => {
     } finally {
       h.stop();
     }
+  });
+
+  it('meeting.settings_changed patches isChatEnabled in cached list and detail before any refetch', async () => {
+    const h = await setup([meeting()]);
+    const setDataOrder: string[] = [];
+    const origSetQueryData = h.qc.setQueryData.bind(h.qc);
+    const origInvalidate = h.qc.invalidateQueries.bind(h.qc);
+    h.qc.setQueryData = ((key: unknown, updater: unknown, opts: unknown) => {
+      setDataOrder.push(`set:${JSON.stringify(key)}`);
+      return origSetQueryData(key as never, updater as never, opts as never);
+    }) as typeof h.qc.setQueryData;
+    h.qc.invalidateQueries = ((filters: { queryKey?: unknown[] }, opts: unknown) => {
+      setDataOrder.push(`inv:${JSON.stringify(filters?.queryKey)}`);
+      return origInvalidate(filters as never, opts as never);
+    }) as typeof h.qc.invalidateQueries;
+
+    try {
+      await act(async () => {
+        await h.receive({
+          type: 'event',
+          event: {
+            id: 'ev-settings',
+            type: 'meeting.settings_changed',
+            occurredAt: T2,
+            tenantId: 'org-1',
+            data: { meetingId: MEETING_ID, isChatEnabled: false },
+          },
+        });
+      });
+
+      expect(h.qc.getQueryData<MeetingResponse[]>(meetingKeys.list(0))![0].isChatEnabled).toBe(false);
+      expect(h.qc.getQueryData<MeetingDetail>(meetingKeys.detail(0, MEETING_ID))!.isChatEnabled).toBe(
+        false
+      );
+      expect(setDataOrder).toEqual([
+        `set:${JSON.stringify(meetingKeys.list(0))}`,
+        `set:${JSON.stringify(meetingKeys.detail(0, MEETING_ID))}`,
+        `inv:${JSON.stringify(meetingKeys.list(0))}`,
+        `inv:${JSON.stringify(meetingKeys.detail(0, MEETING_ID))}`,
+      ]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  it('ready invalidates idle meeting queries and does not start a second load for a query still fetching', async () => {
+    const qc = new QueryClient();
+    let fetchCount = 0;
+    let releaseFetch!: (data: MeetingResponse[]) => void;
+    const fake = createFakeBrowserWs();
+    const slowTransport: Transport = {
+      request() {
+        fetchCount += 1;
+        return new Promise((resolve) => {
+          releaseFetch = resolve as (data: MeetingResponse[]) => void;
+        });
+      },
+    };
+    const runtime = {
+      ws: fake.ws,
+      router: {
+        auth: slowTransport,
+        forFeature: () => slowTransport,
+        external: () => Promise.reject(new Error('no external fetch in this test')),
+      },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    } as unknown as RuntimeHandle;
+
+    function ActiveListProbe() {
+      useQuery<MeetingResponse[]>(
+        {
+          queryKey: meetingKeys.list(0),
+          queryFn: () => slowTransport.request<MeetingResponse[]>({ method: 'GET', path: '/v1/meetings' }),
+        },
+        qc
+      );
+      return null;
+    }
+
+    const socketPromise = fake.connectAndOpen();
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <MeetingRosterSync />
+            <ActiveListProbe />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socket = await socketPromise;
+
+    try {
+      expect(fetchCount).toBe(1);
+      // First ready while the initial query is still fetching must NOT cancel/restart a second load.
+      await act(async () => {
+        socket.receive({ type: 'ready' });
+        await tick();
+      });
+      expect(fetchCount).toBe(1);
+
+      // Once settled, a subsequent ready (reconnect) refetches.
+      await act(async () => {
+        releaseFetch([meeting()]);
+        await tick();
+      });
+      await act(async () => {
+        socket.receive({ type: 'ready' });
+        await tick();
+      });
+      expect(fetchCount).toBe(2);
+    } finally {
+      view.unmount();
+      fake.ws.disconnect();
+    }
+  });
+
+  it('parseMeetingSettingsFrame parses valid frames and returns null for others', () => {
+    expect(
+      parseMeetingSettingsFrame({
+        type: 'event',
+        event: {
+          id: 'e-1',
+          type: 'meeting.settings_changed',
+          data: { meetingId: MEETING_ID, isChatEnabled: false },
+        },
+      })
+    ).toEqual({ meetingId: MEETING_ID, isChatEnabled: false });
+    expect(parseMeetingSettingsFrame({ type: 'ready' })).toBeNull();
+    expect(
+      parseMeetingSettingsFrame({
+        type: 'event',
+        event: { id: 'e-1', type: 'meeting.settings_changed', data: { meetingId: MEETING_ID } },
+      })
+    ).toBeNull();
   });
 });

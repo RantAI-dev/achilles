@@ -8,6 +8,7 @@ export interface MeetingHostActions {
   isBusy: boolean;
   onToggleLock: () => void;
   onToggleLobby: () => void;
+  onToggleChat: () => void;
   onMuteAll: () => void;
   onEndForAll: () => void;
 }
@@ -32,6 +33,9 @@ export const HostMenu: React.FC<{ meeting: MeetingDetail; host: MeetingHostActio
       </MenuItem>
       <MenuItem disabled={host.isBusy} onClick={host.onToggleLobby}>
         {meeting.isLobbyEnabled ? 'Turn off lobby' : 'Turn on lobby'}
+      </MenuItem>
+      <MenuItem disabled={host.isBusy} onClick={host.onToggleChat}>
+        {meeting.isChatEnabled ? 'Turn off chat' : 'Turn on chat'}
       </MenuItem>
       {meeting.status === 'live' && (
         <MenuItem disabled={host.isBusy} onClick={host.onMuteAll}>
