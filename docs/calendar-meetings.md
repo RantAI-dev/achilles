@@ -441,35 +441,54 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
 ## Recording (optional)
 
 - **Method.** LiveKit `RoomComposite` Egress with the built-in `speaker` template, writing a single MP4
-  (H.264 video, AAC audio) at 1280x720, starting at 24 fps and 1.5 Mbps (roughly 720 MB per hour;
-  measurement may adjust the target).
+  (H.264 video, AAC audio) at 1280x720, 20 fps and 1.2 Mbps (roughly 570 MB per hour). This is the
+  measured P0 target on a 4 CPU / 8 GB host: 24 fps at 1.5 Mbps with a 2.0 CPU limit throttled Egress
+  heavily, while these settings passed all seven thresholds in a 10-minute run.
 - **The meeting wins.** One recording at a time per machine, enforced by the database rather than by
   Egress. The Egress container has a CPU limit, low CPU weight (`cpu_shares`), and a memory limit, and
-  its config matches those bounds: `room_composite_cpu_cost` and `web_cpu_cost` equal the container's
-  CPU count, `video_encoder_threads` matches it, `memory_source` is `cgroup`, `max_memory` stays below
-  the container memory limit, `memory_kill_grace_sec` is `15`, and `memory_cost` is `0` (Egress keeps
-  1 GB of headroom of its own, so `max_memory` exceeds its idle footprint plus 1 GB). If no capacity
-  is available, start returns `503` with a clear error code and the meeting continues unaffected.
+  its config matches those bounds; the measured defaults are a container limit of 2.5 CPUs with
+  `cpu_shares` 256 and `mem_limit` 2560m, and `room_composite_cpu_cost` / `web_cpu_cost` 2.5,
+  `video_encoder_threads` 2, `memory_source` `cgroup`, `max_memory` 2.0, `memory_kill_grace_sec` 15,
+  and `memory_cost` 0 (`max_memory` stays below the container memory limit and exceeds Egress's idle
+  footprint plus 1 GB of headroom). If no capacity is available, start returns `503` with a clear
+  error code and the meeting continues unaffected.
 - **States.** `starting`, `recording`, `stopping`, `processing`, `ready`, `failed`. Egress RPC calls run
   outside the database transaction with a 20 s timeout. A reconciliation job compares database rows with
   active Egress jobs: it adopts or stops active Egress jobs unknown to the database and closes stalled
   rows. Because `ListEgress` reads Redis/Valkey and keeps reporting active after a hard Egress crash,
-  the job also checks that the room still has its recorder participant. `processing` does not hold the
-  one-recording lock. The REC indicator turns on as soon as the row is `starting`, not only after the
-  webhook, so nobody is recorded without notice. A `starting` row that does not advance within 30 s is
-  stopped and the host is notified.
+  the job also checks that the room still has its recorder participant. Measured in P0: LiveKit's
+  recorder is a hidden participant with identity `EG_<egress_id>`, `kind: "EGRESS"` and
+  `permission.hidden: true`, for which LiveKit fires `participant_joined` / `participant_left`
+  webhooks that the handler must ignore explicitly (`kind == "EGRESS"` / `hidden == true`; the `EG_`
+  identity already fails `Uuid::parse_str`). After a hard kill, `ListParticipants` drops `EG_*` and
+  `ListRooms.active_recording` clears while `ListEgress` stays `EGRESS_ACTIVE`, and LiveKit fires the
+  recorder's `participant_left` within roughly 15-25 s, so that webhook plus the room checks detect
+  the crash. `processing` does not hold the one-recording lock. The REC indicator turns on as soon as
+  the row is `starting`, not only after the webhook, so nobody is recorded without notice. A
+  `starting` row that does not advance within 30 s is stopped and the host is notified.
 - **Stops.** A recording stops when the host stops it, when the meeting closes, at 4 hours, or at 3.5 GiB.
   The file written up to that point is kept and registered, including when Egress stops for a deploy or
   its memory limit: the container stops with `SIGINT` and a 90 s grace period so Egress finishes the
   MP4. A finished file is recognized by a non-empty `location` and size > 0 in the `egress_ended`
   webhook rather than by webhook status alone, because graceful or limit-triggered stops arrive as
-  `EGRESS_FAILED`. A recording is lost only when the process or host dies hard; the row then moves to
+  `EGRESS_FAILED`. Measured in P0: the 3.5 GiB `file_output_max_size` cap ends the job as
+  `EGRESS_LIMIT_REACHED` — also with a non-empty `location`, size > 0, and a playable MP4 — and can
+  overshoot the cap slightly (~1.5 MiB) while polling and flushing, which is why the cap is 3.5 GiB
+  against the 4 GiB register limit. `SIGINT` (docker stop with the 90 s grace period) and a
+  `max_memory` kill (after `memory_kill_grace_sec`) both arrive as `EGRESS_FAILED` yet still leave a
+  playable MP4 in S3. A recording is lost only when the process or host dies hard; the row then moves to
   `failed`, the host is notified at once, and the host may start again. Each ended recording stores an
   `end_reason`, and the host is notified whenever a recording ends during a live meeting without their
   action. No segmented output and no HLS. The hidden Egress recorder participant never counts as a
   meeting participant.
 - **Storage.** Egress writes to S3 under `egress/{org_id}/{recording_id}.mp4` with no manifest, using an
-  S3 credential permitted only to write under `egress/*`. `BlobService::register_server_object` takes up
+  S3 credential permitted only to write under `egress/*`. Measured in P0: Egress writes the MP4 `moov`
+  atom after `mdat` (not faststart), but SeaweedFS answers `Accept-Ranges: bytes` with HTTP 206
+  Partial Content, so players can still seek by issuing Range requests — one tail Range request
+  fetches `moov`. In `egress_ended`, `fileResults[0].location` says `https://` even when the S3
+  endpoint is `http://`, while `filename` carries the exact S3 object key (`egress/...`): the server
+  checks only `location != ""` and `size > 0` to recognize a finished file and reads by its own known
+  object key, never by fetching `location` verbatim. `BlobService::register_server_object` takes up
   to 4 GiB (keeping the 100 MiB general upload cap unchanged), streams the object once for SHA-256 and
   media type in a dedicated worker outside the job sweeper (which runs one job at a time inside an open
   transaction), then inserts the blob and sets `ready` in one short transaction. No viewer tuples are
