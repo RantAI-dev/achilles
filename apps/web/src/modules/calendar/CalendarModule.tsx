@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { freeBusy, listEvents, listRoomTimeline } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
 import { calKeys, useCalendarQueryClient } from '../../api/queries/calendarKeys';
@@ -40,6 +40,7 @@ import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
 import { calendarNowInZone } from './calendarNow';
 import { HOUR_HEIGHT } from './calendarSegments';
+import type { FocusRequest } from './useGridScroll';
 import { useMinuteTick } from './useCalendarTodayIso';
 import { EventFormModal } from './EventFormModal';
 import { useCalendarFocus } from './useCalendarFocus';
@@ -84,6 +85,12 @@ export const CalendarModule: React.FC = () => {
   } = useCalendarUiStore();
 
   const [selectedEventKey, setSelectedEventKey] = useState<string | null>(null);
+  // Set only by a focus from a notification. A click selects a popover but never scrolls the grid.
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const openFocusedEventKey = useCallback((key: string) => {
+    setSelectedEventKey(key);
+    setFocusRequest({ key });
+  }, []);
   const [editingEvent, setEditingEvent] = useState<CalendarViewEvent | null>(null);
   const [smartSlotByUser, setSmartSlotByUser] = useState<Record<string, string>>({});
 
@@ -225,7 +232,7 @@ export const CalendarModule: React.FC = () => {
     ianaTimeZone,
     events: mappedEvents,
     eventsReady: eventsQuery.isSuccess && !eventsQuery.isFetching,
-    setSelectedEventKey,
+    openFocusedEventKey,
   });
 
   const busyBlocks = useMemo(() => {
@@ -482,6 +489,7 @@ export const CalendarModule: React.FC = () => {
           nowIndicatorTopPx={nowIndicatorTopPx}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
+          focusRequest={focusRequest}
           onPrimaryTimezoneChange={setPrimaryTimezone}
           onSecondaryTimezoneChange={setSecondaryTimezone}
           onSelectDay={(iso) => {
@@ -513,6 +521,7 @@ export const CalendarModule: React.FC = () => {
           nowIndicatorTopPx={nowIndicatorTopPx}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
+          focusRequest={focusRequest}
           onPrimaryTimezoneChange={setPrimaryTimezone}
           onSecondaryTimezoneChange={setSecondaryTimezone}
           onOpenCreateModal={handleOpenCreate}
@@ -536,6 +545,7 @@ export const CalendarModule: React.FC = () => {
           nowAtMs={nowAtMs}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
+          focusRequest={focusRequest}
           onOpenCreateModal={handleOpenCreate}
           onEditEvent={handleEditEvent}
         />

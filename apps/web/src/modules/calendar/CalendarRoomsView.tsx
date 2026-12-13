@@ -19,7 +19,7 @@ import {
   segmentPopoverKey,
   stackSegments,
 } from './calendarSegments';
-import { useGridScroll } from './useGridScroll';
+import { useGridScroll, type FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { RoomEventPopoverBody } from './EventPopoverContent';
 
@@ -51,6 +51,7 @@ interface CalendarRoomsViewProps {
   nowAtMs: number;
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
+  focusRequest: FocusRequest | null;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
   onEditEvent: (ev: CalendarViewEvent) => void;
 }
@@ -70,6 +71,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
   nowAtMs,
   selectedEventKey,
   onSelectEventKey,
+  focusRequest,
   onOpenCreateModal,
   onEditEvent,
 }) => {
@@ -103,7 +105,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
     });
   }, [rooms, capacityFilter, equipmentFilter]);
 
-  const gridScroll = useGridScroll({ workStartHour, axis: 'horizontal', restoreOnRemount: true });
+  const gridScroll = useGridScroll({ workStartHour, axis: 'horizontal', restoreOnRemount: true, focusRequest });
   const slotInfos = useMemo(
     () =>
       filteredRooms.flatMap((room) =>
@@ -213,7 +215,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
           ref={gridScroll.scrollRef}
           onScroll={gridScroll.onScroll}
           data-calendar-scroll="rooms"
-          className="flex-1 overflow-auto bg-background pb-24"
+          className="flex-1 overflow-auto bg-background pb-24 [overflow-anchor:none]"
         >
           {/* --rooms-col is the room column width. The header and the rows share it, so they stay aligned. */}
           <div

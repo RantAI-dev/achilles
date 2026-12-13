@@ -3,6 +3,11 @@ import { HOUR_HEIGHT } from './calendarSegments';
 
 export type GridScrollAxis = 'vertical' | 'horizontal';
 
+/** A focus from a notification: the popover trigger with `key` is scrolled into view. */
+export interface FocusRequest {
+  key: string;
+}
+
 interface UseGridScrollArgs {
   workStartHour: number;
   axis?: GridScrollAxis;
@@ -10,6 +15,8 @@ interface UseGridScrollArgs {
   restoreOnRemount?: boolean;
   /** Column width used when the hour cells cannot be measured (no layout). */
   fallbackUnit?: number;
+  /** A new request (a focus, not a click) scrolls its trigger into view and keeps the position. */
+  focusRequest?: FocusRequest | null;
 }
 
 interface UseGridScrollResult {
@@ -19,25 +26,43 @@ interface UseGridScrollResult {
 }
 
 /**
+ * Where the grid's position comes from, which decides what late settings do to it.
+ * `opening`: nobody has placed the grid, so a settings change re-applies working hours.
+ * `kept`: a focus or the user placed it, so a settings change leaves it where it is.
+ */
+type Hold = 'opening' | 'kept';
+
+interface Position {
+  top: number;
+  left: number;
+}
+
+const same = (a: number, b: number) => Math.abs(a - b) < 0.5;
+
+/**
  * Opening scroll of a calendar grid: the scroller opens with `workStartHour` at the first
- * visible row (or column, right of the sticky room column). Late settings re-apply the
- * opening only while the user has not scrolled; data, date, zone and minute changes keep
- * the position because only a mount or a settings change re-applies it. The sticky header
- * height is published as a CSS variable so focused slots and cards can set scroll-margin.
+ * visible row (or column, right of the sticky room column). A focus keeps its position and
+ * scrolls only a trigger that is not fully visible. The sticky header height is published as a
+ * CSS variable so focused slots and cards can set scroll-margin.
  */
 export function useGridScroll({
   workStartHour,
   axis = 'vertical',
   restoreOnRemount = false,
   fallbackUnit = 92,
+  focusRequest = null,
 }: UseGridScrollArgs): UseGridScrollResult {
   const [element, setElement] = useState<HTMLElement | null>(null);
   const elementRef = useRef<HTMLElement | null>(null);
   const appliedElementRef = useRef<HTMLElement | null>(null);
-  const appliedRef = useRef(false);
-  const userScrolledRef = useRef(false);
-  const programmaticRef = useRef<number | null>(null);
+  const holdRef = useRef<Hold>('opening');
+  // The position the hook last wrote and read back. A scroll event at this position comes from
+  // the hook or from the browser clamping its request, not from the user.
+  const settledRef = useRef<Position | null>(null);
   const savedRef = useRef<number | null>(null);
+  // A request that is already set at mount is stale: a view that remounts on a view switch must not
+  // scroll to a focus from before. A focus opens its popover after its view has mounted.
+  const handledFocusRef = useRef<FocusRequest | null>(focusRequest);
   const workStartHourRef = useRef(workStartHour);
   workStartHourRef.current = workStartHour;
   const axisRef = useRef(axis);
@@ -48,6 +73,23 @@ export function useGridScroll({
   const positionOf = useCallback(
     (node: HTMLElement) => (axisRef.current === 'vertical' ? node.scrollTop : node.scrollLeft),
     []
+  );
+
+  const settle = useCallback(
+    (node: HTMLElement) => {
+      settledRef.current = { top: node.scrollTop, left: node.scrollLeft };
+      savedRef.current = positionOf(node);
+    },
+    [positionOf]
+  );
+
+  const setPosition = useCallback(
+    (node: HTMLElement, value: number) => {
+      if (axisRef.current === 'vertical') node.scrollTop = value;
+      else node.scrollLeft = value;
+      settle(node);
+    },
+    [settle]
   );
 
   const scrollRef = useCallback(
@@ -67,13 +109,6 @@ export function useGridScroll({
     return width > 0 ? width : fallbackUnitRef.current;
   }, []);
 
-  const applyScroll = useCallback((node: HTMLElement, value: number) => {
-    programmaticRef.current = value;
-    if (axisRef.current === 'vertical') node.scrollTop = value;
-    else node.scrollLeft = value;
-    savedRef.current = value;
-  }, []);
-
   useLayoutEffect(() => {
     if (!element) return;
     const header = element.querySelector<HTMLElement>('[data-sticky-header]');
@@ -82,40 +117,66 @@ export function useGridScroll({
     }
   });
 
+  // Opening: working hours on a mount, and on a settings change while nobody has placed the grid.
+  // A remount restores the saved position when the view asks for it, or when a focus placed it.
   useLayoutEffect(() => {
     if (!element) return;
-    const target = workStartHourRef.current * measureUnit(element);
-    if (appliedElementRef.current !== element) {
-      const isRemount = appliedElementRef.current !== null;
-      appliedElementRef.current = element;
-      if (isRemount && restoreOnRemount && savedRef.current !== null) {
-        applyScroll(element, savedRef.current);
-        appliedRef.current = true;
-        return;
-      }
-      if (!appliedRef.current) {
-        appliedRef.current = true;
-        applyScroll(element, target);
-        return;
-      }
-    }
-    if (!appliedRef.current) {
-      appliedRef.current = true;
-      applyScroll(element, target);
+    const isRemount = appliedElementRef.current !== null && appliedElementRef.current !== element;
+    appliedElementRef.current = element;
+    if (isRemount && savedRef.current !== null && (restoreOnRemount || holdRef.current === 'kept')) {
+      setPosition(element, savedRef.current);
       return;
     }
-    if (!userScrolledRef.current) applyScroll(element, target);
-  }, [element, workStartHour, restoreOnRemount, measureUnit, applyScroll]);
+    if (holdRef.current === 'opening') setPosition(element, workStartHourRef.current * measureUnit(element));
+  }, [element, workStartHour, restoreOnRemount, measureUnit, setPosition]);
+
+  // A focus scrolls its trigger the least distance that shows it, and keeps the position.
+  const revealFocus = useCallback(
+    (node: HTMLElement, key: string) => {
+      const target = node.querySelector<HTMLElement>(`[data-popover-key="${escapedAttributeValue(key)}"]`);
+      if (!target) return;
+      const targetRect = target.getBoundingClientRect();
+      const allDayRow = target.closest<HTMLElement>('[data-allday-row]');
+      if (allDayRow && node.contains(allDayRow)) {
+        // The all-day row sits inside the sticky header: only the row scrolls, never the grid.
+        const rowRect = allDayRow.getBoundingClientRect();
+        const delta = revealDelta(targetRect.top, targetRect.bottom, rowRect.top, rowRect.bottom);
+        if (delta) allDayRow.scrollTop += delta;
+        return;
+      }
+      const box = node.getBoundingClientRect();
+      if (axisRef.current === 'vertical') {
+        const header = node.querySelector<HTMLElement>('[data-sticky-header]');
+        const visibleTop = box.top + (header ? header.getBoundingClientRect().height : 0);
+        const dy = revealDelta(targetRect.top, targetRect.bottom, visibleTop, box.bottom);
+        const dx = revealDelta(targetRect.left, targetRect.right, box.left, box.right);
+        if (dy) node.scrollTop += dy;
+        if (dx) node.scrollLeft += dx;
+      } else {
+        const stickyColumn = node.querySelector<HTMLElement>('[data-sticky-room-col]');
+        const visibleLeft = box.left + (stickyColumn ? stickyColumn.getBoundingClientRect().width : 0);
+        const dx = revealDelta(targetRect.left, targetRect.right, visibleLeft, box.right);
+        if (dx) node.scrollLeft += dx;
+      }
+      settle(node);
+    },
+    [settle]
+  );
+
+  useLayoutEffect(() => {
+    if (!element || !focusRequest || focusRequest === handledFocusRef.current) return;
+    handledFocusRef.current = focusRequest;
+    holdRef.current = 'kept';
+    revealFocus(element, focusRequest.key);
+  }, [element, focusRequest, revealFocus]);
 
   const onScroll = useCallback(
     (event: UIEvent<HTMLElement>) => {
-      const position = positionOf(event.currentTarget);
-      savedRef.current = position;
-      if (programmaticRef.current !== null && Math.abs(position - programmaticRef.current) < 0.5) {
-        programmaticRef.current = null;
-        return;
-      }
-      userScrolledRef.current = true;
+      const node = event.currentTarget;
+      savedRef.current = positionOf(node);
+      const settled = settledRef.current;
+      if (settled && same(settled.top, node.scrollTop) && same(settled.left, node.scrollLeft)) return;
+      holdRef.current = 'kept';
     },
     [positionOf]
   );
@@ -128,53 +189,11 @@ function escapedAttributeValue(value: string): string {
 }
 
 /**
- * Scrolls `container` the least distance that makes `target` visible below the sticky
- * header (or right of the sticky room column). Returns false when it is already visible,
- * so a click on a visible card never moves the grid.
+ * The scroll that brings [start, end] into [visibleStart, visibleEnd]. Zero when it is fully
+ * visible. A target taller than the area shows its start; otherwise the nearer edge comes into view.
  */
-export function scrollElementIntoGridView(
-  container: HTMLElement,
-  target: HTMLElement,
-  axis: GridScrollAxis = 'vertical'
-): boolean {
-  const containerRect = container.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  if (axis === 'vertical') {
-    const header = container.querySelector<HTMLElement>('[data-sticky-header]');
-    const visibleTop = containerRect.top + (header ? header.getBoundingClientRect().height : 0);
-    const visibleBottom = containerRect.bottom;
-    const verticallyVisible = targetRect.bottom > visibleTop && targetRect.top < visibleBottom;
-    const horizontallyVisible = targetRect.right > containerRect.left && targetRect.left < containerRect.right;
-    if (verticallyVisible && horizontallyVisible) return false;
-    if (!verticallyVisible) {
-      container.scrollTop +=
-        targetRect.top < visibleTop ? targetRect.top - visibleTop : targetRect.bottom - visibleBottom;
-    }
-    if (!horizontallyVisible) {
-      container.scrollLeft +=
-        targetRect.left < containerRect.left
-          ? targetRect.left - containerRect.left
-          : targetRect.right - containerRect.right;
-    }
-    return true;
-  }
-  const stickyColumn = container.querySelector<HTMLElement>('[data-sticky-room-col]');
-  const visibleLeft = containerRect.left + (stickyColumn ? stickyColumn.getBoundingClientRect().width : 0);
-  const visibleRight = containerRect.right;
-  if (targetRect.right > visibleLeft && targetRect.left < visibleRight) return false;
-  container.scrollLeft +=
-    targetRect.left < visibleLeft ? targetRect.left - visibleLeft : targetRect.right - visibleRight;
-  return true;
-}
-
-/** Scrolls the popover trigger with `key` into the grid view when it is off-screen. */
-export function scrollPopoverTriggerIntoView(
-  container: HTMLElement | null,
-  key: string | null,
-  axis: GridScrollAxis = 'vertical'
-): boolean {
-  if (!container || !key) return false;
-  const target = container.querySelector<HTMLElement>(`[data-popover-key="${escapedAttributeValue(key)}"]`);
-  if (!target) return false;
-  return scrollElementIntoGridView(container, target, axis);
+export function revealDelta(start: number, end: number, visibleStart: number, visibleEnd: number): number {
+  if (start >= visibleStart && end <= visibleEnd) return 0;
+  if (end - start >= visibleEnd - visibleStart || start < visibleStart) return start - visibleStart;
+  return end - visibleEnd;
 }
