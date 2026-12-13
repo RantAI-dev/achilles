@@ -1423,3 +1423,207 @@ async fn repeated_delete_ends_meeting_at_once_after_failed_first_notice() {
     );
     db.finish().await;
 }
+/// The add's store notice is durable: its first try fails, the row stays
+/// pending, and the job runner applies the roster sync it carried.
+#[tokio::test]
+async fn add_store_notice_is_durable_after_failed_try() {
+    let db = TestDb::new().await;
+    let fx = single_fixture(&db.pool).await;
+    let ev = create_unlinked_event(fx.attendee, &fx.calendar, &fx.calendar_caller).await;
+    let pausing = Arc::new(PauseProvisionProvisioner {
+        inner: bound_provisioner(&fx.pool),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        mode: AtomicUsize::new(2),
+        paused: AtomicBool::new(false),
+    });
+    let flaky = Arc::new(FlakyProvisioner::new(pausing.clone()));
+    flaky.arm_sync();
+    flaky.arm_deliver();
+    let add_calendar = calendar_with(&fx.pool, flaky);
+    let add_caller = fx.calendar_caller.clone();
+    let add = tokio::spawn(async move { add_calendar.add_conference(&add_caller, ev).await });
+    tokio::time::timeout(Duration::from_secs(20), pausing.entered.notified())
+        .await
+        .expect("add entered provision");
+    // The attendee leaves between the provision and the store, so the
+    // store notice carries the new roster.
+    fx.calendar
+        .update(
+            &fx.calendar_caller,
+            ev,
+            UpdateEvent {
+                attendee_ids: Some(Some(vec![])),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    pausing.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(20), add)
+        .await
+        .expect("add finished")
+        .unwrap()
+        .unwrap();
+    let stored = linked_meeting_id(&fx.calendar, &fx.calendar_caller, ev).await;
+    assert!(participants(&fx.pool, stored).await.contains(&fx.attendee));
+    assert_eq!(pending_notices(&fx.pool, fx.org, stored).await, 1);
+    run_notices(&fx.pool, fx.org, 3600).await;
+    assert!(!participants(&fx.pool, stored).await.contains(&fx.attendee));
+    assert_eq!(pending_notices(&fx.pool, fx.org, stored).await, 0);
+    db.finish().await;
+}
+
+/// The split's store notice is durable: its first try fails, the row stays
+/// pending, and the job runner applies the title sync it carried.
+#[tokio::test]
+async fn split_store_notice_is_durable_after_failed_try() {
+    let db = TestDb::new().await;
+    let fx = series_fixture(&db.pool, -1_460, 5, 60).await;
+    let pausing = Arc::new(PauseProvisionProvisioner {
+        inner: bound_provisioner(&fx.pool),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        mode: AtomicUsize::new(2),
+        paused: AtomicBool::new(false),
+    });
+    let flaky = Arc::new(FlakyProvisioner::new(pausing.clone()));
+    let split_calendar = calendar_with(&fx.pool, flaky.clone());
+    let split_caller = fx.calendar_caller.clone();
+    let (master_id, key) = (fx.master_id, fx.keys[3].clone());
+    let split = tokio::spawn(async move {
+        split_calendar
+            .update(
+                &split_caller,
+                master_id,
+                UpdateEvent {
+                    edit_scope: Some("following".to_owned()),
+                    instance_start: Some(key),
+                    title: Some(Some("Second half".to_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(20), pausing.entered.notified())
+        .await
+        .expect("split entered provision");
+    // Arm failures only now: the split edit's own follow-ups already ran.
+    flaky.arm_sync();
+    flaky.arm_deliver();
+    // The new master's title moves between the provision and the store, so
+    // the store notice carries the new title.
+    let new_master_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM calendar_events          WHERE org_id = $1 AND series_id IS NULL AND id <> $2",
+    )
+    .bind(fx.org)
+    .bind(fx.master_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE calendar_events SET title = $2 WHERE id = $1")
+        .bind(new_master_id)
+        .bind("Changed while provisioning")
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    pausing.release.notify_one();
+    let ev = tokio::time::timeout(Duration::from_secs(20), split)
+        .await
+        .expect("split finished")
+        .unwrap()
+        .unwrap();
+    let stored: Uuid = ev.conference.expect("split link")["meetingId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(meeting_title(&fx.pool, stored).await, "Second half");
+    assert_eq!(pending_notices(&fx.pool, fx.org, stored).await, 1);
+    run_notices(&fx.pool, fx.org, 3600).await;
+    assert_eq!(
+        meeting_title(&fx.pool, stored).await,
+        "Changed while provisioning"
+    );
+    assert_eq!(pending_notices(&fx.pool, fx.org, stored).await, 0);
+    db.finish().await;
+}
+
+/// Storing a split's link cancels the provision's pending `NotStored`
+/// notice in the same transaction, so none is left for the stored meeting.
+#[tokio::test]
+async fn split_store_cancels_pending_not_stored_notice() {
+    let db = TestDb::new().await;
+    let fx = series_fixture(&db.pool, -1_460, 5, 60).await;
+    let ev = fx
+        .calendar
+        .update(
+            &fx.calendar_caller,
+            fx.master_id,
+            UpdateEvent {
+                edit_scope: Some("following".to_owned()),
+                instance_start: Some(fx.keys[3].clone()),
+                title: Some(Some("Second half".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let stored: Uuid = ev.conference.expect("split link")["meetingId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(meeting_status(&fx.pool, stored).await, "idle");
+    assert_eq!(pending_not_stored(&fx.pool, fx.org, stored).await, 0);
+    assert_eq!(pending_notices(&fx.pool, fx.org, stored).await, 0);
+    db.finish().await;
+}
+
+/// The repeated whole cancel's notice is durable: the first cancel's row
+/// already failed for good and the repeat's first try fails too, so only
+/// the job runner stamps the live call the repeat reached.
+#[tokio::test]
+async fn repeated_whole_cancel_notice_is_durable_after_failed_tries() {
+    let db = TestDb::new().await;
+    let mut fx = single_fixture(&db.pool).await;
+    fx.join_ok(&fx.host_caller()).await;
+    assert_eq!(meeting_status(&fx.pool, fx.meeting_id).await, "live");
+    let flaky = Arc::new(FlakyProvisioner::new(bound_provisioner(&fx.pool)));
+    fx.calendar = calendar_with(&fx.pool, flaky.clone());
+    flaky.arm_deliver();
+    fx.cancel_single().await;
+    assert_eq!(meeting_status(&fx.pool, fx.meeting_id).await, "live");
+    assert_eq!(meeting_cancelled_ms(&fx.pool, fx.meeting_id).await, None);
+    assert_eq!(pending_notices(&fx.pool, fx.org, fx.meeting_id).await, 1);
+    // The first cancel's row has exhausted its retries by the time of the
+    // repeat; only the repeat's own row can still reach the meeting.
+    let failed: u64 = sqlx::query(
+        "UPDATE scheduled_jobs SET status = 'failed', updated_at = now() \
+         WHERE org_id = $1 AND kind = $2 AND status = 'pending' \
+           AND payload->>'meetingId' = $3",
+    )
+    .bind(fx.org)
+    .bind(KIND_CALENDAR_NOTICE)
+    .bind(fx.meeting_id.hyphenated().to_string())
+    .execute(&fx.pool)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(failed, 1);
+    flaky.arm_deliver();
+    fx.cancel_single().await;
+    assert_eq!(meeting_status(&fx.pool, fx.meeting_id).await, "live");
+    assert_eq!(meeting_cancelled_ms(&fx.pool, fx.meeting_id).await, None);
+    assert_eq!(pending_notices(&fx.pool, fx.org, fx.meeting_id).await, 1);
+    let report = run_notices(&fx.pool, fx.org, 3600).await;
+    assert!(report.succeeded >= 1);
+    assert_eq!(meeting_status(&fx.pool, fx.meeting_id).await, "live");
+    assert!(
+        meeting_cancelled_ms(&fx.pool, fx.meeting_id)
+            .await
+            .is_some()
+    );
+    assert_eq!(pending_notices(&fx.pool, fx.org, fx.meeting_id).await, 0);
+    db.finish().await;
+}

@@ -11,13 +11,16 @@ use achilles_core::meetings::ProvisionConferenceRequest;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use super::calendar_notice_support::{bound_provisioner, meeting_cancelled_ms, meeting_status};
+use super::calendar_notice_support::{
+    bound_provisioner, meeting_cancelled_ms, meeting_status, meeting_title,
+};
 use super::calendar_notice_writers::{
     PauseDeliverProvisioner, PauseProvisionProvisioner, calendar_with, create_unlinked_event,
     linked_meeting_id, open_meeting_count, own_fixture_inner, pending_not_stored, pending_notices,
     run_notices,
 };
 use super::cancel_live::single_fixture;
+use super::occurrence_join::fixture as series_fixture;
 use crate::pg::TestDb;
 
 /// Series, removal's delivery lands last: a removal commits
@@ -252,6 +255,129 @@ async fn off_then_on_occurrence_guard_rejects_ended_provision_and_restores() {
     assert_eq!(meeting_status(&own.pool, stored).await, "idle");
     assert_eq!(meeting_cancelled_ms(&own.pool, stored).await, None);
     assert_eq!(meeting_status(&own.pool, provisioned).await, "ended");
+    db.finish().await;
+}
+
+/// Series, removal's delivery lands after the add provisioned the same
+/// meeting: the removal commits and pauses in its delivery, the add
+/// provisions the still-open meeting, the delivery ends it, and the store
+/// guard then rejects it, so the add provisions again and stores an open
+/// meeting instead of naming the ended one.
+#[tokio::test]
+async fn add_after_late_removal_delivery_stores_open_meeting() {
+    let db = TestDb::new().await;
+    let fx = single_fixture(&db.pool).await;
+    let first = fx.meeting_id;
+    let pausing_deliver = Arc::new(PauseDeliverProvisioner {
+        inner: bound_provisioner(&fx.pool),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        paused: AtomicBool::new(false),
+    });
+    let remove_calendar = calendar_with(&fx.pool, pausing_deliver.clone());
+    let remove_caller = fx.calendar_caller.clone();
+    let remove_master = fx.master_id;
+    let removal = tokio::spawn(async move {
+        remove_calendar
+            .remove_conference(&remove_caller, remove_master)
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(20), pausing_deliver.entered.notified())
+        .await
+        .expect("removal entered delivery");
+    // The add provisions the same, still open meeting while the removal's
+    // delivery is paused, then pauses after provisioning.
+    let pausing_provision = Arc::new(PauseProvisionProvisioner {
+        inner: bound_provisioner(&fx.pool),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        mode: AtomicUsize::new(2),
+        paused: AtomicBool::new(false),
+    });
+    let add_calendar = calendar_with(&fx.pool, pausing_provision.clone());
+    let add_caller = fx.calendar_caller.clone();
+    let add_master = fx.master_id;
+    let add =
+        tokio::spawn(async move { add_calendar.add_conference(&add_caller, add_master).await });
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        pausing_provision.entered.notified(),
+    )
+    .await
+    .expect("add entered provision");
+    pausing_deliver.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(20), removal)
+        .await
+        .expect("removal finished")
+        .unwrap()
+        .unwrap();
+    assert_eq!(meeting_status(&fx.pool, first).await, "ended");
+    pausing_provision.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(20), add)
+        .await
+        .expect("add finished")
+        .unwrap()
+        .unwrap();
+    let stored = linked_meeting_id(&fx.calendar, &fx.calendar_caller, fx.master_id).await;
+    assert_ne!(stored, first, "link names the ended meeting");
+    assert_eq!(meeting_status(&fx.pool, stored).await, "idle");
+    assert_eq!(open_meeting_count(&fx.pool, fx.org, fx.master_id).await, 1);
+    db.finish().await;
+}
+
+/// Split, provision ended before the store: the provisioned meeting is
+/// ended by its `NotStored` notice while the split is paused, so the store
+/// guard rejects it, the split provisions again, stores an open meeting,
+/// and loses no sync.
+#[tokio::test]
+async fn split_reprovisions_when_provision_ended_before_store() {
+    let db = TestDb::new().await;
+    let fx = series_fixture(&db.pool, -1_460, 5, 60).await;
+    let pausing = Arc::new(PauseProvisionProvisioner {
+        inner: bound_provisioner(&fx.pool),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        mode: AtomicUsize::new(2),
+        paused: AtomicBool::new(false),
+    });
+    let split_calendar = calendar_with(&fx.pool, pausing.clone());
+    let split_caller = fx.calendar_caller.clone();
+    let (master_id, key) = (fx.master_id, fx.keys[3].clone());
+    let split = tokio::spawn(async move {
+        split_calendar
+            .update(
+                &split_caller,
+                master_id,
+                UpdateEvent {
+                    edit_scope: Some("following".to_owned()),
+                    instance_start: Some(key),
+                    title: Some(Some("Second half".to_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(20), pausing.entered.notified())
+        .await
+        .expect("split entered provision");
+    // The provisioned meeting's `NotStored` notice ends it before the store.
+    run_notices(&fx.pool, fx.org, 3600).await;
+    pausing.release.notify_one();
+    let ev = tokio::time::timeout(Duration::from_secs(20), split)
+        .await
+        .expect("split finished")
+        .unwrap()
+        .unwrap();
+    let stored: Uuid = ev.conference.expect("split link")["meetingId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(stored, fx.meeting_id);
+    assert_eq!(meeting_status(&fx.pool, stored).await, "idle");
+    assert_eq!(meeting_title(&fx.pool, stored).await, "Second half");
+    assert_eq!(pending_notices(&fx.pool, fx.org, stored).await, 0);
+    assert_eq!(pending_not_stored(&fx.pool, fx.org, stored).await, 0);
     db.finish().await;
 }
 
