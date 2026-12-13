@@ -464,6 +464,79 @@ async fn guest_split_room_refusal_still_comes_first_and_is_audited_once() {
 }
 
 #[tokio::test]
+async fn guest_split_meeting_refusal_beats_the_room_clash_it_also_earns() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let room_id = room(&db.pool, &owner, "Room A").await;
+    let organizer = member(&db.pool, org_id).await;
+    let attendee = occ_member(&db.pool, org_id).await;
+    let fake = Arc::new(FakeProvisioner::new());
+    let svc = EventService::new(db.pool.clone()).with_conference(fake.clone());
+    let master = svc
+        .create(
+            &organizer,
+            CreateEvent {
+                title: "Weekly sync".to_owned(),
+                room_id: Some(room_id.to_string()),
+                attendee_ids: Some(vec![attendee.user_id.to_string()]),
+                is_all_day: Some(false),
+                start_local: Some("2027-01-06T14:00:00".to_owned()),
+                time_zone: Some("UTC".to_owned()),
+                duration_minutes: Some(60),
+                rrule: Some("FREQ=WEEKLY;COUNT=5".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    svc.add_conference(&organizer, master.id).await.unwrap();
+    let guest = demote_to_guest(&db.pool, &organizer, REQUEST_ID).await;
+    fake.clear_calls();
+    let events_before = events_snapshot(&db.pool, org_id).await;
+    let slots_before = slots(&db.pool, org_id).await;
+    let moved_split = || {
+        let mut patch = following(2, "Part two");
+        patch.start_local = Some(Some("2027-01-13T14:00:00".to_owned()));
+        patch
+    };
+
+    // One week earlier than the split point: every wanted slot is already held, so the
+    // guest room rule passes, but the first slot clashes with the second occurrence,
+    // which the old series keeps. The meeting refusal comes first and audits nothing.
+    let refused = svc.update(&guest, master.id, moved_split()).await;
+    assert_guest_cannot_host(refused);
+    assert_eq!(events_snapshot(&db.pool, org_id).await, events_before);
+    assert_eq!(slots(&db.pool, org_id).await, slots_before);
+    assert_no_blocked_audit(&db.pool, org_id).await;
+    assert!(
+        fake.calls().is_empty(),
+        "nothing may be provisioned: {:?}",
+        fake.calls()
+    );
+
+    // The same edit by a member reaches the clash on that kept second occurrence.
+    sqlx::query("UPDATE org_members SET role = 'member' WHERE org_id = $1 AND user_id = $2")
+        .bind(org_id)
+        .bind(organizer.user_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let clashed = svc.update(&organizer, master.id, moved_split()).await;
+    let err = clashed.expect_err("the member edit must hit the room clash");
+    assert!(
+        matches!(err, CalendarError::RoomBookingConflict),
+        "expected RoomBookingConflict, got {err:?}"
+    );
+    let api = ApiError::from(err);
+    assert_eq!(api.code(), ErrorCode::RoomBookingConflict);
+    assert_eq!(api.status(), 409);
+    assert_eq!(events_snapshot(&db.pool, org_id).await, events_before);
+    assert_eq!(slots(&db.pool, org_id).await, slots_before);
+    assert_no_blocked_audit(&db.pool, org_id).await;
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn member_split_still_starts_a_meeting_for_the_new_series() {
     let db = TestDb::new().await;
     let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
