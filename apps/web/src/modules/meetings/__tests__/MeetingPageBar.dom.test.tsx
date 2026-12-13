@@ -106,6 +106,31 @@ describe('meeting control bar, before and after join', () => {
     expect(await screen.findByRole('menuitem', { name: 'Mute everyone' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
   }, 15000);
 
+  it('the host chat switch item patches isChatEnabled via usePatchMeeting', async () => {
+    const user = userEvent.setup();
+    const { demo, created } = await openMeeting('Host Chat Toggle');
+
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    const turnOff = await screen.findByRole('menuitem', { name: 'Turn off chat' });
+    await user.click(turnOff);
+
+    await waitFor(async () => {
+      const res = await demo.fetch(`/v1/meetings/${created.id}`);
+      const detail = (await res.json()) as MeetingDetail;
+      expect(detail.isChatEnabled).toBe(false);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    const turnOn = await screen.findByRole('menuitem', { name: 'Turn on chat' });
+    await user.click(turnOn);
+
+    await waitFor(async () => {
+      const res = await demo.fetch(`/v1/meetings/${created.id}`);
+      const detail = (await res.json()) as MeetingDetail;
+      expect(detail.isChatEnabled).toBe(true);
+    });
+  }, 15000);
+
   it('Participants toggles the side column, with aria-pressed following the state', async () => {
     const user = userEvent.setup();
     await openMeeting('Panel Toggle');
