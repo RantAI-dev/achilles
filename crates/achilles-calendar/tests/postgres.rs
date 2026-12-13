@@ -47,6 +47,9 @@ mod cancelled_events;
 #[path = "postgres/series_noop_organizer.rs"]
 mod series_noop_organizer;
 
+#[path = "postgres/split_lock_timeout.rs"]
+mod split_lock_timeout;
+
 #[path = "postgres/guest_room_booking_audit.rs"]
 mod guest_room_booking_audit;
 
