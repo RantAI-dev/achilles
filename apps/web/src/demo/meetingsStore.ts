@@ -1,5 +1,6 @@
 import type { components } from '../api/schema.gen';
 import meetingsFixture from './fixtures/meetings.json';
+import { syncRunningSession } from './meetingSessions';
 import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
@@ -32,6 +33,8 @@ export interface MeetingParticipantRecord {
   admissionState: AdmissionState;
   livekitSid: string | null;
   connectedAtMs: number | null;
+  /** Session numbers the participant may read -> first connected timestamp in that session, or null. */
+  sessions: Map<number, number | null>;
 }
 
 export interface MeetingRecord {
@@ -50,6 +53,8 @@ export interface MeetingRecord {
   isChatEnabled: boolean;
   livekitRoomName: string;
   reapEpoch: number;
+  sessionNumber: number;
+  sessionOpenedAtMs: number | null;
   startedAtMs: number | null;
   emptySinceMs: number | null;
   /** Set when the calendar event or series was cancelled while this meeting was live (or idle). */
@@ -62,9 +67,19 @@ export interface MeetingRecord {
   participants: MeetingParticipantRecord[];
 }
 
+export type MeetingMessageRecord = components['schemas']['MeetingMessageResponse'];
+
+export interface MeetingIdempotencyRecord {
+  storedBody: string;
+  message: MeetingMessageRecord;
+}
+
 export class MeetingsStore {
   meetings = new Map<string, MeetingRecord>();
   webhookEventIds = new Map<string, number>();
+  messagesByMeeting = new Map<string, MeetingMessageRecord[]>();
+  private lastSeqByMeeting = new Map<string, number>();
+  private messageIdempotency = new Map<string, MeetingIdempotencyRecord>();
   private hostListeners = new Map<string, Set<(action: MeetingHostAction) => void>>();
   private rosterListeners = new Map<string, Set<() => void>>();
   private orderSeq = 0;
@@ -91,10 +106,41 @@ export class MeetingsStore {
     this.rosterPublisher = (meeting) => publishMeetingRosterChangedToAll(store, meeting);
     this.meetings.clear();
     this.webhookEventIds.clear();
+    this.messagesByMeeting.clear();
+    this.lastSeqByMeeting.clear();
+    this.messageIdempotency.clear();
     this.hostListeners.clear();
     this.rosterListeners.clear();
     this.orderSeq = 0;
     this.seedFixtures(store);
+  }
+
+  nextMessageSeq(meetingId: string): number {
+    const next = (this.lastSeqByMeeting.get(meetingId) ?? 0) + 1;
+    this.lastSeqByMeeting.set(meetingId, next);
+    return next;
+  }
+
+  appendMessage(meetingId: string, message: MeetingMessageRecord): void {
+    let list = this.messagesByMeeting.get(meetingId);
+    if (!list) {
+      list = [];
+      this.messagesByMeeting.set(meetingId, list);
+    }
+    list.push(message);
+  }
+
+  getMessageIdempotency(meetingId: string, senderId: string, key: string): MeetingIdempotencyRecord | undefined {
+    return this.messageIdempotency.get(`${meetingId}:${senderId}:${key}`);
+  }
+
+  setMessageIdempotency(
+    meetingId: string,
+    senderId: string,
+    key: string,
+    record: MeetingIdempotencyRecord
+  ): void {
+    this.messageIdempotency.set(`${meetingId}:${senderId}:${key}`, record);
   }
 
   private seedFixtures(store: DemoStore): void {
@@ -111,6 +157,7 @@ export class MeetingsStore {
           admissionState: 'admitted',
           livekitSid: null,
           connectedAtMs: null,
+          sessions: new Map(),
         },
       ];
       for (const pid of raw.participantIds) {
@@ -125,6 +172,7 @@ export class MeetingsStore {
           admissionState: 'admitted',
           livekitSid: null,
           connectedAtMs: null,
+          sessions: new Map(),
         });
       }
       this.meetings.set(raw.id, {
@@ -142,6 +190,8 @@ export class MeetingsStore {
         isChatEnabled: true,
         livekitRoomName: `m_${raw.id}`,
         reapEpoch: 0,
+        sessionNumber: 0,
+        sessionOpenedAtMs: null,
         startedAtMs: null,
         emptySinceMs: null,
         cancelledAtMs: null,
@@ -205,6 +255,7 @@ export class MeetingsStore {
       m.livekitRoomName = `m_${m.id}_${m.reapEpoch}`;
       m.status = 'idle';
       m.startedAtMs = null;
+      m.sessionOpenedAtMs = null;
       m.emptySinceMs = null;
       m.endReason = null;
       m.isLocked = false;
@@ -221,6 +272,7 @@ export class MeetingsStore {
       m.reapEpoch += 1;
       m.updatedAt = nowIso;
     }
+    syncRunningSession(m);
     this.statusPublisher?.(m);
   }
 
@@ -278,6 +330,7 @@ export class MeetingsStore {
         meeting.emptySinceMs = nowMs;
       }
     }
+    syncRunningSession(meeting);
     if (wasConnected !== connected) this.rosterPublisher?.(meeting);
   }
 

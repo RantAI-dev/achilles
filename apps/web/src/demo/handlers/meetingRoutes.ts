@@ -1,5 +1,6 @@
 import type { RequestContext } from './auth';
 import { handleLiveKitWebhook } from './livekitWebhook';
+import { handleListMeetingMessages, handleSendMeetingMessage } from './meetingMessages';
 import { handleAddParticipants } from './meetingsInvite';
 import { handleCreateMeeting, handleGetMeeting, handleJoinMeeting, handleListMeetings } from './meetings';
 import {
@@ -26,5 +27,6 @@ export const MEETING_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler 
   ['/v1/meetings/:id/participants/:userId/mute', true, { POST: handleMuteParticipant }],
   ['/v1/meetings/:id/mute-all', true, { POST: handleMuteAll }],
   ['/v1/meetings/:id/end', true, { POST: handleEndMeeting }],
+  ['/v1/meetings/:id/messages', true, { GET: handleListMeetingMessages, POST: handleSendMeetingMessage }],
   ['/internal/webhooks/livekit', false, { POST: handleLiveKitWebhook }],
 ];

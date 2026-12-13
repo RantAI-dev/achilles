@@ -6,6 +6,7 @@
 // ends a meeting at once; `event_cancelled` stamps a live one and ends an idle one), then roster
 // syncs. A link on a cancelled row only ever leads to `event_cancelled`, never to a cancel or a
 // sync, so a split rewriting a tombstone's link cannot end a call that is running.
+import { syncRunningSession } from '../meetingSessions';
 import { publishMeetingRosterChangedToAll } from '../meetingStatusEvents';
 import { newCalendarId, type CalendarEventRecord } from '../calendarStore';
 import type { DemoStore } from '../store';
@@ -224,9 +225,11 @@ function syncMeetingRoster(store: DemoStore, b: MeetingSnapshot | undefined, a: 
       admissionState: meeting.isLobbyEnabled ? 'pending' : 'admitted',
       livekitSid: null,
       connectedAtMs: null,
+      sessions: new Map(),
     });
     changed = true;
   }
+  if (changed) syncRunningSession(meeting);
   // The title follows the row silently: a title-only sync publishes no roster frame, as the
   // demo's attendee sync never did (meetingRosterFrames.test.ts pins this).
   const titleChanged = a.title !== b?.title;

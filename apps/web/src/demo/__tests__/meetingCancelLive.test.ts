@@ -132,6 +132,7 @@ function addGuestToRoster(s: Setup, meetingId: string): void {
     admissionState: 'admitted',
     livekitSid: null,
     connectedAtMs: null,
+    sessions: new Map(),
   });
 }
 

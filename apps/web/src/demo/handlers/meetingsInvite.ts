@@ -3,6 +3,7 @@
 // host, then membership of each id, call, calendar-linked, ended, the 100-row cap, and only then the writes.
 import { randomUuid } from '../../lib/randomUuid';
 import { publishTo } from '../callsEvents';
+import { syncRunningSession } from '../meetingSessions';
 import {
   collectUnknownFields,
   errorResponse,
@@ -126,6 +127,7 @@ function seatInvitees(
         admissionState: seatState,
         livekitSid: null,
         connectedAtMs: null,
+        sessions: new Map(),
       });
     }
     changed.push(userId);
@@ -188,6 +190,7 @@ export async function handleAddParticipants(ctx: RequestContext): Promise<Respon
     return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
   }
 
+  syncRunningSession(meeting);
   meeting.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'meeting.participants_added', 'meeting', meeting.id, { userIds: changed });
   for (const userId of changed) {

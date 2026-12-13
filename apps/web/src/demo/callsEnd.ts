@@ -6,6 +6,7 @@ import { type CallEndReason, type CallRecord } from './callsStore';
 import { endCallCard } from './callsCard';
 import { publishRingStopped, notifyMissed, publishUpdatedToMembers, type RingStopReason } from './callsEvents';
 import { callMeetingEndReason } from './callsMeeting';
+import { syncRunningSession } from './meetingSessions';
 import type { DemoStore } from './store';
 
 function ringStopReason(reason: CallEndReason): RingStopReason {
@@ -45,6 +46,7 @@ export function endCall(store: DemoStore, call: CallRecord, reason: CallEndReaso
       const row = store.meetings.findParticipantOf(meeting, person.orgId, person.userId);
       if (row) row.admissionState = 'rejected';
     }
+    syncRunningSession(meeting);
     store.meetings.closeMeeting(meeting, callMeetingEndReason(reason), Date.now());
   }
 
