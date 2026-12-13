@@ -31,15 +31,24 @@ EGRESS_THREADS=2
 EGRESS_CAP_DROP="true"
 PREFIX="achilles-w3119-meas"
 LIVEKIT_URL=""
+LIVEKIT_RTC_URL=""
 S3_ENDPOINT=""
+EGRESS_S3_ENDPOINT=""
 S3_BUCKET=""
-S3_REGION="${S3_REGION:-us-east-1}"
+S3_REGION="${S3_REGION:-}"  # default applied after --env-file, so ACHILLES_S3_REGION is honoured
 API_URL=""
 ENV_FILE=""
+CA_CERT=""
 NO_ROOM2=0
 NO_BACKUP=0
 KEEP_MP4=""
+KEEP_S3_OBJECT=0
 DRY_RUN=0
+EGRESS_S3_AK=""
+EGRESS_S3_SK=""
+OMIT_S3_OVERRIDE=0
+CA_ARGS=()
+CA_DOCKER_ARGS=()
 
 usage() {
   cat <<'EOF'
@@ -65,11 +74,20 @@ Options:
   --egress-threads <int>        Egress video_encoder_threads (default: 2)
   --egress-cap-drop true|false  Drop all capabilities on Egress container (default: true)
   --prefix <name>               Container/network name prefix (default: achilles-w3119-meas)
-  --livekit-url <url>           Target LiveKit URL (required in target mode)
+  --livekit-url <url>           Target LiveKit Twirp URL (required in target mode)
+  --livekit-rtc-url <url>       Target URL for livekit-cli clients, e.g. via Caddy (target mode;
+                                default: --livekit-url)
   --s3-endpoint <url>           Target S3 endpoint URL (required in target mode)
-  --s3-bucket <name>            Target S3 bucket (required in target mode)
+  --s3-bucket <name>            Target S3 bucket (required in target mode; the bucket Egress writes to)
+  --egress-s3-endpoint <url>    S3 endpoint in the Egress request (target mode; default: --s3-endpoint)
+  --ca-cert <path>              CA root certificate for https targets, e.g. staging Caddy root.crt
+  --keep-s3-object              Target mode: keep egress/measure/<run-id>.mp4 in S3 (default: delete at exit)
   --api-url <url>               API /ready endpoint URL (optional; local mode spawns probe if omitted)
-  --env-file <path>             Env file with LIVEKIT_API_KEY, LIVEKIT_API_SECRET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY
+  --env-file <path>             Env file with LIVEKIT_API_KEY, LIVEKIT_API_SECRET, S3_ACCESS_KEY_ID,
+                                S3_SECRET_ACCESS_KEY (ACHILLES_* names also read). ACHILLES_EGRESS_S3_ACCESS_KEY_ID
+                                and ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY give the scoped Egress key. Without
+                                them and without --egress-s3-endpoint, the Egress request omits its S3
+                                override and LiveKit writes with its own storage.s3.
   --no-room2                    Skip Room 2 second meeting load in final third of duration
   --no-backup                   Skip PostgreSQL dump+restore concurrency check at end
   --keep-mp4 <path>             Copy downloaded MP4 to <path> for manual inspection
@@ -128,8 +146,12 @@ while [ $# -gt 0 ]; do
     --egress-cap-drop) need_val "$@"; EGRESS_CAP_DROP="$2"; shift 2 ;;
     --prefix) need_val "$@"; PREFIX="$2"; shift 2 ;;
     --livekit-url) need_val "$@"; LIVEKIT_URL="$2"; shift 2 ;;
+    --livekit-rtc-url) need_val "$@"; LIVEKIT_RTC_URL="$2"; shift 2 ;;
     --s3-endpoint) need_val "$@"; S3_ENDPOINT="$2"; shift 2 ;;
     --s3-bucket) need_val "$@"; S3_BUCKET="$2"; shift 2 ;;
+    --egress-s3-endpoint) need_val "$@"; EGRESS_S3_ENDPOINT="$2"; shift 2 ;;
+    --ca-cert) need_val "$@"; CA_CERT="$2"; shift 2 ;;
+    --keep-s3-object) KEEP_S3_OBJECT=1; shift ;;
     --api-url) need_val "$@"; API_URL="$2"; shift 2 ;;
     --env-file) need_val "$@"; ENV_FILE="$2"; shift 2 ;;
     --no-room2) NO_ROOM2=1; shift ;;
@@ -161,6 +183,17 @@ if [ "$MODE" = "target" ]; then
   [ -n "$LIVEKIT_URL" ] || die "--livekit-url is required in target mode"
   [ -n "$S3_ENDPOINT" ] || die "--s3-endpoint is required in target mode"
   [ -n "$S3_BUCKET" ] || die "--s3-bucket is required in target mode"
+else
+  [ -z "$LIVEKIT_RTC_URL" ] || die "--livekit-rtc-url is only valid in target mode"
+  [ -z "$EGRESS_S3_ENDPOINT" ] || die "--egress-s3-endpoint is only valid in target mode"
+  [ "$KEEP_S3_OBJECT" -eq 0 ] || die "--keep-s3-object is only valid in target mode"
+fi
+if [ -n "$CA_CERT" ]; then
+  [ -r "$CA_CERT" ] || die "cannot read --ca-cert: $CA_CERT"
+  CA_CERT="$(realpath "$CA_CERT")"
+  CA_ARGS=(--cacert "$CA_CERT")
+  CA_DOCKER_ARGS=(-v "$CA_CERT:/certs/root.crt:ro" -e SSL_CERT_FILE=/certs/root.crt)
+  export SSL_CERT_FILE="$CA_CERT"
 fi
 
 PG_MEM_MB=1536; SW_MEM_MB=1024; LK_MEM_MB=1024; VK_MEM_MB=256; API_MEM_MB=512
@@ -169,6 +202,36 @@ STACK_BUDGET_MB=$((STACK_MEM_GB * 1024))
 STACK_PLANNED_MB=$((PG_MEM_MB + SW_MEM_MB + LK_MEM_MB + VK_MEM_MB + EGRESS_MEM_MB + API_MEM_MB))
 if [ "$MODE" = "local" ] && [ "$STACK_PLANNED_MB" -gt "$STACK_BUDGET_MB" ]; then
   die "local stack memory sum (${STACK_PLANNED_MB} MiB) exceeds --stack-mem-gb ${STACK_MEM_GB} (${STACK_BUDGET_MB} MiB)"
+fi
+
+load_env_file() {
+  local file="$1" line key val
+  [ -r "$file" ] || die "cannot read --env-file: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"; val="${line#*=}"
+    val="${val%\"}"; val="${val#\"}"
+    val="${val%\'}"; val="${val#\'}"
+    case "$key" in
+      LIVEKIT_API_KEY|LIVEKIT_API_SECRET|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|S3_REGION|\
+      ACHILLES_LIVEKIT_API_KEY|ACHILLES_LIVEKIT_API_SECRET|ACHILLES_S3_ACCESS_KEY_ID|\
+      ACHILLES_S3_SECRET_ACCESS_KEY|ACHILLES_S3_REGION|ACHILLES_EGRESS_S3_ACCESS_KEY_ID|\
+      ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)
+        export "${key}=${val}" ;;
+    esac
+  done <"$file"
+}
+
+# The region is resolved after the env file, so ACHILLES_S3_REGION there is not shadowed.
+[ -n "$ENV_FILE" ] && load_env_file "$ENV_FILE"
+S3_REGION="${S3_REGION:-${ACHILLES_S3_REGION:-us-east-1}}"
+EGRESS_S3_AK="${ACHILLES_EGRESS_S3_ACCESS_KEY_ID:-}"
+EGRESS_S3_SK="${ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY:-}"
+# Target mode with no egress endpoint and no scoped key: LiveKit writes with its own storage.s3.
+if [ "$MODE" = "target" ] && [ -z "$EGRESS_S3_ENDPOINT" ] && [ -z "$EGRESS_S3_AK" ]; then
+  OMIT_S3_OVERRIDE=1
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -199,7 +262,11 @@ EOF
   else
     cat <<EOF
 Target LiveKit:    $LIVEKIT_URL
+Target RTC URL:    ${LIVEKIT_RTC_URL:-$LIVEKIT_URL} (livekit-cli clients)
 Target S3:         ${S3_ENDPOINT}/${S3_BUCKET} (region: ${S3_REGION})
+Egress S3:         $(if [ "$OMIT_S3_OVERRIDE" -eq 1 ]; then echo "omitted (LiveKit uses its own storage.s3)"; else echo "${EGRESS_S3_ENDPOINT:-$S3_ENDPOINT} ($([ -n "$EGRESS_S3_AK" ] && echo scoped || echo admin) key)"; fi)
+CA certificate:    ${CA_CERT:-<system roots>}
+Keep S3 object:    $([ "$KEEP_S3_OBJECT" -eq 1 ] && echo yes || echo no)
 Target API:        ${API_URL:-<none>}
 Env file:          ${ENV_FILE:-<from environment>}
 EOF
@@ -218,7 +285,7 @@ EOF
   exit 0
 fi
 
-for bin in docker ffmpeg ffprobe jq curl python3; do
+for bin in docker ffmpeg ffprobe jq curl python3 realpath; do
   command -v "$bin" >/dev/null 2>&1 || die "required tool not found: $bin"
 done
 [ -f "$HELPER_PY" ] || die "missing helper script: $HELPER_PY"
@@ -226,33 +293,11 @@ done
 # shellcheck source=lib/measure_recording_stack.sh
 . "${SCRIPT_DIR}/lib/measure_recording_stack.sh"
 
-load_env_file() {
-  local file="$1" line key val
-  [ -r "$file" ] || die "cannot read --env-file: $file"
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%$'\r'}"
-    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-    [[ "$line" == *=* ]] || continue
-    key="${line%%=*}"; val="${line#*=}"
-    val="${val%\"}"; val="${val#\"}"
-    val="${val%\'}"; val="${val#\'}"
-    case "$key" in
-      LIVEKIT_API_KEY|LIVEKIT_API_SECRET|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|S3_REGION|\
-      ACHILLES_LIVEKIT_API_KEY|ACHILLES_LIVEKIT_API_SECRET|ACHILLES_S3_ACCESS_KEY_ID|\
-      ACHILLES_S3_SECRET_ACCESS_KEY|ACHILLES_S3_REGION)
-        export "${key}=${val}" ;;
-    esac
-  done <"$file"
-}
-
-[ -n "$ENV_FILE" ] && load_env_file "$ENV_FILE"
-
 if [ "$MODE" = "target" ]; then
   LIVEKIT_API_KEY="${LIVEKIT_API_KEY:-${ACHILLES_LIVEKIT_API_KEY:-}}"
   LIVEKIT_API_SECRET="${LIVEKIT_API_SECRET:-${ACHILLES_LIVEKIT_API_SECRET:-}}"
   S3_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID:-${ACHILLES_S3_ACCESS_KEY_ID:-}}"
   S3_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY:-${ACHILLES_S3_SECRET_ACCESS_KEY:-}}"
-  S3_REGION="${S3_REGION:-${ACHILLES_S3_REGION:-us-east-1}}"
   [ -n "$LIVEKIT_API_KEY" ] || die "LIVEKIT_API_KEY is required in target mode"
   [ -n "$LIVEKIT_API_SECRET" ] || die "LIVEKIT_API_SECRET is required in target mode"
   [ -n "$S3_ACCESS_KEY_ID" ] || die "S3_ACCESS_KEY_ID is required in target mode"
@@ -269,6 +314,8 @@ NET_NAME="${PREFIX}-net"
 BG_PIDS=()
 CONTAINERS_CREATED=()
 EGRESS_ID=""
+EGRESS_STOPPED=0
+MP4_KEY=""
 SAMPLER_PID=""
 
 cleanup() {
@@ -276,6 +323,14 @@ cleanup() {
   touch "$STOP_FILE" >/dev/null 2>&1 || true
   for p in "${BG_PIDS[@]}"; do kill "$p" >/dev/null 2>&1 || true; done
   [ -n "$SAMPLER_PID" ] && kill "$SAMPLER_PID" >/dev/null 2>&1 || true
+  # A run that ends before its normal StopEgress still stops its Egress, so nothing keeps recording.
+  if [ -n "$EGRESS_ID" ] && [ "$EGRESS_STOPPED" -eq 0 ] && [ -n "$LIVEKIT_URL" ]; then
+    timeout 10 python3 -B "$HELPER_PY" stop-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" >/dev/null 2>&1 || true
+  fi
+  if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ] && [ -n "$EGRESS_ID" ]; then
+    curl_s3_auth | timeout 30 curl -sS -o /dev/null -X DELETE --max-time 20 "${CA_ARGS[@]}" \
+      --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY}" >/dev/null 2>&1 || true
+  fi
   for c in "${CONTAINERS_CREATED[@]}"; do docker rm -fv "$c" >/dev/null 2>&1 || true; done
   docker rm -fv "${PREFIX}-room1-load" "${PREFIX}-room1-screen" "${PREFIX}-room2-load" "${PREFIX}-restore-test" >/dev/null 2>&1 || true
   [ "$MODE" = "local" ] && docker network rm "$NET_NAME" >/dev/null 2>&1 || true
@@ -317,17 +372,34 @@ generate_media() {
 }
 
 run_api_loop() {
-  local out_file="$WORKDIR/api_latencies.txt"
-  : >"$out_file"
+  local out_file="$WORKDIR/api_latencies.txt" err_file="$WORKDIR/api_errors.txt"
+  : >"$out_file"; : >"$err_file"
   [ -n "$API_URL" ] || return 0
   (
     while [ ! -f "$STOP_FILE" ]; do
-      t_ms="$(curl -sS -o /dev/null -w '%{time_total}' --max-time 5 "$API_URL" 2>/dev/null | awk '{printf "%.3f", $1 * 1000}' || echo "")"
-      [ -n "$t_ms" ] && printf '%s\n' "$t_ms" >>"$out_file"
+      # A probe counts only when curl exits 0 and returns a 2xx status; anything else is one error.
+      probe_rc=0
+      probe="$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 5 "${CA_ARGS[@]}" "$API_URL" 2>/dev/null)" || probe_rc=$?
+      read -r probe_code probe_s <<<"$probe"
+      if [ "$probe_rc" -eq 0 ] && [[ "$probe_code" =~ ^2[0-9][0-9]$ ]]; then
+        awk -v t="$probe_s" 'BEGIN { printf "%.3f\n", t * 1000 }' >>"$out_file"
+      else
+        printf '1\n' >>"$err_file"
+      fi
       sleep 0.5
     done
   ) &
   BG_PIDS+=("$!")
+}
+
+# The screen share is a Unix socket served by the host, not a file in the container: `lk room join`
+# unpublishes a file track after its 20 s of video, but a stream from a socket runs until stopped.
+start_screen_stream() {
+  local sock="$WORKDIR/media/screen.sock"
+  python3 -B "$HELPER_PY" stream-h264-loop --file "$WORKDIR/media/screen.h264" \
+    --socket "$sock" --stop-file "$STOP_FILE" &
+  BG_PIDS+=("$!")
+  wait_until "screen stream socket ${sock}" 5 test -S "$sock"
 }
 
 run_screen_sharer() {
@@ -337,9 +409,9 @@ run_screen_sharer() {
     while [ ! -f "$STOP_FILE" ]; do
       docker run --rm --name "${PREFIX}-room1-screen" "${net_args[@]}" \
         --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
-        --env-file "$WORKDIR/lk-cli.env" -v "$WORKDIR/media:/media:ro" \
+        --env-file "$WORKDIR/lk-cli.env" -v "$WORKDIR/media:/media" "${CA_DOCKER_ARGS[@]}" \
         "$IMG_LK_CLI" room join --identity screen-sharer \
-        --publish /media/screen.h264 --fps 15 --publish /media/tone.ogg "$room" >/dev/null 2>&1 || true
+        --publish h264:///media/screen.sock --fps 15 --publish /media/tone.ogg "$room" >/dev/null 2>&1 || true
       [ -f "$STOP_FILE" ] && break
       sleep 1
     done
@@ -349,11 +421,11 @@ run_screen_sharer() {
 
 run_s3_verify_and_hash() {
   local obj_url="$1" mp4_out="$2" hdr_file="$WORKDIR/range_headers.txt" t0 t1
-  curl_s3_auth | curl -sS -D "$hdr_file" -o /dev/null -H "Range: bytes=0-65535" \
+  curl_s3_auth | curl -sS -D "$hdr_file" -o /dev/null -H "Range: bytes=0-65535" "${CA_ARGS[@]}" \
     --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url"
   if grep -qE '^HTTP/[0-9.]+ 206 ' "$hdr_file"; then echo "true" >"$WORKDIR/range_206"; else echo "false" >"$WORKDIR/range_206"; fi
   t0="$(python3 -B -c 'import time; print(time.monotonic())')"
-  curl_s3_auth | curl -fsS --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url" \
+  curl_s3_auth | curl -fsS "${CA_ARGS[@]}" --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url" \
     | tee "$mp4_out" | sha256sum | awk '{print $1}' >"$WORKDIR/mp4_sha256"
   t1="$(python3 -B -c 'import time; print(time.monotonic())')"
   python3 -B -c "print(f'{${t1} - ${t0}:.3f}')" >"$WORKDIR/hash_s"
@@ -366,7 +438,7 @@ if [ "$MODE" = "local" ]; then
   write_local_configs; start_local_stack
   CLI_LIVEKIT_URL="http://livekit:7880"; S3_EGRESS_ENDPOINT="http://seaweedfs:8333"; CLI_NET_ARGS=(--network "$NET_NAME")
 else
-  CLI_LIVEKIT_URL="$LIVEKIT_URL"; S3_EGRESS_ENDPOINT="$S3_ENDPOINT"; CLI_NET_ARGS=(--network host)
+  CLI_LIVEKIT_URL="${LIVEKIT_RTC_URL:-$LIVEKIT_URL}"; S3_EGRESS_ENDPOINT="${EGRESS_S3_ENDPOINT:-$S3_ENDPOINT}"; CLI_NET_ARGS=(--network host)
 fi
 
 ( umask 077; printf 'LIVEKIT_URL=%s\nLIVEKIT_API_KEY=%s\nLIVEKIT_API_SECRET=%s\n' "$CLI_LIVEKIT_URL" "$LIVEKIT_API_KEY" "$LIVEKIT_API_SECRET" >"$WORKDIR/lk-cli.env" )
@@ -382,20 +454,23 @@ fi
 ROOM1="measure-room1-${RUN_ID}"; ROOM2="measure-room2-${RUN_ID}"; MP4_KEY="egress/measure/${RUN_ID}.mp4"
 LOAD_TOTAL_S=$((DURATION_SEC + 15))
 
+start_screen_stream
 log "starting Room 1 load-test (${ROOM1}) + 1080p screen-sharer on cpuset ${LOAD_CPUSET}..."
 docker run -d --name "${PREFIX}-room1-load" "${CLI_NET_ARGS[@]}" \
   --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
-  --env-file "$WORKDIR/lk-cli.env" "$IMG_LK_CLI" \
+  --env-file "$WORKDIR/lk-cli.env" "${CA_DOCKER_ARGS[@]}" "$IMG_LK_CLI" \
   perf load-test --room "$ROOM1" --video-publishers 4 --audio-publishers 4 --subscribers 4 \
   --video-resolution high --layout speaker --simulate-speakers --duration "${LOAD_TOTAL_S}s" >/dev/null
 run_screen_sharer "$ROOM1" "${CLI_NET_ARGS[@]}"
 sleep 5
 
 log "starting RoomComposite Egress (${WIDTH}x${HEIGHT}@${FPS}fps, ${VIDEO_BITRATE}kbps, s3://${S3_BUCKET}/${MP4_KEY})..."
+egress_s3_args=(); [ "$OMIT_S3_OVERRIDE" -eq 1 ] && egress_s3_args=(--omit-s3-override)
 EGRESS_ID="$(S3_ACCESS_KEY_ID="${EGRESS_S3_AK:-$S3_ACCESS_KEY_ID}" S3_SECRET_ACCESS_KEY="${EGRESS_S3_SK:-$S3_SECRET_ACCESS_KEY}" \
   python3 -B "$HELPER_PY" start-egress --livekit-url "$LIVEKIT_URL" --room "$ROOM1" \
   --width "$WIDTH" --height "$HEIGHT" --fps "$FPS" --video-bitrate "$VIDEO_BITRATE" --audio-bitrate "$AUDIO_BITRATE" \
-  --filepath "$MP4_KEY" --s3-endpoint "$S3_EGRESS_ENDPOINT" --s3-bucket "$S3_BUCKET" --s3-region "$S3_REGION")"
+  --filepath "$MP4_KEY" --s3-endpoint "$S3_EGRESS_ENDPOINT" --s3-bucket "$S3_BUCKET" --s3-region "$S3_REGION" \
+  "${egress_s3_args[@]}")"
 log "egress started: ${EGRESS_ID}"
 
 wh_args=(); [ -n "$WEBHOOK_URL" ] && wh_args=(--webhook-url "$WEBHOOK_URL")
@@ -411,7 +486,7 @@ if [ "$NO_ROOM2" -eq 0 ] && [ "$ROOM2_DUR" -ge 5 ]; then
   log "starting Room 2 load-test (${ROOM2}) for final ${ROOM2_DUR}s..."
   docker run -d --name "${PREFIX}-room2-load" "${CLI_NET_ARGS[@]}" \
     --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
-    --env-file "$WORKDIR/lk-cli.env" "$IMG_LK_CLI" \
+    --env-file "$WORKDIR/lk-cli.env" "${CA_DOCKER_ARGS[@]}" "$IMG_LK_CLI" \
     perf load-test --room "$ROOM2" --video-publishers 4 --audio-publishers 4 --subscribers 4 \
     --video-resolution high --layout speaker --duration "${ROOM2_DUR}s" >/dev/null
   sleep "$ROOM2_DUR"
@@ -422,6 +497,7 @@ fi
 log "stopping Egress (${EGRESS_ID})..."
 T_STOP0="$(python3 -B -c 'import time; print(time.monotonic())')"
 python3 -B "$HELPER_PY" stop-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" >/dev/null
+EGRESS_STOPPED=1
 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" \
   --states EGRESS_COMPLETE --want-event egress_ended "${wh_args[@]}" --timeout 90 >/dev/null
 T_STOP1="$(python3 -B -c 'import time; print(time.monotonic())')"
@@ -474,4 +550,5 @@ prom_args=(); [ -f "$WORKDIR/prom_metrics.txt" ] && prom_args=(--prom "$WORKDIR/
 
 python3 -B "$HELPER_PY" report --meta "$WORKDIR/run_meta.json" --mp4-json "$WORKDIR/mp4_analysis.json" \
   --samples "$WORKDIR/samples.jsonl" --swap-baseline "$WORKDIR/swap_base.json" \
-  "${prom_args[@]}" --api-latencies "$WORKDIR/api_latencies.txt" --loadtests "${LOADTEST_ARGS[@]}"
+  "${prom_args[@]}" --api-latencies "$WORKDIR/api_latencies.txt" --api-errors "$WORKDIR/api_errors.txt" \
+  --loadtests "${LOADTEST_ARGS[@]}"

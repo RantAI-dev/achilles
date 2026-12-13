@@ -160,9 +160,14 @@ def check_mp4_faststart(path: str) -> dict[str, Any]:
 
 
 def compute_dropped_frames(pts_list: list[float], expected_fps: float) -> dict[str, Any]:
-    """Compute dropped frame count and percentage from video frame PTS gaps (> 1.5 / fps)."""
-    if not pts_list or expected_fps <= 0:
-        return {"actual_frames": len(pts_list), "dropped_frames": 0, "dropped_pct": 0.0}
+    """Compute dropped frame count and percentage from video frame PTS gaps (> 1.5 / fps).
+
+    A recording with no video frames is 100% dropped, never 0%, so an empty MP4 cannot pass.
+    """
+    if not pts_list:
+        return {"actual_frames": 0, "dropped_frames": 0, "dropped_pct": 100.0}
+    if expected_fps <= 0:
+        raise ValueError(f"expected_fps must be positive, got {expected_fps}")
     pts = sorted(pts_list)
     dt_expected = 1.0 / expected_fps
     threshold = 1.5 * dt_expected
@@ -172,7 +177,7 @@ def compute_dropped_frames(pts_list: list[float], expected_fps: float) -> dict[s
         if gap > threshold:
             dropped += max(1, round(gap / dt_expected) - 1)
     total_expected = len(pts) + dropped
-    pct = (dropped / total_expected) * 100.0 if total_expected > 0 else 0.0
+    pct = (dropped / total_expected) * 100.0
     return {"actual_frames": len(pts), "dropped_frames": dropped, "dropped_pct": pct}
 
 
@@ -306,45 +311,121 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
     }
 
 
-def render_report(data: dict[str, Any]) -> tuple[str, bool]:
-    """Evaluate all 7 pass/fail criteria and render Markdown summary + container tables."""
+REQUIRED_CRITERIA = (
+    "packet_loss",
+    "p95_jitter",
+    "dropped_frames",
+    "audio_gaps",
+    "api_p99",
+    "peak_stack_memory",
+    "swap_delta",
+    "range_206",
+)
+
+
+def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
+    """Return True (pass), False (fail) or None (not measured) for each required criterion."""
     pkt_loss = data.get("packet_loss_pct")
     jitter_ms = data.get("p95_jitter_ms")
     drop_pct = data.get("dropped_pct")
     audio_gaps = data.get("audio_gap_count")
     api_p99 = data.get("api_p99_ms")
+    api_errors = int(data.get("api_errors") or 0)
     peak_mem_gb = data.get("peak_stack_gb")
-    swap_pages = data.get("swap_pages_delta", 0)
-    swap_mb = data.get("swap_used_delta_mb", 0.0)
+    swap_pages = data.get("swap_pages_delta")
+    swap_mb = data.get("swap_used_delta_mb")
     stack_swap_mb = data.get("stack_swap_peak_mb")
-    range_206 = bool(data.get("range_206", False))
-    faststart = bool(data.get("faststart", False))
+    range_206 = data.get("range_206")
+
+    if api_errors > 0:
+        api_pass: bool | None = False
+    elif api_p99 is None:
+        api_pass = None
+    else:
+        api_pass = api_p99 <= 250.0
+
+    # With cgroup swap data the stack's own swap decides; host-wide page counters alone do not.
+    swap_pass: bool | None
+    if swap_mb is None or (stack_swap_mb is None and swap_pages is None):
+        swap_pass = None
+    elif stack_swap_mb is not None:
+        swap_pass = stack_swap_mb == 0.0 and swap_mb <= 0.0
+    else:
+        swap_pass = swap_pages == 0 and swap_mb <= 0.0
+
+    return {
+        "packet_loss": None if pkt_loss is None else pkt_loss <= 1.0,
+        "p95_jitter": None if jitter_ms is None else jitter_ms <= 30.0,
+        "dropped_frames": None if drop_pct is None else drop_pct <= 2.0,
+        "audio_gaps": None if audio_gaps is None else audio_gaps == 0,
+        "api_p99": api_pass,
+        "peak_stack_memory": None if peak_mem_gb is None else peak_mem_gb < 6.5,
+        "swap_delta": swap_pass,
+        "range_206": None if range_206 is None else bool(range_206),
+    }
+
+
+def missing_criteria(data: dict[str, Any]) -> list[str]:
+    """Names of the required criteria whose metric was not measured."""
+    return [name for name, value in evaluate_criteria(data).items() if value is None]
+
+
+def verdict_for(criteria: dict[str, bool | None], backup_ok: bool | None) -> str:
+    """PASS only when every required criterion is measured and True; a failed backup is FAIL."""
+    if backup_ok is False or any(value is False for value in criteria.values()):
+        return "FAIL"
+    if any(value is None for value in criteria.values()):
+        return "INCOMPLETE"
+    return "PASS"
+
+
+def render_report(data: dict[str, Any]) -> tuple[str, str]:
+    """Render the Markdown summary and container tables. Returns (markdown, verdict)."""
+    crit = evaluate_criteria(data)
     backup_ok = data.get("backup_ok")
+    pkt_loss = data.get("packet_loss_pct")
+    jitter_ms = data.get("p95_jitter_ms")
+    drop_pct = data.get("dropped_pct")
+    audio_gaps = data.get("audio_gap_count")
+    api_p99 = data.get("api_p99_ms")
+    api_errors = int(data.get("api_errors") or 0)
+    peak_mem_gb = data.get("peak_stack_gb")
+    swap_pages = data.get("swap_pages_delta")
+    swap_mb = data.get("swap_used_delta_mb")
+    stack_swap_mb = data.get("stack_swap_peak_mb")
+    range_206 = data.get("range_206")
+    faststart = bool(data.get("faststart", False))
 
     def pf(cond: bool | None) -> str:
         return "N/A" if cond is None else ("PASS" if cond else "FAIL")
 
-    pkt_pass = (pkt_loss <= 1.0) if pkt_loss is not None else None
-    jit_pass = (jitter_ms <= 30.0) if jitter_ms is not None else None
-    drp_pass = (drop_pct <= 2.0) if drop_pct is not None else None
-    aud_pass = (audio_gaps == 0) if audio_gaps is not None else None
-    api_pass = (api_p99 <= 250.0) if api_p99 is not None else None
-    mem_pass = (peak_mem_gb < 6.5) if peak_mem_gb is not None else None
-    swp_pass = (stack_swap_mb == 0.0 and swap_mb <= 0.0) if stack_swap_mb is not None else (swap_pages == 0 and swap_mb <= 0.0)
-    swp_label = f"stack {stack_swap_mb:.1f} MiB (host +{swap_mb:.1f} MiB, {swap_pages} pages)" if stack_swap_mb is not None else f"{swap_mb:.1f} MiB ({swap_pages} pages)"
-    rng_pass = range_206
+    pages_txt = "n/a" if swap_pages is None else str(swap_pages)
+    if swap_mb is None:
+        swp_label = "N/A"
+    elif stack_swap_mb is not None:
+        swp_label = f"stack {stack_swap_mb:.1f} MiB (host +{swap_mb:.1f} MiB, {pages_txt} pages)"
+    else:
+        swp_label = f"{swap_mb:.1f} MiB ({pages_txt} pages)"
+
+    api_txt = (
+        f"{api_p99:.1f} ms (p50 {data.get('api_p50_ms', 0.0):.1f} / p95 {data.get('api_p95_ms', 0.0):.1f})"
+        if api_p99 is not None else "N/A"
+    )
+    if api_errors > 0:
+        api_txt += f" (errors: {api_errors})"
+    r206_txt = "N/A" if range_206 is None else ("yes" if range_206 else "no")
 
     rows = [
-        ("Packet loss", f"{pkt_loss:.2f}% (sub: {data.get('sub_loss_str', 'n/a')}, srv: {data.get('srv_loss_str', 'n/a')})" if pkt_loss is not None else "N/A", "<= 1.0%", pf(pkt_pass)),
-        ("p95 jitter", f"{jitter_ms:.2f} ms" if jitter_ms is not None else "N/A", "<= 30 ms", pf(jit_pass)),
-        ("Dropped frames", f"{drop_pct:.2f}% ({data.get('dropped_frames', 0)}/{data.get('actual_frames', 0)})" if drop_pct is not None else "N/A", "<= 2.0%", pf(drp_pass)),
-        ("Audio gaps (>=100ms)", f"{audio_gaps} (max {data.get('audio_max_gap_ms', 0.0):.0f} ms)" if audio_gaps is not None else "N/A", "0", pf(aud_pass)),
-        ("API p99", f"{api_p99:.1f} ms (p50 {data.get('api_p50_ms', 0.0):.1f} / p95 {data.get('api_p95_ms', 0.0):.1f})" if api_p99 is not None else "N/A", "<= 250 ms", pf(api_pass)),
-        ("Peak stack memory", f"{peak_mem_gb:.2f} GB (cap {data.get('stack_mem_gb', 8)} GB)" if peak_mem_gb is not None else "N/A", "< 6.5 GB", pf(mem_pass)),
-        ("Swap delta", swp_label, "0", pf(swp_pass)),
+        ("Packet loss", f"{pkt_loss:.2f}% (sub: {data.get('sub_loss_str', 'n/a')}, srv: {data.get('srv_loss_str', 'n/a')})" if pkt_loss is not None else "N/A", "<= 1.0%", pf(crit["packet_loss"])),
+        ("p95 jitter", f"{jitter_ms:.2f} ms" if jitter_ms is not None else "N/A", "<= 30 ms", pf(crit["p95_jitter"])),
+        ("Dropped frames", f"{drop_pct:.2f}% ({data.get('dropped_frames', 0)}/{data.get('actual_frames', 0)})" if drop_pct is not None else "N/A", "<= 2.0%", pf(crit["dropped_frames"])),
+        ("Audio gaps (>=100ms)", f"{audio_gaps} (max {data.get('audio_max_gap_ms', 0.0):.0f} ms)" if audio_gaps is not None else "N/A", "0", pf(crit["audio_gaps"])),
+        ("API p99", api_txt, "<= 250 ms, 0 errors", pf(crit["api_p99"])),
+        ("Peak stack memory", f"{peak_mem_gb:.2f} GB (cap {data.get('stack_mem_gb', 8)} GB)" if peak_mem_gb is not None else "N/A", "< 6.5 GB", pf(crit["peak_stack_memory"])),
+        ("Swap delta", swp_label, "0", pf(crit["swap_delta"])),
         ("MP4 size & bitrate", f"{data.get('size_mb', 0.0):.2f} MB / {data.get('bitrate_kbps', 0.0):.0f} kbps ({data.get('duration_s', 0.0):.1f}s)", "info", "INFO"),
         ("Stop+upload / hash+backup time", f"stop+upload {data.get('stop_upload_s', 0.0):.1f}s / hash {data.get('hash_s', 0.0):.1f}s / backup {data.get('backup_s', 0.0):.1f}s ({'ok' if backup_ok else 'skipped' if backup_ok is None else 'FAIL'})", "info", "INFO" if backup_ok in (True, None) else "FAIL"),
-        ("Range 206 / faststart", f"HTTP 206={'yes' if range_206 else 'no'} / moov-first={'yes' if faststart else 'no'}", "206=yes (faststart info)", pf(rng_pass)),
+        ("Range 206 / faststart", f"HTTP 206={r206_txt} / moov-first={'yes' if faststart else 'no'}", "206=yes (faststart info)", pf(crit["range_206"])),
     ]
 
     lines = ["| Metric | Measured | Limit | Status |", "|---|---|---|---|"]
@@ -365,6 +446,4 @@ def render_report(data: dict[str, Any]) -> tuple[str, bool]:
             lines.append(f"| {name} | {pm:.1f} | {lm} | {ac:.1f}% | {pc:.1f}% | {tp} | {tms:.1f} |")
         lines.append(f"| **TOTAL** | **{tot_mem:.1f}** | **{tot_lim}** | **{tot_avg:.1f}%** | **{tot_peak:.1f}%** | **{tot_tp}** | **{tot_tms:.1f}** |")
 
-    checks = [pkt_pass, jit_pass, drp_pass, aud_pass, api_pass, mem_pass, swp_pass]
-    all_pass = all(c is True for c in checks if c is not None) and rng_pass and (backup_ok is not False)
-    return "\n".join(lines), all_pass
+    return "\n".join(lines), verdict_for(crit, backup_ok)

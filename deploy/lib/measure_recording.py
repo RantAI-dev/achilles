@@ -11,6 +11,8 @@ import hmac
 import json
 import os
 import re
+import signal
+import socket
 import subprocess
 import sys
 import time
@@ -21,6 +23,7 @@ from typing import Any
 
 from measure_recording_metrics import (
     analyze_mp4_file,
+    missing_criteria,
     parse_loadtest_output,
     parse_prometheus_metrics,
     percentile,
@@ -94,8 +97,19 @@ def cmd_jwt(args: argparse.Namespace) -> int:
 
 def cmd_start_egress(args: argparse.Namespace) -> int:
     key, secret = _require_env("LIVEKIT_API_KEY"), _require_env("LIVEKIT_API_SECRET")
-    s3_ak, s3_sk = _require_env("S3_ACCESS_KEY_ID"), _require_env("S3_SECRET_ACCESS_KEY")
     token = sign_livekit_jwt(key, secret, {"roomRecord": True, "roomAdmin": True, "room": args.room})
+    file_output: dict[str, Any] = {"file_type": "MP4", "filepath": args.filepath, "disable_manifest": True}
+    if not args.omit_s3_override:
+        # Without an override, LiveKit Egress writes with its own storage.s3 from its config file.
+        s3_ak, s3_sk = _require_env("S3_ACCESS_KEY_ID"), _require_env("S3_SECRET_ACCESS_KEY")
+        file_output["s3"] = {
+            "access_key": s3_ak,
+            "secret": s3_sk,
+            "region": args.s3_region,
+            "endpoint": args.s3_endpoint,
+            "bucket": args.s3_bucket,
+            "force_path_style": True,
+        }
     payload = {
         "room_name": args.room,
         "layout": "speaker",
@@ -110,21 +124,7 @@ def cmd_start_egress(args: argparse.Namespace) -> int:
             "audio_codec": "AAC",
             "audio_bitrate": args.audio_bitrate,
         },
-        "file_outputs": [
-            {
-                "file_type": "MP4",
-                "filepath": args.filepath,
-                "disable_manifest": True,
-                "s3": {
-                    "access_key": s3_ak,
-                    "secret": s3_sk,
-                    "region": args.s3_region,
-                    "endpoint": args.s3_endpoint,
-                    "bucket": args.s3_bucket,
-                    "force_path_style": True,
-                },
-            }
-        ],
+        "file_outputs": [file_output],
     }
     res = twirp_call(args.livekit_url, "livekit.Egress/StartRoomCompositeEgress", payload, token)
     egress_id = res.get("egress_id") or res.get("egressId") or ""
@@ -275,6 +275,82 @@ def cmd_sample_loop(args: argparse.Namespace) -> int:
     return 0
 
 
+STREAM_CHUNK_BYTES = 64 * 1024
+
+
+def _send_chunk(conn: socket.socket, payload: memoryview, stop_file: str) -> bool:
+    """Send one chunk in full. Return False if the stop file appears first."""
+    conn.settimeout(0.5)
+    while len(payload):
+        if os.path.exists(stop_file):
+            return False
+        try:
+            sent = conn.send(payload)
+        except socket.timeout:
+            continue
+        payload = payload[sent:]
+    return True
+
+
+def _stream_h264(conn: socket.socket, data: bytes, stop_file: str) -> None:
+    """Send the Annex-B file again and again until the stop file appears or the reader disconnects.
+
+    livekit-cli reads the socket at its own --fps pace, so send() waits for it and the stream never
+    runs ahead of the reader. A reader that goes away raises BrokenPipeError or ConnectionResetError,
+    both OSError subclasses; the caller then goes back to accepting connections.
+    """
+    view = memoryview(data)
+    try:
+        while not os.path.exists(stop_file):
+            for off in range(0, len(view), STREAM_CHUNK_BYTES):
+                if not _send_chunk(conn, view[off:off + STREAM_CHUNK_BYTES], stop_file):
+                    return
+    except OSError:
+        return
+
+
+def _exit_on_term(signum: int, frame: Any) -> None:
+    raise SystemExit(0)
+
+
+def cmd_stream_h264_loop(args: argparse.Namespace) -> int:
+    """Serve a looping H.264 stream on a Unix socket for `lk room join --publish h264://<socket>`."""
+    data = Path(args.file).read_bytes()
+    if not data:
+        raise RuntimeError(f"empty H.264 file: {args.file}")
+    signal.signal(signal.SIGTERM, _exit_on_term)
+    try:
+        os.unlink(args.socket)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        # A 0o111 umask makes bind create the socket file as 0o666, so there is no window where
+        # livekit-cli (uid 65534 in its own container) sees it with the wrong mode.
+        old_umask = os.umask(0o111)
+        try:
+            srv.bind(args.socket)
+        finally:
+            os.umask(old_umask)
+        os.chmod(args.socket, 0o666)
+        srv.listen(4)
+        srv.settimeout(0.5)
+        while not os.path.exists(args.stop_file):
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                _stream_h264(conn, data, args.stop_file)
+    finally:
+        srv.close()
+        try:
+            os.unlink(args.socket)
+        except FileNotFoundError:
+            pass
+    return 0
+
+
 def cmd_analyze_mp4(args: argparse.Namespace) -> int:
     print(json.dumps(analyze_mp4_file(args.mp4, args.fps)))
     return 0
@@ -305,6 +381,8 @@ def cmd_report(args: argparse.Namespace) -> int:
                 except ValueError:
                     pass
 
+    api_errors = _count_nonempty_lines(args.api_errors) if args.api_errors and os.path.exists(args.api_errors) else 0
+
     swap_base = json.loads(Path(args.swap_baseline).read_text(encoding="utf-8")) if args.swap_baseline and os.path.exists(args.swap_baseline) else {"swap_pages": 0, "swap_used_kb": 0}
     sample_summary = summarize_samples(args.samples, swap_base, meta.get("limits_mb", {}))
 
@@ -321,6 +399,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         "api_p50_ms": percentile(latencies, 50.0),
         "api_p95_ms": percentile(latencies, 95.0),
         "api_p99_ms": percentile(latencies, 99.0),
+        "api_errors": api_errors,
         "peak_stack_gb": sample_summary["peak_stack_gb"] if sample_summary["containers"] else None,
         "stack_mem_gb": meta.get("stack_mem_gb", 8),
         "swap_pages_delta": sample_summary["swap_pages_delta"],
@@ -333,15 +412,25 @@ def cmd_report(args: argparse.Namespace) -> int:
         "hash_s": meta.get("hash_s", 0.0),
         "backup_s": meta.get("backup_s", 0.0),
         "backup_ok": meta.get("backup_ok"),
-        "range_206": meta.get("range_206", False),
+        "range_206": meta.get("range_206"),
         "faststart": mp4["faststart"],
         "containers": sample_summary["containers"],
     }
-    md, all_pass = render_report(report_data)
+    md, verdict = render_report(report_data)
     print(md)
     print()
-    print(f"Recommendation: {'PASS (stay on 4 CPU)' if all_pass else 'FAIL (thresholds exceeded; evaluate 8 CPU)'}")
+    if verdict == "PASS":
+        print("Recommendation: PASS (stay on 4 CPU)")
+    elif verdict == "FAIL":
+        print("Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)")
+    else:
+        missing = ", ".join(missing_criteria(report_data))
+        print(f"Recommendation: INCOMPLETE (missing metrics: {missing}; cannot claim PASS)")
     return 0
+
+
+def _count_nonempty_lines(path: str) -> int:
+    return sum(1 for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -353,6 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, kw in [("--livekit-url", {}), ("--room", {}), ("--width", {"type": int}), ("--height", {"type": int}), ("--fps", {"type": int}), ("--video-bitrate", {"type": int}), ("--audio-bitrate", {"type": int}), ("--filepath", {}), ("--s3-endpoint", {}), ("--s3-bucket", {})]:
         ps.add_argument(name, required=True, **kw)
     ps.add_argument("--s3-region", default="us-east-1")
+    ps.add_argument("--omit-s3-override", action="store_true")
     pst = sub.add_parser("stop-egress")
     pst.add_argument("--livekit-url", required=True); pst.add_argument("--egress-id", required=True)
     pw = sub.add_parser("wait-egress")
@@ -364,19 +454,27 @@ def build_parser() -> argparse.ArgumentParser:
     psl.add_argument("--containers", required=True); psl.add_argument("--output", required=True)
     psl.add_argument("--swap-baseline", required=True); psl.add_argument("--stop-file", required=True)
     psl.add_argument("--interval", type=float, default=5.0)
+    pstream = sub.add_parser("stream-h264-loop")
+    pstream.add_argument("--file", required=True); pstream.add_argument("--socket", required=True)
+    pstream.add_argument("--stop-file", required=True)
     pa = sub.add_parser("analyze-mp4")
     pa.add_argument("--mp4", required=True); pa.add_argument("--fps", type=float, required=True)
     pr = sub.add_parser("report")
     pr.add_argument("--meta", required=True); pr.add_argument("--mp4-json", required=True)
     pr.add_argument("--samples", default=""); pr.add_argument("--swap-baseline", default="")
     pr.add_argument("--prom", default=""); pr.add_argument("--api-latencies", default="")
+    pr.add_argument("--api-errors", default="")
     pr.add_argument("--loadtests", nargs="*", default=[])
     return p
 
 
 def main() -> int:
     args = build_parser().parse_args()
-    dispatch = {"jwt": cmd_jwt, "start-egress": cmd_start_egress, "stop-egress": cmd_stop_egress, "wait-egress": cmd_wait_egress, "sample-loop": cmd_sample_loop, "analyze-mp4": cmd_analyze_mp4, "report": cmd_report}
+    dispatch = {
+        "jwt": cmd_jwt, "start-egress": cmd_start_egress, "stop-egress": cmd_stop_egress,
+        "wait-egress": cmd_wait_egress, "sample-loop": cmd_sample_loop, "stream-h264-loop": cmd_stream_h264_loop,
+        "analyze-mp4": cmd_analyze_mp4, "report": cmd_report,
+    }
     try:
         return dispatch[args.cmd](args)
     except Exception as exc:

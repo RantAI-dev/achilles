@@ -34,6 +34,13 @@ run_case() {
   [ "$case_ok" -eq 1 ] && passed=$((passed + 1))
 }
 
+# Dry-run runs with no inherited ACHILLES_* or S3_* variables, so the host shell cannot change a result.
+dry_run() {
+  env -u ACHILLES_EGRESS_S3_ACCESS_KEY_ID -u ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY \
+    -u ACHILLES_S3_REGION -u S3_REGION -u LIVEKIT_API_KEY -u LIVEKIT_API_SECRET \
+    PATH="$FAKE_BIN:$PATH" bash "$SCRIPT" --dry-run "$@" 2>&1
+}
+
 case_help() {
   local out rc=0
   out="$(PATH="$FAKE_BIN:$PATH" bash "$SCRIPT" --help 2>&1)" || rc=$?
@@ -44,11 +51,15 @@ case_help() {
   assert_contains "$out" "Recording video bitrate in kbps (default: 1200)"
   assert_contains "$out" "Egress container CPU limit (default: 2.5)"
   assert_contains "$out" "--dry-run"
+  assert_contains "$out" "--livekit-rtc-url"
+  assert_contains "$out" "--egress-s3-endpoint"
+  assert_contains "$out" "--ca-cert"
+  assert_contains "$out" "--keep-s3-object"
 }
 
 case_dry_run_local() {
   local out rc=0
-  out="$(PATH="$FAKE_BIN:$PATH" bash "$SCRIPT" --dry-run --duration 15m 2>&1)" || rc=$?
+  out="$(dry_run --duration 15m)" || rc=$?
   assert_eq "$rc" "0" "--dry-run exit code"
   assert_contains "$out" "Mode:              local"
   assert_contains "$out" "Duration:          15m (900s)"
@@ -60,13 +71,53 @@ case_dry_run_local() {
 
 case_dry_run_target() {
   local out rc=0
-  out="$(PATH="$FAKE_BIN:$PATH" bash "$SCRIPT" --dry-run --mode target \
+  out="$(dry_run --mode target \
     --livekit-url https://lk.example:8443 --s3-endpoint https://s3.example:8444 --s3-bucket achilles-stg \
-    --api-url https://app.example:8443/ready --duration 10m 2>&1)" || rc=$?
+    --api-url https://app.example:8443/ready --duration 10m)" || rc=$?
   assert_eq "$rc" "0" "target --dry-run exit code"
   assert_contains "$out" "Mode:              target"
   assert_contains "$out" "Target LiveKit:    https://lk.example:8443"
   assert_contains "$out" "Target S3:         https://s3.example:8444/achilles-stg"
+  assert_contains "$out" "Target RTC URL:    https://lk.example:8443 (livekit-cli clients)"
+  assert_contains "$out" "Keep S3 object:    no"
+  assert_contains "$out" "CA certificate:    <system roots>"
+}
+
+case_dry_run_target_egress_s3() {
+  local out envf
+  envf="$TMPDIR_TEST/egress-scoped.env"
+  printf 'ACHILLES_EGRESS_S3_ACCESS_KEY_ID=egress-ak\nACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=egress-sk\n' >"$envf"
+  local target=(--mode target --livekit-url https://lk.example:8443 --s3-endpoint https://s3.example:8444 --s3-bucket achilles-stg)
+  # No scoped key and no egress endpoint: the S3 override is omitted, so LiveKit's storage.s3 writes.
+  out="$(dry_run "${target[@]}")"
+  assert_contains "$out" "Egress S3:         omitted (LiveKit uses its own storage.s3)"
+  # A scoped key from the env file keeps the override, with the scoped key.
+  out="$(dry_run "${target[@]}" --env-file "$envf")"
+  assert_contains "$out" "Egress S3:         https://s3.example:8444 (scoped key)"
+  # An explicit egress endpoint keeps the override too, with the admin key.
+  out="$(dry_run "${target[@]}" --egress-s3-endpoint https://egress-s3.example:8444)"
+  assert_contains "$out" "Egress S3:         https://egress-s3.example:8444 (admin key)"
+  # Keep-S3-object and the CA certificate are shown as resolved.
+  local ca="$TMPDIR_TEST/root.crt"
+  printf 'not-a-real-cert\n' >"$ca"
+  out="$(dry_run "${target[@]}" --keep-s3-object --ca-cert "$ca")"
+  assert_contains "$out" "CA certificate:    $(realpath "$ca")"
+  assert_contains "$out" "Keep S3 object:    yes"
+}
+
+case_env_file_region() {
+  local envf out
+  envf="$TMPDIR_TEST/region.env"
+  printf 'ACHILLES_S3_REGION=ap-southeast-3\n' >"$envf"
+  local target=(--mode target --livekit-url https://lk.example:8443 --s3-endpoint https://s3.example:8444 --s3-bucket achilles-stg)
+  # The default of us-east-1 must not shadow ACHILLES_S3_REGION from --env-file.
+  out="$(dry_run "${target[@]}" --env-file "$envf")"
+  assert_contains "$out" "(region: ap-southeast-3)"
+  out="$(dry_run "${target[@]}")"
+  assert_contains "$out" "(region: us-east-1)"
+  # A region exported in the shell still wins over the default.
+  out="$(env -u ACHILLES_S3_REGION PATH="$FAKE_BIN:$PATH" S3_REGION=eu-west-1 bash "$SCRIPT" --dry-run "${target[@]}" 2>&1)"
+  assert_contains "$out" "(region: eu-west-1)"
 }
 
 expect_bad_args() {
@@ -86,6 +137,10 @@ case_invalid_args() {
   expect_bad_args "bad egress-cap-drop" --egress-cap-drop maybe
   expect_bad_args "memory budget exceeded" --stack-mem-gb 4
   expect_bad_args "target missing urls" --mode target
+  expect_bad_args "rtc url in local mode" --livekit-rtc-url https://lk.example:8443
+  expect_bad_args "egress s3 endpoint in local mode" --egress-s3-endpoint https://s3.example:8444
+  expect_bad_args "keep s3 object in local mode" --keep-s3-object
+  expect_bad_args "unreadable ca cert" --ca-cert "$TMPDIR_TEST/no-such-root.crt"
 }
 
 case_python_metrics_and_report() {
@@ -210,14 +265,14 @@ base_data = {
     "stop_upload_s": 1.8, "hash_s": 0.3, "backup_s": 2.4, "backup_ok": True,
     "range_206": True, "faststart": True, "containers": summary["containers"],
 }
-md_pass, ok_pass = m.render_report(base_data)
-assert ok_pass is True, md_pass
+md_pass, verdict_pass = m.render_report(base_data)
+assert verdict_pass == "PASS", md_pass
 for expected in ("| Packet loss |", "| p95 jitter |", "| Dropped frames |", "| Audio gaps (>=100ms) |", "| API p99 |", "| Peak stack memory |", "| Swap delta |", "| **TOTAL** |"):
     assert expected in md_pass, f"missing {expected}"
 
 fail_data = dict(base_data, p95_jitter_ms=34.5, peak_stack_gb=6.9, swap_pages_delta=4, audio_gap_count=1)
-md_fail, ok_fail = m.render_report(fail_data)
-assert ok_fail is False
+md_fail, verdict_fail = m.render_report(fail_data)
+assert verdict_fail == "FAIL"
 assert md_fail.count("| FAIL |") >= 4, md_fail
 PY
   assert_eq "$rc" "0" "python metrics & report unit tests"
@@ -228,34 +283,412 @@ case_swap_criterion() {
   PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
 import measure_recording_metrics as m
 
+# Every other required criterion passes, so only the swap criterion decides each verdict.
+def passing(**overrides):
+    data = {
+        "packet_loss_pct": 0.1, "sub_loss_str": "0.10%", "srv_loss_str": "n/a",
+        "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "dropped_frames": 0, "actual_frames": 1200,
+        "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8,
+        "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "range_206": True, "backup_ok": True,
+    }
+    data.update(overrides)
+    return data
+
 # With cgroup swap data available, the stack's own swap decides the pass: host-wide
 # page counters (pswpin+pswpout) moving without the stack swapping must not fail it.
-ok = m.render_report({
-    "stack_swap_peak_mb": 0.0, "swap_pages_delta": 1234, "swap_used_delta_mb": 0.0,
-    "range_206": True, "backup_ok": True,
-})
-assert ok[1] is True, ok[0]
+ok = m.render_report(passing(stack_swap_peak_mb=0.0, swap_pages_delta=1234, swap_used_delta_mb=0.0))
+assert ok[1] == "PASS", ok[0]
 assert "| Swap delta |" in ok[0], ok[0]
 assert "stack 0.0 MiB (host +0.0 MiB, 1234 pages)" in ok[0], ok[0]
 assert "| FAIL |" not in ok[0], ok[0]
 
 # Stack swap above zero fails the run even with no host-wide swap movement.
-bad = m.render_report({
-    "stack_swap_peak_mb": 4.5, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
-    "range_206": True, "backup_ok": True,
-})
-assert bad[1] is False, bad[0]
+bad = m.render_report(passing(stack_swap_peak_mb=4.5, swap_pages_delta=0, swap_used_delta_mb=0.0))
+assert bad[1] == "FAIL", bad[0]
 assert bad[0].count("| FAIL |") == 1, bad[0]
 PY
   assert_eq "$rc" "0" "swap criterion unit test"
 }
 
+case_verdict_never_pass_when_unmeasured() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+import measure_recording_metrics as m
+
+REQUIRED = ["packet_loss", "p95_jitter", "dropped_frames", "audio_gaps", "api_p99", "peak_stack_memory", "swap_delta", "range_206"]
+
+# Nothing measured: the verdict is INCOMPLETE, never PASS, and every criterion is named as missing.
+md, verdict = m.render_report({})
+assert verdict == "INCOMPLETE", md
+assert m.missing_criteria({}) == REQUIRED, m.missing_criteria({})
+
+all_none = {
+    "packet_loss_pct": None, "p95_jitter_ms": None, "dropped_pct": None, "audio_gap_count": None,
+    "api_p99_ms": None, "peak_stack_gb": None, "swap_pages_delta": None, "swap_used_delta_mb": None,
+    "range_206": None, "backup_ok": None,
+}
+md_none, verdict_none = m.render_report(all_none)
+assert verdict_none == "INCOMPLETE", md_none
+assert "| N/A |" in md_none, md_none
+
+# A failed backup is FAIL even when every measured criterion passes.
+md_b, verdict_b = m.render_report({
+    "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "audio_gap_count": 0,
+    "api_p99_ms": 42.0, "peak_stack_gb": 2.8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+    "range_206": True, "backup_ok": False,
+})
+assert verdict_b == "FAIL", md_b
+PY
+  assert_eq "$rc" "0" "unmeasured metrics never pass"
+}
+
+case_zero_video_frames_fail() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+import measure_recording_metrics as m
+
+# An MP4 with no video frames is 100% dropped, not 0%: it must fail, never pass.
+drops = m.compute_dropped_frames([], 20.0)
+assert drops == {"actual_frames": 0, "dropped_frames": 0, "dropped_pct": 100.0}, drops
+
+md, verdict = m.render_report({
+    "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": drops["dropped_pct"],
+    "dropped_frames": 0, "actual_frames": 0, "audio_gap_count": 0, "api_p99_ms": 42.0,
+    "peak_stack_gb": 2.8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0, "range_206": True, "backup_ok": True,
+})
+assert verdict == "FAIL", md
+assert "| Dropped frames | 100.00% (0/0) | <= 2.0% | FAIL |" in md, md
+
+try:
+    m.compute_dropped_frames([0.0, 0.04], 0.0)
+except ValueError:
+    pass
+else:
+    raise AssertionError("non-positive fps must be rejected, not reported as 0%")
+PY
+  assert_eq "$rc" "0" "zero video frames fail the run"
+}
+
+case_api_errors_fail_p99() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+import measure_recording_metrics as m
+
+def passing(**overrides):
+    data = {
+        "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "dropped_frames": 0,
+        "actual_frames": 1200, "audio_gap_count": 0, "api_p50_ms": 5.0, "api_p95_ms": 15.0,
+        "api_p99_ms": 42.0, "peak_stack_gb": 2.8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "range_206": True, "backup_ok": True,
+    }
+    data.update(overrides)
+    return data
+
+assert m.render_report(passing())[1] == "PASS"
+
+# A probe that failed (non-2xx or curl error) fails API p99 even when the latencies are fine.
+md, verdict = m.render_report(passing(api_errors=2))
+assert verdict == "FAIL", md
+assert "| API p99 | 42.0 ms (p50 5.0 / p95 15.0) (errors: 2) | <= 250 ms, 0 errors | FAIL |" in md, md
+
+md_only, verdict_only = m.render_report(passing(api_p99_ms=None, api_errors=1))
+assert verdict_only == "FAIL", md_only
+assert "| API p99 | N/A (errors: 1) |" in md_only, md_only
+
+md_slow, verdict_slow = m.render_report(passing(api_p99_ms=251.0))
+assert verdict_slow == "FAIL", md_slow
+PY
+  assert_eq "$rc" "0" "api errors fail the API criterion"
+}
+
+case_report_recommendation() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import argparse
+import contextlib
+import io
+import json
+import sys
+from pathlib import Path
+
+import measure_recording as cli
+
+tmp = Path(sys.argv[1])
+PROM = """
+livekit_jitter_us_bucket{direction="incoming",type="VIDEO",le="1000"} 20
+livekit_jitter_us_bucket{direction="incoming",type="VIDEO",le="10000"} 45
+livekit_jitter_us_bucket{direction="incoming",type="VIDEO",le="30000"} 50
+livekit_jitter_us_bucket{direction="incoming",type="VIDEO",le="+Inf"} 50
+livekit_packet_loss_total{direction="incoming"} 0
+livekit_packet_total{direction="incoming"} 1000
+"""
+LOADTEST = "│ Total  │ 2/2    │ 1.2Mbps │ 0 (0%)          │ 0     │\n"
+SAMPLE = {"ts": 100.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0},
+          "containers": {"c-eg": {"mem_bytes": 1024**3, "usage_usec": 1000, "nr_throttled": 0, "throttled_usec": 0}}}
+
+def run(name, *, prom, containers, api_errors):
+    d = tmp / name
+    d.mkdir()
+    meta = d / "meta.json"
+    meta.write_text(json.dumps({"run_id": name, "mode": "local", "stack_mem_gb": 8, "stop_upload_s": 1.0,
+                                "hash_s": 0.5, "backup_s": 2.0, "backup_ok": True, "range_206": True,
+                                "limits_mb": {"c-eg": 2560}}))
+    mp4 = d / "mp4.json"
+    mp4.write_text(json.dumps({"size_mb": 12.0, "duration_s": 60.0, "bitrate_kbps": 1500.0, "actual_frames": 1200,
+                               "dropped_frames": 0, "dropped_pct": 0.0, "audio_gap_count": 0,
+                               "audio_max_gap_ms": 0.0, "faststart": True, "boxes": []}))
+    samples = d / "samples.jsonl"
+    samples.write_text(json.dumps(SAMPLE) + "\n" if containers else "")
+    swap = d / "swap.json"
+    swap.write_text(json.dumps({"swap_pages": 0, "swap_used_kb": 0}))
+    lat = d / "lat.txt"
+    lat.write_text("10.0\n20.0\n30.0\n")
+    errs = d / "errs.txt"
+    errs.write_text("1\n" * api_errors)
+    prom_path = d / "prom.txt"
+    prom_path.write_text(PROM)
+    lt = d / "loadtest.out"
+    lt.write_text(LOADTEST)
+    ns = argparse.Namespace(meta=str(meta), mp4_json=str(mp4), samples=str(samples), swap_baseline=str(swap),
+                            prom=str(prom_path) if prom else "", api_latencies=str(lat), api_errors=str(errs),
+                            loadtests=[str(lt)])
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert cli.cmd_report(ns) == 0
+    return buf.getvalue().strip().splitlines()
+
+lines = run("pass", prom=True, containers=True, api_errors=0)
+assert lines[-1] == "Recommendation: PASS (stay on 4 CPU)", lines[-1]
+
+lines = run("fail", prom=True, containers=True, api_errors=2)
+assert lines[-1] == "Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)", lines[-1]
+assert any("(errors: 2)" in line for line in lines), lines
+
+lines = run("incomplete", prom=False, containers=False, api_errors=0)
+assert lines[-1] == ("Recommendation: INCOMPLETE (missing metrics: p95_jitter, peak_stack_memory; "
+                     "cannot claim PASS)"), lines[-1]
+PY
+  assert_eq "$rc" "0" "report recommendation line"
+}
+
+case_start_egress_s3_override() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+import argparse
+import contextlib
+import io
+import os
+
+import measure_recording as cli
+
+sent = []
+
+def fake_twirp(base_url, method, body, token, timeout=20.0):
+    sent.append(body)
+    return {"egress_id": "EG_test"}
+
+cli.twirp_call = fake_twirp
+os.environ["LIVEKIT_API_KEY"] = "key"
+os.environ["LIVEKIT_API_SECRET"] = "secret"
+
+def args(omit):
+    return argparse.Namespace(livekit_url="https://lk.example", room="room", width=1280, height=720, fps=20,
+                              video_bitrate=1200, audio_bitrate=128, filepath="egress/measure/run.mp4",
+                              s3_endpoint="https://s3.example:8444", s3_bucket="achilles-stg",
+                              s3_region="ap-southeast-3", omit_s3_override=omit)
+
+# Omitted override: the request carries no s3 block and needs no admin S3 credentials.
+os.environ.pop("S3_ACCESS_KEY_ID", None)
+os.environ.pop("S3_SECRET_ACCESS_KEY", None)
+with contextlib.redirect_stdout(io.StringIO()) as out:
+    assert cli.cmd_start_egress(args(True)) == 0
+assert out.getvalue().strip() == "EG_test", out.getvalue()
+file_output = sent[-1]["file_outputs"][0]
+assert "s3" not in file_output, file_output
+assert file_output["filepath"] == "egress/measure/run.mp4" and file_output["disable_manifest"] is True, file_output
+
+# Explicit override: the request carries the S3 block with the given endpoint, bucket and region.
+os.environ["S3_ACCESS_KEY_ID"] = "ak"
+os.environ["S3_SECRET_ACCESS_KEY"] = "sk"
+with contextlib.redirect_stdout(io.StringIO()):
+    assert cli.cmd_start_egress(args(False)) == 0
+s3 = sent[-1]["file_outputs"][0]["s3"]
+assert s3["endpoint"] == "https://s3.example:8444" and s3["bucket"] == "achilles-stg", s3
+assert s3["region"] == "ap-southeast-3" and s3["access_key"] == "ak", s3
+PY
+  assert_eq "$rc" "0" "start-egress S3 override"
+}
+
+wait_for_socket() {
+  local sock="$1" tries=0
+  while [ ! -S "$sock" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 50 ] || return 1
+    sleep 0.1
+  done
+}
+
+case_stream_h264_loop() {
+  local dir="$TMPDIR_TEST/stream" sock stop fixture pid srv_rc rc=0 out tries=0
+  mkdir -p "$dir"
+  sock="$dir/screen.sock"; stop="$dir/stop"; fixture="$dir/screen.h264"
+  # 150001 bytes with a period of 251: 64 KiB chunks end mid-period, and the last chunk is short.
+  python3 -B -c 'import sys; sys.stdout.buffer.write(bytes(i % 251 for i in range(150001)))' >"$fixture"
+  # A stale regular file where the socket goes: the helper must replace it.
+  : >"$sock"
+
+  python3 -B "$LIB_DIR/measure_recording.py" stream-h264-loop --file "$fixture" --socket "$sock" --stop-file "$stop" &
+  pid=$!
+  if ! wait_for_socket "$sock"; then
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+    fail "socket never appeared at $sock"
+    return
+  fi
+
+  # The client reads more than 3x the file length over one connection, and the bytes repeat the file exactly.
+  out="$(python3 -B - "$sock" "$stop" "$fixture" <<'PY' 2>&1
+import os
+import socket
+import sys
+from pathlib import Path
+
+sock_path, stop_path, fixture_path = sys.argv[1:4]
+payload = Path(fixture_path).read_bytes()
+want = 3 * len(payload) + 1
+mode = os.stat(sock_path).st_mode & 0o777
+if mode != 0o666:
+    sys.exit(f"socket mode is {oct(mode)}, want 0o666 so livekit-cli (uid 65534) can connect")
+c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+c.settimeout(5)
+c.connect(sock_path)
+got = bytearray()
+while len(got) < want:
+    chunk = c.recv(65536)
+    if not chunk:
+        sys.exit(f"stream ended after {len(got)} bytes, want more than {want - 1}")
+    got += chunk
+if bytes(got) != (payload * (len(got) // len(payload) + 1))[: len(got)]:
+    sys.exit("stream bytes are not the fixture repeated")
+# Touching the stop file ends the stream: the server closes the connection, so read until EOF.
+Path(stop_path).touch()
+tail = 0
+while True:
+    chunk = c.recv(65536)
+    if not chunk:
+        break
+    tail += len(chunk)
+print(f"read={len(got)} tail={tail}")
+PY
+  )" || rc=$?
+  assert_eq "$rc" "0" "stream client exit code: $out"
+  assert_contains "$out" "read="
+
+  while kill -0 "$pid" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 50 ]; then kill -9 "$pid" 2>/dev/null; fail "stream helper still running 5s after the stop file"; break; fi
+    sleep 0.1
+  done
+  wait "$pid" && srv_rc=0 || srv_rc=$?
+  assert_eq "$srv_rc" "0" "stream helper exit code after stop file"
+  [ ! -e "$sock" ] || fail "socket file left behind after clean exit"
+
+  # SIGTERM from the script's cleanup also exits cleanly and removes the socket.
+  local sock2="$dir/term.sock" stop2="$dir/term.stop"
+  python3 -B "$LIB_DIR/measure_recording.py" stream-h264-loop --file "$fixture" --socket "$sock2" --stop-file "$stop2" &
+  pid=$!
+  if ! wait_for_socket "$sock2"; then
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+    fail "socket never appeared for the SIGTERM case"
+    return
+  fi
+  kill -TERM "$pid"
+  wait "$pid" && srv_rc=0 || srv_rc=$?
+  assert_eq "$srv_rc" "0" "stream helper exit code after SIGTERM"
+  [ ! -e "$sock2" ] || fail "socket file left behind after SIGTERM"
+
+  # An empty file is refused before any socket is created.
+  : >"$dir/empty.h264"
+  rc=0; out="$(python3 -B "$LIB_DIR/measure_recording.py" stream-h264-loop --file "$dir/empty.h264" \
+    --socket "$dir/empty.sock" --stop-file "$stop" 2>&1)" || rc=$?
+  [ "$rc" -ne 0 ] || fail "expected a non-zero exit for an empty H.264 file"
+  assert_contains "$out" "empty H.264 file"
+  [ ! -e "$dir/empty.sock" ] || fail "socket created for an empty H.264 file"
+}
+
+case_api_probe_status() {
+  local dir="$TMPDIR_TEST/api" port srv_pid lat errs port_file tries=0
+  mkdir -p "$dir"
+  port_file="$dir/port"
+  # A local HTTP server: /ok answers 200, anything else answers 503.
+  python3 -B - >"$port_file" <<'PY' &
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/ok" else 503)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+print(srv.server_address[1], flush=True)
+srv.serve_forever()
+PY
+  srv_pid=$!
+  while [ ! -s "$port_file" ]; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 50 ]; then kill "$srv_pid" 2>/dev/null; fail "test HTTP server did not start"; return; fi
+    sleep 0.1
+  done
+  port="$(head -n1 "$port_file")"
+
+  # Run the real run_api_loop from the script for one URL and return the counts of both files.
+  # shellcheck disable=SC2034 # the globals below are read by run_api_loop, which the eval defines
+  probe_url() {
+    eval "$(sed -n '/^run_api_loop() {/,/^}/p' "$SCRIPT")"
+    WORKDIR="$dir"; STOP_FILE="$dir/stop"; CA_ARGS=(); BG_PIDS=(); API_URL="$1"
+    rm -f "$STOP_FILE"
+    run_api_loop
+    sleep 1.2
+    touch "$STOP_FILE"
+    wait "${BG_PIDS[@]}" 2>/dev/null || true
+    lat="$(wc -l <"$dir/api_latencies.txt")"; errs="$(wc -l <"$dir/api_errors.txt")"
+  }
+
+  probe_url "http://127.0.0.1:${port}/ok"
+  [ "$lat" -ge 1 ] || fail "2xx probes recorded no latency"
+  assert_eq "$errs" "0" "2xx probes recorded errors"
+
+  probe_url "http://127.0.0.1:${port}/bad"
+  assert_eq "$lat" "0" "503 probes recorded a latency"
+  [ "$errs" -ge 1 ] || fail "503 probes recorded no error"
+
+  # Connection refused on a closed port (curl exit 7) is also one error per probe, never a latency.
+  probe_url "http://127.0.0.1:1/unreachable"
+  assert_eq "$lat" "0" "refused connections recorded a latency"
+  [ "$errs" -ge 1 ] || fail "refused connections recorded no error"
+
+  kill "$srv_pid" 2>/dev/null || true
+  wait "$srv_pid" 2>/dev/null || true
+}
+
 run_case "help flag" case_help
 run_case "dry-run local" case_dry_run_local
 run_case "dry-run target" case_dry_run_target
+run_case "dry-run target egress s3 override" case_dry_run_target_egress_s3
+run_case "env-file region honoured" case_env_file_region
 run_case "invalid args rejected" case_invalid_args
 run_case "python metrics & report" case_python_metrics_and_report
 run_case "swap criterion" case_swap_criterion
+run_case "unmeasured metrics never pass" case_verdict_never_pass_when_unmeasured
+run_case "zero video frames fail" case_zero_video_frames_fail
+run_case "api errors fail p99" case_api_errors_fail_p99
+run_case "report recommendation line" case_report_recommendation
+run_case "start-egress s3 override" case_start_egress_s3_override
+run_case "stream h264 loop over unix socket" case_stream_h264_loop
+run_case "api probe status and curl exit" case_api_probe_status
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]
