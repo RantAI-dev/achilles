@@ -28,10 +28,11 @@ plugin({
       const source = await Bun.file(args.path).text();
       const footer = [
         `import { afterAll as __afterAll, afterEach as __afterEach, beforeAll as __beforeAll } from 'bun:test';`,
-        `import { attachDom as __attachDom, detachDom as __detachDom, resetDom as __resetDom } from ${JSON.stringify(domModulePath)};`,
+        `import { attachDom as __attachDom, detachDom as __detachDom, dismissLeftoverToasts as __dismissLeftoverToasts, resetDom as __resetDom } from ${JSON.stringify(domModulePath)};`,
         `let __previousActEnv;`,
         `__beforeAll(() => {`,
         `  __attachDom();`,
+        `  __dismissLeftoverToasts();`,
         `  __previousActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;`,
         `  globalThis.IS_REACT_ACT_ENVIRONMENT = true;`,
         `});`,
