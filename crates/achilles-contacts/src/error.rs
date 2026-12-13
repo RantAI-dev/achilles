@@ -4,6 +4,7 @@ use achilles_audit::AuditError;
 use achilles_auth::{AuthError, ContactPairHookError, MembershipHookError};
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
+use achilles_core::team_events::TeamEventsError;
 use achilles_perm::PermError;
 use thiserror::Error;
 
@@ -51,6 +52,9 @@ pub enum ContactsError {
     /// Downstream membership hook failed; the cause is for the server log only.
     #[error("membership hook failed: {0}")]
     MembershipHook(#[from] MembershipHookError),
+    /// The team-event removal port failed; the cause is for the server log only.
+    #[error("team event removal failed: {0}")]
+    TeamEvents(#[from] TeamEventsError),
     /// The cause is for the server log only.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
@@ -92,6 +96,7 @@ impl From<ContactsError> for ApiError {
             ContactsError::MembershipHook(cause) => {
                 Self::new(ErrorCode::Internal).with_cause(cause)
             }
+            ContactsError::TeamEvents(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             ContactsError::Database(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
         }
     }

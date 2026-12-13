@@ -1,5 +1,6 @@
 //! Teams, their rosters and the team tuples (W1-4 plan behaviours 12 to 20).
 
+mod delete;
 pub(crate) mod validate;
 
 use std::sync::Arc;
@@ -418,50 +419,6 @@ impl TeamService {
             .ok_or(ContactsError::NotFound)?;
         tx.commit().await?;
         Ok(team)
-    }
-
-    /// Deletes a team, its roster, and every permission tuple on it (behaviour 17).
-    pub async fn delete(&self, caller: &Caller, team_id: Uuid) -> Result<(), ContactsError> {
-        caller.require_not_guest()?;
-        if !team_exists(&self.pool, caller.org_id, team_id).await? {
-            return Err(ContactsError::NotFound);
-        }
-        caller.require_org_admin()?;
-
-        let org = caller.org()?;
-        let audit_ctx = caller.audit_context()?;
-        let obj = team_object(team_id)?;
-
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let lead_id = lock_team_lead(&mut tx, caller.org_id, team_id).await?;
-
-        let member_ids = sqlx::query_scalar::<_, Uuid>(
-            "SELECT user_id FROM team_members WHERE org_id = $1 AND team_id = $2 ORDER BY user_id",
-        )
-        .bind(caller.org_id)
-        .bind(team_id)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        let mut tuples = Vec::with_capacity(member_ids.len() + 1);
-        tuples.push(team_tuple(&obj, "lead", lead_id)?);
-        for user_id in member_ids {
-            tuples.push(team_tuple(&obj, "member", user_id)?);
-        }
-
-        PgTupleWriter::delete(&mut tx, org, &audit_ctx, &tuples).await?;
-
-        sqlx::query("DELETE FROM teams WHERE id = $1 AND org_id = $2")
-            .bind(team_id)
-            .bind(caller.org_id)
-            .execute(&mut *tx)
-            .await?;
-
-        caller
-            .audit(&mut tx, "team.deleted", "team", team_id, json!({}))
-            .await?;
-        tx.commit().await?;
-        Ok(())
     }
 
     /// Lists non-deactivated members of a team, ordered by `user_id` ascending (behaviour 18).

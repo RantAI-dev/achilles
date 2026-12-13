@@ -81,6 +81,17 @@ pub(crate) async fn insert_pending_notices(
     org_id: Uuid,
     notices: &[PendingNotice],
 ) -> Result<(), sqlx::Error> {
+    insert_pending_notices_with_delay(conn, org_id, notices, RETRY_DELAY_MS).await
+}
+
+/// [`insert_pending_notices`] with an explicit delay in milliseconds: a
+/// caller whose notices no immediate try follows makes them due at once.
+pub(crate) async fn insert_pending_notices_with_delay(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    notices: &[PendingNotice],
+    delay_ms: i64,
+) -> Result<(), sqlx::Error> {
     if notices.is_empty() {
         return Ok(());
     }
@@ -96,7 +107,7 @@ pub(crate) async fn insert_pending_notices(
                 id: Uuid::now_v7(),
                 org_id,
                 kind: KIND_CALENDAR_NOTICE.to_owned(),
-                run_at_ms: now_ms.saturating_add(RETRY_DELAY_MS),
+                run_at_ms: now_ms.saturating_add(delay_ms),
                 payload,
                 dedupe_key: Some(pending.dedupe_key.clone()),
             },
