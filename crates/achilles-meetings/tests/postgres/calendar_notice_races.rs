@@ -381,8 +381,9 @@ async fn split_reprovisions_when_provision_ended_before_store() {
     db.finish().await;
 }
 
-/// Waits until at least `count` backends other than the excluded ones block
-/// on `holder_pid`, read from `pg_blocking_pids` on the observer connection.
+/// Waits until at least `count` backends other than the excluded ones wait
+/// on `holder_pid`, directly or queued behind another waiter, read from
+/// `pg_blocking_pids` on the observer connection.
 async fn wait_for_blocked_count(
     observer: &mut sqlx::PgConnection,
     holder_pid: i32,
@@ -398,9 +399,32 @@ async fn wait_for_blocked_count(
         .fetch_all(&mut *observer)
         .await
         .unwrap();
+        let blockers: std::collections::HashMap<i32, &[i32]> = rows
+            .iter()
+            .map(|(pid, blockers)| (*pid, blockers.as_slice()))
+            .collect();
+        let reaches_holder = |pid: i32| {
+            let mut seen = vec![pid];
+            let mut queue = vec![pid];
+            while let Some(current) = queue.pop() {
+                let Some(current_blockers) = blockers.get(&current) else {
+                    continue;
+                };
+                if current_blockers.contains(&holder_pid) {
+                    return true;
+                }
+                for blocker in *current_blockers {
+                    if !seen.contains(blocker) {
+                        seen.push(*blocker);
+                        queue.push(*blocker);
+                    }
+                }
+            }
+            false
+        };
         let blocked = rows
             .iter()
-            .filter(|(pid, blockers)| !exclude.contains(pid) && blockers.contains(&holder_pid))
+            .filter(|(pid, _)| !exclude.contains(pid) && reaches_holder(*pid))
             .count();
         if blocked >= count {
             return;
@@ -414,7 +438,10 @@ async fn wait_for_blocked_count(
 }
 
 /// After a store of a link no pending `NotStored` row is left for the stored
-/// meeting, also when the handler was running while the store waited.
+/// meeting, also when the handler was running while the store waited: the
+/// store queues behind the running handler (both blocked on the meeting row
+/// lock), the handler ends the first provision, and storing the replacement
+/// meeting cancels its own pending `NotStored` row.
 #[tokio::test]
 async fn no_pending_not_stored_after_store_when_handler_was_running() {
     let db = TestDb::new().await;
@@ -466,7 +493,7 @@ async fn no_pending_not_stored_after_store_when_handler_was_running() {
     let job_task = tokio::spawn(async move { run_notices(&job_pool, job_org, 3600).await });
     wait_for_blocked_count(&mut observer, holder_pid, &[holder_pid, observer_pid], 1).await;
     // The storing request pauses before its provision, then both proceed
-    // while the handler is still queued on the meeting lock.
+    // while the handler and the store are queued behind the lock holder.
     let pausing = Arc::new(PauseProvisionProvisioner {
         inner: bound_provisioner(&fx.pool),
         entered: Arc::new(Notify::new()),
@@ -483,8 +510,11 @@ async fn no_pending_not_stored_after_store_when_handler_was_running() {
     tokio::time::timeout(Duration::from_secs(20), entered.notified())
         .await
         .expect("add entered provision");
-    holder.commit().await.unwrap();
     release.notify_one();
+    // The handler waits first; the storing request waits behind it. Only
+    // then does the holder let the queued handler take the meeting lock.
+    wait_for_blocked_count(&mut observer, holder_pid, &[holder_pid, observer_pid], 2).await;
+    holder.commit().await.unwrap();
     let job_report = tokio::time::timeout(Duration::from_secs(30), job_task)
         .await
         .expect("job finished")
@@ -500,6 +530,10 @@ async fn no_pending_not_stored_after_store_when_handler_was_running() {
         .unwrap()
         .parse()
         .unwrap();
+    // The handler ran first and ended the first provision; the store then
+    // had to provision and store a replacement meeting.
+    assert_eq!(meeting_status(&fx.pool, provisioned).await, "ended");
+    assert_ne!(stored, provisioned);
     assert_eq!(meeting_status(&fx.pool, stored).await, "idle");
     assert_eq!(meeting_cancelled_ms(&fx.pool, stored).await, None);
     assert_eq!(pending_not_stored(&fx.pool, fx.org, stored).await, 0);

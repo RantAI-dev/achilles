@@ -719,11 +719,27 @@ async fn successful_delivery_leaves_no_pending_notice_row() {
     db.finish().await;
 }
 
-/// A calendar change that rolls back writes no notice row.
+/// A calendar change whose commit fails after its notice row was inserted
+/// writes neither the change nor the row: both ride in one transaction.
 #[tokio::test]
 async fn rolled_back_change_writes_no_notice_row() {
     let db = TestDb::new().await;
     let fx = single_fixture(&db.pool).await;
+    // A deferred constraint trigger that fails the commit of any update to
+    // calendar_events, after the notice insert has already run inside the
+    // transaction. Created only in this test's own database.
+    sqlx::raw_sql(
+        r"CREATE OR REPLACE FUNCTION fail_calendar_commit() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'forced commit failure'; END;
+         $$ LANGUAGE plpgsql;
+         CREATE CONSTRAINT TRIGGER fail_calendar_commit_trigger
+             AFTER UPDATE ON calendar_events
+             DEFERRABLE INITIALLY DEFERRED
+             FOR EACH ROW EXECUTE FUNCTION fail_calendar_commit();",
+    )
+    .execute(&fx.pool)
+    .await
+    .unwrap();
     let good_title = meeting_title(&fx.pool, fx.meeting_id).await;
     let result = fx
         .calendar
@@ -732,7 +748,6 @@ async fn rolled_back_change_writes_no_notice_row() {
             fx.master_id,
             UpdateEvent {
                 title: Some(Some("Must not land".to_owned())),
-                attendee_ids: Some(Some(vec![Uuid::now_v7().to_string()])),
                 ..Default::default()
             },
         )
