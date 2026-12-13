@@ -22,6 +22,7 @@ use super::support::{Case, SharedDb, execute_case, invite_member, make_org, sess
 struct ChatWorld {
     org_id: Uuid,
     owner_cookie: String,
+    sender_id: Uuid,
     sender_cookie: String,
     reader_id: Uuid,
     reader_cookie: String,
@@ -89,6 +90,7 @@ async fn chat_world(db: &SharedDb, auth_svc: &AuthService, tag: &str) -> ChatWor
     ChatWorld {
         org_id: org.org_id,
         owner_cookie: org.owner_cookie,
+        sender_id,
         sender_cookie,
         reader_id,
         reader_cookie,
@@ -115,6 +117,37 @@ pub async fn insert_notification(db: &SharedDb, org_id: Uuid, user_id: Uuid) -> 
     .await
     .expect("insert notification");
     id
+}
+
+/// A ready blob the sender may view, inserted directly so no object store completes an upload.
+async fn insert_ready_blob(db: &SharedDb, org_id: Uuid, sender_id: Uuid) -> Uuid {
+    let blob_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+         (id, org_id, object_type, object_id, relation, subject_type, subject_id) \
+         VALUES ($1, $2, 'blob', $3, 'viewer', 'user', $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org_id)
+    .bind(blob_id)
+    .bind(sender_id)
+    .execute(&db.pool)
+    .await
+    .expect("insert blob viewer tuple");
+    sqlx::query(
+        "INSERT INTO blobs \
+         (id, org_id, sha256, size, content_type, filename, uploaded_by, status, storage_key, expires_at, uploaded_at) \
+         VALUES ($1, $2, $3, 5, 'text/plain', 'notes.txt', $4, 'ready', $5, now() + interval '1 day', now())",
+    )
+    .bind(blob_id)
+    .bind(org_id)
+    .bind(vec![7_u8; 32])
+    .bind(sender_id)
+    .bind(format!("key-{blob_id}"))
+    .execute(&db.pool)
+    .await
+    .expect("insert ready blob");
+    blob_id
 }
 
 pub fn base_case(name: &'static str, method: &'static str, uri: String) -> Case {
@@ -298,6 +331,55 @@ pub async fn build_cases(db: &SharedDb, auth_svc: &AuthService, app: &Router) ->
             ),
             (
                 "send counter last_seq".to_owned(),
+                format!(
+                    "SELECT last_seq::text FROM chat_channel_counters WHERE conversation_id = '{}'",
+                    world.conv_id
+                ),
+            ),
+        ];
+        cases.push(case);
+    }
+
+    // Send a chat message with an attachment: the blob row, waited on only by the attachment
+    // insert's foreign-key check. The plain send above locks the counter; this case locks
+    // nothing the plain send waits for.
+    {
+        let world = chat_world(db, auth_svc, "attach").await;
+        let blob_id = insert_ready_blob(db, world.org_id, world.sender_id).await;
+        let mut case = base_case(
+            "send message with attachment",
+            "POST",
+            format!("/v1/conversations/{}/messages", world.conv_id),
+        );
+        case.cookie = Some(world.sender_cookie.clone());
+        case.headers = vec![(
+            "idempotency-key".to_owned(),
+            "lock-timeout-attach-1".to_owned(),
+        )];
+        case.body = Some(json!({
+            "body": "see attachment",
+            "attachmentIds": [blob_id.to_string()],
+        }));
+        case.expect_status = 201;
+        case.locks = vec![format!(
+            "SELECT id FROM blobs WHERE id = '{blob_id}' FOR UPDATE"
+        )];
+        case.probes = vec![
+            (
+                "messages in attach conversation".to_owned(),
+                format!(
+                    "SELECT count(*)::text FROM messages WHERE conversation_id = '{}'",
+                    world.conv_id
+                ),
+            ),
+            (
+                "attachments for blob".to_owned(),
+                format!(
+                    "SELECT count(*)::text FROM message_attachments WHERE blob_id = '{blob_id}'"
+                ),
+            ),
+            (
+                "attach counter last_seq".to_owned(),
                 format!(
                     "SELECT last_seq::text FROM chat_channel_counters WHERE conversation_id = '{}'",
                     world.conv_id
@@ -581,6 +663,77 @@ async fn build_org_cases(db: &SharedDb, auth_svc: &AuthService, app: &Router) ->
                 org.org_id
             ),
         )];
+        cases.push(case);
+    }
+
+    // Deactivate a channel owner: the roster row the chat membership hook locks while handing
+    // over owned channels. Only that roster row is locked, never the org_members row the plain
+    // deactivation above waits on, so a 503 here comes out of the hook.
+    {
+        let org = make_org(db, auth_svc, "deactivatechat").await;
+        let (target_id, _cookie) = invite_member(
+            db,
+            auth_svc,
+            org.org_id,
+            org.owner_id,
+            "deactivate-chat-target@acme.test",
+            "Chat Target",
+        )
+        .await;
+        let (reader_id, _reader_cookie) = invite_member(
+            db,
+            auth_svc,
+            org.org_id,
+            org.owner_id,
+            "deactivate-chat-reader@acme.test",
+            "Chat Reader",
+        )
+        .await;
+        // The target creates the channel, so the target owns it.
+        let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
+        let msgs = MessageService::new(db.pool.clone(), perm, Arc::new(Notify::new()));
+        let channel = msgs
+            .create_channel(
+                &chat_caller(target_id, org.org_id, OrgRole::Member),
+                CreateChannelInput {
+                    is_external: false,
+                    name: "owned-by-target".to_owned(),
+                    description: String::new(),
+                    member_ids: vec![reader_id.to_string()],
+                },
+            )
+            .await
+            .expect("create target-owned channel");
+        let mut case = base_case(
+            "deactivate member, chat hook",
+            "POST",
+            format!("/v1/admin/users/{target_id}/deactivate"),
+        );
+        case.cookie = Some(org.owner_cookie.clone());
+        case.expect_status = 200;
+        case.locks = vec![format!(
+            "SELECT id FROM conversation_members \
+             WHERE conversation_id = '{}' AND org_id = '{}' AND user_id = '{target_id}' FOR UPDATE",
+            channel.id, org.org_id
+        )];
+        case.probes = vec![
+            (
+                "chat-hook target deactivated".to_owned(),
+                format!(
+                    "SELECT (deactivated_at IS NOT NULL)::text FROM org_members \
+                     WHERE org_id = '{}' AND user_id = '{target_id}'",
+                    org.org_id
+                ),
+            ),
+            (
+                "chat-hook target roster role".to_owned(),
+                format!(
+                    "SELECT role FROM conversation_members \
+                     WHERE conversation_id = '{}' AND user_id = '{target_id}'",
+                    channel.id
+                ),
+            ),
+        ];
         cases.push(case);
     }
 

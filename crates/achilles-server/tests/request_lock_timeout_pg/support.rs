@@ -10,7 +10,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
+use achilles_auth::{
+    AuthService, AuthSettings, ClientInfo, CompositeMembershipHook, LogOnly, NewInvite, OrgRole,
+};
 use achilles_blobs::{BlobService, ObjectStore, StoreError, VerifiedObject};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::config::{AppEnv, S3Config, WebConfig};
@@ -228,7 +230,14 @@ pub fn build_router(pool: PgPool, auth_svc: Arc<AuthService>) -> Router {
         Duration::from_secs(3600),
     )
     .with_capabilities(capabilities);
-    let org = OrgState::new(auth.clone(), pool.clone(), Arc::clone(&perm));
+    // The real membership hook, as `serve.rs` attaches it: deactivation runs the chat hand-over
+    // inside the admin transaction instead of the no-op default.
+    let notify = Arc::new(Notify::new());
+    let org = OrgState::new(auth.clone(), pool.clone(), Arc::clone(&perm)).with_membership_hook(
+        Arc::new(CompositeMembershipHook::new().with(Arc::new(
+            achilles_message::ChatMembershipHook::with_wake(Arc::clone(&notify)),
+        ))),
+    );
     let tickets = Arc::new(achilles_realtime::ticket::TicketStore::new(
         Arc::new(SystemClock),
         TicketSettings::default(),
@@ -245,7 +254,7 @@ pub fn build_router(pool: PgPool, auth_svc: Arc<AuthService>) -> Router {
         auth.clone(),
         pool.clone(),
         Arc::clone(&perm),
-        Arc::new(Notify::new()),
+        Arc::clone(&notify),
         Some(Arc::clone(&blobs)),
     );
     let registry = Arc::new(
@@ -361,6 +370,33 @@ pub async fn invite_member(
         prepared.user_id,
         format!("achilles_session={}", session.token),
     )
+}
+
+/// Invites one member without accepting: the invite stays pending, for resend paths.
+pub async fn invite_pending_member(
+    db: &SharedDb,
+    auth_svc: &AuthService,
+    org_id: Uuid,
+    invited_by: Uuid,
+    email: &str,
+    name: &str,
+) -> Uuid {
+    let mut tx = db.pool.begin().await.expect("begin invite tx");
+    let prepared = auth_svc
+        .prepare_invite(
+            &mut tx,
+            NewInvite {
+                org_id,
+                email: email.to_owned(),
+                display_name: name.to_owned(),
+                role: OrgRole::Member,
+                invited_by: Some(invited_by),
+            },
+        )
+        .await
+        .expect("prepare invite");
+    tx.commit().await.expect("commit invite");
+    prepared.user_id
 }
 
 /// The session id a user's latest sign-in opened.
