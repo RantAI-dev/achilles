@@ -347,9 +347,9 @@ async fn one_delete_covers_single_series_moved_and_unlinked_events_together() {
     db.finish().await;
 }
 
-/// A split holding the master moves a cancelled team exception to a new
+/// A split holding the master moves a cancelled team exception to another
 /// master while the removal waits for that master: the removal looks
-/// again after locking, keeps the row as personal under the new master,
+/// again after locking, locks the other master too, keeps the row as personal under the new master,
 /// and the team delete that follows in its transaction leaves it standing.
 #[tokio::test]
 async fn cancelled_team_exception_moved_by_split_during_removal_stays_cancelled() {
@@ -370,8 +370,21 @@ async fn cancelled_team_exception_moved_by_split_during_removal_stays_cancelled(
         ("team", Some(team), true)
     );
 
-    // The split holds the master, copies it to a new master and moves
-    // the cancelled exception there by series_id alone.
+    // The split holds the master and moves the cancelled exception to
+    // another series by series_id alone. A third session holds that series.
+    let new_master_id = w
+        .calendar
+        .create(&w.host, daily_series(None, None, &[w.attendee.user_id]))
+        .await
+        .unwrap()
+        .id;
+    let mut holder = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM calendar_events WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(new_master_id)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    let holder_pid = backend_pid(&mut holder).await;
     let mut split = db.pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM calendar_events WHERE org_id = $1 AND id = $2 FOR UPDATE")
         .bind(w.org)
@@ -380,26 +393,6 @@ async fn cancelled_team_exception_moved_by_split_during_removal_stays_cancelled(
         .await
         .unwrap();
     let split_pid = backend_pid(&mut split).await;
-    let new_master_id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO calendar_events \
-         (id, org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
-          description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
-          start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, \
-          sort_at, rrule, series_id, recurrence_instance_start, recurrence_end_at, \
-          cancelled_at, reminder_minutes, cancelled_by_id) \
-         SELECT $3, org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
-                description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
-                start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, \
-                sort_at, rrule, NULL, NULL, recurrence_end_at, NULL, reminder_minutes, NULL \
-         FROM calendar_events WHERE org_id = $1 AND id = $2",
-    )
-    .bind(w.org)
-    .bind(master_id)
-    .bind(new_master_id)
-    .execute(&mut *split)
-    .await
-    .unwrap();
     sqlx::query("UPDATE calendar_events SET series_id = $3 WHERE org_id = $1 AND id = $2")
         .bind(w.org)
         .bind(moved_id)
@@ -434,6 +427,9 @@ async fn cancelled_team_exception_moved_by_split_during_removal_stays_cancelled(
     });
     wait_until_delete_blocked(&db.pool, split_pid).await;
     split.commit().await.unwrap();
+    // The series found by the second look is locked before its rows are read.
+    wait_until_delete_blocked(&db.pool, holder_pid).await;
+    holder.commit().await.unwrap();
     bounded("the paused removal", removal)
         .await
         .expect("join removal task");
