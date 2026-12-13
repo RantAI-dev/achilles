@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
-#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! PostgreSQL acceptance tests for pool acquire timeouts, single-connection execution,
 //! auth rate-limiter refunds, and notification/calendar transaction boundaries.
 
@@ -12,7 +10,9 @@ use std::time::Duration;
 use achilles_auth::{AuthService, OrgRole};
 use achilles_blobs::BlobService;
 use achilles_calendar::{Caller as CalendarCaller, CreateEvent, EventService};
+use achilles_contacts::Caller as ContactsCaller;
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
+use achilles_contacts::departments::{CreateDepartment, DepartmentService};
 use achilles_core::config::{AppEnv, WebConfig};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
@@ -20,7 +20,9 @@ use achilles_core::meetings::{
     ConferenceError, ConferenceLink, ConferenceProvisioner, ProvisionConferenceRequest,
 };
 use achilles_core::request_id::RequestId;
-use achilles_message::{Caller as ChatCaller, CreateChannelInput, MessageService};
+use achilles_message::{
+    Caller as ChatCaller, CreateChannelInput, MessageService, SendMessageInput,
+};
 use achilles_notify::{
     BoxFuture, Caller as NotifyCaller, NotificationEvent, NotificationPublisher,
     NotificationRegistry, NotificationService, NotificationSource, SourceAction, SourceError,
@@ -359,6 +361,35 @@ fn assert_pool_unavailable(case: &Case, captured: &Captured, failures: &mut Vec<
     }
 }
 
+/// Checks a direct-service error mapped through `ApiError`: 503 `unavailable`, `Retry-After: 5`,
+/// and no internal text in the client message.
+fn assert_api_unavailable(name: &str, api: &ApiError, failures: &mut Vec<String>) {
+    if api.status() != 503 {
+        failures.push(format!("{name}: status {} (expected 503)", api.status()));
+    }
+    if api.code() != ErrorCode::Unavailable {
+        failures.push(format!(
+            "{name}: code {:?} (expected Unavailable)",
+            api.code()
+        ));
+    }
+    if api.retry_after() != Some(5) {
+        failures.push(format!(
+            "{name}: retry_after {:?} (expected Some(5))",
+            api.retry_after()
+        ));
+    }
+    let message = api.public_message();
+    for forbidden in FORBIDDEN_POOL_TEXT {
+        if message.contains(forbidden) {
+            failures.push(format!(
+                "{name}: public message contains internal text {forbidden:?}: {message}"
+            ));
+            break;
+        }
+    }
+}
+
 async fn insert_notification_with_source(
     pool: &PgPool,
     org_id: Uuid,
@@ -618,6 +649,213 @@ async fn pool_exhaustion_answers_503_unavailable_writes_nothing_and_recovers() {
 }
 
 #[tokio::test]
+async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_nothing() {
+    let db = SharedDb::with_acquire_timeout(2, Duration::from_millis(350)).await;
+    let auth_svc = auth_service_for(&db.pool);
+    let org = make_org(&db, &auth_svc, "poolservice").await;
+    let (member_id, _member_cookie) = invite_member(
+        &db,
+        &auth_svc,
+        org.org_id,
+        org.owner_id,
+        "pool-service-member@acme.test",
+        "Pool Service Member",
+    )
+    .await;
+
+    let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
+    let msgs = MessageService::new(db.pool.clone(), perm, Arc::new(Notify::new()));
+    let channel = msgs
+        .create_channel(
+            &ChatCaller {
+                user_id: org.owner_id,
+                org_id: org.org_id,
+                role: OrgRole::Owner,
+                request_id: Some(RequestId::from_header(Some("req-pool-svc-setup"))),
+            },
+            CreateChannelInput {
+                is_external: false,
+                name: "pool-service-chat".to_owned(),
+                description: String::new(),
+                member_ids: vec![member_id.to_string()],
+            },
+        )
+        .await
+        .expect("create channel before exhaustion");
+    let notify_svc = NotificationService::new(
+        db.pool.clone(),
+        Arc::new(NotificationRegistry::new()),
+        Arc::new(CountingPublisher::new()),
+    );
+    let notif_id =
+        insert_notification_with_source(&db.pool, org.org_id, member_id, "db_query", -7200).await;
+
+    let probe_sqls: [(String, String); 4] = [
+        (
+            "notification read".to_owned(),
+            format!(
+                "SELECT (read_at IS NOT NULL)::text FROM notifications WHERE id = '{notif_id}'"
+            ),
+        ),
+        (
+            "chat messages".to_owned(),
+            format!(
+                "SELECT count(*)::text FROM messages WHERE conversation_id = '{}'",
+                channel.id
+            ),
+        ),
+        (
+            "departments".to_owned(),
+            format!(
+                "SELECT count(*)::text FROM departments WHERE org_id = '{}'",
+                org.org_id
+            ),
+        ),
+        (
+            "calendar events".to_owned(),
+            format!(
+                "SELECT count(*)::text FROM calendar_events WHERE org_id = '{}'",
+                org.org_id
+            ),
+        ),
+    ];
+    async fn probe_all(pool: &PgPool, sqls: &[(String, String)]) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (label, sql) in sqls {
+            out.push((label.clone(), probe_text(pool, sql).await));
+        }
+        out
+    }
+    let before_global = global_snapshot(&db.pool).await;
+    let before_probes = probe_all(&db.pool, &probe_sqls).await;
+
+    // Hold every connection in the pool longer than acquire_timeout. These calls run the services
+    // directly, so a 503 must come from the pool touch after authentication, not an extractor.
+    let c1 = db.pool.acquire().await.expect("hold connection 1");
+    let c2 = db.pool.acquire().await.expect("hold connection 2");
+
+    let notify_caller = NotifyCaller {
+        org_id: org.org_id,
+        user_id: member_id,
+        is_guest: false,
+    };
+    let member_caller = ChatCaller {
+        user_id: member_id,
+        org_id: org.org_id,
+        role: OrgRole::Member,
+        request_id: Some(RequestId::from_header(Some("req-pool-svc-chat"))),
+    };
+    let owner_caller = ContactsCaller {
+        user_id: org.owner_id,
+        org_id: org.org_id,
+        role: OrgRole::Owner,
+        request_id: Some(RequestId::from_header(Some("req-pool-svc-org"))),
+    };
+    let calendar_caller = CalendarCaller {
+        user_id: org.owner_id,
+        org_id: org.org_id,
+        role: OrgRole::Owner,
+        request_id: Some(RequestId::from_header(Some("req-pool-svc-cal"))),
+    };
+
+    let mut failures = Vec::new();
+
+    let err = notify_svc
+        .mark_read(&notify_caller, notif_id)
+        .await
+        .expect_err("mark_read must fail with the pool exhausted");
+    assert_api_unavailable(
+        "notifications mark_read",
+        &ApiError::from(err),
+        &mut failures,
+    );
+
+    let err = notify_svc
+        .mark_all_read(&notify_caller, None)
+        .await
+        .expect_err("mark_all_read must fail with the pool exhausted");
+    assert_api_unavailable(
+        "notifications mark_all_read",
+        &ApiError::from(err),
+        &mut failures,
+    );
+
+    let err = msgs
+        .send_message(
+            &member_caller,
+            channel.id,
+            SendMessageInput {
+                body: "pool exhausted send".to_owned(),
+                attachment_ids: Vec::new(),
+                idempotency_key: Some("pool-svc-msg-1".to_owned()),
+                thread_root_id: None,
+                mention_user_ids: Vec::new(),
+                mention_groups: Vec::new(),
+                has_mention_all: false,
+            },
+        )
+        .await
+        .expect_err("send_message must fail with the pool exhausted");
+    assert_api_unavailable("chat send_message", &ApiError::from(err), &mut failures);
+
+    let err = DepartmentService::new(db.pool.clone())
+        .create(
+            &owner_caller,
+            CreateDepartment {
+                name: "Pool Service Dept".to_owned(),
+                parent_id: None,
+                head_id: None,
+            },
+        )
+        .await
+        .expect_err("department create must fail with the pool exhausted");
+    assert_api_unavailable(
+        "contacts create department",
+        &ApiError::from(err),
+        &mut failures,
+    );
+
+    let err = EventService::new(db.pool.clone())
+        .create(
+            &calendar_caller,
+            CreateEvent {
+                title: "Pool Service Event".to_owned(),
+                start_local: Some("2036-06-15T10:00:00".to_owned()),
+                time_zone: Some("UTC".to_owned()),
+                duration_minutes: Some(30),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("calendar create must fail with the pool exhausted");
+    assert_api_unavailable("calendar create event", &ApiError::from(err), &mut failures);
+
+    drop(c1);
+    drop(c2);
+
+    let after_global = global_snapshot(&db.pool).await;
+    if after_global != before_global {
+        failures.push(format!(
+            "global counts changed while pool exhausted: {before_global:?} -> {after_global:?}"
+        ));
+    }
+    let after_probes = probe_all(&db.pool, &probe_sqls).await;
+    if after_probes != before_probes {
+        failures.push(format!(
+            "target probes changed while pool exhausted: {before_probes:?} -> {after_probes:?}"
+        ));
+    }
+
+    db.finish().await;
+    assert!(
+        failures.is_empty(),
+        "post-auth pool exhaustion failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[tokio::test]
 async fn accept_invite_rolls_back_atomically_when_load_me_fails() {
     let db = SharedDb::new(8).await;
     let auth_svc = auth_service_for(&db.pool);
@@ -734,8 +972,15 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     // 10th attempt hits pool timeout -> 503, and refund leaves email failure count at 9.
     let held = db.pool.acquire().await.expect("hold connection");
     let busy = execute_case(&app, &wrong).await;
-    assert_pool_unavailable(&wrong, &busy, &mut Vec::new());
+    let mut failures = Vec::new();
+    assert_pool_unavailable(&wrong, &busy, &mut failures);
     drop(held);
+    assert!(
+        failures.is_empty(),
+        "pool timeout login failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 
     let tenth = execute_case(&app, &wrong).await;
     assert_eq!(tenth.status.as_u16(), 401, "{}", tenth.body);
@@ -1002,12 +1247,21 @@ async fn single_connection_pool_completes_without_deadlock() {
         is_guest: false,
     };
 
-    // 1. mark_read on max_connections(1).
+    // 1. mark_read on max_connections(1). A second unread row keeps `unread_groups` non-empty,
+    // so the post-commit `visible_count` actually calls `DbQuerySource::visible` on the pool.
     let n1 = insert_notification_with_source(&db.pool, org_id, owner_id, "db_query", -7200).await;
+    let _unread =
+        insert_notification_with_source(&db.pool, org_id, owner_id, "db_query", -7200).await;
+    let calls_before = publisher.calls();
     notify_svc
         .mark_read(&caller, n1)
         .await
         .expect("mark_read on max_connections(1)");
+    assert_eq!(
+        publisher.calls(),
+        calls_before + 1,
+        "mark_read must run the post-commit visibility check and publish on max_connections(1)"
+    );
 
     // 2. mark_all_read(None) on max_connections(1).
     let _ = insert_notification_with_source(&db.pool, org_id, owner_id, "db_query", -7200).await;
