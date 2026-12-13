@@ -118,10 +118,13 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
     return followingResolved.refuse;
   }, [seriesEdit, allResolved, followingResolved, ruleTouched, masterSeries.masterStart]);
 
+  // Before the master loads a changed rule has no "all" start, and the stored rule must not stand in for it.
+  const allUnknown = ruleTouched && masterSeries.masterStart === null;
+
   /** The availability check before a scope is chosen: the "all" save, or "following" when "all" is refused (rule 11). */
   const seriesCheck = useMemo<SeriesCheck | null>(() => {
     if (!seriesEdit) return newRule ? { rrule: newRule, excludeEventId: null, editScope: null, instanceStart: null } : null;
-    const useFollowing = allResolved?.refuse !== null && allResolved?.refuse !== undefined;
+    const useFollowing = allUnknown || (allResolved?.refuse !== null && allResolved?.refuse !== undefined);
     const resolved = useFollowing ? followingResolved : allResolved;
     const target = scopeTargetFor(seriesEdit, useFollowing ? 'following' : 'all');
     return {
@@ -131,7 +134,7 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
       instanceStart: target.instanceStart,
       start: resolved?.start?.kind === 'timed' ? resolved.start : null,
     };
-  }, [seriesEdit, allResolved, followingResolved, stored, newRule]);
+  }, [seriesEdit, allResolved, followingResolved, stored, newRule, allUnknown]);
 
   /** The availability check for the scope that was sent, used after a 409. */
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
