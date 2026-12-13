@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use achilles_calendar::PgTeamEventsRemoval;
 use achilles_contacts::teams::{
     CreateTeam, Team, TeamMember, TeamService, UpdateTeam, parse_path_uuid,
 };
@@ -327,7 +328,10 @@ pub(crate) async fn delete_team(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    match service(&state).delete(&caller, team_id).await {
+    match service(&state)
+        .delete(&caller, team_id, &PgTeamEventsRemoval::new())
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

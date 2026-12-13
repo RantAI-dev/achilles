@@ -16,6 +16,7 @@ pub mod series;
 pub(crate) mod series_meetings;
 pub mod service;
 pub mod store;
+mod team_removal;
 pub mod time;
 pub mod types;
 pub mod validate;
@@ -28,6 +29,7 @@ pub use queries::AvailabilityService;
 pub use rsvp::{ProposeTime, RsvpResponse, SetRsvp};
 pub use series::PgConferenceSeries;
 pub use service::EventService;
+pub use team_removal::PgTeamEventsRemoval;
 pub use types::{
     AvailabilityStatus, BusyRow, CalendarEvent, CreateEvent, EditTarget, EventAttendee,
     FreeBusyEntry, FreeBusyRequest, ListEventsQuery, RoomAvailability, RoomAvailabilityRequest,

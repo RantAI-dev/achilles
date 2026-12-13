@@ -16,8 +16,9 @@ pub use achilles_contacts::{Caller, ContactsError, Page, PageRequest};
 pub use events::{
     AvailabilityService, AvailabilityStatus, BusyRow, CalendarError, CalendarEvent, CreateEvent,
     EditTarget, EventService, FreeBusyEntry, FreeBusyRequest, ListEventsQuery, PgConferenceSeries,
-    PgLinkedMeetingReader, ProposeTime, RoomAvailability, RoomAvailabilityRequest, RoomConflict,
-    RoomTimelineEntry, RoomTimelineQuery, RsvpResponse, SetRsvp, UpdateEvent,
+    PgLinkedMeetingReader, PgTeamEventsRemoval, ProposeTime, RoomAvailability,
+    RoomAvailabilityRequest, RoomConflict, RoomTimelineEntry, RoomTimelineQuery, RsvpResponse,
+    SetRsvp, UpdateEvent,
 };
 pub use holidays::{CreateHoliday, Holiday, HolidayService, ListHolidaysQuery, UpdateHoliday};
 pub use room_media::{MediaKind, MediaPageRequest, RoomMedia, RoomMediaPage, RoomMediaService};
