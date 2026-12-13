@@ -19,7 +19,7 @@ export const REFUSE_MESSAGE = 'This repeat pattern cannot move with the new date
 const WEEKDAY_CODES = ['', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 const CODE_WEEKDAYS: Record<string, number> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 };
 
-function ruleParts(rule: string): Map<string, string> {
+export function ruleParts(rule: string): Map<string, string> {
   const parts = new Map<string, string>();
   for (const part of rule.split(';')) {
     const eq = part.indexOf('=');
@@ -28,7 +28,7 @@ function ruleParts(rule: string): Map<string, string> {
   return parts;
 }
 
-function rebuildRule(parts: Map<string, string>, override: Record<string, string>): string {
+export function rebuildRule(parts: Map<string, string>, override: Record<string, string>): string {
   const merged = new Map([...parts, ...Object.entries(override)]);
   const ordered = ['FREQ', 'INTERVAL', 'BYDAY', 'BYMONTHDAY', 'COUNT', 'UNTIL'];
   return ordered
@@ -174,42 +174,11 @@ export function allStartAdjustmentForRule(args: {
 }
 
 /**
- * The rule a scoped save sends when the occurrence moved to `effectiveStart` (the form date in
- * the series' zone, which an "all" series start can differ from): the built rule when the repeat
- * control changed, the shifted stored rule when the date moved under an untouched control, and
- * null (send nothing, the server keeps the stored rule) when the stored rule already fits.
- */
-export function effectiveRuleForScope(args: {
-  storedRule: string | null;
-  builtRule: string | null;
-  ruleChanged: boolean;
-  occurrenceStart: SeriesStart | null;
-  effectiveStart: SeriesStart | null;
-  /** For "following": the tail keeps only the occurrences from the opened one on, as the server inherits it. */
-  following?: { masterStart: SeriesStart; instanceKey: string } | null;
-}): { rule: string | null; refuse: string | null } {
-  if (args.ruleChanged || !args.storedRule) return { rule: args.builtRule, refuse: null };
-  if (!args.occurrenceStart || !args.effectiveStart) return { rule: null, refuse: null };
-  const shifted = shiftRuleForStart(args.storedRule, args.occurrenceStart, args.effectiveStart);
-  if (shifted.kind === 'shifted') {
-    if (!args.following) return { rule: shifted.rule, refuse: null };
-    const before = occurrencesBefore(args.storedRule, args.following.masterStart, args.following.instanceKey);
-    if (before === null) return { rule: shifted.rule, refuse: null };
-    const parts = ruleParts(shifted.rule);
-    const count = Number(parts.get('COUNT'));
-    if (!Number.isInteger(count) || count - before < 1) return { rule: null, refuse: REFUSE_MESSAGE };
-    return { rule: rebuildRule(parts, { COUNT: String(count - before) }), refuse: null };
-  }
-  if (shifted.kind === 'refuse') return { rule: null, refuse: shifted.message };
-  return { rule: null, refuse: null };
-}
-
-/**
  * How many occurrences of `storedRule` from `masterStart` fall before `instanceKey`. Cancelled and
  * moved occurrences are occurrences of the expansion, as on the server. Null when the rule has no
  * COUNT (UNTIL never shrinks) or cannot be read.
  */
-function occurrencesBefore(storedRule: string, masterStart: SeriesStart, instanceKey: string): number | null {
+export function occurrencesBefore(storedRule: string, masterStart: SeriesStart, instanceKey: string): number | null {
   const parsed = parseRule(storedRule, masterStart, false, 'stored');
   if (!parsed.ok || parsed.rule.count === null) return null;
   const occurrences = expandRule(parsed.rule, masterStart);
