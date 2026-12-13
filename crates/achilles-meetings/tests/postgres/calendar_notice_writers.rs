@@ -609,6 +609,11 @@ async fn whole_series_cancel_retries_series_and_own_meetings() {
 async fn occurrence_cancel_retries_after_failed_delivery() {
     let db = TestDb::new().await;
     let mut own = own_fixture(&db.pool).await;
+    // Storing the occurrence's link cancelled its pending NotStored notice.
+    assert_eq!(
+        pending_not_stored(&own.pool, own.org, own.own_meeting_id).await,
+        0
+    );
     let flaky = Arc::new(FlakyProvisioner::new(bound_provisioner(&own.pool)));
     own.rebind(flaky.clone());
     flaky.arm_deliver();
