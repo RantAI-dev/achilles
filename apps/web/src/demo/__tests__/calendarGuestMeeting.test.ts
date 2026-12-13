@@ -310,13 +310,13 @@ describe('a guest organizer removing people and the meeting itself', () => {
       title: 'Away',
       kind: 'ooo',
       showAs: 'ooo',
-      ...timed('2027-02-10T10:00:00'),
+      ...timed('2038-02-10T10:00:00'),
     });
     expect(oooRes.status).toBe(201);
     const oooId = ((await oooRes.json()) as { id: string }).id;
     const oneOffRes = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', {
       title: 'One off',
-      ...timed('2027-02-11T10:00:00'),
+      ...timed('2038-02-11T10:00:00'),
     });
     expect(oneOffRes.status).toBe(201);
     const cancelledId = ((await oneOffRes.json()) as { id: string }).id;
