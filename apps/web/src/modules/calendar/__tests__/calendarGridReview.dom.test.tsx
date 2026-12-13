@@ -142,6 +142,21 @@ describe('the rooms grid stacks and labels bookings', () => {
     expect(await screen.findByText('Late booking')).toBeTruthy();
     expect(cardByTitle('Late booking').style.left).toContain('0%');
   });
+
+  it('gives two bookings with one id and start two popover keys', async () => {
+    const booking = bookingEntry({
+      title: 'Doubled booking',
+      startAt: '2026-12-15T10:00:00.000Z',
+      endAt: '2026-12-15T11:00:00.000Z',
+    });
+    await mountView('rooms', '2026-12-15', { handlers: roomsHandlers([booking, booking]) });
+    await waitFor(() => expect(screen.getAllByText('Doubled booking')).toHaveLength(2));
+    const keys = screen
+      .getAllByText('Doubled booking')
+      .map((node) => node.closest('[data-popover-key]')?.getAttribute('data-popover-key'));
+    expect(keys.every((key) => typeof key === 'string')).toBe(true);
+    expect(new Set(keys).size).toBe(2);
+  });
 });
 
 describe('the week grid labels, stacks and reads its keys', () => {
