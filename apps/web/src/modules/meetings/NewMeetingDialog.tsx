@@ -3,7 +3,7 @@ import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
 import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
 import { useAccess } from '../../api/AccessProvider';
-import { formatMutationError } from '../../api/errors';
+import { formatUserFacingError, GENERIC_ERROR_TEXT } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -161,7 +161,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       if (isMeetingsUnavailable(err)) {
         showToast(MEETINGS_UNAVAILABLE_TOAST, undefined, 'info');
       } else {
-        showToast('Event saved, but the Achilles Meeting could not be added.', formatMutationError(err), 'info');
+        showToast('Event saved, but the Achilles Meeting could not be added.', formatUserFacingError(err, GENERIC_ERROR_TEXT), 'info');
       }
     }
     onOpenChange(false);

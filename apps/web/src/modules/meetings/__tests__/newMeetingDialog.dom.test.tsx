@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -16,7 +17,7 @@ import { NewMeetingDialog } from '../NewMeetingDialog';
 const ALEX_ID = usersFixture[0].id;
 
 /** Mounts the dialog alone on the demo door, with a gate that holds the calendar event POST. */
-function mount() {
+function mount(opts?: { conferenceWithoutLink?: boolean }) {
   const demo = createDemoRuntime();
   demo.fetch.setActingUser(ALEX_ID);
   let eventPosts = 0;
@@ -30,6 +31,17 @@ function mount() {
         eventPosts += 1;
         eventBodies.push(JSON.parse(String(init?.body ?? '{}')));
         await gate;
+      }
+      if (
+        opts?.conferenceWithoutLink &&
+        (init?.method ?? 'GET') === 'POST' &&
+        path.startsWith('/v1/calendar/events/') &&
+        path.endsWith('/conference')
+      ) {
+        const resp = await original(path, init);
+        const body = (await resp.json()) as Record<string, unknown>;
+        delete body.conference;
+        return Response.json(body);
       }
       return original(path, init);
     },
@@ -50,6 +62,7 @@ function mount() {
           >
             <NewMeetingDialog open onOpenChange={() => {}} />
           </AchillesProvider>
+          <Toaster />
         </SessionGate>
       </TooltipProvider>
     </QueryClientProvider>,
@@ -127,6 +140,25 @@ describe('NewMeetingDialog hybrid doors', () => {
     expect(calls.some((c) => c.path.endsWith('/conference'))).toBe(false);
     const eventBody = calls.find((c) => c.path === '/v1/calendar/events')?.body as Record<string, unknown>;
     expect(eventBody).not.toHaveProperty('conference');
+  });
+});
+
+describe('NewMeetingDialog conference answer without a link', () => {
+  it('shows the generic text, never the raw missing-link error', async () => {
+    const user = userEvent.setup();
+    const { eventCount, release } = mount({ conferenceWithoutLink: true });
+
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Weekly product sync');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+    await waitFor(() => expect(eventCount()).toBe(1));
+    release();
+
+    expect(
+      await screen.findByText('Event saved, but the Achilles Meeting could not be added.')
+    ).toBeTruthy();
+    expect(screen.getByText('Something went wrong. Try again.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Missing conference meetingId');
   });
 });
 
