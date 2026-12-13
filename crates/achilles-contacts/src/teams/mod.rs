@@ -201,7 +201,7 @@ impl TeamService {
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         sqlx::query(
             "INSERT INTO teams (id, org_id, handle, name, description, lead_id, auto_space) \
@@ -298,7 +298,7 @@ impl TeamService {
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let existing = sqlx::query_as::<_, (String, String, String, Uuid, bool)>(
             "SELECT handle, name, description, lead_id, auto_space \
              FROM teams \
@@ -432,7 +432,7 @@ impl TeamService {
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let lead_id = lock_team_lead(&mut tx, caller.org_id, team_id).await?;
 
         let member_ids = sqlx::query_scalar::<_, Uuid>(
@@ -679,7 +679,7 @@ impl TeamService {
         caller: &Caller,
         team_id: Uuid,
     ) -> Result<(Transaction<'_, Postgres>, Uuid), ContactsError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let lead_id = lock_team_lead(&mut tx, caller.org_id, team_id).await?;
         if !caller.is_org_admin() && lead_id != caller.user_id {
             return Err(ContactsError::PermissionDenied);

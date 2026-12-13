@@ -31,7 +31,7 @@ impl MessageService {
     ) -> Result<(), MessageError> {
         let conv_org_id = self.require_channel(caller, conversation_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // Every path that removes a roster row takes the counter row first (docs/chat.md, "Rules for
         // targeted rows"), so a send or buzz never targets someone removed before it committed.
         sqlx::query("SELECT 1 FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE")

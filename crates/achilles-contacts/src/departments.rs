@@ -188,7 +188,7 @@ impl DepartmentService {
             return Err(ContactsError::Invalid(errors));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         acquire_department_lock(&mut tx, caller.org_id).await?;
         caller.recheck(&mut tx).await?;
 
@@ -293,7 +293,7 @@ impl DepartmentService {
             return Err(ContactsError::Invalid(errors));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         acquire_department_lock(&mut tx, caller.org_id).await?;
         caller.recheck(&mut tx).await?;
 
@@ -397,7 +397,7 @@ impl DepartmentService {
         caller.require_not_guest()?;
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         acquire_department_lock(&mut tx, caller.org_id).await?;
         caller.recheck(&mut tx).await?;
 

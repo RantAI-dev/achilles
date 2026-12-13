@@ -178,7 +178,7 @@ impl MessageService {
         }
         resolved.sort_unstable_by_key(|member| member.user_id);
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_channel_counter(&mut tx, conversation_id).await?;
         // The caller's membership ran before the transaction; re-read the roster row under the
         // counter lock, so an add by a caller removed in the meantime ends 404 instead of writing

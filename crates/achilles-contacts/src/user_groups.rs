@@ -207,7 +207,7 @@ impl UserGroupService {
         let audit_ctx = caller.audit_context()?;
         let obj = group_object(group_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         for (index, &uid) in roster.iter().enumerate() {
@@ -290,7 +290,7 @@ impl UserGroupService {
             return Err(ContactsError::Invalid(errors));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let existing = sqlx::query_as::<_, (String, String, String)>(
@@ -361,7 +361,7 @@ impl UserGroupService {
         let audit_ctx = caller.audit_context()?;
         let obj = group_object(group_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
         lock_group(&mut tx, caller.org_id, group_id).await?;
 
@@ -555,7 +555,7 @@ impl UserGroupService {
         let audit_ctx = caller.audit_context()?;
         let obj = group_object(group_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
         lock_group(&mut tx, caller.org_id, group_id).await?;
 
@@ -624,7 +624,7 @@ impl UserGroupService {
         let audit_ctx = caller.audit_context()?;
         let obj = group_object(group_id)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
         lock_group(&mut tx, caller.org_id, group_id).await?;
 

@@ -305,7 +305,7 @@ impl ExternalContactService {
         caller.require_not_guest()?;
         let (trimmed_email, normalized_email) = validate_request_email(raw_email)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         let target_user_id = sqlx::query_scalar::<_, Uuid>(
             "SELECT user_id FROM user_emails WHERE email_normalized = $1",
@@ -477,7 +477,7 @@ impl ExternalContactService {
     ) -> Result<ExternalContact, ContactsError> {
         let id = id.as_uuid();
         caller.require_not_guest()?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         require_active_non_guest(&mut tx, caller).await?;
 
         let row = lock_row_with_pair_lock(&mut tx, caller, id).await?;
@@ -507,7 +507,7 @@ impl ExternalContactService {
     ) -> Result<ExternalContact, ContactsError> {
         let id = id.as_uuid();
         caller.require_not_guest()?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         require_active_non_guest(&mut tx, caller).await?;
 
         let row = lock_row_with_pair_lock(&mut tx, caller, id).await?;
@@ -572,7 +572,7 @@ impl ExternalContactService {
     pub async fn remove(&self, caller: &Caller, id: ContactId) -> Result<(), ContactsError> {
         let id = id.as_uuid();
         caller.require_not_guest()?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         require_active_non_guest(&mut tx, caller).await?;
 
         let row = lock_row_with_pair_lock(&mut tx, caller, id).await?;

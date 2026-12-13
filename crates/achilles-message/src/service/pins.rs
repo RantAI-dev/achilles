@@ -32,7 +32,7 @@ impl MessageService {
             .check_pin_write_access(caller, conversation_id, message_id)
             .await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         // Decision 10: pin takes the conversation counter lock first (to guard the 100-pin count),
         // then the message row, then re-checks membership FOR SHARE (decision 10a).
@@ -160,7 +160,7 @@ impl MessageService {
             .check_pin_write_access(caller, conversation_id, message_id)
             .await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         let counter_exists = sqlx::query_scalar::<_, i64>(
             "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",

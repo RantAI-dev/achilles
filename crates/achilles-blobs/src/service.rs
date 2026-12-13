@@ -207,7 +207,7 @@ impl BlobService {
         let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
             .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let row = sqlx::query(
             "INSERT INTO blobs \
              (id, org_id, sha256, size, content_type, filename, uploaded_by, status, expires_at) \
@@ -375,7 +375,7 @@ impl BlobService {
             }
         };
 
-        let mut tx = match self.pool.begin().await {
+        let mut tx = match achilles_db::begin_request(&self.pool).await {
             Ok(tx) => tx,
             Err(err) => {
                 self.best_effort_delete(&final_key).await;
@@ -511,7 +511,7 @@ impl BlobService {
             return Err(BlobError::Conflict);
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let deleted = sqlx::query_scalar::<_, Uuid>(
             "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
         )
@@ -614,7 +614,7 @@ impl BlobService {
         let download_ttl_secs = i64::try_from(self.config.download_ttl.as_secs())
             .map_err(|_| BlobError::Internal("download ttl overflow".to_owned()))?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let times = sqlx::query(
             "SELECT \
                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \

@@ -117,7 +117,7 @@ impl NotificationService {
         caller: &Caller,
         notification_id: Uuid,
     ) -> Result<(), NotifyError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let outcome =
             store::mark_one_read_in_tx(&mut tx, caller.org_id, caller.user_id, notification_id)
                 .await?;
@@ -157,7 +157,7 @@ impl NotificationService {
             })?),
         };
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         store::mark_all_read_in_tx(
             &mut tx,
             caller.org_id,

@@ -56,7 +56,7 @@ impl MessageService {
         let (target_role, dm_key) = self
             .prepare_dm(caller, conversation_id, target_user_id)
             .await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (outcome, _) = create_dm_core(
             &mut tx,
             caller,
@@ -200,7 +200,7 @@ impl MessageService {
             .prepare_ext_dm(caller, conversation_id, target_user_id)
             .await?;
         let dm_key = ext_dm_key(caller.org_id, caller.user_id, target_org_id, target_user_id);
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (outcome, _) = create_ext_dm_core(
             &mut tx,
             caller,

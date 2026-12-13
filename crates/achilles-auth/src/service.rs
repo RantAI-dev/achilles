@@ -267,7 +267,7 @@ impl AuthService {
     /// and the invite token in one transaction, then hands the link to the mail transport.
     pub async fn issue_invite(&self, invite: NewInvite) -> Result<InviteIssued, AuthError> {
         validate_invite(&invite)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let prepared = self.prepare_invite(&mut tx, invite).await?;
         let user_id = prepared.user_id;
         tx.commit().await?;
@@ -386,7 +386,7 @@ impl AuthService {
             .map_err(internal_failure)?;
         let token_hash = token::stored_hash(invite_token);
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let row = sqlx::query_as::<_, (Uuid,)>(
             "SELECT user_id FROM auth_tokens \
              WHERE kind = 'invite' AND token_hash = $1 \
@@ -451,7 +451,7 @@ impl AuthService {
         user_id: Uuid,
         issued_by: Option<Uuid>,
     ) -> Result<(), AuthError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let prepared = self
             .prepare_password_reset(&mut tx, user_id, issued_by)
             .await?;
@@ -563,7 +563,7 @@ impl AuthService {
             .map_err(internal_failure)?;
         let token_hash = token::stored_hash(reset_token);
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let row = sqlx::query_as::<_, (Uuid,)>(
             "SELECT user_id FROM auth_tokens \
              WHERE kind = 'password_reset' AND token_hash = $1 \

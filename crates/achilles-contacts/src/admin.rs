@@ -131,7 +131,7 @@ impl OrgAdminService {
             return Err(ContactsError::PermissionDenied);
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         recheck_caller(&mut tx, caller).await?;
 
         let prepared = self
@@ -176,7 +176,7 @@ impl OrgAdminService {
     ) -> Result<AdminUser, ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         // Lock all non-deactivated owner rows in deterministic order before locking any single
         // membership row when an owner targets another owner, preventing AB/BA deadlocks.
@@ -272,7 +272,7 @@ impl OrgAdminService {
     ) -> Result<AdminUser, ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         recheck_caller(&mut tx, caller).await?;
         let Some(target) =
             find_membership_for_update(&mut tx, caller.org_id, target_user_id).await?
@@ -333,7 +333,7 @@ impl OrgAdminService {
     ) -> Result<(), ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         recheck_caller(&mut tx, caller).await?;
         let Some(target) =
             find_membership_for_update(&mut tx, caller.org_id, target_user_id).await?
@@ -394,7 +394,7 @@ impl OrgAdminService {
     ) -> Result<(), ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         recheck_caller(&mut tx, caller).await?;
         let Some(target) =
             find_membership_for_update(&mut tx, caller.org_id, target_user_id).await?
@@ -460,7 +460,7 @@ impl OrgAdminService {
     ) -> Result<AdminUser, ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // Serialize all reporting-line writes in this org before locking target rows or walking.
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended('org_manager:' || $1::text, 0))",

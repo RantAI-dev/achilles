@@ -11,6 +11,7 @@ publish.workspace = true
 achilles-audit.workspace = true
 achilles-auth.workspace = true
 achilles-core.workspace = true
+achilles-db.workspace = true
 achilles-perm.workspace = true
 base64ct.workspace = true
 serde_json.workspace = true

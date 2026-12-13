@@ -81,7 +81,7 @@ impl MessageService {
             return Err(MessageError::Conflict("Only channels can be archived."));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The counter row first: every writer of the conversation row takes it before anything else
         // (docs/chat.md, the archive invariant). Then the whole roster, as a role write does.
         let counter_exists = sqlx::query_scalar::<_, i64>(

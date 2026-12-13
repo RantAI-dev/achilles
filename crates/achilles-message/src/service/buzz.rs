@@ -177,7 +177,7 @@ impl MessageService {
 
         let request_hash = compute_buzz_request_hash(is_all, &parsed_recipients)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         // Lock order (docs/chat.md): counter row -> message row -> caller's roster row (FOR SHARE)
         // -> conversation (FOR SHARE) -> buzz recipient rows.
@@ -428,7 +428,7 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         let roster_present = sqlx::query_scalar::<_, i32>(
             "SELECT 1 \

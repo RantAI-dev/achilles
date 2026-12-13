@@ -90,7 +90,7 @@ impl MessageService {
         };
         let prepared = self.prepare_card(caller, conversation_id, host_org_id, post, true)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (message, _, _) = send_core(
             &mut tx,
             caller,
@@ -202,7 +202,7 @@ impl MessageService {
     ) -> Result<Message, MessageError> {
         self.check_card_action_access(caller, conversation_id, message_id)
             .await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         // Lock order (docs/chat.md): the message row, the caller's roster row, the handler's own
         // rows, then the message update.

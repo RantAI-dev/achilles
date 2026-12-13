@@ -79,7 +79,7 @@ impl ProfileService {
 
         let validated = validate_profile_patch(input)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let Some(target) =

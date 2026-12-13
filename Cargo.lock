@@ -86,6 +86,7 @@ dependencies = [
  "achilles-audit",
  "achilles-auth",
  "achilles-core",
+ "achilles-db",
  "achilles-perm",
  "base64ct",
  "serde_json",
@@ -179,6 +180,7 @@ name = "achilles-notify"
 version = "0.1.0"
 dependencies = [
  "achilles-core",
+ "achilles-db",
  "base64ct",
  "serde",
  "serde_json",
