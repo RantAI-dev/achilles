@@ -687,7 +687,7 @@ describe('cancelled events on the demo transport', () => {
       expect(((await refused.json()) as { error: { code: string } }).error.code).toBe('meeting_ended');
     };
 
-    const single = await createEvent(fetch, alex, { title: 'Meeting single cancelled', ...timed('2027-01-05T10:00:00') });
+    const single = await createEvent(fetch, alex, { title: 'Meeting single cancelled', ...timed('2038-01-05T10:00:00') });
     const singleMeeting = await attachAndJoin(single.id);
     expect((await joinStatus(singleMeeting)).status).toBe(200);
     expect((await call(fetch, alex, 'DELETE', `/v1/calendar/events/${single.id}`)).status).toBe(204);
@@ -698,7 +698,7 @@ describe('cancelled events on the demo transport', () => {
 
     const master = await createEvent(fetch, alex, {
       title: 'Meeting series cancelled',
-      ...timed('2027-01-04T10:00:00'),
+      ...timed('2038-01-04T10:00:00'),
       rrule: 'FREQ=WEEKLY;COUNT=4',
     });
     const seriesMeeting = await attachAndJoin(master.id);

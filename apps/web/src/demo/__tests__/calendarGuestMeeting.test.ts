@@ -17,11 +17,11 @@ const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
 const ROOM_ID = calendarFixture.rooms[0].id;
 
 const K = [
-  '2027-01-06T03:00:00.000Z',
-  '2027-01-13T03:00:00.000Z',
-  '2027-01-20T03:00:00.000Z',
-  '2027-01-27T03:00:00.000Z',
-  '2027-02-03T03:00:00.000Z',
+  '2038-01-06T03:00:00.000Z',
+  '2038-01-13T03:00:00.000Z',
+  '2038-01-20T03:00:00.000Z',
+  '2038-01-27T03:00:00.000Z',
+  '2038-02-03T03:00:00.000Z',
 ];
 
 const SPLIT_MESSAGE =
@@ -98,7 +98,7 @@ async function createSeries(world: World, attendeeIds: string[]): Promise<string
   const res = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', {
     title: 'Weekly sync',
     attendeeIds,
-    ...timed('2027-01-06T10:00:00'),
+    ...timed('2038-01-06T10:00:00'),
     rrule: 'FREQ=WEEKLY;COUNT=5',
   });
   expect(res.status).toBe(201);
@@ -213,7 +213,7 @@ describe('a guest splitting a series with a meeting', () => {
       title: 'Weekly sync',
       roomId: ROOM_ID,
       attendeeIds: [JORDAN.id],
-      ...timed('2027-01-06T10:00:00'),
+      ...timed('2038-01-06T10:00:00'),
       rrule: 'FREQ=WEEKLY;COUNT=5',
     });
     expect(created.status).toBe(201);
@@ -229,7 +229,7 @@ describe('a guest splitting a series with a meeting', () => {
       title: 'Part two',
       editScope: 'following',
       instanceStart: K[2],
-      startLocal: '2027-01-13T10:00:00',
+      startLocal: '2038-01-13T10:00:00',
     };
     const res = await patchGuest(world, masterId, body);
     expect(res.status).toBe(403);

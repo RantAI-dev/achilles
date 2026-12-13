@@ -40,15 +40,15 @@ describe('calendar reminders parity with the server', () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, { browserSession: false });
     const alex = await login(fetch, ALEX.email);
-    // 2027-01-05 at midnight Asia/Jakarta is 2027-01-04T17:00:00.000Z.
+    // 2038-01-05 at midnight Asia/Jakarta is 2038-01-04T17:00:00.000Z.
     const event = await createEvent(fetch, alex, {
       title: 'Company retreat day',
       isAllDay: true,
-      startOn: '2027-01-05',
-      endOn: '2027-01-05',
+      startOn: '2038-01-05',
+      endOn: '2038-01-05',
       reminderMinutes: 10,
     });
-    const due = Date.parse('2027-01-04T16:50:00.000Z');
+    const due = Date.parse('2038-01-04T16:50:00.000Z');
     expect(fireDueReminders(store, ORG_ID, due - 1000)).toBe(0);
     expect(fireDueReminders(store, ORG_ID, due + 1000)).toBe(1);
     expect(fireDueReminders(store, ORG_ID, due + 2000)).toBe(0);
@@ -62,14 +62,14 @@ describe('calendar reminders parity with the server', () => {
     await createEvent(fetch, alex, {
       title: 'Weekly focus day',
       isAllDay: true,
-      startOn: '2027-01-05',
-      endOn: '2027-01-05',
+      startOn: '2038-01-05',
+      endOn: '2038-01-05',
       rrule: 'FREQ=WEEKLY;COUNT=2',
       reminderMinutes: 10,
     });
-    // First occurrence: 2027-01-05 Jakarta midnight = 2027-01-04T17:00Z; second a week later.
-    const dueFirst = Date.parse('2027-01-04T16:50:00.000Z');
-    const dueSecond = Date.parse('2027-01-11T16:50:00.000Z');
+    // First occurrence: 2038-01-05 Jakarta midnight = 2038-01-04T17:00Z; second a week later.
+    const dueFirst = Date.parse('2038-01-04T16:50:00.000Z');
+    const dueSecond = Date.parse('2038-01-11T16:50:00.000Z');
     expect(fireDueReminders(store, ORG_ID, dueFirst - 1000)).toBe(0);
     expect(fireDueReminders(store, ORG_ID, dueFirst + 1000)).toBe(1);
     expect(fireDueReminders(store, ORG_ID, dueSecond + 1000)).toBe(1);
