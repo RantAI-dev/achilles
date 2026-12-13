@@ -177,6 +177,17 @@ describe('a time that crosses midnight only in the series zone', () => {
     expect(await desk.starts()).toEqual(mondays('08', ['04', '25']));
   });
 
+  it('Ends to Never and back gives the moved end date', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', SUNDAYS);
+    await choose(desk, 'Start time', '15:00');
+    const shown = () => screen.getByRole('button', { name: 'Repeat end date' }).textContent;
+    expect(shown()).toContain('Jan 25');
+    await choose(desk, 'Repeat ends', 'Never');
+    await choose(desk, 'Repeat ends', 'On a date');
+    expect(shown()).toContain('Jan 25');
+  });
+
   it('to all-day: the days the viewer saw stay', async () => {
     const desk = await demoDesk();
     await open(desk, '2027-01-11', SUNDAYS);
