@@ -128,7 +128,8 @@ fn check_statement(start_line: usize, text: &str, findings: &mut Vec<String>) {
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .any(|token| matches!(token, "insert" | "update" | "delete"));
     let joined = lower.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !has_word && !joined.contains("for update") && !joined.contains("for share") {
+    let locks = ["for update", "for share", "for key share"];
+    if !has_word && !locks.iter().any(|lock| joined.contains(lock)) {
         return;
     }
     let constructors = constructor_positions(text);
