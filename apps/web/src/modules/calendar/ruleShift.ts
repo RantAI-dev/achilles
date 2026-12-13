@@ -1,5 +1,5 @@
-import { canonicalRule, expandRule, parseRule, type SeriesStart } from '../../lib/rrule';
-import { RULE_MESSAGES, isoWeekdayOf, seriesStartDate } from './recurrenceRule';
+import { expandRule, parseRule, type SeriesStart } from '../../lib/rrule';
+import { isoWeekdayOf, seriesStartDate } from './recurrenceRule';
 import { addDays, daysBetween } from './seriesStartShift';
 
 // Moving an occurrence's date while leaving the repeat control untouched: "all events" and
@@ -37,16 +37,22 @@ function rebuildRule(parts: Map<string, string>, override: Record<string, string
     .join(';');
 }
 
-function shiftedFromRaw(raw: string, effectiveStart: SeriesStart): RuleShift {
-  const parsed = parseRule(raw, effectiveStart, false);
-  if (!parsed.ok) return { kind: 'refuse', message: RULE_MESSAGES[parsed.code] ?? REFUSE_MESSAGE };
-  return { kind: 'shifted', rule: canonicalRule(parsed.rule) };
+/** Whether the days of a rule include the start's day. The end is left out: it belongs to the start the save sends. */
+function daysFit(parts: Map<string, string>, start: SeriesStart): boolean {
+  const days = new Map([...parts].filter(([key]) => key !== 'COUNT' && key !== 'UNTIL'));
+  return parseRule(rebuildRule(days, {}), start, false, 'stored').ok;
+}
+
+function shiftedRule(parts: Map<string, string>, override: Record<string, string>, effectiveStart: SeriesStart): RuleShift {
+  if (!daysFit(new Map([...parts, ...Object.entries(override)]), effectiveStart)) return { kind: 'refuse', message: REFUSE_MESSAGE };
+  return { kind: 'shifted', rule: rebuildRule(parts, override) };
 }
 
 /**
  * How `storedRule` follows a start moved from `occurrenceStart` to `effectiveStart`. Both dates
  * are read as given, so callers pass the opened and moved dates in the series' own zone; this is
- * the date the user moved the occurrence to, not the series start an "all" save may keep.
+ * the date the user moved the occurrence to, not the series start an "all" save may keep. COUNT and
+ * UNTIL are carried over unjudged: `validateScopedRule` checks them against the start that is sent.
  */
 export function shiftRuleForStart(
   storedRule: string,
@@ -79,7 +85,7 @@ export function shiftRuleForStart(
     }
   }
 
-  if (parseRule(storedRule, effectiveStart, false, 'stored').ok) return { kind: 'unchanged' };
+  if (daysFit(parts, effectiveStart)) return { kind: 'unchanged' };
 
   if (freq === 'WEEKLY' && parts.has('BYDAY')) {
     const weekdays = (parts.get('BYDAY') as string).split(',').map((code) => CODE_WEEKDAYS[code]);
@@ -89,10 +95,7 @@ export function shiftRuleForStart(
     const newWeekday = isoWeekdayOf(effectiveDate);
     const replaced = [...new Set(weekdays.map((weekday) => (weekday === occurrenceWeekday ? newWeekday : weekday)))]
       .sort((a, b) => a - b);
-    return shiftedFromRaw(
-      rebuildRule(parts, { BYDAY: replaced.map((weekday) => WEEKDAY_CODES[weekday]).join(',') }),
-      effectiveStart
-    );
+    return shiftedRule(parts, { BYDAY: replaced.map((weekday) => WEEKDAY_CODES[weekday]).join(',') }, effectiveStart);
   }
 
   if (freq === 'MONTHLY' && parts.has('BYMONTHDAY') && !parts.has('BYDAY')) {
@@ -101,7 +104,7 @@ export function shiftRuleForStart(
     if (!days.includes(occurrenceDay)) return { kind: 'refuse', message: REFUSE_MESSAGE };
     const newDay = Number(effectiveDate.slice(8, 10));
     const replaced = [...new Set(days.map((day) => (day === occurrenceDay ? newDay : day)))];
-    return shiftedFromRaw(rebuildRule(parts, { BYMONTHDAY: replaced.join(',') }), effectiveStart);
+    return shiftedRule(parts, { BYMONTHDAY: replaced.join(',') }, effectiveStart);
   }
 
   return { kind: 'refuse', message: REFUSE_MESSAGE };

@@ -472,6 +472,20 @@ describe('a moved date in a multi-day rule', () => {
     })).toBeNull();
   });
 
+  it('"all" judges the end of the rule from the start of the series, "following" from the moved date', () => {
+    // Thursday 7 January moved past the end; the series itself starts on 11 January, before it.
+    const until = 'FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20270114T030000Z';
+    const daily = 'FREQ=DAILY;UNTIL=20270114T030000Z';
+    for (const [rule, sent] of [[until, 'FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20270114T030000Z'], [daily, undefined]] as const) {
+      const args = { rule, ruleChanged: false, startTouched: true, occurrenceStart: thuOccurrence, storedRule: rule } as const;
+      const check = (scope: 'all' | 'following') => validateScopedRule({ ...args, scope, hasRoom: false, formStart: J('2027-01-15T10:00:00'), masterStart });
+      expect(check('all')).toBeNull();
+      expect(check('following')).not.toBeNull();
+      const req = scopedPatchRequest({ ...base, ...args, body: formOn('2027-01-15'), row: occurrence, scope: 'all' });
+      expect(req?.body.rrule).toBe(sent);
+    }
+  });
+
   it('monthly 15,20: moving the 20th to the 21st replaces only the 20th and keeps the start', () => {
     const monthly = 'FREQ=MONTHLY;BYMONTHDAY=15,20;COUNT=4';
     const monthlyMaster = { ...master, startLocal: '2027-01-15T10:00:00' } as EventResponse;
