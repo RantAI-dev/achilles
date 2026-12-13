@@ -361,8 +361,11 @@ Writing the records:
 - The caller holds the `meetings` row `FOR UPDATE`, so a record never lands in another session.
 - A live meeting whose `session_opened_at` differs from `started_at` was started by a server version that does not
   know sessions. The next write to it counts the session first. At start the server also goes through every live
-  meeting once, counts the uncounted sessions and fixes the records, so a session that ran across a deploy is
-  complete. The pass changes nothing on a meeting this version ran alone.
+  meeting once, calls excepted, counts the uncounted sessions and fixes the records, so a session that ran across a
+  deploy is complete. The pass changes nothing on a meeting this version ran alone.
+- The pass skips a session that ended before this version started: its records may be wrong, but it holds no
+  message, because a message only goes into the running session. This is why a server that has stored messages must
+  not go back to a version that does not know sessions. Its kicks would leave the record of the session.
 
 Delivery:
 - A message writes one `aggregate` outbox row of type `meeting.message_created` with ids only, never the text. The

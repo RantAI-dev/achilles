@@ -262,6 +262,26 @@ fn is_delim(tokens: &[Token], idx: usize, ch: char) -> bool {
     matches!(tokens.get(idx), Some(Token::Delim(c)) if *c == ch)
 }
 
+/// The table named at `idx` and the index after it. Skips `ONLY` and a schema; a `format!`
+/// placeholder reads as the table `{`.
+fn table_at(tokens: &[Token], idx: usize) -> Option<(&str, usize)> {
+    let mut j = idx;
+    if let Some(("only", _)) = word_at(tokens, j) {
+        j += 1;
+    }
+    if is_delim(tokens, j, '{') {
+        while !is_delim(tokens, j, '}') {
+            tokens.get(j)?;
+            j += 1;
+        }
+        return Some(("{", j + 1));
+    }
+    while is_delim(tokens, j + 1, '.') {
+        j += 2;
+    }
+    word_at(tokens, j).map(|(table, _)| (table, j + 1))
+}
+
 fn scan_set_list(
     tokens: &[Token],
     start: usize,
@@ -319,7 +339,7 @@ fn scan_text(
     while i < tokens.len() {
         if let Some(("insert", ln)) = word_at(&tokens, i)
             && let Some(("into", _)) = word_at(&tokens, i + 1)
-            && let Some((table, _)) = word_at(&tokens, i + 2)
+            && let Some((table, after)) = table_at(&tokens, i + 2)
         {
             if !allow_admission_writes && table == "meeting_participants" {
                 violations.push(Violation {
@@ -334,8 +354,8 @@ fn scan_text(
                         .to_owned(),
                 });
             }
-            if !allow_session_writes && is_delim(&tokens, i + 3, '(') {
-                let mut j = i + 4;
+            if !allow_session_writes && is_delim(&tokens, after, '(') {
+                let mut j = after + 1;
                 let mut depth = 1usize;
                 while let Some(tok) = tokens.get(j) {
                     if depth == 0 {
@@ -361,7 +381,7 @@ fn scan_text(
 
         if let Some(("delete", ln)) = word_at(&tokens, i)
             && let Some(("from", _)) = word_at(&tokens, i + 1)
-            && let Some(("meeting_participant_sessions", _)) = word_at(&tokens, i + 2)
+            && let Some(("meeting_participant_sessions", _)) = table_at(&tokens, i + 2)
             && !allow_session_writes
         {
             violations.push(Violation {
@@ -371,7 +391,7 @@ fn scan_text(
         }
 
         if let Some(("update", ln)) = word_at(&tokens, i)
-            && let Some((table, _)) = word_at(&tokens, i + 1)
+            && let Some((table, after)) = table_at(&tokens, i + 1)
         {
             if !allow_session_writes && table == "meeting_participant_sessions" {
                 violations.push(Violation {
@@ -380,18 +400,20 @@ fn scan_text(
                 });
             }
 
-            let mut j = i + 2;
+            let mut j = after;
+            if let Some(("as", _)) = word_at(&tokens, j) {
+                j += 1;
+            }
             if let Some((next_w, _)) = word_at(&tokens, j)
                 && next_w != "set"
             {
                 j += 1;
             }
             if let Some(("set", _)) = word_at(&tokens, j) {
-                let check_admission = !allow_admission_writes && table == "meeting_participants";
                 scan_set_list(
                     &tokens,
                     j + 1,
-                    !check_admission,
+                    allow_admission_writes,
                     allow_session_writes,
                     &mut violations,
                 );
@@ -564,6 +586,22 @@ fn scan_rejects_forbidden_forms_and_allows_reads() {
         )
         .is_empty()
     );
+
+    for sql in [
+        "UPDATE meeting_participants AS mp SET admission_state = 'admitted'",
+        "UPDATE public.meeting_participants SET admission_state = 'admitted'",
+        "UPDATE ONLY meeting_participants SET admission_state = 'admitted'",
+        "UPDATE {table} SET admission_state = 'admitted'",
+        "UPDATE meetings AS m SET session_number = 1",
+        "INSERT INTO public.meeting_participants (id) VALUES ($1)",
+        "DELETE FROM public.meeting_participant_sessions WHERE meeting_id = $1",
+    ] {
+        assert_eq!(
+            scan_text(&format!("\"{sql}\""), false, false).len(),
+            1,
+            "{sql}"
+        );
+    }
 
     let v = scan_text(
         "let a = 1;\n\"UPDATE meeting_participants \\\nSET admission_state = 'admitted'\"",
