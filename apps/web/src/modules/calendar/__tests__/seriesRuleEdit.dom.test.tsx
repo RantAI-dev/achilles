@@ -313,6 +313,22 @@ describe('while the series itself has not loaded', () => {
       cleanup();
     }
   });
+
+  it('the room check asks about the changed rule, not the stored one', async () => {
+    const desk = await demoDesk();
+    const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+    const master = await desk.create({ ...timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=10'), roomId: rooms.data[0].id });
+    desk.hold = `/v1/calendar/events/${master.id}`;
+    await desk.mount('2026-12-28');
+    await desk.user.click((await screen.findAllByText(TITLE))[0]);
+    await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByRole('combobox', { name: 'Repeat' });
+    await desk.user.click(weekday('Wed'));
+    await tick(50);
+    const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+    expect(asked.rrule).toContain('BYDAY=MO,WE');
+    expect(asked.editScope).toBe('following');
+  });
 });
 
 describe('the Ends choice', () => {
