@@ -397,7 +397,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(writes(calls, 'DELETE')[1].path).toBe(`/v1/calendar/events/${MASTER}?editScope=all`);
   });
 
-  it('an all-events rule that drops Monday starts the series on its first Thursday (rule 7)', async () => {
+  it('an all-events rule that drops Monday starts the series on its first Thursday', async () => {
     const { calls } = await setupRecurrence({
       events: [occurrence(K0), occurrence(K1)],
       handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})) },

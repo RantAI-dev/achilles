@@ -56,9 +56,9 @@ interface EventFormRecurrenceProps {
   listCaption?: string | null;
   /** What a monthly series repeats on, when the stored day parts are named; null keeps the default sentence. */
   monthlyNote?: string | null;
-  /** Shown under the occurrence count while a series is edited (rule 5); null otherwise. */
+  /** Shown under the occurrence count while a series is edited; null otherwise. */
   countHint?: string | null;
-  /** Shown when the series zone differs from the viewer's (rule 12); null otherwise. */
+  /** Shown when the series zone differs from the viewer's; null otherwise. */
   zoneNote?: string | null;
 }
 

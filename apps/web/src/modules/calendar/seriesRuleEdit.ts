@@ -7,7 +7,7 @@ import { addDays } from './seriesStartShift';
 // Editing the repeat rule of an existing series, per part. The form does not hold a copy of the
 // whole control state: it holds what the user chose for each part (frequency, interval, end, and
 // the weekdays added to or removed from the base weekdays), so moving the date can re-base the
-// chips without freezing a part the user already touched (plan rules 8 and 9).
+// chips without freezing a part the user already touched.
 
 export interface SeriesRuleEdits {
   freq?: RepeatFreq;
@@ -54,7 +54,7 @@ export function sameWeekdaySet(a: readonly number[], b: readonly number[]): bool
 /**
  * The UNTIL date the control shows, read in the series zone: the last day an occurrence can
  * start on, which is the day before the UNTIL wall date when the UNTIL instant falls earlier
- * in the day than the series start time (rule 6). Null when the rule has no UNTIL.
+ * in the day than the series start time. Null when the rule has no UNTIL.
  */
 export function untilDisplayDate(storedRule: string, occurrenceStart: SeriesStart): string | null {
   const until = ruleParts(storedRule).get('UNTIL');
@@ -83,7 +83,7 @@ export function storedEndOf(storedRule: string, occurrenceStart: SeriesStart): R
 /**
  * The weekdays the chips show before any weekday edit: for a weekly rule with BYDAY, its
  * weekdays shifted to the form's current date (unshifted when the shift refuses); otherwise
- * the weekday of the form's current date in the series zone. Neither needs the master (rule 8).
+ * the weekday of the form's current date in the series zone. Neither needs the master.
  */
 export function baseWeekdaysFor(args: {
   storedRule: string;
@@ -169,7 +169,7 @@ function compactUtc(ms: number): string {
   return new Date(ms).toISOString().replace(/[-:]/g, '').replace('.000Z', 'Z');
 }
 
-/** A touched UNTIL date written at the scope start's time of day (plain date for all-day), rule 6. */
+/** A touched UNTIL date written at the scope start's time of day (plain date for all-day). */
 function untilValueFor(date: string, scopeStart: SeriesStart): string | null {
   if (scopeStart.kind === 'allDay') return date.replace(/-/g, '');
   const instant = wallClockToInstant(`${date}${scopeStart.startLocal.slice(10, 19)}`, scopeStart.timeZone);
@@ -186,7 +186,7 @@ function recountFollowing(args: {
   if (countRaw === undefined) return { parts: args.parts, recountPending: false };
   if (args.masterStart === null || args.instanceKey === null) {
     // Without the master the tail cannot be recounted yet; the count stays as a placeholder
-    // so the rule can still be judged from the opened occurrence (rules 5 and 10).
+    // so the rule can still be judged from the opened occurrence.
     return { parts: args.parts, recountPending: true };
   }
   const before = occurrencesBefore(args.storedRule, args.masterStart, args.instanceKey);
@@ -199,7 +199,7 @@ function recountFollowing(args: {
 
 /**
  * The rule one scope sends: the stored rule plus the touched parts, for the scope start given
- * (before rule 7 moves it). No part touched keeps today's behaviour: no rule, except the
+ * (before the weekday move). With no part touched there is no rule, except the
  * moved-date shift of ruleShift.ts. A refusal is the shift's message, or the count message.
  */
 export function ruleForScope(args: {
@@ -247,7 +247,7 @@ export function ruleForScope(args: {
   if (touched.chosenInterval === 1) parts.delete('INTERVAL');
   else parts.set('INTERVAL', String(touched.chosenInterval));
 
-  // Day parts (rule 4).
+  // Day parts.
   if (touched.freq && touched.chosenFreq === 'weekly') {
     parts.set('BYDAY', touched.chosenWeekdays.map((w) => WEEKDAY_CODES[w]).join(','));
     parts.delete('BYMONTHDAY');
@@ -269,7 +269,7 @@ export function ruleForScope(args: {
     else parts.delete('BYMONTHDAY');
   }
 
-  // End (rule 5).
+  // End.
   let recountPending = false;
   if (touched.end) {
     parts.delete('COUNT');
@@ -291,7 +291,7 @@ export function ruleForScope(args: {
 }
 
 /**
- * Rule 7: when the weekdays were touched or the frequency changed to weekly, a scope start
+ * When the weekdays were touched or the frequency changed to weekly, a scope start
  * whose weekday is not chosen moves forward to the first chosen weekday, same time and length.
  */
 export function startOnRuleDay(args: {
@@ -327,7 +327,7 @@ function joinPhrases(phrases: readonly string[]): string {
 }
 
 /**
- * What the control says a monthly series repeats on (rule 12). A monthly rule chosen now, or a
+ * What the control says a monthly series repeats on. A monthly rule chosen now, or a
  * stored monthly rule without day parts, keeps today's sentence; stored day parts are named.
  */
 export function monthlySentence(args: {
