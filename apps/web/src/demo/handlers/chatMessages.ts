@@ -109,6 +109,130 @@ export function parseNonNegQueryInt(
   return num;
 }
 
+export function validateMessageBodyField(
+  rawBody: string,
+  hasAttachments: boolean,
+  errors: FieldError[]
+): string {
+  const storedBody = trimWhitespace(rawBody);
+  if (hasBadMessageControlChars(storedBody)) {
+    errors.push(fieldError('/body', 'invalid', 'Message body must not contain control characters.'));
+  } else if (charLength(storedBody) > MAX_MESSAGE_BODY_LEN) {
+    errors.push(fieldError('/body', 'too_long', 'Message body must be at most 4000 characters.'));
+  } else if (storedBody.length === 0 && !hasAttachments) {
+    errors.push(fieldError('/body', 'required', 'Provide a message body or at least one attachment.'));
+  }
+  return storedBody;
+}
+
+export interface ParsedMessagePage {
+  limit: number;
+  direction: 'forward' | 'backward';
+  seqAnchor: number | null;
+}
+
+export function parseMessageListQuery(
+  rawQuery: string | undefined,
+  targetId: string
+): { ok: true; page: ParsedMessagePage } | { ok: false; errors: FieldError[] } {
+  const query = parseRawQuery(rawQuery);
+  const errors: FieldError[] = [];
+  const limit = parseChatLimit(query, MAX_MESSAGE_LIMIT, errors);
+
+  const hasAfter = query.invalidKeys.has('afterSeq') || query.values.has('afterSeq');
+  const hasBefore = query.invalidKeys.has('beforeSeq') || query.values.has('beforeSeq');
+  const hasCursor = query.invalidKeys.has('cursor') || query.values.has('cursor');
+
+  const afterSeq = parseNonNegQueryInt(
+    query.values.get('afterSeq'),
+    query.invalidKeys.has('afterSeq'),
+    'afterSeq',
+    errors
+  );
+  const beforeSeq = parseNonNegQueryInt(
+    query.values.get('beforeSeq'),
+    query.invalidKeys.has('beforeSeq'),
+    'beforeSeq',
+    errors
+  );
+
+  let cursor: MessageCursor | null = null;
+  if (query.invalidKeys.has('cursor')) {
+    errors.push(fieldError('cursor', 'invalid', 'Use a valid cursor for this conversation.'));
+  } else if (query.values.has('cursor')) {
+    cursor = parseMessageCursor(query.values.get('cursor') ?? '', targetId);
+    if (!cursor) {
+      errors.push(fieldError('cursor', 'invalid', 'Use a valid cursor for this conversation.'));
+    }
+  }
+
+  const presentCount = Number(hasAfter) + Number(hasBefore) + Number(hasCursor);
+  if (presentCount > 1) {
+    if (hasBefore) {
+      errors.push(fieldError('beforeSeq', 'conflict', 'Provide at most one of afterSeq, beforeSeq, or cursor.'));
+    }
+    if (hasCursor) {
+      errors.push(fieldError('cursor', 'conflict', 'Provide at most one of afterSeq, beforeSeq, or cursor.'));
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  let direction: 'forward' | 'backward' = 'backward';
+  let seqAnchor: number | null = null;
+  if (afterSeq !== null) {
+    direction = 'forward';
+    seqAnchor = afterSeq;
+  } else if (beforeSeq !== null) {
+    direction = 'backward';
+    seqAnchor = beforeSeq;
+  } else if (cursor !== null) {
+    direction = cursor.dir;
+    seqAnchor = cursor.seq;
+  }
+
+  return { ok: true, page: { limit, direction, seqAnchor } };
+}
+
+export function paginateMessagesBySeq<T extends { seq: number }>(
+  all: readonly T[],
+  targetId: string,
+  page: ParsedMessagePage
+): { rows: T[]; nextCursor: string | null } {
+  const { limit, direction, seqAnchor } = page;
+  let rows: T[];
+  if (direction === 'forward') {
+    rows = seqAnchor === null ? [...all] : all.filter((m) => m.seq > seqAnchor);
+    rows.sort((a, b) => a.seq - b.seq);
+  } else {
+    rows = seqAnchor === null ? [...all] : all.filter((m) => m.seq < seqAnchor);
+    rows.sort((a, b) => b.seq - a.seq);
+  }
+
+  const hasMore = rows.length > limit;
+  if (hasMore) {
+    rows = rows.slice(0, limit);
+  }
+  if (direction === 'backward') {
+    rows.reverse();
+  }
+
+  let nextCursor: string | null = null;
+  if (hasMore && rows.length > 0) {
+    const anchorSeq = direction === 'forward' ? rows[rows.length - 1].seq : rows[0].seq;
+    nextCursor = encodeJsonCursor({
+      v: 1,
+      cid: targetId,
+      dir: direction,
+      seq: anchorSeq,
+    } satisfies MessageCursor);
+  }
+
+  return { rows, nextCursor };
+}
+
 function parseMessageCursor(raw: string, conversationId: string): MessageCursor | null {
   const obj = decodeJsonCursor(raw);
   if (!obj) return null;
@@ -203,14 +327,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     }
   }
 
-  const storedBody = trimWhitespace(parsed.value.body as string);
-  if (hasBadMessageControlChars(storedBody)) {
-    errors.push(fieldError('/body', 'invalid', 'Message body must not contain control characters.'));
-  } else if (charLength(storedBody) > MAX_MESSAGE_BODY_LEN) {
-    errors.push(fieldError('/body', 'too_long', 'Message body must be at most 4000 characters.'));
-  } else if (storedBody.length === 0 && rawAttIds.length === 0) {
-    errors.push(fieldError('/body', 'required', 'Provide a message body or at least one attachment.'));
-  }
+  const storedBody = validateMessageBodyField(parsed.value.body as string, rawAttIds.length > 0, errors);
 
   const attachments: AttachmentResponse[] = [];
   for (const { idx, blobId } of parsedAttachments) {
@@ -439,94 +556,15 @@ export function handleListMessages(ctx: RequestContext): Response {
   const conv = requireConversationMember(ctx.store, convId, auth.caller.orgId, auth.caller.userId);
   if (!conv) return errorResponse('not_found', ctx.requestId);
 
-  const query = parseRawQuery(ctx.rawQuery);
-  const errors: FieldError[] = [];
-  const limit = parseChatLimit(query, MAX_MESSAGE_LIMIT, errors);
-
-  const hasAfter = query.invalidKeys.has('afterSeq') || query.values.has('afterSeq');
-  const hasBefore = query.invalidKeys.has('beforeSeq') || query.values.has('beforeSeq');
-  const hasCursor = query.invalidKeys.has('cursor') || query.values.has('cursor');
-
-  const afterSeq = parseNonNegQueryInt(
-    query.values.get('afterSeq'),
-    query.invalidKeys.has('afterSeq'),
-    'afterSeq',
-    errors
-  );
-  const beforeSeq = parseNonNegQueryInt(
-    query.values.get('beforeSeq'),
-    query.invalidKeys.has('beforeSeq'),
-    'beforeSeq',
-    errors
-  );
-
-  let cursor: MessageCursor | null = null;
-  if (query.invalidKeys.has('cursor')) {
-    errors.push(fieldError('cursor', 'invalid', 'Use a valid cursor for this conversation.'));
-  } else if (query.values.has('cursor')) {
-    cursor = parseMessageCursor(query.values.get('cursor') ?? '', convId);
-    if (!cursor) {
-      errors.push(fieldError('cursor', 'invalid', 'Use a valid cursor for this conversation.'));
-    }
-  }
-
-  const presentCount = Number(hasAfter) + Number(hasBefore) + Number(hasCursor);
-  if (presentCount > 1) {
-    if (hasBefore) {
-      errors.push(fieldError('beforeSeq', 'conflict', 'Provide at most one of afterSeq, beforeSeq, or cursor.'));
-    }
-    if (hasCursor) {
-      errors.push(fieldError('cursor', 'conflict', 'Provide at most one of afterSeq, beforeSeq, or cursor.'));
-    }
-  }
-
-  if (errors.length > 0) {
-    return errorResponse('invalid_request', ctx.requestId, { errors });
-  }
-
-  let direction: 'forward' | 'backward' = 'backward';
-  let seqAnchor: number | null = null;
-  if (afterSeq !== null) {
-    direction = 'forward';
-    seqAnchor = afterSeq;
-  } else if (beforeSeq !== null) {
-    direction = 'backward';
-    seqAnchor = beforeSeq;
-  } else if (cursor !== null) {
-    direction = cursor.dir;
-    seqAnchor = cursor.seq;
+  const parsed = parseMessageListQuery(ctx.rawQuery, convId);
+  if (!parsed.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
   }
 
   const viewerRow = ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId);
   const all = viewerRow ? visibleMessages(ctx.store, conv, viewerRow) : [];
-  let rows: MessageRecord[];
-  if (direction === 'forward') {
-    rows = seqAnchor === null ? [...all] : all.filter((m) => m.seq > seqAnchor);
-    rows.sort((a, b) => a.seq - b.seq);
-  } else {
-    rows = seqAnchor === null ? [...all] : all.filter((m) => m.seq < seqAnchor);
-    rows.sort((a, b) => b.seq - a.seq);
-  }
+  const page = paginateMessagesBySeq(all, convId, parsed.page);
+  const data = page.rows.map((r) => messageForReader(ctx.store, conv, viewerRow, r));
 
-  const hasMore = rows.length > limit;
-  if (hasMore) {
-    rows = rows.slice(0, limit);
-  }
-  if (direction === 'backward') {
-    rows.reverse();
-  }
-
-  const data = rows.map((r) => messageForReader(ctx.store, conv, viewerRow, r));
-  let nextCursor: string | null = null;
-  if (hasMore && data.length > 0) {
-    const anchorSeq = direction === 'forward' ? data[data.length - 1].seq : data[0].seq;
-    nextCursor = encodeJsonCursor({
-      v: 1,
-      cid: convId,
-      dir: direction,
-      seq: anchorSeq,
-    } satisfies MessageCursor);
-  }
-
-  return jsonResponse({ data, nextCursor }, 200, ctx.requestId);
+  return jsonResponse({ data, nextCursor: page.nextCursor }, 200, ctx.requestId);
 }

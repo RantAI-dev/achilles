@@ -7,7 +7,12 @@ import {
   parseUuid,
   readJsonObject,
 } from '../http';
-import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
+import { syncRunningSession } from '../meetingSessions';
+import {
+  publishMeetingRosterChangedToAll,
+  publishMeetingSettingsChanged,
+  publishMeetingStatusChanged,
+} from '../meetingStatusEvents';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
 import { type RequestContext, resolveCaller } from './auth';
 import {
@@ -62,6 +67,7 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
   const errors: FieldError[] = [];
   let nextLockedInput: boolean | undefined;
   let nextLobbyInput: boolean | undefined;
+  let nextChatInput: boolean | undefined;
 
   for (const key of keys) {
     const val = body[key];
@@ -89,6 +95,18 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
           )
         );
       }
+    } else if (key === 'isChatEnabled') {
+      if (typeof val === 'boolean') {
+        nextChatInput = val;
+      } else {
+        errors.push(
+          fieldError(
+            '/isChatEnabled',
+            val === null ? 'null_not_allowed' : 'invalid_type',
+            'isChatEnabled must be a boolean.'
+          )
+        );
+      }
     } else {
       errors.push(fieldError(`/${key}`, 'unknown_field', 'Unknown field.'));
     }
@@ -111,8 +129,10 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
 
   const curLocked = meeting.isLocked;
   const curLobby = meeting.isLobbyEnabled;
+  const curChat = meeting.isChatEnabled;
   const nextLocked = nextLockedInput ?? curLocked;
   const nextLobby = nextLobbyInput ?? curLobby;
+  const nextChat = nextChatInput ?? curChat;
   const nowIso = ctx.store.meetings.nowIso();
 
   let admissionChanged = false;
@@ -132,10 +152,15 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
     }
   }
 
-  if (nextLocked !== curLocked || nextLobby !== curLobby) {
+  if (nextLocked !== curLocked || nextLobby !== curLobby || nextChat !== curChat) {
     meeting.isLocked = nextLocked;
     meeting.isLobbyEnabled = nextLobby;
+    meeting.isChatEnabled = nextChat;
     meeting.updatedAt = nowIso;
+  }
+  syncRunningSession(meeting);
+  if (nextChat !== curChat) {
+    publishMeetingSettingsChanged(ctx.store, meeting);
   }
   // Turning the lobby off admits waiting guests; an open simulated stage must show them.
   if (curLobby && !nextLobby) ctx.store.meetings.emitRosterChange(meeting.id);
@@ -169,6 +194,7 @@ export async function handleAdmitParticipant(ctx: RequestContext): Promise<Respo
   if (target.admissionState !== 'admitted') {
     target.admissionState = 'admitted';
     meeting.updatedAt = ctx.store.meetings.nowIso();
+    syncRunningSession(meeting);
     // The simulated stage follows admissions, so someone admitted (again) appears on it.
     ctx.store.meetings.emitRosterChange(meeting.id);
     publishMeetingRosterChangedToAll(ctx.store, meeting);
@@ -207,6 +233,7 @@ export async function handleDenyParticipant(ctx: RequestContext): Promise<Respon
   if (target.admissionState !== 'rejected') {
     target.admissionState = 'rejected';
     meeting.updatedAt = ctx.store.meetings.nowIso();
+    syncRunningSession(meeting);
     publishMeetingRosterChangedToAll(ctx.store, meeting);
   }
 
@@ -248,6 +275,7 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
     meeting.reapEpoch += 1;
   }
 
+  syncRunningSession(meeting);
   ctx.store.meetings.emitHostAction(meeting.id, { kind: 'kick', userId: target.userId });
   ctx.store.meetings.emitRosterChange(meeting.id);
   publishMeetingRosterChangedToAll(ctx.store, meeting);
@@ -320,6 +348,7 @@ export async function handleEndMeeting(ctx: RequestContext): Promise<Response> {
     meeting.endedAt = nowIso;
     meeting.endReason = 'host_ended';
     meeting.updatedAt = nowIso;
+    syncRunningSession(meeting);
     publishMeetingStatusChanged(ctx.store, meeting);
     ctx.store.meetings.emitHostAction(meeting.id, { kind: 'end' });
   }

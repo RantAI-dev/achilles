@@ -13,6 +13,7 @@ import {
   trimWhitespace,
 } from '../http';
 import { seriesEnded } from '../seriesEnded';
+import { syncRunningSession } from '../meetingSessions';
 import { derivedEndReason, publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from '../meetingStatusEvents';
 import { DEMO_LIVEKIT_URL, signJoinToken } from '../meetingsJwt';
 import type {
@@ -260,6 +261,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
       admissionState: 'admitted',
       livekitSid: null,
       connectedAtMs: null,
+      sessions: new Map(),
     },
     ...invitedUserIds.map((uid) => ({
       id: randomUuid(),
@@ -269,6 +271,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
       admissionState: isLobbyEnabled ? ('pending' as const) : ('admitted' as const),
       livekitSid: null,
       connectedAtMs: null,
+      sessions: new Map(),
     })),
   ];
 
@@ -287,6 +290,8 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
     isChatEnabled: true,
     livekitRoomName: `m_${id}`,
     reapEpoch: 0,
+    sessionNumber: 0,
+    sessionOpenedAtMs: null,
     startedAtMs: null,
     emptySinceMs: null,
     cancelledAtMs: null,
@@ -298,6 +303,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
     participants,
   };
   ctx.store.meetings.meetings.set(id, meeting);
+  syncRunningSession(meeting);
   publishMeetingStatusChanged(ctx.store, meeting);
 
   return jsonResponse(toMeetingDetailResponse(meeting), 201, ctx.requestId);
@@ -448,6 +454,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   if (meeting.isLobbyEnabled && !isHost && participant.admissionState === 'pending') {
     participant.admissionState = 'waiting';
     meeting.updatedAt = nowIso;
+    syncRunningSession(meeting);
     publishMeetingRosterChangedToAll(ctx.store, meeting);
     return errorResponse('meeting_not_admitted', ctx.requestId);
   }
@@ -495,6 +502,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     meeting.emptySinceMs = nowMs;
     meeting.reapEpoch += 1;
     meeting.updatedAt = nowIso;
+    syncRunningSession(meeting);
     publishMeetingStatusChanged(ctx.store, meeting);
   } else if (meeting.status === 'live' && !ctx.store.meetings.anyConnected(meeting)) {
     meeting.emptySinceMs = nowMs;

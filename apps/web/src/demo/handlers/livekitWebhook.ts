@@ -1,4 +1,5 @@
 import { charLength, errorResponse, noContentResponse, parseUuid } from '../http';
+import { syncRunningSession } from '../meetingSessions';
 import { verifyLiveKitWebhook } from '../meetingsJwt';
 import type { RequestContext } from './auth';
 
@@ -128,6 +129,7 @@ export async function handleLiveKitWebhook(ctx: RequestContext): Promise<Respons
     meeting.emptySinceMs = null;
     meeting.reapEpoch += 1;
     meeting.updatedAt = nowIso;
+    syncRunningSession(meeting);
   } else if (eventType === 'participant_left') {
     const info = parseParticipantIdentityAndSid(evt);
     if (!info) {
@@ -144,6 +146,7 @@ export async function handleLiveKitWebhook(ctx: RequestContext): Promise<Respons
       meeting.emptySinceMs = nowMs;
       meeting.reapEpoch += 1;
     }
+    syncRunningSession(meeting);
   } else if (eventType === 'room_finished') {
     if (meeting.status !== 'live') {
       return noContentResponse(ctx.requestId);
@@ -155,6 +158,7 @@ export async function handleLiveKitWebhook(ctx: RequestContext): Promise<Respons
     meeting.emptySinceMs = meeting.emptySinceMs ?? nowMs;
     meeting.reapEpoch += 1;
     meeting.updatedAt = nowIso;
+    syncRunningSession(meeting);
   }
 
   return noContentResponse(ctx.requestId);

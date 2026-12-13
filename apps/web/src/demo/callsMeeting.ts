@@ -1,6 +1,7 @@
 // The meeting a call owns, as the meetings store keeps it (kind `call`, see meetingsStore.ts).
 import type { MeetingParticipantRecord, MeetingRecord } from './meetingsStore';
 import type { CallEndReason } from './callsStore';
+import { syncRunningSession } from './meetingSessions';
 import { publishMeetingStatusChanged } from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
@@ -35,6 +36,7 @@ export function createCallMeeting(
       admissionState: 'admitted',
       livekitSid: null,
       connectedAtMs: null,
+      sessions: new Map(),
     },
     ...callees.map(
       (callee): MeetingParticipantRecord => ({
@@ -45,6 +47,7 @@ export function createCallMeeting(
         admissionState: 'pending',
         livekitSid: null,
         connectedAtMs: null,
+        sessions: new Map(),
       })
     ),
   ];
@@ -63,6 +66,8 @@ export function createCallMeeting(
     isChatEnabled: true,
     livekitRoomName: `m_${id}`,
     reapEpoch: 0,
+    sessionNumber: 0,
+    sessionOpenedAtMs: null,
     startedAtMs: null,
     emptySinceMs: null,
     cancelledAtMs: null,
@@ -74,6 +79,7 @@ export function createCallMeeting(
     participants,
   };
   store.meetings.meetings.set(id, meeting);
+  syncRunningSession(meeting);
   publishMeetingStatusChanged(store, meeting);
   return meeting;
 }
@@ -99,8 +105,10 @@ export function setCallAdmission(
       admissionState: 'admitted',
       livekitSid: null,
       connectedAtMs: null,
+      sessions: new Map(),
     });
   }
+  syncRunningSession(meeting);
   meeting.updatedAt = store.nowIso();
   store.meetings.emitRosterChange(meetingId);
 }
@@ -110,6 +118,7 @@ export function removeCallAccess(store: DemoStore, meetingId: string, person: Pe
   const meeting = store.meetings.meetings.get(meetingId);
   if (!meeting) return;
   meeting.participants = meeting.participants.filter((p) => !(p.orgId === person.orgId && p.userId === person.userId));
+  syncRunningSession(meeting);
   meeting.updatedAt = store.nowIso();
   store.meetings.emitRosterChange(meetingId);
 }

@@ -2,6 +2,7 @@
 // server, never by the client: the organizer posts to the event, the demo provisions a meeting in the demo
 // meetings store, and every occurrence of the series shows its link. Clearing the link ends the meeting;
 // cancelling the event ends an idle one and lets a live one run to its own end.
+import { syncRunningSession } from '../meetingSessions';
 import { publishMeetingStatusChanged } from '../meetingStatusEvents';
 import type { DemoStore } from '../store';
 import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
@@ -74,6 +75,7 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     admissionState: 'admitted',
     livekitSid: null,
     connectedAtMs: null,
+    sessions: new Map(),
   });
   const participants = [participant(rec.organizerId, 'host')];
   for (const a of rec.attendees) {
@@ -94,6 +96,8 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     isChatEnabled: true,
     livekitRoomName: `m_${meetingId}`,
     reapEpoch: 0,
+    sessionNumber: 0,
+    sessionOpenedAtMs: null,
     startedAtMs: null,
     emptySinceMs: null,
     cancelledAtMs: null,
@@ -105,6 +109,7 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     participants,
   };
   store.meetings.meetings.set(meetingId, meeting);
+  syncRunningSession(meeting);
   publishMeetingStatusChanged(store, meeting);
   return { provider: 'achilles', meetingId, joinUrl: `${MEETING_ORIGIN}/meetings/${meetingId}` };
 }
@@ -117,6 +122,7 @@ function endIdleMeetingNow(store: DemoStore, meeting: MeetingRecord, markCancell
   meeting.endedAt = new Date(nowMs).toISOString();
   meeting.endReason = 'host_ended';
   meeting.updatedAt = meeting.endedAt;
+  syncRunningSession(meeting);
   publishMeetingStatusChanged(store, meeting);
 }
 

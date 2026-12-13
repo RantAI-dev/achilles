@@ -1,7 +1,10 @@
-// `meeting.status_changed` and the lobby `meeting.roster_changed` of the demo door, sent to every
-// participant row (the actor included) after the write, with the same frame shape as the server.
+// `meeting.status_changed`, `meeting.roster_changed`, `meeting.settings_changed`, and
+// `meeting.message_created` frames of the demo door, with the same frame shape and audience rules
+// as the server.
+import { randomUuid } from '../lib/randomUuid';
 import { publishTo } from './callsEvents';
-import type { EndReason, MeetingRecord } from './meetingsStore';
+import { canReadMeetingSession } from './meetingSessions';
+import type { EndReason, MeetingMessageRecord, MeetingRecord } from './meetingsStore';
 import type { DemoStore } from './store';
 
 /**
@@ -35,5 +38,37 @@ export function publishMeetingStatusChanged(store: DemoStore, meeting: MeetingRe
 export function publishMeetingRosterChangedToAll(store: DemoStore, meeting: MeetingRecord): void {
   for (const p of meeting.participants) {
     publishTo(store, p.orgId, p.userId, 'meeting.roster_changed', { meetingId: meeting.id });
+  }
+}
+
+/** `meeting.settings_changed` to every participant row, host included, in every admission state. */
+export function publishMeetingSettingsChanged(store: DemoStore, meeting: MeetingRecord): void {
+  const data = {
+    meetingId: meeting.id,
+    isChatEnabled: meeting.isChatEnabled,
+  };
+  for (const p of meeting.participants) {
+    publishTo(store, p.orgId, p.userId, 'meeting.settings_changed', data);
+  }
+}
+
+/** `meeting.message_created` to every participant who may read `message.sessionNumber` at delivery. */
+export function publishMeetingMessageCreated(
+  store: DemoStore,
+  meeting: MeetingRecord,
+  message: MeetingMessageRecord
+): void {
+  const eventId = randomUuid();
+  const occurredAt = store.nowIso();
+  const data = { meetingId: meeting.id, message };
+  for (const p of meeting.participants) {
+    if (!canReadMeetingSession(store, meeting, p, message.sessionNumber)) continue;
+    store.eventBus.publishToUser(p.orgId, p.userId, {
+      id: eventId,
+      type: 'meeting.message_created',
+      occurredAt,
+      tenantId: p.orgId,
+      data,
+    });
   }
 }
