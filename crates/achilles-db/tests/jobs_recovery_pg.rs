@@ -98,12 +98,11 @@ impl ScheduledJobHandler for TestHandler {
                     started,
                     release,
                     first,
-                } => {
-                    if first.swap(1, Ordering::SeqCst) == 0 {
-                        started.notify_one();
-                        release.notified().await;
-                    }
+                } if first.swap(1, Ordering::SeqCst) == 0 => {
+                    started.notify_one();
+                    release.notified().await;
                 }
+                Act::HoldOnce { .. } => {}
                 _ => {}
             }
             sqlx::query("INSERT INTO job_effects (job_id, now_ms) VALUES ($1, $2)")
