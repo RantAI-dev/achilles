@@ -40,16 +40,20 @@ case_help() {
   assert_eq "$rc" "0" "--help exit code"
   assert_contains "$out" "Usage: deploy/measure-recording.sh"
   assert_contains "$out" "--egress-cpus"
+  assert_contains "$out" "Recording framerate (default: 20)"
+  assert_contains "$out" "Recording video bitrate in kbps (default: 1200)"
+  assert_contains "$out" "Egress container CPU limit (default: 2.5)"
   assert_contains "$out" "--dry-run"
 }
 
 case_dry_run_local() {
   local out rc=0
-  out="$(PATH="$FAKE_BIN:$PATH" bash "$SCRIPT" --dry-run --duration 15m --fps 20 --video-bitrate 1200 2>&1)" || rc=$?
+  out="$(PATH="$FAKE_BIN:$PATH" bash "$SCRIPT" --dry-run --duration 15m 2>&1)" || rc=$?
   assert_eq "$rc" "0" "--dry-run exit code"
   assert_contains "$out" "Mode:              local"
   assert_contains "$out" "Duration:          15m (900s)"
   assert_contains "$out" "1280x720 @ 20fps, 1200 kbps"
+  assert_contains "$out" "cpus=2.5, shares=256, max_mem=2.0G, threads=2"
   assert_contains "$out" "final 1/3 = 300s"
   assert_contains "$out" "6912 MiB <= 8192 MiB"
 }
@@ -219,11 +223,39 @@ PY
   assert_eq "$rc" "0" "python metrics & report unit tests"
 }
 
+case_swap_criterion() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+import measure_recording_metrics as m
+
+# With cgroup swap data available, the stack's own swap decides the pass: host-wide
+# page counters (pswpin+pswpout) moving without the stack swapping must not fail it.
+ok = m.render_report({
+    "stack_swap_peak_mb": 0.0, "swap_pages_delta": 1234, "swap_used_delta_mb": 0.0,
+    "range_206": True, "backup_ok": True,
+})
+assert ok[1] is True, ok[0]
+assert "| Swap delta |" in ok[0], ok[0]
+assert "stack 0.0 MiB (host +0.0 MiB, 1234 pages)" in ok[0], ok[0]
+assert "| FAIL |" not in ok[0], ok[0]
+
+# Stack swap above zero fails the run even with no host-wide swap movement.
+bad = m.render_report({
+    "stack_swap_peak_mb": 4.5, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+    "range_206": True, "backup_ok": True,
+})
+assert bad[1] is False, bad[0]
+assert bad[0].count("| FAIL |") == 1, bad[0]
+PY
+  assert_eq "$rc" "0" "swap criterion unit test"
+}
+
 run_case "help flag" case_help
 run_case "dry-run local" case_dry_run_local
 run_case "dry-run target" case_dry_run_target
 run_case "invalid args rejected" case_invalid_args
 run_case "python metrics & report" case_python_metrics_and_report
+run_case "swap criterion" case_swap_criterion
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]
