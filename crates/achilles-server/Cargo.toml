@@ -82,5 +82,9 @@ required-features = ["pg-tests"]
 name = "calendar_guest_conference_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "request_lock_timeout_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
