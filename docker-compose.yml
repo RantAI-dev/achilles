@@ -57,7 +57,7 @@ services:
     image: livekit/livekit-server:v1.13.11
     command: ["--config", "/etc/livekit/livekit.yaml"]
     volumes:
-      - ./deploy/local/livekit.yaml:/etc/livekit/livekit.yaml:ro # local-only keys
+      - ${ACHILLES_LIVEKIT_CONFIG:-./deploy/local/livekit.yaml}:/etc/livekit/livekit.yaml:ro # local-only keys
     # Media ports must match rtc.tcp_port, rtc.udp_port and node_ip in deploy/local/livekit.yaml.
     ports:
       - "127.0.0.1:7880:7880" # Vite proxies /rtc to this port (apps/web/vite.config.ts)
@@ -67,6 +67,48 @@ services:
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    profiles: [egress]
+    user: "${ACHILLES_VALKEY_UID:-10004}:${ACHILLES_VALKEY_UID:-10004}"
+    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    volumes:
+      - ./deploy/local/valkey.conf:/etc/valkey/valkey.conf:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(awk '$$1 == \"requirepass\" { print $$2; exit }' /etc/valkey/valkey.conf)\" valkey-cli PING | grep -qx PONG"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  egress:
+    image: livekit/egress:v1.15.0@sha256:ac244a40268ce1dd1510fbff6eb529609ec68aceff1602343f79be8ca08c355b
+    profiles: [egress]
+    depends_on:
+      valkey:
+        condition: service_healthy
+      livekit:
+        condition: service_healthy
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress/egress.yaml
+    volumes:
+      - ./deploy/local/egress.yaml:/etc/egress/egress.yaml:ro
+    cpus: ${ACHILLES_EGRESS_CPUS:-2.0}
+    cpu_shares: 256
+    mem_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
+    shm_size: 512m
+    stop_signal: SIGINT
+    stop_grace_period: 90s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9090/"]
       interval: 2s
       timeout: 3s
       retries: 30
