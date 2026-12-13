@@ -10,10 +10,11 @@ import { isExceptionRecord } from '../calendarSeriesRows';
 import { errorResponse, parseUuid } from '../http';
 import type { RequestContext } from './auth';
 import { roomClashes } from './calendarEventsShared';
-import type { ValidatedEventData } from './calendarEventsValidate';
+import { isAchillesConference, sameConference, type ValidatedEventData } from './calendarEventsValidate';
 
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 const REBOOKED_MESSAGE = 'This change would book a room again for some occurrences. Edit single occurrences or remove the room.';
+const GUEST_CANNOT_HOST_MESSAGE = 'Guests cannot host the new meeting this change would start. Change this event or all events instead.';
 
 interface GuestCaller {
   userId: string;
@@ -199,4 +200,22 @@ export function patchRoomBookingRefusal(
     return errorResponse('room_booking_conflict', ctx.requestId);
   }
   return null;
+}
+
+/**
+ * The refusal for a guest `following` split that keeps the series Achilles link: the
+ * split would start a new meeting after the commit and a guest cannot host it. Runs
+ * after the room refusal, as the server does, and writes no audit row.
+ */
+export function guestSplitMeetingRefusal(
+  ctx: RequestContext,
+  caller: GuestCaller,
+  master: CalendarEventRecord,
+  v: ValidatedEventData,
+): Response | null {
+  if (caller.role !== 'guest') return null;
+  if (v.kind !== 'event') return null;
+  if (!isAchillesConference(master.conference)) return null;
+  if (!sameConference(v.conference, master.conference)) return null;
+  return errorResponse('permission_denied', ctx.requestId, { message: GUEST_CANNOT_HOST_MESSAGE });
 }
