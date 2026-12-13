@@ -196,6 +196,48 @@ describe('RoomMediaEditor upload failures', () => {
     expect(screen.getByText('2 of 10')).toBeTruthy();
   });
 
+  it('asks to retry when removing a photo hits a busy server, not missing storage', async () => {
+    const user = userEvent.setup();
+    const failRemoveBusy = (path: string, init?: RequestInit) =>
+      init?.method === 'DELETE' && path.startsWith(`/v1/calendar/rooms/${DEMO_ROOM_A_ID}/media/`)
+        ? Response.json(
+            { error: { code: 'unavailable', message: 'pq: update failed (SQLSTATE 55P03)', requestId: 'r3' } },
+            { status: 503, headers: { 'Retry-After': '5' } }
+          )
+        : null;
+    renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, { override: failRemoveBusy });
+    await screen.findByText('2 of 10');
+
+    await user.click(screen.getByRole('button', { name: 'Remove photo 2' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm remove photo 2' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could not save the change. Try again.');
+    expect(alert.textContent).not.toContain('storage is not available');
+    expect(alert.textContent).not.toContain('SQLSTATE');
+    expect(screen.getByText('2 of 10')).toBeTruthy();
+  });
+
+  it('reports missing storage when reordering answers Retry-After 60', async () => {
+    const user = userEvent.setup();
+    const failReorderUnavailable = (path: string, init?: RequestInit) =>
+      init?.method === 'POST' && path === `/v1/calendar/rooms/${DEMO_ROOM_A_ID}/media/reorder`
+        ? Response.json(
+            { error: { code: 'unavailable', message: 'pq: update failed (SQLSTATE 55P03)', requestId: 'r4' } },
+            { status: 503, headers: { 'Retry-After': '60' } }
+          )
+        : null;
+    renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, { override: failReorderUnavailable });
+    await screen.findByText('2 of 10');
+
+    await user.click(screen.getByRole('button', { name: 'Move later: photo 1' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Photo and video storage is not available right now. Try again later.');
+    expect(alert.textContent).not.toContain('SQLSTATE');
+    expect(screen.getByText('2 of 10')).toBeTruthy();
+  });
+
   it('keeps the HTTPS message when the browser has no Web Crypto', async () => {
     const user = userEvent.setup();
     const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />);

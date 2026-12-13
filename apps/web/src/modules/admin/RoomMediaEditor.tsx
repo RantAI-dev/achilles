@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
-import { isApiError } from '../../api/errors';
+import { isApiError, isServerBusy } from '../../api/errors';
 import {
   useAddRoomMedia,
   useRemoveRoomMedia,
@@ -46,6 +46,8 @@ const CODE_TEXT: Partial<Record<string, string>> = {
 function mediaErrorText(err: unknown, fallback: string): string {
   if (err instanceof RoomMediaRejectedError) return REJECTION_TEXT[err.reason];
   if (isSecureContextError(err)) return err.message;
+  // A busy `unavailable` (short Retry-After) is a lock wait that ends soon, not missing storage.
+  if (isApiError(err) && err.code === 'unavailable' && isServerBusy(err)) return fallback;
   return (isApiError(err) && CODE_TEXT[err.code]) || fallback;
 }
 

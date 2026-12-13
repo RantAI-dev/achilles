@@ -1,4 +1,4 @@
-import { isApiError } from '../../api/errors';
+import { isApiError, isServerBusy } from '../../api/errors';
 
 export const MEETINGS_UNAVAILABLE_TOAST =
   'Event saved without an Achilles Meeting: meetings are not available on this server right now.';
@@ -10,5 +10,5 @@ export const MEETINGS_UNAVAILABLE_TOAST =
  */
 export function isMeetingsUnavailable(err: unknown): boolean {
   if (!isApiError(err) || err.status !== 503 || err.code !== 'unavailable') return false;
-  return err.retryAfterSeconds === null || err.retryAfterSeconds >= 60;
+  return !isServerBusy(err);
 }
