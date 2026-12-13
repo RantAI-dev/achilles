@@ -1,6 +1,8 @@
 # Single-node local stack: PostgreSQL (pgvector), SeaweedFS S3 (with one-shot bucket/CORS init),
 # LiveKit (media for meetings and calls), and the Achilles server built from ./Dockerfile.
 # Run with a project name so it does not touch other stacks:  docker compose -p achilles up -d --build --wait
+# To include optional LiveKit Egress and Valkey:
+#   ACHILLES_LIVEKIT_CONFIG=./deploy/local/livekit-egress.yaml docker compose -p achilles --profile egress up -d --build --wait
 #
 # PostgreSQL and S3 credentials default to local-only values; override them in .env as needed.
 # PostgreSQL's port is not published to the host. The server, SeaweedFS S3 (on 127.0.0.1 so
@@ -102,6 +104,7 @@ services:
     cpus: ${ACHILLES_EGRESS_CPUS:-2.5}
     cpu_shares: 256
     mem_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
+    memswap_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
     shm_size: 512m
     stop_signal: SIGINT
     stop_grace_period: 90s

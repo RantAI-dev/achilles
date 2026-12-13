@@ -72,18 +72,27 @@ stg_egress_enabled() {
   [ "$v" = "true" ]
 }
 
+# Runs docker compose with the project, file, and caller-supplied profile/env flags.
+stg_compose_raw() {
+  [ -f "$STG_RELEASE_FILE" ] || stg_die "no release yet: $STG_RELEASE_FILE is missing"
+  ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
+    docker compose -p "$STG_PROJECT" -f "$STG_COMPOSE_FILE" "$@"
+}
+
 # Every Compose call goes through here, so manual commands and scripts use the same project,
 # file, secrets and deployed tag.
 stg_compose() {
-  [ -f "$STG_RELEASE_FILE" ] || stg_die "no release yet: $STG_RELEASE_FILE is missing"
   local extra=()
   if stg_egress_enabled; then
     extra+=(--profile egress)
   fi
-  ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
-    docker compose -p "$STG_PROJECT" -f "$STG_COMPOSE_FILE" \
-    "${extra[@]}" \
-    --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+  stg_compose_raw "${extra[@]}" --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+}
+
+# Like stg_compose, but includes optional profiles so down/rm also reaches containers left
+# behind after a feature flag was turned off.
+stg_compose_all_profiles() {
+  stg_compose_raw --profile egress --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
 # The compose network every service joins (compose.yaml, networks.achilles).
@@ -152,7 +161,12 @@ stg_save_mail_links() {
 # discarded, as at every caller, while a failed save still warns on stderr.
 stg_up() {
   stg_save_mail_links
-  stg_compose up "$@" >/dev/null 2>&1
+  stg_compose up "$@" >/dev/null 2>&1 || return $?
+  # Compose does not treat inactive-profile services as orphans on up --remove-orphans, so
+  # remove leftover egress/valkey containers when the flag is turned off.
+  if ! stg_egress_enabled && grep -Eq '^  (egress|valkey):' "$STG_COMPOSE_FILE" 2>/dev/null; then
+    stg_compose_all_profiles rm -sf egress valkey >/dev/null 2>&1 || true
+  fi
 }
 
 # Writes a custom-format dump of the live database to $1, over the postgres container's local

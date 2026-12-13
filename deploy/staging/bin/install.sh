@@ -496,6 +496,12 @@ if [ "$egress_enabled" = "true" ]; then
     )
     stg_log "rendered $eg_cfg_file (600, owner ${eg_uid}:0)"
   fi
+else
+  for stale in "$STG_ETC/valkey.conf" "$STG_ETC/egress.yaml"; do
+    if [ -e "$stale" ] || [ -L "$stale" ]; then
+      run_action "remove stale $stale" rm -f "$stale"
+    fi
+  done
 fi
 
 # 5. Pre-create SeaweedFS data volume and chown to ACHILLES_SEAWEEDFS_UID

@@ -117,6 +117,7 @@ esac
 stg_lock
 stg_save_mail_links
 stg_log "taking the stack down so the next deploy creates $net from compose.yaml (volumes stay)"
-# Never -v: the volumes hold the database, the uploads and Caddy's CA.
-stg_compose down --remove-orphans >/dev/null 2>&1 || stg_die "compose down failed"
+# Never -v: the volumes hold the database, the uploads and Caddy's CA. Include optional profiles
+# so containers left behind after a feature flag was turned off are still torn down.
+stg_compose_all_profiles down --remove-orphans >/dev/null 2>&1 || stg_die "compose down failed"
 stg_log "stack is down; next: install.sh, then systemctl start achilles-staging-deploy.service"

@@ -44,12 +44,18 @@ fi
 pull_or_local "$STG_SERVER_IMAGE:sha-$target_sha"
 pull_or_local "$STG_WEB_IMAGE:sha-$target_sha"
 
+restore_checkout_and_release() {
+  local sha="$1"
+  [ -n "$sha" ] || return 0
+  stg_release_set "$sha"
+  git -C "$STG_REPO" checkout --detach "$sha" >/dev/null 2>&1 || stg_log "could not check out $sha again"
+}
+
 # On failure, put release.env and the checkout back to the release that was running and bring it
 # up again, so the state files keep describing the running stack.
 revert_to_running() {
   [ -n "$running_sha" ] || return 0
-  stg_release_set "$running_sha"
-  git -C "$STG_REPO" checkout --detach "$running_sha" >/dev/null 2>&1 || stg_log "could not check out $running_sha again"
+  restore_checkout_and_release "$running_sha"
   stg_up -d --wait --remove-orphans || stg_log "could not bring $running_sha back up"
 }
 
@@ -57,6 +63,10 @@ stg_release_set "$target_sha"
 if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
   revert_to_running
   stg_die "failed to checkout $target_sha"
+fi
+if stg_egress_enabled && ! grep -Eq '^  valkey:' "$STG_COMPOSE_FILE" 2>/dev/null; then
+  restore_checkout_and_release "${running_sha:-$current_sha}"
+  stg_die "refusing rollback to $target_sha: ACHILLES_LIVEKIT_EGRESS_ENABLED=true in $STG_ENV_FILE, but $target_sha has no valkey service in $STG_COMPOSE_FILE; first set ACHILLES_LIVEKIT_EGRESS_ENABLED=false in $STG_ENV_FILE, run install.sh, restart achilles-staging-livekit-1 and achilles-staging-seaweedfs-1, stop egress and valkey, and then retry rollback.sh"
 fi
 if ! stg_up -d --wait --remove-orphans; then
   revert_to_running

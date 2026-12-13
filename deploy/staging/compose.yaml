@@ -206,6 +206,7 @@ services:
     cpus: ${ACHILLES_EGRESS_CPUS:-2.5}
     cpu_shares: 256
     mem_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
+    memswap_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
     shm_size: 512m
     stop_signal: SIGINT
     stop_grace_period: 90s
