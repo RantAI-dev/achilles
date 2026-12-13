@@ -360,4 +360,3 @@ export function monthlySentence(args: {
   }
   return today;
 }
-
