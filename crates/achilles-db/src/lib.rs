@@ -2,7 +2,10 @@
 
 pub mod jobs;
 pub mod outbox;
+mod request_tx;
 mod retry;
+
+pub use request_tx::{REQUEST_LOCK_TIMEOUT_SECS, begin_request};
 
 use std::future::Future;
 use std::pin::Pin;
