@@ -7,8 +7,16 @@
 // commits the row deletes and the team delete together.
 import { reminderNowMs } from '../calendarReminders';
 import type { CalendarEventRecord } from '../calendarStore';
+import { projectAllDayRange } from '../calendarTime';
 import type { DemoStore } from '../store';
 import { applyFamilyDiff, snapshotFamily } from './calendarSeriesMeetings';
+
+/** When an occurrence starts: an all-day key is a date at UTC midnight, but the day starts in the org's zone. */
+function occurrenceStartMs(master: CalendarEventRecord, key: string, timeZone: string): number {
+  const day = key.slice(0, 10);
+  const projected = master.isAllDay ? projectAllDayRange(day, day, timeZone) : null;
+  return projected?.startAtMs ?? Date.parse(key);
+}
 
 /**
  * Removes `orgId`'s calendar rows of `teamId`, calls `deleteTeam` once the rows are gone, then
@@ -33,6 +41,7 @@ export function removeTeamCalendarEvents(
   const removedIds = new Set<string>();
   const staleReminderKeys: string[] = [];
   const nowMs = reminderNowMs(store, orgId);
+  const timeZone = store.calendar.getSettings(orgId).defaultTimeZone;
 
   for (const masterId of familyIds) {
     const master = events.get(masterId);
@@ -71,7 +80,7 @@ export function removeTeamCalendarEvents(
       if (master !== undefined) {
         for (const row of rows) {
           const key = row.recurrenceInstanceStart;
-          if (key !== null && Date.parse(key) <= nowMs) staleReminderKeys.push(`${masterId}|${key}`);
+          if (key !== null && occurrenceStartMs(master, key, timeZone) <= nowMs) staleReminderKeys.push(`${masterId}|${key}`);
         }
       }
     }

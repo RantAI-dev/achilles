@@ -238,6 +238,29 @@ describe('deleting a team and its calendar meetings on the demo transport', () =
     expect(fireDueReminders(s.store, ORG_ID, reminderNowMs(s.store, ORG_ID))).toBe(0);
   });
 
+  test('an all-day team occurrence counts as started from midnight in the org zone', async () => {
+    const s = await setup();
+    const teamId = await createTeam(s);
+    const { id: masterId } = await createSeries(s, {
+      isAllDay: true,
+      startOn: '2027-01-04',
+      endOn: '2027-01-04',
+      startLocal: undefined,
+      timeZone: undefined,
+      durationMinutes: undefined,
+      reminderMinutes: 15,
+    });
+    const key = '2027-01-04T00:00:00.000Z';
+    await patchThis(s, masterId, key, { layer: 'team', teamId });
+    // 01:00 on that day in Jakarta, the org zone: six hours before the key's own instant.
+    s.store.calendar.reminderOffsetMs.set(ORG_ID, Date.parse('2027-01-03T18:00:00.000Z') - Date.now());
+
+    expect((await deleteTeam(s, teamId)).status).toBe(204);
+
+    expect(exceptionAt(s, masterId, key)).toBeUndefined();
+    expect(fireDueReminders(s.store, ORG_ID, reminderNowMs(s.store, ORG_ID))).toBe(0);
+  });
+
   test('a caller who is not an admin changes nothing', async () => {
     const s = await setup();
     const teamId = await createTeam(s);
