@@ -12,6 +12,8 @@ Ships in W3:
   "Add Achilles Meeting".
 - Meetings: instant and scheduled meetings on LiveKit, join tokens, lobby, lock, mute, mute all, kick, end,
   screen share, raise hand and reactions.
+- Chat inside a meeting: text messages between the people in a scheduled or instant meeting, kept with the
+  meeting and shown per session.
 - Calls: ringing 1:1 and small-group calls from a DM, a group or the profile card, then cross-org calls.
 - Optional, last: recording to blobs and the `meeting.recording_ready` event. W3 closes without it.
 
@@ -321,6 +323,53 @@ Rules:
   roster differs from the master's own attendees, which heals a series whose last sync failed or that an
   older server wrote. There is no reconcile pass for older series. An own meeting lets in only the people on
   its own row, and losing that invitation ends their access the same way.
+
+### Chat inside a meeting
+
+Storage:
+- `meeting_messages` (`session_number`, `seq`, sender, body), `meeting_message_counters` (the last `seq`; the
+  first send makes the row) and `meeting_participant_sessions` (which sessions a person may read). Messages are
+  neither LiveKit data messages nor a Chat conversation, and they go when the meeting row goes.
+- `meetings.session_number` is 0 until the meeting first goes live and grows by one on every idle to live change.
+  It never goes down, also not when the media room could not be made. `meetings.session_opened_at` is the
+  `started_at` of the session the number counts.
+- `seq` is contiguous per meeting, across its sessions. A person who may not read a session sees a gap in `seq`.
+  A gap is not a lost message.
+
+Who reads:
+- The host reads every session. Another person reads the sessions recorded for them.
+- A session is recorded for everyone with `admission_state = 'admitted'` when it starts, and for each person
+  admitted while it runs. An invited person who stays away from a meeting without a lobby can read it. A person
+  who waits in the lobby and is never let in cannot. Someone first invited in week 5 does not see weeks 1 to 4.
+- The reset of `admission_state` between sessions changes no record. A person who waits in the lobby of session 5
+  reads their sessions 1 to 4, not session 5.
+- A kick or a deny deletes the record of the running session. While `admission_state` is `rejected` the person
+  reads nothing. After the next reset they read their earlier sessions again, never the one they were kicked
+  from, unless the host let them in again while it ran.
+- Turning the lobby on during a session sends people who are not connected back to `pending`. Those who never
+  connected in the running session lose its record. Those who did keep it: `joined_at` on the record is the first
+  time the person connected, because `connected_at` is cleared when they leave.
+- Removed from the event: the records go with the participant row and the meeting answers 404. A person added
+  again starts with nothing from before.
+- A deactivated member reads nothing and gets no frame.
+- A call (`kind = 'call'`) counts sessions and records nobody. Its text goes to the call's conversation.
+
+Writing the records:
+- `write_admission` in `achilles-meetings` is the only code that writes `admission_state`, calls included. After
+  each write it brings the running session's records in line with the participant rows. A scan test fails on an
+  `admission_state` write anywhere else.
+- The caller holds the `meetings` row `FOR UPDATE`, so a record never lands in another session.
+- A live meeting whose `session_opened_at` differs from `started_at` was started by a server version that does not
+  know sessions. The next write to it counts the session first. At start the server also goes through every live
+  meeting once, counts the uncounted sessions and fixes the records, so a session that ran across a deploy is
+  complete. The pass changes nothing on a meeting this version ran alone.
+
+Delivery:
+- A message writes one `aggregate` outbox row of type `meeting.message_created` with ids only, never the text. The
+  handler reads the message and the people who may read its session when it delivers, so a late row never reaches
+  a person who lost the session after the send. The frame is `{ meetingId, message }`.
+- Every `MeetingService` write wakes the dispatcher after its commit.
+- Message text is in `meeting_messages` and in frames and responses only, never in a log line or an audit row.
 
 ## Calls
 
