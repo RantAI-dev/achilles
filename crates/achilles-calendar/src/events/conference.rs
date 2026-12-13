@@ -164,7 +164,8 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         (row.title, roster, row.organizer_id)
     };
 
-    // At most three provisions, as on the add path.
+    // At most three provisions, as on the add path. A first-pass lock timeout tries
+    // once more: nothing durable retries this provision later.
     for attempt in 0..3 {
         let link = match svc
             .conference
@@ -180,6 +181,9 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             Ok(link) => link,
             Err(err) => {
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference provision failed");
+                if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
+                    continue;
+                }
                 return false;
             }
         };
@@ -188,6 +192,9 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             Ok(tx) => tx,
             Err(err) => {
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference tx begin failed");
+                if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
+                    continue;
+                }
                 deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
                 return false;
             }
@@ -203,6 +210,9 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             Err(err) => {
                 let _ = tx.rollback().await;
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference locked read failed");
+                if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
+                    continue;
+                }
                 deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
                 return false;
             }
@@ -212,6 +222,9 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         {
             tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference exceptions read failed");
             let _ = tx.rollback().await;
+            if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
+                continue;
+            }
             deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }
@@ -243,6 +256,9 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             Err(err) => {
                 let _ = tx.rollback().await;
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference open check failed");
+                if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
+                    continue;
+                }
                 deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
                 return false;
             }
@@ -260,6 +276,9 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         {
             let _ = tx.rollback().await;
             tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference store failed");
+            if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
+                continue;
+            }
             deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }

@@ -4,6 +4,13 @@ use serde::Serialize;
 
 use crate::error_codes::ErrorCode;
 
+/// Says whether an internal cause text is a PostgreSQL lock timeout. Matched on the server's
+/// text because many error types pass the cause on as a string.
+#[must_use]
+pub fn is_lock_timeout(cause: &str) -> bool {
+    cause.contains("canceling statement due to lock timeout")
+}
+
 /// Validation error for a single request field or parameter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -60,12 +67,9 @@ impl ApiError {
     #[must_use]
     pub fn with_cause(mut self, cause: impl fmt::Display) -> Self {
         let text = cause.to_string();
-        // A lock timeout is a busy server, not a bug, so it answers 503. Matched on PostgreSQL's
-        // text because many error types pass the cause on as a string; a server with a translated
-        // lc_messages answers 500.
-        if self.code == ErrorCode::Internal
-            && text.contains("canceling statement due to lock timeout")
-        {
+        // A lock timeout is a busy server, not a bug, so it answers 503; a server with a
+        // translated lc_messages answers 500.
+        if self.code == ErrorCode::Internal && is_lock_timeout(&text) {
             self.code = ErrorCode::Unavailable;
             self.retry_after = Some(5);
         }
@@ -200,6 +204,18 @@ mod tests {
             assert_eq!(err.retry_after(), None, "{text}");
             assert_eq!(err.cause(), Some(text), "{text}");
         }
+    }
+
+    #[test]
+    fn is_lock_timeout_matches_only_the_lock_timeout_text() {
+        assert!(is_lock_timeout(
+            "error returned from database: canceling statement due to lock timeout"
+        ));
+        assert!(!is_lock_timeout(
+            "error returned from database: canceling statement due to statement timeout"
+        ));
+        assert!(!is_lock_timeout("deadlock detected"));
+        assert!(!is_lock_timeout(""));
     }
 
     #[test]
