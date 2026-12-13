@@ -1,6 +1,7 @@
 // What the event handlers share: the PATCH merge, writing a validated body onto a record, and the RRULE
 // field for create and edit (docs/calendar-meetings.md "Calendar").
 import { canonicalRule, expandRule, parseRule, type Rule, type SeriesStart } from '../../lib/rrule';
+import { adjustRuleUntil } from '../../lib/rrule/until';
 import { type CalendarEventRecord, type EventAttendeeRecord, isActiveOrgMember, isUserInTeam, newCalendarId } from '../calendarStore';
 import { findHoldConflicts, type RoomHold } from '../calendarHolds';
 import { errorResponse, fieldError, type FieldError } from '../http';
@@ -121,6 +122,15 @@ export function parseRuleField(raw: unknown, start: SeriesStart, hasRoom: boolea
     return { ok: false, errors: [fieldError('/rrule', parsed.code, RULE_MESSAGES[parsed.code] ?? 'rrule is not supported.')] };
   }
   return { ok: true, rule: parsed.rule, text: canonicalRule(parsed.rule) };
+}
+
+/** Adjusts a kept stored `rrule` to `newStart` so its last day stays unchanged, then validates it. */
+export function keptRuleField(raw: string, oldStart: SeriesStart | null, newStart: SeriesStart, hasRoom: boolean): RuleField {
+  const adjusted = oldStart ? adjustRuleUntil(raw, oldStart, newStart) : null;
+  if (adjusted === null) {
+    return { ok: false, errors: [fieldError('/rrule', 'invalid_format', RULE_MESSAGES.invalid_format)] };
+  }
+  return parseRuleField(adjusted, newStart, hasRoom);
 }
 
 /** Every occurrence a rule generates from its start, as `[startMs, endMs)` pairs. Bounded rules only. */
