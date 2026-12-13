@@ -318,6 +318,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
 
                 {isToday && nowIndicatorTopPx !== null && (
                   <div
+                    data-now-line
                     style={{ top: `${nowIndicatorTopPx}px` }}
                     className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
                   >
