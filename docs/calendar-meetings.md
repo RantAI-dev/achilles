@@ -70,7 +70,9 @@ Rules:
   so the edit answers 403 `permission_denied` before any write when the caller is a guest and the split would
   start one. The edit passes when the patch drops the link, turns the event `ooo`, or sends another provider's
   link. It also passes when the series has no Achilles meeting, at the first occurrence, and when nothing
-  changes. A room refusal on the same edit still comes first and writes its one audit row.
+  changes. A guest's room refusal (403) on the same edit still comes first and writes its
+  one audit row, and the meeting refusal comes before the 409 `room_booking_conflict`, which
+  writes no audit row then.
 - One occurrence can lose its meeting without ending the series meeting: a `this` PATCH with `conference: null`
   (a virtual occurrence, or an existing exception addressed by the master id or its own id) clears only that
   row. No provisioner call follows, the master and every other row keep the link, and later title, time or
