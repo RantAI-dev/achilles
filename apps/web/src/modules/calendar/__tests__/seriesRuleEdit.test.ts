@@ -13,16 +13,18 @@ const edits = (over: Partial<SeriesRuleEdits> = {}): SeriesRuleEdits => ({ added
 function ruleFor(args: Partial<Parameters<typeof ruleForScope>[0]> & { storedRule: string }) {
   const scopeStart = args.scopeStart ?? args.basisFormStart ?? timed('2027-01-04');
   const basisOccurrenceStart = args.basisOccurrenceStart ?? scopeStart;
+  const basisFormStart = args.basisFormStart ?? basisOccurrenceStart;
+  const baseWeekdays = args.baseWeekdays ?? baseWeekdaysFor({ storedRule: args.storedRule, occurrenceStart: basisOccurrenceStart, formStart: basisFormStart });
   return ruleForScope({
     edits: EMPTY_EDITS,
-    baseWeekdays: [],
     scope: 'all',
     masterStart: null,
     instanceKey: null,
     ...args,
+    baseWeekdays,
     scopeStart,
     basisOccurrenceStart,
-    basisFormStart: args.basisFormStart ?? basisOccurrenceStart,
+    basisFormStart,
   });
 }
 
