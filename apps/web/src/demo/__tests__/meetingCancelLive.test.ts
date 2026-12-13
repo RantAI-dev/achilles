@@ -13,8 +13,8 @@ const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
 const TAYLOR = usersFixture.find((u) => u.email === 'taylor@northstar.test')!;
 const ORG_ID = orgFixture.id;
 const DAY_MS = 86_400_000;
-/** 09:00 UTC on 2027-01-04: the first occurrence of every series below. */
-const FIRST_MS = Date.parse('2027-01-04T09:00:00.000Z');
+/** 09:00 UTC on 2038-01-04: the first occurrence of every series below. */
+const FIRST_MS = Date.parse('2038-01-04T09:00:00.000Z');
 
 type Fetch = ReturnType<typeof createDemoFetchWithStore>;
 
@@ -95,7 +95,7 @@ async function dailySeries(s: Setup, count: number): Promise<{ masterId: string;
   const master = await createEvent(s, {
     title: 'Cancel live series',
     attendeeIds: [JORDAN.id],
-    ...timed('2027-01-04T09:00:00'),
+    ...timed('2038-01-04T09:00:00'),
     rrule: `FREQ=DAILY;COUNT=${count}`,
   });
   return { masterId: master.id, meetingId: await attachMeeting(s, master.id) };
@@ -196,7 +196,7 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     const { masterId } = await dailySeries(s, 3);
     await deleteEvent(s, `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(1))}`);
 
-    const window = 'fromAt=2027-01-01T00:00:00.000Z&toAt=2027-01-10T00:00:00.000Z';
+    const window = 'fromAt=2038-01-01T00:00:00.000Z&toAt=2038-01-10T00:00:00.000Z';
     const listed = async (suffix: string) => {
       const res = await call(s.fetch, s.alex, 'GET', `/v1/calendar/events?${window}${suffix}`);
       expect(res.status).toBe(200);
@@ -332,7 +332,7 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     const single = await createEvent(s, {
       title: 'Cancel live single',
       attendeeIds: [JORDAN.id],
-      ...timed('2027-01-04T09:00:00'),
+      ...timed('2038-01-04T09:00:00'),
     });
     const singleMeeting = await attachMeeting(s, single.id);
     await deleteEvent(s, `/v1/calendar/events/${single.id}`);
@@ -432,7 +432,7 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     const single = await createEvent(s, {
       title: 'Drop link single',
       attendeeIds: [JORDAN.id],
-      ...timed('2027-01-04T09:00:00'),
+      ...timed('2038-01-04T09:00:00'),
     });
     const meetingId = await attachMeeting(s, single.id);
     s.setNow(at(0, 30));
@@ -449,7 +449,7 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     const single = await createEvent(s, {
       title: 'Ooo single',
       attendeeIds: [JORDAN.id],
-      ...timed('2027-01-04T09:00:00'),
+      ...timed('2038-01-04T09:00:00'),
     });
     const meetingId = await attachMeeting(s, single.id);
     s.setNow(at(0, 30));
