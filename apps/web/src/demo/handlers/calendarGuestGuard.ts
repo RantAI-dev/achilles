@@ -182,8 +182,9 @@ export function guestPatchRefusal(
 }
 
 /**
- * The guest patch refusal, else the room clash over the same spans: a wanted slot the family
- * already holds passes the guest check and clashes here like a member's edit.
+ * The guest patch refusal, then the split-meeting refusal when `master` is given, else
+ * the room clash over the same spans: a refusal another slot cannot fix comes before the
+ * 409, and a wanted slot the family holds passes the guest check to clash here.
  */
 export function patchRoomBookingRefusal(
   ctx: RequestContext,
@@ -193,9 +194,14 @@ export function patchRoomBookingRefusal(
   spans: { startAtMs: number; endAtMs: number }[],
   ignore: Parameters<typeof roomClashes>[4],
   rebooked = false,
+  master?: CalendarEventRecord,
 ): Response | null {
   const guestErr = guestPatchRefusal(ctx, caller, base, v, spans, rebooked);
   if (guestErr) return guestErr;
+  if (master) {
+    const splitErr = guestSplitMeetingRefusal(ctx, caller, master, v);
+    if (splitErr) return splitErr;
+  }
   if (roomClashes(ctx, caller.orgId, v.roomId, spans, ignore)) {
     return errorResponse('room_booking_conflict', ctx.requestId);
   }
@@ -205,7 +211,8 @@ export function patchRoomBookingRefusal(
 /**
  * The refusal for a guest `following` split that keeps the series Achilles link: the
  * split would start a new meeting after the commit and a guest cannot host it. Runs
- * after the room refusal, as the server does, and writes no audit row.
+ * after the guest room refusal and before the room clash, as the server does, and
+ * writes no audit row.
  */
 export function guestSplitMeetingRefusal(
   ctx: RequestContext,
