@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SeriesStart } from '../../lib/rrule';
 import { buildRepeatRule, seriesStartDate, type RepeatEnd, type RepeatState } from './recurrenceRule';
 import { previewRule, type RulePreview } from './recurrencePreview';
-import { baseWeekdaysFor, displayStateOf, EMPTY_EDITS, monthlySentence, pickWeekdays, sameEnd, sameWeekdaySet, storedEndOf, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
+import { baseWeekdaysFor, displayStateOf, EMPTY_EDITS, monthlySentence, pickWeekdays, sameEnd, sameWeekdaySet, storedEndOf, storedRuleForCrossing, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
 import { startInStoredZone } from './seriesStartShift';
 
 export function sameRepeatState(a: RepeatState, b: RepeatState): boolean {
@@ -25,6 +25,8 @@ interface RecurrenceFormArgs {
   storedRule?: string | null;
   /** The opened occurrence's own start in the series zone (the zone its row carries). */
   occurrenceStart?: SeriesStart | null;
+  /** The viewer's zone, used when a timed series switches to all-day. */
+  viewerTimeZone?: string | null;
 }
 
 /**
@@ -35,7 +37,7 @@ interface RecurrenceFormArgs {
  * rule and the opened occurrence alone, never from the master, so a late master changes nothing
  * the user sees or typed. Per-scope rules are resolved in useSeriesEdit.ts.
  */
-export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, storedRule, occurrenceStart }: RecurrenceFormArgs) {
+export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, storedRule, occurrenceStart, viewerTimeZone }: RecurrenceFormArgs) {
   const [state, setStateRaw] = useState<RepeatState>(initial);
   const [appliedInitial, setAppliedInitial] = useState<RepeatState>(initial);
   const [edits, setEdits] = useState<SeriesRuleEdits>(EMPTY_EDITS);
@@ -69,17 +71,28 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
     () => (occurrence !== null ? startInStoredZone(JSON.parse(startKey) as SeriesStart, JSON.parse(occurrenceKey) as SeriesStart) : (JSON.parse(startKey) as SeriesStart)),
     [startKey, occurrenceKey]
   );
-  const baseWeekdays = useMemo(
-    () => (isSeries && stored !== null && occurrence !== null
-      ? baseWeekdaysFor({ storedRule: stored, occurrenceStart: JSON.parse(occurrenceKey) as SeriesStart, formStart: JSON.parse(JSON.stringify(formStored)) as SeriesStart })
-      : []),
-    [isSeries, stored, occurrenceKey, formStored]
+  const baseRule = useMemo(
+    () => (isSeries && stored !== null
+      ? storedRuleForCrossing({
+          storedRule: stored,
+          formStart: JSON.parse(startKey) as SeriesStart,
+          openedStart: JSON.parse(occurrenceKey) as SeriesStart,
+          viewerTimeZone,
+        }).rule
+      : stored),
+    [isSeries, stored, startKey, occurrenceKey, viewerTimeZone]
   );
-  const touched = isSeries && stored !== null && occurrence !== null
-    ? touchedPartsOf({ storedRule: stored, edits, baseWeekdays, occurrenceStart: occurrence })
+  const baseWeekdays = useMemo(
+    () => (isSeries && baseRule !== null && occurrence !== null
+      ? baseWeekdaysFor({ storedRule: baseRule, occurrenceStart: JSON.parse(occurrenceKey) as SeriesStart, formStart: JSON.parse(JSON.stringify(formStored)) as SeriesStart })
+      : []),
+    [isSeries, baseRule, occurrenceKey, formStored]
+  );
+  const touched = isSeries && baseRule !== null && occurrence !== null
+    ? touchedPartsOf({ storedRule: baseRule, edits, baseWeekdays, occurrenceStart: occurrence })
     : null;
-  const displayState = isSeries && stored !== null && occurrence !== null
-    ? displayStateOf({ storedRule: stored, edits, baseWeekdays, occurrenceStart: occurrence })
+  const displayState = isSeries && baseRule !== null && occurrence !== null
+    ? displayStateOf({ storedRule: baseRule, edits, baseWeekdays, occurrenceStart: occurrence })
     : state;
   const changed = touched !== null ? touched.any : !sameRepeatState(state, appliedInitial);
 
@@ -140,8 +153,8 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
     edits: isSeries ? edits : EMPTY_EDITS,
     touched,
     baseWeekdays,
-    monthlySentence: touched !== null && stored !== null
-      ? monthlySentence({ storedRule: stored, chosenFreq: touched.chosenFreq, freqTouched: touched.freq })
+    monthlySentence: touched !== null && baseRule !== null
+      ? monthlySentence({ storedRule: baseRule, chosenFreq: touched.chosenFreq, freqTouched: touched.freq })
       : null,
     /** An unchanged count is the whole series' own; a typed one is sent as typed for both scopes. */
     countHint: touched === null || displayState.end.kind !== 'count' ? null

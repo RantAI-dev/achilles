@@ -9,7 +9,7 @@ import { masterSeriesStart, resolveRowScope, scopedPatchRequest, type ResolvedSc
 import { keptRuleForScope, previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
 import { seriesStartOfView, startInStoredZone } from './seriesStartShift';
 import { ruleParts } from './ruleShift';
-import { EMPTY_EDITS, type SeriesRuleEdits } from './seriesRuleEdit';
+import { EMPTY_EDITS, storedRuleForCrossing, type SeriesRuleEdits } from './seriesRuleEdit';
 import type { CalendarViewEvent } from './calendarMappers';
 
 /** The series master row behind an occurrence, once loaded. */
@@ -60,6 +60,8 @@ interface SeriesEditArgs {
   hasRoom: boolean;
   /** The new-event rule, for the room check when no series is being edited. */
   newRule?: string | null;
+  /** The viewer's zone, used when a timed series switches to all-day. */
+  viewerTimeZone?: string | null;
 }
 
 /**
@@ -67,7 +69,7 @@ interface SeriesEditArgs {
  * see resolveRowScope); the PATCH, the validation, the room checks and both previews read that
  * one result. The dialog opens on save; `scopedFor` builds the PATCH from the resolution.
  */
-export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, startTouched, formStart, masterSeries, storedRule, hasRoom, newRule }: SeriesEditArgs) {
+export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, startTouched, formStart, masterSeries, storedRule, hasRoom, newRule, viewerTimeZone }: SeriesEditArgs) {
   const seriesEdit = enabled && editingEvent !== null && isSeriesOccurrence(editingEvent) ? editingEvent : null;
   const [scopeOpen, setScopeOpen] = useState(false);
   const [pendingBody, setPendingBody] = useState<PatchEventRequest | null>(null);
@@ -89,10 +91,24 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
     storedRule: stored,
     hasRoom,
     edits: editsForResolve,
+    viewerTimeZone,
   }) : null);
 
-  const allResolved = useMemo(() => resolvedFor('all'), [seriesEdit, formKey, occurrenceKey, masterKey, storedKey, startTouched, hasRoom, editsForResolve]);
-  const followingResolved = useMemo(() => resolvedFor('following'), [seriesEdit, formKey, occurrenceKey, masterKey, storedKey, startTouched, hasRoom, editsForResolve]);
+  const allResolved = useMemo(() => resolvedFor('all'), [seriesEdit, formKey, occurrenceKey, masterKey, storedKey, startTouched, hasRoom, editsForResolve, viewerTimeZone]);
+  const followingResolved = useMemo(() => resolvedFor('following'), [seriesEdit, formKey, occurrenceKey, masterKey, storedKey, startTouched, hasRoom, editsForResolve, viewerTimeZone]);
+  const baseStored = useMemo(
+    () => (seriesEdit && stored !== null
+      ? storedRuleForCrossing({
+          storedRule: stored,
+          formStart: JSON.parse(formKey) as SeriesStart,
+          openedStart: JSON.parse(occurrenceKey) as SeriesStart | null,
+          oldStart: JSON.parse(masterKey) as SeriesStart | null,
+          viewerTimeZone,
+          startTouched,
+        }).rule
+      : stored),
+    [seriesEdit, stored, formKey, occurrenceKey, masterKey, viewerTimeZone, startTouched]
+  );
 
   /** The parser's refusal for a scope under the form's current edits and start, or null. */
   const refusalFor = (scope: SeriesScope): string | null => {
@@ -122,10 +138,10 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
     // A refused scope is never saved and its rule may not fit its start; the one date can still be checked.
     if (resolved?.refuse) return null;
     if (resolved?.rule) return resolved.rule;
-    if (stored === null) return null;
+    if (baseStored === null) return null;
     if (masterSeries.masterStart !== null && resolved?.start) {
       return keptRuleForScope({
-        storedRule: stored,
+        storedRule: baseStored,
         scope,
         start: resolved.start,
         masterStart: masterSeries.masterStart,
@@ -133,12 +149,12 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
       });
     }
     if (scope === 'all') {
-      if (!occurrenceStart) return stored;
+      if (!occurrenceStart) return baseStored;
       const formStored = startInStoredZone(JSON.parse(formKey) as SeriesStart, occurrenceStart);
-      return adjustRuleUntil(stored, occurrenceStart, formStored) ?? stored;
+      return adjustRuleUntil(baseStored, occurrenceStart, formStored) ?? baseStored;
     }
-    if (resolved?.start && !ruleParts(stored).has('COUNT') && occurrenceStart) {
-      return adjustRuleUntil(stored, occurrenceStart, resolved.start);
+    if (resolved?.start && !ruleParts(baseStored).has('COUNT') && occurrenceStart) {
+      return adjustRuleUntil(baseStored, occurrenceStart, resolved.start);
     }
     return null;
   };
@@ -157,7 +173,7 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
       instanceStart: target.instanceStart,
       start: resolved?.start?.kind === 'timed' ? resolved.start : null,
     };
-  }, [seriesEdit, allResolved, followingResolved, stored, newRule, allUnknown, masterKey, occurrenceKey, formKey]);
+  }, [seriesEdit, allResolved, followingResolved, baseStored, newRule, allUnknown, masterKey, occurrenceKey, formKey]);
 
   /** The availability check for the scope that was sent, used after a 409. */
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
@@ -205,15 +221,15 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
   /** The form preview list: the dates the "all" save sends, hidden while refused or unloaded. */
   const allPreview = useMemo<RulePreview | null>(() => {
     if (!seriesEdit || !allResolved || masterSeries.masterStart === null || allResolved.refuse !== null || allResolved.start === null) return null;
-    const rule = allResolved.rule ?? (stored === null ? null : keptRuleForScope({
-      storedRule: stored,
+    const rule = allResolved.rule ?? (baseStored === null ? null : keptRuleForScope({
+      storedRule: baseStored,
       scope: 'all',
       start: allResolved.start,
       masterStart: masterSeries.masterStart,
       instanceStart: null,
     }));
     return rule === null ? null : previewRule(rule, allResolved.start);
-  }, [seriesEdit, allResolved, masterSeries.masterStart, stored]);
+  }, [seriesEdit, allResolved, masterSeries.masterStart, baseStored]);
 
   const loadReason = masterSeries.isError ? 'The series could not be loaded.' : 'Loading the series…';
   /** Why "All events" is off: the series start has not loaded, or failed to. */

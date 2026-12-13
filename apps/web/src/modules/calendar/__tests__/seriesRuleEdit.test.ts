@@ -4,7 +4,7 @@
 // Monday, the 7th a Thursday, the 11th a Monday, the 12th a Tuesday, the 17th a Sunday.
 import { describe, expect, it } from 'bun:test';
 import type { SeriesStart } from '../../../lib/rrule';
-import { baseWeekdaysFor, chosenWeekdaysOf, monthlySentence, pickWeekdays, ruleForScope, startOnRuleDay, storedEndOf, touchedPartsOf, untilDisplayDate, EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
+import { baseWeekdaysFor, chosenWeekdaysOf, monthlySentence, pickWeekdays, ruleForScope, startOnRuleDay, storedEndOf, storedRuleForCrossing, touchedPartsOf, untilDisplayDate, EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
 import { scopedSave } from './scopedSave';
 
 const timed = (date: string, zone = 'UTC', time = '10:00:00'): SeriesStart => ({ kind: 'timed', startLocal: `${date}T${time}`, timeZone: zone, durationMinutes: 60 });
@@ -412,5 +412,159 @@ describe('untouched UNTIL follows a scope start time or all-day change when a ru
       basisFormStart: ny('2027-03-07'),
       masterStart: ny('2027-03-07'),
     }))).toBe('FREQ=WEEKLY;BYDAY=SU;UNTIL=20270314T073000Z');
+  });
+});
+
+describe('storedRuleForCrossing', () => {
+  const SUNDAYS = 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270125T020000Z';
+  const master = timed('2027-01-03', 'America/New_York', '21:00:00');
+  const opened = timed('2027-01-10', 'America/New_York', '21:00:00');
+
+  it('moves UNTIL forward or backward by the crossing difference only', () => {
+    expect(storedRuleForCrossing({
+      storedRule: SUNDAYS,
+      formStart: timed('2027-01-11', 'Asia/Jakarta', '15:00:00'),
+      openedStart: opened,
+      oldStart: master,
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270126T020000Z', endMoved: true });
+
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270131T080000Z',
+      formStart: timed('2027-01-11', 'Asia/Jakarta', '09:00:00'),
+      openedStart: timed('2027-01-11', 'America/New_York', '03:00:00'),
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270130T080000Z', endMoved: true });
+  });
+
+  it('returns the stored rule unchanged when the viewer moved the date too, or left the start alone', () => {
+    // Viewer moved Mon 11 -> Tue 12 in Jakarta (NY Sun 10 -> Mon 11): both moved +1 day, crossing is 0.
+    expect(storedRuleForCrossing({
+      storedRule: SUNDAYS,
+      formStart: timed('2027-01-12', 'Asia/Jakarta', '09:00:00'),
+      openedStart: opened,
+    })).toEqual({ rule: SUNDAYS, endMoved: false });
+
+    // Untouched start (same instant as opened) and duration-only edit give crossing 0.
+    expect(storedRuleForCrossing({
+      storedRule: SUNDAYS,
+      formStart: { kind: 'timed', startLocal: '2027-01-11T09:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 90 },
+      openedStart: opened,
+    })).toEqual({ rule: SUNDAYS, endMoved: false });
+
+    expect(storedRuleForCrossing({
+      storedRule: SUNDAYS,
+      formStart: timed('2027-01-11', 'Asia/Jakarta', '15:00:00'),
+      openedStart: opened,
+      startTouched: false,
+    })).toEqual({ rule: SUNDAYS, endMoved: false });
+  });
+
+  it('uses the viewer date in both terms for timed-to-all-day and returns 0 when opened is all-day', () => {
+    expect(storedRuleForCrossing({
+      storedRule: SUNDAYS,
+      formStart: allDay('2027-01-11'),
+      openedStart: opened,
+      viewerTimeZone: 'Asia/Jakarta',
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270126T020000Z', endMoved: true });
+
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125',
+      formStart: timed('2027-01-11', 'Asia/Jakarta', '15:00:00'),
+      openedStart: allDay('2027-01-11'),
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125', endMoved: false });
+  });
+
+  it('leaves COUNT and endless rules untouched', () => {
+    const form = timed('2027-01-11', 'Asia/Jakarta', '15:00:00');
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
+      formStart: form,
+      openedStart: opened,
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4', endMoved: false });
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=SU',
+      formStart: form,
+      openedStart: opened,
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU', endMoved: false });
+  });
+
+  it('uses the opened exception row for crossing and the master start for UNTIL', () => {
+    // Master is Sun 21:00 NY (Mon 09:00 Jakarta). Exception was moved to Mon 22:00 NY (Tue 10:00 Jakarta).
+    const movedOpened = timed('2027-01-11', 'America/New_York', '22:00:00');
+    const form = timed('2027-01-12', 'Asia/Jakarta', '15:00:00');
+    expect(storedRuleForCrossing({
+      storedRule: SUNDAYS,
+      formStart: form,
+      openedStart: movedOpened,
+      oldStart: master,
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270126T020000Z', endMoved: true });
+
+    // Exception moved to Mon 04:00 NY (Mon 16:00 Jakarta) in a 03:00 NY series, then moved back to 09:00 Jakarta (Sun 21:00 NY).
+    const monMaster = timed('2027-01-04', 'America/New_York', '03:00:00');
+    const monMoved = timed('2027-01-11', 'America/New_York', '04:00:00');
+    const saved = scopedSave({
+      body: { title: 'Sync', startLocal: '2027-01-11T09:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 },
+      row: { id: 'exc-1', seriesId: 'master-1', rrule: null, recurrenceInstanceStart: '2027-01-11T08:00:00.000Z' },
+      scope: 'following',
+      masterStart: monMaster,
+      occurrenceStart: monMoved,
+      startTouched: true,
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270131T080000Z',
+    });
+    expect(saved.refuse).toBeNull();
+    expect(saved.request?.body.rrule).toBe('FREQ=WEEKLY;BYDAY=SU;UNTIL=20270131T020000Z');
+  });
+
+  it('handles a daylight-saving day when crossing midnight and when leaving a repeated hour alone', () => {
+    // Spring-forward night in New York (2027-03-14): Sat 23:30 NY -> Sun 03:30 EDT (11:30 -> 14:30 Jakarta).
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=SA;UNTIL=20270321T033000Z',
+      formStart: timed('2027-03-14', 'Asia/Jakarta', '14:30:00'),
+      openedStart: timed('2027-03-13', 'America/New_York', '23:30:00'),
+      oldStart: timed('2027-03-06', 'America/New_York', '23:30:00'),
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SA;UNTIL=20270322T033000Z', endMoved: true });
+
+    // Moved UNTIL landing on a DST-skipped hour resolves forward like rule expansion.
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270314T063000Z',
+      formStart: timed('2027-03-07', 'Asia/Jakarta', '15:00:00'),
+      openedStart: timed('2027-03-06', 'America/New_York', '22:00:00'),
+      oldStart: timed('2027-03-07', 'America/New_York', '02:30:00'),
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270314T073000Z', endMoved: true });
+
+    // Fall-back repeated hour in viewer zone left alone gives crossing 0.
+    expect(storedRuleForCrossing({
+      storedRule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20271114T093000Z',
+      formStart: timed('2027-11-07', 'America/Los_Angeles', '01:30:00'),
+      openedStart: timed('2027-11-07', 'Asia/Jakarta', '16:30:00'),
+    })).toEqual({ rule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20271114T093000Z', endMoved: false });
+  });
+
+  it('sends rrule for a plain daily crossing in both scopes and sends none with crossing 0', () => {
+    const daily = 'FREQ=DAILY;UNTIL=20270125T020000Z';
+    const dailyMaster = timed('2027-01-17', 'America/New_York', '21:00:00');
+    const dailyOpened = timed('2027-01-18', 'America/New_York', '21:00:00');
+    for (const scope of ['all', 'following'] as const) {
+      const crossed = scopedSave({
+        body: { title: 'Daily', startLocal: '2027-01-19T15:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 },
+        row: { id: 'm', seriesId: 'm', rrule: daily, recurrenceInstanceStart: '2027-01-19T02:00:00.000Z' },
+        scope,
+        masterStart: dailyMaster,
+        occurrenceStart: dailyOpened,
+        startTouched: true,
+        storedRule: daily,
+      });
+      expect(crossed.request?.body.rrule).toBe('FREQ=DAILY;UNTIL=20270125T080000Z');
+
+      const sameDay = scopedSave({
+        body: { title: 'Daily', startLocal: '2027-01-19T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 },
+        row: { id: 'm', seriesId: 'm', rrule: daily, recurrenceInstanceStart: '2027-01-19T02:00:00.000Z' },
+        scope,
+        masterStart: dailyMaster,
+        occurrenceStart: dailyOpened,
+        startTouched: true,
+        storedRule: daily,
+      });
+      expect(sameDay.request?.body).not.toHaveProperty('rrule');
+    }
   });
 });

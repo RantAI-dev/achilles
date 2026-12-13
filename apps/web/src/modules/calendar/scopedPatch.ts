@@ -6,7 +6,7 @@ import { isExceptionRow, scopeTargetFor, type SeriesRowRef, type SeriesScope } f
 import { addDays, applyStoredZoneToBody, daysBetween, followingStart, instanceSeriesStart, putStartInBody, seriesFormStart, shiftSeriesStartForAll, startInStoredZone } from './seriesStartShift';
 import { wallClockToInstant } from '../../lib/zonedTime';
 import { allStartAdjustmentForRule, REFUSE_MESSAGE } from './ruleShift';
-import { baseWeekdaysFor, ruleForScope, startOnRuleDay, storedRuleStart, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
+import { baseWeekdaysFor, ruleForScope, startOnRuleDay, storedRuleForCrossing, storedRuleStart, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
 
 export interface ResolvedScope {
   start: SeriesStart | null;
@@ -97,15 +97,27 @@ export function resolveRowScope(args: {
   storedRule: string | null;
   hasRoom: boolean;
   edits: SeriesRuleEdits;
+  viewerTimeZone?: string | null;
 }): ResolvedScope {
   if (args.scope === 'this') {
     return { start: startInStoredZone(args.formStart, args.occurrenceStart), rule: null, refuse: null, carriesRule: false };
   }
   const movedInstance = isExceptionRow(args.row) ? args.row.recurrenceInstanceStart : null;
   const instanceKey = scopeTargetFor(args.row, args.scope).instanceStart ?? movedInstance ?? instanceKeyOf(args.occurrenceStart);
-  const stored = args.storedRule;
   const basis = shiftBasisForScope({ formStart: args.formStart, occurrenceStart: args.occurrenceStart, masterStart: args.masterStart, movedInstance });
   const basisOccurrence = basis.occurrenceStart ?? args.occurrenceStart;
+  const shiftedStored = args.storedRule !== null
+    ? storedRuleForCrossing({
+        storedRule: args.storedRule,
+        formStart: args.formStart,
+        openedStart: args.occurrenceStart,
+        oldStart: args.masterStart ?? basisOccurrence,
+        viewerTimeZone: args.viewerTimeZone,
+        startTouched: args.startTouched,
+      })
+    : null;
+  const stored = shiftedStored?.rule ?? null;
+  const endMoved = shiftedStored?.endMoved ?? false;
 
   let touchedAny = false;
   let weekdaysTouched = false;
@@ -152,7 +164,7 @@ export function resolveRowScope(args: {
   let ruleToSend: string | null = null;
   let hardRefuse: string | null = null;
   if (pre !== null && stored !== null && basisOccurrence !== null) {
-    const built = ruleForScope({ storedRule: stored, edits: args.edits, baseWeekdays, scope: args.scope, scopeStart: pre, basisOccurrenceStart: basisOccurrence, basisFormStart: basis.effectiveStart, masterStart: args.masterStart, instanceKey });
+    const built = ruleForScope({ storedRule: stored, endMoved, edits: args.edits, baseWeekdays, scope: args.scope, scopeStart: pre, basisOccurrenceStart: basisOccurrence, basisFormStart: basis.effectiveStart, masterStart: args.masterStart, instanceKey });
     if (built.kind === 'refuse') hardRefuse = built.message;
     else if (built.kind === 'rule') ruleToSend = built.rule;
   }
