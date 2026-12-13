@@ -469,7 +469,7 @@ async fn execute_claimed_job(
                     error = %msg,
                     "scheduled job recovery failed; row stays failed"
                 );
-                recovery::mark_recovery_failed(&mut *tx, job.id, next_attempts, &msg).await?;
+                recovery::mark_recovery_failed(&mut tx, job.id, next_attempts, &msg).await?;
                 tx.commit().await?;
                 return Ok(JobOutcome::Failed);
             }
@@ -518,7 +518,7 @@ async fn execute_claimed_job(
                 "scheduled job permanently failed"
             );
             if mode == RunMode::Recovery {
-                recovery::mark_recovery_failed(&mut *tx, job.id, next_attempts, &msg).await?;
+                recovery::mark_recovery_failed(&mut tx, job.id, next_attempts, &msg).await?;
             } else {
                 mark_failed(&mut tx, job.id, next_attempts, &msg).await?;
             }
