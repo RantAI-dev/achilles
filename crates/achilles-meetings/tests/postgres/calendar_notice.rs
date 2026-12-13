@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use achilles_auth::{MembershipHook, OrgRole};
 use achilles_core::meetings::{
-    CalendarNotice, ConferenceProvisioner, KIND_CALENDAR_NOTICE, MeetingEnd,
+    CalendarNotice, ConferenceProvisioner, KIND_CALENDAR_NOTICE, MeetingEnd, MeetingOpenCheck,
     ProvisionConferenceRequest, not_stored_dedupe_key,
 };
 use achilles_db::jobs::{NewScheduledJob, RunReport, run_due_jobs_for_org, schedule_job};
 use achilles_meetings::{
     KIND_REMOVE_PARTICIPANT, MeetingsConferenceProvisioner, MeetingsMembershipHook,
+    PgMeetingOpenCheck,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -819,6 +820,28 @@ async fn notices_for_missing_other_org_ended_and_deleted_complete() {
     );
     assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "idle");
 
+    // Another org's verdict notices change nothing either: no end, no stamp,
+    // no eviction and no sync from the event title set above.
+    let people_before = participants(&db.pool, fx.meeting_id).await;
+    let verdicts = [
+        Some(MeetingEnd::LinkRemoved),
+        Some(MeetingEnd::EventCancelled {
+            last_attendee_ids: Some(vec![fx.host]),
+        }),
+        Some(MeetingEnd::NotStored),
+    ];
+    for ended in verdicts {
+        let report = run_notice(&db.pool, other_org, notice(fx.meeting_id, ended)).await;
+        assert_eq!(report.succeeded, 1);
+        assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "idle");
+        assert_eq!(meeting_cancelled_ms(&db.pool, fx.meeting_id).await, None);
+        assert_ne!(
+            meeting_title(&db.pool, fx.meeting_id).await,
+            "Must not apply"
+        );
+        assert_eq!(participants(&db.pool, fx.meeting_id).await, people_before);
+    }
+
     // Ended meeting.
     bound_provisioner(&db.pool)
         .cancel(fx.org, fx.meeting_id)
@@ -887,6 +910,62 @@ async fn notices_for_missing_other_org_ended_and_deleted_complete() {
         "Must not apply either"
     );
     assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "idle");
+    db.finish().await;
+}
+
+/// The open check locks the meeting FOR SHARE in the caller's transaction:
+/// a settle queues on the meeting row until that transaction ends, then
+/// finishes.
+#[tokio::test]
+async fn open_check_locks_meeting_until_its_transaction_ends() {
+    let db = TestDb::new().await;
+    let fx = single_fixture(&db.pool).await;
+    // Unlinked, so the settle's removal verdict ends the meeting once it
+    // can take the row lock.
+    sqlx::query("UPDATE calendar_events SET conference = NULL WHERE id = $1")
+        .bind(fx.master_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let mut observer = db.pool.acquire().await.unwrap();
+    let observer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *observer)
+        .await
+        .unwrap();
+    let mut tx = db.pool.begin().await.unwrap();
+    let holder_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let open = PgMeetingOpenCheck::new()
+        .is_open(&mut tx, fx.org, fx.meeting_id)
+        .await
+        .unwrap();
+    assert!(open);
+    let (pool, org, meeting_id) = (db.pool.clone(), fx.org, fx.meeting_id);
+    let settle = tokio::spawn(async move {
+        run_notice(
+            &pool,
+            org,
+            notice(meeting_id, Some(MeetingEnd::LinkRemoved)),
+        )
+        .await
+    });
+    wait_for_blocked(
+        &mut observer,
+        holder_pid,
+        &[holder_pid, observer_pid],
+        "settle queues on the open-check lock",
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let report = tokio::time::timeout(Duration::from_secs(30), settle)
+        .await
+        .expect("settle finished")
+        .unwrap();
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "ended");
+    drop(observer);
     db.finish().await;
 }
 
