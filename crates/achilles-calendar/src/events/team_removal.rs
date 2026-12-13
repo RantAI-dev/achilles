@@ -145,10 +145,25 @@ async fn remove_team_events(
     org_id: Uuid,
     team_id: Uuid,
 ) -> Result<(), TeamEventsError> {
-    // Rows may have entered since the caller locked the families before
-    // taking the team lock, so find and lock again; the team lock the
-    // caller now holds keeps any later row out.
-    let master_ids = find_and_lock(conn, org_id, team_id).await?;
+    let mut master_ids = find_and_lock(conn, org_id, team_id).await?;
+    // A split that held the first master can move a team row to a new
+    // master while this waits, so look again after locking until no
+    // new family appears.
+    for round in 0..5 {
+        let found = find_family_ids(conn, org_id, team_id).await?;
+        if found.iter().all(|id| master_ids.contains(id)) {
+            master_ids = found;
+            break;
+        }
+        if round == 4 {
+            return Err(TeamEventsError {
+                message: "team event families kept changing during removal".to_owned(),
+                is_retryable: true,
+            });
+        }
+        lock_families(conn, org_id, &found).await?;
+        master_ids = found;
+    }
     if master_ids.is_empty() {
         return Ok(());
     }
