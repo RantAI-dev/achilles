@@ -83,13 +83,16 @@ pub(crate) async fn fetch_settings(
     }
 }
 
-pub(crate) async fn upsert_settings(
-    pool: &PgPool,
+pub(crate) async fn upsert_settings<'e, E>(
+    executor: E,
     org_id: Uuid,
     user_id: Uuid,
     is_dnd_enabled: bool,
     dnd_ends_at: Option<&ParsedInstant>,
-) -> Result<NotificationSettings, NotifyError> {
+) -> Result<NotificationSettings, NotifyError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     let row = sqlx::query(
         "INSERT INTO notification_settings (id, org_id, user_id, is_dnd_enabled, dnd_ends_at) \
          VALUES ($1, $2, $3, $4, $5::timestamptz) \
@@ -106,7 +109,7 @@ pub(crate) async fn upsert_settings(
     .bind(user_id)
     .bind(is_dnd_enabled)
     .bind(dnd_ends_at.map(ParsedInstant::pg_utc))
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(NotificationSettings {

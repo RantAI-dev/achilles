@@ -193,14 +193,17 @@ impl NotificationService {
     ) -> Result<NotificationSettings, NotifyError> {
         let parsed_ends_at =
             settings::validate_settings_update(is_dnd_enabled, dnd_ends_at_raw, SystemTime::now())?;
-        settings::upsert_settings(
-            &self.pool,
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let updated = settings::upsert_settings(
+            &mut *tx,
             caller.org_id,
             caller.user_id,
             is_dnd_enabled,
             parsed_ends_at.as_ref(),
         )
-        .await
+        .await?;
+        tx.commit().await?;
+        Ok(updated)
     }
 
     /// Calls `source.visible` at most once per distinct registered source on the page.

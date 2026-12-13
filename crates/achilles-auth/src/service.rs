@@ -144,10 +144,12 @@ impl AuthService {
         };
         let user_id = identity.user_id;
 
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let token = self
-            .create_session(user_id, org_id, client, &self.pool)
+            .create_session(user_id, org_id, client, &mut *tx)
             .await?;
-        let me = self.load_me(user_id, org_id).await?;
+        let me = self.load_me(user_id, org_id, &mut *tx).await?;
+        tx.commit().await?;
         // A successful login clears the email's failures and gives back its one IP attempt; the
         // IP keeps the failures of other attempts.
         self.limiter.login_succeeded(client.ip, &email_key, attempt);
@@ -186,11 +188,16 @@ impl AuthService {
         };
 
         // Refresh the idle clock, but not on every request: a busy session would otherwise write
-        // once per request for no gain.
+        // once per request for no gain. The throttle inside the subquery makes a locked session
+        // row skip this refresh instead of failing the request.
         sqlx::query(
             "UPDATE sessions SET last_seen_at = now(), updated_at = now() \
-             WHERE id = $1 AND org_id = $2 \
-               AND now() - last_seen_at > ($3 * interval '1 second')",
+             WHERE id = ( \
+                 SELECT id FROM sessions \
+                 WHERE id = $1 AND org_id = $2 \
+                   AND now() - last_seen_at > ($3 * interval '1 second') \
+                 FOR NO KEY UPDATE SKIP LOCKED \
+             )",
         )
         .bind(session_id)
         .bind(org_id)
@@ -208,7 +215,9 @@ impl AuthService {
 
     /// The signed-in person and their organization for an authenticated session.
     pub async fn me(&self, session: &SessionContext) -> Result<Me, AuthError> {
-        let me = self.load_me(session.user_id, session.org_id).await?;
+        let me = self
+            .load_me(session.user_id, session.org_id, &self.pool)
+            .await?;
         Ok(me)
     }
 
@@ -219,14 +228,16 @@ impl AuthService {
         if token::decode(token).is_none() {
             return Ok(None);
         }
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let revoked = sqlx::query_scalar::<_, Uuid>(
             "UPDATE sessions SET revoked_at = now(), updated_at = now() \
              WHERE token_hash = $1 AND revoked_at IS NULL \
              RETURNING id",
         )
         .bind(token::stored_hash(token).to_vec())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(revoked)
     }
 
@@ -434,7 +445,7 @@ impl AuthService {
             .await?;
         tx.commit().await?;
 
-        let me = self.load_me(user_id, org_id).await?;
+        let me = self.load_me(user_id, org_id, &self.pool).await?;
         // The acceptance succeeded, so its one IP attempt is given back.
         self.limiter.token_use_succeeded(client.ip, attempt);
         Ok(NewSession {
@@ -733,7 +744,15 @@ impl AuthService {
 
     /// The person and the organization behind an authenticated session. `Unauthenticated` when the
     /// membership is gone, which the server renders as a plain 401.
-    async fn load_me(&self, user_id: Uuid, org_id: Uuid) -> Result<Me, AuthError> {
+    async fn load_me<'e, E>(
+        &self,
+        user_id: Uuid,
+        org_id: Uuid,
+        executor: E,
+    ) -> Result<Me, AuthError>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
         let row = sqlx::query_as::<_, (String, String, Uuid, String, String)>(
             "SELECT e.email, u.display_name, o.id, o.name, om.role \
              FROM org_members om \
@@ -744,7 +763,7 @@ impl AuthService {
         )
         .bind(user_id)
         .bind(org_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(executor)
         .await?;
         let Some((email, display_name, org_id, org_name, role)) = row else {
             return Err(AuthError::Unauthenticated);
