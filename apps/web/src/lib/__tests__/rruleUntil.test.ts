@@ -162,6 +162,34 @@ describe('adjustRuleUntil', () => {
     expect(adjusted).toBe('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125T080000Z');
     expect(parseRule(adjusted!, newStart, false)).toEqual({ ok: false, code: 'out_of_range' });
   });
+
+  it('row n: same instant in same zone across DST gap is a time change', () => {
+    const oldStart = timed('2027-03-14T02:30:00', 'America/New_York');
+    const newStart = timed('2027-03-14T03:30:00', 'America/New_York');
+    const adjusted = adjustRuleUntil('FREQ=WEEKLY;BYDAY=SU;UNTIL=20270321T063000Z', oldStart, newStart);
+    expect(adjusted).toBe('FREQ=WEEKLY;BYDAY=SU;UNTIL=20270321T073000Z');
+    expect(expandKeys(adjusted!, newStart)).toEqual(['2027-03-14T07:30:00.000Z', '2027-03-21T07:30:00.000Z']);
+  });
+
+  it('row o: same instant in another zone keeps the last Monday across DST', () => {
+    const oldStart = timed('2027-03-01T09:00:00', 'America/New_York');
+    const newStart = timed('2027-03-01T14:00:00', 'UTC');
+    const adjusted = adjustRuleUntil('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T130000Z', oldStart, newStart);
+    expect(adjusted).toBe('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T140000Z');
+    const got = expandKeys(adjusted!, newStart);
+    expect(got).toHaveLength(5);
+    expect(got[4]).toBe('2027-03-29T14:00:00.000Z');
+  });
+
+  it('row p: same instant in another zone shifts the last day with the start date', () => {
+    const oldStart = timed('2027-03-01T19:30:00', 'America/New_York');
+    const newStart = timed('2027-03-02T00:30:00', 'UTC');
+    const adjusted = adjustRuleUntil('FREQ=DAILY;UNTIL=20270329T233000Z', oldStart, newStart);
+    expect(adjusted).toBe('FREQ=DAILY;UNTIL=20270330T003000Z');
+    const got = expandKeys(adjusted!, newStart);
+    expect(got).toHaveLength(29);
+    expect(got[28]).toBe('2027-03-30T00:30:00.000Z');
+  });
 });
 
 describe('lastDayOfUntil and seriesStartAtOccurrence', () => {
