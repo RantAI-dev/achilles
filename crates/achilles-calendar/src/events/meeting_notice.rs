@@ -1,4 +1,4 @@
-//! Durable calendar-to-meeting notices (D7, D8): a calendar write inserts one
+//! Durable calendar-to-meeting notices: a calendar write inserts one
 //! `scheduled_jobs` row per affected meeting inside its own transaction, then
 //! tries each notice once after the commit and cancels the row that went
 //! through. A failed try leaves the row for the job runner, and a rollback
@@ -179,7 +179,7 @@ async fn cancel_delivered_notice(svc: &EventService, org_id: Uuid, pending: &Pen
     }
 }
 
-/// The store guard (D9): asks the bound open check, on this transaction's
+/// The store guard: asks the bound open check, on this transaction's
 /// connection, whether the just-provisioned meeting is still open (neither
 /// ended nor stamped cancelled), with the calendar locks already held. The
 /// check locks the meeting FOR SHARE, so a settle running concurrently
@@ -201,7 +201,7 @@ pub(crate) async fn meeting_is_open(
 }
 
 /// Delivers a `NotStored` notice at once for a meeting whose provision this
-/// request did not store (D10). The provision's own durable `NotStored` row
+/// request did not store. The provision's own durable `NotStored` row
 /// is the safety net when this try fails. Logs and never fails the request.
 pub(crate) async fn deliver_not_stored(svc: &EventService, org_id: Uuid, meeting_id: Uuid) {
     let notice = CalendarNotice {
