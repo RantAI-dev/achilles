@@ -236,3 +236,25 @@ describe('a time that crosses midnight only in the series zone', () => {
     expect((await desk.starts()).at(-1)).toBe('2027-01-25T02:00:00.000Z');
   });
 });
+
+describe('an end picked again after another one', () => {
+  it('the stored date comes back after Never', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', { ...jakarta('2027-01-04'), rrule: WEEKLY });
+    await pickDate(desk, 'Repeat end date', /January 19th/);
+    await pickDate(desk, 'Repeat end date', /January 25th/);
+    await choose(desk, 'Repeat ends', 'Never');
+    await choose(desk, 'Repeat ends', 'On a date');
+    expect(screen.getByRole('button', { name: 'Repeat end date' }).textContent).toContain('Jan 25');
+  });
+
+  it('the stored count comes back after Never', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', { ...jakarta('2027-01-04'), rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5' });
+    await setNumber(desk, 'Occurrences', 6);
+    await setNumber(desk, 'Occurrences', 5);
+    await choose(desk, 'Repeat ends', 'Never');
+    await choose(desk, 'Repeat ends', 'After a number of occurrences');
+    expect((screen.getByLabelText('Occurrences') as HTMLInputElement).value).toBe('5');
+  });
+});
