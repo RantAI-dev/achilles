@@ -15,11 +15,13 @@ use achilles_perm::{ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Tuple
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
 use crate::calendar_notice::settle_on;
 use crate::caller::subject_for;
 use crate::error::MeetingError;
 use crate::queries::{KIND_REAP, find_active_org_members, reap_dedupe_key, schedule_delete_room};
 use crate::roster::{evict_removed_participants, load_existing_participants};
+use crate::types::{AdmissionState, ParticipantRole};
 use crate::validation::MAX_TITLE_CHARS;
 
 const MAX_PROVISION_ATTEMPTS: usize = 3;
@@ -530,33 +532,26 @@ async fn insert_new_roster(
     host_rel: &Relation,
     participant_rel: &Relation,
 ) -> Result<(), ConferenceError> {
-    sqlx::query(
-        "INSERT INTO meeting_participants \
-             (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-         VALUES ($1, $2, $3, $4, 'host', 'admitted')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(meeting_id)
-    .bind(org_id)
-    .bind(host.0)
-    .execute(&mut **tx)
-    .await
-    .map_err(db_err)?;
-
+    let mut rows = Vec::with_capacity(1 + attendees.len());
+    rows.push(NewParticipant {
+        id: Uuid::now_v7(),
+        org_id,
+        user_id: host.0,
+        role: ParticipantRole::Host,
+        state: AdmissionState::Admitted,
+    });
     for (uid, _) in attendees {
-        sqlx::query(
-            "INSERT INTO meeting_participants \
-                 (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-             VALUES ($1, $2, $3, $4, 'participant', 'admitted')",
-        )
-        .bind(Uuid::now_v7())
-        .bind(meeting_id)
-        .bind(org_id)
-        .bind(uid)
-        .execute(&mut **tx)
+        rows.push(NewParticipant {
+            id: Uuid::now_v7(),
+            org_id,
+            user_id: *uid,
+            role: ParticipantRole::Participant,
+            state: AdmissionState::Admitted,
+        });
+    }
+    write_admission(&mut **tx, meeting_id, AdmissionWrite::Add(&rows))
         .await
         .map_err(db_err)?;
-    }
 
     let host_subject = subject_for(host.0, host.1).map_err(meeting_err)?;
     let mut tuples = Vec::with_capacity(2 + attendees.len());
@@ -609,10 +604,11 @@ pub(crate) async fn sync_existing_roster(
         .collect();
 
     let admission_state = if meeting.is_lobby_enabled {
-        "pending"
+        AdmissionState::Pending
     } else {
-        "admitted"
+        AdmissionState::Admitted
     };
+    let mut new_rows = Vec::new();
     let mut tuples_to_write = Vec::new();
     let mut inserted_any = false;
     for (uid, role) in active_attendees {
@@ -620,24 +616,23 @@ pub(crate) async fn sync_existing_roster(
             continue;
         }
         inserted_any = true;
-        sqlx::query(
-            "INSERT INTO meeting_participants \
-                 (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-             VALUES ($1, $2, $3, $4, 'participant', $5)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(meeting.id)
-        .bind(org_id)
-        .bind(uid)
-        .bind(admission_state)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_err)?;
+        new_rows.push(NewParticipant {
+            id: Uuid::now_v7(),
+            org_id,
+            user_id: *uid,
+            role: ParticipantRole::Participant,
+            state: admission_state,
+        });
         tuples_to_write.push(Tuple {
             object: meeting_obj.clone(),
             relation: participant_rel.clone(),
             subject: TupleSubject::Subject(subject_for(*uid, *role).map_err(meeting_err)?),
         });
+    }
+    if !new_rows.is_empty() {
+        write_admission(tx, meeting.id, AdmissionWrite::Add(&new_rows))
+            .await
+            .map_err(db_err)?;
     }
     if !tuples_to_write.is_empty() {
         PgTupleWriter::write(tx, org, ctx, &tuples_to_write)

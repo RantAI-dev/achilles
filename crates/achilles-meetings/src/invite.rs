@@ -10,12 +10,13 @@ use serde_json::json;
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
 use crate::caller::{Caller, subject_for};
 use crate::error::MeetingError;
 use crate::invite_events::{emit_meeting_invited, emit_roster_changed};
 use crate::queries::{fetch_meeting_detail, find_active_org_members};
 use crate::service::MeetingService;
-use crate::types::{AdmissionState, MeetingDetail, MeetingKind, MeetingStatus};
+use crate::types::{AdmissionState, MeetingDetail, MeetingKind, MeetingStatus, ParticipantRole};
 use crate::validation::{field_error, validate_add_user_ids};
 
 /// A meeting holds at most this many `meeting_participants` rows, the host included. It matches
@@ -164,6 +165,7 @@ async fn add_in_tx(
     }
 
     let mut added = Vec::with_capacity(new_ids.len() + rejected_ids.len());
+    let mut new_rows = Vec::with_capacity(new_ids.len());
     let mut tuples = Vec::with_capacity(new_ids.len());
     let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
     let participant_rel = Relation::new("participant")?;
@@ -171,18 +173,13 @@ async fn add_in_tx(
         let role = *active
             .get(uid)
             .ok_or_else(|| MeetingError::Internal("active member missing".to_owned()))?;
-        sqlx::query(
-            "INSERT INTO meeting_participants \
-                 (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-             VALUES ($1, $2, $3, $4, 'participant', $5)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(meeting_id)
-        .bind(caller.org_id)
-        .bind(uid)
-        .bind(lobby_state.as_str())
-        .execute(&mut **tx)
-        .await?;
+        new_rows.push(NewParticipant {
+            id: Uuid::now_v7(),
+            org_id: caller.org_id,
+            user_id: *uid,
+            role: ParticipantRole::Participant,
+            state: lobby_state,
+        });
         tuples.push(Tuple {
             object: meeting_obj.clone(),
             relation: participant_rel.clone(),
@@ -190,18 +187,24 @@ async fn add_in_tx(
         });
         added.push(*uid);
     }
-    for uid in &rejected_ids {
-        sqlx::query(
-            "UPDATE meeting_participants \
-             SET admission_state = $3, updated_at = now() \
-             WHERE meeting_id = $1 AND user_id = $2",
+    if !new_rows.is_empty() {
+        write_admission(&mut **tx, meeting_id, AdmissionWrite::Add(&new_rows)).await?;
+    }
+    if !rejected_ids.is_empty() {
+        let people: Vec<(Uuid, Uuid)> = rejected_ids
+            .iter()
+            .map(|uid| (caller.org_id, *uid))
+            .collect();
+        write_admission(
+            &mut **tx,
+            meeting_id,
+            AdmissionWrite::People {
+                people: &people,
+                state: lobby_state,
+            },
         )
-        .bind(meeting_id)
-        .bind(uid)
-        .bind(lobby_state.as_str())
-        .execute(&mut **tx)
         .await?;
-        added.push(*uid);
+        added.extend(rejected_ids.iter().copied());
     }
 
     if added.is_empty() {

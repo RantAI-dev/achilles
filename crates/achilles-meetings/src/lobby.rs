@@ -3,6 +3,7 @@
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::admission::{AdmissionWrite, write_admission};
 use crate::caller::Caller;
 use crate::error::MeetingError;
 use crate::queries::fetch_meeting_detail;
@@ -52,30 +53,11 @@ impl MeetingService {
 
         let mut admission_changed = false;
         if !cur_lobby && next_lobby {
-            let flipped = sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'pending', updated_at = now() \
-                 WHERE meeting_id = $1 \
-                   AND role <> 'host' \
-                   AND admission_state = 'admitted' \
-                   AND connected_at IS NULL",
-            )
-            .bind(meeting_id)
-            .execute(&mut *tx)
-            .await?;
-            admission_changed = flipped.rows_affected() > 0;
+            let flipped = write_admission(&mut tx, meeting_id, AdmissionWrite::LobbyOn).await?;
+            admission_changed = flipped > 0;
         } else if cur_lobby && !next_lobby {
-            let flipped = sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'admitted', updated_at = now() \
-                 WHERE meeting_id = $1 \
-                   AND role <> 'host' \
-                   AND admission_state IN ('pending', 'waiting')",
-            )
-            .bind(meeting_id)
-            .execute(&mut *tx)
-            .await?;
-            admission_changed = flipped.rows_affected() > 0;
+            let flipped = write_admission(&mut tx, meeting_id, AdmissionWrite::LobbyOff).await?;
+            admission_changed = flipped > 0;
         }
 
         if next_locked != cur_locked || next_lobby != cur_lobby {
@@ -157,13 +139,15 @@ impl MeetingService {
         }
 
         if admission_state != AdmissionState::Admitted.as_str() {
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'admitted', updated_at = now() \
-                 WHERE id = $1",
+            write_admission(
+                &mut tx,
+                meeting_id,
+                AdmissionWrite::Row {
+                    participant_id,
+                    state: AdmissionState::Admitted,
+                    disconnect: false,
+                },
             )
-            .bind(participant_id)
-            .execute(&mut *tx)
             .await?;
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
@@ -235,13 +219,15 @@ impl MeetingService {
         }
 
         if admission_state != AdmissionState::Rejected.as_str() {
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'rejected', updated_at = now() \
-                 WHERE id = $1",
+            write_admission(
+                &mut tx,
+                meeting_id,
+                AdmissionWrite::Row {
+                    participant_id,
+                    state: AdmissionState::Rejected,
+                    disconnect: false,
+                },
             )
-            .bind(participant_id)
-            .execute(&mut *tx)
             .await?;
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }

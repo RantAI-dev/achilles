@@ -3,6 +3,7 @@
 //! controls, the calendar conference hook, and in-org calls (W3-7, the `calls` module).
 //! docs/calendar-meetings.md "Meetings" is the spec.
 
+mod admission;
 mod calendar_notice;
 mod caller;
 pub mod calls;
