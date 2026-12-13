@@ -5,7 +5,7 @@ import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { masterSeriesStart, resolveRowScope, scopedPatchRequest, type ResolvedScope, type ScopedPatch } from './scopedPatch';
-import { previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
+import { keptRule, previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
 import { seriesStartOfView } from './seriesStartShift';
 import { EMPTY_EDITS, type SeriesRuleEdits } from './seriesRuleEdit';
 import type { CalendarViewEvent } from './calendarMappers';
@@ -116,6 +116,13 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
   // Before the master loads a changed rule has no "all" start, and the stored rule must not stand in for it.
   const allUnknown = ruleTouched && masterSeries.masterStart === null;
 
+  /** The rule a scope's room check asks about: the one it sends, else the one its save keeps. */
+  const checkedRule = (scope: 'following' | 'all', resolved: ResolvedScope | null): string | null => {
+    if (resolved?.rule) return resolved.rule;
+    if (masterSeries.master === null || !seriesEdit) return scope === 'all' ? stored : null;
+    return keptRule(masterSeries.master, scope, scopeTargetFor(seriesEdit, scope).instanceStart);
+  };
+
   /** The availability check before a scope is chosen: the "all" save, or "following" when "all" is refused. */
   const seriesCheck = useMemo<SeriesCheck | null>(() => {
     if (!seriesEdit) return newRule ? { rrule: newRule, excludeEventId: null, editScope: null, instanceStart: null } : null;
@@ -123,13 +130,13 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
     const resolved = useFollowing ? followingResolved : allResolved;
     const target = scopeTargetFor(seriesEdit, useFollowing ? 'following' : 'all');
     return {
-      rrule: resolved?.rule ?? (useFollowing ? null : stored),
+      rrule: checkedRule(useFollowing ? 'following' : 'all', resolved),
       excludeEventId: target.id,
       editScope: target.editScope,
       instanceStart: target.instanceStart,
       start: resolved?.start?.kind === 'timed' ? resolved.start : null,
     };
-  }, [seriesEdit, allResolved, followingResolved, stored, newRule, allUnknown]);
+  }, [seriesEdit, allResolved, followingResolved, stored, newRule, allUnknown, masterSeries.master]);
 
   /** The availability check for the scope that was sent, used after a 409. */
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
@@ -143,7 +150,7 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
       return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null, start };
     }
     return {
-      rrule: scope === 'this' ? null : resolved?.rule ?? null,
+      rrule: scope === 'this' ? null : checkedRule(scope, resolved),
       excludeEventId: target.id,
       editScope: scope,
       instanceStart: target.instanceStart,

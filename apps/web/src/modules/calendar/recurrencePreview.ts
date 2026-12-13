@@ -64,19 +64,20 @@ export function previewOfPatch(body: PatchEventRequest, scope: SeriesScope, mast
   // The server takes "following" only with the opened occurrence's key, so the preview needs it too.
   if (scope === 'following' && Number.isNaN(Date.parse(body.instanceStart ?? ''))) return null;
   if (master === null) return null;
-  const rule = typeof body.rrule === 'string' ? body.rrule : keptRule(body, scope, master);
+  const rule = typeof body.rrule === 'string' ? body.rrule : keptRule(master, scope, body.instanceStart ?? null);
   return rule === null ? null : previewRule(rule, start);
 }
 
-/** The rule a save keeps when its body carries none: the master's for "all", its tail from the opened occurrence for "following". */
-function keptRule(body: PatchEventRequest, scope: SeriesScope, master: EventResponse): string | null {
+/** The rule a save keeps when it sends none: the master's for "all", its tail from the opened occurrence for "following". */
+export function keptRule(master: EventResponse, scope: SeriesScope, instanceStart: string | null): string | null {
   if (master.rrule === null) return null;
   if (scope === 'all') return master.rrule;
   const masterStart = masterSeriesStart(master);
   if (masterStart === null) return null;
   const parsed = parseRule(master.rrule, masterStart, false, 'stored');
-  if (!parsed.ok) return null;
-  const tail = splitRuleAt(parsed.rule, masterStart, Date.parse(body.instanceStart ?? '')).tail;
+  const keyMs = Date.parse(instanceStart ?? '');
+  if (!parsed.ok || Number.isNaN(keyMs)) return null;
+  const tail = splitRuleAt(parsed.rule, masterStart, keyMs).tail;
   return tail === null ? null : canonicalRule(tail);
 }
 
