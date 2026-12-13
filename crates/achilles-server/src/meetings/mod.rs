@@ -2,6 +2,7 @@
 
 mod handlers;
 mod invite;
+mod messages;
 mod types;
 pub(crate) mod webhook;
 

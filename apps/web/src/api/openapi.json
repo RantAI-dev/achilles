@@ -8658,6 +8658,223 @@
         }
       }
     },
+    "/v1/meetings/{id}/messages": {
+      "get": {
+        "tags": [
+          "messages"
+        ],
+        "summary": "Lists chat messages in a meeting across sessions the caller may read, ascending by `seq`.",
+        "operationId": "list_meeting_messages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Meeting id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "description": "Return messages with seq > N",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "beforeSeq",
+            "in": "query",
+            "description": "Return messages with seq < N",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor bound to this meeting",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of messages ascending by seq",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingMessagePageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Call meetings use their conversation for messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "messages"
+        ],
+        "summary": "Sends a chat message inside a live meeting with `Idempotency-Key` protection.",
+        "operationId": "send_meeting_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Meeting id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1-128 chars of [A-Za-z0-9._-], not starting with sys.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMeetingMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Message created or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingMessageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, body, or Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Meeting not live, ended, rejected, not admitted, chat disabled, call conflict, or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/meetings/{id}/mute-all": {
       "post": {
         "tags": [],
@@ -13591,6 +13808,7 @@
           "conversationId",
           "isLobbyEnabled",
           "isLocked",
+          "isChatEnabled",
           "startedAt",
           "endedAt",
           "endReason",
@@ -13636,6 +13854,9 @@
           "id": {
             "type": "string"
           },
+          "isChatEnabled": {
+            "type": "boolean"
+          },
           "isLobbyEnabled": {
             "type": "boolean"
           },
@@ -13676,6 +13897,66 @@
           "instant",
           "call"
         ]
+      },
+      "MeetingMessagePageResponse": {
+        "type": "object",
+        "description": "Page of meeting chat messages.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingMessageResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MeetingMessageResponse": {
+        "type": "object",
+        "description": "Chat message returned by meeting send and history endpoints.",
+        "required": [
+          "id",
+          "meetingId",
+          "sessionNumber",
+          "seq",
+          "senderId",
+          "body",
+          "createdAt"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "meetingId": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sessionNumber": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "MeetingPageResponse": {
         "type": "object",
@@ -13740,6 +14021,7 @@
           "conversationId",
           "isLobbyEnabled",
           "isLocked",
+          "isChatEnabled",
           "startedAt",
           "endedAt",
           "endReason",
@@ -13783,6 +14065,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "isChatEnabled": {
+            "type": "boolean"
           },
           "isLobbyEnabled": {
             "type": "boolean"
@@ -14554,6 +14839,9 @@
         "type": "object",
         "description": "Request body for `PATCH /v1/meetings/{id}`. Explicit `null` on any field is rejected with `400`.",
         "properties": {
+          "isChatEnabled": {
+            "type": "boolean"
+          },
           "isLobbyEnabled": {
             "type": "boolean"
           },
@@ -15383,6 +15671,19 @@
             "type": "string"
           }
         }
+      },
+      "SendMeetingMessageRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/meetings/{id}/messages`.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "SendMessageRequest": {
         "type": "object",

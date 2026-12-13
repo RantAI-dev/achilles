@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use super::invite;
+use super::messages;
 use super::types::{
     AdmissionStateResponse, CreateMeetingRequest, EndReasonResponse, JoinMeetingRequest,
     JoinMeetingResponseSchema, MeetingDetailResponse, MeetingKindResponse, MeetingPageResponse,
@@ -36,10 +37,15 @@ use crate::middleware::ErrorEnvelope;
         mute_participant,
         mute_all,
         end_meeting,
+        messages::send_meeting_message,
+        messages::list_meeting_messages,
     ),
     components(schemas(
         CreateMeetingRequest,
         invite::AddParticipantsRequest,
+        messages::SendMeetingMessageRequest,
+        messages::MeetingMessageResponse,
+        messages::MeetingMessagePageResponse,
         PatchMeetingRequest,
         JoinMeetingRequest,
         MeetingKindResponse,
@@ -86,6 +92,10 @@ pub(super) fn router() -> Router<MeetingsState> {
         )
         .route("/v1/meetings/{id}/mute-all", post(mute_all))
         .route("/v1/meetings/{id}/end", post(end_meeting))
+        .route(
+            "/v1/meetings/{id}/messages",
+            get(messages::list_meeting_messages).post(messages::send_meeting_message),
+        )
 }
 
 /// Creates an instant or scheduled meeting in `idle` status.

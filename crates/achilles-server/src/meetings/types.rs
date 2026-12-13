@@ -33,6 +33,8 @@ pub(crate) struct PatchMeetingRequest {
     pub is_locked: Option<bool>,
     #[schema(value_type = bool, required = false)]
     pub is_lobby_enabled: Option<bool>,
+    #[schema(value_type = bool, required = false)]
+    pub is_chat_enabled: Option<bool>,
 }
 
 /// Preserves the difference between an omitted field (`None`) and an explicit `null` (`Some(None)`).
@@ -60,6 +62,7 @@ pub(crate) fn parse_patch_meeting_request(
     let mut errors = Vec::new();
     let mut is_locked = None;
     let mut is_lobby_enabled = None;
+    let mut is_chat_enabled = None;
 
     for (key, val) in &map {
         match key.as_str() {
@@ -89,6 +92,19 @@ pub(crate) fn parse_patch_meeting_request(
                     message: "isLobbyEnabled must be a boolean.".to_owned(),
                 }),
             },
+            "isChatEnabled" => match val.as_bool() {
+                Some(b) => is_chat_enabled = Some(b),
+                None => errors.push(FieldError {
+                    field: "/isChatEnabled".to_owned(),
+                    code: if val.is_null() {
+                        "null_not_allowed"
+                    } else {
+                        "invalid_type"
+                    }
+                    .to_owned(),
+                    message: "isChatEnabled must be a boolean.".to_owned(),
+                }),
+            },
             other => errors.push(FieldError {
                 field: format!("/{other}"),
                 code: "unknown_field".to_owned(),
@@ -104,6 +120,7 @@ pub(crate) fn parse_patch_meeting_request(
     Ok(UpdateMeetingSettingsInput {
         is_locked,
         is_lobby_enabled,
+        is_chat_enabled,
     })
 }
 
@@ -224,6 +241,7 @@ pub(crate) struct MeetingResponse {
     pub conversation_id: Option<String>,
     pub is_lobby_enabled: bool,
     pub is_locked: bool,
+    pub is_chat_enabled: bool,
     #[schema(required = true)]
     pub started_at: Option<String>,
     #[schema(required = true)]
@@ -246,6 +264,7 @@ impl From<Meeting> for MeetingResponse {
             conversation_id: m.conversation_id.map(|id| id.to_string()),
             is_lobby_enabled: m.is_lobby_enabled,
             is_locked: m.is_locked,
+            is_chat_enabled: m.is_chat_enabled,
             started_at: m.started_at,
             ended_at: m.ended_at,
             end_reason: m.end_reason.map(EndReasonResponse::from),
@@ -293,6 +312,7 @@ pub(crate) struct MeetingDetailResponse {
     pub conversation_id: Option<String>,
     pub is_lobby_enabled: bool,
     pub is_locked: bool,
+    pub is_chat_enabled: bool,
     #[schema(required = true)]
     pub started_at: Option<String>,
     #[schema(required = true)]
@@ -317,6 +337,7 @@ impl From<MeetingDetail> for MeetingDetailResponse {
             conversation_id: m.conversation_id.map(|id| id.to_string()),
             is_lobby_enabled: m.is_lobby_enabled,
             is_locked: m.is_locked,
+            is_chat_enabled: m.is_chat_enabled,
             started_at: m.started_at,
             ended_at: m.ended_at,
             end_reason: m.end_reason.map(EndReasonResponse::from),

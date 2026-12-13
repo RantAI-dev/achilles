@@ -47,6 +47,7 @@ export interface MeetingRecord {
   conversationId: string | null;
   isLobbyEnabled: boolean;
   isLocked: boolean;
+  isChatEnabled: boolean;
   livekitRoomName: string;
   reapEpoch: number;
   startedAtMs: number | null;
@@ -138,6 +139,7 @@ export class MeetingsStore {
         conversationId: null,
         isLobbyEnabled: false,
         isLocked: false,
+        isChatEnabled: true,
         livekitRoomName: `m_${raw.id}`,
         reapEpoch: 0,
         startedAtMs: null,
