@@ -105,7 +105,7 @@ pub(crate) async fn add_conference(
         (status = 204, description = "Meeting link removed"),
         (status = 400, description = "Invalid eventId, exception row, or ooo event", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
-        (status = 403, description = "Guests or non-organizers cannot remove a meeting", body = ErrorEnvelope),
+        (status = 403, description = "Only the organizer can remove a meeting", body = ErrorEnvelope),
         (status = 404, description = "Event not found", body = ErrorEnvelope),
         (status = 409, description = "Cancelled event", body = ErrorEnvelope),
         (status = 503, description = "Media plane unavailable", body = ErrorEnvelope),
@@ -117,7 +117,19 @@ pub(crate) async fn remove_conference(
     uri: Uri,
 ) -> Response {
     if caller.is_guest() {
-        return ApiError::new(ErrorCode::PermissionDenied).into_response();
+        // A guest may take the meeting off an event they organize, as with PATCH; every
+        // other id keeps the plain refusal, so the answer names nothing.
+        let raw_id = super::raw_segment(&uri, "/v1/calendar/events/");
+        let organizes = match parse_path_uuid("eventId", raw_id) {
+            Ok(event_id) => match state.event_service().organizes(&caller, event_id).await {
+                Ok(found) => found,
+                Err(err) => return ApiError::from(err).into_response(),
+            },
+            Err(_) => false,
+        };
+        if !organizes {
+            return ApiError::new(ErrorCode::PermissionDenied).into_response();
+        }
     }
     if !state.conference_available() {
         return media_unavailable_error().into_response();
