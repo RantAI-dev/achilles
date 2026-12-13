@@ -189,16 +189,26 @@ Rules:
 - A try gives up after 5 s in one lock wait; that counts as a failed try.
 - The job runner retries the row with backoff, at most 10 tries.
 - After the last try the row is `failed` in `scheduled_jobs` with the last error.
-- An invalid notice fails at once and is not retried.
+- A recovery pass, separate from the job runner, runs such a failed notice again until it lands. It looks every
+  60 seconds and waits longer between tries the longer the row has been failing, from 1 to 15 minutes.
+- The row stays `failed` until a try lands and then reads `completed`. It never goes back to `pending`.
+- The pass also runs rows that an older server marked `failed` after all their tries or as an unknown kind.
+- The pass covers rows up to 7 days old. An older one stays `failed` until a person requeues it.
+- A link removal does nothing while an event cancel for the same meeting still waits: the cancel lets a live
+  call run on, the removal would end it.
+- An invalid notice fails at once and is not retried. Its `last_error` starts with `permanent: `.
 - The request holds no calendar lock while it tries a notice.
 - A failed try never fails the request.
-- A server version that does not know `meetings.calendar_notice` marks each due row `failed` at once.
-- After going forward again, requeue the failed rows with this statement:
+- A server version that does not know `meetings.calendar_notice` marks each due row `failed` at once. A server
+  that knows it picks the rows up again by itself.
+- Requeue rows older than 7 days with this statement:
 
   ```sql
   UPDATE scheduled_jobs
   SET status = 'pending', attempts = 0, run_at = now(), updated_at = now()
-  WHERE kind = 'meetings.calendar_notice' AND status = 'failed';
+  WHERE kind = 'meetings.calendar_notice' AND status = 'failed'
+    AND created_at <= now() - interval '7 days'
+    AND last_error NOT LIKE 'permanent: %';
   ```
 
 - The statement cannot trip the partial unique index on pending dedupe keys with rows the server wrote.
@@ -217,6 +227,10 @@ Rules:
 - After the third failed check the request answers 409 `conflict`.
 - A split whose third try fails answers 200 without a link, as a failed provision does.
 - A split whose first try ends in a lock timeout tries once more.
+- Deleting a team deletes its calendar events in the same transaction, and their meetings get the notice of a
+  cancelled event: an idle meeting ends with `event_cancelled`, a live call runs on and ends for good when it
+  closes. A series whose master belongs to the team goes whole. When only one occurrence belongs to the team,
+  that row goes, its own meeting ends and the series goes on. The job runner sends these notices.
 - Repeating a whole-series cancel sends a fresh notice to the master's current link.
 - It sends an event cancel without a roster to each row's own link.
 - It sends an event cancel without a roster to any link on a row that still stands.
