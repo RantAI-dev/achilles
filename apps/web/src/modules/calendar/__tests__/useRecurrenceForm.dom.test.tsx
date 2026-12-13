@@ -13,7 +13,7 @@ const start: SeriesStart = { kind: 'timed', startLocal: '2026-12-11T10:00:00', t
 function renderRepeat(initial: RepeatState, openingKey: string) {
   return renderHook(
     ({ initial }: { initial: RepeatState }) =>
-      useRecurrenceForm({ open: true, openingKey, initial, start, previewStart: null, hasRoom: false }),
+      useRecurrenceForm({ open: true, openingKey, initial, start, hasRoom: false }),
     { initialProps: { initial } }
   );
 }

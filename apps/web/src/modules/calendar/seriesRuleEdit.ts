@@ -15,6 +15,8 @@ export interface SeriesRuleEdits {
   end?: RepeatEnd;
   addedWeekdays: readonly number[];
   removedWeekdays: readonly number[];
+  /** The base weekdays when a weekday was last picked or cleared; a later date move can swap one of them. */
+  pickedOver?: readonly number[];
 }
 
 export const EMPTY_EDITS: SeriesRuleEdits = { addedWeekdays: [], removedWeekdays: [] };
@@ -105,6 +107,16 @@ export function baseWeekdaysFor(args: {
 export function chosenWeekdaysOf(edits: SeriesRuleEdits, baseWeekdays: readonly number[]): number[] {
   const chosen = new Set(baseWeekdays.filter((w) => !edits.removedWeekdays.includes(w)));
   for (const w of edits.addedWeekdays) chosen.add(w);
+  // A date move swaps a base day for another: a cleared day stays cleared on its new weekday,
+  // and a day that lands on a picked one stays where it was, so no chosen day disappears.
+  const pickedOver = edits.pickedOver ?? baseWeekdays;
+  const left = pickedOver.filter((w) => !baseWeekdays.includes(w));
+  const arrived = baseWeekdays.filter((w) => !pickedOver.includes(w));
+  if (arrived.some((w) => edits.addedWeekdays.includes(w))) {
+    for (const w of left) if (!edits.removedWeekdays.includes(w)) chosen.add(w);
+  } else if (left.length > 0 && left.every((w) => edits.removedWeekdays.includes(w))) {
+    for (const w of arrived) chosen.delete(w);
+  }
   return [...chosen].filter((w) => w >= 1 && w <= 7).sort((a, b) => a - b);
 }
 

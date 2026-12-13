@@ -20,8 +20,6 @@ interface RecurrenceFormArgs {
   /** New-event path: the state the control opens with. A series edit derives its opening state instead. */
   initial: RepeatState;
   start: SeriesStart;
-  /** New-event path only: an alternate start the built rule may be judged against. */
-  previewStart?: SeriesStart | null;
   hasRoom: boolean;
   /** The stored rule of the series being edited; with `occurrenceStart` it puts the hook in series mode. */
   storedRule?: string | null;
@@ -37,7 +35,7 @@ interface RecurrenceFormArgs {
  * rule and the opened occurrence alone, never from the master, so a late master changes nothing
  * the user sees or typed. Per-scope rules are resolved in useSeriesEdit.ts.
  */
-export function useRecurrenceForm({ open, openingKey, initial, start, previewStart, hasRoom, storedRule, occurrenceStart }: RecurrenceFormArgs) {
+export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, storedRule, occurrenceStart }: RecurrenceFormArgs) {
   const [state, setStateRaw] = useState<RepeatState>(initial);
   const [appliedInitial, setAppliedInitial] = useState<RepeatState>(initial);
   const [edits, setEdits] = useState<SeriesRuleEdits>(EMPTY_EDITS);
@@ -99,6 +97,7 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
       if (next.freq === 'weekly' && !sameWeekdaySet(next.weekdays, prev.weekdays)) {
         nextEdits.addedWeekdays = next.weekdays.filter((w) => !baseWeekdays.includes(w));
         nextEdits.removedWeekdays = baseWeekdays.filter((w) => !next.weekdays.includes(w));
+        nextEdits.pickedOver = baseWeekdays;
       }
       if (!sameEnd(next.end, prev.end)) {
         let end: RepeatEnd = next.end;
@@ -121,24 +120,16 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
     setStateRaw(effective);
   };
 
-  const altKey = JSON.stringify(previewStart ?? null);
   const built = useMemo(() => {
     if (isSeries) return { ok: true as const, rule: null };
-    const startParsed = JSON.parse(startKey) as SeriesStart;
-    const altParsed = JSON.parse(altKey) as SeriesStart | null;
-    const own = buildRepeatRule(state, startParsed, hasRoom);
-    if (own.ok || altParsed === null || altKey === startKey) return own;
-    const fromAlt = buildRepeatRule(state, altParsed, hasRoom);
-    return fromAlt.ok ? fromAlt : own;
-  }, [isSeries, state, startKey, altKey, hasRoom]);
+    return buildRepeatRule(state, JSON.parse(startKey) as SeriesStart, hasRoom);
+  }, [isSeries, state, startKey, hasRoom]);
   const rule = built.ok ? built.rule : null;
   const error = built.ok ? null : built.message;
   const preview = useMemo<RulePreview | null>(() => {
     if (isSeries || rule === null) return null;
-    const startParsed = JSON.parse(startKey) as SeriesStart;
-    const altParsed = JSON.parse(altKey) as SeriesStart | null;
-    return previewRule(rule, altParsed ?? startParsed);
-  }, [isSeries, rule, startKey, altKey]);
+    return previewRule(rule, JSON.parse(startKey) as SeriesStart);
+  }, [isSeries, rule, startKey]);
 
   return {
     state: displayState,
