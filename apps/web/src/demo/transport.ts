@@ -444,7 +444,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         // Guests get permission_denied on every conference path before the path is read (the server's guard
         // order), except a DELETE of the meeting of an event they organize, which the handler then judges
         // like a member's; every other id keeps the plain refusal, so the answer names nothing.
-        const ownEvent = method === 'DELETE' ? store.calendar.events.get(pathname.split('/')[4] ?? '') : undefined;
+        const ownEvent = method === 'DELETE' ? store.calendar.events.get(parseUuid(pathname.split('/')[4] ?? '') ?? '') : undefined;
         const exactConference = /^\/v1\/calendar\/events\/[^/]+\/conference$/.test(pathname);
         const guestMayRemove = exactConference && ownEvent !== undefined
           && ownEvent.orgId === auth.caller.orgId && ownEvent.organizerId === auth.caller.userId;
