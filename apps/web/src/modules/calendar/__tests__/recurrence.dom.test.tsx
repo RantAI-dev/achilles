@@ -684,7 +684,8 @@ describe('recurring events in the Calendar form and views', () => {
       handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({ title: 'Night deploy v2', rrule: null })) },
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByText('Night deploy'));
+    // The event crosses midnight, so the next day draws its last 31 minutes too.
+    await user.click((await screen.findAllByText('Night deploy'))[0]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     const title = await screen.findByLabelText('Title');
     await user.clear(title);
