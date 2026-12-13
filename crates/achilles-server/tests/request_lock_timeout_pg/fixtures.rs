@@ -17,15 +17,11 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use super::support::{
-    Case, OrgPeople, SharedDb, execute_case, invite_member, make_org, session_id_for,
-};
+use super::support::{Case, SharedDb, execute_case, invite_member, make_org, session_id_for};
 
 struct ChatWorld {
     org_id: Uuid,
-    owner_id: Uuid,
     owner_cookie: String,
-    sender_id: Uuid,
     sender_cookie: String,
     reader_id: Uuid,
     reader_cookie: String,
@@ -92,9 +88,7 @@ async fn chat_world(db: &SharedDb, auth_svc: &AuthService, tag: &str) -> ChatWor
         .expect("seed message");
     ChatWorld {
         org_id: org.org_id,
-        owner_id: org.owner_id,
         owner_cookie: org.owner_cookie,
-        sender_id,
         sender_cookie,
         reader_id,
         reader_cookie,
@@ -105,7 +99,7 @@ async fn chat_world(db: &SharedDb, auth_svc: &AuthService, tag: &str) -> ChatWor
 }
 
 /// Inserts one unread notification row for `user_id`.
-async fn insert_notification(db: &SharedDb, org_id: Uuid, user_id: Uuid) -> Uuid {
+pub async fn insert_notification(db: &SharedDb, org_id: Uuid, user_id: Uuid) -> Uuid {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO notifications \
@@ -123,7 +117,7 @@ async fn insert_notification(db: &SharedDb, org_id: Uuid, user_id: Uuid) -> Uuid
     id
 }
 
-fn base_case(name: &'static str, method: &'static str, uri: String) -> Case {
+pub fn base_case(name: &'static str, method: &'static str, uri: String) -> Case {
     Case {
         name,
         method,

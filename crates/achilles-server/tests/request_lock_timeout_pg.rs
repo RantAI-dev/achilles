@@ -18,15 +18,16 @@ use sqlx::AssertSqlSafe;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use fixtures::build_cases;
+use fixtures::{base_case, build_cases, insert_notification};
 use support::{
     Captured, Case, SharedDb, auth_service_for, build_router, execute_case, global_snapshot,
-    invite_member, make_org, probe_text, session_id_for,
+    invite_member, make_org, probe_text, session_id_for, terminate_lock_waiters,
 };
 
 /// The internal strings a lock-timeout answer must never show a client.
 const FORBIDDEN_BODY_TEXT: [&str; 3] = ["lock", "canceling", "SQL"];
 
+/// Checks one 503 answer: status, `Retry-After`, the error envelope and the absence of internal text.
 fn assert_unavailable(case: &Case, captured: &Captured, failures: &mut Vec<String>) {
     let name = case.name;
     if captured.status.as_u16() != 503 {
@@ -144,29 +145,33 @@ async fn blocked_requests_answer_503_unavailable_and_write_nothing() {
             let _ = tx.send(captured);
         }));
     }
-    let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
-    let collected = tokio::time::timeout(Duration::from_secs(20), async {
-        let mut out = Vec::new();
-        for rx in &mut receivers {
-            out.push(rx.await.expect("request task answers"));
+
+    // One 20 s limit covers every path. The loop takes the answers in order; a path it did not
+    // reach is read with `try_recv`, and a path that never answered fails by name.
+    let mut answers: Vec<Option<Captured>> = (0..cases.len()).map(|_| None).collect();
+    let _limit = tokio::time::timeout(Duration::from_secs(20), async {
+        for (slot, rx) in answers.iter_mut().zip(receivers.iter_mut()) {
+            if let Ok(captured) = rx.await {
+                *slot = Some(captured);
+            }
         }
-        out
     })
     .await;
-
-    let mut captured_by_index: Vec<Option<Captured>> = Vec::new();
-    match collected {
-        Ok(list) => captured_by_index = list.into_iter().map(Some).collect(),
-        Err(_elapsed) => {
-            failures.push(format!(
-                "requests did not answer within 20s while blocked: {}",
-                names.join(", ")
-            ));
-            for handle in &handles {
-                handle.abort();
-            }
-            captured_by_index = vec![None; cases.len()];
+    for ((case, slot), (rx, handle)) in cases
+        .iter()
+        .zip(answers.iter_mut())
+        .zip(receivers.iter_mut().zip(&handles))
+    {
+        if slot.is_none() {
+            *slot = rx.try_recv().ok();
         }
+        if slot.is_none() {
+            failures.push(format!("{}: no answer within 20s while blocked", case.name));
+            handle.abort();
+        }
+    }
+    if answers.iter().any(Option::is_none) {
+        terminate_lock_waiters(&db.pool).await;
     }
 
     sqlx::raw_sql(AssertSqlSafe("COMMIT".to_owned()))
@@ -175,7 +180,7 @@ async fn blocked_requests_answer_503_unavailable_and_write_nothing() {
         .expect("end blocker");
     drop(blocker);
 
-    for (case, captured) in cases.iter().zip(captured_by_index.iter()) {
+    for (case, captured) in cases.iter().zip(answers.iter()) {
         if let Some(captured) = captured {
             assert_unavailable(case, captured, &mut failures);
         }
@@ -231,17 +236,9 @@ async fn session_row(db: &SharedDb, session_id: Uuid) -> (String, String, String
 }
 
 fn me_case(cookie: &str) -> Case {
-    Case {
-        name: "authenticated GET /me",
-        method: "GET",
-        uri: "/v1/auth/me".to_owned(),
-        cookie: Some(cookie.to_owned()),
-        body: None,
-        headers: Vec::new(),
-        expect_status: 200,
-        locks: Vec::new(),
-        probes: Vec::new(),
-    }
+    let mut case = base_case("authenticated GET /me", "GET", "/v1/auth/me".to_owned());
+    case.cookie = Some(cookie.to_owned());
+    case
 }
 
 #[tokio::test]
@@ -261,8 +258,10 @@ async fn session_touch_skips_a_locked_row_and_throttles_fresh_rows() {
     .await;
     let session_id = session_id_for(&db, org.org_id, user_id).await;
     let mut failures: Vec<String> = Vec::new();
+    let case = me_case(&cookie);
 
-    // A locked session row must not fail or delay authentication.
+    // A locked session row must not fail or delay authentication. The row is aged past the
+    // 60 s throttle, so the touch would write it.
     sqlx::query("UPDATE sessions SET last_seen_at = now() - interval '120 seconds' WHERE id = $1")
         .bind(session_id)
         .execute(&db.pool)
@@ -273,13 +272,11 @@ async fn session_touch_skips_a_locked_row_and_throttles_fresh_rows() {
         .execute(&mut *blocker)
         .await
         .expect("begin blocker");
-    sqlx::raw_sql(AssertSqlSafe(format!(
-        "SELECT id FROM sessions WHERE id = '{session_id}' FOR UPDATE"
-    )))
-    .execute(&mut *blocker)
-    .await
-    .expect("lock the session row");
-    let case = me_case(&cookie);
+    sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR UPDATE")
+        .bind(session_id)
+        .execute(&mut *blocker)
+        .await
+        .expect("lock the session row");
     match tokio::time::timeout(Duration::from_secs(2), execute_case(&app, &case)).await {
         Ok(captured) if captured.status.as_u16() == 200 => {}
         Ok(captured) => failures.push(format!(
@@ -287,7 +284,8 @@ async fn session_touch_skips_a_locked_row_and_throttles_fresh_rows() {
             captured.status, captured.body
         )),
         Err(_elapsed) => {
-            failures.push("locked session: authenticated GET did not answer within 2s".to_owned())
+            failures.push("locked session: authenticated GET did not answer within 2s".to_owned());
+            terminate_lock_waiters(&db.pool).await;
         }
     }
     sqlx::raw_sql(AssertSqlSafe("COMMIT".to_owned()))
@@ -362,30 +360,19 @@ async fn non_lock_database_error_answers_500_internal_without_internal_text() {
         "Error User",
     )
     .await;
-    let notification_id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO notifications \
-         (id, org_id, recipient_id, source, kind, target_type, target_id, source_event_id, is_silent, occurred_at) \
-         VALUES ($1, $2, $3, 'manual', 'test_notice', 'message', $4, $5, false, now())",
-    )
-    .bind(notification_id)
-    .bind(org.org_id)
-    .bind(user_id)
-    .bind(Uuid::now_v7())
-    .bind(Uuid::now_v7())
-    .execute(&db.pool)
-    .await
-    .expect("insert notification");
+    let notification_id = insert_notification(&db, org.org_id, user_id).await;
+    // A missing table makes the next statement fail with SQLSTATE 42P01, which is no lock timeout.
     sqlx::query("ALTER TABLE notifications RENAME TO notifications_gone_for_test")
         .execute(&db.pool)
         .await
         .expect("rename the notifications table");
 
-    let mut case = me_case(&cookie);
-    case.name = "mark notification read (missing table)";
-    case.method = "POST";
-    case.uri = format!("/v1/notifications/{notification_id}/read");
-    case.expect_status = 500;
+    let mut case = base_case(
+        "mark notification read (missing table)",
+        "POST",
+        format!("/v1/notifications/{notification_id}/read"),
+    );
+    case.cookie = Some(cookie);
     let captured = execute_case(&app, &case).await;
 
     let mut failures: Vec<String> = Vec::new();

@@ -34,8 +34,8 @@ use axum::http::{Request, StatusCode, header};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use serde_json::Value;
-use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -294,7 +294,6 @@ pub fn client() -> ClientInfo {
 pub struct OrgPeople {
     pub org_id: Uuid,
     pub owner_id: Uuid,
-    pub owner_email: String,
     pub owner_cookie: String,
 }
 
@@ -325,7 +324,6 @@ pub async fn make_org(db: &SharedDb, auth_svc: &AuthService, tag: &str) -> OrgPe
     OrgPeople {
         org_id,
         owner_id,
-        owner_email,
         owner_cookie: format!("achilles_session={}", session.token),
     }
 }
@@ -451,9 +449,23 @@ pub async fn execute_case(app: &Router, case: &Case) -> Captured {
     }
 }
 
+/// Ends every backend of this database that waits on a lock. A request that never answered keeps
+/// its statement queued; when the blocker releases the lock, that statement would run and commit,
+/// and the probes would show a write the request never reported.
+pub async fn terminate_lock_waiters(pool: &PgPool) {
+    sqlx::raw_sql(AssertSqlSafe(
+        "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'"
+            .to_owned(),
+    ))
+    .execute(pool)
+    .await
+    .expect("end the requests that never answered");
+}
+
 /// Runs a probe statement that returns one text value.
 pub async fn probe_text(pool: &PgPool, sql: &str) -> String {
-    sqlx::query_scalar::<_, String>(sql)
+    sqlx::query_scalar::<_, String>(AssertSqlSafe(sql.to_owned()))
         .fetch_one(pool)
         .await
         .unwrap_or_else(|err| panic!("probe failed: {sql}: {err}"))
