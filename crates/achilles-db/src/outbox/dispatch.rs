@@ -208,6 +208,9 @@ pub async fn process_outbox_batch_with(
     let owed_progressed = write_owed_attempts(pool, set_aside, now).await;
     write_closing_failures(pool, set_aside, now).await;
     let excluded = set_aside.active_ids(now);
+    // Neither lock_timeout nor statement_timeout: the claim uses SKIP LOCKED and one handler
+    // only reads, and a timeout would burn one of the 10 attempts and could mark an event
+    // failed, turning a delay into a loss.
     let mut tx = pool.begin().await?;
     let rows = claim(&mut tx, limit, &excluded).await?;
     if rows.is_empty() {
