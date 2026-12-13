@@ -119,10 +119,10 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
           else if (next.end.kind === 'until') end = rememberedEnd.until === undefined && baseEnd.kind === 'until' ? baseEnd : { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(formStored) };
         }
         if (sameEnd(end, baseEnd)) delete nextEdits.end;
-        else {
-          nextEdits.end = end;
-          remember(end);
-        }
+        else nextEdits.end = end;
+        // The stored end date is not remembered, so it is read again; an older pick must not stand in for it.
+        if (end.kind === 'until' && sameEnd(end, baseEnd)) setRememberedEnd((last) => ({ ...last, until: undefined }));
+        else remember(end);
       }
       setEdits(nextEdits);
       return;
