@@ -35,13 +35,13 @@ interface RecurrenceFormArgs {
  * into the part that changed, judged against the state it showed, so a moved date re-bases the
  * weekday chips without freezing the other parts. The state it opens with comes from the stored
  * rule and the opened occurrence alone, never from the master, so a late master changes nothing
- * the user sees or typed (rule 8). Per-scope rules are resolved in useSeriesEdit.ts.
+ * the user sees or typed. Per-scope rules are resolved in useSeriesEdit.ts.
  */
 export function useRecurrenceForm({ open, openingKey, initial, start, previewStart, hasRoom, storedRule, occurrenceStart }: RecurrenceFormArgs) {
   const [state, setStateRaw] = useState<RepeatState>(initial);
   const [appliedInitial, setAppliedInitial] = useState<RepeatState>(initial);
   const [edits, setEdits] = useState<SeriesRuleEdits>(EMPTY_EDITS);
-  // The last count and end date shown, so switching Ends away and back restores them (rule 13).
+  // The last count and end date shown, so switching Ends away and back restores them.
   const [rememberedEnd, setRememberedEnd] = useState<{ count?: number; until?: string }>({});
   const initialKey = JSON.stringify(initial);
   const stored = storedRule ?? null;

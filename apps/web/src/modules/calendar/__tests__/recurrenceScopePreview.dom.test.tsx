@@ -244,7 +244,7 @@ describe('the repeat preview follows the chosen scope', () => {
   });
 
   it('a refused rule change (2MO moved to Tuesday, interval changed) shows its message and turns Save off', async () => {
-    // Both scopes refuse the shift, so rule 10 keeps the refusal in the form instead of the dialog;
+    // Both scopes refuse the shift, so the refusal stays in the form instead of the dialog;
     // untouched refusals under each scope stay covered in recurrence.dom.test.tsx.
     const MK = '2027-01-11T10:00:00.000Z';
     const monthlyMaster = () =>
