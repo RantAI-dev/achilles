@@ -230,7 +230,8 @@ Rules:
 - Deleting a team deletes its calendar events in the same transaction, and their meetings get the notice of a
   cancelled event: an idle meeting ends with `event_cancelled`, a live call runs on and ends for good when it
   closes. A series whose master belongs to the team goes whole. When only one occurrence belongs to the team,
-  that row goes, its own meeting ends and the series goes on. The job runner sends these notices.
+  that row goes, its own meeting ends and the series goes on. If that occurrence was already cancelled, its row
+  stays, without the team, so it does not show again. The job runner sends these notices.
 - Repeating a whole-series cancel sends a fresh notice to the master's current link.
 - It sends an event cancel without a roster to each row's own link.
 - It sends an event cancel without a roster to any link on a row that still stands.
