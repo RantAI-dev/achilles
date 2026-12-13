@@ -2,15 +2,22 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Mechanical check: a request opens its transaction with `achilles_db::begin_request`, so a
 //! lock wait gives up after 5 s. This scan fails on a new unbounded begin, a pool-direct write,
-//! or a lock wait or write on a connection that the same function acquired from the pool, outside
-//! a listed row. It works on lines of rustfmt-formatted source: `#[cfg(test)] mod` bodies and `//`
-//! comment lines are left out, strings are not lexed, a statement ends at a line ending in `;` or
-//! at a blank line, and a function body ends at the line that is its indent plus `}`. It cannot
-//! see a lock or write in a helper whose name holds neither `for_update` nor `lock_` and is not
-//! in `LOCK_FLAG_HELPERS`, on a connection bound by a pattern (`let Ok(mut conn) = ...`,
+//! a lock wait or write on a connection that the same function acquired from the pool, or an
+//! error-propagating `.await` that follows a `.commit()` in the same function body (`.await?`,
+//! `.await.map_err(...)?`, a tail `.await`, a tail or `return`ed `.await.map_err(...)`),
+//! outside a listed row. It works on lines of rustfmt-formatted source: `#[cfg(test)] mod` bodies
+//! and `//` comment lines are left out, strings are not lexed, a statement ends at a line ending
+//! in `;` or at a blank line, and a function body ends at the line that is its indent plus `}`.
+//! A commit keeps its state across plain block closes; an early exit at the commit's indent, an
+//! `else` or a sibling match arm, a fresh transaction begin, or the end of the function clears it.
+//! It cannot see a lock or write in a helper whose name holds neither `for_update` nor `lock_` and
+//! is not in `LOCK_FLAG_HELPERS`, on a connection bound by a pattern (`let Ok(mut conn) = ...`,
 //! `if let`), borrowed under a second name or acquired by another function, when SQL sits in a
 //! variable or a `const`, when a generic executor runs it, when the lock is a `LOCK TABLE` or an
-//! advisory lock, or when a request calls a listed background function.
+//! advisory lock, or when a request calls a listed background function. It also cannot see a
+//! commit hidden inside a helper, a post-commit error handed to `match` instead of `?`
+//! (`match foo().await { Err(e) => return Err(e), ... }`), or a tail `.await.map_err(...)` that
+//! closes inside a larger expression (`Ok(...)`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -367,8 +374,30 @@ fn begins_transaction(text: &str) -> bool {
     text.contains("begin_request(") || BEGIN_PATTERNS.iter().any(|p| text.contains(p))
 }
 
+/// Whether `joined` ends with a `.map_err(...)` call: the final paren closes that call.
+fn ends_with_map_err_call(joined: &str) -> bool {
+    if !joined.ends_with(')') {
+        return false;
+    }
+    let mut depth = 0_usize;
+    for (index, ch) in joined.char_indices().rev() {
+        match ch {
+            ')' => depth += 1,
+            '(' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return joined[..index].ends_with(".map_err");
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether `text` is a statement that propagates an error from an `.await` expression:
-/// `.await?`, `.await.map_err(...)?`, a tail `.await` without `;`, or `return ... .await;`.
+/// `.await?`, `.await.map_err(...)?`, a tail `.await`, a tail `.await.map_err(...)`, or
+/// `return ... .await` / `return ... .await.map_err(...)`.
 fn is_error_propagating_await(text: &str, is_tail: bool) -> bool {
     let trimmed = text.trim();
     let joined: String = trimmed.split_whitespace().collect();
@@ -379,13 +408,19 @@ fn is_error_propagating_await(text: &str, is_tail: bool) -> bool {
     }) {
         return true;
     }
-    if is_tail && joined.ends_with(".await") {
-        return true;
-    }
     let starts_return = trimmed
         .strip_prefix("return")
         .is_some_and(|rest| rest.starts_with(char::is_whitespace));
-    starts_return && (joined.ends_with(".await;") || joined.ends_with(".await"))
+    if !(is_tail || starts_return) {
+        return false;
+    }
+    let expression = joined
+        .strip_prefix("return")
+        .filter(|_| starts_return)
+        .unwrap_or(&joined);
+    let expression = expression.strip_suffix(';').unwrap_or(expression);
+    expression.ends_with(".await")
+        || (expression.contains(".await") && ends_with_map_err_call(expression))
 }
 
 /// A function body tracked by the post-commit `.await` rule.
@@ -409,6 +444,10 @@ impl PostCommitBody {
         if begins_transaction(&text) {
             self.commit_indent = None;
             return;
+        }
+        if text.contains("=>") {
+            // A match arm opens: every arm but one runs without the committing arm's commit.
+            self.commit_indent = None;
         }
         if text.contains(".commit(") {
             self.commit_indent = Some(self.chunk_indent);
@@ -474,19 +513,15 @@ fn scan_post_commit_awaits(lines: &[&str], excluded: &[bool]) -> Vec<String> {
 
         if is_closing_brace(text) {
             body.end_statement(true, &mut findings);
+            // Only the `else` of an `if` whose body held the commit starts a branch the commit
+            // did not cover; a plain block close falls through with the commit still pending.
             if let Some(ci) = body.commit_indent
-                && (indent < ci || (indent == ci && text.starts_with("} else")))
+                && indent < ci
+                && text.starts_with("} else")
             {
                 body.commit_indent = None;
             }
             continue;
-        }
-
-        if let Some(ci) = body.commit_indent
-            && indent < ci
-            && body.chunk.is_empty()
-        {
-            body.commit_indent = None;
         }
 
         if body.chunk.is_empty() {
@@ -850,6 +885,34 @@ mod tests {
             // Early exit inside an inner `if` does not clear the outer commit indent.
             (
                 "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    if skip {\n        return Ok(());\n    }\n    self.load_me(&self.pool).await?;\n    Ok(())\n}",
+                1,
+            ),
+            // A commit inside a block, a bare `if`, or the last match arm falls through with the
+            // commit still pending, so the load after it reports.
+            (
+                "async fn f() -> Result<(), E> {\n    let id = {\n        let mut tx = begin_request(&self.pool).await?;\n        tx.commit().await?;\n        id\n    };\n    self.load(id).await?;\n    Ok(())\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    if changed {\n        tx.commit().await?;\n    }\n    self.load(id).await?;\n    Ok(())\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    match res {\n        Err(e) => Err(e),\n        Ok(()) => {\n            tx.commit().await?;\n        }\n    }\n    self.load(id).await?;\n    Ok(())\n}",
+                1,
+            ),
+            // A branch that commits and returns early leaves nothing for the next branch.
+            (
+                "async fn f() -> Result<(), E> {\n    match res {\n        Ok(()) => {\n            tx.commit().await?;\n            return Ok(());\n        }\n        Err(e) => {\n            self.load_me().await?;\n        }\n    }\n    Ok(())\n}",
+                0,
+            ),
+            // A tail or returned `.await.map_err(...)` propagates to the caller too.
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    self.load(id).await.map_err(E::from)\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    return self.load(id).await.map_err(E::from);\n}",
                 1,
             ),
         ] {
