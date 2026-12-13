@@ -57,11 +57,22 @@ pub struct SharedDb {
 
 impl SharedDb {
     pub async fn new(max_connections: u32) -> Self {
+        Self::connect(max_connections, None).await
+    }
+
+    pub async fn with_acquire_timeout(max_connections: u32, acquire_timeout: Duration) -> Self {
+        Self::connect(max_connections, Some(acquire_timeout)).await
+    }
+
+    async fn connect(max_connections: u32, acquire_timeout: Option<Duration>) -> Self {
         let inner = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
         let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
-        let pool = PgPoolOptions::new()
-            .max_connections(max_connections)
+        let mut pool_options = PgPoolOptions::new().max_connections(max_connections);
+        if let Some(timeout) = acquire_timeout {
+            pool_options = pool_options.acquire_timeout(timeout);
+        }
+        let pool = pool_options
             .connect_with(
                 options
                     .database(inner.db_name())
