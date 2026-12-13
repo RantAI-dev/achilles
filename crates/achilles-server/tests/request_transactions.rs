@@ -1,11 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Mechanical check: a request opens its transaction with `achilles_db::begin_request`, so a
-//! lock wait gives up after 5 s. This scan fails on a new unbounded begin or pool-direct
-//! write outside a listed row. It works on lines: `#[cfg(test)] mod` bodies and `//` comment
-//! lines are left out, strings are not lexed, and a statement ends at a line ending in `;` or
-//! at a blank line. It cannot catch a write on an acquired connection, a generic executor, SQL
-//! held in a variable, or a request that calls a listed background function.
+//! lock wait gives up after 5 s. This scan fails on a new unbounded begin, a pool-direct write,
+//! or a lock wait or write on a connection that the same function acquired from the pool, outside
+//! a listed row. It works on lines of rustfmt-formatted source: `#[cfg(test)] mod` bodies and `//`
+//! comment lines are left out, strings are not lexed, a statement ends at a line ending in `;` or
+//! at a blank line, and a function body ends at the line that is its indent plus `}`. It cannot
+//! see a lock or write when the connection goes to a helper whose name and SQL both stay out of
+//! the calling function, when another function acquires the connection, when SQL sits in a
+//! variable or a `const`, when a generic executor runs it, when the lock is a `LOCK TABLE` or an
+//! advisory lock, or when a request calls a listed background function.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -32,8 +36,14 @@ const POOL_WRITE_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-db/src/outbox/dispatch.rs", 2, "background dispatcher owed-attempts and closing writes on the pool"),
 ];
 
+/// Lock waits and writes on a connection a function acquired from the pool: relative file,
+/// exact finding count, why waiting there is acceptable.
+#[rustfmt::skip]
+const ACQUIRED_ALLOW: &[(&str, usize, &str)] = &[];
+
 const BEGIN_GUIDANCE: &str = "Use achilles_db::begin_request for a request transaction, or add a row with a reason when no request can reach the code.";
 const POOL_GUIDANCE: &str = "Run the write in a request transaction opened with achilles_db::begin_request, or add a row with a reason when no request can reach the code.";
+const ACQUIRED_GUIDANCE: &str = "Take the lock inside a request transaction opened with achilles_db::begin_request (a pooled connection must not wait), or add a row with a reason when no request can reach the code.";
 
 #[rustfmt::skip]
 const BEGIN_PATTERNS: &[&str] = &[".begin(", ".begin_with(", ".try_begin", "Transaction::begin"];
@@ -45,6 +55,7 @@ type Actual = BTreeMap<String, Vec<String>>;
 struct Scan {
     begins: Vec<String>,
     pool_writes: Vec<String>,
+    acquired: Vec<String>,
 }
 
 /// Marks `#[cfg(test)] mod` bodies and `//` comment lines. A test module is the
@@ -160,12 +171,159 @@ fn check_statement(start_line: usize, text: &str, findings: &mut Vec<String>) {
     }
 }
 
+fn word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !word_char(c)).any(|t| t == word)
+}
+
+/// The name that a `let [mut] NAME =` or `let [mut] NAME:` line binds, if it binds one name.
+fn let_name(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("let ")?.trim_start();
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest).trim_start();
+    let end = rest.find(|c: char| !word_char(c)).unwrap_or(rest.len());
+    let after = rest[end..].trim_start();
+    (end > 0 && (after.starts_with('=') || after.starts_with(':'))).then(|| &rest[..end])
+}
+
+/// Whether a trimmed line opens a function body. A `;` ends a trait item and a `}` ends a
+/// one-line body.
+fn opens_fn_body(text: &str) -> bool {
+    if text.ends_with(';') || text.ends_with('}') {
+        return false;
+    }
+    text.match_indices("fn ").any(|(pos, _)| {
+        let bounded = pos == 0 || !word_char(char::from(text.as_bytes()[pos - 1]));
+        bounded && text[pos + 3..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    })
+}
+
+/// Whether a statement acquires a connection from the pool. Rustfmt breaks long chains, so
+/// the whitespace goes first.
+fn acquires_pool(text: &str) -> bool {
+    let joined: String = text.split_whitespace().collect();
+    joined.contains("pool.acquire()") || joined.contains("pool().acquire()")
+}
+
+/// Whether a statement waits for a row lock or writes rows. A call counts when its name
+/// contains `for_update` or `lock_`. SQL counts when it writes or locks and holds no SKIP
+/// LOCKED. SQL keywords are uppercase in this repository, so `.update(` is no match.
+fn waits_or_writes(text: &str) -> bool {
+    let calls_lock = text.match_indices('(').any(|(open, _)| {
+        let name = text[..open]
+            .rsplit(|c: char| !word_char(c))
+            .next()
+            .unwrap_or_default();
+        name != "is_lock_timeout" && (name.contains("for_update") || name.contains("lock_"))
+    });
+    let tokens: Vec<&str> = text
+        .split(|c: char| !word_char(c))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let writes_or_locks = tokens.iter().enumerate().any(|(i, token)| match *token {
+        "INSERT" | "UPDATE" | "DELETE" => true,
+        "SHARE" => i > 0 && matches!(tokens[i - 1], "FOR" | "KEY"),
+        _ => false,
+    });
+    let skip_locked = tokens.windows(2).any(|pair| pair == ["SKIP", "LOCKED"]);
+    calls_lock || (writes_or_locks && !skip_locked)
+}
+
+/// A function body the rule is inside: its closing line, the connections it acquired, and the
+/// statement read since the last statement end (`start` is its 1-based first line, `bound`
+/// the name a `let` statement binds).
+#[derive(Default)]
+struct Body {
+    close: String,
+    conns: Vec<String>,
+    start: usize,
+    chunk: String,
+    bound: Option<String>,
+}
+
+impl Body {
+    /// Ends the open statement: a finding when it names an acquired connection and waits or
+    /// writes. A `let` then records the connection it acquires, or forgets the name it rebinds.
+    fn end_statement(&mut self, findings: &mut Vec<String>) {
+        let text = std::mem::take(&mut self.chunk);
+        let named = self.conns.iter().find(|conn| contains_word(&text, conn));
+        if let Some(conn) = named.filter(|_| waits_or_writes(&text)) {
+            findings.push(format!("line {} (lock or write on {conn})", self.start));
+        }
+        if let Some(name) = self.bound.take() {
+            self.conns.retain(|conn| *conn != name);
+            if acquires_pool(&text) {
+                self.conns.push(name);
+            }
+        }
+    }
+}
+
+/// Findings for lock waits and writes on a pooled connection: inside a function body, a
+/// statement after `let NAME = ...pool.acquire()` that names NAME and waits or writes.
+fn scan_acquired(lines: &[&str], excluded: &[bool]) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut bodies: Vec<Body> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if excluded[index] {
+            continue;
+        }
+        let text = line.trim();
+        let closing = line.trim_end();
+        if let Some(depth) = bodies.iter().rposition(|body| body.close == closing) {
+            for mut body in bodies.split_off(depth) {
+                body.end_statement(&mut findings);
+            }
+            continue;
+        }
+        if opens_fn_body(text) {
+            if let Some(outer) = bodies.last_mut() {
+                outer.end_statement(&mut findings);
+            }
+            let indent = &line[..line.len() - line.trim_start().len()];
+            bodies.push(Body {
+                close: format!("{indent}}}"),
+                start: index + 1,
+                ..Body::default()
+            });
+            continue;
+        }
+        let Some(body) = bodies.last_mut() else {
+            continue;
+        };
+        if text.is_empty() {
+            body.end_statement(&mut findings);
+            continue;
+        }
+        if let Some(name) = let_name(text) {
+            body.end_statement(&mut findings);
+            body.bound = Some(name.to_owned());
+        }
+        if body.chunk.is_empty() {
+            body.start = index + 1;
+        }
+        body.chunk.push_str(text);
+        body.chunk.push('\n');
+        // A `let` that opens a block (`let mut conn = match ... {`) ends where the block starts.
+        if text.ends_with(';') || (body.bound.is_some() && text.ends_with('{')) {
+            body.end_statement(&mut findings);
+        }
+    }
+    for mut body in bodies {
+        body.end_statement(&mut findings);
+    }
+    findings
+}
+
 fn scan_source(source: &str) -> Scan {
     let lines: Vec<&str> = source.lines().collect();
     let excluded = excluded_lines(&lines);
     let mut scan = Scan {
         begins: Vec::new(),
         pool_writes: Vec::new(),
+        acquired: scan_acquired(&lines, &excluded),
     };
     for (index, line) in lines.iter().enumerate() {
         if excluded[index] {
@@ -212,12 +370,18 @@ fn scan_source(source: &str) -> Scan {
     scan
 }
 
-fn scan_crates(dir: &Path, root: &Path, begins: &mut Actual, pools: &mut Actual) {
+fn scan_crates(
+    dir: &Path,
+    root: &Path,
+    begins: &mut Actual,
+    pools: &mut Actual,
+    acquired: &mut Actual,
+) {
     let entries = std::fs::read_dir(dir).expect("the crates directory is readable");
     for entry in entries {
         let path = entry.expect("directory entries are readable").path();
         if path.is_dir() {
-            scan_crates(&path, root, begins, pools);
+            scan_crates(&path, root, begins, pools, acquired);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             let rel = path
                 .strip_prefix(root)
@@ -235,7 +399,10 @@ fn scan_crates(dir: &Path, root: &Path, begins: &mut Actual, pools: &mut Actual)
                 begins.insert(rel.clone(), scan.begins);
             }
             if !scan.pool_writes.is_empty() {
-                pools.insert(rel, scan.pool_writes);
+                pools.insert(rel.clone(), scan.pool_writes);
+            }
+            if !scan.acquired.is_empty() {
+                acquired.insert(rel, scan.acquired);
             }
         }
     }
@@ -280,7 +447,14 @@ fn request_transactions_stay_bounded_and_pool_writes_are_listed() {
     let mut problems: Vec<String> = Vec::new();
     let mut begin_actual: Actual = BTreeMap::new();
     let mut pool_actual: Actual = BTreeMap::new();
-    scan_crates(&root, &root, &mut begin_actual, &mut pool_actual);
+    let mut acquired_actual: Actual = BTreeMap::new();
+    scan_crates(
+        &root,
+        &root,
+        &mut begin_actual,
+        &mut pool_actual,
+        &mut acquired_actual,
+    );
     compare_counts(
         &mut problems,
         "begin",
@@ -295,11 +469,17 @@ fn request_transactions_stay_bounded_and_pool_writes_are_listed() {
         &pool_actual,
         POOL_WRITE_ALLOW,
     );
+    compare_counts(
+        &mut problems,
+        "acquired-connection lock or write",
+        ACQUIRED_GUIDANCE,
+        &acquired_actual,
+        ACQUIRED_ALLOW,
+    );
     assert!(
         problems.is_empty(),
-        "request transaction scan differences:\n{}\nThis scan cannot catch a write on an \
-         acquired connection, a generic executor, SQL held in a variable, or a request that \
-         calls a listed background function.",
+        "request transaction scan differences:\n{}\nThe module comment lists what this scan \
+         cannot see.",
         problems.join("\n")
     );
 }
@@ -351,6 +531,62 @@ mod tests {
             ),
         ] {
             assert_eq!(scan_source(source).pool_writes.len(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn locks_on_an_acquired_connection_are_found_only_in_that_function() {
+        for (source, expected) in [
+            // A `for_update` helper and a `lock_` helper wait without a limit.
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    fetch_rows_for_update(&mut conn).await?;\n}",
+                1,
+            ),
+            (
+                "fn f() {\n    let mut conn = pool.acquire().await?;\n    lock_counter(&mut conn).await?;\n}",
+                1,
+            ),
+            // A query that locks or writes on the acquired connection.
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    sqlx::query(\"SELECT id FROM t FOR KEY SHARE\").fetch_all(&mut conn).await?;\n}",
+                1,
+            ),
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    sqlx::query(\"DELETE FROM t WHERE id = $1\").execute(&mut *conn).await?;\n}",
+                1,
+            ),
+            // A call that spans lines is found.
+            (
+                "fn f() {\n    let mut conn = svc.pool.acquire().await?;\n    let rows = fetch_rows_for_update(\n        &mut conn,\n    )\n    .await?;\n}",
+                1,
+            ),
+            // An acquire that spans lines, in a multi-line signature and a `match` block.
+            (
+                "async fn f(\n    svc: &Svc,\n) -> Result<()> {\n    let mut conn = match svc.pool.acquire().await {\n        Ok(conn) => conn,\n        Err(err) => return Err(err),\n    };\n    lock_counter(&mut conn).await?;\n}",
+                1,
+            ),
+            // SKIP LOCKED never waits.
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    sqlx::query(\"SELECT id FROM t FOR UPDATE SKIP LOCKED\").fetch_all(&mut conn).await?;\n}",
+                0,
+            ),
+            // A lock before the acquire is not after it, and a plain read takes no lock.
+            (
+                "fn f() {\n    fetch_rows_for_update(&mut conn).await?;\n    let mut conn = self.pool.acquire().await?;\n    fetch_event_row(&mut conn, org, id).await?;\n}",
+                0,
+            ),
+            // A lock on a transaction is bounded by begin_request, and a later function does not inherit the connection.
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    let mut tx = begin_request(&self.pool).await?;\n    fetch_rows_for_update(&mut tx).await?;\n}\nfn g() {\n    fetch_rows_for_update(&mut conn).await?;\n}",
+                0,
+            ),
+            // Reading a lock timeout takes no lock, and an acquire that is not on the pool is no pool connection.
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    let _ = is_lock_timeout(&format!(\"{conn}\"));\n}\nfn g() {\n    let mut conn = self.cache.acquire().await?;\n    fetch_rows_for_update(&mut conn).await?;\n}",
+                0,
+            ),
+        ] {
+            assert_eq!(scan_source(source).acquired.len(), expected, "{source}");
         }
     }
 }
