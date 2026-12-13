@@ -93,6 +93,11 @@ describeContract("meetings", (target) => {
       // Re-admit owner during session 2 -> reads session 1 and session 2 again.
       await postHostAction(target(), org.member, `/v1/meetings/${m.id}/participants/${org.owner.userId}/admit`);
       expect((await listMsgs(target(), org.owner, m.id)).data.map((x) => x.seq)).toEqual([1, 2, 3, 4, 5]);
+
+      // Kick owner again without re-admitting, then close session 2: owner reads session 1 again, never session 2.
+      await postHostAction(target(), org.member, `/v1/meetings/${m.id}/participants/${org.owner.userId}/kick`);
+      await postHostAction(target(), org.member, `/v1/meetings/${m.id}/end`);
+      expect((await listMsgs(target(), org.owner, m.id)).data.map((x) => x.seq)).toEqual([1, 2]);
     } finally {
       hostSock.close();
       adminSock.close();
