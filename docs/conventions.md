@@ -52,7 +52,7 @@ Every error has this body. One function builds it; no handler writes its own.
 
 A request opens its transaction with `achilles_db::begin_request`, which ends each single lock wait
 after 5 s; the request then answers `503` `unavailable` with `Retry-After: 5`, and nothing in that
-transaction is saved.
+transaction is saved. `achilles-calendar` and `achilles-meetings` do not use it yet.
 
 Success: `200` with a body, `201` with the created resource, `202` with the job when work continues
 in the background, `204` with no body. Never `200` with an error inside.
