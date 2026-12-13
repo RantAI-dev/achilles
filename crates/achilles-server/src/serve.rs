@@ -298,8 +298,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     ));
     let sweeper_handle = tokio::spawn(achilles_db::jobs::run_sweeper(
         db.pool().clone(),
-        job_registry,
+        Arc::clone(&job_registry),
         job_wake,
+        Arc::clone(&notify),
+        shutdown_tx.subscribe(),
+    ));
+    let recovery_handle = tokio::spawn(achilles_db::jobs::run_recovery(
+        db.pool().clone(),
+        job_registry,
         notify,
         shutdown_tx.subscribe(),
     ));
@@ -322,18 +328,24 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
-            let _ = tokio::join!(dispatcher_handle, notify_consumer_handle, sweeper_handle);
+            let _ = tokio::join!(
+                dispatcher_handle,
+                notify_consumer_handle,
+                sweeper_handle,
+                recovery_handle
+            );
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _) = tokio::join!(
+                let (server_res, (), _, _, _, _) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,
+                    recovery_handle,
                 );
                 server_res
             };
