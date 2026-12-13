@@ -168,23 +168,45 @@ Rules:
   live or idle, and leaves the series meeting alone. Repeating the cancel of one occurrence does not
   send `event_cancelled` to its own meeting again; only a repeated whole-series cancel does. A failed
   notice from the first cancel is still retried by the job runner.
-- Every meeting change a calendar write makes is durable before the write commits. The write inserts
-  one `meetings.calendar_notice` job row for each affected meeting in its own transaction, so a
-  rollback writes none, tries each notice once after the commit, and cancels the row of each notice
-  that lands. A failed try is logged and the row stays for the job runner, which retries it with
-  backoff for 10 tries at most; then the row is `failed` in `scheduled_jobs` with the last error.
-  An invalid notice fails at once and is not retried. The request holds no calendar lock while it
-  tries a notice, and a failed try never fails the request.
-- A new meeting carries a `not_stored` notice due 60 seconds after it is made. It ends the meeting
-  if the calendar never stores its link, and it looks again after a live call closes instead of
-  ending that call. Storing a link cancels the pending `not_stored` notice in the same transaction.
-  Before a link this request made is stored, the calendar checks under its locks that the meeting
-  is still open, neither ended nor stamped cancelled. If it is not, the store rolls back, nothing
-  is delivered for that meeting, and the request makes a new meeting, at most three times, and then
-  answers 409 `conflict`. A split whose third try fails answers 200 without a link, as a failed
-  provision does today. Repeating a whole-series cancel reaches the master's current link and each
-  row's own link as an event cancel without a roster, and any other link a tombstone still names
-  as a link removal.
+- Every meeting change a calendar write makes is durable before the write commits.
+- The write inserts one `meetings.calendar_notice` job row for each affected meeting in its own transaction.
+- A rollback writes no notice row.
+- After the commit, the write tries each notice once.
+- A notice that lands cancels its row.
+- A failed try is logged and the row stays for the job runner.
+- The job runner retries the row with backoff, at most 10 tries.
+- After the last try the row is `failed` in `scheduled_jobs` with the last error.
+- An invalid notice fails at once and is not retried.
+- The request holds no calendar lock while it tries a notice.
+- A failed try never fails the request.
+- A server version that does not know `meetings.calendar_notice` marks each due row `failed` at once.
+- After going forward again, requeue the failed rows with this statement:
+
+  ```sql
+  UPDATE scheduled_jobs
+  SET status = 'pending', attempts = 0, run_at = now(), updated_at = now()
+  WHERE kind = 'meetings.calendar_notice' AND status = 'failed';
+  ```
+
+- The statement cannot trip the partial unique index on pending dedupe keys with rows the server wrote.
+- Writer keys are unique per notice.
+- A `not_stored` key has one row at a time, because a successor row is created only in the claim that completes its predecessor.
+- If two failed rows ever share a dedupe key, the whole statement fails on that index and requeues nothing.
+- Complete the older duplicate first, then run the statement again.
+- A new meeting carries a `not_stored` notice due 60 seconds after it is made.
+- If the calendar never stores its link, the notice ends the meeting.
+- While the meeting is live and unlinked, the notice writes nothing and runs again in 60 seconds.
+- Storing a link cancels the pending `not_stored` notice in the same transaction.
+- Before a link this request made is stored, the calendar checks under its locks that the meeting is still open.
+- Still open means neither ended nor stamped cancelled.
+- If the meeting is not open, the store rolls back and nothing is delivered for that meeting.
+- The request then makes a new meeting, at most three provisions in all.
+- After the third failed check the request answers 409 `conflict`.
+- A split whose third try fails answers 200 without a link, as a failed provision does.
+- Repeating a whole-series cancel sends a fresh notice to the master's current link.
+- It sends an event cancel without a roster to each row's own link.
+- It sends an event cancel without a roster to any link on a row that still stands.
+- Only another link left on a cancelled row gets a link removal.
 
 ## Meetings
 
