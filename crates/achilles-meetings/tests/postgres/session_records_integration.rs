@@ -435,3 +435,72 @@ async fn org_isolation_and_guest_reads_by_same_rules() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn cross_org_participant_row_is_not_a_session_reader() {
+    let db = TestDb::new().await;
+    let org_a = insert_org(&db.pool, "Org A").await;
+    let org_b = insert_org(&db.pool, "Org B").await;
+    let host = insert_member(&db.pool, org_a, "Host", OrgRole::Member).await;
+    let outsider = insert_member(&db.pool, org_b, "Outsider", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let host_c = caller(org_a, host, OrgRole::Member);
+    let outsider_c = caller(org_b, outsider, OrgRole::Member);
+
+    let m = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Cross Org Row".to_owned(),
+                participant_ids: vec![],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = m.meeting.id;
+    svc.join_meeting(&host_c, mid).await.unwrap();
+
+    // Only a cross-org call may carry a participant row of another org, so no service writes
+    // one on a scheduled meeting: both rows are raw SQL.
+    sqlx::query(
+        "INSERT INTO meeting_participants \
+             (id, meeting_id, participant_org_id, user_id, role, admission_state) \
+         VALUES ($1, $2, $3, $4, 'participant', 'admitted')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(mid)
+    .bind(org_b)
+    .bind(outsider)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO meeting_participant_sessions \
+             (meeting_id, participant_org_id, user_id, session_number, joined_at) \
+         VALUES ($1, $2, $3, 1, now())",
+    )
+    .bind(mid)
+    .bind(org_b)
+    .bind(outsider)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        svc.readable_sessions(&outsider_c, mid).await,
+        Err(MeetingError::NotFound)
+    ));
+
+    {
+        let mut conn = db.pool.acquire().await.unwrap();
+        let readers = session_readers_for_test(&mut conn, mid, 1).await.unwrap();
+        assert!(readers.contains(&(org_a, host)));
+        assert!(!readers.contains(&(org_b, outsider)));
+    }
+
+    db.finish().await;
+}
