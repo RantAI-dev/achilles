@@ -169,7 +169,7 @@ Rules:
   send `event_cancelled` to its own meeting again; only a repeated whole-series cancel does. A failed
   notice from the first cancel is still retried by the job runner.
 - Every meeting change a calendar write makes is durable before the write commits.
-- The write inserts one `meetings.calendar_notice` job row for each affected meeting in its own transaction.
+- The write inserts one `meetings.calendar_notice` job row for each affected meeting in the calendar write's transaction.
 - A rollback writes no notice row.
 - After the commit, the write tries each notice once.
 - A notice that lands cancels its row.
@@ -192,7 +192,7 @@ Rules:
 - Writer keys are unique per notice.
 - A `not_stored` key has one row at a time, because a successor row is created only in the claim that completes its predecessor.
 - If two failed rows ever share a dedupe key, the whole statement fails on that index and requeues nothing.
-- Complete the older duplicate first, then run the statement again.
+- Set the older duplicate to `cancelled` first, then run the statement again.
 - A new meeting carries a `not_stored` notice due 60 seconds after it is made.
 - If the calendar never stores its link, the notice ends the meeting.
 - While the meeting is live and unlinked, the notice writes nothing and runs again in 60 seconds.
