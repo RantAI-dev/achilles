@@ -28,7 +28,7 @@ impl MessageService {
         require_org_admin(caller)?;
         self.load_admin_channel(caller, conversation_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let counter_exists = sqlx::query_scalar::<_, i64>(
             "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",
         )
@@ -93,7 +93,7 @@ impl MessageService {
         require_org_admin(caller)?;
         self.load_admin_channel(caller, conversation_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let last_seq = sqlx::query_scalar::<_, i64>(
             "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",
         )

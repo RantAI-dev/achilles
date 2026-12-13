@@ -290,7 +290,7 @@ impl MessageService {
         let prepared = self
             .prepare_send(caller, input, pre_errors, reply_to)
             .await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (message, _, group_mention_notices) = send_core(
             &mut tx,
             caller,

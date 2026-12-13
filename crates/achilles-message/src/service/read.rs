@@ -47,7 +47,7 @@ impl MessageService {
             ));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (current, cut) = sqlx::query_as::<_, (i64, i64)>(
             "SELECT last_read_seq, hidden_through_seq \
              FROM conversation_members \

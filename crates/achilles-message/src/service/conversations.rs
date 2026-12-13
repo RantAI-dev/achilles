@@ -133,7 +133,7 @@ impl MessageService {
         let prepared = self
             .prepare_channel(caller, conversation_id, input, None)
             .await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (outcome, _) = create_channel_core(&mut tx, caller, conversation_id, prepared).await?;
         tx.commit().await?;
         self.notify.notify_one();
@@ -153,7 +153,7 @@ impl MessageService {
         let prepared = self
             .prepare_channel(caller, conversation_id, input, idempotency_key)
             .await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let (outcome, outbox_id) =
             create_channel_core(&mut tx, caller, conversation_id, prepared).await?;
         tx.commit().await?;
@@ -417,7 +417,7 @@ impl MessageService {
         sorted_ids.sort_unstable();
         sorted_ids.dedup();
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The channel counter first (the lock order of every write, docs/chat.md): a send or a
         // "history visible" change cannot interleave, and the cut below reads a stable last_seq.
         lock_channel_counter(&mut tx, conversation_id).await?;

@@ -60,7 +60,7 @@ impl MessageService {
     ) -> Result<(), MessageError> {
         self.require_member(caller, conversation_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // Lock the conversation counter row before the roster row so targeted outbox rows on
         // send/buzz never target a member whose leave already committed (docs/chat.md).
         let counter_exists = sqlx::query_scalar::<_, i64>(

@@ -52,7 +52,7 @@ impl MessageService {
             return Err(MessageError::Conflict("Only channels can be dissolved."));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The counter row first, as every writer of the conversation row does (docs/chat.md, the archive
         // invariant). Then the whole roster, so a send, add or role write on this channel finishes first.
         let counter_exists = sqlx::query_scalar::<_, i64>(

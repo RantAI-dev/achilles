@@ -47,7 +47,7 @@ impl MessageService {
             ));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         // Lock order (docs/chat.md): the channel counter, then the roster in id order, then the
         // conversation row. Every join takes the counter first, so a join is ordered against this.
         lock_channel_counter(&mut tx, conversation_id).await?;

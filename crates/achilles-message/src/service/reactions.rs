@@ -84,7 +84,7 @@ impl MessageService {
         }
         validate_reaction_emoji(emoji)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         // Decision 10: react locks the message row first (no counter lock needed), then re-checks
         // membership FOR SHARE (decision 10a) so a reaction cannot land after a leave commits.
@@ -270,7 +270,7 @@ impl MessageService {
         }
         validate_reaction_emoji(emoji)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
 
         let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
 

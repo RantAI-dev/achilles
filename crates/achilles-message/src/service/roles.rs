@@ -55,7 +55,7 @@ impl MessageService {
     ) -> Result<Member, MessageError> {
         let conv_org_id = self.require_channel(caller, conversation_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_member_status(&mut tx, conversation_id, target_user_id).await?;
         lock_roster(&mut tx, conversation_id).await?;
         let caller_entry = caller_roster_entry(&mut tx, caller, conversation_id).await?;
@@ -154,7 +154,7 @@ impl MessageService {
     ) -> Result<(), MessageError> {
         let conv_org_id = self.require_channel(caller, conversation_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_member_status(&mut tx, conversation_id, target_user_id).await?;
         lock_roster(&mut tx, conversation_id).await?;
         let caller_entry = caller_roster_entry(&mut tx, caller, conversation_id).await?;
