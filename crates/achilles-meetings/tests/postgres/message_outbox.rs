@@ -291,6 +291,7 @@ async fn lobby_other_session_deactivated_and_other_org_get_nothing() {
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await
@@ -433,6 +434,7 @@ async fn late_delivery_respects_kick_deny_removal_deactivation_and_session_trans
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await

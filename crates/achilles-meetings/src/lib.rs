@@ -46,8 +46,8 @@ pub use jobs::{
 pub use media::{BoxFuture, JoinGrant, JoinToken, MediaError, MediaPlane, RoomConfig};
 pub use membership::MeetingsMembershipHook;
 pub use messages::{
-    MeetingMessage, MeetingOutboxHandler, insert_message_created_event_for_test,
-    register_outbox_handlers,
+    MeetingMessage, MeetingOutboxHandler, SendMeetingMessageInput,
+    insert_message_created_event_for_test, register_outbox_handlers,
 };
 pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 pub use service::MeetingService;

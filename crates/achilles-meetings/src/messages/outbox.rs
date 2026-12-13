@@ -50,7 +50,8 @@ pub(crate) async fn insert_message_created_event(
     .await
 }
 
-/// Test-only wrapper so `insert_message_created_event` stays compiled until the send path lands.
+/// Test-only wrapper for inserting an outbox row for a past session after the meeting has moved
+/// on to a later session (live sends insert through `send.rs` directly).
 #[doc(hidden)]
 pub async fn insert_message_created_event_for_test(
     conn: &mut PgConnection,

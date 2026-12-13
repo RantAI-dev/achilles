@@ -275,7 +275,7 @@ pub(crate) async fn fetch_meeting_detail(
 ) -> Result<Option<MeetingDetail>, MeetingError> {
     let maybe_row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT id, kind, status, title, host_user_id, calendar_event_id, conversation_id, \
-                is_lobby_enabled, is_locked, \
+                is_lobby_enabled, is_locked, is_chat_enabled, \
                 to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 {}, \
@@ -356,7 +356,7 @@ pub(crate) async fn list_meetings_page(
 
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT m.id, m.kind, m.status, m.title, m.host_user_id, m.calendar_event_id, \
-                m.conversation_id, m.is_lobby_enabled, m.is_locked, \
+                m.conversation_id, m.is_lobby_enabled, m.is_locked, m.is_chat_enabled, \
                 to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 {}, \
@@ -427,6 +427,7 @@ fn parse_meeting_row(row: &PgRow) -> Result<Meeting, MeetingError> {
         conversation_id: row.try_get("conversation_id")?,
         is_lobby_enabled: row.try_get("is_lobby_enabled")?,
         is_locked: row.try_get("is_locked")?,
+        is_chat_enabled: row.try_get("is_chat_enabled")?,
         started_at: row.try_get("started_at")?,
         ended_at: row.try_get("ended_at")?,
         end_reason,

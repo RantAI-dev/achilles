@@ -59,7 +59,10 @@ pub async fn repair_live_sessions_once(pool: &PgPool) -> Result<Vec<Uuid>, Meeti
     Ok(failed)
 }
 
-async fn repair_one_meeting(pool: &PgPool, meeting_id: Uuid) -> Result<(), MeetingError> {
+pub(crate) async fn repair_one_meeting(
+    pool: &PgPool,
+    meeting_id: Uuid,
+) -> Result<(), MeetingError> {
     let mut tx = achilles_db::begin_request(pool).await?;
     let row = sqlx::query("SELECT status, kind FROM meetings WHERE id = $1 FOR UPDATE")
         .bind(meeting_id)

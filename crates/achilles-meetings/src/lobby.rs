@@ -1,5 +1,7 @@
-//! Lobby and meeting settings transitions (lock, lobby toggle, admit, deny).
+//! Lobby and meeting settings transitions (lock, lobby toggle, chat toggle, admit, deny).
 
+use achilles_audit::{AuditEvent, Outcome};
+use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -11,7 +13,7 @@ use crate::service::MeetingService;
 use crate::types::{AdmissionState, MeetingDetail, MeetingStatus, UpdateMeetingSettingsInput};
 
 impl MeetingService {
-    /// Updates `is_locked` and/or `is_lobby_enabled` on a meeting (host only).
+    /// Updates `is_locked`, `is_lobby_enabled`, and/or `is_chat_enabled` on a meeting (host only).
     pub async fn update_settings(
         &self,
         caller: &Caller,
@@ -24,7 +26,7 @@ impl MeetingService {
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let m_row = sqlx::query(
-            "SELECT kind, status, is_locked, is_lobby_enabled \
+            "SELECT kind, status, is_locked, is_lobby_enabled, is_chat_enabled \
              FROM meetings \
              WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) \
              FOR UPDATE",
@@ -48,8 +50,10 @@ impl MeetingService {
 
         let cur_locked: bool = m_row.try_get("is_locked")?;
         let cur_lobby: bool = m_row.try_get("is_lobby_enabled")?;
+        let cur_chat: bool = m_row.try_get("is_chat_enabled")?;
         let next_locked = input.is_locked.unwrap_or(cur_locked);
         let next_lobby = input.is_lobby_enabled.unwrap_or(cur_lobby);
+        let next_chat = input.is_chat_enabled.unwrap_or(cur_chat);
 
         let mut admission_changed = false;
         if !cur_lobby && next_lobby {
@@ -60,17 +64,36 @@ impl MeetingService {
             admission_changed = flipped > 0;
         }
 
-        if next_locked != cur_locked || next_lobby != cur_lobby {
+        if next_locked != cur_locked || next_lobby != cur_lobby || next_chat != cur_chat {
             sqlx::query(
                 "UPDATE meetings \
-                 SET is_locked = $2, is_lobby_enabled = $3, updated_at = now() \
+                 SET is_locked = $2, is_lobby_enabled = $3, is_chat_enabled = $4, updated_at = now() \
                  WHERE id = $1",
             )
             .bind(meeting_id)
             .bind(next_locked)
             .bind(next_lobby)
+            .bind(next_chat)
             .execute(&mut *tx)
             .await?;
+        }
+
+        if next_chat != cur_chat {
+            achilles_audit::record(
+                &mut tx,
+                &AuditEvent {
+                    org_id: Some(caller.org_id),
+                    actor: caller.actor()?,
+                    request_id: caller.request_id.clone(),
+                    action: "meeting.chat_setting_changed".to_owned(),
+                    object_type: Some("meeting".to_owned()),
+                    object_id: Some(meeting_id),
+                    outcome: Outcome::Succeeded,
+                    metadata: json!({ "isChatEnabled": next_chat }),
+                },
+            )
+            .await?;
+            crate::status_events::emit_settings_changed(&mut tx, meeting_id, next_chat).await?;
         }
 
         if admission_changed {

@@ -62,7 +62,7 @@ pub(crate) fn validate_channel_text(
 
 /// Validates a message body: trimmed, `\n` and `\t` allowed, any other control character rejected,
 /// `<= 4000` chars, and non-empty when `has_attachments` is false.
-pub(crate) fn validate_message_body(
+pub fn validate_message_body(
     raw_body: &str,
     has_attachments: bool,
     errors: &mut Vec<FieldError>,
@@ -94,7 +94,7 @@ pub(crate) fn validate_message_body(
 }
 
 /// Validates the `Idempotency-Key` header: `1..=128` chars of `[A-Za-z0-9._-]`, never `sys.*`.
-pub(crate) fn validate_idempotency_key(key: Option<&str>, errors: &mut Vec<FieldError>) -> String {
+pub fn validate_idempotency_key(key: Option<&str>, errors: &mut Vec<FieldError>) -> String {
     match key {
         Some(k)
             if !k.is_empty()
@@ -159,7 +159,7 @@ pub(crate) fn parse_reply_to_message_id(
     }
 }
 
-pub(crate) fn compute_request_hash(
+pub fn compute_request_hash(
     stored_body: &str,
     attachment_ids: &[Uuid],
     thread_root_id: Option<Uuid>,
