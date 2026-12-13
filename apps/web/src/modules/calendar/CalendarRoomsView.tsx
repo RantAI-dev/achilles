@@ -354,7 +354,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         <div
                           aria-hidden="true"
                           data-outside-hours-band
-                          className="pointer-events-none absolute inset-y-0 left-0 bg-muted"
+                          className="pointer-events-none absolute -z-10 inset-y-0 left-0 bg-muted"
                           style={{ width: `${(bandStart / 24) * 100}%` }}
                         />
                       )}
@@ -362,7 +362,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         <div
                           aria-hidden="true"
                           data-outside-hours-band
-                          className="pointer-events-none absolute inset-y-0 bg-muted"
+                          className="pointer-events-none absolute -z-10 inset-y-0 bg-muted"
                           style={{ left: `${(bandEnd / 24) * 100}%`, width: `${((24 - bandEnd) / 24) * 100}%` }}
                         />
                       )}

@@ -34,7 +34,10 @@ function clampedWorkHours(workStartHour: number, workEndHour: number): [number, 
   return [start, Math.max(start, end)];
 }
 
-/** Shaded bands over the hours outside working hours; they never catch clicks. */
+/**
+ * Shaded bands over the hours outside working hours; they never catch clicks. They sit at -z-10 in
+ * their isolated body, under the slots: a slot is not positioned, so a band at z-auto covers it.
+ */
 export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: number }> = ({
   workStartHour,
   workEndHour,
@@ -46,7 +49,7 @@ export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: n
         <div
           aria-hidden="true"
           data-outside-hours-band
-          className="pointer-events-none absolute inset-x-0 top-0 bg-muted"
+          className="pointer-events-none absolute -z-10 inset-x-0 top-0 bg-muted"
           style={{ height: `${start * HOUR_HEIGHT}px` }}
         />
       )}
@@ -54,7 +57,7 @@ export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: n
         <div
           aria-hidden="true"
           data-outside-hours-band
-          className="pointer-events-none absolute inset-x-0 bg-muted"
+          className="pointer-events-none absolute -z-10 inset-x-0 bg-muted"
           style={{ top: `${end * HOUR_HEIGHT}px`, height: `${(24 - end) * HOUR_HEIGHT}px` }}
         />
       )}
@@ -73,7 +76,7 @@ export const WorkingHoursTint: React.FC<{ workStartHour: number; workEndHour: nu
     <div
       aria-hidden="true"
       data-working-tint
-      className="pointer-events-none absolute inset-x-0 bg-muted"
+      className="pointer-events-none absolute -z-10 inset-x-0 bg-muted"
       style={{ top: `${start * HOUR_HEIGHT}px`, height: `${(end - start) * HOUR_HEIGHT}px` }}
     />
   );
