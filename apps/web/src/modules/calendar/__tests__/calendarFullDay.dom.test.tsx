@@ -3,89 +3,25 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ME } from '../../../auth/__tests__/fakeServer';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
-import { eventRow, mountCalendar, ready, resetCalendarStore, type Handler } from './calendarFocus.harness';
+import { eventRow } from './calendarFocus.harness';
 import { useEventFormTimes } from '../useEventFormTimes';
-
-const AT = '2026-12-01T00:00:00.000Z';
-const ROOM_ID = '0193b2c4-0000-7000-8000-000000000201';
-const GRACE_ID = '0193b2c4-0000-7000-8000-0000000000a1';
-
-// happy-dom has no layout, so the calendar scrollers carry stubbed metrics: each
-// [data-calendar-scroll] element keeps its own scrollTop/scrollLeft, the viewport is
-// 600px tall and 900px wide, and the sticky header is 50px tall.
-const scrollValues = new WeakMap<HTMLElement, { top: number; left: number }>();
-const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
-
-function isCalendarScroller(el: unknown): el is HTMLElement {
-  return el instanceof HTMLElement && el.hasAttribute('data-calendar-scroll');
-}
-
-function installLayoutStubs() {
-  const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
-  for (const key of ['scrollTop', 'scrollLeft', 'clientHeight', 'offsetHeight', 'clientWidth', 'offsetWidth']) {
-    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key));
-  }
-  Object.defineProperty(proto, 'scrollTop', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return isCalendarScroller(this) ? (scrollValues.get(this)?.top ?? 0) : 0;
-    },
-    set(this: HTMLElement, value: number) {
-      if (!isCalendarScroller(this)) return;
-      const entry = scrollValues.get(this) ?? { top: 0, left: 0 };
-      entry.top = Math.max(0, Number(value) || 0);
-      scrollValues.set(this, entry);
-    },
-  });
-  Object.defineProperty(proto, 'scrollLeft', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return isCalendarScroller(this) ? (scrollValues.get(this)?.left ?? 0) : 0;
-    },
-    set(this: HTMLElement, value: number) {
-      if (!isCalendarScroller(this)) return;
-      const entry = scrollValues.get(this) ?? { top: 0, left: 0 };
-      entry.left = Math.max(0, Number(value) || 0);
-      scrollValues.set(this, entry);
-    },
-  });
-  Object.defineProperty(proto, 'clientHeight', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return isCalendarScroller(this) ? 600 : 0;
-    },
-  });
-  Object.defineProperty(proto, 'clientWidth', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return isCalendarScroller(this) ? 900 : 0;
-    },
-  });
-  Object.defineProperty(proto, 'offsetHeight', {
-    configurable: true,
-    get(this: HTMLElement) {
-      if (this.hasAttribute('data-sticky-header')) return 50;
-      return isCalendarScroller(this) ? 600 : 0;
-    },
-  });
-  Object.defineProperty(proto, 'offsetWidth', {
-    configurable: true,
-    get(this: HTMLElement) {
-      if (this.hasAttribute('data-grid-hour')) return 92;
-      return isCalendarScroller(this) ? 900 : 0;
-    },
-  });
-}
-
-function restoreLayoutStubs() {
-  for (const [key, desc] of savedDescriptors) {
-    if (desc) Object.defineProperty(HTMLElement.prototype, key, desc);
-    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
-  }
-  savedDescriptors.clear();
-}
+import {
+  bookingEntry,
+  cardByTitle,
+  deferredSettings,
+  installLayoutStubs,
+  mountView,
+  restoreLayoutStubs,
+  roomRow,
+  roomsHandlers,
+  scroller,
+  settingsHandler,
+  sleep,
+  stubRect,
+  stubViewport,
+  timedEvent,
+} from './calendarFullDay.harness';
 
 beforeEach(() => {
   installLayoutStubs();
@@ -96,70 +32,6 @@ afterEach(() => {
   restoreLayoutStubs();
   setSystemTime();
 });
-
-function settingsHandler(start: string, end: string): Handler {
-  return () =>
-    Response.json({
-      defaultTimeZone: 'UTC',
-      weekStartsOn: 'monday',
-      workingHours: { days: [1, 2, 3, 4, 5], start, end },
-      updatedAt: AT,
-    });
-}
-
-function timedEvent(id: string, title: string, startAt: string, endAt: string) {
-  return eventRow({
-    id,
-    title,
-    startAt,
-    endAt,
-    startLocal: startAt.slice(0, 19),
-    durationMinutes: Math.round((Date.parse(endAt) - Date.parse(startAt)) / 60000),
-  });
-}
-
-async function mountView(
-  viewMode: 'day' | 'week' | 'rooms',
-  dateIso: string,
-  opts: { events?: Record<string, unknown>[]; handlers?: Record<string, Handler>; eventsById?: Record<string, Record<string, unknown> | null> } = {}
-) {
-  resetCalendarStore(dateIso);
-  act(() => useCalendarUiStore.setState({ viewMode }));
-  const mounted = mountCalendar({ events: opts.events ?? [], handlers: opts.handlers, eventsById: opts.eventsById });
-  await ready();
-  return mounted;
-}
-
-function scroller(view: string): HTMLElement {
-  const el = document.querySelector<HTMLElement>(`[data-calendar-scroll="${view}"]`);
-  if (!el) throw new Error(`no ${view} scroller`);
-  return el;
-}
-
-function cardByTitle(title: string): HTMLElement {
-  const node = screen.getByText(title);
-  const button = node.closest('button');
-  if (!button) throw new Error(`card ${title} is not a button`);
-  return button as HTMLElement;
-}
-
-function roomRow(over: Record<string, unknown> = {}) {
-  return {
-    id: ROOM_ID,
-    name: 'Boardroom',
-    capacity: 8,
-    floor: '3F',
-    equipment: ['TV'],
-    color: 'amber',
-    isApprovalRequired: false,
-    notes: '',
-    archivedAt: null,
-    coverMediaId: null,
-    createdAt: AT,
-    updatedAt: AT,
-    ...over,
-  };
-}
 
 describe('full-day grids draw events at their own time', () => {
   it('places a 20:00 event at 1442px and a 06:00 event at 434px, full width', async () => {
@@ -254,25 +126,6 @@ describe('working-hours bands and the now line', () => {
     expect(line).toBeTruthy();
   });
 });
-
-function deferredSettings(start: string, end: string) {
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  const handler: Handler = async () => {
-    await gate;
-    return Response.json({
-      defaultTimeZone: 'UTC',
-      weekStartsOn: 'monday',
-      workingHours: { days: [1, 2, 3, 4, 5], start, end },
-      updatedAt: AT,
-    });
-  };
-  return { handler, open };
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('opening scroll', () => {
   it('opens with 08:30 exactly at the first visible row', async () => {
@@ -427,29 +280,6 @@ describe('keyboard slots', () => {
   });
 });
 
-function stubRect(el: HTMLElement, top: number, bottom: number) {
-  el.getBoundingClientRect = () =>
-    ({
-      top,
-      bottom,
-      left: 0,
-      right: 100,
-      width: 100,
-      height: bottom - top,
-      x: 0,
-      y: top,
-      toJSON: () => ({}),
-    }) as DOMRect;
-}
-
-function stubViewport() {
-  const container = scroller('day');
-  stubRect(container, 0, 600);
-  const header = container.querySelector<HTMLElement>('[data-sticky-header]');
-  if (header) stubRect(header, 0, 50);
-  return container;
-}
-
 describe('focus-opened popovers and scrolling', () => {
   it('does not move the grid when a visible card is clicked', async () => {
     const ev = timedEvent('ev-visible', 'Visible card', '2026-12-15T10:00:00.000Z', '2026-12-15T11:00:00.000Z');
@@ -476,31 +306,13 @@ describe('focus-opened popovers and scrolling', () => {
   });
 });
 
-function bookingEntry(over: Record<string, unknown>) {
-  return {
-    roomId: ROOM_ID,
-    eventId: 'ev-room-1',
-    title: 'Booking',
-    bookedById: GRACE_ID,
-    bookedByDisplayName: 'Grace Hopper',
-    ...over,
-  };
-}
-
-function roomsHandlers(timeline: Record<string, unknown>[]) {
-  return {
-    'GET /v1/calendar/rooms': () => Response.json({ data: [roomRow()], nextCursor: null }),
-    'GET /v1/calendar/rooms/timeline': () => Response.json({ data: timeline, nextCursor: null }),
-  };
-}
-
 describe('rooms full-day grid', () => {
   it('opens scrolled to working hours when rooms load late, and restores position after Reset filters', async () => {
     let openRooms!: () => void;
     const gate = new Promise<void>((resolve) => {
       openRooms = resolve;
     });
-    const handlers: Record<string, Handler> = {
+    const handlers = {
       'GET /v1/calendar/rooms': async () => {
         await gate;
         return Response.json({ data: [roomRow()], nextCursor: null });
