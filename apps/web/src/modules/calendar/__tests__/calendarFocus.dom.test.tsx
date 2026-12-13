@@ -39,8 +39,9 @@ describe('calendar focus from a notification', () => {
   it('opens a series master on today, on its occurrence in the loaded window', async () => {
     // The calendar runs on UTC here, so its day can differ from the computer's.
     const today = new Date().toISOString().slice(0, 10);
-    const master = eventRow({
+    const occurrence = eventRow({
       id: STANDUP,
+      seriesId: STANDUP,
       title: 'Platform standup',
       rrule: 'FREQ=DAILY;COUNT=10',
       startAt: `${today}T10:00:00.000Z`,
@@ -48,7 +49,8 @@ describe('calendar focus from a notification', () => {
       startLocal: `${today}T10:00:00`,
       recurrenceInstanceStart: `${today}T10:00:00.000Z`,
     });
-    mountCalendar({ events: [master], eventsById: { [STANDUP]: master } });
+    const master = { ...occurrence, seriesId: null, recurrenceInstanceStart: null };
+    mountCalendar({ events: [occurrence], eventsById: { [STANDUP]: master } });
     await ready();
 
     act(() => useCalendarUiStore.getState().focusCalendarEvent(STANDUP, null));
@@ -78,8 +80,9 @@ describe('calendar focus from a notification', () => {
 
   it('opens the next occurrence of a series that only meets on a weekend', async () => {
     setSystemTime(new Date('2026-12-16T09:00:00.000Z'));
-    const master = eventRow({
+    const occurrence = eventRow({
       id: STANDUP,
+      seriesId: STANDUP,
       title: 'Saturday support rota',
       rrule: 'FREQ=WEEKLY;BYDAY=SA',
       startAt: '2026-12-19T10:00:00.000Z',
@@ -87,7 +90,8 @@ describe('calendar focus from a notification', () => {
       startLocal: '2026-12-19T10:00:00',
       recurrenceInstanceStart: '2026-12-19T10:00:00.000Z',
     });
-    mountCalendar({ events: [master], eventsById: { [STANDUP]: master } });
+    const master = { ...occurrence, seriesId: null, recurrenceInstanceStart: null };
+    mountCalendar({ events: [occurrence], eventsById: { [STANDUP]: master } });
     await ready();
 
     act(() => useCalendarUiStore.getState().focusCalendarEvent(STANDUP, null));

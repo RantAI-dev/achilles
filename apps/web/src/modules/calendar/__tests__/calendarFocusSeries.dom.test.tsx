@@ -84,7 +84,7 @@ function wednesdayMaster(startDate: string, over: Record<string, unknown> = {}) 
     startAt: `${startDate}T10:00:00.000Z`,
     endAt: `${startDate}T11:00:00.000Z`,
     startLocal: `${startDate}T10:00:00`,
-    recurrenceInstanceStart: `${startDate}T10:00:00.000Z`,
+    recurrenceInstanceStart: null,
     ...over,
   });
 }

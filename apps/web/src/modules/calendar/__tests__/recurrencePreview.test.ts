@@ -26,7 +26,7 @@ function timedMaster(over: { startLocal: string; timeZone?: string; durationMinu
 }
 
 const utcMaster = timedMaster({ startLocal: '2026-12-07T10:00:00', rrule: RULE });
-const thuRow: SeriesRowRef = { id: MASTER, seriesId: null, rrule: RULE, recurrenceInstanceStart: THU_KEY };
+const thuRow: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: RULE, recurrenceInstanceStart: THU_KEY };
 const thuStart: SeriesStart = { kind: 'timed', startLocal: '2026-12-10T10:00:00', timeZone: 'UTC', durationMinutes: 60 };
 const utcBody = (date: string): PatchEventRequest => ({
   title: 'Platform sync',
@@ -278,7 +278,7 @@ describe('previewOfPatch for a moved exception row and a foreign viewer zone', (
 
   it('viewer in Los Angeles: the same instants read on Sunday evenings there', () => {
     const master = timedMaster({ startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, rrule: 'FREQ=WEEKLY;COUNT=6' });
-    const row: SeriesRowRef = { id: MASTER, seriesId: null, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: '2027-01-11T03:00:00.000Z' };
+    const row: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: '2027-01-11T03:00:00.000Z' };
     const occurrenceStart: SeriesStart = { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 };
     const args = {
       row,
@@ -322,7 +322,7 @@ describe('previewOfPatch for a moved exception row and a foreign viewer zone', (
 
   it('viewer in Los Angeles moving the time: both scopes send Jakarta 11:00', () => {
     const master = timedMaster({ startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, rrule: 'FREQ=WEEKLY;COUNT=6' });
-    const row: SeriesRowRef = { id: MASTER, seriesId: null, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: '2027-01-11T03:00:00.000Z' };
+    const row: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: '2027-01-11T03:00:00.000Z' };
     const args = {
       body: { title: 'Design review', startLocal: '2027-01-10T20:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60, layer: 'personal' } as PatchEventRequest,
       row,
@@ -399,7 +399,7 @@ describe('previewOfPatch against the demo handlers', () => {
 
     const req = scopedPatchRequest({
       body: utcBody('2026-12-10'),
-      row: { id: masterId, seriesId: null, rrule: master.rrule, recurrenceInstanceStart: THU_KEY },
+      row: { id: masterId, seriesId: masterId, rrule: master.rrule, recurrenceInstanceStart: THU_KEY },
       scope,
       rule: master.rrule ?? RULE,
       ruleChanged: false,
