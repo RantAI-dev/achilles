@@ -80,6 +80,20 @@ function stored(world: World, id: string): CalendarEventRecord {
   return rec;
 }
 
+/**
+ * A deep copy of everything a refused edit must leave alone: every calendar event (the
+ * attendees and room bookings live on them), the per-occurrence answers, the audit log
+ * and the meetings in the store.
+ */
+function snapshot(world: World) {
+  return {
+    events: [...world.store.calendar.events.values()].map((e) => structuredClone(e)),
+    answers: structuredClone(world.store.calendar.occurrenceAnswers),
+    audit: world.store.auditLogs.map((a) => structuredClone(a)),
+    meetings: [...world.store.meetings.meetings.values()].map((m) => structuredClone(m)),
+  };
+}
+
 async function createSeries(world: World, attendeeIds: string[]): Promise<string> {
   const res = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', {
     title: 'Weekly sync',
@@ -120,12 +134,9 @@ async function expectForbidden(res: Response): Promise<void> {
 describe('a guest splitting a series with a meeting', () => {
   test('keeping the link answers 403 with the meeting message and writes nothing', async () => {
     const world = await guestWorld();
-    const { masterId, meetingId } = await linkedSeries(world);
-    const masterBefore = stored(world, masterId);
-    const confBefore = masterBefore.conference;
-    const meetingBefore = meetingOf(world, meetingId);
-    const participantsBefore = meetingBefore.participants.map((p) => p.userId);
-    const countBefore = world.store.calendar.events.size;
+    const { masterId } = await linkedSeries(world);
+    const confBefore = stored(world, masterId).conference;
+    const before = snapshot(world);
 
     for (const body of [
       { title: 'Part two', editScope: 'following', instanceStart: K[2] },
@@ -136,13 +147,7 @@ describe('a guest splitting a series with a meeting', () => {
       const err = (await res.json()) as { error: { code: string; message: string } };
       expect(err.error.code).toBe('permission_denied');
       expect(err.error.message).toBe(SPLIT_MESSAGE);
-      const master = stored(world, masterId);
-      expect(master.title).toBe('Weekly sync');
-      expect(master.rrule).toBe(masterBefore.rrule);
-      expect(master.conference).toEqual(confBefore);
-      expect(world.store.calendar.events.size).toBe(countBefore);
-      expect(meetingOf(world, meetingId).status).toBe('idle');
-      expect(meetingOf(world, meetingId).participants.map((p) => p.userId)).toEqual(participantsBefore);
+      expect(snapshot(world)).toEqual(before);
     }
   });
 
@@ -215,32 +220,30 @@ describe('a guest splitting a series with a meeting', () => {
     const masterId = ((await created.json()) as { id: string }).id;
     const linkRes = await call(world.fetch, world.alex, 'POST', `/v1/calendar/events/${masterId}/conference`);
     expect(linkRes.status).toBe(200);
-    const meetingId = ((await linkRes.json()) as { conference: { meetingId: string } }).conference.meetingId;
     transfer(world, masterId);
-    const masterBefore = stored(world, masterId);
-    const countBefore = world.store.calendar.events.size;
-    const blockedBefore = world.store.auditLogs.filter((a) => a.action === 'calendar.room_booking_blocked').length;
+    const before = snapshot(world);
 
     // One week earlier: every wanted slot is already held, but the first clashes with the
     // second occurrence, which the old series keeps. The meeting refusal comes first.
-    const res = await patchGuest(world, masterId, {
+    const body = {
       title: 'Part two',
       editScope: 'following',
       instanceStart: K[2],
       startLocal: '2027-01-13T10:00:00',
-    });
+    };
+    const res = await patchGuest(world, masterId, body);
     expect(res.status).toBe(403);
     const err = (await res.json()) as { error: { code: string; message: string } };
     expect(err.error.code).toBe('permission_denied');
     expect(err.error.message).toBe(SPLIT_MESSAGE);
-    expect(world.store.auditLogs.filter((a) => a.action === 'calendar.room_booking_blocked').length).toBe(blockedBefore);
-    const master = stored(world, masterId);
-    expect(master.title).toBe('Weekly sync');
-    expect(master.rrule).toBe(masterBefore.rrule);
-    expect(master.startLocal).toBe(masterBefore.startLocal);
-    expect(master.conference).toEqual(masterBefore.conference);
-    expect(world.store.calendar.events.size).toBe(countBefore);
-    expect(meetingOf(world, meetingId).status).toBe('idle');
+    expect(snapshot(world)).toEqual(before);
+
+    // The same edit from the owner meets the clash the guest refusal shadows.
+    stored(world, masterId).organizerId = ALEX.id;
+    const clash = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, body);
+    expect(clash.status).toBe(409);
+    const clashErr = (await clash.json()) as { error: { code: string } };
+    expect(clashErr.error.code).toBe('room_booking_conflict');
   });
 
   test('an unchanged following edit passes with the series', async () => {
@@ -288,6 +291,50 @@ describe('a guest organizer removing people and the meeting itself', () => {
     }
     expect(stored(world, masterId).conference).toEqual(confBefore);
     expect(meetingOf(world, meetingId).status).toBe('idle');
+  });
+
+  test('DELETE on an exception id, an ooo event and a cancelled event answers like for a member', async () => {
+    const world = await guestWorld();
+    const masterId = await createSeries(world, [JORDAN.id]);
+    const linkRes = await call(world.fetch, world.alex, 'POST', `/v1/calendar/events/${masterId}/conference`);
+    expect(linkRes.status).toBe(200);
+    const patchRes = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${masterId}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      title: 'Second occurrence',
+    });
+    expect(patchRes.status).toBe(200);
+    // A `this` edit stores an exception row the guest will organize with the rest of the family.
+    const exceptionId = ((await patchRes.json()) as { id: string }).id;
+    const oooRes = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', {
+      title: 'Away',
+      kind: 'ooo',
+      showAs: 'ooo',
+      ...timed('2027-02-10T10:00:00'),
+    });
+    expect(oooRes.status).toBe(201);
+    const oooId = ((await oooRes.json()) as { id: string }).id;
+    const oneOffRes = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', {
+      title: 'One off',
+      ...timed('2027-02-11T10:00:00'),
+    });
+    expect(oneOffRes.status).toBe(201);
+    const cancelledId = ((await oneOffRes.json()) as { id: string }).id;
+    expect((await call(world.fetch, world.alex, 'DELETE', `/v1/calendar/events/${cancelledId}`)).status).toBe(204);
+    transfer(world, masterId);
+    transfer(world, oooId);
+    transfer(world, cancelledId);
+
+    for (const [id, status, code] of [
+      [exceptionId, 400, 'invalid_request'],
+      [oooId, 400, 'invalid_request'],
+      [cancelledId, 409, 'conflict'],
+    ] as const) {
+      const res = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${id}/conference`);
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe(code);
+    }
   });
 
   test('removing an attendee with scope all takes them out of the meeting', async () => {
