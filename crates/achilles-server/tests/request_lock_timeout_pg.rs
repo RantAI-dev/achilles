@@ -20,8 +20,9 @@ use uuid::Uuid;
 
 use fixtures::{base_case, build_cases, insert_notification};
 use support::{
-    Captured, Case, SharedDb, auth_service_for, build_router, execute_case, global_snapshot,
-    invite_member, make_org, probe_text, session_id_for, terminate_lock_waiters,
+    Captured, Case, PASSWORD, SharedDb, auth_service_for, build_router, execute_case,
+    global_snapshot, invite_member, invite_pending_member, make_org, probe_text, session_id_for,
+    terminate_lock_waiters,
 };
 
 /// The internal strings a lock-timeout answer must never show a client.
@@ -410,6 +411,311 @@ async fn non_lock_database_error_answers_500_internal_without_internal_text() {
     assert!(
         failures.is_empty(),
         "non-lock error failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Runs `count` copies of one case at the same time, so their lock waits share one 5 s window.
+async fn run_concurrently(app: &Router, case: &Case, count: usize) -> Vec<Captured> {
+    let mut handles = Vec::new();
+    for _ in 0..count {
+        let app = app.clone();
+        let case = case.clone();
+        handles.push(tokio::spawn(async move { execute_case(&app, &case).await }));
+    }
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let mut out = Vec::new();
+        for handle in handles {
+            out.push(handle.await.expect("concurrent request task"));
+        }
+        out
+    })
+    .await
+    .expect("concurrent requests answered within 20s")
+}
+
+/// The session rows one user owns.
+async fn session_count(db: &SharedDb, user_id: Uuid) -> i64 {
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&db.pool)
+        .await
+        .expect("session count")
+}
+
+/// Starts a blocker transaction on its own connection.
+async fn begin_blocker(db: &SharedDb) -> sqlx::pool::PoolConnection<sqlx::Postgres> {
+    let mut blocker = db.pool.acquire().await.expect("acquire blocker connection");
+    sqlx::raw_sql(AssertSqlSafe("BEGIN".to_owned()))
+        .execute(&mut *blocker)
+        .await
+        .expect("begin blocker");
+    blocker
+}
+
+async fn end_blocker(blocker: &mut sqlx::pool::PoolConnection<sqlx::Postgres>) {
+    sqlx::raw_sql(AssertSqlSafe("COMMIT".to_owned()))
+        .execute(&mut **blocker)
+        .await
+        .expect("end blocker");
+}
+
+fn login_case(email: &str) -> Case {
+    let mut case = base_case("login attempts", "POST", "/v1/auth/login".to_owned());
+    case.body = Some(serde_json::json!({ "email": email, "password": PASSWORD }));
+    case.expect_status = 200;
+    case
+}
+
+#[tokio::test]
+async fn login_lock_timeouts_do_not_use_up_the_email_limit() {
+    let db = SharedDb::new(32).await;
+    let auth_svc = auth_service_for(&db.pool);
+    let app: Router = build_router(db.pool.clone(), auth_svc.clone());
+    let org = make_org(&db, &auth_svc, "loginlimit").await;
+    let (user_id, _cookie) = invite_member(
+        &db,
+        &auth_svc,
+        org.org_id,
+        org.owner_id,
+        "login-limit-user@acme.test",
+        "Login Limit User",
+    )
+    .await;
+    let case = login_case("login-limit-user@acme.test");
+    let mut failures: Vec<String> = Vec::new();
+
+    // Ten logins at once: all pass the limiter (EMAIL_LIMIT is 10), verify the right password,
+    // then wait on the locked user row at the session insert's foreign-key check.
+    let sessions_before = session_count(&db, user_id).await;
+    let mut blocker = begin_blocker(&db).await;
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut *blocker)
+        .await
+        .expect("lock the user row");
+    let captureds = run_concurrently(&app, &case, 10).await;
+    for captured in &captureds {
+        assert_unavailable(&case, captured, &mut failures);
+    }
+    end_blocker(&mut blocker).await;
+    drop(blocker);
+
+    let sessions_mid = session_count(&db, user_id).await;
+    if sessions_mid != sessions_before {
+        failures.push(format!(
+            "sessions changed while blocked: before {sessions_before}, after {sessions_mid}"
+        ));
+    }
+
+    // The right password was never counted as a failure, so the email's limit (10) is intact
+    // and the next login answers 200, not 429.
+    let captured = execute_case(&app, &case).await;
+    if captured.status.as_u16() != 200 {
+        failures.push(format!(
+            "login after blocker: status {} (expected 200), body: {}",
+            captured.status, captured.body
+        ));
+    }
+
+    db.finish().await;
+    assert!(
+        failures.is_empty(),
+        "login limiter failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[tokio::test]
+async fn invite_resend_lock_timeouts_do_not_use_up_the_resend_limit() {
+    let db = SharedDb::new(16).await;
+    let auth_svc = auth_service_for(&db.pool);
+    let app: Router = build_router(db.pool.clone(), auth_svc.clone());
+    let org = make_org(&db, &auth_svc, "resendlimit").await;
+    let target_id = invite_pending_member(
+        &db,
+        &auth_svc,
+        org.org_id,
+        org.owner_id,
+        "resend-target@acme.test",
+        "Resend Target",
+    )
+    .await;
+    let mut case = base_case(
+        "resend invite",
+        "POST",
+        format!("/v1/admin/users/{target_id}/resend-invite"),
+    );
+    case.cookie = Some(org.owner_cookie.clone());
+    case.expect_status = 204;
+    let mut failures: Vec<String> = Vec::new();
+
+    let token_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM auth_tokens \
+         WHERE user_id = $1 AND kind = 'invite' AND consumed_at IS NULL",
+    )
+    .bind(target_id)
+    .fetch_one(&db.pool)
+    .await
+    .expect("pending invite token");
+
+    // Three resends at once (INVITE_RESEND_LIMIT is 3): each waits on the locked invite row at
+    // the update that cancels earlier tokens, before the limiter counts it.
+    let mut blocker = begin_blocker(&db).await;
+    sqlx::query("SELECT id FROM auth_tokens WHERE id = $1 FOR UPDATE")
+        .bind(token_id)
+        .execute(&mut *blocker)
+        .await
+        .expect("lock the invite token row");
+    let captureds = run_concurrently(&app, &case, 3).await;
+    for captured in &captureds {
+        assert_unavailable(&case, captured, &mut failures);
+    }
+    let consumed: bool =
+        sqlx::query_scalar("SELECT consumed_at IS NOT NULL FROM auth_tokens WHERE id = $1")
+            .bind(token_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("invite token row");
+    if consumed {
+        failures.push("blocked resends consumed the pending invite token".to_owned());
+    }
+    end_blocker(&mut blocker).await;
+    drop(blocker);
+
+    // The timed-out resends used none of the limit: three resends now succeed.
+    for attempt in 1..=3 {
+        let captured = execute_case(&app, &case).await;
+        if captured.status.as_u16() != 204 {
+            failures.push(format!(
+                "resend {attempt} after blocker: status {} (expected 204), body: {}",
+                captured.status, captured.body
+            ));
+        }
+    }
+
+    // The fourth in a row is refused, and its rollback leaves the current token unconsumed:
+    // four invite token rows in all (the first invite plus three resends), the newest pending.
+    let latest_consumed: bool = sqlx::query_scalar(
+        "SELECT consumed_at IS NOT NULL FROM auth_tokens \
+         WHERE user_id = $1 AND kind = 'invite' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(target_id)
+    .fetch_one(&db.pool)
+    .await
+    .expect("latest invite token");
+    let refused = execute_case(&app, &case).await;
+    if refused.status.as_u16() != 429 {
+        failures.push(format!(
+            "fourth resend: status {} (expected 429), body: {}",
+            refused.status, refused.body
+        ));
+    } else {
+        let code = serde_json::from_str::<Value>(&refused.body)
+            .ok()
+            .and_then(|body| {
+                body.get("error")
+                    .and_then(|error| error.get("code"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        if code.as_deref() != Some("rate_limited") {
+            failures.push(format!(
+                "fourth resend: error.code {code:?} (expected rate_limited), body: {}",
+                refused.body
+            ));
+        }
+    }
+    let tokens_after_refusal: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM auth_tokens WHERE user_id = $1 AND kind = 'invite'",
+    )
+    .bind(target_id)
+    .fetch_one(&db.pool)
+    .await
+    .expect("invite token count");
+    if tokens_after_refusal != 4 {
+        failures.push(format!(
+            "invite tokens after refused resend: {tokens_after_refusal} (expected 4)"
+        ));
+    }
+    let latest_after_refusal: bool = sqlx::query_scalar(
+        "SELECT consumed_at IS NOT NULL FROM auth_tokens \
+         WHERE user_id = $1 AND kind = 'invite' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(target_id)
+    .fetch_one(&db.pool)
+    .await
+    .expect("latest invite token after refusal");
+    if latest_after_refusal || latest_consumed {
+        failures.push("the refused resend consumed the current invite token".to_owned());
+    }
+
+    db.finish().await;
+    assert!(
+        failures.is_empty(),
+        "invite resend limiter failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[tokio::test]
+async fn a_login_that_fails_after_the_session_insert_writes_no_session() {
+    let db = SharedDb::new(8).await;
+    let auth_svc = auth_service_for(&db.pool);
+    let app: Router = build_router(db.pool.clone(), auth_svc.clone());
+    let org = make_org(&db, &auth_svc, "loginatomic").await;
+    let (user_id, _cookie) = invite_member(
+        &db,
+        &auth_svc,
+        org.org_id,
+        org.owner_id,
+        "login-atomic-user@acme.test",
+        "Atomic User",
+    )
+    .await;
+    let case = login_case("login-atomic-user@acme.test");
+    let mut failures: Vec<String> = Vec::new();
+
+    // `load_me` reads `organizations.name`; no earlier login step does, and the session insert's
+    // foreign-key check needs only the organization id. Renaming the column fails the profile
+    // read after the session insert ran inside the same transaction.
+    let sessions_before = session_count(&db, user_id).await;
+    sqlx::query("ALTER TABLE organizations RENAME COLUMN name TO name_gone_for_test")
+        .execute(&db.pool)
+        .await
+        .expect("rename the organization name column");
+    let captured = execute_case(&app, &case).await;
+    if captured.status.as_u16() != 500 {
+        failures.push(format!(
+            "login with the profile read broken: status {} (expected 500), body: {}",
+            captured.status, captured.body
+        ));
+    }
+    let sessions_mid = session_count(&db, user_id).await;
+    if sessions_mid != sessions_before {
+        failures.push(format!(
+            "session row stayed behind a failed login: before {sessions_before}, after {sessions_mid}"
+        ));
+    }
+    sqlx::query("ALTER TABLE organizations RENAME COLUMN name_gone_for_test TO name")
+        .execute(&db.pool)
+        .await
+        .expect("restore the organization name column");
+    let captured = execute_case(&app, &case).await;
+    if captured.status.as_u16() != 200 {
+        failures.push(format!(
+            "login after restoring the column: status {} (expected 200), body: {}",
+            captured.status, captured.body
+        ));
+    }
+
+    db.finish().await;
+    assert!(
+        failures.is_empty(),
+        "login atomicity failures ({}):\n{}",
         failures.len(),
         failures.join("\n")
     );
