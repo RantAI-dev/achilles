@@ -82,21 +82,18 @@ impl SharedDb {
             )
             .await
             .expect("connect the wide pool to the test database");
-        let limited = match acquire_timeout {
-            None => None,
-            Some(timeout) => Some(
-                PgPoolOptions::new()
-                    .max_connections(max_connections)
-                    .acquire_timeout(timeout)
-                    .connect_with(
-                        options
-                            .database(inner.db_name())
-                            .options([("synchronous_commit", "off")]),
-                    )
-                    .await
-                    .expect("connect the short-limit pool to the test database"),
-            ),
-        };
+        let limited = acquire_timeout.map(|timeout| {
+            // Lazy, as `Db::connect_lazy` builds every app pool: the eager connect of
+            // `connect_with` would itself have to fit inside the short limit.
+            PgPoolOptions::new()
+                .max_connections(max_connections)
+                .acquire_timeout(timeout)
+                .connect_lazy_with(
+                    options
+                        .database(inner.db_name())
+                        .options([("synchronous_commit", "off")]),
+                )
+        });
         Self {
             inner,
             pool,
@@ -525,6 +522,24 @@ pub async fn execute_case(app: &Router, case: &Case) -> Captured {
         retry_after,
         request_id,
         body: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+/// Acquires one connection to hold while the short-limit pool is exhausted. Opening a new
+/// physical connection can itself miss the short limit on a loaded machine, so a timed-out
+/// attempt retries: the pool's size and limit are unchanged, only the test-side hold waits
+/// longer. Only the test's own holds may retry; the requests under test never do.
+pub async fn hold_pool_connection(
+    pool: &PgPool,
+    label: &str,
+) -> sqlx::pool::PoolConnection<sqlx::Postgres> {
+    let mut retries = 0;
+    loop {
+        match pool.acquire().await {
+            Ok(conn) => return conn,
+            Err(sqlx::Error::PoolTimedOut) if retries < 20 => retries += 1,
+            Err(err) => panic!("hold {label}: {err}"),
+        }
     }
 }
 

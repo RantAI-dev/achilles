@@ -48,8 +48,8 @@ use uuid::Uuid;
 use super::fixtures::{base_case, insert_notification};
 use super::support::{
     Captured, Case, PASSWORD, SharedDb, WEB_ORIGIN, auth_service_for, blob_service_for,
-    build_router, client, execute_case, global_snapshot, invite_member, make_org, probe_text,
-    terminate_lock_waiters,
+    build_router, client, execute_case, global_snapshot, hold_pool_connection, invite_member,
+    make_org, probe_text, terminate_lock_waiters,
 };
 
 const FORBIDDEN_POOL_TEXT: [&str; 4] = ["pool", "timeout", "sqlx", "SQL"];
@@ -580,16 +580,8 @@ async fn pool_exhaustion_answers_503_unavailable_writes_nothing_and_recovers() {
     }
 
     // Hold every connection of the short-limit pool longer than acquire_timeout.
-    let c1 = db
-        .limited_pool()
-        .acquire()
-        .await
-        .expect("hold connection 1");
-    let c2 = db
-        .limited_pool()
-        .acquire()
-        .await
-        .expect("hold connection 2");
+    let c1 = hold_pool_connection(db.limited_pool(), "connection 1").await;
+    let c2 = hold_pool_connection(db.limited_pool(), "connection 2").await;
 
     let mut failures = Vec::new();
     let health = execute_case(&app, &base_case("health", "GET", "/health".to_owned())).await;
@@ -743,16 +735,8 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
     // Hold every connection of the short-limit pool longer than acquire_timeout. These calls run
     // the services directly, so a 503 must come from the pool touch after authentication, not an
     // extractor.
-    let c1 = db
-        .limited_pool()
-        .acquire()
-        .await
-        .expect("hold connection 1");
-    let c2 = db
-        .limited_pool()
-        .acquire()
-        .await
-        .expect("hold connection 2");
+    let c1 = hold_pool_connection(db.limited_pool(), "connection 1").await;
+    let c2 = hold_pool_connection(db.limited_pool(), "connection 2").await;
 
     let notify_caller = NotifyCaller {
         org_id: org.org_id,
@@ -991,7 +975,7 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     }
 
     // 10th attempt hits pool timeout -> 503, and refund leaves email failure count at 9.
-    let held = db.limited_pool().acquire().await.expect("hold connection");
+    let held = hold_pool_connection(db.limited_pool(), "connection").await;
     let busy = execute_case(&app, &wrong).await;
     let mut failures = Vec::new();
     assert_pool_unavailable(&wrong, &busy, &mut failures);
@@ -1011,7 +995,7 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     // 10 pool-timed-out logins on a fresh email do not lock it out.
     let mut fresh_case = base_case("fresh login", "POST", "/v1/auth/login".to_owned());
     fresh_case.body = Some(json!({ "email": "fresh-pool@acme.test", "password": PASSWORD }));
-    let held = db.limited_pool().acquire().await.expect("hold connection");
+    let held = hold_pool_connection(db.limited_pool(), "connection").await;
     for _ in 0..10 {
         let resp = execute_case(&app, &fresh_case).await;
         assert_eq!(resp.status.as_u16(), 503, "{}", resp.body);
@@ -1088,7 +1072,7 @@ async fn token_use_busy_attempts_do_not_consume_ip_limit() {
         reset_case.body =
             Some(json!({ "token": reset_token, "password": "new-strong-password-1234" }));
 
-        let held = db.limited_pool().acquire().await.expect("hold connection");
+        let held = hold_pool_connection(db.limited_pool(), "connection").await;
         for case in [&accept_case, &reset_case] {
             let mut handles = Vec::with_capacity(30);
             for _ in 0..30 {
