@@ -137,7 +137,7 @@ export function requireMeetingForParticipant(
     return {
       ok: false,
       response: errorResponse('invalid_request', ctx.requestId, {
-        errors: [fieldError('/id', 'invalid_uuid', 'Must be a valid UUID.')],
+        errors: [fieldError('id', 'invalid_format', 'Use a valid UUID.')],
       }),
     };
   }

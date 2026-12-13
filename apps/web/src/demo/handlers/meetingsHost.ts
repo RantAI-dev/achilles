@@ -25,15 +25,15 @@ import {
 function parseTargetPath(
   ctx: RequestContext
 ): { ok: true; userId: string } | { ok: false; response: Response } {
-  const invalid = (pointer: string) => ({
+  const invalid = (param: string) => ({
     ok: false as const,
     response: errorResponse('invalid_request', ctx.requestId, {
-      errors: [fieldError(pointer, 'invalid_uuid', 'Must be a valid UUID.')],
+      errors: [fieldError(param, 'invalid_format', 'Use a valid UUID.')],
     }),
   });
-  if (!parseUuid(ctx.params.id)) return invalid('/id');
+  if (!parseUuid(ctx.params.id)) return invalid('id');
   const userId = parseUuid(ctx.params.userId);
-  if (!userId) return invalid('/userId');
+  if (!userId) return invalid('userId');
   return { ok: true, userId };
 }
 
@@ -160,6 +160,7 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
   }
   syncRunningSession(meeting);
   if (nextChat !== curChat) {
+    ctx.store.audit(auth.caller.orgId, 'meeting.chat_setting_changed', 'meeting', meeting.id, { isChatEnabled: nextChat });
     publishMeetingSettingsChanged(ctx.store, meeting);
   }
   // Turning the lobby off admits waiting guests; an open simulated stage must show them.

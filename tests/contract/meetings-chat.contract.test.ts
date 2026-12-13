@@ -8,13 +8,13 @@ import {
   listMsgs, MESSAGE_KEYS, nextMeetingEvent, patchMeeting, postHostAction, postMeetingMsg, sendMsg,
 } from "./meetings-chat-helpers.ts";
 import { create, join } from "./meetings-fixtures.ts";
-import { api, json, orgWithRoles, person } from "./org-fixtures.ts";
+import { api, auditActions, json, orgWithRoles, person } from "./org-fixtures.ts";
 import { connect } from "./ws-fixtures.ts";
 
 setDefaultTimeout(60_000);
 
 describeContract("meetings", (target) => {
-  test("POST check order: 401, 400 /id, 404, 409 call, 415/400 body+key, 409 rejected, replay, ended/not_live/not_admitted/chat_disabled", async () => {
+  test("POST check order: 401, 400 id, 404, 409 call, 415/400 body+key, 409 rejected, replay, ended/not_live/not_admitted/chat_disabled", async () => {
     const org = await orgWithRoles(target());
     const m = await create(target(), org.member, {
       kind: "scheduled",
@@ -26,17 +26,17 @@ describeContract("meetings", (target) => {
     // 2a. No session -> 401 (even with malformed id).
     await expectErrorEnvelope(await postMeetingMsg(target(), null, "bad-id", { body: { body: "hi" } }), "unauthenticated");
 
-    // 2b. Malformed id -> 400 invalid_request with field /id on both POST and GET.
+    // 2b. Malformed id -> 400 invalid_request with field id on both POST and GET.
     const badPostId = await expectErrorEnvelope(
       await postMeetingMsg(target(), org.member, "not-a-uuid", { body: { body: "hi" } }),
       "invalid_request",
     );
-    expect((badPostId.error.errors ?? []).map((e) => e.field)).toEqual(["/id"]);
+    expect((badPostId.error.errors ?? []).map((e) => [e.field, e.code])).toEqual([["id", "invalid_format"]]);
     const badGetId = await expectErrorEnvelope(
       await api(target(), "GET", "/v1/meetings/not-a-uuid/messages", { cookie: org.member.cookie }),
       "invalid_request",
     );
-    expect((badGetId.error.errors ?? []).map((e) => e.field)).toEqual(["/id"]);
+    expect((badGetId.error.errors ?? []).map((e) => [e.field, e.code])).toEqual([["id", "invalid_format"]]);
 
     // 3a. Non-participant beats 415 / 400 body validation.
     await expectErrorEnvelope(
@@ -305,6 +305,8 @@ describeContract("meetings", (target) => {
       // Repeat false -> 200, no frame.
       const repeat = await patchMeeting(target(), org.member, m.id, { isChatEnabled: false });
       expect(repeat.isChatEnabled).toBe(false);
+      const switched = (await auditActions(target(), org.orgId)).filter((a) => a === "meeting.chat_setting_changed");
+      expect(switched).toHaveLength(1);
       await deliverSentinel(target(), org.admin, adminSock);
       expect(
         adminSock.frames.filter(

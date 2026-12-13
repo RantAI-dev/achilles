@@ -142,7 +142,7 @@ export async function handleAddParticipants(ctx: RequestContext): Promise<Respon
 
   if (!parseUuid(ctx.params.id)) {
     return errorResponse('invalid_request', ctx.requestId, {
-      errors: [fieldError('/id', 'invalid_uuid', 'Must be a valid UUID.')],
+      errors: [fieldError('id', 'invalid_format', 'Use a valid UUID.')],
     });
   }
 
