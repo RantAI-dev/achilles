@@ -101,7 +101,7 @@ impl SettingsService {
         caller.require_org_admin()?;
         let patch = validate_settings_patch(&input)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let existing = lock_or_init_settings(&mut tx, caller.org_id).await?;

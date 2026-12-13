@@ -383,7 +383,7 @@ impl EventService {
         exception_id: Uuid,
         own: Option<(&Value, Uuid)>,
     ) -> Result<StoreOutcome, StoreError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let Some(master) = fetch_event_row(&mut tx, caller.org_id, master_id, true).await? else {

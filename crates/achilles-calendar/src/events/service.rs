@@ -217,7 +217,7 @@ impl EventService {
         valid: &ValidatedEvent,
         raw_rrule: Option<&str>,
     ) -> Result<CalendarEvent, CalendarError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         if let Some(team_id) = valid.team_id {
@@ -454,7 +454,7 @@ impl EventService {
         caller: &Caller,
         event_id: Uuid,
     ) -> Result<(), CalendarError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         // Peek only to learn the master, then lock the master and the addressed row in
@@ -666,7 +666,7 @@ impl EventService {
             outcome: Outcome::Denied,
             metadata: json!({ "operation": operation }),
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         achilles_audit::record(&mut tx, &event).await?;
         tx.commit().await?;
         Ok(())

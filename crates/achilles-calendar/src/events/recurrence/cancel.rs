@@ -55,7 +55,7 @@ pub(crate) async fn cancel_scoped_once(
     event_id: Uuid,
     target: &EditTarget,
 ) -> Result<(), CalendarError> {
-    let mut tx = svc.pool.begin().await?;
+    let mut tx = achilles_db::begin_request(&svc.pool).await?;
     caller.recheck(&mut tx).await?;
 
     let Some(addressed_series_id) =
