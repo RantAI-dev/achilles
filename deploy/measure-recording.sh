@@ -297,21 +297,21 @@ generate_media() {
   local media_dir="$WORKDIR/media"
   mkdir -p "$media_dir"; chmod 755 "$media_dir"
   log "generating synthetic 1080p scrolling screen-share and continuous Opus tone..."
-  if ! ffmpeg -hide_banner -loglevel error -y \
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
     -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
     -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01,drawtext=text='FRAME %{frame_num}':x=40:y=40:fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6" \
     -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
     -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264" 2>/dev/null; then
-    ffmpeg -hide_banner -loglevel error -y \
+    ffmpeg -nostdin -hide_banner -loglevel error -y \
       -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
       -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01" \
       -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
       -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264"
   fi
-  ffmpeg -hide_banner -loglevel error -y \
-    -f lavfi -i "sine=f=440:r=48000:d=5" -f lavfi -i "sine=f=523.25:r=48000:d=5" \
-    -f lavfi -i "sine=f=659.25:r=48000:d=5" -f lavfi -i "sine=f=440:r=48000:d=5" \
-    -filter_complex "[0:a][1:a][2:a][3:a]concat=n=4:v=0:a=1[aout]" -map "[aout]" \
+  local tone_dur=$((DURATION_SEC + 60))
+  [ "$tone_dur" -gt 3900 ] && tone_dur=3900
+  ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "sine=f=440:r=48000:d=${tone_dur}" \
     -c:a libopus -b:a 64k -vbr off "$media_dir/tone.ogg"
   chmod 644 "$media_dir/screen.h264" "$media_dir/tone.ogg"
 }
