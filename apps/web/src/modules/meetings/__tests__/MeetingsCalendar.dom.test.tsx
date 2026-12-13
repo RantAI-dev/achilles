@@ -158,6 +158,75 @@ describe('MeetingsModule and the calendar', () => {
     expect(screen.queryByRole('heading', { name: 'Vendor renewal retro' })).toBeNull();
   });
 
+  it('says the meeting could not be added when a busy server answers with a short Retry-After', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const realFetch = demo.fetch;
+    const failingFetch = Object.assign(
+      (path: string, init?: RequestInit) =>
+        path.includes('/conference')
+          ? Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  error: { code: 'unavailable', message: 'The server is busy. Try again shortly.', requestId: 'req-test' },
+                }),
+                { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '5' } }
+              )
+            )
+          : realFetch(path, init),
+      realFetch
+    );
+    mount({ ...demo, fetch: failingFetch as typeof demo.fetch });
+
+    await screen.findByRole('button', { name: 'Join meeting' }, { timeout: 4000 });
+    await user.click(screen.getByRole('button', { name: 'New Meeting' }));
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Vendor renewal retro');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(
+      await screen.findByText('Event saved, but the Achilles Meeting could not be added.', undefined, {
+        timeout: 4000,
+      })
+    ).toBeTruthy();
+    expect(
+      await screen.findByText('The server is busy. Try again shortly.', undefined, { timeout: 4000 })
+    ).toBeTruthy();
+    expect(screen.queryByText('Event saved without an Achilles Meeting: meetings are not available on this server right now.')).toBeNull();
+  });
+
+  it('still says meetings are missing when the unavailable answer carries Retry-After 60', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const realFetch = demo.fetch;
+    const failingFetch = Object.assign(
+      (path: string, init?: RequestInit) =>
+        path.includes('/conference')
+          ? Promise.resolve(
+              new Response(
+                JSON.stringify({ error: { code: 'unavailable', message: 'Media plane unavailable.', requestId: 'req-test' } }),
+                { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' } }
+              )
+            )
+          : realFetch(path, init),
+      realFetch
+    );
+    mount({ ...demo, fetch: failingFetch as typeof demo.fetch });
+
+    await screen.findByRole('button', { name: 'Join meeting' }, { timeout: 4000 });
+    await user.click(screen.getByRole('button', { name: 'New Meeting' }));
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Vendor renewal retro');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(
+      await screen.findByText('Event saved without an Achilles Meeting: meetings are not available on this server right now.', undefined, {
+        timeout: 4000,
+      })
+    ).toBeTruthy();
+    expect(screen.queryByText('Event saved, but the Achilles Meeting could not be added.')).toBeNull();
+  });
+
   it('says so when the calendar event is refused, before any meeting is created', async () => {
     const user = userEvent.setup();
     const demo = createDemoRuntime();
