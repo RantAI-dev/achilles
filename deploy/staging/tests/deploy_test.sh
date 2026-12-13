@@ -1058,8 +1058,9 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
   docker compose -f "$REPO_ROOT/docker-compose.yml" --profile egress config --format json >"$T/local-on.json" || fail "local egress compose config failed"
   jq -e '
     (.services.valkey.image | contains("@sha256:")) and ((.services.valkey.ports // []) | length == 0) and
-    (.services.egress.image | contains("@sha256:")) and ((.services.egress.ports // []) | length == 0)
-  ' "$T/local-on.json" >/dev/null || fail "local egress compose services missing digest pinning or publish ports"
+    (.services.egress.image | contains("@sha256:")) and ((.services.egress.ports // []) | length == 0) and
+    ((.services.egress.mem_limit // "") != "") and (.services.egress.memswap_limit == .services.egress.mem_limit)
+  ' "$T/local-on.json" >/dev/null || fail "local egress compose services missing digest pinning, memswap_limit, or publish ports"
 
   env ACHILLES_IMAGE_TAG=sha-check ACHILLES_STAGING_HOST=192.0.2.10 ACHILLES_WEB_ORIGIN=https://192.0.2.10 \
     ACHILLES_S3_PUBLIC_ENDPOINT=https://192.0.2.10:8444 ACHILLES_S3_ACCESS_KEY_ID=check \
@@ -1074,11 +1075,58 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     docker compose -f "$REPO_ROOT/deploy/staging/compose.yaml" --profile egress config --format json >"$T/stg-on.json" || fail "staging egress compose config failed"
   jq -e '
     (.services.valkey.image | contains("@sha256:")) and ((.services.valkey.ports // []) | length == 0) and
-    (.services.egress.image | contains("@sha256:")) and ((.services.egress.ports // []) | length == 0)
-  ' "$T/stg-on.json" >/dev/null || fail "staging egress compose services missing digest pinning or publish ports"
+    (.services.egress.image | contains("@sha256:")) and ((.services.egress.ports // []) | length == 0) and
+    ((.services.egress.mem_limit // "") != "") and (.services.egress.memswap_limit == .services.egress.mem_limit)
+  ' "$T/stg-on.json" >/dev/null || fail "staging egress compose services missing digest pinning, memswap_limit, or publish ports"
 else
   skip "docker compose not installed"
 fi
+teardown
+
+setup "stg_up removes leftover egress and valkey containers when flag is off and compose.yaml defines them"
+deployed "$C"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=false\n' >>"$T/etc/staging.env"
+printf 'services:\n  valkey:\n  egress:\n' >"$T/home/repo/deploy/staging/compose.yaml"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_up -d --wait --remove-orphans"
+before "up sha-$C" "compose-profile egress"
+before "compose-profile egress" "rm -sf egress valkey"
+# With flag on, stg_up keeps egress/valkey running and never runs rm.
+sed -i 's/^ACHILLES_LIVEKIT_EGRESS_ENABLED=false$/ACHILLES_LIVEKIT_EGRESS_ENABLED=true/' "$T/etc/staging.env"
+: >"$FAKE_DIR/log"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_up -d --wait --remove-orphans"
+has "compose-profile egress"
+has "up sha-$C"
+lacks "^rm "
+teardown
+
+net_setup "recreate-network includes --profile egress on down even when flag is false"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=false\n' >>"$T/etc/staging.env"
+live_before_plan; run recreate-network.sh
+expect_rc 0
+has "compose-profile egress"
+has "down --remove-orphans"
+before "logs server" "down --remove-orphans"
+teardown
+
+install_setup "install.sh removes stale valkey.conf and egress.yaml when egress is disabled"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+run install.sh; expect_rc 0
+[ -f "$T/etc/valkey.conf" ] && [ -f "$T/etc/egress.yaml" ] || fail "expected valkey.conf and egress.yaml when enabled"
+sed -i 's/^ACHILLES_LIVEKIT_EGRESS_ENABLED=true$/ACHILLES_LIVEKIT_EGRESS_ENABLED=false/' "$T/etc/staging.env"
+run install.sh --dry-run
+expect_rc 0
+[ -f "$T/etc/valkey.conf" ] && [ -f "$T/etc/egress.yaml" ] || fail "dry-run removed config files"
+grep -qF "remove stale $T/etc/valkey.conf" "$T/out" || fail "dry-run omitted valkey.conf removal: $(cat "$T/out")"
+grep -qF "remove stale $T/etc/egress.yaml" "$T/out" || fail "dry-run omitted egress.yaml removal: $(cat "$T/out")"
+run install.sh
+expect_rc 0
+[ ! -e "$T/etc/valkey.conf" ] || fail "stale valkey.conf remained after disable"
+[ ! -e "$T/etc/egress.yaml" ] || fail "stale egress.yaml remained after disable"
+[ "$(jq '.identities | length' "$T/etc/seaweedfs-s3.json")" = 1 ] || fail "seaweedfs-s3.json kept egress identity after disable"
+[ "$(lk_yaml '.redis // "absent"')" = "absent" ] || fail "livekit.yaml kept redis after disable"
+run install.sh --dry-run
+expect_rc 0
+grep -qE "valkey\.conf|egress\.yaml" "$T/out" && fail "clean flag-off dry-run mentioned valkey/egress: $(cat "$T/out")"
 teardown
 
 # --- rollback.sh -----------------------------------------------------------------------------
@@ -1134,6 +1182,32 @@ teardown
 setup "rollback with nothing to go back to fails"
 deployed "$C"; run rollback.sh
 expect_rc_nonzero; expect_release "$C"; lacks "^up "
+teardown
+
+setup "rollback refuses a pre-egress commit when ACHILLES_LIVEKIT_EGRESS_ENABLED=true and restores running release"
+deployed "$C" "$B"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+printf 'services:\n  livekit:\n' >"$T/home/repo/deploy/staging/compose.yaml"
+run rollback.sh
+expect_rc_nonzero
+lacks "^up "
+expect_state pinned "<absent>"
+expect_state failed-sha "<absent>"
+expect_state current-sha "$C"
+expect_state previous-sha "$B"
+expect_release "$C"
+[ "$(cat "$FAKE_DIR/checkout" 2>/dev/null)" = "$C" ] || fail "repo checkout not restored to running release $C"
+before "checkout $B" "checkout $C"
+grep -qF "ACHILLES_LIVEKIT_EGRESS_ENABLED=false" "$T/out" || fail "missing disable instruction in error: $(cat "$T/out")"
+# Also verify failed-migrate case restores running_sha (C) rather than current-sha (B).
+deployed "$B" "$A"; printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$C" >"$T/home/state/release.env"
+: >"$FAKE_DIR/log"; rm -f "$FAKE_DIR/checkout"
+run rollback.sh
+expect_rc_nonzero
+lacks "^up "
+expect_state pinned "<absent>"
+expect_release "$C"
+[ "$(cat "$FAKE_DIR/checkout" 2>/dev/null)" = "$C" ] || fail "repo checkout not restored to failed release $C"
 teardown
 
 echo "deploy_test: $passed passed, $skipped skipped, $failures failed"

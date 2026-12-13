@@ -199,6 +199,8 @@ fake_docker() {
       elif [[ "$args" == *" down "* ]]; then
         # Logged with its flags, so a test can hold the line that volumes are never removed.
         local rest="${args#* down }"; log "down ${rest% }"; rm -f "$FAKE_DIR/network.json"; exit 0
+      elif [[ "$args" == *" rm "* ]]; then
+        local rest="${args#* rm }"; log "rm ${rest% }"; exit 0
       elif [[ "$args" == *" stop "* ]]; then
         log "stop ${*: -1}"; exit 0
       elif [[ "$args" == *" migrate "* ]]; then
