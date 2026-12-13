@@ -90,5 +90,9 @@ required-features = ["pg-tests"]
 name = "calendar_lock_timeout_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "team_delete_meetings_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

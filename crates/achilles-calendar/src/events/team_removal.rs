@@ -155,7 +155,7 @@ async fn remove_family(
     // rows the delete takes, and whether any row names an Achilles meeting
     // (a family without a link needs no snapshot pair).
     let rows: Vec<(Uuid, bool, Option<Value>)> = sqlx::query_as(
-        "SELECT id, (team_id = $3) AS is_team_row, conference \
+        "SELECT id, COALESCE(team_id = $3, false) AS is_team_row, conference \
          FROM calendar_events \
          WHERE org_id = $1 AND (id = $2 OR series_id = $2) \
          ORDER BY id ASC",
