@@ -57,9 +57,9 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
       <DialogContent
         title={title ?? `${verb} recurring event`}
         description="Which occurrences should this change apply to?"
-        className="max-w-sm p-0 overflow-hidden"
+        className="max-w-sm p-0 overflow-hidden max-h-[88vh] flex flex-col"
       >
-        <div className="p-5 space-y-2" role="group" aria-label="Scope">
+        <div className="p-5 space-y-2 overflow-y-auto flex-1 min-h-0" role="group" aria-label="Scope">
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
           {options.map((o) => {
             const reason = o.scope === 'all' ? allDisabledReason : null;
@@ -101,7 +101,7 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
             );
           })}
         </div>
-        <div className="px-5 py-3 bg-muted/35 border-t border-border flex justify-end">
+        <div className="px-5 py-3 bg-muted/35 border-t border-border flex justify-end shrink-0">
           <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             Back
           </Button>
