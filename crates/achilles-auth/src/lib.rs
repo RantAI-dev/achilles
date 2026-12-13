@@ -14,6 +14,7 @@ mod password;
 mod rate_limit;
 mod service;
 mod token;
+mod token_use;
 
 pub use crate::contact_pair::{
     ContactPairHook, ContactPairHookError, NoopContactPairHook, contact_pair_lock_key_sql,

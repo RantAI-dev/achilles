@@ -18,7 +18,7 @@ use crate::model::{
     OrgRole, PreparedInvite, PreparedPasswordReset, SessionContext,
 };
 use crate::password;
-use crate::rate_limit::{Attempt, EmailKey, LoginLimiter};
+use crate::rate_limit::{EmailKey, LoginLimiter};
 use crate::token;
 
 /// Invite links stay valid for seven days.
@@ -35,7 +35,7 @@ const LAST_SEEN_THROTTLE_SECONDS: i64 = 60;
 /// The server wraps one `AuthService` in an `Arc`; the rate limiter and dummy hash live inside it,
 /// one per process.
 pub struct AuthService {
-    pool: sqlx::PgPool,
+    pub(crate) pool: sqlx::PgPool,
     mail: Arc<dyn MailTransport>,
     pub(crate) settings: AuthSettings,
     pub(crate) limiter: LoginLimiter,
@@ -108,7 +108,16 @@ impl AuthService {
         let identity = if unknown {
             None
         } else {
-            self.find_login_identity(&normalized).await?
+            match self.find_login_identity(&normalized).await {
+                Ok(identity) => identity,
+                Err(err) => {
+                    if err.is_busy() {
+                        self.limiter
+                            .login_not_judged(client.ip, &email_key, attempt);
+                    }
+                    return Err(err);
+                }
+            }
         };
 
         // A password longer than 1024 bytes is rejected as wrong without hashing, so the body
@@ -372,90 +381,6 @@ impl AuthService {
             .await
     }
 
-    /// Accepts an invite: checks the IP limiter, then the password policy, then consumes the token,
-    /// activates the user and opens a session — all in one transaction, so a token works once even
-    /// under two concurrent requests.
-    pub async fn accept_invite(
-        &self,
-        invite_token: &str,
-        password: &str,
-        display_name: Option<&str>,
-        client: &ClientInfo,
-    ) -> Result<NewSession, AuthError> {
-        let now = Instant::now();
-        let attempt = self.attempt_token_use(client, now)?;
-        let policy_errors = password::policy_errors(password);
-        if !policy_errors.is_empty() {
-            return Err(AuthError::InvalidInput(policy_errors));
-        }
-        let display_name = display_name.map(validated_name).transpose()?;
-        // A malformed token is refused before argon2 spends its time on the password.
-        if token::decode(invite_token).is_none() {
-            return Err(self.invalid_token());
-        }
-        // Hash outside the transaction so the token row stays locked for the shortest time.
-        let password_hash = password::hash(password.to_owned())
-            .await
-            .map_err(internal_failure)?;
-        let token_hash = token::stored_hash(invite_token);
-
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let row = sqlx::query_as::<_, (Uuid,)>(
-            "SELECT user_id FROM auth_tokens \
-             WHERE kind = 'invite' AND token_hash = $1 \
-               AND consumed_at IS NULL AND expires_at > now() \
-             FOR UPDATE",
-        )
-        .bind(token_hash.as_slice())
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((user_id,)) = row else {
-            return Err(self.invalid_token());
-        };
-
-        let activated = sqlx::query(
-            "UPDATE users SET password_hash = $1, status = 'active', display_name = COALESCE($2, display_name), updated_at = now() \
-             WHERE id = $3 AND status = 'invited'",
-        )
-        .bind(&password_hash)
-        .bind(display_name)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if activated == 0 {
-            return Err(self.invalid_token());
-        }
-        let Some((org_id, _role)) = self.oldest_membership(user_id, &mut *tx).await? else {
-            return Err(self.invalid_token());
-        };
-
-        let consumed = sqlx::query(
-            "UPDATE auth_tokens SET consumed_at = now(), updated_at = now() \
-             WHERE token_hash = $1 AND kind = 'invite' AND consumed_at IS NULL",
-        )
-        .bind(token_hash.as_slice())
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if consumed != 1 {
-            return Err(self.invalid_token());
-        }
-
-        let session_token = self
-            .create_session(user_id, org_id, client, &mut *tx)
-            .await?;
-        tx.commit().await?;
-
-        let me = self.load_me(user_id, org_id, &self.pool).await?;
-        // The acceptance succeeded, so its one IP attempt is given back.
-        self.limiter.token_use_succeeded(client.ip, attempt);
-        Ok(NewSession {
-            token: session_token,
-            me,
-        })
-    }
-
     /// Sends a password reset link to the user's primary email. Marks any previous unconsumed
     /// reset token used first, so only the newest link works. Missing or inactive users are
     /// `NotFound`, without saying which.
@@ -552,103 +477,6 @@ impl AuthService {
         Ok(result.rows_affected())
     }
 
-    /// Confirms a password reset: consumes the token, sets the new hash and revokes every session
-    /// the user still holds, in one transaction. Returns the user's id, so the caller can close
-    /// that user's sockets.
-    pub async fn confirm_password_reset(
-        &self,
-        reset_token: &str,
-        password: &str,
-        client: &ClientInfo,
-    ) -> Result<Uuid, AuthError> {
-        let now = Instant::now();
-        let attempt = self.attempt_token_use(client, now)?;
-        let policy_errors = password::policy_errors(password);
-        if !policy_errors.is_empty() {
-            return Err(AuthError::InvalidInput(policy_errors));
-        }
-        // A malformed token is refused before argon2 spends its time on the password.
-        if token::decode(reset_token).is_none() {
-            return Err(self.invalid_token());
-        }
-        let password_hash = password::hash(password.to_owned())
-            .await
-            .map_err(internal_failure)?;
-        let token_hash = token::stored_hash(reset_token);
-
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let row = sqlx::query_as::<_, (Uuid,)>(
-            "SELECT user_id FROM auth_tokens \
-             WHERE kind = 'password_reset' AND token_hash = $1 \
-               AND consumed_at IS NULL AND expires_at > now() \
-             FOR UPDATE",
-        )
-        .bind(token_hash.as_slice())
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((user_id,)) = row else {
-            return Err(self.invalid_token());
-        };
-        if self.oldest_membership(user_id, &mut *tx).await?.is_none() {
-            return Err(self.invalid_token());
-        }
-
-        let updated = sqlx::query(
-            "UPDATE users SET password_hash = $1, updated_at = now() \
-             WHERE id = $2 AND status = 'active'",
-        )
-        .bind(&password_hash)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if updated == 0 {
-            return Err(self.invalid_token());
-        }
-        let consumed = sqlx::query(
-            "UPDATE auth_tokens SET consumed_at = now(), updated_at = now() \
-             WHERE token_hash = $1 AND kind = 'password_reset' AND consumed_at IS NULL",
-        )
-        .bind(token_hash.as_slice())
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if consumed != 1 {
-            return Err(self.invalid_token());
-        }
-        sqlx::query(
-            "UPDATE sessions SET revoked_at = now(), updated_at = now() \
-             WHERE user_id = $1 AND revoked_at IS NULL",
-        )
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        // The confirmation succeeded, so its one IP attempt is given back.
-        self.limiter.token_use_succeeded(client.ip, attempt);
-        Ok(user_id)
-    }
-
-    /// One counted token-use attempt for the caller's IP: checked and counted under the limiter's
-    /// one lock, before the password policy or any token work.
-    fn attempt_token_use(&self, client: &ClientInfo, now: Instant) -> Result<Attempt, AuthError> {
-        self.limiter
-            .attempt_token_use(client.ip, now)
-            .map_err(|retry_after_seconds| AuthError::RateLimited {
-                retry_after_seconds,
-            })
-    }
-
-    /// A bad, used or expired token: the attempt was already counted, so only the field error
-    /// pointing at `/token` remains.
-    fn invalid_token(&self) -> AuthError {
-        AuthError::InvalidInput(vec![field_error(
-            "/token",
-            "invalid",
-            "This link is not valid or has expired.",
-        )])
-    }
-
     async fn burn_dummy_password(&self, password: &str) {
         // Spends argon2's time when the user does not exist or cannot sign in, so a wrong password
         // and a missing user take as long as a real verify.
@@ -692,7 +520,7 @@ impl AuthService {
     }
 
     /// The membership that wins when a user belongs to several organizations.
-    async fn oldest_membership<'e, E>(
+    pub(crate) async fn oldest_membership<'e, E>(
         &self,
         user_id: Uuid,
         executor: E,
@@ -717,7 +545,7 @@ impl AuthService {
     }
 
     /// Inserts one session and returns its raw token.
-    async fn create_session<'e, E>(
+    pub(crate) async fn create_session<'e, E>(
         &self,
         user_id: Uuid,
         org_id: Uuid,
@@ -746,7 +574,7 @@ impl AuthService {
 
     /// The person and the organization behind an authenticated session. `Unauthenticated` when the
     /// membership is gone, which the server renders as a plain 401.
-    async fn load_me<'e, E>(
+    pub(crate) async fn load_me<'e, E>(
         &self,
         user_id: Uuid,
         org_id: Uuid,
@@ -807,7 +635,7 @@ struct LoginIdentity {
     org_id: Option<Uuid>,
 }
 
-fn field_error(field: &str, code: &str, message: &str) -> FieldError {
+pub(crate) fn field_error(field: &str, code: &str, message: &str) -> FieldError {
     FieldError {
         field: field.to_owned(),
         code: code.to_owned(),
@@ -817,7 +645,7 @@ fn field_error(field: &str, code: &str, message: &str) -> FieldError {
 
 /// `PasswordFailure` is an internal 500: it goes through `Database`, whose cause is logged and
 /// whose client message is the registry's internal text.
-fn internal_failure(failure: password::PasswordFailure) -> AuthError {
+pub(crate) fn internal_failure(failure: password::PasswordFailure) -> AuthError {
     AuthError::Database(sqlx::Error::Configuration(
         failure.message().to_owned().into(),
     ))
@@ -859,7 +687,7 @@ fn validate_invite(invite: &NewInvite) -> Result<(&str, &str, String), AuthError
     Ok((display_name.unwrap_or_default(), given_email, normalized))
 }
 
-fn validated_name(display_name: &str) -> Result<&str, AuthError> {
+pub(crate) fn validated_name(display_name: &str) -> Result<&str, AuthError> {
     match display_name.trim() {
         "" => Err(AuthError::InvalidInput(vec![field_error(
             "/displayName",
