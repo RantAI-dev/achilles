@@ -91,6 +91,11 @@ fn normalize_with_lines(src: &str) -> (String, Vec<usize>) {
                         state = State::Code;
                         continue;
                     }
+                    // In a #"..."# string an inner quote is a quoted identifier, not the end:
+                    // drop it so the words around it still scan.
+                    push_space(&mut norm, &mut lines, line);
+                    i += 1;
+                    continue;
                 }
                 if b == b'\\' && matches!(byte_at(bytes, i + 1), Some(b'\n' | b'\r')) {
                     i += 1;
@@ -390,7 +395,18 @@ fn scan_text(
             });
         }
 
-        if let Some(("update", ln)) = word_at(&tokens, i)
+        // `update set` with no table between covers MERGE and ON CONFLICT DO UPDATE SET.
+        if let Some(("update", _)) = word_at(&tokens, i)
+            && let Some(("set", _)) = word_at(&tokens, i + 1)
+        {
+            scan_set_list(
+                &tokens,
+                i + 2,
+                allow_admission_writes,
+                allow_session_writes,
+                &mut violations,
+            );
+        } else if let Some(("update", ln)) = word_at(&tokens, i)
             && let Some((table, after)) = table_at(&tokens, i + 1)
         {
             if !allow_session_writes && table == "meeting_participant_sessions" {
@@ -417,36 +433,6 @@ fn scan_text(
                     allow_session_writes,
                     &mut violations,
                 );
-            }
-        }
-
-        if let Some(("on", _)) = word_at(&tokens, i)
-            && let Some(("conflict", _)) = word_at(&tokens, i + 1)
-        {
-            let mut j = i + 2;
-            let mut depth = 0usize;
-            while let Some(tok) = tokens.get(j) {
-                match tok {
-                    Token::Delim(';' | '"') if depth == 0 => break,
-                    Token::Delim('(') => depth += 1,
-                    Token::Delim(')') => depth = depth.saturating_sub(1),
-                    Token::Word(w, _) if depth == 0 && w == "do" => {
-                        if let Some(("update", _)) = word_at(&tokens, j + 1)
-                            && let Some(("set", _)) = word_at(&tokens, j + 2)
-                        {
-                            scan_set_list(
-                                &tokens,
-                                j + 3,
-                                allow_admission_writes,
-                                allow_session_writes,
-                                &mut violations,
-                            );
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                j += 1;
             }
         }
 
@@ -497,6 +483,30 @@ fn scan_rejects_forbidden_forms_and_allows_reads() {
     assert!(
         !scan_text(
             "\"ON CONFLICT (meeting_id, participant_org_id, user_id) \\\n  DO UPDATE SET updated_at = now(), admission_state = 'admitted'\"",
+            false,
+            false
+        )
+        .is_empty()
+    );
+    assert!(
+        !scan_text(
+            "r#\"UPDATE meeting_participants SET \"admission_state\" = 'admitted'\"#",
+            false,
+            false
+        )
+        .is_empty()
+    );
+    assert!(
+        !scan_text(
+            "r#\"INSERT INTO \"meeting_participants\" (id) VALUES ($1)\"#",
+            false,
+            false
+        )
+        .is_empty()
+    );
+    assert!(
+        !scan_text(
+            "\"MERGE INTO meeting_participants WHEN MATCHED THEN \\\n  UPDATE SET admission_state = 'admitted'\"",
             false,
             false
         )
