@@ -4,6 +4,7 @@
 // guest organizes ends the meeting as `PATCH { conference: null }` does. Events are
 // created and linked by the owner and then handed to the guest organizer in the store.
 import { describe, expect, test } from 'bun:test';
+import calendarFixture from '../fixtures/calendar.json';
 import usersFixture from '../fixtures/users.json';
 import type { CalendarEventRecord } from '../calendarStore';
 import { DemoStore } from '../store';
@@ -12,6 +13,8 @@ import { createDemoFetchWithStore } from '../transport';
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
 const TAYLOR = usersFixture.find((u) => u.email === 'taylor@northstar.test')!;
 const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
+
+const ROOM_ID = calendarFixture.rooms[0].id;
 
 const K = [
   '2027-01-06T03:00:00.000Z',
@@ -197,6 +200,47 @@ describe('a guest splitting a series with a meeting', () => {
     expect(first.id).toBe(masterId);
     expect(first.conference.meetingId).toBe(meetingId);
     expect(world.store.meetings.meetings.size).toBe(meetingsBefore);
+  });
+
+  test('a moved split that only rebooks held slots answers 403 before the room clash', async () => {
+    const world = await guestWorld();
+    const created = await call(world.fetch, world.alex, 'POST', '/v1/calendar/events', {
+      title: 'Weekly sync',
+      roomId: ROOM_ID,
+      attendeeIds: [JORDAN.id],
+      ...timed('2027-01-06T10:00:00'),
+      rrule: 'FREQ=WEEKLY;COUNT=5',
+    });
+    expect(created.status).toBe(201);
+    const masterId = ((await created.json()) as { id: string }).id;
+    const linkRes = await call(world.fetch, world.alex, 'POST', `/v1/calendar/events/${masterId}/conference`);
+    expect(linkRes.status).toBe(200);
+    const meetingId = ((await linkRes.json()) as { conference: { meetingId: string } }).conference.meetingId;
+    transfer(world, masterId);
+    const masterBefore = stored(world, masterId);
+    const countBefore = world.store.calendar.events.size;
+    const blockedBefore = world.store.auditLogs.filter((a) => a.action === 'calendar.room_booking_blocked').length;
+
+    // One week earlier: every wanted slot is already held, but the first clashes with the
+    // second occurrence, which the old series keeps. The meeting refusal comes first.
+    const res = await patchGuest(world, masterId, {
+      title: 'Part two',
+      editScope: 'following',
+      instanceStart: K[2],
+      startLocal: '2027-01-13T10:00:00',
+    });
+    expect(res.status).toBe(403);
+    const err = (await res.json()) as { error: { code: string; message: string } };
+    expect(err.error.code).toBe('permission_denied');
+    expect(err.error.message).toBe(SPLIT_MESSAGE);
+    expect(world.store.auditLogs.filter((a) => a.action === 'calendar.room_booking_blocked').length).toBe(blockedBefore);
+    const master = stored(world, masterId);
+    expect(master.title).toBe('Weekly sync');
+    expect(master.rrule).toBe(masterBefore.rrule);
+    expect(master.startLocal).toBe(masterBefore.startLocal);
+    expect(master.conference).toEqual(masterBefore.conference);
+    expect(world.store.calendar.events.size).toBe(countBefore);
+    expect(meetingOf(world, meetingId).status).toBe('idle');
   });
 
   test('an unchanged following edit passes with the series', async () => {
