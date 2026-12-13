@@ -5,6 +5,7 @@ import { buttonVariants } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
 import { canViewProject } from '../../lib/permissions';
+import { useIsPhone } from '../../lib/phone';
 import { getDynamicGreeting } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ApprovalRequest, TaskItem, TaskProject, WorkspaceAsset } from '../../types/achilles';
@@ -184,11 +185,13 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     change(addWidget(layout, id), `${WIDGETS[id].name} added`);
   };
 
+  const isPhone = useIsPhone();
+
   return (
     <div ref={scrollRef} className="relative h-full overflow-y-auto [scrollbar-gutter:stable]">
       <HomeBackdrop art={prefs.art} image={prefs.image} />
       <div className="@container/home relative mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 pb-4 pt-6 max-md:pt-[calc(env(safe-area-inset-top)+64px)] sm:px-8">
-        <p className="mb-0.5 text-[13px] text-fg-2 md:hidden">{schedule.todayLabel}</p>
+        {isPhone && <p className="mb-0.5 text-[13px] text-fg-2">{schedule.todayLabel}</p>}
         <div className={cn('flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap max-md:pt-0', editing ? 'max-md:flex-wrap' : 'max-md:flex-nowrap')}>
           <h1 className="min-w-0 flex-1 basis-full truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground sm:basis-auto max-md:basis-auto">
             {getDynamicGreeting()}, {firstName}
