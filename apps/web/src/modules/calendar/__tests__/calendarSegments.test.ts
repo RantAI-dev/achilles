@@ -5,7 +5,9 @@ import {
   layoutSegments,
   segmentBox,
   segmentOnDate,
+  segmentStartLabel,
   stackSegments,
+  uniqueKeys,
 } from '../calendarSegments';
 import { pickSmartSlot } from '../smartSchedule';
 
@@ -112,6 +114,22 @@ describe('segmentOnDate', () => {
     expect(segment).toEqual({ startHour: 1.5, endHour: 3.5, continuesBefore: false, continuesAfter: false });
   });
 
+  it('fills the last day of a range that ends exactly at the next midnight', () => {
+    expect(segmentOnDate(range('2026-12-15T22:00:00.000Z', '2026-12-17T00:00:00.000Z'), '2026-12-16', 'UTC')).toEqual({
+      startHour: 0,
+      endHour: 24,
+      continuesBefore: true,
+      continuesAfter: false,
+    });
+  });
+
+  it('fills 01:00 to 24:00 on the 23-hour spring-forward day, not 01:00 to 23:00', () => {
+    // 2026-03-08 01:00 PST is 09:00Z; 2026-03-09 00:00 PDT is 07:00Z, the next midnight.
+    expect(
+      segmentOnDate(range('2026-03-08T09:00:00.000Z', '2026-03-09T07:00:00.000Z'), '2026-03-08', 'America/Los_Angeles')
+    ).toEqual({ startHour: 1, endHour: 24, continuesBefore: false, continuesAfter: false });
+  });
+
   it('uses start plus the real elapsed time when the fall-back wall clock goes backwards', () => {
     // 2026-11-01 in Los Angeles: 01:45 PDT (08:45Z) to 01:15 PST (09:15Z) reads backwards
     // on the wall clock (1.75 to 1.25), so the end is the start plus 30 real minutes.
@@ -172,6 +190,19 @@ describe('layoutSegments', () => {
     expect(laid[1].columns).toBe(2);
     expect(laid[0].column).not.toBe(laid[1].column);
   });
+
+  it('gives two items with one id their own columns, in list order', () => {
+    // Two busy blocks of one person at one time share an id; each still needs its own column.
+    expect(
+      layoutSegments([
+        { id: 'busy-x', segment: seg(9, 10) },
+        { id: 'busy-x', segment: seg(9, 10) },
+      ])
+    ).toEqual([
+      { id: 'busy-x', column: 0, columns: 2 },
+      { id: 'busy-x', column: 1, columns: 2 },
+    ]);
+  });
 });
 
 describe('stackSegments (rooms)', () => {
@@ -186,6 +217,29 @@ describe('stackSegments (rooms)', () => {
     expect(byId.get('b')?.row).toBe(1);
     expect(byId.get('c')?.row).toBe(0);
     expect(byId.get('b')?.rows).toBe(2);
+  });
+
+  it('stacks two bookings with one id in two rows', () => {
+    const stacked = stackSegments([
+      { id: 'same', startHour: 9, endHour: 10 },
+      { id: 'same', startHour: 9, endHour: 10 },
+    ]);
+    expect(stacked.map((s) => s.row)).toEqual([0, 1]);
+    expect(stacked[0].rows).toBe(2);
+  });
+});
+
+describe('segmentStartLabel and uniqueKeys', () => {
+  it('labels a continuation by its end, and a middle day as all day', () => {
+    const slot = range('2026-12-15T22:00:00.000Z', '2026-12-18T02:00:00.000Z');
+    const at = (date: string) => segmentOnDate(slot, date, 'UTC');
+    expect(segmentStartLabel(at('2026-12-15')!, slot, 'UTC')).toBe('22:00');
+    expect(segmentStartLabel(at('2026-12-16')!, slot, 'UTC')).toBe('all day');
+    expect(segmentStartLabel(at('2026-12-18')!, slot, 'UTC')).toBe('until 02:00');
+  });
+
+  it('keeps the first of a repeated key and suffixes the rest', () => {
+    expect(uniqueKeys(['day-a', 'day-b', 'day-a', 'day-a'])).toEqual(['day-a', 'day-b', 'day-a~2', 'day-a~3']);
   });
 });
 

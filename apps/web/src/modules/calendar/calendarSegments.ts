@@ -1,4 +1,4 @@
-import { addDays, formatShortDate } from '../../lib/schedule';
+import { addDays, formatHour, formatShortDate } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant } from '../../lib/zonedTime';
 import { formatInstantRange, hourFloatOfWallClock } from './calendarMappers';
 
@@ -45,7 +45,8 @@ export function segmentOnDate(range: SegmentRange, dateIso: string, timeZone: st
   const continuesBefore = startMs < dayStartMs;
   const continuesAfter = endMs > dayEndMs;
   const startHour = continuesBefore ? 0 : hourFloatOfWallClock(instantToWallClock(startMs, timeZone));
-  let endHour = continuesAfter ? 24 : hourFloatOfWallClock(instantToWallClock(endMs, timeZone));
+  // The day's own end instant is hour 24 whatever its wall clock reads (DST days are 23 or 25 hours).
+  let endHour = endMs >= dayEndMs ? 24 : hourFloatOfWallClock(instantToWallClock(endMs, timeZone));
   if (!continuesBefore && !continuesAfter && endHour <= startHour) {
     endHour = Math.min(24, startHour + (endMs - startMs) / 3_600_000);
   }
@@ -91,14 +92,15 @@ export function layoutSegments(items: readonly SegmentLayoutItem[]): SegmentLayo
     return { id: item.id, index, top: box.topPx, bottom: box.topPx + box.heightPx };
   });
   const sorted = [...boxes].sort((a, b) => a.top - b.top || a.bottom - b.bottom || a.index - b.index);
-  const laid = new Map<string, SegmentLayout>();
+  // Stored by position: two items may share an id (two busy blocks of one person at one time).
+  const laid: SegmentLayout[] = items.map((item) => ({ id: item.id, column: 0, columns: 1 }));
 
   let group: typeof sorted = [];
   let groupBottom = -Infinity;
   const flush = () => {
     if (group.length === 0) return;
     const columnEnds: number[] = [];
-    const assigned: { id: string; column: number }[] = [];
+    const assigned: { index: number; column: number }[] = [];
     for (const box of group) {
       let column = columnEnds.findIndex((end) => end <= box.top + EPS_PX);
       if (column === -1) {
@@ -107,10 +109,10 @@ export function layoutSegments(items: readonly SegmentLayoutItem[]): SegmentLayo
       } else {
         columnEnds[column] = box.bottom;
       }
-      assigned.push({ id: box.id, column });
+      assigned.push({ index: box.index, column });
     }
     const columns = Math.max(1, columnEnds.length);
-    for (const entry of assigned) laid.set(entry.id, { id: entry.id, column: entry.column, columns });
+    for (const entry of assigned) laid[entry.index] = { id: items[entry.index].id, column: entry.column, columns };
     group = [];
     groupBottom = -Infinity;
   };
@@ -122,7 +124,7 @@ export function layoutSegments(items: readonly SegmentLayoutItem[]): SegmentLayo
   }
   flush();
 
-  return items.map((item) => laid.get(item.id) ?? { id: item.id, column: 0, columns: 1 });
+  return laid;
 }
 
 export interface StackItem {
@@ -143,7 +145,8 @@ export function stackSegments(items: readonly StackItem[]): StackLayout[] {
     .map((item, index) => ({ ...item, index }))
     .sort((a, b) => a.startHour - b.startHour || a.endHour - b.endHour || a.index - b.index);
   const rowEnds: number[] = [];
-  const assigned = new Map<string, number>();
+  // Stored by position: two bookings may share an id.
+  const assigned: number[] = items.map(() => 0);
   for (const item of order) {
     let row = rowEnds.findIndex((end) => end <= item.startHour + 1e-6);
     if (row === -1) {
@@ -152,10 +155,10 @@ export function stackSegments(items: readonly StackItem[]): StackLayout[] {
     } else {
       rowEnds[row] = Math.max(rowEnds[row], item.endHour);
     }
-    assigned.set(item.id, row);
+    assigned[item.index] = row;
   }
   const rows = Math.max(1, rowEnds.length);
-  return items.map((item) => ({ id: item.id, row: assigned.get(item.id) ?? 0, rows }));
+  return items.map((item, index) => ({ id: item.id, row: assigned[index], rows }));
 }
 
 /** The popover key of one segment: the first segment keeps the event's key, a continuation adds its date. */
@@ -173,6 +176,35 @@ export function segmentAriaLabel(
   if (!segment.continuesBefore) return undefined;
   const startDate = instantToWallClock(startAt, timeZone).slice(0, 10);
   return `${label}, started earlier on ${formatShortDate(startDate)}`;
+}
+
+/**
+ * The start label of a segment on its day. A card that starts on this day shows its start;
+ * a card that began earlier shows "all day" when it fills the day, else the time it ends.
+ */
+export function segmentStartLabel(segment: CalendarSegment, range: SegmentRange, timeZone: string): string {
+  if (!segment.continuesBefore) return formatHour(segment.startHour);
+  if (segment.endHour >= 24) return 'all day';
+  return `until ${formatHour(hourFloatOfWallClock(instantToWallClock(range.endAt, timeZone)))}`;
+}
+
+/**
+ * Keys made unique in list order: the first use keeps its key, and each repeat gets the
+ * lowest "~n" suffix that no key in the list uses.
+ */
+export function uniqueKeys(keys: readonly string[]): string[] {
+  const taken = new Set(keys);
+  const uses = new Map<string, number>();
+  return keys.map((key) => {
+    const count = (uses.get(key) ?? 0) + 1;
+    uses.set(key, count);
+    if (count === 1) return key;
+    let n = count;
+    while (taken.has(`${key}~${n}`)) n += 1;
+    const unique = `${key}~${n}`;
+    taken.add(unique);
+    return unique;
+  });
 }
 
 /** The real wall-clock range of an instant range, spaced as the day cards show it. */
