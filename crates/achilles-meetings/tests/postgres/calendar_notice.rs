@@ -1026,15 +1026,18 @@ async fn invalid_title_fails_permanently_and_other_org_still_runs() {
         .await
         .unwrap();
     assert_eq!(first, Some(achilles_db::jobs::JobOutcome::Failed));
-    let failed: (String, i32) = sqlx::query_as(
-        "SELECT status, attempts FROM scheduled_jobs WHERE org_id = $1 AND kind = $2",
+    // The writers' own rows for this meeting (cancelled after a successful
+    // immediate try) sit beside the inserted one; the failed row is the proof.
+    let failed: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT status, attempts FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND status = 'failed'",
     )
     .bind(fx_a.org)
     .bind(KIND_CALENDAR_NOTICE)
-    .fetch_one(&db.pool)
+    .fetch_all(&db.pool)
     .await
     .unwrap();
-    assert_eq!(failed, ("failed".to_owned(), 1));
+    assert_eq!(failed, vec![("failed".to_owned(), 1)]);
 
     let second = achilles_db::jobs::run_due_job(&db.pool, &registry)
         .await
