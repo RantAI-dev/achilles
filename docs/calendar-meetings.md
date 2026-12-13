@@ -366,6 +366,8 @@ Writing the records:
 - The pass skips a session that ended before this version started: its records may be wrong, but it holds no
   message, because a message only goes into the running session. This is why a server that has stored messages must
   not go back to a version that does not know sessions. Its kicks would leave the record of the session.
+- A person who connected and left again under the previous version, in a session that is still running, counts as
+  never connected. Turning the lobby on in that session takes their record away.
 
 Delivery:
 - A message writes one `aggregate` outbox row of type `meeting.message_created` with ids only, never the text. The

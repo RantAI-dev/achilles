@@ -1,6 +1,10 @@
 -- Chat inside a meeting (docs/calendar-meetings.md "Chat inside a meeting"): numbered sessions, who may
 -- read each session, and the messages.
 
+-- The foreign keys below lock these two tables anyway. Taking them before meetings is the order a member's
+-- deactivation uses, so the two cannot deadlock.
+LOCK TABLE organizations, org_members IN SHARE ROW EXCLUSIVE MODE;
+
 -- session_number: 0 until the meeting first goes live, then one more on every idle to live change. It
 -- never goes down, also not when the media room could not be made.
 -- session_opened_at: the started_at of the session that session_number counts. A live meeting where the
@@ -8,11 +12,12 @@
 -- the next time it touches the meeting. No CHECK ties the two: the previous server version still writes
 -- started_at alone, and must not fail.
 -- is_chat_enabled: the host's switch. It stays as it is between sessions, like the lobby.
+-- NOT VALID skips scanning the existing rows under this lock: all of them are 0, so they pass.
 ALTER TABLE meetings
     ADD COLUMN session_number integer NOT NULL DEFAULT 0,
     ADD COLUMN session_opened_at timestamptz NULL,
     ADD COLUMN is_chat_enabled boolean NOT NULL DEFAULT true,
-    ADD CONSTRAINT ck_meetings_session_number CHECK (session_number >= 0);
+    ADD CONSTRAINT ck_meetings_session_number CHECK (session_number >= 0) NOT VALID;
 
 -- One row per person per session they may read. Written only with the participant row's admission state,
 -- and gone with that row, so a person who is removed and added again starts with nothing.
