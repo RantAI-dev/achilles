@@ -7,12 +7,25 @@ import { RoomCoverThumb } from '../../components/rooms/RoomCoverThumb';
 import { RoomMediaGallery } from '../../components/rooms/RoomMediaGallery';
 import { RoomPhotosButton } from '../../components/rooms/RoomPhotosButton';
 import { Button } from '../../components/ui/button';
-import { clampEventSlot, formatHour, formatShortDate } from '../../lib/schedule';
+import { formatHour, formatShortDate } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { COLOR_STYLES } from './CalendarTimelineItems';
-import type { CalendarRoomBooking, CalendarViewEvent } from './calendarMappers';
+import { formatInstantRange, type CalendarRoomBooking, type CalendarViewEvent } from './calendarMappers';
+import {
+  GRID_HOURS,
+  segmentAriaLabel,
+  segmentOnDate,
+  segmentPopoverKey,
+  stackSegments,
+} from './calendarSegments';
+import { useGridScroll } from './useGridScroll';
+import { useSlotKeys } from './useSlotKeys';
 import { RoomEventPopoverBody } from './EventPopoverContent';
+
+const BOOKING_ROW_HEIGHT = 68;
+const BOOKING_ROW_GAP = 8;
+const BOOKING_TOP_PAD = 8;
 
 type CapacityFilter = 'any' | '4' | '6' | '10';
 
@@ -26,7 +39,6 @@ const CAPACITY_FILTER_OPTIONS: { value: CapacityFilter; label: string; minSeats:
 interface CalendarRoomsViewProps {
   selectedDate: string;
   todayIso: string;
-  hours: readonly number[];
   workStartHour: number;
   workEndHour: number;
   rooms: readonly RoomResponse[];
@@ -36,7 +48,7 @@ interface CalendarRoomsViewProps {
   viewerTimeZone: string;
   holidayByDate: ReadonlyMap<string, CompanyHoliday>;
   roomsNowLeftPct: number | null;
-  currentHourFloat: number;
+  nowAtMs: number;
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
@@ -46,7 +58,6 @@ interface CalendarRoomsViewProps {
 export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
   selectedDate,
   todayIso,
-  hours,
   workStartHour,
   workEndHour,
   rooms,
@@ -56,7 +67,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
   viewerTimeZone,
   holidayByDate,
   roomsNowLeftPct,
-  currentHourFloat,
+  nowAtMs,
   selectedEventKey,
   onSelectEventKey,
   onOpenCreateModal,
@@ -91,6 +102,23 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
       return true;
     });
   }, [rooms, capacityFilter, equipmentFilter]);
+
+  const gridScroll = useGridScroll({ workStartHour, axis: 'horizontal', restoreOnRemount: true });
+  const slotInfos = useMemo(
+    () =>
+      filteredRooms.flatMap((room) =>
+        GRID_HOURS.map((h) => ({ key: `${room.id}T${h}`, roomId: room.id, hour: h }))
+      ),
+    [filteredRooms]
+  );
+  const initialSlotHour = Math.min(23, Math.max(0, Math.ceil(workStartHour)));
+  const slotKeys = useSlotKeys({
+    slots: slotInfos,
+    initialKey: filteredRooms[0] ? `${filteredRooms[0].id}T${initialSlotHour}` : null,
+    mode: 'rooms',
+  });
+  const bandStart = Math.min(24, Math.max(0, workStartHour));
+  const bandEnd = Math.max(bandStart, Math.min(24, Math.max(0, workEndHour)));
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background">
@@ -181,27 +209,37 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
           </Button>
         </div>
       ) : (
-        <div className="flex-1 overflow-auto bg-background pb-24">
+        <div
+          ref={gridScroll.scrollRef}
+          onScroll={gridScroll.onScroll}
+          data-calendar-scroll="rooms"
+          className="flex-1 overflow-auto bg-background pb-24"
+        >
           {/* --rooms-col is the room column width. The header and the rows share it, so they stay aligned. */}
           <div
             className="min-w-[920px] [--rooms-col:160px] sm:[--rooms-col:220px]"
-            style={{ minWidth: `calc(var(--rooms-col) + ${hours.length * 92}px)` }}
+            style={{ minWidth: `calc(var(--rooms-col) + ${GRID_HOURS.length * 92}px)` }}
           >
             <div
-              className="sticky top-0 z-20 grid border-b border-border bg-card/95 backdrop-blur-xs"
+              data-sticky-header
+              className="sticky top-0 z-30 grid border-b border-border bg-card/95 backdrop-blur-xs"
               style={{
-                gridTemplateColumns: `var(--rooms-col) repeat(${hours.length}, minmax(92px, 1fr))`,
+                gridTemplateColumns: `var(--rooms-col) repeat(${GRID_HOURS.length}, minmax(92px, 1fr))`,
               }}
             >
-              <div className="sticky left-0 z-30 bg-card px-4 py-2.5 border-r border-border flex items-center justify-between">
+              <div
+                data-sticky-room-col
+                className="sticky left-0 z-30 bg-card px-4 py-2.5 border-r border-border flex items-center justify-between"
+              >
                 <span className="text-xs font-semibold text-foreground">Room</span>
                 <span className="text-[11px] text-muted-foreground tabular-nums">
                   {formatShortDate(selectedDate)}
                 </span>
               </div>
-              {hours.map((h) => (
+              {GRID_HOURS.map((h) => (
                 <div
                   key={h}
+                  data-grid-hour={h}
                   className="px-2.5 py-2.5 border-r border-border last:border-r-0 text-xs font-mono font-medium text-muted-foreground tabular-nums"
                 >
                   {formatHour(h)}
@@ -209,19 +247,33 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
               ))}
             </div>
 
-            <div>
+            <div className="isolate" onKeyDown={slotKeys.onGridKeyDown}>
               {filteredRooms.map((room, roomIdx) => {
-                const bookingsForRoom = roomBookings
-                  .filter((b) => b.roomId === room.id && b.date === selectedDate)
-                  .sort((a, b) => a.startHour - b.startHour);
-                const isTodayDuringWorkHours =
-                  selectedDate === todayIso && roomsNowLeftPct !== null;
+                const bookingSegments = roomBookings
+                  .filter((b) => b.roomId === room.id)
+                  .flatMap((booking) => {
+                    const segment = segmentOnDate(booking, selectedDate, viewerTimeZone);
+                    return segment ? [{ booking, segment }] : [];
+                  })
+                  .sort((a, b) => a.segment.startHour - b.segment.startHour);
+                const stacked = stackSegments(
+                  bookingSegments.map(({ booking, segment }) => ({
+                    id: `${booking.id}-${booking.startAt}`,
+                    startHour: segment.startHour,
+                    endHour: Math.max(segment.endHour, segment.startHour + 0.5),
+                  }))
+                );
+                const bookingRows = stacked[0]?.rows ?? 1;
+                const timelineMinHeight =
+                  BOOKING_TOP_PAD * 2 + bookingRows * BOOKING_ROW_HEIGHT + (bookingRows - 1) * BOOKING_ROW_GAP;
+                const isToday = selectedDate === todayIso && roomsNowLeftPct !== null;
                 const isRoomInUseNow =
-                  isTodayDuringWorkHours &&
-                  bookingsForRoom.some(
+                  isToday &&
+                  roomBookings.some(
                     (b) =>
-                      currentHourFloat >= b.startHour &&
-                      currentHourFloat < b.startHour + b.durationHours
+                      b.roomId === room.id &&
+                      nowAtMs >= Date.parse(b.startAt) &&
+                      nowAtMs < Date.parse(b.endAt)
                   );
 
                 return (
@@ -230,7 +282,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                     className="grid border-b border-border min-h-[84px]"
                     style={{ gridTemplateColumns: `var(--rooms-col) minmax(0, 1fr)` }}
                   >
-                    <div className="sticky left-0 z-10 bg-card px-3 sm:px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
+                    <div className="sticky left-0 z-20 bg-card px-3 sm:px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
                       <div className="min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <span
@@ -251,7 +303,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         </div>
                         {/* Its own line: beside the cover and the photos button, the 160 px phone
                             column left it about 44 px, so "Available now" wrapped and clipped. */}
-                        {isTodayDuringWorkHours && (
+                        {isToday && (
                           <span
                             className={`mt-1 inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
                               isRoomInUseNow
@@ -285,36 +337,61 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="relative">
+                    <div className="relative" style={{ minHeight: `${timelineMinHeight}px` }}>
+                      {bandStart > 0 && (
+                        <div
+                          aria-hidden="true"
+                          data-outside-hours-band
+                          className="pointer-events-none absolute inset-y-0 left-0 bg-muted/40"
+                          style={{ width: `${(bandStart / 24) * 100}%` }}
+                        />
+                      )}
+                      {bandEnd < 24 && (
+                        <div
+                          aria-hidden="true"
+                          data-outside-hours-band
+                          className="pointer-events-none absolute inset-y-0 bg-muted/40"
+                          style={{ left: `${(bandEnd / 24) * 100}%`, width: `${((24 - bandEnd) / 24) * 100}%` }}
+                        />
+                      )}
                       <div
                         className="grid h-full"
                         style={{
-                          gridTemplateColumns: `repeat(${hours.length}, minmax(92px, 1fr))`,
+                          gridTemplateColumns: `repeat(${GRID_HOURS.length}, minmax(92px, 1fr))`,
                         }}
                       >
-                        {hours.map((h) => (
-                          <button
-                            key={h}
-                            type="button"
-                            aria-label={`Book ${room.name} at ${formatHour(h)}`}
-                            style={{ scrollMarginLeft: 'var(--rooms-col)' }}
-                            onClick={() =>
-                              onOpenCreateModal({
-                                date: selectedDate,
-                                startHour: h,
-                                roomId: room.id,
-                              })
-                            }
-                            className="group border-r border-border/70 last:border-r-0 h-full min-h-[84px] flex items-center justify-center hover:bg-primary/10 transition-colors duration-150 cursor-pointer"
-                          >
-                            <span className="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-md border border-primary/30 bg-background text-primary flex items-center justify-center shadow-2xs transition-opacity duration-150">
-                              <Plus className="h-3.5 w-3.5" />
-                            </span>
-                          </button>
-                        ))}
+                        {GRID_HOURS.map((h) => {
+                          const slotKey = `${room.id}T${h}`;
+                          return (
+                            <button
+                              key={h}
+                              type="button"
+                              tabIndex={slotKeys.tabIndexFor(slotKey)}
+                              data-slot-key={slotKey}
+                              onFocus={() => slotKeys.onSlotFocus(slotKey)}
+                              aria-label={`Book ${room.name} at ${formatHour(h)}`}
+                              style={{
+                                scrollMarginLeft: 'var(--rooms-col)',
+                                scrollMarginTop: 'var(--cal-sticky-header-height, 48px)',
+                              }}
+                              onClick={() =>
+                                onOpenCreateModal({
+                                  date: selectedDate,
+                                  startHour: h,
+                                  roomId: room.id,
+                                })
+                              }
+                              className="group border-r border-border/70 last:border-r-0 h-full min-h-[84px] flex items-center justify-center hover:bg-primary/10 transition-colors duration-150 cursor-pointer focus-visible:relative focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <span className="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-md border border-primary/30 bg-background text-primary flex items-center justify-center shadow-2xs transition-opacity duration-150">
+                                <Plus className="h-3.5 w-3.5" />
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
 
-                      {isTodayDuringWorkHours && roomsNowLeftPct !== null && (
+                      {isToday && roomsNowLeftPct !== null && (
                         <div
                           style={{ left: `${roomsNowLeftPct}%` }}
                           className="pointer-events-none absolute top-0 bottom-0 z-20 flex flex-col items-center -translate-x-1/2"
@@ -326,30 +403,34 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         </div>
                       )}
 
-                      {bookingsForRoom.map((booking) => {
-                        const clamped = clampEventSlot(
-                          booking.startHour,
-                          booking.durationHours,
-                          workStartHour,
-                          workEndHour
-                        );
-                        const totalHours = Math.max(1, hours.length);
-                        const leftPct =
-                          ((clamped.startHour - workStartHour) / totalHours) * 100;
-                        const widthPct = (clamped.durationHours / totalHours) * 100;
-                        const timeLabel = `${formatHour(booking.startHour)}–${formatHour(
-                          booking.startHour + booking.durationHours
-                        )}`;
+                      {bookingSegments.map(({ booking, segment }, bookingIndex) => {
+                        const layout = stacked[bookingIndex];
+                        const drawnEnd = Math.max(segment.endHour, segment.startHour + 0.5);
+                        const leftPct = (segment.startHour / 24) * 100;
+                        const widthPct = ((drawnEnd - segment.startHour) / 24) * 100;
+                        const topPx = BOOKING_TOP_PAD + layout.row * (BOOKING_ROW_HEIGHT + BOOKING_ROW_GAP);
+                        const timeLabel = formatInstantRange(booking.startAt, booking.endAt, viewerTimeZone);
+                        const bookingStyle = {
+                          left: `calc(${leftPct}% + 4px)`,
+                          width: `calc(${widthPct}% - 8px)`,
+                          top: `${topPx}px`,
+                          height: `${BOOKING_ROW_HEIGHT}px`,
+                          scrollMarginLeft: 'var(--rooms-col)',
+                          scrollMarginTop: 'var(--cal-sticky-header-height, 48px)',
+                        };
 
                         if (booking.title === null || booking.eventId === null) {
                           return (
                             <div
-                              key={`${booking.id}-${booking.startAt}`}
-                              style={{
-                                left: `calc(${leftPct}% + 4px)`,
-                                width: `calc(${widthPct}% - 8px)`,
-                              }}
-                              className="absolute top-2 bottom-2 z-10 rounded-md border border-border bg-muted/75 text-muted-foreground pl-3 pr-2.5 py-1.5 text-left flex flex-col justify-between overflow-hidden"
+                              key={`${booking.id}-${booking.startAt}-${selectedDate}`}
+                              style={bookingStyle}
+                              aria-label={segmentAriaLabel(
+                                `Booked by ${booking.bookedByDisplayName}`,
+                                segment,
+                                booking.startAt,
+                                viewerTimeZone
+                              )}
+                              className="absolute z-10 rounded-md border border-border bg-muted/75 text-muted-foreground pl-3 pr-2.5 py-1.5 text-left flex flex-col justify-between overflow-hidden"
                             >
                               <span className="absolute left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-muted-foreground/45" />
                               <div className="flex items-center gap-1 min-w-0">
@@ -365,22 +446,25 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                           );
                         }
 
-                        const triggerKey = `room-${room.id}-${booking.id}-${booking.startAt}`;
+                        const triggerKey = segmentPopoverKey(
+                          `room-${room.id}-${booking.id}-${booking.startAt}`,
+                          segment,
+                          selectedDate
+                        );
                         const isOpen = selectedEventKey === triggerKey;
                         const existingEvent = events.find((e) => e.id === booking.eventId && e.startAt === booking.startAt);
 
                         return (
                           <Popover.Root
-                            key={`${booking.id}-${booking.startAt}`}
+                            key={`${booking.id}-${booking.startAt}-${selectedDate}`}
                             open={isOpen}
                             onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                           >
                             <Popover.Trigger
-                              style={{
-                                left: `calc(${leftPct}% + 4px)`,
-                                width: `calc(${widthPct}% - 8px)`,
-                              }}
-                              className={`absolute top-2 bottom-2 z-10 rounded-[5px] pl-2.5 pr-2 py-1.5 text-left flex flex-col justify-between overflow-hidden transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] cursor-pointer ${COLOR_STYLES.amber}`}
+                              data-popover-key={triggerKey}
+                              aria-label={segmentAriaLabel(booking.title, segment, booking.startAt, viewerTimeZone)}
+                              style={bookingStyle}
+                              className={`absolute z-10 rounded-[5px] pl-2.5 pr-2 py-1.5 text-left flex flex-col justify-between overflow-hidden transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:z-20 ${COLOR_STYLES.amber}`}
                             >
                               <span
                                 className="absolute inset-y-0 left-0 w-[3px] bg-[var(--ce-bar)]"

@@ -26,6 +26,7 @@ export interface SmartSlotChoice {
 interface SmartSlotArgs {
   orderedCandidates: readonly string[];
   preferredHours: readonly number[];
+  workStartHour: number;
   workEndHour: number;
   ianaTimeZone: string;
   callerBusy: readonly SmartBusyInterval[];
@@ -64,7 +65,8 @@ export function pickSmartSlot(args: SmartSlotArgs): SmartSlotChoice | null {
   const scan = (requireRoom: boolean): SmartSlotChoice | null => {
     for (const dateIso of args.orderedCandidates) {
       for (const h of args.preferredHours) {
-        if (h + 1 > args.workEndHour) continue;
+        // An hour that begins before the working day starts (08:00 for an 08:30 start) is never proposed.
+        if (h < args.workStartHour || h + 1 > args.workEndHour) continue;
         const range = slotRangeMs(dateIso, h, args.ianaTimeZone);
         if (!range) continue;
         const [startMs, endMs] = range;

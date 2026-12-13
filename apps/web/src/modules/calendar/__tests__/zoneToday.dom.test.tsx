@@ -26,9 +26,9 @@ describe('Calendar today in the calendar zone', () => {
       el.className.includes('bg-[var(--cal-today)]')
     );
     expect(badge?.textContent).toBe('11');
-    // 17.5h at 72px per hour from the 09:00 work start: half past five, not the computer's hour.
+    // 17.5h at 72px per hour from midnight: half past five, not the computer's hour.
     const nowLine = [...document.querySelectorAll('div')].find(
-      (el) => (el as HTMLElement).style.top === '612px'
+      (el) => (el as HTMLElement).style.top === '1260px'
     );
     expect(nowLine).toBeTruthy();
   });

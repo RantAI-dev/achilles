@@ -5,31 +5,89 @@ import { occurrenceKey } from './calendarOccurrence';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { achillesConferenceOf } from '../../api/queries/useCalendar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { clampEventSlot, formatHour } from '../../lib/schedule';
+import { formatHour } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CalendarBusyBlock, CalendarViewEvent } from './calendarMappers';
 import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
 import { SeriesMark } from './SeriesMark';
 import { COLOR_BAR, COLOR_STYLES, TONE_BLOCK, TONE_BLOCK_ON, toneClass } from '../../lib/calendarTone';
+import {
+  HOUR_HEIGHT,
+  layoutSegments,
+  segmentAriaLabel,
+  segmentBox,
+  segmentOnDate,
+  segmentPopoverKey,
+  spacedInstantRange,
+  type CalendarSegment,
+  type SegmentRange,
+} from './calendarSegments';
 import { CancelledEventBadge } from './CancelledEventBadge';
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };
 
-const HOUR_HEIGHT = 72;
+function clampedWorkHours(workStartHour: number, workEndHour: number): [number, number] {
+  const start = Math.min(24, Math.max(0, workStartHour));
+  const end = Math.min(24, Math.max(0, workEndHour));
+  return [start, Math.max(start, end)];
+}
+
+/** Shaded bands over the hours outside working hours; they never catch clicks. */
+export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: number }> = ({
+  workStartHour,
+  workEndHour,
+}) => {
+  const [start, end] = clampedWorkHours(workStartHour, workEndHour);
+  return (
+    <>
+      {start > 0 && (
+        <div
+          aria-hidden="true"
+          data-outside-hours-band
+          className="pointer-events-none absolute inset-x-0 top-0 bg-muted/40"
+          style={{ height: `${start * HOUR_HEIGHT}px` }}
+        />
+      )}
+      {end < 24 && (
+        <div
+          aria-hidden="true"
+          data-outside-hours-band
+          className="pointer-events-none absolute inset-x-0 bg-muted/40"
+          style={{ top: `${end * HOUR_HEIGHT}px`, height: `${(24 - end) * HOUR_HEIGHT}px` }}
+        />
+      )}
+    </>
+  );
+};
+
+/** The working-hours tint of a non-working day, kept off the bands so the two never stack. */
+export const WorkingHoursTint: React.FC<{
+  workStartHour: number;
+  workEndHour: number;
+  className?: string;
+}> = ({ workStartHour, workEndHour, className = 'bg-muted/30' }) => {
+  const [start, end] = clampedWorkHours(workStartHour, workEndHour);
+  if (end <= start) return null;
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-x-0 ${className}`}
+      style={{ top: `${start * HOUR_HEIGHT}px`, height: `${(end - start) * HOUR_HEIGHT}px` }}
+    />
+  );
+};
 
 type TimelineEntry =
-  | { kind: 'event'; id: string; startHour: number; durationHours: number; event: CalendarViewEvent }
-  | { kind: 'busy'; id: string; startHour: number; durationHours: number; busy: CalendarBusyBlock };
+  | { kind: 'event'; id: string; segment: CalendarSegment; range: SegmentRange; event: CalendarViewEvent }
+  | { kind: 'busy'; id: string; segment: CalendarSegment; range: SegmentRange; busy: CalendarBusyBlock };
 
 interface CalendarTimelineItemsProps {
   dateIso: string;
   isDayView: boolean;
   events: readonly CalendarViewEvent[];
   busyBlocks: readonly CalendarBusyBlock[];
-  workStartHour: number;
-  workEndHour: number;
-  maxGridHeight: number;
+  timeZone: string;
   roomById: ReadonlyMap<string, RoomResponse>;
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
@@ -41,9 +99,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
   isDayView,
   events,
   busyBlocks,
-  workStartHour,
-  workEndHour,
-  maxGridHeight,
+  timeZone,
   roomById,
   selectedEventKey,
   onSelectEventKey,
@@ -51,70 +107,39 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
 }) => {
   const { getUserById } = useAchilles();
 
-  const dayEntries: TimelineEntry[] = [
-    ...events
-      .filter((ev) => !ev.isAllDay && ev.date === dateIso)
-      .map(
-        (ev): TimelineEntry => ({
-          kind: 'event',
-          id: occurrenceKey(ev),
-          startHour: ev.startHour,
-          durationHours: ev.durationHours,
-          event: ev,
-        })
-      ),
-    ...busyBlocks
-      .filter((b) => b.date === dateIso)
-      .map(
-        (b): TimelineEntry => ({
-          kind: 'busy',
-          id: b.id,
-          startHour: b.startHour,
-          durationHours: b.durationHours,
-          busy: b,
-        })
-      ),
-  ].sort((a, b) => {
-    if (a.startHour !== b.startHour) return a.startHour - b.startHour;
+  const dayEntries: TimelineEntry[] = [];
+  for (const ev of events) {
+    if (ev.isAllDay) continue;
+    const segment = segmentOnDate(ev, dateIso, timeZone);
+    if (segment) dayEntries.push({ kind: 'event', id: occurrenceKey(ev), segment, range: ev, event: ev });
+  }
+  for (const busy of busyBlocks) {
+    const segment = segmentOnDate(busy, dateIso, timeZone);
+    if (segment) dayEntries.push({ kind: 'busy', id: busy.id, segment, range: busy, busy });
+  }
+  dayEntries.sort((a, b) => {
+    if (a.segment.startHour !== b.segment.startHour) return a.segment.startHour - b.segment.startHour;
     return a.kind === 'event' ? -1 : 1;
   });
 
-  const positioned = dayEntries.map((item) => {
-    const startA = item.startHour;
-    const endA = startA + item.durationHours;
-    const overlaps = dayEntries.filter((other) => {
-      const startB = other.startHour;
-      const endB = startB + other.durationHours;
-      return startA < endB && startB < endA;
-    });
-    const colCount = Math.max(1, overlaps.length);
-    const colIdx = Math.max(
-      0,
-      overlaps.findIndex((o) => o.id === item.id)
-    );
-    return { item, colCount, colIdx };
-  });
+  const layouts = layoutSegments(dayEntries.map((entry) => ({ id: entry.id, segment: entry.segment })));
+  const positioned = dayEntries.map((item, index) => ({
+    item,
+    colCount: layouts[index].columns,
+    colIdx: layouts[index].column,
+  }));
 
   return (
     <>
       {positioned.map(({ item, colCount, colIdx }) => {
-        const clampedSlot = clampEventSlot(
-          item.startHour,
-          item.durationHours,
-          workStartHour,
-          workEndHour
-        );
-        const rawTopPx = (clampedSlot.startHour - workStartHour) * HOUR_HEIGHT + 2;
-        const topPx = Math.min(Math.max(2, rawTopPx), maxGridHeight - 28);
-        const availableHeight = Math.max(26, maxGridHeight - topPx - 2);
-        const heightPx = Math.min(
-          Math.max(clampedSlot.durationHours * HOUR_HEIGHT - 4, Math.min(32, availableHeight)),
-          availableHeight
-        );
+        const box = segmentBox(item.segment);
+        const topPx = box.topPx;
+        const heightPx = box.heightPx;
         const isShortCard = isDayView ? heightPx < 52 : heightPx < 48;
         const isMultiHourDay = isDayView && heightPx >= 104;
-        const triggerKey = `${isDayView ? 'day' : 'week'}-${item.id}`;
+        const triggerKey = segmentPopoverKey(`${isDayView ? 'day' : 'week'}-${item.id}`, item.segment, dateIso);
         const isOpen = selectedEventKey === triggerKey;
+        const spacedRange = spacedInstantRange(item.range.startAt, item.range.endAt, timeZone);
 
         const widthPct = 100 / colCount;
         const leftStyle = colCount > 1 ? `calc(${colIdx * widthPct}% + 4px)` : '6px';
@@ -127,6 +152,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
         const cancelled = ev ? isCancelledEvent(ev) : false;
         const hasConference = ev && !cancelled ? achillesConferenceOf(ev.conference) !== null : false;
         const displayTitle = busy ? `Busy · ${busy.ownerDisplayName}` : ev!.title;
+        const ariaLabel = segmentAriaLabel(displayTitle, item.segment, item.range.startAt, timeZone);
         const titleNode = (
           <span className="flex min-w-0 flex-1 items-center gap-1">
             {ev && <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />}
@@ -141,19 +167,22 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
 
         return (
           <Popover.Root
-            key={item.id}
+            key={triggerKey}
             open={isOpen}
             onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
           >
             <Popover.Trigger
+              data-popover-key={triggerKey}
+              aria-label={ariaLabel}
               style={{
                 top: `${topPx}px`,
                 height: `${heightPx}px`,
                 left: leftStyle,
                 width: widthStyle,
+                scrollMarginTop: 'var(--cal-sticky-header-height, 64px)',
               }}
               onClick={(e) => e.stopPropagation()}
-              className={`@container absolute z-10 rounded-[5px] pl-2.5 pr-2 text-left transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer ${
+              className={`@container absolute z-10 rounded-[5px] pl-2.5 pr-2 text-left transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:z-20 ${
                 isShortCard ? 'py-0.5' : isDayView && !isMultiHourDay ? 'py-1' : 'py-1.5'
               } ${
                 isBusyOnly
@@ -172,8 +201,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                   <div className="h-full flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
-                        {formatHour(item.startHour)} –{' '}
-                        {formatHour(item.startHour + item.durationHours)}
+                        {spacedRange}
                       </span>
                       <span className="flex min-w-0 flex-1 items-center gap-1 text-xs font-semibold leading-none">
                         {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
@@ -198,8 +226,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[11px] opacity-75 tabular-nums leading-none">
-                            {formatHour(item.startHour)} –{' '}
-                            {formatHour(item.startHour + item.durationHours)}
+                            {spacedRange}
                           </span>
                           {ev && hasConference && (
                             <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none">
@@ -271,8 +298,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[11px] opacity-75 tabular-nums leading-none shrink-0">
-                          {formatHour(item.startHour)} –{' '}
-                          {formatHour(item.startHour + item.durationHours)}
+                          {spacedRange}
                         </span>
                         {ev && hasConference && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none shrink-0">
@@ -302,7 +328,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     {titleNode}
                   </span>
                   <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
-                    {formatHour(item.startHour)}
+                    {formatHour(item.segment.startHour)}
                   </span>
                 </div>
               ) : (
@@ -315,7 +341,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5 text-[11px] opacity-75 truncate tabular-nums leading-tight">
-                      <span className="shrink-0">{formatHour(item.startHour)}</span>
+                      <span className="shrink-0">{formatHour(item.segment.startHour)}</span>
                       {ev && room ? (
                         <span className="inline-flex items-center gap-1 truncate ">
                           <span>·</span>
@@ -337,7 +363,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
               <Popover.Positioner side="right" sideOffset={8} align="start" className="z-40">
                 <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
                   {busy ? (
-                    <BusyPopoverBody busy={busy} />
+                    <BusyPopoverBody busy={busy} viewerTimeZone={timeZone} />
                   ) : (
                     <EventPopoverBody
                       event={ev!}
