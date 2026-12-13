@@ -16,6 +16,7 @@ import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { CalendarModule } from '../CalendarModule';
 
 export const TITLE = 'Vendor contract review';
+const MODULES = ['calendar', 'calendar.settings', 'calendar.recurrence', 'contacts', 'teams', 'chat'];
 export const UTC: TimezoneId = 'UTC (GMT+0)';
 
 function check(ok: boolean, message: string): void {
@@ -44,7 +45,7 @@ export interface Desk {
 }
 
 export async function demoDesk(): Promise<Desk> {
-  const demoFetch = createDemoFetchWithStore(new DemoStore());
+  const demoFetch = createDemoFetchWithStore(new DemoStore(), { capabilities: MODULES });
   demoFetch.setActingUser(usersFixture.find((u) => u.email === 'alex@rantai.test')!.id);
   const sent: Sent[] = [];
 
@@ -85,7 +86,7 @@ export async function demoDesk(): Promise<Desk> {
       };
       const runtime = createAppRuntime(API_ONLY, null, {
         fetch,
-        migrated: ['calendar', 'calendar.settings', 'calendar.recurrence', 'contacts', 'teams', 'chat'],
+        migrated: MODULES,
       });
       render(
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
