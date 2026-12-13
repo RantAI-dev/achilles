@@ -538,3 +538,147 @@ async fn kick_and_deny_races_in_both_commit_orders() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn send_blocked_on_org_members_across_close_and_rejoin_never_lands_in_next_session() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = Arc::new(make_service(
+        db.pool.clone(),
+        Some(media as Arc<dyn MediaPlane>),
+    ));
+    let host_c = caller(org, host, OrgRole::Member);
+    let alice_c = caller(org, alice, OrgRole::Member);
+
+    let mid = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Session Boundary Race".to_owned(),
+                participant_ids: vec![alice.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap()
+        .meeting
+        .id;
+
+    // 1. Live in session 1 at request start -> closed and rejoined into session 2 while blocked -> MeetingNotLive.
+    svc.join_meeting(&host_c, mid).await.unwrap();
+    {
+        let mut lock_tx = db.pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut lock_tx).await;
+        sqlx::query("SELECT id FROM org_members WHERE org_id = $1 AND user_id = $2 FOR UPDATE")
+            .bind(org)
+            .bind(alice)
+            .fetch_one(&mut *lock_tx)
+            .await
+            .unwrap();
+
+        let send_task = {
+            let svc = Arc::clone(&svc);
+            let c = alice_c.clone();
+            tokio::spawn(async move {
+                svc.send_meeting_message(&c, mid, send_input("from session 1", "k-s1-reopen"))
+                    .await
+            })
+        };
+
+        wait_for_blocked(&db.pool, holder_pid).await;
+        assert!(
+            !send_task.is_finished(),
+            "send returned while sender org_members row was locked FOR UPDATE"
+        );
+
+        // Neither end_meeting nor join_meeting locks alice's org_members row.
+        svc.end_meeting(&host_c, mid).await.unwrap();
+        svc.join_meeting(&host_c, mid).await.unwrap();
+
+        lock_tx.commit().await.unwrap();
+
+        let err = send_task.await.unwrap().unwrap_err();
+        assert!(matches!(err, MeetingError::MeetingNotLive), "{err:?}");
+    }
+
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM meeting_messages WHERE meeting_id = $1")
+            .bind(mid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+
+    // Next send succeeds in session 2.
+    let s2_msg = svc
+        .send_meeting_message(&alice_c, mid, send_input("in session 2", "k-s2-ok"))
+        .await
+        .unwrap();
+    assert_eq!(s2_msg.session_number, 2);
+    assert_eq!(s2_msg.seq, 1);
+
+    // 2. Idle at request start -> joined into session 3 while blocked -> MeetingNotLive.
+    svc.end_meeting(&host_c, mid).await.unwrap();
+    {
+        let mut lock_tx = db.pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut lock_tx).await;
+        sqlx::query("SELECT id FROM org_members WHERE org_id = $1 AND user_id = $2 FOR UPDATE")
+            .bind(org)
+            .bind(alice)
+            .fetch_one(&mut *lock_tx)
+            .await
+            .unwrap();
+
+        let send_task = {
+            let svc = Arc::clone(&svc);
+            let c = alice_c.clone();
+            tokio::spawn(async move {
+                svc.send_meeting_message(&c, mid, send_input("started idle", "k-idle-to-s3"))
+                    .await
+            })
+        };
+
+        wait_for_blocked(&db.pool, holder_pid).await;
+        svc.join_meeting(&host_c, mid).await.unwrap();
+        lock_tx.commit().await.unwrap();
+
+        let err = send_task.await.unwrap().unwrap_err();
+        assert!(matches!(err, MeetingError::MeetingNotLive), "{err:?}");
+    }
+
+    // 3. Idempotency replay still returns the stored message across close and rejoin.
+    {
+        let mut lock_tx = db.pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut lock_tx).await;
+        sqlx::query("SELECT id FROM org_members WHERE org_id = $1 AND user_id = $2 FOR UPDATE")
+            .bind(org)
+            .bind(alice)
+            .fetch_one(&mut *lock_tx)
+            .await
+            .unwrap();
+
+        let replay_task = {
+            let svc = Arc::clone(&svc);
+            let c = alice_c.clone();
+            tokio::spawn(async move {
+                svc.send_meeting_message(&c, mid, send_input("in session 2", "k-s2-ok"))
+                    .await
+            })
+        };
+
+        wait_for_blocked(&db.pool, holder_pid).await;
+        svc.end_meeting(&host_c, mid).await.unwrap();
+        svc.join_meeting(&host_c, mid).await.unwrap();
+        lock_tx.commit().await.unwrap();
+
+        let replayed = replay_task.await.unwrap().unwrap();
+        assert_eq!(replayed, s2_msg);
+    }
+
+    db.finish().await;
+}
