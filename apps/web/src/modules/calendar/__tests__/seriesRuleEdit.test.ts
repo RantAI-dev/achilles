@@ -1,10 +1,11 @@
-// Table tests for the plan's rules 4 to 9 and the UNTIL reading of rule 6, against the pure
-// functions the form resolves each scope with. January 2027: the 4th is a Monday, the 7th a
-// Thursday, the 11th a Monday, the 12th a Tuesday, the 17th a Sunday.
+// Table tests for day parts, the rule end, UNTIL reading in the series zone, moving the scope
+// start onto a chosen weekday, the opening state, touching one part, and the monthly sentence,
+// against the pure functions the form resolves each scope with. January 2027: the 4th is a
+// Monday, the 7th a Thursday, the 11th a Monday, the 12th a Tuesday, the 17th a Sunday.
 import { describe, expect, it } from 'bun:test';
 import type { SeriesStart } from '../../../lib/rrule';
 import { baseWeekdaysFor, chosenWeekdaysOf, monthlySentence, ruleForScope, startOnRuleDay, storedEndOf, touchedPartsOf, untilDisplayDate, EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
-import { scopedStartForScope } from '../scopedPatch';
+import { scopedSave } from './scopedSave';
 
 const timed = (date: string, zone = 'UTC', time = '10:00:00'): SeriesStart => ({ kind: 'timed', startLocal: `${date}T${time}`, timeZone: zone, durationMinutes: 60 });
 const allDay = (date: string, end = date): SeriesStart => ({ kind: 'allDay', startOn: date, endOn: end });
@@ -33,7 +34,7 @@ function sentRule(result: ReturnType<typeof ruleForScope>): string {
   return result.rule;
 }
 
-describe('rule 4: day parts', () => {
+describe('day parts', () => {
   const kept: [string, string, SeriesStart, string][] = [
     ['an ordinal such as 2TU', 'FREQ=MONTHLY;BYDAY=2TU;COUNT=10', timed('2027-01-12'), 'FREQ=MONTHLY;INTERVAL=2;BYDAY=2TU;COUNT=10'],
     ['several month days', 'FREQ=MONTHLY;BYMONTHDAY=10,20;COUNT=10', timed('2027-01-10'), 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=10,20;COUNT=10'],
@@ -113,7 +114,7 @@ describe('rule 4: day parts', () => {
   }
 });
 
-describe('rule 5: the end', () => {
+describe('the end of the rule', () => {
   it('COUNT untouched: "all" keeps the count, "following" recounts the tail (10 opened on the 4th gives 7)', () => {
     const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=10';
     const master = timed('2026-12-07');
@@ -174,7 +175,7 @@ describe('rule 5: the end', () => {
   });
 });
 
-describe('rule 6: UNTIL is read in the series zone', () => {
+describe('UNTIL is read in the series zone', () => {
   const jakarta8 = timed('2026-12-07', 'Asia/Jakarta', '08:00:00');
   const cases: [string, string, string, SeriesStart][] = [
     ['at the start time', 'FREQ=WEEKLY;UNTIL=20270104T010000Z', '2027-01-04', jakarta8],
@@ -200,7 +201,7 @@ describe('rule 6: UNTIL is read in the series zone', () => {
   });
 });
 
-describe('rule 7: the scope start moves onto a chosen weekday', () => {
+describe('the scope start moves onto a chosen weekday', () => {
   it('Thursday changed to Friday: the following (and all) start moves to Friday', () => {
     expect(startOnRuleDay({ start: timed('2027-01-07'), weekdays: [5], apply: true })).toEqual(timed('2027-01-08'));
   });
@@ -216,38 +217,35 @@ describe('rule 7: the scope start moves onto a chosen weekday', () => {
   });
 
   it('weekdays touched and the adjustment refuses: "all" starts on the master Monday (whole weeks fallback)', () => {
-    const start = scopedStartForScope({
+    const start = scopedSave({
+      body: { title: 'Design review', startLocal: '2027-01-11T10:00:00', timeZone: 'UTC', durationMinutes: 60 },
+      row: { id: 'master', seriesId: 'master', rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', recurrenceInstanceStart: '2027-01-07T10:00:00.000Z' },
       scope: 'all',
-      formStart: timed('2027-01-11'),
       occurrenceStart: timed('2027-01-07'),
       masterStart: timed('2027-01-04'),
-      movedInstance: null,
       startTouched: true,
-      ruleChanged: true,
       storedRule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6',
       edits: edits({ removedWeekdays: [4] }),
-      changedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
-    });
+    }).resolution.start;
     expect(start).toEqual(timed('2027-01-04'));
   });
 
   it('a Sunday rule from a Los Angeles form starts Sunday 10:00 in Jakarta', () => {
-    const start = scopedStartForScope({
+    const start = scopedSave({
+      body: { title: 'Design review', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
+      row: { id: 'master', seriesId: 'master', rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: '2027-01-11T03:00:00.000Z' },
       scope: 'following',
-      formStart: { kind: 'timed', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
       occurrenceStart: timed('2027-01-11', 'Asia/Jakarta'),
       masterStart: timed('2027-01-04', 'Asia/Jakarta'),
-      movedInstance: null,
-      startTouched: false,
-      ruleChanged: true,
-      changedRule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
-    });
+      storedRule: 'FREQ=WEEKLY;COUNT=6',
+      edits: edits({ addedWeekdays: [7], removedWeekdays: [1], end: { kind: 'count', count: 4 } }),
+    }).resolution.start;
     expect(start).toEqual(timed('2027-01-17', 'Asia/Jakarta'));
   });
 });
 
-describe('rules 8 and 9: the opening state and touching one part', () => {
-  it('rule 8: a daily series moved Mon to Tue and made weekly carries Tuesday, with no master consulted for the chips', () => {
+describe('the opening state and touching one part', () => {
+  it('a daily series moved Mon to Tue and made weekly carries Tuesday, with no master consulted for the chips', () => {
     const stored = 'FREQ=DAILY;COUNT=20';
     const occ = timed('2027-01-11');
     const tue = timed('2027-01-12');
@@ -259,13 +257,13 @@ describe('rules 8 and 9: the opening state and touching one part', () => {
     }))).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=13');
   });
 
-  it('rule 9: after the date moves Monday to Tuesday the base chips show Tuesday', () => {
+  it('after the date moves Monday to Tuesday the base chips show Tuesday', () => {
     expect(baseWeekdaysFor({
       storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5', occurrenceStart: timed('2026-12-14'), formStart: timed('2026-12-15'),
     })).toEqual([2]);
   });
 
-  it('rule 9: a typed count sends the same body whether typed before or after the move (same edits, moved basis)', () => {
+  it('a typed count sends the same body whether typed before or after the move (same edits, moved basis)', () => {
     const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=5';
     expect(sentRule(ruleFor({
       storedRule: stored, edits: edits({ end: { kind: 'count', count: 2 } }), scope: 'following', scopeStart: timed('2026-12-15'),
@@ -274,7 +272,7 @@ describe('rules 8 and 9: the opening state and touching one part', () => {
     }))).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=2');
   });
 
-  it('rule 9: MO,TH with Wednesday added and Thursday moved to Friday sends MO,WE,FR in either order', () => {
+  it('MO,TH with Wednesday added and Thursday moved to Friday sends MO,WE,FR in either order', () => {
     const stored = 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6';
     const occ = timed('2026-12-10');
     const fri = timed('2026-12-11');
@@ -290,7 +288,7 @@ describe('rules 8 and 9: the opening state and touching one part', () => {
     }))).toBe('FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=5');
   });
 
-  it('rule 9: date moved Monday to Tuesday, then Monday picked and Tuesday cleared keeps Monday', () => {
+  it('date moved Monday to Tuesday, then Monday picked and Tuesday cleared keeps Monday', () => {
     const base = [2];
     const chosen = chosenWeekdaysOf(edits({ addedWeekdays: [1], removedWeekdays: [2] }), base);
     expect(chosen).toEqual([1]);
@@ -302,7 +300,7 @@ describe('rules 8 and 9: the opening state and touching one part', () => {
     expect(startOnRuleDay({ start: timed('2026-12-15'), weekdays: chosen, apply: touched.weekdays })).toEqual(timed('2026-12-21'));
   });
 
-  it('rule 9: choosing Weekly, toggling a day and going back to the stored monthly leaves nothing touched', () => {
+  it('choosing Weekly, toggling a day and going back to the stored monthly leaves nothing touched', () => {
     const touched = touchedPartsOf({
       storedRule: 'FREQ=MONTHLY;BYMONTHDAY=7;COUNT=4',
       edits: edits({ freq: 'monthly', addedWeekdays: [5] }),
@@ -315,7 +313,7 @@ describe('rules 8 and 9: the opening state and touching one part', () => {
   });
 });
 
-describe('rule 12: the monthly sentence', () => {
+describe('the monthly sentence', () => {
   const cases: [string, string, string][] = [
     ['FREQ=MONTHLY;BYDAY=2TU;COUNT=10', 'monthly', 'Repeats on the second Tuesday of the month.'],
     ['FREQ=MONTHLY;BYMONTHDAY=10,20;COUNT=10', 'monthly', 'Repeats on day 10 and 20 of the month.'],

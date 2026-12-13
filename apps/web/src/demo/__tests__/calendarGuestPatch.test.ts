@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import calendarFixture from '../fixtures/calendar.json';
 import usersFixture from '../fixtures/users.json';
 import type { EventResponse } from '../../api/clients/calendar';
-import { scopedPatchRequest } from '../../modules/calendar/scopedPatch';
+import { scopedSave } from '../../modules/calendar/__tests__/scopedSave';
 import type { CalendarEventRecord } from '../calendarStore';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
@@ -1116,16 +1116,14 @@ describe('a member editing a booked event is unaffected', () => {
     const masterRes = await call(world.fetch, world.alex, 'GET', `/v1/calendar/events/${masterId}`);
     expect(masterRes.status).toBe(200);
     const master = (await masterRes.json()) as EventResponse;
-    const scoped = scopedPatchRequest({
+    const scoped = scopedSave({
       body: { title: 'Platform standup', layer: 'personal', roomId: ROOM_ID, attendeeIds: [JORDAN.id], teamId: null, isAllDay: false, startLocal: '2027-02-01T12:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 90 },
       row: { id: masterId, seriesId: null, rrule: master.rrule, recurrenceInstanceStart: K[4] },
       scope: 'all',
-      rule: null,
-      ruleChanged: false,
       master,
       startTouched: true,
       occurrenceStart: { kind: 'timed', startLocal: '2027-02-01T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 },
-    });
+    }).request;
     expect(scoped?.body).toMatchObject({ editScope: 'all', startLocal: '2027-01-04T12:00:00', durationMinutes: 90 });
     const res = await call(world.fetch, world.alex, 'PATCH', `/v1/calendar/events/${scoped!.id}`, scoped!.body);
     expect(res.status).toBe(200);
