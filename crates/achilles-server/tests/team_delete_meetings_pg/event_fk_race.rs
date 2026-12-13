@@ -35,42 +35,12 @@ impl TeamEventsRemoval<PgConnection> for PausingRemoval {
             let entered = self.entered.lock().expect("entered lock").take();
             if let Some(tx) = entered {
                 let _ = tx.send(holder_pid);
-                wait_for_lock_waiter(&self.pool, holder_pid).await;
+                let mut observer = self.pool.acquire().await.unwrap();
+                let observer_pid = backend_pid(&mut observer).await;
+                wait_for_blocked(&mut observer, holder_pid, &[holder_pid, observer_pid]).await;
             }
             self.inner.remove_team_events(conn, org_id, team_id).await
         })
-    }
-}
-
-async fn wait_for_lock_waiter(pool: &PgPool, holder_pid: i32) {
-    let mut observer = pool.acquire().await.unwrap();
-    let observer_pid = backend_pid(&mut observer).await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        let waiting: Vec<(i32, Vec<i32>)> = sqlx::query_as(
-            "SELECT blocked.pid, pg_blocking_pids(blocked.pid) \
-             FROM pg_stat_activity blocked \
-             WHERE blocked.datname = current_database() \
-               AND blocked.wait_event_type = 'Lock' \
-               AND blocked.pid <> $1 \
-               AND blocked.pid <> $2",
-        )
-        .bind(holder_pid)
-        .bind(observer_pid)
-        .fetch_all(&mut *observer)
-        .await
-        .unwrap();
-        if waiting
-            .iter()
-            .any(|(_, blockers)| blockers.contains(&holder_pid))
-        {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for calendar write lock wait on holder_pid={holder_pid}; waits={waiting:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
