@@ -2,12 +2,13 @@
 
 use sqlx::{PgPool, Postgres, Transaction};
 
-/// Ends each single lock wait of the transaction after 5 s with SQLSTATE 55P03. A waiter can spend
-/// one wait on the row's queue and another on its holder, so one row can take almost 10 s.
+/// Ends each single lock wait of the transaction after 5 s with SQLSTATE 55P03. It does not limit the
+/// whole request: one row can take a wait for its queue and one for its holder, and every time a
+/// holder updated the row the waiters start over on the new version with a fresh 5 s.
 ///
-/// With every connection waiting for one row, the last save waits for (pool size - 2) others, so
-/// saves fail only when each holds the row longer than 5 s / (pool size - 2): 625 ms at the default
-/// 10 (`ACHILLES_DB_MAX_CONNECTIONS`). Keep it above PostgreSQL's 1 s `deadlock_timeout`, or a
+/// With every connection waiting for one row that is only locked, the last save waits for (pool size
+/// - 2) others, so saves fail only when each holds the row longer than 5 s / (pool size - 2): 625 ms
+/// at the default 10 (`ACHILLES_DB_MAX_CONNECTIONS`). Keep it above PostgreSQL's 1 s `deadlock_timeout`, or a
 /// deadlock would surface as a lock timeout and never be retried.
 const BEGIN_REQUEST: &str = "BEGIN; SET LOCAL lock_timeout = '5s'";
 
