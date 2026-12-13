@@ -64,12 +64,13 @@ pub struct LoginLimiter {
 /// Seconds until the window ends and the key may try again.
 pub type RetryAfterSeconds = u64;
 
-/// Proof of one counted attempt: the window its IP failure was counted in. A success gives the
-/// attempt back only to that same window, so a refund never lands in a later window or in an
-/// entry that was evicted and recreated.
+/// Proof of one counted attempt: the windows its IP and optional email failures were counted in.
+/// A refund returns the attempt only to those same windows, so it never lands in a later window
+/// or in an entry that was evicted and recreated.
 #[derive(Clone, Copy, Debug)]
 pub struct Attempt {
     ip_window: Instant,
+    email_window: Option<Instant>,
 }
 
 impl Default for LoginLimiter {
@@ -113,8 +114,11 @@ impl LoginLimiter {
             return Err(seconds);
         }
         let ip_window = count(&mut entries, ip_key, now, self.max_keys);
-        count(&mut entries, email_key, now, self.max_keys);
-        Ok(Attempt { ip_window })
+        let email_window = count(&mut entries, email_key, now, self.max_keys);
+        Ok(Attempt {
+            ip_window,
+            email_window: Some(email_window),
+        })
     }
 
     /// One one-time-token use (invite acceptance, reset confirmation) for `ip`, checked and counted
@@ -130,7 +134,10 @@ impl LoginLimiter {
             return Err(seconds);
         }
         let ip_window = count(&mut entries, ip_key, now, self.max_keys);
-        Ok(Attempt { ip_window })
+        Ok(Attempt {
+            ip_window,
+            email_window: None,
+        })
     }
 
     /// One invite resend for `user_id`, checked and counted under one lock. Blocked attempts are
@@ -154,13 +161,24 @@ impl LoginLimiter {
     pub fn login_succeeded(&self, ip: IpAddr, email: &EmailKey, attempt: Attempt) {
         let mut entries = self.lock();
         entries.remove(&Key::Email(*email));
-        give_back(&mut entries, Key::Ip(ip), attempt);
+        give_back(&mut entries, Key::Ip(ip), attempt.ip_window);
+    }
+
+    /// Refunds a login attempt that could not be judged because the database was busy: decrements
+    /// both the IP and email counters by one in their recorded windows without wiping earlier
+    /// email failures.
+    pub fn login_not_judged(&self, ip: IpAddr, email: &EmailKey, attempt: Attempt) {
+        let mut entries = self.lock();
+        give_back(&mut entries, Key::Ip(ip), attempt.ip_window);
+        if let Some(email_window) = attempt.email_window {
+            give_back(&mut entries, Key::Email(*email), email_window);
+        }
     }
 
     /// A successful token use gives back the one IP attempt it took.
     pub fn token_use_succeeded(&self, ip: IpAddr, attempt: Attempt) {
         let mut entries = self.lock();
-        give_back(&mut entries, Key::Ip(ip), attempt);
+        give_back(&mut entries, Key::Ip(ip), attempt.ip_window);
     }
 
     fn lock(&self) -> MutexGuard<'_, Buckets<Key>> {
@@ -211,13 +229,13 @@ fn count(entries: &mut Buckets<Key>, key: Key, now: Instant, max_keys: usize) ->
     }
 }
 
-/// Gives back one attempt for `key`: decrements, never below zero, and a key left at zero is
-/// dropped so a refunded limiter holds no residue.
-fn give_back(entries: &mut Buckets<Key>, key: Key, attempt: Attempt) {
+/// Gives back one attempt for `key` in `window`: decrements, never below zero, and a key left at
+/// zero is dropped so a refunded limiter holds no residue.
+fn give_back(entries: &mut Buckets<Key>, key: Key, window: Instant) {
     let Some(entry) = entries.get(&key) else {
         return;
     };
-    if entry.window_start != attempt.ip_window {
+    if entry.window_start != window {
         return;
     }
     let remaining = entry.failures.saturating_sub(1);
@@ -623,5 +641,48 @@ mod tests {
         limiter
             .attempt_invite_resend(target, start + WINDOW)
             .expect("window end resets the limiter");
+    }
+
+    #[test]
+    fn login_not_judged_preserves_prior_email_failures_and_respects_windows() {
+        let limiter = LoginLimiter::new();
+        let start = Instant::now();
+        let ip = addr("203.0.113.9");
+        let email = EmailKey::of("ada@example.test");
+
+        for _ in 0..9 {
+            limiter.attempt_login(ip, &email, start).expect("counted");
+        }
+        let busy_attempt = limiter.attempt_login(ip, &email, start).expect("10th slot");
+        limiter.login_not_judged(ip, &email, busy_attempt);
+        assert_eq!(limiter.failure_count(Key::Email(email), start), 9);
+        assert_eq!(limiter.failure_count(Key::Ip(ip), start), 9);
+
+        limiter
+            .attempt_login(ip, &email, start)
+            .expect("10th failure still allowed");
+        assert!(limiter.attempt_login(ip, &email, start).is_err());
+
+        // Ten busy attempts on a fresh email never lock it out.
+        let fresh = EmailKey::of("grace@example.test");
+        for _ in 0..EMAIL_LIMIT {
+            let attempt = limiter.attempt_login(ip, &fresh, start).expect("allowed");
+            limiter.login_not_judged(ip, &fresh, attempt);
+        }
+        assert_eq!(limiter.failure_count(Key::Email(fresh), start), 0);
+        limiter
+            .attempt_login(ip, &fresh, start)
+            .expect("not locked out after busy attempts");
+
+        // A refund from an expired window never decrements a newer window.
+        let old = limiter
+            .attempt_login(ip, &fresh, start)
+            .expect("old window");
+        let next = start + WINDOW + Duration::from_secs(1);
+        let before_ip = limiter.failure_count(Key::Ip(ip), next);
+        limiter.attempt_login(ip, &fresh, next).expect("new window");
+        limiter.login_not_judged(ip, &fresh, old);
+        assert_eq!(limiter.failure_count(Key::Email(fresh), next), 1);
+        assert_eq!(limiter.failure_count(Key::Ip(ip), next), before_ip + 1);
     }
 }

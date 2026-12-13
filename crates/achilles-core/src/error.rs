@@ -11,6 +11,13 @@ pub fn is_lock_timeout(cause: &str) -> bool {
     cause.contains("canceling statement due to lock timeout")
 }
 
+/// Says whether an internal cause text is an SQLx connection pool acquire timeout. Matched on the
+/// cause text because many error types pass the cause on as a string.
+#[must_use]
+pub fn is_pool_timeout(cause: &str) -> bool {
+    cause.contains("pool timed out while waiting for an open connection")
+}
+
 /// Validation error for a single request field or parameter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -67,9 +74,9 @@ impl ApiError {
     #[must_use]
     pub fn with_cause(mut self, cause: impl fmt::Display) -> Self {
         let text = cause.to_string();
-        // A lock timeout is a busy server, not a bug, so it answers 503; a server with a
-        // translated lc_messages answers 500.
-        if self.code == ErrorCode::Internal && is_lock_timeout(&text) {
+        // A lock timeout or pool acquire timeout is a busy server, not a bug, so it answers 503;
+        // a server with a translated lc_messages answers 500 for lock timeouts.
+        if self.code == ErrorCode::Internal && (is_lock_timeout(&text) || is_pool_timeout(&text)) {
             self.code = ErrorCode::Unavailable;
             self.retry_after = Some(5);
         }
@@ -196,7 +203,6 @@ mod tests {
             "error returned from database: canceling statement due to statement timeout",
             "error returned from database: deadlock detected",
             "error returned from database: could not obtain lock on row in relation \"users\"",
-            "pool timed out while waiting for an open connection",
         ] {
             let err = ApiError::new(ErrorCode::Internal).with_cause(text);
             assert_eq!(err.code(), ErrorCode::Internal, "{text}");
@@ -221,6 +227,46 @@ mod tests {
     #[test]
     fn a_non_internal_code_keeps_its_code_on_a_lock_timeout_cause() {
         let text = "error returned from database: canceling statement due to lock timeout";
+        let err = ApiError::new(ErrorCode::Conflict).with_cause(text);
+        assert_eq!(err.code(), ErrorCode::Conflict);
+        assert_eq!(err.status(), 409);
+        assert_eq!(err.retry_after(), None);
+        assert_eq!(err.cause(), Some(text));
+    }
+
+    #[test]
+    fn an_internal_pool_timeout_becomes_unavailable_and_keeps_its_cause() {
+        for text in [
+            "pool timed out while waiting for an open connection",
+            "permission storage failed: pool timed out while waiting for an open connection",
+        ] {
+            let err = ApiError::new(ErrorCode::Internal).with_cause(text);
+            assert_eq!(err.code(), ErrorCode::Unavailable, "{text}");
+            assert_eq!(err.status(), 503, "{text}");
+            assert_eq!(err.retry_after(), Some(5), "{text}");
+            assert_eq!(err.cause(), Some(text), "{text}");
+            assert_eq!(err.public_message(), ErrorCode::Unavailable.message());
+        }
+    }
+
+    #[test]
+    fn is_pool_timeout_matches_only_the_pool_timeout_text() {
+        assert!(is_pool_timeout(
+            "pool timed out while waiting for an open connection"
+        ));
+        assert!(!is_pool_timeout(
+            "error returned from database: canceling statement due to statement timeout"
+        ));
+        assert!(!is_pool_timeout(
+            "error returned from database: canceling statement due to lock timeout"
+        ));
+        assert!(!is_pool_timeout("deadlock detected"));
+        assert!(!is_pool_timeout(""));
+    }
+
+    #[test]
+    fn a_non_internal_code_keeps_its_code_on_a_pool_timeout_cause() {
+        let text = "pool timed out while waiting for an open connection";
         let err = ApiError::new(ErrorCode::Conflict).with_cause(text);
         assert_eq!(err.code(), ErrorCode::Conflict);
         assert_eq!(err.status(), 409);

@@ -32,6 +32,21 @@ pub enum AuthError {
     Database(#[from] sqlx::Error),
 }
 
+impl AuthError {
+    /// Whether this failure means the database is temporarily busy (lock or pool timeout).
+    #[must_use]
+    pub(crate) fn is_busy(&self) -> bool {
+        match self {
+            Self::Database(err) => {
+                let text = err.to_string();
+                achilles_core::error::is_lock_timeout(&text)
+                    || achilles_core::error::is_pool_timeout(&text)
+            }
+            _ => false,
+        }
+    }
+}
+
 impl From<AuthError> for ApiError {
     fn from(err: AuthError) -> Self {
         match err {
@@ -116,5 +131,21 @@ mod tests {
         let api = ApiError::from(AuthError::Unauthenticated);
         assert_eq!(api.public_message(), ErrorCode::Unauthenticated.message());
         assert_eq!(api.cause(), None);
+    }
+
+    #[test]
+    fn busy_errors_detect_pool_timeout_and_map_to_503() {
+        assert!(achilles_core::error::is_pool_timeout(
+            &sqlx::Error::PoolTimedOut.to_string()
+        ));
+        let busy = AuthError::Database(sqlx::Error::PoolTimedOut);
+        assert!(busy.is_busy());
+        let api = ApiError::from(busy);
+        assert_eq!(api.code(), ErrorCode::Unavailable);
+        assert_eq!(api.status(), 503);
+        assert_eq!(api.retry_after(), Some(5));
+
+        assert!(!AuthError::Unauthenticated.is_busy());
+        assert!(!AuthError::Database(sqlx::Error::RowNotFound).is_busy());
     }
 }
