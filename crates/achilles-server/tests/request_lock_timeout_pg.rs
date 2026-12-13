@@ -7,6 +7,8 @@
 
 #[path = "request_lock_timeout_pg/fixtures.rs"]
 mod fixtures;
+#[path = "request_lock_timeout_pg/pool_timeout.rs"]
+mod pool_timeout;
 #[path = "request_lock_timeout_pg/support.rs"]
 mod support;
 
