@@ -161,7 +161,7 @@ export function displayStateOf(args: {
 }
 
 export type RuleForScope =
-  | { kind: 'rule'; rule: string; recountPending: boolean }
+  | { kind: 'rule'; rule: string }
   | { kind: 'none' }
   | { kind: 'refuse'; message: string };
 
@@ -181,20 +181,20 @@ function recountFollowing(args: {
   storedRule: string;
   masterStart: SeriesStart | null;
   instanceKey: string | null;
-}): RuleForScope | { parts: Map<string, string>; recountPending: boolean } {
+}): RuleForScope | { parts: Map<string, string> } {
   const countRaw = ruleParts(args.storedRule).get('COUNT');
-  if (countRaw === undefined) return { parts: args.parts, recountPending: false };
+  if (countRaw === undefined) return { parts: args.parts };
   if (args.masterStart === null || args.instanceKey === null) {
     // Without the master the tail cannot be recounted yet; the count stays as a placeholder
     // so the rule can still be judged from the opened occurrence.
-    return { parts: args.parts, recountPending: true };
+    return { parts: args.parts };
   }
   const before = occurrencesBefore(args.storedRule, args.masterStart, args.instanceKey);
-  if (before === null) return { parts: args.parts, recountPending: false };
+  if (before === null) return { parts: args.parts };
   const remaining = Number(countRaw) - before;
   if (!Number.isInteger(remaining) || remaining < 1) return { kind: 'refuse', message: REFUSE_MESSAGE };
   args.parts.set('COUNT', String(remaining));
-  return { parts: args.parts, recountPending: false };
+  return { parts: args.parts };
 }
 
 /**
@@ -225,10 +225,10 @@ export function ruleForScope(args: {
     if (shifted.kind === 'unchanged') return { kind: 'none' };
     if (shifted.kind === 'refuse') return { kind: 'refuse', message: shifted.message };
     const parts = ruleParts(shifted.rule);
-    if (args.scope !== 'following') return { kind: 'rule', rule: shifted.rule, recountPending: false };
+    if (args.scope !== 'following') return { kind: 'rule', rule: shifted.rule };
     const recounted = recountFollowing({ parts, storedRule: args.storedRule, masterStart: args.masterStart, instanceKey: args.instanceKey });
     if ('kind' in recounted) return recounted;
-    return { kind: 'rule', rule: rebuildRule(recounted.parts, {}), recountPending: recounted.recountPending };
+    return { kind: 'rule', rule: rebuildRule(recounted.parts, {}) };
   }
 
   if (touched.chosenFreq === 'none') return { kind: 'none' };
@@ -270,7 +270,6 @@ export function ruleForScope(args: {
   }
 
   // End.
-  let recountPending = false;
   if (touched.end) {
     parts.delete('COUNT');
     parts.delete('UNTIL');
@@ -284,10 +283,9 @@ export function ruleForScope(args: {
   } else if (args.scope === 'following') {
     const recounted = recountFollowing({ parts, storedRule: args.storedRule, masterStart: args.masterStart, instanceKey: args.instanceKey });
     if ('kind' in recounted) return recounted;
-    recountPending = recounted.recountPending;
   }
 
-  return { kind: 'rule', rule: rebuildRule(parts, {}), recountPending };
+  return { kind: 'rule', rule: rebuildRule(parts, {}) };
 }
 
 /**

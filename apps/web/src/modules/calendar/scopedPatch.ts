@@ -14,8 +14,6 @@ export interface ResolvedScope {
   /** The readable refusal for this scope, or null. */
   refuse: string | null;
   carriesRule: boolean;
-  /** The following count still needs the master to recount the tail. */
-  recountPending: boolean;
 }
 
 export interface ScopedPatchArgs {
@@ -100,7 +98,7 @@ export function resolveRowScope(args: {
   edits: SeriesRuleEdits;
 }): ResolvedScope {
   if (args.scope === 'this') {
-    return { start: startInStoredZone(args.formStart, args.occurrenceStart), rule: null, refuse: null, carriesRule: false, recountPending: false };
+    return { start: startInStoredZone(args.formStart, args.occurrenceStart), rule: null, refuse: null, carriesRule: false };
   }
   const movedInstance = isExceptionRow(args.row) ? args.row.recurrenceInstanceStart : null;
   const instanceKey = scopeTargetFor(args.row, args.scope).instanceStart ?? movedInstance ?? instanceKeyOf(args.occurrenceStart);
@@ -152,11 +150,10 @@ export function resolveRowScope(args: {
 
   let ruleToSend: string | null = null;
   let hardRefuse: string | null = null;
-  let recountPending = false;
   if (pre !== null && stored !== null && basisOccurrence !== null) {
     const built = ruleForScope({ storedRule: stored, edits: args.edits, baseWeekdays, scope: args.scope, scopeStart: pre, basisOccurrenceStart: basisOccurrence, basisFormStart: basis.effectiveStart, masterStart: args.masterStart, instanceKey });
     if (built.kind === 'refuse') hardRefuse = built.message;
-    else if (built.kind === 'rule') { ruleToSend = built.rule; recountPending = built.recountPending; }
+    else if (built.kind === 'rule') ruleToSend = built.rule;
   }
 
   const start = pre === null ? null : startOnRuleDay({ start: pre, weekdays: chosenWeekdays, apply: moveStartToChosenWeekday });
@@ -165,7 +162,7 @@ export function resolveRowScope(args: {
   else if (start === null) refuse = args.scope === 'all' && args.masterStart === null ? null : REFUSE_MESSAGE;
   else if (ruleToSend !== null) refuse = ruleProblemsAgainst(ruleToSend, start, args.hasRoom);
   else if (!touchedAny && stored !== null) refuse = ruleProblemsAgainst(stored, start, args.hasRoom);
-  return { start, rule: ruleToSend, refuse, carriesRule: ruleToSend !== null, recountPending };
+  return { start, rule: ruleToSend, refuse, carriesRule: ruleToSend !== null };
 }
 
 /**
