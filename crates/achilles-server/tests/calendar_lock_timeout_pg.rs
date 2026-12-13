@@ -368,6 +368,10 @@ fn case(
     }
 }
 
+/// Audit rows except the meeting permission grants (see the blocked test).
+const AUDIT_ROWS: &str = "SELECT count(*)::text FROM audit_logs \
+    WHERE NOT (action = 'permission.granted' AND object_type = 'meeting')";
+
 /// Checks one 503 answer: status, `Retry-After`, the error envelope and the absence of internal text.
 fn assert_unavailable(case: &Case, captured: &Captured, failures: &mut Vec<String>) {
     let name = case.name;
@@ -836,13 +840,22 @@ async fn build_cases(db: &SharedDb, auth_svc: &achilles_auth::AuthService) -> Ve
                 "SELECT id FROM calendar_events WHERE id = '{}' FOR UPDATE",
                 exception.id
             )],
-            vec![(
-                "exception conference is null".to_owned(),
-                format!(
-                    "SELECT (conference IS NULL)::text FROM calendar_events WHERE id = '{}'",
-                    exception.id
+            vec![
+                (
+                    "exception conference is null".to_owned(),
+                    format!(
+                        "SELECT (conference IS NULL)::text FROM calendar_events WHERE id = '{}'",
+                        exception.id
+                    ),
                 ),
-            )],
+                (
+                    "series event rows".to_owned(),
+                    format!(
+                        "SELECT count(*)::text FROM calendar_events WHERE id = '{0}' OR series_id = '{0}'",
+                        master.id
+                    ),
+                ),
+            ],
         ));
     }
 
@@ -868,6 +881,12 @@ async fn blocked_calendar_requests_answer_503_unavailable_and_write_nothing() {
     for case in &cases {
         before_probes.extend(case_probes(&db, case).await);
     }
+    // scheduled_jobs, outbox_events and the meeting's permission grants are not compared: the
+    // add-conference path commits its meeting with those rows before it waits, by design.
+    before_probes.push((
+        "audit_logs rows".to_owned(),
+        probe_text(&db.pool, AUDIT_ROWS).await,
+    ));
 
     // One blocker transaction on its own connection holds every case's first lock until all
     // requests have answered; no sleep orders these steps.
@@ -942,6 +961,10 @@ async fn blocked_calendar_requests_answer_503_unavailable_and_write_nothing() {
     for case in &cases {
         after_probes.extend(case_probes(&db, case).await);
     }
+    after_probes.push((
+        "audit_logs rows".to_owned(),
+        probe_text(&db.pool, AUDIT_ROWS).await,
+    ));
     if after_probes != before_probes {
         failures.push(format!(
             "target rows changed while blocked: before {before_probes:?}, after {after_probes:?}"
