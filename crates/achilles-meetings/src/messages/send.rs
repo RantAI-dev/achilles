@@ -14,17 +14,19 @@ use crate::types::{AdmissionState, MeetingKind, MeetingStatus, ParticipantRole};
 
 impl MeetingService {
     /// Checks that the caller holds `participant` on a non-call meeting in their org and has an
-    /// active membership. Called before body parsing in HTTP and before validation in `send`.
+    /// active membership, returning `started_at::text` when the meeting is live (`None` otherwise).
+    /// Called before body parsing in HTTP and before validation in `send`.
     pub async fn check_message_access(
         &self,
         caller: &Caller,
         meeting_id: Uuid,
-    ) -> Result<(), MeetingError> {
+    ) -> Result<Option<String>, MeetingError> {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         self.require_participant(caller, meeting_id).await?;
 
         let row = sqlx::query(
-            "SELECT m.kind \
+            "SELECT m.kind, \
+                    CASE WHEN m.status = 'live' THEN m.started_at::text END AS started_at \
              FROM meetings m \
              JOIN meeting_participants mp \
                ON mp.meeting_id = m.id \
@@ -50,7 +52,8 @@ impl MeetingService {
         if kind == MeetingKind::Call.as_str() {
             return Err(MeetingError::call_meeting_conflict());
         }
-        Ok(())
+        let started_at: Option<String> = row.try_get("started_at")?;
+        Ok(started_at)
     }
 
     /// Sends a chat message inside `meeting_id` with `Idempotency-Key` replay/conflict handling
@@ -61,7 +64,7 @@ impl MeetingService {
         meeting_id: Uuid,
         input: SendMeetingMessageInput,
     ) -> Result<MeetingMessage, MeetingError> {
-        self.check_message_access(caller, meeting_id).await?;
+        let expected_started_at = self.check_message_access(caller, meeting_id).await?;
 
         let mut errors = Vec::new();
         let stored_body = validate_message_body(&input.body, false, &mut errors);
@@ -76,6 +79,7 @@ impl MeetingService {
             .send_in_tx(
                 caller,
                 meeting_id,
+                expected_started_at.as_deref(),
                 &stored_body,
                 &client_msg_id,
                 &request_hash,
@@ -92,6 +96,7 @@ impl MeetingService {
         &self,
         caller: &Caller,
         meeting_id: Uuid,
+        expected_started_at: Option<&str>,
         stored_body: &str,
         client_msg_id: &str,
         request_hash: &[u8; 32],
@@ -123,6 +128,7 @@ impl MeetingService {
             // 2. Meeting row FOR SHARE (holds back start, close, kick, deny, lobby, switch).
             let m_row = sqlx::query(
                 "SELECT kind, status, is_chat_enabled, session_number, \
+                        started_at::text AS started_at, \
                         (status = 'live' AND session_opened_at IS DISTINCT FROM started_at) AS needs_repair \
                  FROM meetings \
                  WHERE id = $1 \
@@ -156,6 +162,7 @@ impl MeetingService {
                 .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
             let is_chat_enabled: bool = m_row.try_get("is_chat_enabled")?;
             let session_number: i32 = m_row.try_get("session_number")?;
+            let started_at: Option<String> = m_row.try_get("started_at")?;
 
             // 3. Participant row without a lock (meeting FOR SHARE freezes admission_state).
             let p_row = sqlx::query(
@@ -228,7 +235,13 @@ impl MeetingService {
             match status {
                 MeetingStatus::Ended => return Err(MeetingError::MeetingEnded),
                 MeetingStatus::Idle => return Err(MeetingError::MeetingNotLive),
-                MeetingStatus::Live => {}
+                MeetingStatus::Live => {
+                    // Refuse if the meeting was idle at request start or reopened into a later session.
+                    if expected_started_at.is_none() || started_at.as_deref() != expected_started_at
+                    {
+                        return Err(MeetingError::MeetingNotLive);
+                    }
+                }
             }
             if role != ParticipantRole::Host && admission_state != AdmissionState::Admitted {
                 return Err(MeetingError::MeetingNotAdmitted);
