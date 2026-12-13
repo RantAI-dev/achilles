@@ -59,7 +59,16 @@ impl ApiError {
     /// Attaches an internal cause for server logs; never included in response bodies.
     #[must_use]
     pub fn with_cause(mut self, cause: impl fmt::Display) -> Self {
-        self.cause = Some(cause.to_string());
+        let text = cause.to_string();
+        // A request lock timeout is a busy server, not a bug, so it answers 503; matched on
+        // text because achilles-core cannot depend on sqlx, and a translated lc_messages falls back to 500.
+        if self.code == ErrorCode::Internal
+            && text.contains("canceling statement due to lock timeout")
+        {
+            self.code = ErrorCode::Unavailable;
+            self.retry_after = Some(5);
+        }
+        self.cause = Some(text);
         self
     }
 
@@ -158,5 +167,47 @@ mod tests {
 
         let limited = ApiError::new(ErrorCode::RateLimited).with_retry_after(12);
         assert_eq!(limited.retry_after(), Some(12));
+    }
+
+    #[test]
+    fn an_internal_lock_timeout_becomes_unavailable_and_keeps_its_cause() {
+        for text in [
+            "error returned from database: canceling statement due to lock timeout",
+            "error returned from database: canceling statement due to lock timeout at line 12",
+            "permission storage failed: error returned from database: canceling statement due to lock timeout",
+        ] {
+            let err = ApiError::new(ErrorCode::Internal).with_cause(text);
+            assert_eq!(err.code(), ErrorCode::Unavailable, "{text}");
+            assert_eq!(err.status(), 503, "{text}");
+            assert_eq!(err.retry_after(), Some(5), "{text}");
+            assert_eq!(err.cause(), Some(text), "{text}");
+            assert_eq!(err.public_message(), ErrorCode::Unavailable.message());
+        }
+    }
+
+    #[test]
+    fn other_database_failures_stay_internal_without_a_retry_after() {
+        for text in [
+            "error returned from database: canceling statement due to statement timeout",
+            "error returned from database: deadlock detected",
+            "error returned from database: could not obtain lock on row in relation \"users\"",
+            "pool timed out while waiting for an open connection",
+        ] {
+            let err = ApiError::new(ErrorCode::Internal).with_cause(text);
+            assert_eq!(err.code(), ErrorCode::Internal, "{text}");
+            assert_eq!(err.status(), 500, "{text}");
+            assert_eq!(err.retry_after(), None, "{text}");
+            assert_eq!(err.cause(), Some(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_non_internal_code_keeps_its_code_on_a_lock_timeout_cause() {
+        let text = "error returned from database: canceling statement due to lock timeout";
+        let err = ApiError::new(ErrorCode::Conflict).with_cause(text);
+        assert_eq!(err.code(), ErrorCode::Conflict);
+        assert_eq!(err.status(), 409);
+        assert_eq!(err.retry_after(), None);
+        assert_eq!(err.cause(), Some(text));
     }
 }
