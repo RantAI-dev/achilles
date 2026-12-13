@@ -461,4 +461,31 @@ describe('a guest editing an event they organize', () => {
       attendeeIds: [GRACE_ID],
     });
   });
+
+  it('shows the new-meeting refusal and stays open on a guest this-and-following save', async () => {
+    const conference = { provider: 'achilles', meetingId: '0193b2c4-0000-7000-8000-0000000000c9', joinUrl: 'https://meet.test/review' };
+    const withMeeting = (key: string) => ({ ...occurrenceRow(key), conference });
+    const { calls } = await setup({
+      role: 'guest',
+      events: [withMeeting(K0), withMeeting(K1)],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(withMeeting(K1)),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () =>
+          envelope(403, 'permission_denied', {
+            message: 'Guests cannot host the new meeting this change would start. Change this event or all events instead.',
+          }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await retitleAndSave('Platform weekly');
+    await user.click(await screen.findByRole('button', { name: /This and following events/ }));
+
+    expect(await screen.findByText(/Guests cannot host the new meeting this change would start/)).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Title')).toBeTruthy();
+    await waitFor(() => expect(patches(calls).length).toBe(1));
+    expect(patches(calls)[0].body).toMatchObject({ title: 'Platform weekly', editScope: 'following' });
+  });
 });
