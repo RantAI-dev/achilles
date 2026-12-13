@@ -57,6 +57,7 @@ impl MeetingService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let detail = add_in_tx(&mut tx, caller, meeting_id, &checked.ids).await?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(detail)
     }
 }

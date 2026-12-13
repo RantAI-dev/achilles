@@ -10,6 +10,7 @@ use achilles_perm::{
 };
 use serde::Serialize;
 use sqlx::{PgPool, Postgres, Row, Transaction};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
@@ -44,6 +45,7 @@ pub struct MeetingService {
     pub(crate) perm: Arc<dyn PermissionService>,
     pub(crate) media: Option<Arc<dyn MediaPlane>>,
     pub(crate) series: Option<Arc<dyn ConferenceSeries>>,
+    pub(crate) outbox_wake: Option<Arc<Notify>>,
     public_url: String,
 }
 
@@ -61,7 +63,21 @@ impl MeetingService {
             perm,
             media,
             series: None,
+            outbox_wake: None,
             public_url: public_url.into(),
+        }
+    }
+
+    /// Binds the dispatcher wake notified after each committed meeting write.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    pub(crate) fn wake_outbox(&self) {
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
         }
     }
 
@@ -154,6 +170,7 @@ impl MeetingService {
             .await?
             .ok_or_else(|| MeetingError::Internal("created meeting missing".to_owned()))?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(detail)
     }
 
@@ -451,6 +468,7 @@ impl MeetingService {
             .await?;
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
             tx.commit().await?;
+            self.wake_outbox();
             return Err(MeetingError::MeetingNotAdmitted);
         }
 
@@ -531,22 +549,28 @@ impl MeetingService {
         }
 
         tx.commit().await?;
+        self.wake_outbox();
 
         if let Err(err) = media.create_room(&room_name, RoomConfig::default()).await {
-            if let Some(written_epoch) = moved_from_idle
-                && let Err(revert_err) = revert_idle_after_create_failure(
+            if let Some(written_epoch) = moved_from_idle {
+                match revert_idle_after_create_failure(
                     &self.pool,
                     meeting_id,
                     host_org_id,
                     written_epoch,
                 )
                 .await
-            {
-                tracing::warn!(
-                    meeting_id = %meeting_id,
-                    error = %revert_err,
-                    "failed to revert meeting after create_room failure"
-                );
+                {
+                    Ok(true) => self.wake_outbox(),
+                    Ok(false) => {}
+                    Err(revert_err) => {
+                        tracing::warn!(
+                            meeting_id = %meeting_id,
+                            error = %revert_err,
+                            "failed to revert meeting after create_room failure"
+                        );
+                    }
+                }
             }
             return Err(MeetingError::from(err));
         }
@@ -657,14 +681,14 @@ async fn revert_idle_after_create_failure(
     meeting_id: Uuid,
     host_org_id: Uuid,
     written_epoch: i32,
-) -> Result<(), MeetingError> {
+) -> Result<bool, MeetingError> {
     let pre = sqlx::query("SELECT kind, conversation_id FROM meetings WHERE id = $1")
         .bind(meeting_id)
         .fetch_optional(pool)
         .await?;
 
     let Some(pre_row) = pre else {
-        return Ok(());
+        return Ok(false);
     };
     let kind_str: String = pre_row.try_get("kind")?;
     let conversation_id: Option<Uuid> = pre_row.try_get("conversation_id")?;
@@ -698,12 +722,12 @@ async fn revert_idle_after_create_failure(
     .await?;
 
     let Some(row) = maybe else {
-        return Ok(());
+        return Ok(false);
     };
     let status: String = row.try_get("status")?;
     let reap_epoch: i32 = row.try_get("reap_epoch")?;
     if status != "live" || reap_epoch != written_epoch {
-        return Ok(());
+        return Ok(false);
     }
 
     let has_connected: bool = sqlx::query_scalar(
@@ -713,7 +737,7 @@ async fn revert_idle_after_create_failure(
     .fetch_one(&mut *tx)
     .await?;
     if has_connected {
-        return Ok(());
+        return Ok(false);
     }
 
     let is_cancelled: bool = row.try_get("is_cancelled")?;
@@ -745,7 +769,7 @@ async fn revert_idle_after_create_failure(
         crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
 
         tx.commit().await?;
-        return Ok(());
+        return Ok(true);
     }
 
     sqlx::query(
@@ -780,7 +804,7 @@ async fn revert_idle_after_create_failure(
     crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
 
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments, reason = "internal helper")]

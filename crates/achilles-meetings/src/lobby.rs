@@ -81,6 +81,7 @@ impl MeetingService {
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(detail)
     }
 
@@ -156,6 +157,7 @@ impl MeetingService {
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(detail)
     }
 
@@ -236,6 +238,7 @@ impl MeetingService {
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(detail)
     }
 }

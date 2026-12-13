@@ -32,6 +32,8 @@ mod guest_organizer;
 mod host_controls;
 #[path = "postgres/invite.rs"]
 mod invite;
+#[path = "postgres/message_outbox.rs"]
+mod message_outbox;
 #[path = "postgres/occurrence_join.rs"]
 mod occurrence_join;
 #[path = "postgres/occurrence_own_meeting.rs"]
@@ -40,6 +42,8 @@ mod occurrence_own_meeting;
 mod occurrence_roster;
 #[path = "postgres/occurrence_without_meeting.rs"]
 mod occurrence_without_meeting;
+#[path = "postgres/outbox_wake.rs"]
+mod outbox_wake;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/roster_frames.rs"]
