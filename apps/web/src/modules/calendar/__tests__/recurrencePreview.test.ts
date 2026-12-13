@@ -428,3 +428,32 @@ describe('previewOfPatch against the demo handlers', () => {
     expect(preview.total).toBe(listed.length);
   });
 });
+
+describe('previewOfPatch keeps the last day when only the time or all-day switch changes', () => {
+  const WEEKLY_UNTIL = 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125T030000Z';
+  const jakartaMaster = timedMaster({ startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', rrule: WEEKLY_UNTIL });
+  const row: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: WEEKLY_UNTIL, recurrenceInstanceStart: '2027-01-11T03:00:00.000Z' };
+  const occ: SeriesStart = { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 };
+
+  it('later time keeps all 4 Mondays for "all" and 3 for "following"', () => {
+    const later: PatchEventRequest = { title: 'Platform sync', isAllDay: false, startLocal: '2027-01-11T15:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, layer: 'personal' };
+    const all = previewOfPatch(sentBody({ body: later, row, scope: 'all', master: jakartaMaster, occurrenceStart: occ, startTouched: true, storedRule: WEEKLY_UNTIL }), 'all', jakartaMaster);
+    expect(lines(all, 'Asia/Jakarta')).toEqual(['2027-01-04 15:00', '2027-01-11 15:00', '2027-01-18 15:00', '2027-01-25 15:00']);
+    expect(all?.total).toBe(4);
+
+    const following = previewOfPatch(sentBody({ body: later, row, scope: 'following', master: jakartaMaster, occurrenceStart: occ, startTouched: true, storedRule: WEEKLY_UNTIL }), 'following', jakartaMaster);
+    expect(lines(following, 'Asia/Jakarta')).toEqual(['2027-01-11 15:00', '2027-01-18 15:00', '2027-01-25 15:00']);
+    expect(following?.total).toBe(3);
+  });
+
+  it('timed to all-day keeps all 4 Mondays for "all" and 3 for "following"', () => {
+    const allDayBody: PatchEventRequest = { title: 'Platform sync', isAllDay: true, startOn: '2027-01-11', endOn: '2027-01-11', layer: 'personal' };
+    const all = previewOfPatch(sentBody({ body: allDayBody, row, scope: 'all', master: jakartaMaster, occurrenceStart: occ, startTouched: true, storedRule: WEEKLY_UNTIL }), 'all', jakartaMaster);
+    expect(lines(all, 'Asia/Jakarta')).toEqual(['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25']);
+    expect(all?.total).toBe(4);
+
+    const following = previewOfPatch(sentBody({ body: allDayBody, row, scope: 'following', master: jakartaMaster, occurrenceStart: occ, startTouched: true, storedRule: WEEKLY_UNTIL }), 'following', jakartaMaster);
+    expect(lines(following, 'Asia/Jakarta')).toEqual(['2027-01-11', '2027-01-18', '2027-01-25']);
+    expect(following?.total).toBe(3);
+  });
+});

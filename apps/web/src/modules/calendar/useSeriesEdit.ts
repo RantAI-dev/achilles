@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import type { EventResponse, PatchEventRequest } from '../../api/clients/calendar';
 import { useCalendarEvent } from '../../api/queries/useCalendar';
 import type { SeriesStart } from '../../lib/rrule';
+import { adjustRuleUntil } from '../../lib/rrule/until';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { masterSeriesStart, resolveRowScope, scopedPatchRequest, type ResolvedScope, type ScopedPatch } from './scopedPatch';
-import { keptRule, previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
-import { seriesStartOfView } from './seriesStartShift';
+import { keptRuleForScope, previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
+import { seriesStartOfView, startInStoredZone } from './seriesStartShift';
 import { ruleParts } from './ruleShift';
 import { EMPTY_EDITS, type SeriesRuleEdits } from './seriesRuleEdit';
 import type { CalendarViewEvent } from './calendarMappers';
@@ -117,16 +118,29 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
   // Before the master loads a changed rule has no "all" start, and the stored rule must not stand in for it.
   const allUnknown = ruleTouched && masterSeries.masterStart === null;
 
-  /** The rule a scope's room check asks about: the one it sends, else the one its save keeps. */
-  const checkedRule = (scope: 'following' | 'all', resolved: ResolvedScope | null): string | null => {
+  const checkRuleFor = (scope: 'following' | 'all', resolved: ResolvedScope | null, instanceStart: string | null): string | null => {
     // A refused scope is never saved and its rule may not fit its start; the one date can still be checked.
     if (resolved?.refuse) return null;
     if (resolved?.rule) return resolved.rule;
-    if (masterSeries.master === null || !seriesEdit) {
-      // What is left of a count is unknown until the series loads; any other rule goes on unchanged.
-      return scope === 'all' || (stored !== null && !ruleParts(stored).has('COUNT')) ? stored : null;
+    if (stored === null) return null;
+    if (masterSeries.masterStart !== null && resolved?.start) {
+      return keptRuleForScope({
+        storedRule: stored,
+        scope,
+        start: resolved.start,
+        masterStart: masterSeries.masterStart,
+        instanceStart,
+      });
     }
-    return keptRule(masterSeries.master, scope, scopeTargetFor(seriesEdit, scope).instanceStart);
+    if (scope === 'all') {
+      if (!occurrenceStart) return stored;
+      const formStored = startInStoredZone(JSON.parse(formKey) as SeriesStart, occurrenceStart);
+      return adjustRuleUntil(stored, occurrenceStart, formStored) ?? stored;
+    }
+    if (resolved?.start && !ruleParts(stored).has('COUNT') && occurrenceStart) {
+      return adjustRuleUntil(stored, occurrenceStart, resolved.start);
+    }
+    return null;
   };
 
   /** The availability check before a scope is chosen: the "all" save, or "following" when "all" is refused. */
@@ -134,15 +148,16 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
     if (!seriesEdit) return newRule ? { rrule: newRule, excludeEventId: null, editScope: null, instanceStart: null } : null;
     const useFollowing = allUnknown || (allResolved?.refuse !== null && allResolved?.refuse !== undefined);
     const resolved = useFollowing ? followingResolved : allResolved;
-    const target = scopeTargetFor(seriesEdit, useFollowing ? 'following' : 'all');
+    const scope: 'following' | 'all' = useFollowing ? 'following' : 'all';
+    const target = scopeTargetFor(seriesEdit, scope);
     return {
-      rrule: checkedRule(useFollowing ? 'following' : 'all', resolved),
+      rrule: checkRuleFor(scope, resolved, target.instanceStart),
       excludeEventId: target.id,
       editScope: target.editScope,
       instanceStart: target.instanceStart,
       start: resolved?.start?.kind === 'timed' ? resolved.start : null,
     };
-  }, [seriesEdit, allResolved, followingResolved, stored, newRule, allUnknown, masterSeries.master]);
+  }, [seriesEdit, allResolved, followingResolved, stored, newRule, allUnknown, masterKey, occurrenceKey, formKey]);
 
   /** The availability check for the scope that was sent, used after a 409. */
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
@@ -156,7 +171,7 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
       return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null, start };
     }
     return {
-      rrule: scope === 'this' ? null : checkedRule(scope, resolved),
+      rrule: scope === 'this' ? null : checkRuleFor(scope, resolved, target.instanceStart),
       excludeEventId: target.id,
       editScope: scope,
       instanceStart: target.instanceStart,
@@ -190,7 +205,13 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
   /** The form preview list: the dates the "all" save sends, hidden while refused or unloaded. */
   const allPreview = useMemo<RulePreview | null>(() => {
     if (!seriesEdit || !allResolved || masterSeries.masterStart === null || allResolved.refuse !== null || allResolved.start === null) return null;
-    const rule = allResolved.rule ?? stored;
+    const rule = allResolved.rule ?? (stored === null ? null : keptRuleForScope({
+      storedRule: stored,
+      scope: 'all',
+      start: allResolved.start,
+      masterStart: masterSeries.masterStart,
+      instanceStart: null,
+    }));
     return rule === null ? null : previewRule(rule, allResolved.start);
   }, [seriesEdit, allResolved, masterSeries.masterStart, stored]);
 

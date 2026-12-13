@@ -204,7 +204,7 @@ function untilValueFor(date: string, scopeStart: SeriesStart): string | null {
   return parsed ? untilForDate(parsed, scopeStart) : null;
 }
 
-function storedRuleStart(args: {
+export function storedRuleStart(args: {
   scope: 'following' | 'all';
   basisOccurrenceStart: SeriesStart;
   masterStart: SeriesStart | null;

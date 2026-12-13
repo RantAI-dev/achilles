@@ -367,3 +367,50 @@ describe('weekday clicks between date moves', () => {
     expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [2, '2026-12-16', 1, 1, '2026-12-15'])).toEqual([[1, 2], [2, 3], [1, 2, 3], [2, 3], [2, 3]]);
   });
 });
+
+describe('untouched UNTIL follows a scope start time or all-day change when a rule is sent', () => {
+  const jakarta = (date: string, time = '10:00:00') => timed(date, 'Asia/Jakarta', time);
+  const stored = 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125T030000Z';
+
+  it('interval changed + later time moves UNTIL to the new time for both scopes', () => {
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ interval: 3 }), scope: 'all',
+      scopeStart: jakarta('2027-01-04', '15:00:00'),
+      basisOccurrenceStart: jakarta('2027-01-11'),
+      basisFormStart: jakarta('2027-01-11', '15:00:00'),
+      masterStart: jakarta('2027-01-04'),
+    }))).toBe('FREQ=WEEKLY;INTERVAL=3;BYDAY=MO;UNTIL=20270125T080000Z');
+
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ interval: 3 }), scope: 'following',
+      scopeStart: jakarta('2027-01-11', '15:00:00'),
+      basisOccurrenceStart: jakarta('2027-01-11'),
+      basisFormStart: jakarta('2027-01-11', '15:00:00'),
+      masterStart: jakarta('2027-01-04'),
+      instanceKey: '2027-01-11T03:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;INTERVAL=3;BYDAY=MO;UNTIL=20270125T080000Z');
+  });
+
+  it('weekday shifted by a moved date + all-day switch converts UNTIL to a plain date', () => {
+    expect(sentRule(ruleFor({
+      storedRule: stored, scope: 'all',
+      scopeStart: allDay('2027-01-05'),
+      basisOccurrenceStart: jakarta('2027-01-11'),
+      basisFormStart: allDay('2027-01-12'),
+      masterStart: jakarta('2027-01-04'),
+    }))).toBe('FREQ=WEEKLY;BYDAY=TU;UNTIL=20270125');
+  });
+
+  it('chosen end date on a DST-skipped time keeps the date without refusing', () => {
+    const ny = (date: string, time = '02:30:00') => timed(date, 'America/New_York', time);
+    expect(sentRule(ruleFor({
+      storedRule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
+      edits: edits({ end: { kind: 'until', date: '2027-03-14' } }),
+      scope: 'all',
+      scopeStart: ny('2027-03-07'),
+      basisOccurrenceStart: ny('2027-03-07'),
+      basisFormStart: ny('2027-03-07'),
+      masterStart: ny('2027-03-07'),
+    }))).toBe('FREQ=WEEKLY;BYDAY=SU;UNTIL=20270314T073000Z');
+  });
+});
