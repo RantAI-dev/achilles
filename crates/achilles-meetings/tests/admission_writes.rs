@@ -274,17 +274,21 @@ fn table_at(tokens: &[Token], idx: usize) -> Option<(&str, usize)> {
     if let Some(("only", _)) = word_at(tokens, j) {
         j += 1;
     }
-    if is_delim(tokens, j, '{') {
-        while !is_delim(tokens, j, '}') {
-            tokens.get(j)?;
-            j += 1;
+    loop {
+        let segment = if is_delim(tokens, j, '{') {
+            while !is_delim(tokens, j, '}') {
+                tokens.get(j)?;
+                j += 1;
+            }
+            "{"
+        } else {
+            word_at(tokens, j)?.0
+        };
+        if !is_delim(tokens, j + 1, '.') {
+            return Some((segment, j + 1));
         }
-        return Some(("{", j + 1));
-    }
-    while is_delim(tokens, j + 1, '.') {
         j += 2;
     }
-    word_at(tokens, j).map(|(table, _)| (table, j + 1))
 }
 
 fn scan_set_list(
@@ -359,7 +363,10 @@ fn scan_text(
                         .to_owned(),
                 });
             }
-            if !allow_session_writes && is_delim(&tokens, after, '(') {
+            if !allow_session_writes
+                && matches!(table, "meetings" | "{")
+                && is_delim(&tokens, after, '(')
+            {
                 let mut j = after + 1;
                 let mut depth = 1usize;
                 while let Some(tok) = tokens.get(j) {
@@ -395,7 +402,17 @@ fn scan_text(
             });
         }
 
-        // `update set` with no table between covers MERGE and ON CONFLICT DO UPDATE SET.
+        // One MERGE can insert, update and delete, so it is refused whole instead of scanned.
+        if let Some(("merge", ln)) = word_at(&tokens, i)
+            && let Some(("into", _)) = word_at(&tokens, i + 1)
+        {
+            violations.push(Violation {
+                line: ln,
+                reason: "MERGE INTO is not scanned: use INSERT, UPDATE or DELETE".to_owned(),
+            });
+        }
+
+        // `update set` with no table between covers ON CONFLICT DO UPDATE SET.
         if let Some(("update", _)) = word_at(&tokens, i)
             && let Some(("set", _)) = word_at(&tokens, i + 1)
         {
@@ -530,6 +547,14 @@ fn scan_rejects_forbidden_forms_and_allows_reads() {
         .is_empty()
     );
     assert!(scan_text("\"ON CONFLICT (id) DO NOTHING\"", false, false).is_empty());
+    assert!(
+        scan_text(
+            "\"INSERT INTO meeting_messages (id, session_number) VALUES ($1, $2)\"",
+            false,
+            false
+        )
+        .is_empty()
+    );
 
     assert!(
         !scan_text(
@@ -602,6 +627,10 @@ fn scan_rejects_forbidden_forms_and_allows_reads() {
         "UPDATE public.meeting_participants SET admission_state = 'admitted'",
         "UPDATE ONLY meeting_participants SET admission_state = 'admitted'",
         "UPDATE {table} SET admission_state = 'admitted'",
+        "UPDATE {schema}.meeting_participants SET admission_state = 'admitted'",
+        "UPDATE public.{table} SET admission_state = 'admitted'",
+        "INSERT INTO {schema}.meeting_participants (id) VALUES ($1)",
+        "MERGE INTO meeting_participant_sessions USING s ON true WHEN MATCHED THEN DELETE",
         "UPDATE meetings AS m SET session_number = 1",
         "INSERT INTO public.meeting_participants (id) VALUES ($1)",
         "DELETE FROM public.meeting_participant_sessions WHERE meeting_id = $1",
