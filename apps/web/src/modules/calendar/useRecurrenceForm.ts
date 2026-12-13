@@ -113,6 +113,8 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
       if (!sameEnd(next.end, prev.end)) {
         let end: RepeatEnd = next.end;
         if (next.end.kind !== prev.end.kind) {
+          // The end date shown can have moved with the start since it was remembered.
+          remember(prev.end);
           if (next.end.kind === 'count') end = { kind: 'count', count: rememberedEnd.count ?? next.end.count };
           else if (next.end.kind === 'until') end = { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(formStored) };
         }
