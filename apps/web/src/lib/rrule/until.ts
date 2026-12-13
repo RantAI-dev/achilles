@@ -23,11 +23,24 @@ function untilUnchanged(oldStart: SeriesStart, newStart: SeriesStart): boolean {
   if (oldStart.kind !== 'timed' || newStart.kind !== 'timed') return false;
   const oldDt = parseIsoLocalDateTime(oldStart.startLocal);
   const newDt = parseIsoLocalDateTime(newStart.startLocal);
+  if (!oldDt || !newDt) return false;
+  return oldStart.timeZone === newStart.timeZone && sameTimeOfDay(oldDt, newDt);
+}
+
+/**
+ * Day shift to apply to the last day when both starts name the same instant in different zones:
+ * moving the last day with the start date preserves the last occurrence across DST differences.
+ */
+function zoneDayShift(oldStart: SeriesStart, newStart: SeriesStart): number {
+  if (oldStart.kind !== 'timed' || newStart.kind !== 'timed') return 0;
+  if (oldStart.timeZone === newStart.timeZone) return 0;
+  const oldDt = parseIsoLocalDateTime(oldStart.startLocal);
+  const newDt = parseIsoLocalDateTime(newStart.startLocal);
   const oldFmt = formatterFor(oldStart.timeZone);
   const newFmt = formatterFor(newStart.timeZone);
-  if (!oldDt || !newDt || !oldFmt || !newFmt) return false;
-  if (oldStart.timeZone === newStart.timeZone && sameTimeOfDay(oldDt, newDt)) return true;
-  return resolveWallClock(oldDt, oldFmt) === resolveWallClock(newDt, newFmt);
+  if (!oldDt || !newDt || !oldFmt || !newFmt) return 0;
+  if (resolveWallClock(oldDt, oldFmt) !== resolveWallClock(newDt, newFmt)) return 0;
+  return toEpochDays(newDt) - toEpochDays(oldDt);
 }
 
 /**
@@ -101,8 +114,8 @@ export function seriesStartAtOccurrence(masterStart: SeriesStart, keyMs: number)
 
 /**
  * Returns `rule` with `UNTIL` recomputed so the last calendar day stays the same when the series
- * start moves from `oldStart` to `newStart`. Rules without `UNTIL`, and all-day or same-time or
- * same-instant moves, come back byte-for-byte as given.
+ * start moves from `oldStart` to `newStart`. Rules without `UNTIL`, and all-day or same-zone
+ * same-time moves, come back byte-for-byte as given.
  */
 export function adjustRuleUntil(rule: string, oldStart: SeriesStart, newStart: SeriesStart): string | null {
   const parts = rule.split(';');
@@ -111,7 +124,7 @@ export function adjustRuleUntil(rule: string, oldStart: SeriesStart, newStart: S
   if (untilUnchanged(oldStart, newStart)) return rule;
   const lastDay = lastDayOfUntil(parts[untilIdx].slice(6), oldStart);
   if (!lastDay) return null;
-  const nextUntil = untilForDate(lastDay, newStart);
+  const nextUntil = untilForDate(addDays(lastDay, zoneDayShift(oldStart, newStart)), newStart);
   if (!nextUntil) return null;
   const nextParts = [...parts];
   nextParts[untilIdx] = `UNTIL=${nextUntil}`;
