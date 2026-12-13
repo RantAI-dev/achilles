@@ -12,6 +12,11 @@ use achilles_core::meetings::{AvailabilityError, ConferenceError};
 const GUEST_ROOM_REBOOKED_MESSAGE: &str = "This change would book a room again for some \
 occurrences. Edit single occurrences or remove the room.";
 
+/// Why a guest `following` edit that would start a new meeting for the split series is
+/// refused. Sent with the `permission_denied` code, like the room refusal above.
+const GUEST_CANNOT_HOST_MESSAGE: &str = "Guests cannot host the new meeting this change \
+would start. Change this event or all events instead.";
+
 /// Errors returned by calendar event, room-booking and availability services.
 #[derive(Debug)]
 pub enum CalendarError {
@@ -19,6 +24,8 @@ pub enum CalendarError {
     RoomBookingConflict,
     /// A guest `all` or `following` edit would book a room slot again for some occurrences.
     GuestRoomRebooked,
+    /// A guest `following` split would start a new meeting the guest cannot host.
+    GuestCannotHostMeeting,
     Availability(AvailabilityError),
     ConferenceUnavailable,
     ConferenceInternal(String),
@@ -30,6 +37,7 @@ impl fmt::Display for CalendarError {
             Self::Contacts(err) => err.fmt(f),
             Self::RoomBookingConflict => f.write_str("room booking conflict"),
             Self::GuestRoomRebooked => f.write_str(GUEST_ROOM_REBOOKED_MESSAGE),
+            Self::GuestCannotHostMeeting => f.write_str(GUEST_CANNOT_HOST_MESSAGE),
             Self::Availability(err) => err.fmt(f),
             Self::ConferenceUnavailable => f.write_str("conferencing is unavailable"),
             Self::ConferenceInternal(msg) => f.write_str(msg),
@@ -43,6 +51,7 @@ impl std::error::Error for CalendarError {
             Self::Contacts(err) => Some(err),
             Self::RoomBookingConflict
             | Self::GuestRoomRebooked
+            | Self::GuestCannotHostMeeting
             | Self::ConferenceUnavailable
             | Self::ConferenceInternal(_) => None,
             Self::Availability(err) => Some(err),
@@ -87,6 +96,9 @@ impl From<CalendarError> for ApiError {
             CalendarError::RoomBookingConflict => Self::new(ErrorCode::RoomBookingConflict),
             CalendarError::GuestRoomRebooked => {
                 Self::new(ErrorCode::PermissionDenied).with_message(GUEST_ROOM_REBOOKED_MESSAGE)
+            }
+            CalendarError::GuestCannotHostMeeting => {
+                Self::new(ErrorCode::PermissionDenied).with_message(GUEST_CANNOT_HOST_MESSAGE)
             }
             CalendarError::Availability(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             CalendarError::ConferenceUnavailable => Self::new(ErrorCode::Unavailable)

@@ -62,6 +62,9 @@ mod guest_room_edit_rebuilds_holds;
 #[path = "postgres/guest_room_edit_team_attendees.rs"]
 mod guest_room_edit_team_attendees;
 
+#[path = "postgres/guest_split_meeting.rs"]
+mod guest_split_meeting;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
