@@ -20,6 +20,7 @@ use std::path::Path;
 const BEGIN_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-db/src/request_tx.rs", 2, "the helper itself: its begin_with plus the BEGIN statement it sends"),
     ("achilles-db/src/jobs/sweeper.rs", 3, "background job sweeper; only the test-environment route that runs due jobs also reaches it"),
+    ("achilles-db/src/jobs/recovery.rs", 2, "background recovery of failed jobs; the server starts it at boot, no request reaches it"),
     ("achilles-db/src/outbox/dispatch.rs", 2, "background outbox dispatcher, including the savepoint inside its transaction"),
     ("achilles-notify/src/consumer.rs", 1, "background notification consumer poll; no request reaches it"),
     ("achilles-contacts/src/bootstrap.rs", 1, "one-time organization bootstrap command; no request reaches it"),
