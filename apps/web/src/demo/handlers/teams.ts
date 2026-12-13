@@ -20,6 +20,7 @@ import {
   validatePatchTeamFields,
   validatePatchTeamShape,
 } from './teamsValidate';
+import { removeTeamCalendarEvents } from './calendarTeamRemoval';
 import { randomUuid } from '../../lib/randomUuid';
 
 type TeamResponse = components['schemas']['TeamResponse'];
@@ -302,8 +303,10 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
-  ctx.store.teams.delete(teamId);
-  ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
+  removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
+    ctx.store.teams.delete(teamId);
+    ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
+  });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);
 
