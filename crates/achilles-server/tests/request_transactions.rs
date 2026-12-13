@@ -565,10 +565,10 @@ fn executor_arg(source: &str, from: usize, to: usize) -> Option<String> {
         ".fetch_optional(",
         ".fetch_all(",
     ] {
-        if let Some(rel) = zone.find(pattern) {
-            if best.is_none_or(|(best_rel, _)| rel < best_rel) {
-                best = Some((rel, pattern));
-            }
+        if let Some(rel) = zone.find(pattern)
+            && best.is_none_or(|(best_rel, _)| rel < best_rel)
+        {
+            best = Some((rel, pattern));
         }
     }
     let (rel, pattern) = best?;
