@@ -160,7 +160,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         media.clone(),
         public_url,
     )
-    .with_web_origin(config.web.web_origin.clone());
+    .with_web_origin(config.web.web_origin.clone())
+    .with_outbox_wake(Arc::clone(&notify));
     let job_wake = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
@@ -181,9 +182,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 )))),
         ));
     // Routes `aggregate` outbox rows; a row of an aggregate type with no handler fails closed.
-    let outbox_router = Arc::new(achilles_message::register_outbox_handlers(
-        OutboxRouter::new(),
-    )?);
+    let outbox_router = Arc::new(build_outbox_router()?);
     let mut cards = achilles_message::CardRegistry::with_builtins();
     register_call_card(&mut cards)?;
     let cards = Arc::new(cards);
@@ -393,5 +392,24 @@ async fn wait_for_shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {}
         () = terminate => {}
+    }
+}
+
+/// Registers every aggregate outbox handler for the server's dispatcher.
+fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
+    let router = achilles_message::register_outbox_handlers(OutboxRouter::new())?;
+    achilles_meetings::register_outbox_handlers(router)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outbox_router_registers_conversation_and_meeting_handlers() {
+        let router = build_outbox_router().unwrap();
+        assert!(router.handler("conversation").is_some());
+        assert!(router.handler("meeting").is_some());
     }
 }

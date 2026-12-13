@@ -25,6 +25,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts};
 use axum::http::request::Parts;
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Notify;
 
 use crate::auth::{AuthState, Session};
 
@@ -42,6 +43,7 @@ pub struct MeetingsState {
     media: Option<Arc<dyn MediaPlane>>,
     public_url: String,
     web_origin: String,
+    outbox_wake: Option<Arc<Notify>>,
 }
 
 impl MeetingsState {
@@ -61,6 +63,7 @@ impl MeetingsState {
             media,
             public_url: public_url.into(),
             web_origin: String::new(),
+            outbox_wake: None,
         }
     }
 
@@ -68,6 +71,13 @@ impl MeetingsState {
     #[must_use]
     pub fn with_web_origin(mut self, web_origin: impl Into<String>) -> Self {
         self.web_origin = web_origin.into();
+        self
+    }
+
+    /// Attaches the shared outbox dispatcher wake.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
         self
     }
 
@@ -133,13 +143,17 @@ impl MeetingsState {
     }
 
     pub(crate) fn service(&self) -> MeetingService {
-        MeetingService::new(
+        let service = MeetingService::new(
             self.pool.clone(),
             Arc::clone(&self.perm),
             self.media.clone(),
             self.public_url.clone(),
         )
-        .with_series(self.conference_series())
+        .with_series(self.conference_series());
+        match &self.outbox_wake {
+            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
+            None => service,
+        }
     }
 }
 
