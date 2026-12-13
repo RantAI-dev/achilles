@@ -4,6 +4,8 @@
 
 #[path = "postgres/calendar_notice.rs"]
 mod calendar_notice;
+#[path = "postgres/calendar_notice_writers.rs"]
+mod calendar_notice_writers;
 #[path = "postgres/calls_jobs_and_hooks.rs"]
 mod calls_jobs_and_hooks;
 #[path = "postgres/calls_service.rs"]
