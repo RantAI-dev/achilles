@@ -10,7 +10,7 @@ import type { EventResponse } from '../../api/clients/calendar';
 import { buildStartLocal, mapEventResponseToView } from '../../modules/calendar/calendarMappers';
 import { buildEventRequestPayload } from '../../modules/calendar/useEventFormChecks';
 import { applyStoredZoneToBody, seriesStartOfView, startTouchedByForm } from '../../modules/calendar/seriesStartShift';
-import { masterSeriesStart, scopedPatchRequest, validateScopedRule } from '../../modules/calendar/scopedPatch';
+import { scopedSave } from '../../modules/calendar/__tests__/scopedSave';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
@@ -105,19 +105,9 @@ async function saveScoped(w: W, masterId: string, row: Row, viewerTz: string, ed
     durationMinutes,
   });
   const occurrenceStart = seriesStartOfView(view)!;
-  const problem = validateScopedRule({
-    scope,
-    rule: master.rrule,
-    ruleChanged: false,
-    startTouched,
-    formStart: { kind: 'timed', startLocal, timeZone: viewerTz, durationMinutes },
-    occurrenceStart,
-    masterStart: masterSeriesStart(master),
-    hasRoom: false,
-    storedRule,
-    movedInstance: view.seriesId && view.id !== view.seriesId ? view.recurrenceInstanceStart : null,
-  });
-  const req = scopedPatchRequest({ body, row: view, scope, rule: master.rrule, ruleChanged: false, master, occurrenceStart, startTouched, storedRule });
+  const scoped = scopedSave({ body, row: view, scope, master, occurrenceStart, startTouched, storedRule });
+  const problem = scoped.refuse;
+  const req = scoped.request;
   expect(req).not.toBeNull();
   const res = await call(w, 'PATCH', `/v1/calendar/events/${req!.id}`, req!.body);
   const saved = res.status === 200 ? ((await res.json()) as EventResponse) : null;

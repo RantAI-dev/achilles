@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { EventResponse, PatchEventRequest } from '../../../api/clients/calendar';
-import { scopedPatchRequest, validateScopedRule } from '../scopedPatch';
+import { scopedSave } from './scopedSave';
+import { EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
 import { applyStoredZoneToBody, shiftSeriesStartForAll, startTouchedByForm } from '../seriesStartShift';
 import type { SeriesRowRef } from '../recurrenceScope';
 
@@ -19,28 +20,29 @@ const master = {
   endOn: null,
 } as unknown as EventResponse;
 const OCCURRENCE_START = { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
-const base = { body, rule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', ruleChanged: false, master, startTouched: false, occurrenceStart: OCCURRENCE_START };
+const base = { body, master, startTouched: false, occurrenceStart: OCCURRENCE_START, edits: EMPTY_EDITS };
+const edits = (over: Partial<SeriesRuleEdits> = {}): SeriesRuleEdits => ({ addedWeekdays: [], removedWeekdays: [], ...over });
 
-describe('scopedPatchRequest', () => {
+describe('scopedSave', () => {
   it('"this" on a master occurrence: its id, the instance key, and no rule', () => {
-    const req = scopedPatchRequest({ ...base, row: occurrence, scope: 'this', ruleChanged: false });
+    const req = scopedSave({ ...base, row: occurrence, scope: 'this' }).request;
     expect(req).toEqual({ id: MASTER, body: { ...body, editScope: 'this', instanceStart: K } });
   });
 
   it('"following" sends the new rule only when it changed', () => {
-    const changed = scopedPatchRequest({ ...base, row: occurrence, scope: 'following', ruleChanged: true });
-    expect(changed).toEqual({ id: MASTER, body: { ...body, editScope: 'following', instanceStart: K, rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6' } });
-    const unchanged = scopedPatchRequest({ ...base, row: occurrence, scope: 'following', ruleChanged: false });
-    expect(unchanged.body).not.toHaveProperty('rrule');
+    const changed = scopedSave({ ...base, row: occurrence, scope: 'following', edits: edits({ addedWeekdays: [4] }) }).request;
+    expect(changed).toEqual({ id: MASTER, body: { ...body, editScope: 'following', instanceStart: K, rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=5' } });
+    const unchanged = scopedSave({ ...base, row: occurrence, scope: 'following' }).request;
+    expect(unchanged?.body).not.toHaveProperty('rrule');
   });
 
   it('"this" never carries a rule, even one the form changed', () => {
-    const req = scopedPatchRequest({ ...base, row: occurrence, scope: 'this', ruleChanged: true });
-    expect(req.body).not.toHaveProperty('rrule');
+    const req = scopedSave({ ...base, row: occurrence, scope: 'this', edits: edits({ addedWeekdays: [4] }) }).request;
+    expect(req?.body).not.toHaveProperty('rrule');
   });
 
   it('"all" on a master occurrence: no instance key, and the series start when the start was not edited', () => {
-    const req = scopedPatchRequest({ ...base, row: occurrence, scope: 'all', ruleChanged: true });
+    const req = scopedSave({ ...base, row: occurrence, scope: 'all', edits: edits({ addedWeekdays: [4] }) }).request;
     expect(req.id).toBe(MASTER);
     expect(req.body).toEqual({
       title: 'Design review',
@@ -56,44 +58,44 @@ describe('scopedPatchRequest', () => {
 
   it('"all" with only the time edited keeps the series date and sends the form time', () => {
     const timed: PatchEventRequest = { ...body, startLocal: '2027-01-11T11:00:00' };
-    const req = scopedPatchRequest({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true });
+    const req = scopedSave({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-04T11:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
   });
 
   it('"all" with only the length edited keeps the series date and sends the form length', () => {
     const longer: PatchEventRequest = { ...body, durationMinutes: 120 };
-    const req = scopedPatchRequest({ ...base, body: longer, row: occurrence, scope: 'all', startTouched: true });
+    const req = scopedSave({ ...base, body: longer, row: occurrence, scope: 'all', startTouched: true }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-04T10:00:00', durationMinutes: 120 });
   });
 
   it('"all" with the date moved by one day moves the series by one day', () => {
     const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
-    const req = scopedPatchRequest({ ...base, body: moved, row: occurrence, scope: 'all', startTouched: true });
+    const req = scopedSave({ ...base, body: moved, row: occurrence, scope: 'all', startTouched: true }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-05T10:00:00' });
   });
 
   it('"all" with the date and time edited shifts the series start by the same amounts', () => {
     const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T11:00:00', durationMinutes: 90 };
-    const req = scopedPatchRequest({ ...base, body: moved, row: occurrence, scope: 'all', startTouched: true });
+    const req = scopedSave({ ...base, body: moved, row: occurrence, scope: 'all', startTouched: true }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-05T11:00:00', durationMinutes: 90 });
   });
 
   it('"all" keeps the occurrence count when the start shifts', () => {
     const timed: PatchEventRequest = { ...body, startLocal: '2027-01-11T11:00:00' };
-    const sent = scopedPatchRequest({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true, ruleChanged: true, rule: 'FREQ=WEEKLY;COUNT=6' });
+    const sent = scopedSave({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true, edits: edits({ addedWeekdays: [4] }) }).request;
     expect(sent?.body.rrule).toContain('COUNT=6');
     expect(sent?.body.startLocal).toBe('2027-01-04T11:00:00');
-    const omitted = scopedPatchRequest({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true });
+    const omitted = scopedSave({ ...base, body: timed, row: occurrence, scope: 'all', startTouched: true }).request;
     expect(omitted?.body).not.toHaveProperty('rrule');
   });
 
   it('"all" from a moved exception row shifts from the shown exception start', () => {
     const movedOccurrenceStart = { kind: 'timed', startLocal: '2027-01-11T14:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
     const retimed: PatchEventRequest = { ...body, startLocal: '2027-01-11T15:00:00' };
-    const req = scopedPatchRequest({ ...base, body: retimed, row: exception, scope: 'all', startTouched: true, occurrenceStart: movedOccurrenceStart });
+    const req = scopedSave({ ...base, body: retimed, row: exception, scope: 'all', startTouched: true, occurrenceStart: movedOccurrenceStart }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-04T15:00:00' });
     const redayed: PatchEventRequest = { ...body, startLocal: '2027-01-12T15:00:00' };
-    const shifted = scopedPatchRequest({ ...base, body: redayed, row: exception, scope: 'all', startTouched: true, occurrenceStart: movedOccurrenceStart });
+    const shifted = scopedSave({ ...base, body: redayed, row: exception, scope: 'all', startTouched: true, occurrenceStart: movedOccurrenceStart }).request;
     expect(shifted?.body).toMatchObject({ startLocal: '2027-01-05T15:00:00' });
   });
 
@@ -101,42 +103,42 @@ describe('scopedPatchRequest', () => {
     const nightMaster = { startLocal: '2027-01-04T01:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, isAllDay: false, startOn: null, endOn: null } as unknown as EventResponse;
     const nightOccurrence = { kind: 'timed', startLocal: '2027-01-11T01:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
     const form: PatchEventRequest = { ...body, startLocal: '2027-01-10T14:00:00', timeZone: 'America/New_York', durationMinutes: 60 };
-    const req = scopedPatchRequest({ ...base, body: form, row: occurrence, scope: 'all', startTouched: true, master: nightMaster, occurrenceStart: nightOccurrence });
+    const req = scopedSave({ ...base, body: form, row: occurrence, scope: 'all', startTouched: true, master: nightMaster, occurrenceStart: nightOccurrence }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-04T02:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
   });
 
   it('"all" with only the all-day switch toggled sends the switch on the master dates', () => {
     const allDayBody: PatchEventRequest = { title: 'Design review', isAllDay: true, startOn: '2027-01-11', endOn: '2027-01-12', layer: 'personal' };
-    const req = scopedPatchRequest({ ...base, body: allDayBody, row: occurrence, scope: 'all', startTouched: true });
+    const req = scopedSave({ ...base, body: allDayBody, row: occurrence, scope: 'all', startTouched: true }).request;
     expect(req?.body).toMatchObject({ isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-05' });
     expect(req?.body).not.toHaveProperty('startLocal');
 
     const allDayMaster = { isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-06', startLocal: null, timeZone: null, durationMinutes: null } as unknown as EventResponse;
     const allDayOccurrence = { kind: 'allDay', startOn: '2027-01-11', endOn: '2027-01-13' } as const;
-    const timed = scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: allDayMaster, startTouched: true, occurrenceStart: allDayOccurrence });
+    const timed = scopedSave({ ...base, row: occurrence, scope: 'all', master: allDayMaster, startTouched: true, occurrenceStart: allDayOccurrence }).request;
     expect(timed?.body).toMatchObject({ isAllDay: false, startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 });
     expect(timed?.body).not.toHaveProperty('startOn');
 
     const redayed: PatchEventRequest = { title: 'Design review', isAllDay: true, startOn: '2027-01-12', endOn: '2027-01-14', layer: 'personal' };
-    const shiftedAllDay = scopedPatchRequest({ ...base, body: redayed, row: occurrence, scope: 'all', startTouched: true, master: allDayMaster, occurrenceStart: allDayOccurrence });
+    const shiftedAllDay = scopedSave({ ...base, body: redayed, row: occurrence, scope: 'all', startTouched: true, master: allDayMaster, occurrenceStart: allDayOccurrence }).request;
     expect(shiftedAllDay?.body).toMatchObject({ isAllDay: true, startOn: '2027-01-05', endOn: '2027-01-07' });
   });
 
   it('"all" with no master cannot be built, touched or not', () => {
-    expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null })).toBeNull();
-    expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null, startTouched: true })).toBeNull();
+    expect(scopedSave({ ...base, row: occurrence, scope: 'all', master: null }).request).toBeNull();
+    expect(scopedSave({ ...base, row: occurrence, scope: 'all', master: null, startTouched: true }).request).toBeNull();
   });
 
   it('moving the date with an untouched repeat sends the shifted rule for "following"', () => {
     const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...base,
       body: moved,
       row: occurrence,
       scope: 'following',
       startTouched: true,
       storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
-    });
+    }).request;
     // The opened Monday is the second occurrence, so the tail keeps 5 of the 6, as the server inherits it.
     expect(req?.body.rrule).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=5');
     expect(req?.body.startLocal).toBe('2027-01-12T10:00:00');
@@ -144,57 +146,56 @@ describe('scopedPatchRequest', () => {
 
   it('moving the date with an untouched repeat sends the shifted rule and series start for "all"', () => {
     const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...base,
       body: moved,
       row: occurrence,
       scope: 'all',
       startTouched: true,
       storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
-    });
+    }).request;
     expect(req?.body.rrule).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=6');
     expect(req?.body.startLocal).toBe('2027-01-05T10:00:00');
   });
 
   it('"this" never sends the shifted rule', () => {
     const moved: PatchEventRequest = { ...body, startLocal: '2027-01-12T10:00:00' };
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...base,
       body: moved,
       row: occurrence,
       scope: 'this',
       startTouched: true,
       storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
-    });
+    }).request;
     expect(req?.body).not.toHaveProperty('rrule');
   });
 
-  it('validateScopedRule refuses a monthly ordinal rule that cannot follow the date', () => {
-    const message = validateScopedRule({
+  it('a monthly ordinal rule that cannot follow the date is refused', () => {
+    const message = scopedSave({
+      body: { title: 'Design review', startLocal: '2027-01-12T10:00:00', timeZone: 'UTC', durationMinutes: 60, layer: 'personal' },
+      row: occurrence,
       scope: 'following',
-      rule: 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3',
-      ruleChanged: false,
       startTouched: true,
       formStart: { kind: 'timed', startLocal: '2027-01-12T10:00:00', timeZone: 'UTC', durationMinutes: 60 },
       occurrenceStart: { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'UTC', durationMinutes: 60 },
       masterStart: null,
-      hasRoom: false,
       storedRule: 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3',
-    });
+    }).refuse;
     expect(message).toContain('cannot move');
   });
 
   it('an exception row: "this" on its own id, "all" and "following" on the series id', () => {
-    expect(scopedPatchRequest({ ...base, row: exception, scope: 'this' })).toEqual({
+    expect(scopedSave({ ...base, row: exception, scope: 'this' }).request).toEqual({
       id: MOVED,
       body: { ...body, editScope: 'this' },
     });
-    expect(scopedPatchRequest({ ...base, row: exception, scope: 'all', startTouched: true })).toEqual({
+    expect(scopedSave({ ...base, row: exception, scope: 'all', startTouched: true }).request).toEqual({
       id: MASTER,
       body: { ...body, editScope: 'all', isAllDay: false, startLocal: '2027-01-04T10:00:00' },
     });
     // The rest of the series keeps its own 45 minutes, not the 60 this occurrence was given.
-    expect(scopedPatchRequest({ ...base, row: exception, scope: 'following' })).toEqual({
+    expect(scopedSave({ ...base, row: exception, scope: 'following' }).request).toEqual({
       id: MASTER,
       body: { ...body, durationMinutes: 45, editScope: 'following', instanceStart: K },
     });
@@ -236,9 +237,9 @@ describe('viewer zone differs from the event zone', () => {
 
   it('"following" and "this" send the start in the stored zone, touched or not', () => {
     const laBody: PatchEventRequest = { ...body, startLocal: '2027-01-10T19:00:00', timeZone: LA };
-    const following = scopedPatchRequest({ ...base, body: laBody, row: occurrence, scope: 'following' });
+    const following = scopedSave({ ...base, body: laBody, row: occurrence, scope: 'following' }).request;
     expect(following?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: JAKARTA, editScope: 'following' });
-    const thisReq = scopedPatchRequest({ ...base, body: laBody, row: occurrence, scope: 'this' });
+    const thisReq = scopedSave({ ...base, body: laBody, row: occurrence, scope: 'this' }).request;
     expect(thisReq?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: JAKARTA, editScope: 'this' });
   });
 });
@@ -275,7 +276,7 @@ describe('an occurrence in the hour the viewer\'s clocks repeat', () => {
 
   it('a save that leaves the start alone keeps its instant in every scope', () => {
     for (const scope of ['this', 'following'] as const) {
-      expect(scopedPatchRequest({ ...args, scope })?.body).toMatchObject({ startLocal: '2027-11-07T16:30:00', timeZone: 'Asia/Jakarta' });
+      expect(scopedSave({ ...args, scope }).request?.body).toMatchObject({ startLocal: '2027-11-07T16:30:00', timeZone: 'Asia/Jakarta' });
     }
     const single: PatchEventRequest = { ...form };
     applyStoredZoneToBody(single, occurrenceStart);
@@ -283,7 +284,7 @@ describe('an occurrence in the hour the viewer\'s clocks repeat', () => {
   });
 
   it('a new length alone keeps the start of the series', () => {
-    const req = scopedPatchRequest({ ...args, body: { ...form, durationMinutes: 90 }, scope: 'all', startTouched: true });
+    const req = scopedSave({ ...args, body: { ...form, durationMinutes: 90 }, scope: 'all', startTouched: true }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-10-31T16:30:00', timeZone: 'Asia/Jakarta', durationMinutes: 90 });
   });
 });
@@ -295,12 +296,12 @@ describe('"this and following" from an occurrence that was moved on its own', ()
   const args = { ...base, row: exception, scope: 'following', occurrenceStart } as const;
 
   it('a new title alone leaves the rest of the series at its own time and length', () => {
-    expect(scopedPatchRequest({ ...args, body: form })?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 });
+    expect(scopedSave({ ...args, body: form }).request?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 });
   });
 
   it('a new time is the time of the rest of the series', () => {
     // Date left alone stays on the series' Monday; the new time and the series' 45 minutes win.
-    const retimed = scopedPatchRequest({ ...args, body: { ...form, startLocal: '2027-01-12T15:00:00' }, startTouched: true });
+    const retimed = scopedSave({ ...args, body: { ...form, startLocal: '2027-01-12T15:00:00' }, startTouched: true }).request;
     expect(retimed?.body).toMatchObject({ startLocal: '2027-01-11T15:00:00', durationMinutes: 45 });
   });
 
@@ -311,18 +312,15 @@ describe('"this and following" from an occurrence that was moved on its own', ()
     const rule = 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6';
     const satForm: PatchEventRequest = { ...body, startLocal: '2027-01-09T10:00:00' };
 
-    const following = scopedPatchRequest({ ...base, body: satForm, row, scope: 'following', occurrenceStart: occ, storedRule: rule, startTouched: true });
+    const following = scopedSave({ ...base, body: satForm, row, scope: 'following', occurrenceStart: occ, storedRule: rule, startTouched: true }).request;
     expect(following?.body).toMatchObject({ startLocal: '2027-01-09T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO,SA;COUNT=5', instanceStart: thuKey });
 
-    const all = scopedPatchRequest({ ...base, body: satForm, row, scope: 'all', occurrenceStart: occ, storedRule: rule, startTouched: true });
+    const all = scopedSave({ ...base, body: satForm, row, scope: 'all', occurrenceStart: occ, storedRule: rule, startTouched: true }).request;
     expect(all?.body).toMatchObject({ startLocal: '2027-01-04T10:00:00', durationMinutes: 45, rrule: 'FREQ=WEEKLY;BYDAY=MO,SA;COUNT=6' });
 
-    expect(validateScopedRule({
-      scope: 'following', rule, ruleChanged: false, startTouched: true, hasRoom: false,
-      formStart: { kind: 'timed', startLocal: '2027-01-09T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 },
-      occurrenceStart: occ, masterStart: { kind: 'timed', startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 },
-      storedRule: rule, movedInstance: thuKey,
-    })).toBeNull();
+    expect(scopedSave({
+      ...base, body: satForm, row, scope: 'following', occurrenceStart: occ, storedRule: rule, startTouched: true,
+    }).refuse).toBeNull();
   });
 
   it('a moved row left on its moved date: "all" keeps the master date and length', () => {
@@ -330,7 +328,7 @@ describe('"this and following" from an occurrence that was moved on its own', ()
     const row = { ...exception, recurrenceInstanceStart: thuKey };
     const occ = { kind: 'timed', startLocal: '2027-01-08T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as const;
     const rule = 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6';
-    const req = scopedPatchRequest({ ...base, body: { ...body, startLocal: '2027-01-08T10:00:00' }, row, scope: 'all', occurrenceStart: occ, storedRule: rule, startTouched: true });
+    const req = scopedSave({ ...base, body: { ...body, startLocal: '2027-01-08T10:00:00' }, row, scope: 'all', occurrenceStart: occ, storedRule: rule, startTouched: true }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-04T10:00:00', durationMinutes: 45 });
     expect(req?.body).not.toHaveProperty('rrule');
   });
@@ -338,7 +336,7 @@ describe('"this and following" from an occurrence that was moved on its own', ()
   it('reads a row that was stored in another zone in the zone of the series', () => {
     // Monday 23:00 in Los Angeles is Tuesday 14:00 in Jakarta.
     const inLa = { kind: 'timed', startLocal: '2027-01-11T23:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 } as const;
-    const title = scopedPatchRequest({ ...args, occurrenceStart: inLa, body: form });
+    const title = scopedSave({ ...args, occurrenceStart: inLa, body: form }).request;
     expect(title?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 });
   });
 
@@ -347,25 +345,25 @@ describe('"this and following" from an occurrence that was moved on its own', ()
     const LA = 'America/Los_Angeles';
     const nightMaster = { ...master, startLocal: '2027-03-07T02:30:00', timeZone: LA } as EventResponse;
     const moved = { kind: 'timed', startLocal: '2027-03-14T09:00:00', timeZone: LA, durationMinutes: 60 } as const;
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...args,
       row: { ...exception, recurrenceInstanceStart: '2027-03-14T10:30:00.000Z' },
       master: nightMaster,
       occurrenceStart: moved,
       body: { ...body, startLocal: '2027-03-14T09:00:00', timeZone: LA },
-    });
+    }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-03-14T02:30:00', timeZone: LA });
   });
 
   it('an all-day series keeps its own days too', () => {
     const allDayMaster = { isAllDay: true, startOn: '2027-01-04', endOn: '2027-01-04', startLocal: null, timeZone: null, durationMinutes: null } as unknown as EventResponse;
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...args,
       row: { ...exception, recurrenceInstanceStart: '2027-01-11T00:00:00.000Z' },
       master: allDayMaster,
       occurrenceStart: { kind: 'allDay', startOn: '2027-01-12', endOn: '2027-01-13' },
       body: { title: 'Design review', isAllDay: true, startOn: '2027-01-12', endOn: '2027-01-13' },
-    });
+    }).request;
     expect(req?.body).toMatchObject({ isAllDay: true, startOn: '2027-01-11', endOn: '2027-01-11' });
   });
 });
@@ -379,59 +377,61 @@ describe('a moved date in a multi-day rule', () => {
   const thuOccurrence = J('2027-01-07T10:00:00');
   const formOn = (date: string): PatchEventRequest => ({ ...body, startLocal: `${date}T10:00:00` });
   const validate = (scope: 'all' | 'following', formDate: string, occurrenceStart = thuOccurrence) =>
-    validateScopedRule({
-      scope, rule: RULE, ruleChanged: false, startTouched: true, hasRoom: false,
-      formStart: J(`${formDate}T10:00:00`), occurrenceStart, masterStart, storedRule: RULE,
-    });
+    scopedSave({
+      body: formOn(formDate), row: occurrence, scope, startTouched: true,
+      occurrenceStart, masterStart, storedRule: RULE,
+    }).refuse;
 
   it('"all" Thu to Fri: MO,FR and the series still starts on its Monday', () => {
-    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-08'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE });
+    const req = scopedSave({ ...base, body: formOn('2027-01-08'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6', startLocal: '2027-01-04T10:00:00' });
     expect(validate('all', '2027-01-08')).toBeNull();
   });
 
   it('"following" Thu to Fri: starts Friday with MO,FR and the remaining count', () => {
     const thuRow = { ...occurrence, recurrenceInstanceStart: '2027-01-07T03:00:00.000Z' };
-    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-08'), row: thuRow, scope: 'following', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE, rule: RULE });
+    const req = scopedSave({ ...base, body: formOn('2027-01-08'), row: thuRow, scope: 'following', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE }).request;
     // Thursday is the second occurrence: the tail keeps 5 of the 6.
     expect(req?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=5', startLocal: '2027-01-08T10:00:00' });
     expect(validate('following', '2027-01-08')).toBeNull();
   });
 
   it('"all" Mon to Tue: TU,TH and the series start moves to Tuesday', () => {
-    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-12'), row: occurrence, scope: 'all', startTouched: true, storedRule: RULE });
+    const req = scopedSave({ ...base, body: formOn('2027-01-12'), row: occurrence, scope: 'all', startTouched: true, storedRule: RULE }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=TU,TH;COUNT=6', startLocal: '2027-01-05T10:00:00' });
   });
 
   it('Thu to Mon is refused for "all" and for "following" alike', () => {
     expect(validate('all', '2027-01-11')).toContain('cannot move');
     expect(validate('following', '2027-01-11')).toContain('cannot move');
-    const all = scopedPatchRequest({ ...base, body: formOn('2027-01-11'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE });
-    const following = scopedPatchRequest({ ...base, body: formOn('2027-01-11'), row: occurrence, scope: 'following', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE, rule: RULE });
+    const all = scopedSave({ ...base, body: formOn('2027-01-11'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE }).request;
+    const following = scopedSave({ ...base, body: formOn('2027-01-11'), row: occurrence, scope: 'following', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE }).request;
     expect(all).toBeNull();
-    expect(following).toBeNull();
+    // The form still builds the "following" save from its start, with no rule; the refusal above stops it.
+    expect(following?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00' });
+    expect(following?.body).not.toHaveProperty('rrule');
   });
 
   it('a rule the user changed is refused with a message, never dropped in silence', () => {
     const picked = 'FREQ=WEEKLY;BYDAY=MO;COUNT=6';
-    const args = { rule: picked, ruleChanged: true, startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE } as const;
-    // Rule 7: dropping Thursday while moving Thu 7 to Mon 11 starts "all" on the master's Monday, so it parses.
-    expect(validateScopedRule({ ...args, scope: 'all', hasRoom: false, formStart: J('2027-01-11T10:00:00'), masterStart })).toBeNull();
-    const pickedReq = scopedPatchRequest({ ...base, ...args, body: formOn('2027-01-11'), row: occurrence, scope: 'all' });
+    const args = { startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE } as const;
+    // Dropping Thursday while moving Thu 7 to Mon 11 starts "all" on the master's Monday, because Monday is chosen, so it parses.
+    expect(scopedSave({ ...args, body: formOn('2027-01-11'), row: occurrence, scope: 'all', masterStart, edits: edits({ removedWeekdays: [4] }) }).refuse).toBeNull();
+    const pickedReq = scopedSave({ ...base, ...args, body: formOn('2027-01-11'), row: occurrence, scope: 'all', edits: edits({ removedWeekdays: [4] }) }).request;
     expect(pickedReq?.body).toMatchObject({ rrule: picked, startLocal: '2027-01-04T10:00:00' });
     const fitting = 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6';
-    const req = scopedPatchRequest({ ...base, ...args, rule: fitting, body: formOn('2027-01-08'), row: occurrence, scope: 'all' });
+    const req = scopedSave({ ...base, ...args, body: formOn('2027-01-08'), row: occurrence, scope: 'all', edits: edits({ addedWeekdays: [5], removedWeekdays: [4] }) }).request;
     expect(req?.body).toMatchObject({ rrule: fitting, startLocal: '2027-01-04T10:00:00' });
   });
 
   it('"all" Thu plus seven days: rule unchanged, series moves a week', () => {
-    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-14'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE });
+    const req = scopedSave({ ...base, body: formOn('2027-01-14'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE }).request;
     expect(req?.body.startLocal).toBe('2027-01-11T10:00:00');
     expect(req?.body).not.toHaveProperty('rrule');
   });
 
   it('"all" Thu plus eight days: MO,FR from the next Monday', () => {
-    const req = scopedPatchRequest({ ...base, body: formOn('2027-01-15'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE });
+    const req = scopedSave({ ...base, body: formOn('2027-01-15'), row: occurrence, scope: 'all', startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6', startLocal: '2027-01-11T10:00:00' });
   });
 
@@ -440,39 +440,37 @@ describe('a moved date in a multi-day rule', () => {
     const nightMaster = { ...master, startLocal: '2027-01-04T01:00:00' } as EventResponse;
     const nightOccurrence = J('2027-01-07T01:00:00');
     const laForm: PatchEventRequest = { ...body, startLocal: '2027-01-07T10:00:00', timeZone: 'America/Los_Angeles' };
-    const req = scopedPatchRequest({ ...base, body: laForm, row: occurrence, scope: 'all', master: nightMaster, startTouched: true, occurrenceStart: nightOccurrence, storedRule: RULE });
+    const req = scopedSave({ ...base, body: laForm, row: occurrence, scope: 'all', master: nightMaster, startTouched: true, occurrenceStart: nightOccurrence, storedRule: RULE }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6', startLocal: '2027-01-04T01:00:00', timeZone: 'Asia/Jakarta' });
-    expect(validateScopedRule({
-      scope: 'all', rule: RULE, ruleChanged: false, startTouched: true, hasRoom: false,
-      formStart: { kind: 'timed', startLocal: '2027-01-07T10:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
+    expect(scopedSave({
+      body: laForm, row: occurrence, scope: 'all', startTouched: true,
       occurrenceStart: nightOccurrence, masterStart: J('2027-01-04T01:00:00', 45), storedRule: RULE,
-    })).toBeNull();
+    }).refuse).toBeNull();
   });
 
   it('"following" monthly on the 15th, COUNT=12, moved on the 7th occurrence keeps the total count', () => {
     const monthly = 'FREQ=MONTHLY;BYMONTHDAY=15;COUNT=12';
     const monthlyMaster = { ...master, startLocal: '2027-01-15T10:00:00' } as EventResponse;
     const julRow = { ...occurrence, recurrenceInstanceStart: '2027-07-15T03:00:00.000Z' };
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...base, body: formOn('2027-07-16'), row: julRow, scope: 'following', master: monthlyMaster,
-      startTouched: true, occurrenceStart: J('2027-07-15T10:00:00'), storedRule: monthly, rule: monthly,
-    });
+      startTouched: true, occurrenceStart: J('2027-07-15T10:00:00'), storedRule: monthly,
+    }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=MONTHLY;BYMONTHDAY=16;COUNT=6', startLocal: '2027-07-16T10:00:00' });
   });
 
   it('monthly one day 15: Feb 15 to Mar 1 with "all" starts Feb 1 on day 1', () => {
     const monthly = 'FREQ=MONTHLY;BYMONTHDAY=15;COUNT=6';
     const monthlyMaster = { ...master, startLocal: '2027-01-15T10:00:00' } as EventResponse;
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...base, body: formOn('2027-03-01'), row: occurrence, scope: 'all', master: monthlyMaster,
       startTouched: true, occurrenceStart: J('2027-02-15T10:00:00'), storedRule: monthly,
-    });
+    }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=MONTHLY;BYMONTHDAY=1;COUNT=6', startLocal: '2027-02-01T10:00:00' });
-    expect(validateScopedRule({
-      scope: 'all', rule: monthly, ruleChanged: false, startTouched: true, hasRoom: false,
-      formStart: J('2027-03-01T10:00:00'), occurrenceStart: J('2027-02-15T10:00:00'),
-      masterStart: J('2027-01-15T10:00:00', 45), storedRule: monthly,
-    })).toBeNull();
+    expect(scopedSave({
+      body: formOn('2027-03-01'), row: occurrence, scope: 'all', startTouched: true,
+      occurrenceStart: J('2027-02-15T10:00:00'), masterStart: J('2027-01-15T10:00:00', 45), storedRule: monthly,
+    }).refuse).toBeNull();
   });
 
   it('"all" judges the end of the rule from the start of the series, "following" from the moved date', () => {
@@ -480,11 +478,11 @@ describe('a moved date in a multi-day rule', () => {
     const until = 'FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20270114T030000Z';
     const daily = 'FREQ=DAILY;UNTIL=20270114T030000Z';
     for (const [rule, sent] of [[until, 'FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20270114T030000Z'], [daily, undefined]] as const) {
-      const args = { rule, ruleChanged: false, startTouched: true, occurrenceStart: thuOccurrence, storedRule: rule } as const;
-      const check = (scope: 'all' | 'following') => validateScopedRule({ ...args, scope, hasRoom: false, formStart: J('2027-01-15T10:00:00'), masterStart });
+      const args = { startTouched: true, occurrenceStart: thuOccurrence, storedRule: rule } as const;
+      const check = (scope: 'all' | 'following') => scopedSave({ ...args, body: formOn('2027-01-15'), row: occurrence, scope, masterStart }).refuse;
       expect(check('all')).toBeNull();
       expect(check('following')).not.toBeNull();
-      const req = scopedPatchRequest({ ...base, ...args, body: formOn('2027-01-15'), row: occurrence, scope: 'all' });
+      const req = scopedSave({ ...base, ...args, body: formOn('2027-01-15'), row: occurrence, scope: 'all' }).request;
       expect(req?.body.rrule).toBe(sent);
     }
   });
@@ -492,10 +490,10 @@ describe('a moved date in a multi-day rule', () => {
   it('monthly 15,20: moving the 20th to the 21st replaces only the 20th and keeps the start', () => {
     const monthly = 'FREQ=MONTHLY;BYMONTHDAY=15,20;COUNT=4';
     const monthlyMaster = { ...master, startLocal: '2027-01-15T10:00:00' } as EventResponse;
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       ...base, body: formOn('2027-01-21'), row: occurrence, scope: 'all', master: monthlyMaster,
       startTouched: true, occurrenceStart: J('2027-01-20T10:00:00'), storedRule: monthly,
-    });
+    }).request;
     expect(req?.body).toMatchObject({ rrule: 'FREQ=MONTHLY;BYMONTHDAY=15,21;COUNT=4', startLocal: '2027-01-15T10:00:00' });
   });
 });
@@ -507,47 +505,50 @@ describe('"following" validation uses the start the PATCH sends', () => {
   const masterStart = { kind: 'timed', startLocal: '2027-01-04T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 } as const;
 
   it('a title-only "following" from an occurrence moved to Tuesday validates and sends the series time', () => {
-    const problem = validateScopedRule({
-      scope: 'following', rule: RULE, ruleChanged: false, startTouched: false, hasRoom: false,
-      formStart: moved, occurrenceStart: moved, masterStart, storedRule: RULE, movedInstance: K,
-    });
+    const problem = scopedSave({
+      body: form, row: exception, scope: 'following',
+      occurrenceStart: moved, masterStart, storedRule: RULE,
+    }).refuse;
     expect(problem).toBeNull();
-    const req = scopedPatchRequest({ ...base, body: form, row: exception, scope: 'following', occurrenceStart: moved, storedRule: RULE });
+    const req = scopedSave({ ...base, body: form, row: exception, scope: 'following', occurrenceStart: moved, storedRule: RULE }).request;
     expect(req?.body).toMatchObject({ startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 45 });
     expect(req?.body).not.toHaveProperty('rrule');
   });
 
-  it('a changed Monday rule also validates against the series start, not the moved Tuesday', () => {
-    const problem = validateScopedRule({
-      scope: 'following', rule: RULE, ruleChanged: true, startTouched: false, hasRoom: false,
-      formStart: moved, occurrenceStart: moved, masterStart, storedRule: RULE, movedInstance: K,
-    });
+  it('an unchanged Monday rule also validates against the series start, not the moved Tuesday', () => {
+    const problem = scopedSave({
+      body: form, row: exception, scope: 'following',
+      occurrenceStart: moved, masterStart, storedRule: RULE,
+    }).refuse;
     expect(problem).toBeNull();
   });
 });
 
 it('"following" checks a new rule against the weekday in the series zone, which is the one it sends', () => {
-  // Sunday evening in Los Angeles is Monday in Jakarta. Rule 7 moves a Sunday rule's start
-  // forward to Sunday in the series zone (Jakarta), still proving the zone, not the viewer's.
+  // Sunday evening in Los Angeles is Monday in Jakarta. Moving the start onto the chosen Sunday
+  // in the series zone (Jakarta) still proves the zone, not the viewer's.
   const masterStart = { ...OCCURRENCE_START, startLocal: '2027-01-04T10:00:00' };
-  const check = (rule: string) => validateScopedRule({
-    scope: 'following', rule, ruleChanged: true, startTouched: false, hasRoom: false,
-    formStart: { kind: 'timed', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
-    occurrenceStart: OCCURRENCE_START,
-    masterStart,
-  });
-  expect(check('FREQ=WEEKLY;BYDAY=SU;COUNT=4')).toBeNull();
-  expect(check('FREQ=WEEKLY;BYDAY=MO;COUNT=4')).toBeNull();
-  const req = scopedPatchRequest({
-    body: { title: 'Design review', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60, layer: 'personal' },
+  const sundayBody: PatchEventRequest = { title: 'Design review', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60, layer: 'personal' };
+  const check = (saveEdits: SeriesRuleEdits) => scopedSave({
+    body: sundayBody,
     row: occurrence,
     scope: 'following',
-    rule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
-    ruleChanged: true,
+    occurrenceStart: OCCURRENCE_START,
+    masterStart,
+    storedRule: 'FREQ=WEEKLY;COUNT=6',
+    edits: saveEdits,
+  }).refuse;
+  expect(check(edits({ addedWeekdays: [7], removedWeekdays: [1], end: { kind: 'count', count: 4 } }))).toBeNull();
+  expect(check(edits({ end: { kind: 'count', count: 4 } }))).toBeNull();
+  const req = scopedSave({
+    body: sundayBody,
+    row: occurrence,
+    scope: 'following',
     master,
     occurrenceStart: OCCURRENCE_START,
-    startTouched: false,
-  });
+    storedRule: 'FREQ=WEEKLY;COUNT=6',
+    edits: edits({ addedWeekdays: [7], removedWeekdays: [1], end: { kind: 'count', count: 4 } }),
+  }).request;
   expect(req?.body).toMatchObject({
     editScope: 'following',
     instanceStart: K,

@@ -5,7 +5,8 @@ import usersFixture from '../../../demo/fixtures/users.json';
 import { DemoStore } from '../../../demo/store';
 import { createDemoFetchWithStore } from '../../../demo/transport';
 import { occurrenceWallClock, previewOfPatch, type RulePreview } from '../recurrencePreview';
-import { scopedPatchRequest } from '../scopedPatch';
+import { scopedSave, type ScopedSaveArgs } from './scopedSave';
+import { EMPTY_EDITS } from '../seriesRuleEdit';
 import type { SeriesRowRef } from '../recurrenceScope';
 
 const MASTER = '0193b2c4-0000-7000-8000-0000000000c1';
@@ -37,24 +38,23 @@ const utcBody = (date: string): PatchEventRequest => ({
   layer: 'personal',
 });
 
-/** The PATCH body a scoped save sends, exactly as the form builds it through `scopedPatchRequest`. */
-function sentBody(args: Parameters<typeof scopedPatchRequest>[0]): PatchEventRequest {
-  const req = scopedPatchRequest(args);
-  if (!req) throw new Error('scopedPatchRequest returned null');
+/** The PATCH body a scoped save sends, exactly as the form builds it. */
+function sentBody(args: ScopedSaveArgs): PatchEventRequest {
+  const req = scopedSave(args).request;
+  if (!req) throw new Error('scopedSave returned null');
   return req.body;
 }
 
-function utcScoped(scope: 'following' | 'all', over: Partial<Parameters<typeof scopedPatchRequest>[0]> = {}): PatchEventRequest {
+function utcScoped(scope: 'following' | 'all', over: Partial<ScopedSaveArgs> = {}): PatchEventRequest {
   return sentBody({
     body: utcBody('2026-12-10'),
     row: thuRow,
     scope,
-    rule: RULE,
-    ruleChanged: false,
     master: utcMaster,
     occurrenceStart: thuStart,
     startTouched: false,
     storedRule: RULE,
+    edits: EMPTY_EDITS,
     ...over,
   });
 }
@@ -122,7 +122,7 @@ describe('previewOfPatch from the sent PATCH body', () => {
   });
 
   it('changed rule: COUNT as typed counts from the opened occurrence for "following"', () => {
-    const changed = { rule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=4', ruleChanged: true };
+    const changed = { edits: { ...EMPTY_EDITS, end: { kind: 'count', count: 4 } as const } };
     const following = previewOfPatch(utcScoped('following', changed), 'following', utcMaster);
     expect(lines(following, 'UTC')).toEqual(['2026-12-10 10:00', '2026-12-14 10:00', '2026-12-17 10:00', '2026-12-21 10:00']);
     expect(following?.total).toBe(4);
@@ -135,7 +135,7 @@ describe('previewOfPatch from the sent PATCH body', () => {
   it('UNTIL: "following" keeps the end date, "all" keeps every occurrence to it', () => {
     const untilRule = 'FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20261221T100000Z';
     const master = timedMaster({ startLocal: '2026-12-07T10:00:00', rrule: untilRule });
-    const args = { master, storedRule: untilRule, rule: untilRule };
+    const args = { master, storedRule: untilRule };
 
     const following = previewOfPatch(utcScoped('following', args), 'following', master);
     expect(lines(following, 'UTC')).toEqual(['2026-12-10 10:00', '2026-12-14 10:00', '2026-12-17 10:00', '2026-12-21 10:00']);
@@ -155,7 +155,7 @@ describe('previewOfPatch from the sent PATCH body', () => {
   it('endless: both scopes have no total', () => {
     const openRule = 'FREQ=WEEKLY;BYDAY=MO,TH';
     const master = timedMaster({ startLocal: '2026-12-07T10:00:00', rrule: openRule });
-    const args = { master, storedRule: openRule, rule: openRule };
+    const args = { master, storedRule: openRule };
 
     const following = previewOfPatch(utcScoped('following', args), 'following', master);
     expect(lines(following, 'UTC')).toEqual([
@@ -191,8 +191,6 @@ describe('previewOfPatch from the sent PATCH body', () => {
     const base = {
       body: { title: 'Platform sync', isAllDay: true, startOn: '2026-12-10', endOn: '2026-12-10', layer: 'personal' } as PatchEventRequest,
       row: { ...thuRow, recurrenceInstanceStart: '2026-12-10T00:00:00.000Z' },
-      rule: RULE,
-      ruleChanged: false,
       master,
       occurrenceStart: { kind: 'allDay', startOn: '2026-12-10', endOn: '2026-12-10' } as SeriesStart,
       startTouched: false,
@@ -213,8 +211,6 @@ describe('previewOfPatch from the sent PATCH body', () => {
       body: utcBody('2026-12-10'),
       row: thuRow,
       scope: 'this',
-      rule: RULE,
-      ruleChanged: false,
       master: utcMaster,
       occurrenceStart: thuStart,
       startTouched: false,
@@ -247,8 +243,6 @@ describe('previewOfPatch for a moved exception row and a foreign viewer zone', (
     const args = {
       body: exceptionBody,
       row: exceptionRow,
-      rule: null,
-      ruleChanged: false,
       master: jakartaMaster,
       occurrenceStart: movedStart,
       startTouched: false,
@@ -282,8 +276,6 @@ describe('previewOfPatch for a moved exception row and a foreign viewer zone', (
     const occurrenceStart: SeriesStart = { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 };
     const args = {
       row,
-      rule: 'FREQ=WEEKLY;COUNT=6',
-      ruleChanged: false,
       master,
       occurrenceStart,
       startTouched: false,
@@ -326,8 +318,6 @@ describe('previewOfPatch for a moved exception row and a foreign viewer zone', (
     const args = {
       body: { title: 'Design review', startLocal: '2027-01-10T20:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60, layer: 'personal' } as PatchEventRequest,
       row,
-      rule: 'FREQ=WEEKLY;COUNT=6',
-      ruleChanged: false,
       master,
       occurrenceStart: { kind: 'timed', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60 } as SeriesStart,
       startTouched: true,
@@ -397,18 +387,16 @@ describe('previewOfPatch against the demo handlers', () => {
     expect(masterRes.status).toBe(200);
     const master = (await masterRes.json()) as EventResponse;
 
-    const req = scopedPatchRequest({
+    const req = scopedSave({
       body: utcBody('2026-12-10'),
       row: { id: masterId, seriesId: masterId, rrule: master.rrule, recurrenceInstanceStart: THU_KEY },
       scope,
-      rule: master.rrule ?? RULE,
-      ruleChanged: false,
       master,
       occurrenceStart: thuStart,
       startTouched: false,
       storedRule: master.rrule ?? RULE,
-    });
-    if (!req) throw new Error('scopedPatchRequest returned null');
+    }).request;
+    if (!req) throw new Error('scopedSave returned null');
     const preview = previewOfPatch(req.body, scope, master);
     if (!preview) throw new Error('previewOfPatch returned null');
 
