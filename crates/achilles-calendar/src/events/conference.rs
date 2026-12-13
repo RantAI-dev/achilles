@@ -489,6 +489,16 @@ impl EventService {
         Err(ContactsError::Conflict("Event conference was modified concurrently.").into())
     }
 
+    /// Whether the caller organizes the addressed event in their organization. A plain
+    /// read for the HTTP guest gate on `DELETE /conference`; the write paths keep their
+    /// own organizer checks under lock.
+    pub async fn organizes(&self, caller: &Caller, event_id: Uuid) -> Result<bool, CalendarError> {
+        let mut conn = self.pool.acquire().await?;
+        Ok(fetch_event_row(&mut conn, caller.org_id, event_id, false)
+            .await?
+            .is_some_and(|row| row.organizer_id == caller.user_id))
+    }
+
     /// Clears an Achilles meeting link from a single event or series master and cancels the
     /// underlying meeting. Idempotent when nothing is linked.
     pub async fn remove_conference(
