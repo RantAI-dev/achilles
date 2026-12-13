@@ -60,8 +60,9 @@ impl ApiError {
     #[must_use]
     pub fn with_cause(mut self, cause: impl fmt::Display) -> Self {
         let text = cause.to_string();
-        // A request lock timeout is a busy server, not a bug, so it answers 503; matched on
-        // text because achilles-core cannot depend on sqlx, and a translated lc_messages falls back to 500.
+        // A lock timeout is a busy server, not a bug, so it answers 503. Matched on PostgreSQL's
+        // text because many error types pass the cause on as a string; a server with a translated
+        // lc_messages answers 500.
         if self.code == ErrorCode::Internal
             && text.contains("canceling statement due to lock timeout")
         {

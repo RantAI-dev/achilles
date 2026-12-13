@@ -34,7 +34,7 @@ async fn begin_request_sets_lock_timeout_for_the_transaction_only() {
     let db = TestDb::new().await;
     let pool = pool_for(&db, 1).await;
 
-    let tx = achilles_db::begin_request(&pool)
+    let mut tx = achilles_db::begin_request(&pool)
         .await
         .expect("begin a request transaction");
     let inside: String = sqlx::query_scalar("SHOW lock_timeout")
@@ -119,28 +119,15 @@ async fn a_deadlock_between_request_transactions_is_40p01_not_a_lock_timeout() {
     .await
     .expect("the deadlock resolves within 20s");
 
-    let codes: Vec<Option<String>> = [joined.0, joined.1]
+    let codes: Vec<String> = [joined.0, joined.1]
         .iter()
-        .map(|outcome| {
-            outcome.as_ref().map(|err| {
-                err.as_database_error()
-                    .and_then(|db| db.code())
-                    .unwrap_or_default()
-            })
+        .flatten()
+        .map(|err| {
+            let code = err.as_database_error().and_then(|db| db.code());
+            code.map_or_else(|| err.to_string(), |code| code.into_owned())
         })
         .collect();
-    assert!(
-        codes
-            .iter()
-            .filter(|code| code.as_deref() == Some("40P01"))
-            .count()
-            == 1,
-        "exactly one side must fail with 40P01, got {codes:?}"
-    );
-    assert!(
-        codes.iter().all(|code| code.as_deref() != Some("55P03")),
-        "no side may fail with a lock timeout (55P03), got {codes:?}"
-    );
+    assert_eq!(codes, ["40P01"], "exactly one side fails, as a deadlock");
 
     pool.close().await;
     db.finish().await;
