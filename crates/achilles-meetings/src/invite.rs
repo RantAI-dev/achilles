@@ -53,7 +53,7 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
         self.require_host(caller, meeting_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let detail = add_in_tx(&mut tx, caller, meeting_id, &checked.ids).await?;
         tx.commit().await?;
         Ok(detail)

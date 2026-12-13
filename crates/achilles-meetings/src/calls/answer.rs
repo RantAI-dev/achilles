@@ -36,7 +36,7 @@ impl CallService {
         }
 
         let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_counter(&mut tx, conv_id).await?;
         // The pair check takes its locks before any call row (calls lock order); a non-member
         // gets 404 first, as from `lock_and_check_call`.
@@ -61,7 +61,7 @@ impl CallService {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_counter(&mut tx, conv_id).await?;
         let call = lock_and_check_call(&mut tx, call_id, caller).await?;
 
@@ -167,7 +167,7 @@ impl CallService {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_counter(&mut tx, conv_id).await?;
         let call = lock_and_check_call(&mut tx, call_id, caller).await?;
 
@@ -192,7 +192,7 @@ impl CallService {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_counter(&mut tx, conv_id).await?;
         let call = lock_and_check_call(&mut tx, call_id, caller).await?;
 

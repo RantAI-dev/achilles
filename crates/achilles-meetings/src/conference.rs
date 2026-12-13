@@ -76,7 +76,9 @@ impl MeetingsConferenceProvisioner {
         let Some(reader) = &self.reader else {
             return Ok(());
         };
-        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let mut tx = achilles_db::begin_request(&self.pool)
+            .await
+            .map_err(db_err)?;
         settle_on(&mut tx, reader.as_ref(), org_id, notice).await?;
         tx.commit().await.map_err(db_err)?;
         Ok(())
@@ -300,7 +302,9 @@ async fn provision_impl(
 ) -> Result<ConferenceLink, ConferenceError> {
     let (title, attendees, member_ids) = normalize_request(&request)?;
 
-    let mut tx = provisioner.pool.begin().await.map_err(db_err)?;
+    let mut tx = achilles_db::begin_request(&provisioner.pool)
+        .await
+        .map_err(db_err)?;
 
     // Lock order: org_members FOR SHARE (sorted), then meetings insert/select FOR UPDATE, then participants.
     let active_members = find_active_org_members(&mut tx, request.org_id, &member_ids, true)
@@ -416,7 +420,7 @@ async fn sync_roster_impl(
 ) -> Result<(), ConferenceError> {
     let (title, attendees, member_ids) = normalize_request(&request)?;
 
-    let mut tx = pool.begin().await.map_err(db_err)?;
+    let mut tx = achilles_db::begin_request(pool).await.map_err(db_err)?;
 
     let active_members = find_active_org_members(&mut tx, request.org_id, &member_ids, true)
         .await
@@ -777,7 +781,7 @@ async fn cancel_impl(pool: &PgPool, org_id: Uuid, meeting_id: Uuid) -> Result<()
         return Ok(());
     }
 
-    let mut tx = pool.begin().await.map_err(db_err)?;
+    let mut tx = achilles_db::begin_request(pool).await.map_err(db_err)?;
     let Some(row) = lock_meeting_for_cancel(&mut tx, org_id, meeting_id).await? else {
         return Ok(());
     };
@@ -800,7 +804,7 @@ async fn event_cancelled_impl(
         return Ok(());
     }
 
-    let mut tx = pool.begin().await.map_err(db_err)?;
+    let mut tx = achilles_db::begin_request(pool).await.map_err(db_err)?;
     let Some(row) = lock_meeting_for_cancel(&mut tx, org_id, meeting_id).await? else {
         return Ok(());
     };
