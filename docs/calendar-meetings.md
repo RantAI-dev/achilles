@@ -186,6 +186,7 @@ Rules:
 - After the commit, the write tries each notice once.
 - A notice that lands cancels its row.
 - A failed try is logged and the row stays for the job runner.
+- A try gives up after 5 s in one lock wait; that counts as a failed try.
 - The job runner retries the row with backoff, at most 10 tries.
 - After the last try the row is `failed` in `scheduled_jobs` with the last error.
 - An invalid notice fails at once and is not retried.
@@ -215,6 +216,7 @@ Rules:
 - The request then makes a new meeting, at most three provisions in all.
 - After the third failed check the request answers 409 `conflict`.
 - A split whose third try fails answers 200 without a link, as a failed provision does.
+- A split whose first try ends in a lock timeout tries once more.
 - Repeating a whole-series cancel sends a fresh notice to the master's current link.
 - It sends an event cancel without a roster to each row's own link.
 - It sends an event cancel without a roster to any link on a row that still stands.
