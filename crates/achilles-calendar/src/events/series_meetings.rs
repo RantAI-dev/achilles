@@ -123,7 +123,60 @@ pub(crate) async fn read_family(
     .fetch_all(&mut *conn)
     .await?;
 
-    let resolved_master_id = db_rows.first().map_or(master_id, |r| r.resolved_master_id);
+    Ok(snapshot_from_rows(master_id, db_rows))
+}
+
+/// Reads the families of several masters in one statement, one snapshot per
+/// master in the order given. Each id must already name the master row; a
+/// master with no rows left gives the same empty snapshot [`read_family`]
+/// gives for a missing family.
+pub(crate) async fn read_families(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    master_ids: &[Uuid],
+) -> Result<Vec<FamilySnapshot>, sqlx::Error> {
+    if master_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let db_rows: Vec<FamilyRow> = sqlx::query_as(
+        "SELECT e.id, e.organizer_id, e.kind, e.title, e.conference, \
+                (e.cancelled_at IS NOT NULL) AS is_cancelled, \
+                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS updated_at, \
+                COALESCE(e.series_id, e.id) AS resolved_master_id, \
+                COALESCE(att.attendee_ids, ARRAY[]::uuid[]) AS attendee_ids \
+         FROM calendar_events e \
+         LEFT JOIN LATERAL ( \
+             SELECT COALESCE(array_agg(a.user_id ORDER BY a.user_id), ARRAY[]::uuid[]) \
+                    AS attendee_ids \
+             FROM calendar_event_attendees a \
+             WHERE a.org_id = $1 AND a.event_id = e.id \
+         ) att ON true \
+         WHERE e.org_id = $1 AND (e.id = ANY($2) OR e.series_id = ANY($2)) \
+         ORDER BY e.id ASC",
+    )
+    .bind(org_id)
+    .bind(master_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut grouped: BTreeMap<Uuid, Vec<FamilyRow>> = BTreeMap::new();
+    for row in db_rows {
+        grouped.entry(row.resolved_master_id).or_default().push(row);
+    }
+    Ok(master_ids
+        .iter()
+        .map(|master_id| {
+            snapshot_from_rows(*master_id, grouped.remove(master_id).unwrap_or_default())
+        })
+        .collect())
+}
+
+/// Turns one family's statement rows into its snapshot. `fallback_master_id`
+/// names the family when no row stands, as [`read_family`] resolves it.
+fn snapshot_from_rows(fallback_master_id: Uuid, db_rows: Vec<FamilyRow>) -> FamilySnapshot {
+    let resolved_master_id = db_rows
+        .first()
+        .map_or(fallback_master_id, |r| r.resolved_master_id);
 
     let mut rows: BTreeMap<Uuid, RowSnapshot> = BTreeMap::new();
     let mut attendees: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
@@ -194,13 +247,13 @@ pub(crate) async fn read_family(
         );
     }
 
-    Ok(FamilySnapshot {
+    FamilySnapshot {
         master_id: resolved_master_id,
         master_cancelled,
         rows,
         attendees,
         meetings,
-    })
+    }
 }
 
 impl FamilySnapshot {
