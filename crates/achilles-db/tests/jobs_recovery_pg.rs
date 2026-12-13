@@ -32,6 +32,13 @@ enum Act {
     Panic,
     /// Writes a row that breaks a deferred foreign key, so the commit fails.
     Deferred,
+    /// Records an effect, tells `started`, waits on `release` on the first
+    /// call only, then answers.
+    HoldOnce {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+        first: Arc<AtomicUsize>,
+    },
     /// Records an effect, tells `started`, waits on `release`, then answers.
     Hold {
         started: Arc<Notify>,
@@ -86,6 +93,16 @@ impl ScheduledJobHandler for TestHandler {
                     started.notify_one();
                     release.notified().await;
                     return Err(JobError::Retry("held then fails".to_owned()));
+                }
+                Act::HoldOnce {
+                    started,
+                    release,
+                    first,
+                } => {
+                    if first.swap(1, Ordering::SeqCst) == 0 {
+                        started.notify_one();
+                        release.notified().await;
+                    }
                 }
                 _ => {}
             }
@@ -884,10 +901,10 @@ async fn a_row_finished_by_someone_else_before_its_turn_does_not_run() {
     let (hold_handler, calls) = handler(
         "test.race",
         Some(WEEK),
-        Act::Hold {
+        Act::HoldOnce {
             started: Arc::clone(&started),
             release: Arc::clone(&release),
-            then_retry: false,
+            first: Arc::new(AtomicUsize::new(0)),
         },
     );
     let reg = Arc::new(registry(vec![hold_handler]));
