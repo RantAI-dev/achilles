@@ -47,6 +47,9 @@ mod cancelled_events;
 #[path = "postgres/series_noop_organizer.rs"]
 mod series_noop_organizer;
 
+#[path = "postgres/series_end_date.rs"]
+mod series_end_date;
+
 #[path = "postgres/split_lock_timeout.rs"]
 mod split_lock_timeout;
 
