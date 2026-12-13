@@ -1,10 +1,11 @@
 // The calendar side of a team delete on the demo door, mirroring the server's team removal
 // (crates/achilles-calendar/src/events/team_removal.rs): every family holding a row of the team
 // is snapshotted, the team's rows are removed (a deleted master takes all its exceptions,
-// whatever layer they have; a surviving master loses only its team rows), and the difference
-// becomes meeting terminations and roster syncs through the family diff. The team rows
-// themselves go between the removal and the second snapshot, as the server's transaction
-// commits the row deletes and the team delete together.
+// whatever layer they have; a surviving master loses only its live team rows, while a cancelled
+// team exception stays as a personal row without a team so the cancelled occurrence does not
+// come back), and the difference becomes meeting terminations and roster syncs through the
+// family diff. The team rows themselves go between the removal and the second snapshot, as
+// the server's transaction commits the row deletes and the team delete together.
 import { reminderNowMs } from '../calendarReminders';
 import type { CalendarEventRecord } from '../calendarStore';
 import { projectAllDayRange } from '../calendarTime';
@@ -59,7 +60,20 @@ export function removeTeamCalendarEvents(
       }
     }
 
-    for (const row of rows) {
+    // A cancelled team exception under a surviving master stays, moved to the personal layer
+    // without a team: its occurrence answers, removals and delivered reminders stay, and no
+    // occurrence comes back. Only live rows go.
+    const goneRows = masterDeleted ? rows : rows.filter((row) => row.cancelledAt === null);
+    if (!masterDeleted) {
+      for (const row of rows) {
+        if (row.cancelledAt !== null) {
+          row.layer = 'personal';
+          row.teamId = null;
+        }
+      }
+    }
+
+    for (const row of goneRows) {
       removedIds.add(row.id);
       events.delete(row.id);
     }
@@ -69,7 +83,7 @@ export function removeTeamCalendarEvents(
     } else {
       const byKey = store.calendar.occurrenceAnswers.get(masterId);
       if (byKey) {
-        for (const row of rows) {
+        for (const row of goneRows) {
           if (row.recurrenceInstanceStart !== null) byKey.delete(row.recurrenceInstanceStart);
         }
         if (byKey.size === 0) store.calendar.occurrenceAnswers.delete(masterId);
@@ -78,7 +92,7 @@ export function removeTeamCalendarEvents(
       // has already started by the reminder clock the server never reminds for it, so its
       // reminder is recorded as delivered instead of firing for a past occurrence.
       if (master !== undefined) {
-        for (const row of rows) {
+        for (const row of goneRows) {
           const key = row.recurrenceInstanceStart;
           if (key !== null && occurrenceStartMs(master, key, timeZone) <= nowMs) staleReminderKeys.push(`${masterId}|${key}`);
         }
