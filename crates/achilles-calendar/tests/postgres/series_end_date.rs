@@ -479,3 +479,63 @@ async fn a_room_series_moved_later_holds_the_room_on_the_last_monday() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn row_o_moving_zone_at_the_same_instant_keeps_the_last_monday_across_dst() {
+    let db = TestDb::new().await;
+    let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let service = EventService::new(db.pool.clone());
+    let master = service
+        .create(
+            &owner,
+            CreateEvent {
+                title: "Cross-zone weekly".to_owned(),
+                is_all_day: Some(false),
+                start_local: Some("2027-03-01T09:00:00".to_owned()),
+                time_zone: Some("America/New_York".to_owned()),
+                duration_minutes: Some(60),
+                rrule: Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T130000Z".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let updated = service
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("all".to_owned()),
+                start_local: Some(Some("2027-03-01T14:00:00".to_owned())),
+                time_zone: Some(Some("UTC".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.rrule.as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T140000Z")
+    );
+
+    let query = ListEventsQuery::parse(
+        Some("2027-03-01T00:00:00.000Z"),
+        Some("2027-04-01T00:00:00.000Z"),
+        Some("200"),
+        None,
+    )
+    .unwrap();
+    let occs: Vec<CalendarEvent> = service
+        .list(&owner, query)
+        .await
+        .unwrap()
+        .data
+        .into_iter()
+        .filter(|e| e.id == master.id || e.series_id == Some(master.id))
+        .collect();
+    assert_eq!(occs.len(), 5);
+    assert_eq!(starts(&occs).last().unwrap(), "2027-03-29T14:00:00.000Z");
+
+    db.finish().await;
+}
