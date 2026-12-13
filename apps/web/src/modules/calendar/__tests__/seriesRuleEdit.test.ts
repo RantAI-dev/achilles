@@ -1,0 +1,335 @@
+// Table tests for the plan's rules 4 to 9 and the UNTIL reading of rule 6, against the pure
+// functions the form resolves each scope with. January 2027: the 4th is a Monday, the 7th a
+// Thursday, the 11th a Monday, the 12th a Tuesday, the 17th a Sunday.
+import { describe, expect, it } from 'bun:test';
+import type { SeriesStart } from '../../../lib/rrule';
+import { baseWeekdaysFor, chosenWeekdaysOf, monthlySentence, ruleForScope, startOnRuleDay, storedEndOf, touchedPartsOf, untilDisplayDate, EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
+import { scopedStartForScope } from '../scopedPatch';
+
+const timed = (date: string, zone = 'UTC', time = '10:00:00'): SeriesStart => ({ kind: 'timed', startLocal: `${date}T${time}`, timeZone: zone, durationMinutes: 60 });
+const allDay = (date: string, end = date): SeriesStart => ({ kind: 'allDay', startOn: date, endOn: end });
+const edits = (over: Partial<SeriesRuleEdits> = {}): SeriesRuleEdits => ({ addedWeekdays: [], removedWeekdays: [], ...over });
+
+function ruleFor(args: Partial<Parameters<typeof ruleForScope>[0]> & { storedRule: string }) {
+  const scopeStart = args.scopeStart ?? args.basisFormStart ?? timed('2027-01-04');
+  const basisOccurrenceStart = args.basisOccurrenceStart ?? scopeStart;
+  return ruleForScope({
+    edits: EMPTY_EDITS,
+    baseWeekdays: [],
+    scope: 'all',
+    masterStart: null,
+    instanceKey: null,
+    ...args,
+    scopeStart,
+    basisOccurrenceStart,
+    basisFormStart: args.basisFormStart ?? basisOccurrenceStart,
+  });
+}
+
+function sentRule(result: ReturnType<typeof ruleForScope>): string {
+  if (result.kind !== 'rule') throw new Error(`expected a rule, got ${result.kind}`);
+  return result.rule;
+}
+
+describe('rule 4: day parts', () => {
+  const kept: [string, string, SeriesStart, string][] = [
+    ['an ordinal such as 2TU', 'FREQ=MONTHLY;BYDAY=2TU;COUNT=10', timed('2027-01-12'), 'FREQ=MONTHLY;INTERVAL=2;BYDAY=2TU;COUNT=10'],
+    ['several month days', 'FREQ=MONTHLY;BYMONTHDAY=10,20;COUNT=10', timed('2027-01-10'), 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=10,20;COUNT=10'],
+    ['the last day (-1)', 'FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=10', timed('2026-12-31'), 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=-1;COUNT=10'],
+    ['no day part at all', 'FREQ=WEEKLY;COUNT=6', timed('2027-01-04'), 'FREQ=WEEKLY;INTERVAL=2;COUNT=6'],
+  ];
+  for (const [name, stored, start, expected] of kept) {
+    it(`frequency and weekdays untouched keep ${name}, for both scopes`, () => {
+      for (const scope of ['all', 'following'] as const) {
+        const result = ruleFor({
+          storedRule: stored, edits: edits({ interval: 2 }), scope, scopeStart: start,
+          basisOccurrenceStart: start, basisFormStart: start, masterStart: start,
+          instanceKey: start.kind === 'timed' ? `${start.startLocal.replace('T', 'T')}.000Z` : null,
+        });
+        expect(sentRule(result)).toBe(expected);
+      }
+    });
+  }
+
+  it('untouched day parts move with the date (MO,TH Thu to Fri gives MO,FR), both scopes', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6';
+    const occ = timed('2027-01-07');
+    const fri = timed('2027-01-08');
+    const master = timed('2027-01-04');
+    expect(sentRule(ruleFor({
+      storedRule: stored, scope: 'all', scopeStart: master, basisOccurrenceStart: occ, basisFormStart: fri, masterStart: master,
+    }))).toBe('FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6');
+    expect(sentRule(ruleFor({
+      storedRule: stored, scope: 'following', scopeStart: fri, basisOccurrenceStart: occ, basisFormStart: fri,
+      masterStart: master, instanceKey: '2027-01-07T10:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;BYDAY=MO,FR;COUNT=5');
+  });
+
+  it('an untouched move the shift refuses is refused for both scopes', () => {
+    const stored = 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3';
+    for (const scope of ['all', 'following'] as const) {
+      const result = ruleFor({
+        storedRule: stored, edits: edits({ interval: 2 }), scope,
+        scopeStart: timed('2027-01-12'), basisOccurrenceStart: timed('2027-01-11'), basisFormStart: timed('2027-01-12'),
+      });
+      expect(result.kind).toBe('refuse');
+      if (result.kind === 'refuse') expect(result.message).toContain('cannot move');
+    }
+  });
+
+  it('weekdays touched send the chosen weekdays, for both scopes', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6';
+    for (const scope of ['all', 'following'] as const) {
+      expect(sentRule(ruleFor({
+        storedRule: stored, edits: edits({ removedWeekdays: [1] }), baseWeekdays: [1, 4], scope,
+        scopeStart: timed('2027-01-04'), basisOccurrenceStart: timed('2027-01-04'), basisFormStart: timed('2027-01-04'),
+        masterStart: timed('2027-01-04'), instanceKey: '2027-01-04T10:00:00.000Z',
+      }))).toBe('FREQ=WEEKLY;BYDAY=TH;COUNT=6');
+    }
+  });
+
+  it('frequency changed to monthly sends the day of each scope start', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=3';
+    const occ = timed('2027-01-11');
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ freq: 'monthly' }), scope: 'all', scopeStart: timed('2027-01-04'),
+      basisOccurrenceStart: occ, basisFormStart: occ, masterStart: timed('2027-01-04'),
+    }))).toBe('FREQ=MONTHLY;BYMONTHDAY=4;COUNT=3');
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ freq: 'monthly' }), scope: 'following', scopeStart: occ,
+      basisOccurrenceStart: occ, basisFormStart: occ, masterStart: timed('2027-01-04'), instanceKey: '2027-01-11T10:00:00.000Z',
+    }))).toBe('FREQ=MONTHLY;BYMONTHDAY=11;COUNT=2');
+  });
+
+  for (const [freq, code] of [['daily', 'DAILY'], ['yearly', 'YEARLY']] as const) {
+    it(`frequency changed to ${freq} sends no day part`, () => {
+      expect(sentRule(ruleFor({
+        storedRule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6', edits: edits({ freq }), scope: 'all',
+        scopeStart: timed('2027-01-04'), basisOccurrenceStart: timed('2027-01-04'), basisFormStart: timed('2027-01-04'),
+      }))).toBe(`FREQ=${code};COUNT=6`);
+    });
+  }
+});
+
+describe('rule 5: the end', () => {
+  it('COUNT untouched: "all" keeps the count, "following" recounts the tail (10 opened on the 4th gives 7)', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=10';
+    const master = timed('2026-12-07');
+    const occ = timed('2026-12-28');
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ interval: 2 }), scope: 'all', scopeStart: master,
+      basisOccurrenceStart: occ, basisFormStart: occ, masterStart: master, instanceKey: '2026-12-28T10:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;COUNT=10');
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ interval: 2 }), scope: 'following', scopeStart: occ,
+      basisOccurrenceStart: occ, basisFormStart: occ, masterStart: master, instanceKey: '2026-12-28T10:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;COUNT=7');
+  });
+
+  it('UNTIL untouched sends the same end instant for both scopes', () => {
+    const stored = 'FREQ=WEEKLY;UNTIL=20270104T010000Z';
+    const jakarta = (date: string) => timed(date, 'Asia/Jakarta', '08:00:00');
+    for (const [scope, scopeStart] of [['all', jakarta('2026-12-07')], ['following', jakarta('2026-12-14')]] as const) {
+      expect(sentRule(ruleFor({
+        storedRule: stored, edits: edits({ interval: 2 }), scope, scopeStart,
+        basisOccurrenceStart: jakarta('2026-12-14'), basisFormStart: jakarta('2026-12-14'),
+        masterStart: jakarta('2026-12-07'), instanceKey: '2026-12-14T01:00:00.000Z',
+      }))).toBe('FREQ=WEEKLY;INTERVAL=2;UNTIL=20270104T010000Z');
+    }
+  });
+
+  it('COUNT touched is sent as typed for both scopes, counted from the opened occurrence', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=5';
+    const occ = timed('2026-12-21');
+    for (const [scope, scopeStart] of [['all', timed('2026-12-07')], ['following', occ]] as const) {
+      expect(sentRule(ruleFor({
+        storedRule: stored, edits: edits({ end: { kind: 'count', count: 2 } }), scope, scopeStart,
+        basisOccurrenceStart: occ, basisFormStart: occ, masterStart: timed('2026-12-07'), instanceKey: '2026-12-21T10:00:00.000Z',
+      }))).toBe('FREQ=WEEKLY;BYDAY=MO;COUNT=2');
+    }
+  });
+
+  it('UNTIL touched is inclusive, written at each scope start time (timed) or as a plain date (all-day)', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=5';
+    const jakarta = (date: string, time = '08:00:00') => timed(date, 'Asia/Jakarta', time);
+    const occ = jakarta('2026-12-14');
+    for (const [scope, scopeStart] of [['all', jakarta('2026-12-07')], ['following', occ]] as const) {
+      expect(sentRule(ruleFor({
+        storedRule: stored, edits: edits({ end: { kind: 'until', date: '2027-01-04' } }), scope, scopeStart,
+        basisOccurrenceStart: occ, basisFormStart: occ, masterStart: jakarta('2026-12-07'),
+      }))).toBe('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270104T010000Z');
+    }
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ end: { kind: 'until', date: '2027-01-04' } }), scope: 'following',
+      scopeStart: jakarta('2026-12-14', '09:30:00'), basisOccurrenceStart: occ, basisFormStart: occ,
+    }))).toBe('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270104T023000Z');
+    for (const scope of ['all', 'following'] as const) {
+      expect(sentRule(ruleFor({
+        storedRule: 'FREQ=DAILY;COUNT=5', edits: edits({ end: { kind: 'until', date: '2026-12-13' } }), scope,
+        scopeStart: allDay('2026-12-07'), basisOccurrenceStart: allDay('2026-12-07'), basisFormStart: allDay('2026-12-07'),
+      }))).toBe('FREQ=DAILY;UNTIL=20261213');
+    }
+  });
+});
+
+describe('rule 6: UNTIL is read in the series zone', () => {
+  const jakarta8 = timed('2026-12-07', 'Asia/Jakarta', '08:00:00');
+  const cases: [string, string, string, SeriesStart][] = [
+    ['at the start time', 'FREQ=WEEKLY;UNTIL=20270104T010000Z', '2027-01-04', jakarta8],
+    ['earlier in the day than the start time', 'FREQ=WEEKLY;UNTIL=20270104T000000Z', '2027-01-03', jakarta8],
+    ['later in the day than the start time', 'FREQ=WEEKLY;UNTIL=20270104T020000Z', '2027-01-04', jakarta8],
+    ['all-day plain date', 'FREQ=DAILY;UNTIL=20270104', '2027-01-04', allDay('2026-12-07')],
+  ];
+  for (const [name, stored, expected, start] of cases) {
+    it(`timed and all-day: ${name} shows ${expected}`, () => {
+      expect(untilDisplayDate(stored, start)).toBe(expected);
+      expect(storedEndOf(stored, start)).toEqual({ kind: 'until', date: expected });
+    });
+  }
+
+  it('an UNTIL earlier than the start time is kept as that instant when untouched, both scopes', () => {
+    const stored = 'FREQ=WEEKLY;UNTIL=20270104T000000Z';
+    for (const scope of ['all', 'following'] as const) {
+      expect(sentRule(ruleFor({
+        storedRule: stored, edits: edits({ interval: 2 }), scope, scopeStart: jakarta8,
+        basisOccurrenceStart: jakarta8, basisFormStart: jakarta8,
+      }))).toBe('FREQ=WEEKLY;INTERVAL=2;UNTIL=20270104T000000Z');
+    }
+  });
+});
+
+describe('rule 7: the scope start moves onto a chosen weekday', () => {
+  it('Thursday changed to Friday: the following (and all) start moves to Friday', () => {
+    expect(startOnRuleDay({ start: timed('2027-01-07'), weekdays: [5], apply: true })).toEqual(timed('2027-01-08'));
+  });
+
+  it('MO,TH from Monday changed to TH: "all" starts Thursday', () => {
+    expect(startOnRuleDay({ start: timed('2027-01-04'), weekdays: [4], apply: true })).toEqual(timed('2027-01-07'));
+  });
+
+  it('no move when already on a chosen weekday, when not applied, or for an all-day span keeps its length', () => {
+    expect(startOnRuleDay({ start: timed('2027-01-08'), weekdays: [5], apply: true })).toEqual(timed('2027-01-08'));
+    expect(startOnRuleDay({ start: timed('2027-01-07'), weekdays: [5], apply: false })).toEqual(timed('2027-01-07'));
+    expect(startOnRuleDay({ start: allDay('2027-01-04', '2027-01-05'), weekdays: [4], apply: true })).toEqual(allDay('2027-01-07', '2027-01-08'));
+  });
+
+  it('weekdays touched and the adjustment refuses: "all" starts on the master Monday (whole weeks fallback)', () => {
+    const start = scopedStartForScope({
+      scope: 'all',
+      formStart: timed('2027-01-11'),
+      occurrenceStart: timed('2027-01-07'),
+      masterStart: timed('2027-01-04'),
+      movedInstance: null,
+      startTouched: true,
+      ruleChanged: true,
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6',
+      edits: edits({ removedWeekdays: [4] }),
+      changedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
+    });
+    expect(start).toEqual(timed('2027-01-04'));
+  });
+
+  it('a Sunday rule from a Los Angeles form starts Sunday 10:00 in Jakarta', () => {
+    const start = scopedStartForScope({
+      scope: 'following',
+      formStart: { kind: 'timed', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
+      occurrenceStart: timed('2027-01-11', 'Asia/Jakarta'),
+      masterStart: timed('2027-01-04', 'Asia/Jakarta'),
+      movedInstance: null,
+      startTouched: false,
+      ruleChanged: true,
+      changedRule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
+    });
+    expect(start).toEqual(timed('2027-01-17', 'Asia/Jakarta'));
+  });
+});
+
+describe('rules 8 and 9: the opening state and touching one part', () => {
+  it('rule 8: a daily series moved Mon to Tue and made weekly carries Tuesday, with no master consulted for the chips', () => {
+    const stored = 'FREQ=DAILY;COUNT=20';
+    const occ = timed('2027-01-11');
+    const tue = timed('2027-01-12');
+    const base = baseWeekdaysFor({ storedRule: stored, occurrenceStart: occ, formStart: tue });
+    expect(base).toEqual([2]);
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ freq: 'weekly' }), baseWeekdays: base, scope: 'following', scopeStart: tue,
+      basisOccurrenceStart: occ, basisFormStart: tue, masterStart: timed('2027-01-04'), instanceKey: '2027-01-11T10:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=13');
+  });
+
+  it('rule 9: after the date moves Monday to Tuesday the base chips show Tuesday', () => {
+    expect(baseWeekdaysFor({
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5', occurrenceStart: timed('2026-12-14'), formStart: timed('2026-12-15'),
+    })).toEqual([2]);
+  });
+
+  it('rule 9: a typed count sends the same body whether typed before or after the move (same edits, moved basis)', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO;COUNT=5';
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ end: { kind: 'count', count: 2 } }), scope: 'following', scopeStart: timed('2026-12-15'),
+      basisOccurrenceStart: timed('2026-12-14'), basisFormStart: timed('2026-12-15'),
+      masterStart: timed('2026-12-07'), instanceKey: '2026-12-14T10:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=2');
+  });
+
+  it('rule 9: MO,TH with Wednesday added and Thursday moved to Friday sends MO,WE,FR in either order', () => {
+    const stored = 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6';
+    const occ = timed('2026-12-10');
+    const fri = timed('2026-12-11');
+    // Wednesday first: chips before the move, then the same added set over the shifted base.
+    expect(chosenWeekdaysOf(edits({ addedWeekdays: [3] }), baseWeekdaysFor({ storedRule: stored, occurrenceStart: occ, formStart: occ }))).toEqual([1, 3, 4]);
+    const baseAfterMove = baseWeekdaysFor({ storedRule: stored, occurrenceStart: occ, formStart: fri });
+    expect(baseAfterMove).toEqual([1, 5]);
+    expect(chosenWeekdaysOf(edits({ addedWeekdays: [3] }), baseAfterMove)).toEqual([1, 3, 5]);
+    // Date first: the same added set over the shifted base gives the same rule.
+    expect(sentRule(ruleFor({
+      storedRule: stored, edits: edits({ addedWeekdays: [3] }), baseWeekdays: baseAfterMove, scope: 'following', scopeStart: fri,
+      basisOccurrenceStart: occ, basisFormStart: fri, masterStart: timed('2026-12-07'), instanceKey: '2026-12-10T10:00:00.000Z',
+    }))).toBe('FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=5');
+  });
+
+  it('rule 9: date moved Monday to Tuesday, then Monday picked and Tuesday cleared keeps Monday', () => {
+    const base = [2];
+    const chosen = chosenWeekdaysOf(edits({ addedWeekdays: [1], removedWeekdays: [2] }), base);
+    expect(chosen).toEqual([1]);
+    const touched = touchedPartsOf({
+      storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5', edits: edits({ addedWeekdays: [1], removedWeekdays: [2] }),
+      baseWeekdays: base, occurrenceStart: timed('2026-12-14'),
+    });
+    expect(touched.weekdays).toBe(true);
+    expect(startOnRuleDay({ start: timed('2026-12-15'), weekdays: chosen, apply: touched.weekdays })).toEqual(timed('2026-12-21'));
+  });
+
+  it('rule 9: choosing Weekly, toggling a day and going back to the stored monthly leaves nothing touched', () => {
+    const touched = touchedPartsOf({
+      storedRule: 'FREQ=MONTHLY;BYMONTHDAY=7;COUNT=4',
+      edits: edits({ freq: 'monthly', addedWeekdays: [5] }),
+      baseWeekdays: [1],
+      occurrenceStart: timed('2026-12-07'),
+    });
+    expect(touched.freq).toBe(false);
+    expect(touched.weekdays).toBe(false);
+    expect(touched.any).toBe(false);
+  });
+});
+
+describe('rule 12: the monthly sentence', () => {
+  const cases: [string, string, string][] = [
+    ['FREQ=MONTHLY;BYDAY=2TU;COUNT=10', 'monthly', 'Repeats on the second Tuesday of the month.'],
+    ['FREQ=MONTHLY;BYMONTHDAY=10,20;COUNT=10', 'monthly', 'Repeats on day 10 and 20 of the month.'],
+    ['FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=10', 'monthly', 'Repeats on the last day of the month.'],
+    ['FREQ=MONTHLY;BYDAY=-1FR;COUNT=10', 'monthly', 'Repeats on the last Friday of the month.'],
+    ['FREQ=MONTHLY;COUNT=10', 'monthly', 'Repeats on the same day of the month as the start.'],
+  ];
+  for (const [stored, chosenFreq, expected] of cases) {
+    it(`${stored} reads "${expected}"`, () => {
+      expect(monthlySentence({ storedRule: stored, chosenFreq: chosenFreq as 'monthly', freqTouched: false })).toBe(expected);
+    });
+  }
+
+  it('monthly chosen now keeps today\'s sentence', () => {
+    expect(monthlySentence({ storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=3', chosenFreq: 'monthly', freqTouched: true }))
+      .toBe('Repeats on the same day of the month as the start.');
+    expect(monthlySentence({ storedRule: 'FREQ=MONTHLY;BYDAY=2TU;COUNT=3', chosenFreq: 'weekly', freqTouched: true })).toBeNull();
+  });
+});
