@@ -445,8 +445,8 @@ impl PostCommitBody {
             self.commit_indent = None;
             return;
         }
-        if text.contains("=>") {
-            // A match arm opens: every arm but one runs without the committing arm's commit.
+        if text.contains("=>") && self.commit_indent.is_some_and(|ci| self.chunk_indent <= ci) {
+            // A sibling match arm opens: it runs without the committing arm's commit.
             self.commit_indent = None;
         }
         if text.contains(".commit(") {
@@ -913,6 +913,15 @@ mod tests {
             ),
             (
                 "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    return self.load(id).await.map_err(E::from);\n}",
+                1,
+            ),
+            // A `match` after a commit, or matching the commit result itself, keeps the commit live.
+            (
+                "async fn f() -> Result<(), E> {\n    tx.commit().await?;\n    match notice {\n        Some(n) => log(n),\n        None => {}\n    }\n    self.load_me(&self.pool).await?;\n    Ok(())\n}",
+                1,
+            ),
+            (
+                "async fn f() -> Result<(), E> {\n    match tx.commit().await {\n        Ok(()) => {}\n        Err(e) => return Err(e),\n    }\n    self.load_me(&self.pool).await?;\n    Ok(())\n}",
                 1,
             ),
         ] {
