@@ -2315,7 +2315,7 @@
             }
           },
           "403": {
-            "description": "Guests or non-organizers cannot remove a meeting",
+            "description": "Only the organizer can remove a meeting",
             "content": {
               "application/json": {
                 "schema": {

@@ -5143,7 +5143,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Guests or non-organizers cannot remove a meeting */
+            /** @description Only the organizer can remove a meeting */
             403: {
                 headers: {
                     [name: string]: unknown;

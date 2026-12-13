@@ -65,6 +65,12 @@ Rules:
 - Edit scopes: `this` writes an exception row; `following` deletes the old series' exceptions and holds from
   the split point, caps the old series and starts a new one; `all` clears exceptions and holds and rebuilds,
   aborting on any conflict. Moving or cancelling one occurrence updates its hold in the same transaction.
+- A `following` edit after the first occurrence starts a new series. When the edit keeps the series Achilles
+  link, the split starts a new meeting for the new series after the commit. A guest cannot host that meeting,
+  so the edit answers 403 `permission_denied` before any write when the caller is a guest and the split would
+  start one. The edit passes when the patch drops the link, turns the event `ooo`, or sends another provider's
+  link. It also passes when the series has no Achilles meeting, at the first occurrence, and when nothing
+  changes. A room refusal on the same edit still comes first and writes its one audit row.
 - One occurrence can lose its meeting without ending the series meeting: a `this` PATCH with `conference: null`
   (a virtual occurrence, or an existing exception addressed by the master id or its own id) clears only that
   row. No provisioner call follows, the master and every other row keep the link, and later title, time or
@@ -120,6 +126,11 @@ Rules:
   that had dropped the meeting gets the series' meeting back, and `following` does the same from the split on.
   After the series meeting is removed and added again, a dropped occurrence gets the new meeting too (its null
   equals the master's old null; telling the two apart would need a migration).
+- Removing a meeting follows one rule for every caller who organizes the event.
+  `DELETE /v1/calendar/events/{eventId}/conference` and a PATCH with `conference: null` and scope `all` both
+  clear the link and end the meeting. Only the organizer can remove a meeting. A guest who does not organize
+  the addressed event gets the same 403 `permission_denied` for every id, whether the event exists or not.
+  Every other conference request of a guest stays 403, including both POST routes.
 - `POST /v1/calendar/rooms/availability` returns booked dates for a room and a time or series, with
   `excludeEventId`, `editScope` and `instanceStart` for edits. A booking conflict returns 409
   `room_booking_conflict` with no extra fields; the form calls availability again to show the dates.
