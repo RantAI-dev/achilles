@@ -419,28 +419,29 @@ async fn insert_notification_with_source(
 #[tokio::test]
 async fn pool_exhaustion_answers_503_unavailable_writes_nothing_and_recovers() {
     let db = SharedDb::with_acquire_timeout(2, Duration::from_millis(350)).await;
-    let auth_svc = auth_service_for(&db.pool);
+    let setup_auth = auth_service_for(&db.pool);
+    let auth_svc = auth_service_for(db.limited_pool());
     let registry = Arc::new(
         NotificationRegistry::new()
             .register(Arc::new(DbQuerySource {
-                pool: db.pool.clone(),
+                pool: db.limited_pool().clone(),
             }))
             .unwrap(),
     );
     let app = build_router_with(
-        db.pool.clone(),
+        db.limited_pool().clone(),
         auth_svc.clone(),
         Arc::new(PoolProbe {
-            pool: db.pool.clone(),
+            pool: db.limited_pool().clone(),
         }),
         registry,
         Arc::new(CountingPublisher::new()),
     );
 
-    let org = make_org(&db, &auth_svc, "poolexhaust").await;
+    let org = make_org(&db, &setup_auth, "poolexhaust").await;
     let (member_id, member_cookie) = invite_member(
         &db,
-        &auth_svc,
+        &setup_auth,
         org.org_id,
         org.owner_id,
         "pool-member@acme.test",
@@ -578,9 +579,17 @@ async fn pool_exhaustion_answers_503_unavailable_writes_nothing_and_recovers() {
         }
     }
 
-    // Hold every connection in the pool longer than acquire_timeout.
-    let c1 = db.pool.acquire().await.expect("hold connection 1");
-    let c2 = db.pool.acquire().await.expect("hold connection 2");
+    // Hold every connection of the short-limit pool longer than acquire_timeout.
+    let c1 = db
+        .limited_pool()
+        .acquire()
+        .await
+        .expect("hold connection 1");
+    let c2 = db
+        .limited_pool()
+        .acquire()
+        .await
+        .expect("hold connection 2");
 
     let mut failures = Vec::new();
     let health = execute_case(&app, &base_case("health", "GET", "/health".to_owned())).await;
@@ -663,9 +672,9 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
     )
     .await;
 
-    let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
-    let msgs = MessageService::new(db.pool.clone(), perm, Arc::new(Notify::new()));
-    let channel = msgs
+    let setup_perm = Arc::new(PgPermissionService::new(db.pool.clone()));
+    let setup_msgs = MessageService::new(db.pool.clone(), setup_perm, Arc::new(Notify::new()));
+    let channel = setup_msgs
         .create_channel(
             &ChatCaller {
                 user_id: org.owner_id,
@@ -682,8 +691,10 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
         )
         .await
         .expect("create channel before exhaustion");
+    let perm = Arc::new(PgPermissionService::new(db.limited_pool().clone()));
+    let msgs = MessageService::new(db.limited_pool().clone(), perm, Arc::new(Notify::new()));
     let notify_svc = NotificationService::new(
-        db.pool.clone(),
+        db.limited_pool().clone(),
         Arc::new(NotificationRegistry::new()),
         Arc::new(CountingPublisher::new()),
     );
@@ -729,10 +740,19 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
     let before_global = global_snapshot(&db.pool).await;
     let before_probes = probe_all(&db.pool, &probe_sqls).await;
 
-    // Hold every connection in the pool longer than acquire_timeout. These calls run the services
-    // directly, so a 503 must come from the pool touch after authentication, not an extractor.
-    let c1 = db.pool.acquire().await.expect("hold connection 1");
-    let c2 = db.pool.acquire().await.expect("hold connection 2");
+    // Hold every connection of the short-limit pool longer than acquire_timeout. These calls run
+    // the services directly, so a 503 must come from the pool touch after authentication, not an
+    // extractor.
+    let c1 = db
+        .limited_pool()
+        .acquire()
+        .await
+        .expect("hold connection 1");
+    let c2 = db
+        .limited_pool()
+        .acquire()
+        .await
+        .expect("hold connection 2");
 
     let notify_caller = NotifyCaller {
         org_id: org.org_id,
@@ -798,7 +818,7 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
         .expect_err("send_message must fail with the pool exhausted");
     assert_api_unavailable("chat send_message", &ApiError::from(err), &mut failures);
 
-    let err = DepartmentService::new(db.pool.clone())
+    let err = DepartmentService::new(db.limited_pool().clone())
         .create(
             &owner_caller,
             CreateDepartment {
@@ -815,7 +835,7 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
         &mut failures,
     );
 
-    let err = EventService::new(db.pool.clone())
+    let err = EventService::new(db.limited_pool().clone())
         .create(
             &calendar_caller,
             CreateEvent {
@@ -940,12 +960,13 @@ async fn accept_invite_rolls_back_atomically_when_load_me_fails() {
 #[tokio::test]
 async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     let db = SharedDb::with_acquire_timeout(1, Duration::from_millis(350)).await;
-    let auth_svc = auth_service_for(&db.pool);
-    let app = build_router(db.pool.clone(), auth_svc.clone());
-    let org = make_org(&db, &auth_svc, "loginpool").await;
+    let setup_auth = auth_service_for(&db.pool);
+    let auth_svc = auth_service_for(db.limited_pool());
+    let app = build_router(db.limited_pool().clone(), auth_svc.clone());
+    let org = make_org(&db, &setup_auth, "loginpool").await;
     invite_member(
         &db,
-        &auth_svc,
+        &setup_auth,
         org.org_id,
         org.owner_id,
         "nine-fails@acme.test",
@@ -954,7 +975,7 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     .await;
     invite_member(
         &db,
-        &auth_svc,
+        &setup_auth,
         org.org_id,
         org.owner_id,
         "fresh-pool@acme.test",
@@ -970,7 +991,7 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     }
 
     // 10th attempt hits pool timeout -> 503, and refund leaves email failure count at 9.
-    let held = db.pool.acquire().await.expect("hold connection");
+    let held = db.limited_pool().acquire().await.expect("hold connection");
     let busy = execute_case(&app, &wrong).await;
     let mut failures = Vec::new();
     assert_pool_unavailable(&wrong, &busy, &mut failures);
@@ -990,7 +1011,7 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
     // 10 pool-timed-out logins on a fresh email do not lock it out.
     let mut fresh_case = base_case("fresh login", "POST", "/v1/auth/login".to_owned());
     fresh_case.body = Some(json!({ "email": "fresh-pool@acme.test", "password": PASSWORD }));
-    let held = db.pool.acquire().await.expect("hold connection");
+    let held = db.limited_pool().acquire().await.expect("hold connection");
     for _ in 0..10 {
         let resp = execute_case(&app, &fresh_case).await;
         assert_eq!(resp.status.as_u16(), 503, "{}", resp.body);
@@ -1008,12 +1029,13 @@ async fn token_use_busy_attempts_do_not_consume_ip_limit() {
     // Pool timeouts on accept_invite and confirm_password_reset (30 = IP_LIMIT each).
     {
         let db = SharedDb::with_acquire_timeout(1, Duration::from_millis(350)).await;
-        let auth_svc = auth_service_for(&db.pool);
-        let app = build_router(db.pool.clone(), auth_svc.clone());
-        let org = make_org(&db, &auth_svc, "tokenpool").await;
+        let setup_auth = auth_service_for(&db.pool);
+        let auth_svc = auth_service_for(db.limited_pool());
+        let app = build_router(db.limited_pool().clone(), auth_svc.clone());
+        let org = make_org(&db, &setup_auth, "tokenpool").await;
 
         let mut tx = db.pool.begin().await.expect("begin tx");
-        let inv = auth_svc
+        let inv = setup_auth
             .prepare_invite(
                 &mut tx,
                 achilles_auth::NewInvite {
@@ -1031,7 +1053,7 @@ async fn token_use_busy_attempts_do_not_consume_ip_limit() {
 
         let (reset_user_id, _) = invite_member(
             &db,
-            &auth_svc,
+            &setup_auth,
             org.org_id,
             org.owner_id,
             "token-reset@acme.test",
@@ -1039,7 +1061,7 @@ async fn token_use_busy_attempts_do_not_consume_ip_limit() {
         )
         .await;
         let mut tx = db.pool.begin().await.expect("begin tx");
-        let reset = auth_svc
+        let reset = setup_auth
             .prepare_password_reset(&mut tx, reset_user_id, Some(org.owner_id))
             .await
             .expect("prepare reset");
@@ -1066,7 +1088,7 @@ async fn token_use_busy_attempts_do_not_consume_ip_limit() {
         reset_case.body =
             Some(json!({ "token": reset_token, "password": "new-strong-password-1234" }));
 
-        let held = db.pool.acquire().await.expect("hold connection");
+        let held = db.limited_pool().acquire().await.expect("hold connection");
         for case in [&accept_case, &reset_case] {
             let mut handles = Vec::with_capacity(30);
             for _ in 0..30 {

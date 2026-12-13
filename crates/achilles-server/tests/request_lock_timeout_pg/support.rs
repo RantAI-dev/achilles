@@ -49,10 +49,14 @@ pub const WEB_ORIGIN: &str = "http://web.allowed.test";
 pub const PASSWORD: &str = "strong-password-1234";
 
 /// One migrated test database (a template copy) plus a wide pool to it: the perm `TestDb` pool is
-/// capped at four, and Test 1 runs more concurrent requests than that.
+/// capped at four, and Test 1 runs more concurrent requests than that. `with_acquire_timeout`
+/// adds a second pool to the same database carrying the short acquire limit under test; setup
+/// and direct assertions stay on the wide pool, so a slow moment there never meets the short
+/// limit that only the requests under test should hit.
 pub struct SharedDb {
     inner: pg::TestDb,
     pub pool: PgPool,
+    limited: Option<PgPool>,
 }
 
 impl SharedDb {
@@ -68,22 +72,50 @@ impl SharedDb {
         let inner = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
         let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
-        let mut pool_options = PgPoolOptions::new().max_connections(max_connections);
-        if let Some(timeout) = acquire_timeout {
-            pool_options = pool_options.acquire_timeout(timeout);
-        }
-        let pool = pool_options
+        let pool = PgPoolOptions::new()
+            .max_connections(max_connections)
             .connect_with(
                 options
+                    .clone()
                     .database(inner.db_name())
                     .options([("synchronous_commit", "off")]),
             )
             .await
             .expect("connect the wide pool to the test database");
-        Self { inner, pool }
+        let limited = match acquire_timeout {
+            None => None,
+            Some(timeout) => Some(
+                PgPoolOptions::new()
+                    .max_connections(max_connections)
+                    .acquire_timeout(timeout)
+                    .connect_with(
+                        options
+                            .database(inner.db_name())
+                            .options([("synchronous_commit", "off")]),
+                    )
+                    .await
+                    .expect("connect the short-limit pool to the test database"),
+            ),
+        };
+        Self {
+            inner,
+            pool,
+            limited,
+        }
+    }
+
+    /// The short-acquire-limit pool under test. Only the router or service under test holds it;
+    /// setup and direct database assertions use `pool`.
+    pub fn limited_pool(&self) -> &PgPool {
+        self.limited
+            .as_ref()
+            .expect("no short-limit pool: built with SharedDb::new")
     }
 
     pub async fn finish(self) {
+        if let Some(limited) = self.limited {
+            limited.close().await;
+        }
         self.pool.close().await;
         self.inner.finish().await;
     }
