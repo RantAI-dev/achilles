@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { LayoutGrid } from 'lucide-react';
 import { Drawer } from 'vaul';
+import { useReserveCallWindowBottom } from '../../../modules/calls/state/callWindowInset';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
 import { DEFAULT_RAIL_ORDER, RAIL_ITEMS } from '../railItems';
@@ -35,6 +36,10 @@ export const PhoneTabBar: React.FC = () => {
   const rail = useRailPrefs(currentUser.id, DEFAULT_RAIL_ORDER.filter((id) => shellModules.includes(id)));
   const getUnread = useAppUnread();
   const [moreOpen, setMoreOpen] = useState(false);
+  // Browser back changes the page without a tap in the sheet, so the sheet follows the page.
+  useEffect(() => setMoreOpen(false), [appMode, activeModule]);
+  const barRef = useRef<HTMLDivElement>(null);
+  useReserveCallWindowBottom(barRef, true);
 
   const head: ModuleId[] = shellModules.includes('home') ? ['home'] : [];
   const tabs = [...head, ...rail.shown].slice(0, TAB_COUNT);
@@ -66,7 +71,7 @@ export const PhoneTabBar: React.FC = () => {
       aria-label="Primary navigation"
       className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-4 pb-[max(env(safe-area-inset-bottom),12px)] select-none"
     >
-      <div className="pointer-events-auto relative flex h-[60px] items-stretch rounded-full bg-background/75 p-1 backdrop-blur-xl backdrop-saturate-150 shadow-(--bar-shadow)">
+      <div ref={barRef} className="pointer-events-auto relative flex h-[60px] items-stretch rounded-full bg-background/75 p-1 backdrop-blur-xl backdrop-saturate-150 shadow-(--bar-shadow)">
       {activeIndex >= 0 && (
         <span
           aria-hidden="true"
@@ -95,7 +100,7 @@ export const PhoneTabBar: React.FC = () => {
         );
       })}
 
-      <Drawer.Root open={moreOpen} onOpenChange={setMoreOpen} direction="bottom">
+      <Drawer.Root open={moreOpen} onOpenChange={setMoreOpen} direction="bottom" autoFocus>
         <Drawer.Trigger asChild>
           <button type="button" aria-label={moreUnread ? 'More apps, some unread' : 'More apps'} aria-current={moreActive ? 'page' : undefined} className={tabClass}>
             <span className={pillClass(moreActive)}>

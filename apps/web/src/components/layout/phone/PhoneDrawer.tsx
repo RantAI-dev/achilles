@@ -26,7 +26,12 @@ export function closesMenuSheet(target: EventTarget | null): boolean {
  * the open app's menu (folders, projects, filters), the same menu as the desktop sidebar. Opened
  * from the avatar at the top left or by swiping right; picking a menu entry closes it.
  */
-export const PhoneDrawer: React.FC<{ open: boolean; onOpenChange: (open: boolean) => void }> = ({ open, onOpenChange }) => {
+export const PhoneDrawer: React.FC<{
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The menu button, which gets focus back when the drawer closes. */
+  openerRef: React.RefObject<HTMLButtonElement | null>;
+}> = ({ open, onOpenChange, openerRef }) => {
   const { appMode, activeModule } = useAchilles();
   const { canAccess } = useAccess();
   // Popovers inside portal here: the drawer is modal, so a popup portalled to <body> could not be clicked.
@@ -37,11 +42,18 @@ export const PhoneDrawer: React.FC<{ open: boolean; onOpenChange: (open: boolean
 
   return (
     <>
-      <Drawer.Root open={open} onOpenChange={onOpenChange} direction="left">
+      <Drawer.Root open={open} onOpenChange={onOpenChange} direction="left" autoFocus>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-50 bg-black/40" />
           <Drawer.Content
             ref={setContainer}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (document.activeElement !== document.body) return;
+              // A dialog the menu opened (New Space, New project) could not take focus from the modal drawer.
+              const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+              (dialog ?? openerRef.current)?.focus({ preventScroll: true });
+            }}
             className="fixed inset-y-0 left-0 z-50 flex w-[min(86vw,340px)] flex-col overflow-hidden rounded-r-[22px] bg-sidebar pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pb-[env(safe-area-inset-bottom)] outline-none"
           >
             <Drawer.Title className="sr-only">Menu</Drawer.Title>
