@@ -305,7 +305,63 @@ describe('focus-opened popovers and scrolling', () => {
     act(() => useCalendarUiStore.getState().focusCalendarEvent('ev-focus', null));
     await waitFor(() => expect(container.scrollTop).toBe(916));
   });
+
+  it('opens a week and then a day again at working hours, not at the focus from before the view change', async () => {
+    // The focus is not stubbed per element: a view that mounts again creates new elements, and its
+    // focus is handled while it mounts. These rects are in place before the first mount.
+    const restore = stubRectsWhere((el) => {
+      if (el.hasAttribute('data-calendar-scroll')) return { top: 0, bottom: 600 };
+      if (el.hasAttribute('data-sticky-header')) return { top: 0, bottom: 50 };
+      if (el.getAttribute('data-popover-key') === 'day-ev-focus') return { top: 800, bottom: 868 };
+      return null;
+    });
+    try {
+      const ev = timedEvent('ev-focus', 'Focus target', '2026-12-15T20:00:00.000Z', '2026-12-15T21:00:00.000Z');
+      await mountView('day', '2026-12-15', {
+        events: [ev],
+        eventsById: { 'ev-focus': ev },
+        handlers: { 'GET /v1/calendar/settings': settingsHandler('08:30', '17:30') },
+      });
+      await screen.findByText('Focus target');
+      await waitFor(() => expect(scroller('day').scrollTop).toBe(612));
+      act(() => useCalendarUiStore.getState().focusCalendarEvent('ev-focus', null));
+      await waitFor(() => expect(scroller('day').scrollTop).toBe(880));
+
+      act(() => useCalendarUiStore.setState({ viewMode: 'week' }));
+      await waitFor(() => expect(scroller('week').scrollTop).toBe(612));
+
+      act(() => useCalendarUiStore.setState({ viewMode: 'day' }));
+      await waitFor(() => expect(scroller('day').scrollTop).toBe(612));
+      await sleep(50);
+      expect(scroller('day').scrollTop).toBe(612);
+    } finally {
+      restore();
+    }
+  });
 });
+
+/** Stubs getBoundingClientRect for the elements `rectOf` names; the others keep the real method. */
+function stubRectsWhere(rectOf: (el: HTMLElement) => { top: number; bottom: number } | null): () => void {
+  const original = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const rect = rectOf(this as HTMLElement);
+    if (!rect) return original.call(this);
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: 0,
+      right: 100,
+      width: 100,
+      height: rect.bottom - rect.top,
+      x: 0,
+      y: rect.top,
+      toJSON: () => ({}),
+    } as DOMRect;
+  };
+  return () => {
+    Element.prototype.getBoundingClientRect = original;
+  };
+}
 
 describe('rooms full-day grid', () => {
   it('opens scrolled to working hours when rooms load late, and restores position after Reset filters', async () => {
