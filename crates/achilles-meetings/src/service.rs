@@ -832,7 +832,7 @@ async fn insert_meeting_and_tuples(
             state: invitee_state,
         });
     }
-    write_admission(&mut **tx, meeting_id, AdmissionWrite::Add(&rows)).await?;
+    write_admission(tx, meeting_id, AdmissionWrite::Add(&rows)).await?;
 
     let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
     let host_rel = Relation::new("host")?;

@@ -549,7 +549,7 @@ async fn insert_new_roster(
             state: AdmissionState::Admitted,
         });
     }
-    write_admission(&mut **tx, meeting_id, AdmissionWrite::Add(&rows))
+    write_admission(tx, meeting_id, AdmissionWrite::Add(&rows))
         .await
         .map_err(db_err)?;
 
