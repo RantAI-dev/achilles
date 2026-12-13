@@ -15,6 +15,9 @@ import {
   type TeamResponse,
 } from '../clients/teams';
 import { dirKeys, useDirectoryQueryClient } from './queryKeys';
+import { useCalendarQueryClient } from './calendarKeys';
+import { EVENT_READS } from './useCalendar';
+import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
 
 export function useTeams(options?: { enabled?: boolean }) {
   const transport = useFeatureTransport('contacts');
@@ -96,12 +99,24 @@ export function useUpdateTeam() {
 export function useDeleteTeam() {
   const transport = useFeatureTransport('admin.teams');
   const queryClient = useDirectoryQueryClient();
+  const calendarQueryClient = useCalendarQueryClient();
+  const meetingQueryClient = useMeetingQueryClient();
+  const epoch = useSessionEpoch();
   const invalidate = useInvalidateTeams();
 
   return useMutation(
     {
       mutationFn: (teamId: string) => deleteTeam(transport, teamId),
-      onSuccess: (_data, teamId) => invalidate(teamId),
+      onSuccess: async (_data, teamId) => {
+        await invalidate(teamId);
+        // The team's calendar events are deleted with it (and their meetings end), so the
+        // calendar and meetings reads refresh next to the team reads. Each module's reads
+        // live on its own query client when no provider client is mounted.
+        await Promise.all([
+          ...EVENT_READS.map((prefix) => calendarQueryClient.invalidateQueries({ queryKey: prefix(epoch) })),
+          meetingQueryClient.invalidateQueries({ queryKey: meetingKeys.list(epoch) }),
+        ]);
+      },
     },
     queryClient
   );

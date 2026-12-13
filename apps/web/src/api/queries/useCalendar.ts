@@ -234,7 +234,7 @@ function useInvalidate(prefixes: ((epoch: number) => readonly unknown[])[]) {
   return () => Promise.all(prefixes.map((p) => queryClient.invalidateQueries({ queryKey: p(epoch) })));
 }
 
-const EVENT_READS = [calKeys.eventsAll, calKeys.freeBusyAll, calKeys.timelineAll, (e: number) => ['cal', e, 'availability'] as const];
+export const EVENT_READS = [calKeys.eventsAll, calKeys.freeBusyAll, calKeys.timelineAll, (e: number) => ['cal', e, 'availability'] as const];
 
 export function useCreateEvent() {
   const transport = useFeatureTransport('calendar');
