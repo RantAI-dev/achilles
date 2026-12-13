@@ -8,7 +8,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use achilles_core::meetings::{ConferenceError, MeetingEnd, ProvisionConferenceRequest};
+use achilles_core::meetings::{
+    CalendarNotice, ConferenceError, MeetingEnd, ProvisionConferenceRequest,
+};
 use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -331,8 +333,8 @@ pub(crate) async fn run_series_follow_ups(
 /// transaction differs from the one already provisioned: a snapshot taken under the lock
 /// goes stale the moment the transaction commits, and a later edit must win. A port or
 /// read failure is returned so the caller can leave the durable notice for the job
-/// runner; a meeting that is no longer linked stops the loop successfully, because
-/// the write that unlinked it carries its own notice.
+/// runner; a meeting its owning row no longer names goes to `deliver`, which changes
+/// nothing when no row names it, because the write that unlinked it carries its own notice.
 pub(crate) async fn sync_meeting_after_commit(
     svc: &EventService,
     org_id: Uuid,
@@ -341,7 +343,13 @@ pub(crate) async fn sync_meeting_after_commit(
     let mut sent: Option<(String, Vec<Uuid>)> = None;
     for _ in 0..MAX_SYNC_ROUNDS {
         let Some((organizer_id, title, roster)) = read_current(svc, org_id, entry).await? else {
-            return Ok(());
+            // The owning row moved on, but another row may still name the meeting with this
+            // write's people: let the meeting side read the calendar and settle it.
+            let notice = CalendarNotice {
+                meeting_id: entry.meeting_id,
+                ended: None,
+            };
+            return svc.conference.deliver(org_id, notice).await;
         };
         if sent
             .as_ref()
