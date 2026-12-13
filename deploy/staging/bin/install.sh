@@ -47,8 +47,19 @@ done
 
 env_get() {
   [ -r "$STG_ENV_FILE" ] || return 0
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1
+  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
 }
+
+# Validate ACHILLES_LIVEKIT_EGRESS_ENABLED before touching any directory or file.
+egress_enabled=""
+if [ -f "$STG_ENV_FILE" ]; then
+  [ -r "$STG_ENV_FILE" ] || stg_die "$STG_ENV_FILE is unreadable"
+  egress_enabled="$(env_get ACHILLES_LIVEKIT_EGRESS_ENABLED)"
+  case "$egress_enabled" in
+    ""|false|true) ;;
+    *) stg_die "invalid ACHILLES_LIVEKIT_EGRESS_ENABLED in $STG_ENV_FILE: expected empty, false, or true" ;;
+  esac
+fi
 
 format_https_origin() {
   local host="$1" port="$2"
@@ -94,6 +105,15 @@ ufw_allow_quiet() {
 
 ensure_env_defaults() {
   local names=(ACHILLES_LIVEKIT_API_KEY ACHILLES_LIVEKIT_API_SECRET ACHILLES_LIVEKIT_UID)
+  if [ "$egress_enabled" = "true" ]; then
+    names+=(
+      ACHILLES_VALKEY_PASSWORD
+      ACHILLES_VALKEY_UID
+      ACHILLES_EGRESS_S3_ACCESS_KEY_ID
+      ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY
+      ACHILLES_EGRESS_UID
+    )
+  fi
   local missing=() name val
   if [ ! -r "$STG_ENV_FILE" ]; then
     if [ "$dry_run" -eq 1 ]; then
@@ -128,6 +148,11 @@ ensure_env_defaults() {
           ACHILLES_LIVEKIT_API_KEY) val="API$(openssl rand -hex 12)" ;;
           ACHILLES_LIVEKIT_API_SECRET) val="$(openssl rand -hex 32)" ;;
           ACHILLES_LIVEKIT_UID) val="10003" ;;
+          ACHILLES_VALKEY_PASSWORD) val="$(openssl rand -hex 32)" ;;
+          ACHILLES_VALKEY_UID) val="10004" ;;
+          ACHILLES_EGRESS_S3_ACCESS_KEY_ID) val="$(openssl rand -hex 16)" ;;
+          ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY) val="$(openssl rand -hex 32)" ;;
+          ACHILLES_EGRESS_UID) val="1001" ;;
         esac
         printf '%s=%s\n' "$name" "$val"
       done
@@ -178,6 +203,8 @@ s3_bucket="achilles-staging"
 s3_region="us-east-1"
 sw_uid="10002"
 lk_uid="10003"
+vk_uid="10004"
+eg_uid="1001"
 
 if [ -f "$STG_ENV_FILE" ]; then
   stg_log "env file already present at $STG_ENV_FILE (keeping existing secrets and config)"
@@ -188,6 +215,8 @@ if [ -f "$STG_ENV_FILE" ]; then
   s3_port="$(env_get ACHILLES_S3_PORT)"; s3_port="${s3_port:-8444}"
   sw_uid="$(env_get ACHILLES_SEAWEEDFS_UID)"; sw_uid="${sw_uid:-10002}"
   lk_uid="$(env_get ACHILLES_LIVEKIT_UID)"; lk_uid="${lk_uid:-10003}"
+  vk_uid="$(env_get ACHILLES_VALKEY_UID)"; vk_uid="${vk_uid:-10004}"
+  eg_uid="$(env_get ACHILLES_EGRESS_UID)"; eg_uid="${eg_uid:-1001}"
 else
   [ -n "$host" ] || stg_die "could not determine host IPv4 address; pass --host <ip>"
   [ -n "$lan_cidr" ] || stg_die "could not determine LAN CIDR; pass --lan-cidr <cidr>"
@@ -230,7 +259,7 @@ fi
 
 ensure_env_defaults
 
-# 4. Render seaweedfs-s3.json and livekit.yaml from staging.env
+# 4. Render seaweedfs-s3.json and livekit.yaml (plus valkey.conf and egress.yaml when enabled) from staging.env
 s3_cfg_file="$STG_ETC/seaweedfs-s3.json"
 if [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$s3_cfg_file" "$sw_uid" "$sw_uid" "$STG_ENV_FILE"
@@ -241,20 +270,51 @@ else
   [ -n "$s3_key_id" ] || stg_die "ACHILLES_S3_ACCESS_KEY_ID missing in $STG_ENV_FILE"
   [ -n "$s3_secret" ] || stg_die "ACHILLES_S3_SECRET_ACCESS_KEY missing in $STG_ENV_FILE"
 
+  if [ "$egress_enabled" = "true" ]; then
+    eg_s3_key_id="$(env_get ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+    eg_s3_secret="$(env_get ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)"
+    s3_bucket="$(env_get ACHILLES_S3_BUCKET)"; s3_bucket="${s3_bucket:-achilles-staging}"
+    [ -n "$eg_s3_key_id" ] || stg_die "ACHILLES_EGRESS_S3_ACCESS_KEY_ID missing in $STG_ENV_FILE"
+    [ -n "$eg_s3_secret" ] || stg_die "ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY missing in $STG_ENV_FILE"
+  fi
+
   (
     umask 077
     # The keys reach jq through its environment, never its argv (visible in ps).
-    S3_KEY_ID="$s3_key_id" S3_SECRET="$s3_secret" jq -n '{
-      identities: [
-        {
-          name: "achilles-staging",
-          credentials: [
-            { accessKey: env.S3_KEY_ID, secretKey: env.S3_SECRET }
-          ],
-          actions: ["Admin", "Read", "List", "Tagging", "Write"]
-        }
-      ]
-    }' >"$s3_cfg_file.tmp"
+    if [ "$egress_enabled" = "true" ]; then
+      S3_KEY_ID="$s3_key_id" S3_SECRET="$s3_secret" \
+      EG_S3_KEY_ID="$eg_s3_key_id" EG_S3_SECRET="$eg_s3_secret" S3_BUCKET="$s3_bucket" \
+      jq -n '{
+        identities: [
+          {
+            name: "achilles-staging",
+            credentials: [
+              { accessKey: env.S3_KEY_ID, secretKey: env.S3_SECRET }
+            ],
+            actions: ["Admin", "Read", "List", "Tagging", "Write"]
+          },
+          {
+            name: "achilles-staging-egress",
+            credentials: [
+              { accessKey: env.EG_S3_KEY_ID, secretKey: env.EG_S3_SECRET }
+            ],
+            actions: [("Write:" + env.S3_BUCKET + "/egress/*")]
+          }
+        ]
+      }' >"$s3_cfg_file.tmp"
+    else
+      S3_KEY_ID="$s3_key_id" S3_SECRET="$s3_secret" jq -n '{
+        identities: [
+          {
+            name: "achilles-staging",
+            credentials: [
+              { accessKey: env.S3_KEY_ID, secretKey: env.S3_SECRET }
+            ],
+            actions: ["Admin", "Read", "List", "Tagging", "Write"]
+          }
+        ]
+      }' >"$s3_cfg_file.tmp"
+    fi
     chmod 600 "$s3_cfg_file.tmp"
     chown "${sw_uid}:${sw_uid}" "$s3_cfg_file.tmp"
     mv -f "$s3_cfg_file.tmp" "$s3_cfg_file"
@@ -275,30 +335,167 @@ else
   [ -n "$lk_secret" ] || stg_die "ACHILLES_LIVEKIT_API_SECRET missing in $STG_ENV_FILE"
   [ -n "$lk_uid" ] || stg_die "ACHILLES_LIVEKIT_UID missing in $STG_ENV_FILE"
 
+  if [ "$egress_enabled" = "true" ]; then
+    vk_pass="$(env_get ACHILLES_VALKEY_PASSWORD)"
+    [ -n "$vk_pass" ] || stg_die "ACHILLES_VALKEY_PASSWORD missing in $STG_ENV_FILE"
+  fi
+
   (
     umask 077
     # Credentials reach jq through its environment, never its argv (visible in ps).
-    LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
-      port: 7880,
-      rtc: {
-        node_ip: env.LK_HOST,
-        use_external_ip: false,
-        tcp_port: 7881,
-        udp_port: 7882
-      },
-      keys: {
-        (env.LK_KEY): env.LK_SECRET
-      },
-      webhook: {
-        api_key: env.LK_KEY,
-        urls: ["http://server:8080/internal/webhooks/livekit"]
-      }
-    }' >"$lk_cfg_file.tmp"
+    if [ "$egress_enabled" = "true" ]; then
+      LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" VK_PASS="$vk_pass" jq -n '{
+        port: 7880,
+        rtc: {
+          node_ip: env.LK_HOST,
+          use_external_ip: false,
+          tcp_port: 7881,
+          udp_port: 7882
+        },
+        keys: {
+          (env.LK_KEY): env.LK_SECRET
+        },
+        webhook: {
+          api_key: env.LK_KEY,
+          urls: ["http://server:8080/internal/webhooks/livekit"]
+        },
+        redis: {
+          address: "valkey:6379",
+          password: env.VK_PASS
+        }
+      }' >"$lk_cfg_file.tmp"
+    else
+      LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
+        port: 7880,
+        rtc: {
+          node_ip: env.LK_HOST,
+          use_external_ip: false,
+          tcp_port: 7881,
+          udp_port: 7882
+        },
+        keys: {
+          (env.LK_KEY): env.LK_SECRET
+        },
+        webhook: {
+          api_key: env.LK_KEY,
+          urls: ["http://server:8080/internal/webhooks/livekit"]
+        }
+      }' >"$lk_cfg_file.tmp"
+    fi
     chmod 600 "$lk_cfg_file.tmp"
     chown "${lk_uid}:${lk_uid}" "$lk_cfg_file.tmp"
     mv -f "$lk_cfg_file.tmp" "$lk_cfg_file"
   )
   stg_log "rendered $lk_cfg_file (600, owner ${lk_uid}:${lk_uid})"
+fi
+
+if [ "$egress_enabled" = "true" ]; then
+  vk_cfg_file="$STG_ETC/valkey.conf"
+  if [ "$dry_run" -eq 1 ]; then
+    printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$vk_cfg_file" "$vk_uid" "$vk_uid" "$STG_ENV_FILE"
+  else
+    vk_pass="$(env_get ACHILLES_VALKEY_PASSWORD)"
+    vk_uid="$(env_get ACHILLES_VALKEY_UID)"; vk_uid="${vk_uid:-10004}"
+    [ -n "$vk_pass" ] || stg_die "ACHILLES_VALKEY_PASSWORD missing in $STG_ENV_FILE"
+
+    (
+      umask 077
+      # Bash builtin printf keeps the password out of every external command's argv.
+      {
+        printf 'bind 0.0.0.0\n'
+        printf 'port 6379\n'
+        printf 'protected-mode yes\n'
+        printf 'save ""\n'
+        printf 'appendonly no\n'
+        printf 'maxmemory 128mb\n'
+        printf 'maxmemory-policy noeviction\n'
+        printf 'requirepass %s\n' "$vk_pass"
+      } >"$vk_cfg_file.tmp"
+      chmod 600 "$vk_cfg_file.tmp"
+      chown "${vk_uid}:${vk_uid}" "$vk_cfg_file.tmp"
+      mv -f "$vk_cfg_file.tmp" "$vk_cfg_file"
+    )
+    stg_log "rendered $vk_cfg_file (600, owner ${vk_uid}:${vk_uid})"
+  fi
+
+  eg_cfg_file="$STG_ETC/egress.yaml"
+  if [ "$dry_run" -eq 1 ]; then
+    printf '[dry-run] render %s (600, owner %s:0) from %s\n' "$eg_cfg_file" "$eg_uid" "$STG_ENV_FILE"
+  else
+    lk_key="$(env_get ACHILLES_LIVEKIT_API_KEY)"
+    lk_secret="$(env_get ACHILLES_LIVEKIT_API_SECRET)"
+    vk_pass="$(env_get ACHILLES_VALKEY_PASSWORD)"
+    eg_s3_key_id="$(env_get ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+    eg_s3_secret="$(env_get ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)"
+    s3_region="$(env_get ACHILLES_S3_REGION)"; s3_region="${s3_region:-us-east-1}"
+    s3_bucket="$(env_get ACHILLES_S3_BUCKET)"; s3_bucket="${s3_bucket:-achilles-staging}"
+    eg_uid="$(env_get ACHILLES_EGRESS_UID)"; eg_uid="${eg_uid:-1001}"
+    eg_cpus="$(env_get ACHILLES_EGRESS_CPUS)"; eg_cpus="${eg_cpus:-2.0}"
+    eg_threads="$(env_get ACHILLES_EGRESS_ENCODER_THREADS)"; eg_threads="${eg_threads:-2}"
+    eg_max_mem="$(env_get ACHILLES_EGRESS_MAX_MEMORY)"; eg_max_mem="${eg_max_mem:-2.0}"
+
+    [ -n "$lk_key" ] || stg_die "ACHILLES_LIVEKIT_API_KEY missing in $STG_ENV_FILE"
+    [ -n "$lk_secret" ] || stg_die "ACHILLES_LIVEKIT_API_SECRET missing in $STG_ENV_FILE"
+    [ -n "$vk_pass" ] || stg_die "ACHILLES_VALKEY_PASSWORD missing in $STG_ENV_FILE"
+    [ -n "$eg_s3_key_id" ] || stg_die "ACHILLES_EGRESS_S3_ACCESS_KEY_ID missing in $STG_ENV_FILE"
+    [ -n "$eg_s3_secret" ] || stg_die "ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY missing in $STG_ENV_FILE"
+    [[ "$eg_cpus" =~ ^[0-9]+(\.[0-9]+)?$ ]] || stg_die "invalid ACHILLES_EGRESS_CPUS: $eg_cpus"
+    [[ "$eg_threads" =~ ^[0-9]+$ ]] || stg_die "invalid ACHILLES_EGRESS_ENCODER_THREADS: $eg_threads"
+    [[ "$eg_max_mem" =~ ^[0-9]+(\.[0-9]+)?$ ]] || stg_die "invalid ACHILLES_EGRESS_MAX_MEMORY: $eg_max_mem"
+
+    (
+      umask 077
+      # All secrets reach jq through its environment, never its argv (visible in ps).
+      LK_KEY="$lk_key" LK_SECRET="$lk_secret" VK_PASS="$vk_pass" \
+      EG_S3_KEY_ID="$eg_s3_key_id" EG_S3_SECRET="$eg_s3_secret" \
+      S3_REGION="$s3_region" S3_BUCKET="$s3_bucket" \
+      EG_CPUS="$eg_cpus" EG_THREADS="$eg_threads" EG_MAX_MEM="$eg_max_mem" \
+      jq -n '{
+        api_key: env.LK_KEY,
+        api_secret: env.LK_SECRET,
+        ws_url: "ws://livekit:7880",
+        insecure: true,
+        health_port: 9090,
+        disallow_local_storage: true,
+        video_encoder_threads: (env.EG_THREADS | tonumber),
+        redis: {
+          address: "valkey:6379",
+          password: env.VK_PASS
+        },
+        storage: {
+          s3: {
+            access_key: env.EG_S3_KEY_ID,
+            secret: env.EG_S3_SECRET,
+            region: env.S3_REGION,
+            endpoint: "http://seaweedfs:8333",
+            bucket: env.S3_BUCKET,
+            force_path_style: true
+          }
+        },
+        session_limits: {
+          file_output_max_duration: "4h",
+          file_output_max_size: 3758096384
+        },
+        cpu_cost: {
+          room_composite_cpu_cost: (env.EG_CPUS | tonumber),
+          web_cpu_cost: (env.EG_CPUS | tonumber),
+          audio_room_composite_cpu_cost: 1.0,
+          audio_web_cpu_cost: 1.0,
+          participant_cpu_cost: 1.0,
+          track_composite_cpu_cost: 1.0,
+          track_cpu_cost: 0.5,
+          memory_source: "cgroup",
+          max_memory: (env.EG_MAX_MEM | tonumber),
+          memory_cost: 0,
+          memory_kill_grace_sec: 15
+        }
+      }' >"$eg_cfg_file.tmp"
+      chmod 600 "$eg_cfg_file.tmp"
+      chown "${eg_uid}:0" "$eg_cfg_file.tmp"
+      mv -f "$eg_cfg_file.tmp" "$eg_cfg_file"
+    )
+    stg_log "rendered $eg_cfg_file (600, owner ${eg_uid}:0)"
+  fi
 fi
 
 # 5. Pre-create SeaweedFS data volume and chown to ACHILLES_SEAWEEDFS_UID
