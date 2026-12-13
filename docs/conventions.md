@@ -50,6 +50,8 @@ Every error has this body. One function builds it; no handler writes its own.
 | Overloaded, starting up, or a dependency is down | 503 | `unavailable`, with `Retry-After` |
 | We or a dependency ran out of time | 504 | `timeout` |
 
+A request opens its transaction with `achilles_db::begin_request`, which ends each single lock wait after 5 s; the request then answers `503` `unavailable` with `Retry-After: 5`, and nothing in that transaction is saved.
+
 Success: `200` with a body, `201` with the created resource, `202` with the job when work continues
 in the background, `204` with no body. Never `200` with an error inside.
 
