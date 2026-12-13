@@ -346,3 +346,117 @@ async fn one_delete_covers_single_series_moved_and_unlinked_events_together() {
 
     db.finish().await;
 }
+
+/// A split holding the master moves a cancelled team exception to a new
+/// master while the removal waits for that master: the removal looks
+/// again after locking, keeps the row as personal under the new master,
+/// and the team delete that follows in its transaction leaves it standing.
+#[tokio::test]
+async fn cancelled_team_exception_moved_by_split_during_removal_stays_cancelled() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "alpha", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(&w.host, daily_series(None, None, &[w.attendee.user_id]))
+        .await
+        .unwrap();
+    let master_id = master.id;
+    let moved_id = move_this(&w, master_id, KEY1, team).await;
+    cancel_this(&w, master_id, KEY1).await;
+    let before = event_state(&db.pool, w.org, moved_id).await.unwrap();
+    assert_eq!(
+        (before.0.as_str(), before.1, before.2),
+        ("team", Some(team), true)
+    );
+
+    // The split holds the master, copies it to a new master and moves
+    // the cancelled exception there by series_id alone.
+    let mut split = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM calendar_events WHERE org_id = $1 AND id = $2 FOR UPDATE")
+        .bind(w.org)
+        .bind(master_id)
+        .fetch_one(&mut *split)
+        .await
+        .unwrap();
+    let split_pid = backend_pid(&mut split).await;
+    let new_master_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO calendar_events \
+         (id, org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
+          description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
+          start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, \
+          sort_at, rrule, series_id, recurrence_instance_start, recurrence_end_at, \
+          cancelled_at, reminder_minutes, cancelled_by_id) \
+         SELECT $3, org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
+                description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
+                start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, \
+                sort_at, rrule, NULL, NULL, recurrence_end_at, NULL, reminder_minutes, NULL \
+         FROM calendar_events WHERE org_id = $1 AND id = $2",
+    )
+    .bind(w.org)
+    .bind(master_id)
+    .bind(new_master_id)
+    .execute(&mut *split)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE calendar_events SET series_id = $3 WHERE org_id = $1 AND id = $2")
+        .bind(w.org)
+        .bind(moved_id)
+        .bind(new_master_id)
+        .execute(&mut *split)
+        .await
+        .unwrap();
+
+    // Removal on its own transaction, holding the team row as the delete
+    // does, then the team row delete in the same transaction.
+    let pool = db.pool.clone();
+    let org = w.org;
+    let removal = tokio::spawn(async move {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM teams WHERE org_id = $1 AND id = $2 FOR UPDATE")
+            .bind(org)
+            .bind(team)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        PgTeamEventsRemoval::new()
+            .remove_team_events(&mut tx, org, team)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM teams WHERE org_id = $1 AND id = $2")
+            .bind(org)
+            .bind(team)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    });
+    wait_until_delete_blocked(&db.pool, split_pid).await;
+    split.commit().await.unwrap();
+    bounded("the paused removal", removal)
+        .await
+        .expect("join removal task");
+
+    assert!(!team_exists(&db.pool, w.org, team).await);
+    assert!(event_exists(&db.pool, w.org, master_id).await);
+    assert!(event_exists(&db.pool, w.org, new_master_id).await);
+    let state = event_state(&db.pool, w.org, moved_id)
+        .await
+        .expect("the cancelled row stays");
+    assert_eq!(
+        (state.0.as_str(), state.1, state.2),
+        ("personal", None, true)
+    );
+    assert_eq!(state.3, before.3, "nothing else on the row changed");
+    let series_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT series_id FROM calendar_events WHERE org_id = $1 AND id = $2")
+            .bind(w.org)
+            .bind(moved_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(series_id, Some(new_master_id));
+
+    db.finish().await;
+}
