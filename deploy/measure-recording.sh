@@ -17,13 +17,13 @@ MODE="local"
 DURATION_RAW="60m"
 WIDTH=1280
 HEIGHT=720
-FPS=24
-VIDEO_BITRATE=1500
+FPS=20
+VIDEO_BITRATE=1200
 AUDIO_BITRATE=128
 STACK_CPUSET="0-3"
 LOAD_CPUSET="4-7"
 STACK_MEM_GB=8
-EGRESS_CPUS="2.0"
+EGRESS_CPUS="2.5"
 EGRESS_CPU_SHARES=256
 EGRESS_MEM="2560m"
 EGRESS_MAX_MEM="2.0"
@@ -52,13 +52,13 @@ Options:
   --duration <Ns|Nm|Nh>         Measurement duration, e.g. 60s, 15m, 60m (default: 60m)
   --width <px>                  Recording video width (default: 1280)
   --height <px>                 Recording video height (default: 720)
-  --fps <int>                   Recording framerate (default: 24)
-  --video-bitrate <kbps>        Recording video bitrate in kbps (default: 1500)
+  --fps <int>                   Recording framerate (default: 20)
+  --video-bitrate <kbps>        Recording video bitrate in kbps (default: 1200)
   --audio-bitrate <kbps>        Recording audio bitrate in kbps (default: 128)
   --stack-cpuset <cpus>         CPU set for local stack containers (default: 0-3)
   --load-cpuset <cpus>          CPU set for load generator containers (default: 4-7)
   --stack-mem-gb <int>          Total local stack memory cap in GB (default: 8)
-  --egress-cpus <float>         Egress container CPU limit (default: 2.0)
+  --egress-cpus <float>         Egress container CPU limit (default: 2.5)
   --egress-cpu-shares <int>     Egress container CPU shares (default: 256)
   --egress-mem <size>           Egress container memory limit, e.g. 2560m (default: 2560m)
   --egress-max-mem <float>      Egress yaml cpu_cost.max_memory in GB (default: 2.0)
