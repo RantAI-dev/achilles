@@ -24,6 +24,7 @@ mod roster;
 mod series_gate;
 mod service;
 mod session_access;
+mod session_repair;
 mod sessions;
 mod status_events;
 mod types;
@@ -46,6 +47,7 @@ pub use membership::MeetingsMembershipHook;
 pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};
+pub use session_repair::{repair_live_sessions_once, run_session_repair};
 pub use types::{
     AdmissionState, CreateMeetingInput, EndReason, JoinMeetingResponse, Meeting, MeetingDetail,
     MeetingKind, MeetingParticipant, MeetingStatus, Page, ParticipantRole, SeedMeetingInput,

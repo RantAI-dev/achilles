@@ -226,6 +226,8 @@ async fn handle_participant_joined(
     .execute(&mut *tx)
     .await?;
 
+    crate::sessions::sync_running_session(tx, meeting_id).await?;
+
     crate::status_events::emit_roster_changed_to_all(tx, meeting_id).await?;
 
     let new_epoch = old_epoch.saturating_add(1);
