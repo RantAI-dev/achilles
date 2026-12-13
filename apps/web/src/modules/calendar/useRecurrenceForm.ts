@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SeriesStart } from '../../lib/rrule';
 import { buildRepeatRule, seriesStartDate, type RepeatEnd, type RepeatState } from './recurrenceRule';
 import { previewRule, type RulePreview } from './recurrencePreview';
-import { baseWeekdaysFor, displayStateOf, EMPTY_EDITS, monthlySentence, sameEnd, sameWeekdaySet, storedEndOf, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
+import { baseWeekdaysFor, displayStateOf, EMPTY_EDITS, monthlySentence, pickWeekdays, sameEnd, sameWeekdaySet, storedEndOf, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
 import { startInStoredZone } from './seriesStartShift';
 
 export function sameRepeatState(a: RepeatState, b: RepeatState): boolean {
@@ -95,9 +95,7 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
       if (next.freq !== prev.freq) nextEdits.freq = next.freq;
       if (next.interval !== prev.interval) nextEdits.interval = next.interval;
       if (next.freq === 'weekly' && !sameWeekdaySet(next.weekdays, prev.weekdays)) {
-        nextEdits.addedWeekdays = next.weekdays.filter((w) => !baseWeekdays.includes(w));
-        nextEdits.removedWeekdays = baseWeekdays.filter((w) => !next.weekdays.includes(w));
-        nextEdits.pickedOver = baseWeekdays;
+        Object.assign(nextEdits, pickWeekdays(nextEdits, baseWeekdays, next.weekdays));
       }
       if (!sameEnd(next.end, prev.end)) {
         let end: RepeatEnd = next.end;

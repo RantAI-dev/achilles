@@ -7,6 +7,7 @@ import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } 
 import { masterSeriesStart, resolveRowScope, scopedPatchRequest, type ResolvedScope, type ScopedPatch } from './scopedPatch';
 import { keptRule, previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
 import { seriesStartOfView } from './seriesStartShift';
+import { ruleParts } from './ruleShift';
 import { EMPTY_EDITS, type SeriesRuleEdits } from './seriesRuleEdit';
 import type { CalendarViewEvent } from './calendarMappers';
 
@@ -119,7 +120,12 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
   /** The rule a scope's room check asks about: the one it sends, else the one its save keeps. */
   const checkedRule = (scope: 'following' | 'all', resolved: ResolvedScope | null): string | null => {
     if (resolved?.rule) return resolved.rule;
-    if (masterSeries.master === null || !seriesEdit) return scope === 'all' ? stored : null;
+    // A refused scope is never saved, and the kept rule may not fit its start; the one date can still be checked.
+    if (resolved?.refuse) return null;
+    if (masterSeries.master === null || !seriesEdit) {
+      // What is left of a count is unknown until the series loads; any other rule goes on unchanged.
+      return scope === 'all' || (stored !== null && !ruleParts(stored).has('COUNT')) ? stored : null;
+    }
     return keptRule(masterSeries.master, scope, scopeTargetFor(seriesEdit, scope).instanceStart);
   };
 
