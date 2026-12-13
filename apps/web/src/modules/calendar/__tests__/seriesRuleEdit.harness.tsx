@@ -44,20 +44,14 @@ export interface Desk {
 }
 
 export async function demoDesk(): Promise<Desk> {
-  const demoFetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
-  const alex = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
-  const login = await demoFetch('/v1/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: alex.email, password: 'anything' }),
-  });
-  const cookie = login.headers.getSetCookie().find((l) => l.startsWith('achilles_session='))!.split(';')[0];
+  const demoFetch = createDemoFetchWithStore(new DemoStore());
+  demoFetch.setActingUser(usersFixture.find((u) => u.email === 'alex@rantai.test')!.id);
   const sent: Sent[] = [];
 
   const call = (method: string, path: string, body?: unknown) =>
     demoFetch(path, {
       method,
-      headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
@@ -87,7 +81,7 @@ export async function demoDesk(): Promise<Desk> {
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
         sent.push({ method: init?.method ?? 'GET', path: input, body });
         if (input === desk.hold && (init?.method ?? 'GET') === 'GET') return new Promise<Response>(() => {});
-        return demoFetch(input, { ...init, headers: { ...(init?.headers as Record<string, string>), cookie } });
+        return demoFetch(input, init);
       };
       const runtime = createAppRuntime(API_ONLY, null, {
         fetch,
