@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Clock, Plus } from 'lucide-react';
 import { occurrenceKey } from './calendarOccurrence';
@@ -14,7 +14,7 @@ import {
   type TimezoneId,
 } from '../../lib/schedule';
 import { GRID_HOURS, HOUR_HEIGHT } from './calendarSegments';
-import { scrollPopoverTriggerIntoView, useGridScroll } from './useGridScroll';
+import { useGridScroll, type FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -54,6 +54,7 @@ interface CalendarDayViewProps {
   nowIndicatorTopPx: number | null;
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
+  focusRequest: FocusRequest | null;
   onPrimaryTimezoneChange: (tz: TimezoneId) => void;
   onSecondaryTimezoneChange: (tz: SecondaryTimezoneId) => void;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
@@ -79,21 +80,19 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   nowIndicatorTopPx,
   selectedEventKey,
   onSelectEventKey,
+  focusRequest,
   onPrimaryTimezoneChange,
   onSecondaryTimezoneChange,
   onOpenCreateModal,
   onEditEvent,
 }) => {
-  const gridScroll = useGridScroll({ workStartHour });
+  const gridScroll = useGridScroll({ workStartHour, focusRequest });
   const slotInfos = useMemo(
     () => GRID_HOURS.map((h) => ({ key: `${selectedDate}T${h}`, dateIso: selectedDate, hour: h })),
     [selectedDate]
   );
   const initialSlotHour = Math.min(23, Math.max(0, Math.ceil(workStartHour)));
   const slotKeys = useSlotKeys({ slots: slotInfos, initialKey: `${selectedDate}T${initialSlotHour}`, mode: 'day' });
-  useEffect(() => {
-    if (selectedEventKey) scrollPopoverTriggerIntoView(gridScroll.scrollerRef.current, selectedEventKey);
-  }, [selectedEventKey, gridScroll.scrollerRef]);
   const dayHoliday = holidayByDate.get(selectedDate);
   const dayIsWorking = workingDays.includes(getWeekday(selectedDate));
   const isToday = selectedDate === todayIso;
@@ -106,7 +105,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
       ref={gridScroll.scrollRef}
       onScroll={gridScroll.onScroll}
       data-calendar-scroll="day"
-      className="flex-1 overflow-auto relative bg-background pb-24"
+      className="flex-1 overflow-auto relative bg-background pb-24 [overflow-anchor:none]"
     >
       <div data-sticky-header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-xs">
         <div
@@ -191,6 +190,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                     onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                   >
                     <Popover.Trigger
+                      data-popover-key={triggerKey}
                       className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded-[5px] border px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors duration-150 ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                     >
                       <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />

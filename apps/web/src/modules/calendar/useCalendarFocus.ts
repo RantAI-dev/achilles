@@ -29,7 +29,8 @@ export interface CalendarFocusInput {
   events: readonly CalendarViewEvent[];
   /** True once the loaded window matches the selected date and has no fetch in flight. */
   eventsReady: boolean;
-  setSelectedEventKey: (key: string | null) => void;
+  /** Selects the opened row's popover and asks the view to scroll it into view. Only a focus calls this, never a click. */
+  openFocusedEventKey: (key: string) => void;
 }
 
 export interface CalendarFocus {
@@ -61,7 +62,7 @@ type Resolution =
  * focus resolves drops the focus.
  */
 export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
-  const { effectiveViewMode, todayIso, ianaTimeZone, events, eventsReady, setSelectedEventKey } = input;
+  const { effectiveViewMode, todayIso, ianaTimeZone, events, eventsReady, openFocusedEventKey } = input;
   const focus = useCalendarUiStore((s) => s.focusEvent);
   const clearFocusEvent = useCalendarUiStore((s) => s.clearFocusEvent);
   const selectedDate = useCalendarUiStore((s) => s.selectedDate);
@@ -173,7 +174,7 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
     if (match) {
       if (!ui.layers[match.layer]) ui.toggleLayer(match.layer);
       const key = popoverKeyFor(effectiveViewMode, match);
-      if (key) setSelectedEventKey(key);
+      if (key) openFocusedEventKey(key);
       // The week view hides other non-working days, so the next occurrence may have no column yet.
       if (effectiveViewMode === 'week') {
         ownWrite.current = { ...ownWrite.current, selectedDate: match.date };
@@ -182,7 +183,7 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
     }
     clearFocusEvent();
     setResolution(null);
-  }, [resolution, eventsReady, events, effectiveViewMode, setSelectedEventKey, clearFocusEvent]);
+  }, [resolution, eventsReady, events, effectiveViewMode, openFocusedEventKey, clearFocusEvent]);
 
   // The user moved the date or the view while the focus resolved: drop it, so nothing opens later.
   useEffect(() => {

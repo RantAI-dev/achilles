@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Plus } from 'lucide-react';
 import { occurrenceKey } from './calendarOccurrence';
@@ -13,7 +13,7 @@ import {
   type TimezoneId,
 } from '../../lib/schedule';
 import { GRID_HOURS, HOUR_HEIGHT } from './calendarSegments';
-import { scrollPopoverTriggerIntoView, useGridScroll } from './useGridScroll';
+import { useGridScroll, type FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -55,6 +55,7 @@ interface CalendarWeekViewProps {
   nowIndicatorTopPx: number | null;
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
+  focusRequest: FocusRequest | null;
   onPrimaryTimezoneChange: (tz: TimezoneId) => void;
   onSecondaryTimezoneChange: (tz: SecondaryTimezoneId) => void;
   onSelectDay: (iso: string) => void;
@@ -83,13 +84,14 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
   nowIndicatorTopPx,
   selectedEventKey,
   onSelectEventKey,
+  focusRequest,
   onPrimaryTimezoneChange,
   onSecondaryTimezoneChange,
   onSelectDay,
   onOpenCreateModal,
   onEditEvent,
 }) => {
-  const gridScroll = useGridScroll({ workStartHour });
+  const gridScroll = useGridScroll({ workStartHour, focusRequest });
   const slotInfos = useMemo(
     () => visibleWeekDates.flatMap((iso) => GRID_HOURS.map((h) => ({ key: `${iso}T${h}`, dateIso: iso, hour: h }))),
     [visibleWeekDates]
@@ -101,9 +103,6 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
     initialKey: `${initialDate}T${initialSlotHour}`,
     mode: 'week',
   });
-  useEffect(() => {
-    if (selectedEventKey) scrollPopoverTriggerIntoView(gridScroll.scrollerRef.current, selectedEventKey);
-  }, [selectedEventKey, gridScroll.scrollerRef]);
   const hasAnyAllDay = visibleWeekDates.some((iso) =>
     events.some((ev) => ev.isAllDay && eventOccursOnDate(ev, iso))
   );
@@ -113,7 +112,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
       ref={gridScroll.scrollRef}
       onScroll={gridScroll.onScroll}
       data-calendar-scroll="week"
-      className="flex-1 overflow-auto relative bg-background pb-24"
+      className="flex-1 overflow-auto relative bg-background pb-24 [overflow-anchor:none]"
     >
       <div className="min-w-[780px]">
         <div data-sticky-header className="sticky top-0 z-30 bg-card/95 backdrop-blur-xs">
@@ -224,6 +223,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                           onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                         >
                           <Popover.Trigger
+                            data-popover-key={triggerKey}
                             className={`@container flex w-full min-w-0 items-center gap-1 rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                           >
                             <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />
