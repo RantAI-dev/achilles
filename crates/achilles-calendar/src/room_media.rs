@@ -248,7 +248,7 @@ impl RoomMediaService {
                 "The thumbnail must be a different upload from the photo.",
             ));
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let room = lock_room(&mut tx, caller.org_id, room_id)
@@ -352,7 +352,7 @@ impl RoomMediaService {
         media_ids: &[Uuid],
     ) -> Result<RoomMediaPage, ContactsError> {
         caller.require_org_admin()?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
         lock_room(&mut tx, caller.org_id, room_id)
             .await?
@@ -417,7 +417,7 @@ impl RoomMediaService {
         media_id: Uuid,
     ) -> Result<(), ContactsError> {
         caller.require_org_admin()?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
         lock_room(&mut tx, caller.org_id, room_id)
             .await?

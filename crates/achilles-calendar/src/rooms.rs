@@ -112,7 +112,7 @@ impl RoomService {
             outcome: Outcome::Blocked,
             metadata: json!({ "operation": operation }),
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         achilles_audit::record(&mut tx, &event).await?;
         tx.commit().await?;
         Ok(())
@@ -181,7 +181,7 @@ impl RoomService {
         caller.require_org_admin()?;
         let valid = validate_create_room(&input)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let row: RoomRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -227,7 +227,7 @@ impl RoomService {
         caller.require_org_admin()?;
         let patch = validate_update_room(&input)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let existing = lock_room(&mut tx, caller.org_id, room_id)
@@ -334,7 +334,7 @@ impl RoomService {
     ) -> Result<MeetingRoom, ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let existing = lock_room(&mut tx, caller.org_id, room_id)
@@ -380,7 +380,7 @@ impl RoomService {
     ) -> Result<MeetingRoom, ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let existing = lock_room(&mut tx, caller.org_id, room_id)

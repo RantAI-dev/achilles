@@ -80,7 +80,7 @@ pub(crate) async fn update_once(
     event_id: Uuid,
     patch: &UpdateEvent,
 ) -> Result<CalendarEvent, CalendarError> {
-    let mut tx = svc.pool.begin().await?;
+    let mut tx = achilles_db::begin_request(&svc.pool).await?;
     caller.recheck(&mut tx).await?;
 
     // Lock order: read addressed row without a lock to find master -> lock master -> lock

@@ -203,7 +203,7 @@ impl HolidayService {
         caller.require_org_admin()?;
         let valid = validate_create_holiday(&input)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let row: HolidayRow = sqlx::query_as(
@@ -246,7 +246,7 @@ impl HolidayService {
         caller.require_org_admin()?;
         let patch = validate_update_holiday(&input)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let existing = lock_holiday(&mut tx, caller.org_id, holiday_id)
@@ -310,7 +310,7 @@ impl HolidayService {
     pub async fn delete(&self, caller: &Caller, holiday_id: Uuid) -> Result<(), ContactsError> {
         caller.require_org_admin()?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let deleted: Option<(Uuid,)> =

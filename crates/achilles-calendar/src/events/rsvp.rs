@@ -114,7 +114,7 @@ impl EventService {
         instance_ts: Option<Timestamp>,
         action: &Action,
     ) -> Result<(RsvpResponse, bool), CalendarError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         // Lock order matches edits (D21): read addressed row -> lock master -> lock exceptions ORDER BY id.

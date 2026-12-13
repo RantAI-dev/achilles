@@ -184,7 +184,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             }
         };
 
-        let mut tx = match svc.pool.begin().await {
+        let mut tx = match achilles_db::begin_request(&svc.pool).await {
             Ok(tx) => tx,
             Err(err) => {
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference tx begin failed");
@@ -385,7 +385,7 @@ impl EventService {
             let new_conf_val = achilles_conference_value(&link);
             let step1_held = achilles_meeting_id(step1_conf.as_ref()) == Some(link.meeting_id);
 
-            let mut tx = self.pool.begin().await?;
+            let mut tx = achilles_db::begin_request(&self.pool).await?;
             caller.recheck(&mut tx).await?;
 
             let Some(locked) = fetch_event_row(&mut tx, caller.org_id, event_id, true).await?
@@ -506,7 +506,7 @@ impl EventService {
         caller: &Caller,
         event_id: Uuid,
     ) -> Result<(), CalendarError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
         let Some(addressed_series_id) =
