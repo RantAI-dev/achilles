@@ -13,7 +13,7 @@ the first owner account. The design is in W1-10's pull request.
 | Scripts | `/opt/achilles-staging/bin/` |
 | Deployed checkout of this repository | `/opt/achilles-staging/repo/` |
 | Deploy state (`current-sha`, `previous-sha`, `failed-sha`, `pinned`, `release.env`, `last-deploy`, `last-backup`, `mail-links.log`) | `/opt/achilles-staging/state/` |
-| Secrets (`staging.env`, `seaweedfs-s3.json`, `livekit.yaml`) | `/etc/achilles-staging/`, root only |
+| Secrets (`staging.env`, `seaweedfs-s3.json`, `livekit.yaml`; plus `valkey.conf` and `egress.yaml` when `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`) | `/etc/achilles-staging/`, root only |
 | Database dumps | `/var/backups/achilles-staging/`, root only |
 | Compose project | `achilles-staging` |
 
@@ -200,7 +200,7 @@ sudo systemctl start achilles-staging-backup.service       # back up and test no
 sudo /opt/achilles-staging/bin/backup.sh --test-only <dump> # test one file
 ```
 
-Uploaded files (the SeaweedFS volume) are not backed up, and dumps stay on the VM's own disk.
+Uploaded files and meeting recordings (the SeaweedFS volume, including objects under `egress/`) are not included in the staging backup, and dumps stay on the VM's own disk.
 Off-site copies come later.
 
 ## Restore
@@ -265,7 +265,7 @@ Docker's DNS depends on, one dynamic pool for everything else, and the rest left
 | `10.203.71.2` to `.31` (`.0/27`) | Static block | Never handed out by Docker: it lies outside `ip_range`. |
 | `10.203.71.10` | Caddy | Static. `ACHILLES_TRUSTED_PROXIES` trusts `X-Forwarded-For` only from this address, and the firewall jumps match it as the destination after Docker's DNAT. |
 | `10.203.71.11` | LiveKit | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), not this one. |
-| `10.203.71.64` to `.127` (`.64/26`) | Dynamic pool (`ip_range`) | PostgreSQL, SeaweedFS, `seaweedfs-init`, the server and one-off `compose run` containers such as `migrate`. Containers reach each other by service name, so these addresses may change on every recreate. |
+| `10.203.71.64` to `.127` (`.64/26`) | Dynamic pool (`ip_range`) | PostgreSQL, SeaweedFS, `seaweedfs-init`, the server, optional Valkey and Egress (when enabled), and one-off `compose run` containers such as `migrate`. Containers reach each other by service name, so these addresses may change on every recreate. |
 | `.32` to `.63`, `.128` to `.254` | Free | Room to grow the block or the pool. |
 
 Only Caddy and LiveKit have a static address. Nothing else is reached by IP: the server dials
@@ -292,10 +292,31 @@ LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILL
 (10003) at `10.203.71.11` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
 renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
 address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
-Only the LiveKit server runs: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
+Only the LiveKit server runs by default: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
 The server verifies LiveKit's signed webhook on `POST /internal/webhooks/livekit` using
 `ACHILLES_LIVEKIT_API_KEY` and `ACHILLES_LIVEKIT_API_SECRET`, returning `204` once recorded (or `503`
 with `Retry-After` if keys are not configured).
+
+### Optional Egress & Valkey
+
+LiveKit Egress (`livekit/egress`) and Valkey (`valkey/valkey`) are gated behind
+`ACHILLES_LIVEKIT_EGRESS_ENABLED=true` in `/etc/achilles-staging/staging.env` (off by default when unset
+or `false`). Neither service publishes any port.
+
+- When `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`, `stg_compose` passes `--profile egress` to
+  `docker compose`, starting `valkey` (uid `ACHILLES_VALKEY_UID` default `10004`, read-only root
+  filesystem, `maxmemory 128mb`, `noeviction`) and `egress` (uid `ACHILLES_EGRESS_UID` default `1001:0`,
+  `SIGINT` with a 90 s stop grace period).
+- Running `install.sh` with `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` appends any missing egress secrets to
+  `/etc/achilles-staging/staging.env` (`ACHILLES_VALKEY_PASSWORD`, `ACHILLES_VALKEY_UID`,
+  `ACHILLES_EGRESS_S3_ACCESS_KEY_ID`, `ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY`, `ACHILLES_EGRESS_UID`),
+  adds a scoped `achilles-staging-egress` identity (`Write:<bucket>/egress/*`) to
+  `/etc/achilles-staging/seaweedfs-s3.json`, adds `redis` (`valkey:6379`) to
+  `/etc/achilles-staging/livekit.yaml`, and renders two additional root-only secret files:
+  `/etc/achilles-staging/valkey.conf` (mode `600`, owner `10004:10004`) and
+  `/etc/achilles-staging/egress.yaml` (mode `600`, owner `1001:0`).
+- With the flag unset or `false`, `install.sh` leaves `staging.env`, `seaweedfs-s3.json`, and
+  `livekit.yaml` without egress configuration and creates neither `valkey.conf` nor `egress.yaml`.
 
 Check it end to end with:
 

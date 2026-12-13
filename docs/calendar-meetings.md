@@ -440,10 +440,79 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
 
 ## Recording (optional)
 
-`BlobService::register_server_object` with its own size cap (the 100 MiB upload cap stays), SHA-256 computed
-by a job after `egress_ended`, playback through a meeting-authorized download. Recording an `ext_dm` call
-returns 409. Egress and Valkey run only with `ACHILLES_LIVEKIT_EGRESS_ENABLED`, one recording at a time on
-staging.
+- **Method.** LiveKit `RoomComposite` Egress with the built-in `speaker` template, writing a single MP4
+  (H.264 video, AAC audio) at 1280x720, starting at 24 fps and 1.5 Mbps (roughly 720 MB per hour;
+  measurement may adjust the target).
+- **The meeting wins.** One recording at a time per machine, enforced by the database rather than by
+  Egress. The Egress container has a CPU limit, low CPU weight (`cpu_shares`), and a memory limit, and
+  its config matches those bounds: `room_composite_cpu_cost` and `web_cpu_cost` equal the container's
+  CPU count, `video_encoder_threads` matches it, `memory_source` is `cgroup`, `max_memory` stays below
+  the container memory limit, `memory_kill_grace_sec` is `15`, and `memory_cost` is `0` (Egress keeps
+  1 GB of headroom of its own, so `max_memory` exceeds its idle footprint plus 1 GB). If no capacity
+  is available, start returns `503` with a clear error code and the meeting continues unaffected.
+- **States.** `starting`, `recording`, `stopping`, `processing`, `ready`, `failed`. Egress RPC calls run
+  outside the database transaction with a 20 s timeout. A reconciliation job compares database rows with
+  active Egress jobs: it adopts or stops active Egress jobs unknown to the database and closes stalled
+  rows. Because `ListEgress` reads Redis/Valkey and keeps reporting active after a hard Egress crash,
+  the job also checks that the room still has its recorder participant. `processing` does not hold the
+  one-recording lock. The REC indicator turns on as soon as the row is `starting`, not only after the
+  webhook, so nobody is recorded without notice. A `starting` row that does not advance within 30 s is
+  stopped and the host is notified.
+- **Stops.** A recording stops when the host stops it, when the meeting closes, at 4 hours, or at 3.5 GiB.
+  The file written up to that point is kept and registered, including when Egress stops for a deploy or
+  its memory limit: the container stops with `SIGINT` and a 90 s grace period so Egress finishes the
+  MP4. A finished file is recognized by a non-empty `location` and size > 0 in the `egress_ended`
+  webhook rather than by webhook status alone, because graceful or limit-triggered stops arrive as
+  `EGRESS_FAILED`. A recording is lost only when the process or host dies hard; the row then moves to
+  `failed`, the host is notified at once, and the host may start again. Each ended recording stores an
+  `end_reason`, and the host is notified whenever a recording ends during a live meeting without their
+  action. No segmented output and no HLS. The hidden Egress recorder participant never counts as a
+  meeting participant.
+- **Storage.** Egress writes to S3 under `egress/{org_id}/{recording_id}.mp4` with no manifest, using an
+  S3 credential permitted only to write under `egress/*`. `BlobService::register_server_object` takes up
+  to 4 GiB (keeping the 100 MiB general upload cap unchanged), streams the object once for SHA-256 and
+  media type in a dedicated worker outside the job sweeper (which runs one job at a time inside an open
+  transaction), then inserts the blob and sets `ready` in one short transaction. No viewer tuples are
+  written on the blob so general blob routes refuse it; only the recording route issues a signed link.
+  The player requests a fresh signed link when one expires and resumes at the same second. Deleting a
+  recording, meeting, or organization schedules object deletion; a daily job removes `egress/` files
+  older than 24 hours that belong to no blob and no running recording, as well as unreferenced recording
+  blobs (cascades also delete pending removal rows). Before starting, the server enforces a per-org
+  storage limit with a default. Recordings are excluded from the staging backup (`docs/staging.md`).
+- **Who watches.** Follows the in-meeting chat rule: a `meeting_participant_sessions` record for that
+  recording's session, not rejected, still on the meeting and in the organization. Invited and absent
+  users have access; someone first invited in a later occurrence does not see an earlier occurrence's
+  recording; someone never admitted from the lobby has no access; the host sees all. The same rule
+  filters the list and the `meeting.recording_ready` event and is checked on every download link request.
+- **Who controls.** The host starts, stops, and deletes recordings. Organization admins who are not in
+  the meeting get `404`, matching meeting access. Guests in the meeting may watch. Calls
+  (`kind = 'call'`), inside or across organizations, return `409` in the first version because calls have
+  no participant session records.
+- **Consent.** A consent notice with Stay and Leave and a red REC indicator with elapsed time sit inside
+  the fullscreen container. Shown once per recording and browser tab: on start, before late joiners
+  connect microphone and camera (directly or from the lobby), and after a reconnect if missed. The
+  client reads recording state from the meeting payload, realtime events, and LiveKit's room recording
+  flag. Start, stop, and delete are audited.
+- **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
+  `activeRecording` on meeting and join responses; events `meeting.recording_changed` and
+  `meeting.recording_ready`. Off by default unless `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+- **Web.** Record button for the host (under "More" on small screens), recordings in a side panel and on
+  the ended meeting view, player in a dialog, and `processing` / `failed` states. The demo door plays
+  a small bundled sample video.
+- **Left out.** Recording calls, audio-only recording, pause/resume, automatic recording, participant
+  requests, transcripts, trimming, sharing outside the meeting, layout selection, admin deletion, and
+  automatic expiry.
+- **Rollout order.** P0 adds Valkey and Egress to Compose behind `ACHILLES_LIVEKIT_EGRESS_ENABLED`,
+  `livekit.yaml` Redis config from `install.sh`, and a measuring script (measured locally under
+  staging's limits, then on staging); P1 adds blobs; P2 adds recording lifecycle and reconciliation
+  jobs; P3 adds API routes and contract tests; P4 adds the web UI (P1 starts after in-meeting chat's
+  server part merges).
+- **Measuring.** 60-minute load test driven from another machine: 4 participants with 720p cameras, one
+  1080p scrolling shared screen, speaker changes, light API traffic, and a second 4-person meeting for
+  the final 20 minutes; stop and hash while `backup.sh` runs. Stay on 4 CPU when packet loss is at
+  most 1%, p95 jitter is at most 30 ms, dropped frames are at most 2%, audible audio gaps equal 0, API
+  p99 is at most 250 ms, and total memory stays under 6.5 GB with zero swap (container throttling is
+  recorded to explain any failure); otherwise move to 8 CPU.
 
 ## Staging
 
