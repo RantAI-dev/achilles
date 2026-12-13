@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import type { TimezoneId } from '../../../lib/schedule';
-import { choose, demoDesk, openEdit, saveFor, setNumber, type Desk } from './seriesRuleEdit.harness';
+import { choose, demoDesk, openEdit, pickDate, saveFor, setNumber, type Desk } from './seriesRuleEdit.harness';
 
 const JAKARTA: TimezoneId = 'WIB (GMT+7)';
 const jakarta = (date: string, hour = 10) => ({ startLocal: `${date}T${hour}:00:00`, timeZone: 'Asia/Jakarta', durationMinutes: 60 });
@@ -123,5 +123,75 @@ describe('a save that does not touch the time', () => {
     expect(patch).not.toHaveProperty('rrule');
     const after = (await (await desk.call('GET', `/v1/calendar/events/${master.id}`)).json()) as { rrule: string };
     expect(after.rrule).toBe(WEEKLY);
+  });
+});
+
+describe('a time that crosses midnight only in the series zone', () => {
+  const newYork = (startLocal: string) => ({ startLocal, timeZone: 'America/New_York', durationMinutes: 60 });
+  // Sunday 21:00 in New York is Monday 09:00 in Jakarta, and Monday 15:00 in Jakarta is Monday 03:00 in New York.
+  const SUNDAYS = { ...newYork('2027-01-03T21:00:00'), rrule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20270125T020000Z' };
+
+  it('later, weekly, all events: the last Monday stays', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', SUNDAYS);
+    await choose(desk, 'Start time', '15:00');
+    const { total } = await saveFor(desk, 'all');
+    expect(total).toBe('4 in total');
+    expect(await desk.starts()).toEqual(mondays('08'));
+  });
+
+  it('later, weekly, this and following: the last Monday stays', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', SUNDAYS);
+    await choose(desk, 'Start time', '15:00');
+    const { total } = await saveFor(desk, 'following');
+    expect(total).toBe('3 in total');
+    expect(await desk.starts()).toEqual([...mondays('02', ['04']), ...mondays('08', ['11', '18', '25'])]);
+  });
+
+  it('later, daily: no day is lost', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-19', { ...newYork('2027-01-17T21:00:00'), rrule: 'FREQ=DAILY;UNTIL=20270125T020000Z' });
+    await choose(desk, 'Start time', '15:00');
+    const { total } = await saveFor(desk, 'all');
+    expect(total).toBe('8 in total');
+    expect((await desk.starts()).at(-1)).toBe('2027-01-25T08:00:00.000Z');
+  });
+
+  it('earlier, weekly: a Sunday end adds nothing', async () => {
+    const desk = await demoDesk();
+    // Mondays 03:00 in New York until Sunday 31 January: the last one is on the 25th.
+    await open(desk, '2027-01-11', { ...newYork('2027-01-04T03:00:00'), rrule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270131T080000Z' });
+    await choose(desk, 'Start time', '09:00');
+    const { total } = await saveFor(desk, 'all');
+    expect(total).toBe('4 in total');
+    expect(await desk.starts()).toEqual(mondays('02'));
+  });
+
+  it('together with a changed interval', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', SUNDAYS);
+    await setNumber(desk, 'Every', 3);
+    await choose(desk, 'Start time', '15:00');
+    await saveFor(desk, 'all');
+    expect(await desk.starts()).toEqual(mondays('08', ['04', '25']));
+  });
+
+  it('to all-day: the days the viewer saw stay', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-11', SUNDAYS);
+    await desk.user.click(screen.getByRole('switch', { name: /All-day/ }));
+    const { total } = await saveFor(desk, 'all');
+    expect(total).toBe('4 in total');
+    expect(await desk.starts()).toEqual(['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25']);
+  });
+
+  it('a date the user moves keeps the end date', async () => {
+    const desk = await demoDesk();
+    await open(desk, '2027-01-19', { ...newYork('2027-01-17T21:00:00'), rrule: 'FREQ=DAILY;UNTIL=20270125T020000Z' });
+    await pickDate(desk, 'Event date', /January 19th/);
+    const { total } = await saveFor(desk, 'all');
+    expect(total).toBe('7 in total');
+    expect((await desk.starts()).at(-1)).toBe('2027-01-25T02:00:00.000Z');
   });
 });
