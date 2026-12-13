@@ -13,6 +13,9 @@ pub enum NotifyError {
     /// Notification does not exist or belongs to another user or organization.
     #[error("not found")]
     NotFound,
+    /// Transient unavailability (for example repeated visibility churn); caller may retry.
+    #[error("temporarily unavailable")]
+    Unavailable,
     /// Database, source visibility, or internal invariant failure; cause is for server logs only.
     #[error("notification storage failed: {0}")]
     Internal(String),
@@ -35,6 +38,7 @@ impl From<NotifyError> for ApiError {
         match err {
             NotifyError::Invalid(errors) => Self::invalid(errors),
             NotifyError::NotFound => Self::new(ErrorCode::NotFound),
+            NotifyError::Unavailable => Self::new(ErrorCode::Unavailable).with_retry_after(5),
             NotifyError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
         }
     }
@@ -70,5 +74,15 @@ mod tests {
         assert_eq!(internal.code(), ErrorCode::Internal);
         assert_eq!(internal.status(), 500);
         assert!(!internal.public_message().contains("secret sql details"));
+
+        let unavailable = ApiError::from(NotifyError::Unavailable);
+        assert_eq!(unavailable.code(), ErrorCode::Unavailable);
+        assert_eq!(unavailable.status(), 503);
+        assert_eq!(unavailable.retry_after(), Some(5));
+
+        let pool_timeout = ApiError::from(NotifyError::from(sqlx::Error::PoolTimedOut));
+        assert_eq!(pool_timeout.code(), ErrorCode::Unavailable);
+        assert_eq!(pool_timeout.status(), 503);
+        assert_eq!(pool_timeout.retry_after(), Some(5));
     }
 }

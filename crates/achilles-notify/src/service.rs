@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::count::visible_unread_count;
+use crate::count::{resolve_visibility, unread_groups, visible_unread_count};
 use crate::cursor::{NotificationCursor, encode_cursor, parse_list_page};
 use crate::error::NotifyError;
 use crate::registry::NotificationRegistry;
@@ -127,14 +127,26 @@ impl NotificationService {
         tx.commit().await?;
 
         if changed {
-            let unread_count = self.visible_count(caller).await?;
-            self.publish_read(
-                caller.org_id,
-                caller.user_id,
-                Some(vec![notification_id.to_string()]),
-                None,
-                unread_count,
-            );
+            match self.visible_count(caller).await {
+                Ok(unread_count) => {
+                    self.publish_read(
+                        caller.org_id,
+                        caller.user_id,
+                        Some(vec![notification_id.to_string()]),
+                        None,
+                        unread_count,
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        org_id = %caller.org_id,
+                        user_id = %caller.user_id,
+                        notification_id = %notification_id,
+                        error = %err,
+                        "post-commit unread count failed after mark_read; skipping notification.read push"
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -157,26 +169,64 @@ impl NotificationService {
             })?),
         };
 
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        store::mark_all_read_in_tx(
-            &mut tx,
-            caller.org_id,
-            caller.user_id,
-            parsed_up_to.as_ref(),
-        )
-        .await?;
-        tx.commit().await?;
+        let viewer = caller.viewer();
+        let mut known: HashMap<(String, TargetRef), bool> = HashMap::new();
+        for _attempt in 0..3 {
+            let mut tx = achilles_db::begin_request(&self.pool).await?;
+            store::mark_all_read_in_tx(
+                &mut tx,
+                caller.org_id,
+                caller.user_id,
+                parsed_up_to.as_ref(),
+            )
+            .await?;
+            let groups = unread_groups(&mut *tx, &viewer)
+                .await
+                .map_err(|err| NotifyError::Internal(err.to_string()))?;
 
-        let unread_count = self.visible_count(caller).await?;
+            let mut missing: Vec<(String, TargetRef)> = Vec::new();
+            for group in &groups {
+                let key = (group.source.clone(), group.target.clone());
+                if !known.contains_key(&key) {
+                    missing.push(key);
+                }
+            }
 
-        self.publish_read(
-            caller.org_id,
-            caller.user_id,
-            None,
-            parsed_up_to.map(|ts| ts.wire_utc().to_owned()),
-            unread_count,
-        );
-        Ok(unread_count)
+            if missing.is_empty() {
+                let total = groups.into_iter().fold(0_i64, |acc, group| {
+                    if known
+                        .get(&(group.source, group.target))
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        acc.saturating_add(group.count)
+                    } else {
+                        acc
+                    }
+                });
+                tx.commit().await?;
+                self.publish_read(
+                    caller.org_id,
+                    caller.user_id,
+                    None,
+                    parsed_up_to.map(|ts| ts.wire_utc().to_owned()),
+                    total,
+                );
+                return Ok(total);
+            }
+
+            // Return the pooled connection before calling sources, so visibility queries never
+            // contend with this request's own open transaction on a small pool.
+            tx.rollback().await?;
+            let flags = resolve_visibility(&self.registry, &viewer, &missing)
+                .await
+                .map_err(|err| NotifyError::Internal(err.to_string()))?;
+            for (key, visible) in missing.into_iter().zip(flags) {
+                known.insert(key, visible);
+            }
+        }
+
+        Err(NotifyError::Unavailable)
     }
 
     /// Returns DND settings for `caller`, defaulting to disabled when no row exists.

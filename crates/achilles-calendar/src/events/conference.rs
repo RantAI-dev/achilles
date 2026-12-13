@@ -491,15 +491,14 @@ impl EventService {
             let store_notices = [store_notice];
             insert_pending_notices(&mut tx, caller.org_id, &store_notices).await?;
             cancel_not_stored_notice(&mut tx, caller.org_id, link.meeting_id).await?;
+            let caller_tz = load_caller_tz(&mut tx, caller.org_id, caller.user_id).await?;
+            let event = load_event_by_id(&mut tx, caller.org_id, event_id, &caller_tz)
+                .await?
+                .ok_or(ContactsError::NotFound)?;
             tx.commit().await?;
 
             try_pending_notices(self, caller.org_id, &store_notices).await;
-
-            let mut conn = self.pool.acquire().await?;
-            let caller_tz = load_caller_tz(&mut conn, caller.org_id, caller.user_id).await?;
-            return load_event_by_id(&mut conn, caller.org_id, event_id, &caller_tz)
-                .await?
-                .ok_or_else(|| ContactsError::NotFound.into());
+            return Ok(event);
         }
         Err(ContactsError::Conflict("Event conference was modified concurrently.").into())
     }
