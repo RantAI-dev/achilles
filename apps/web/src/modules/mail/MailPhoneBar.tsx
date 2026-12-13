@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn';
 import { useAchilles } from '../../store/AchillesContext';
 import type { EmailMessage } from '../../types/achilles';
 import { useShareEmailToChat } from '../chat/useShareEmailToChat';
+import { MAIL_FOLDER_LABEL } from './mailFolders';
 import { PHONE_ICON_BUTTON } from './phoneIconButton';
 
 const ICON_BUTTON = `${PHONE_ICON_BUTTON} text-foreground active:bg-accent`;
@@ -19,8 +20,9 @@ export const MailPhoneBar: React.FC<{
   reported: boolean;
   onReport: (email: EmailMessage) => void;
   onBack: () => void;
-}> = ({ email, reported, onReport, onBack }) => {
-  const { currentUser, toggleStarEmail, archiveEmail, markEmailRead, convertEmailToTask, setCopilotOpen, sendCopilotPrompt } =
+  backRef: React.RefObject<HTMLButtonElement | null>;
+}> = ({ email, reported, onReport, onBack, backRef }) => {
+  const { currentUser, mailFolder, toggleStarEmail, archiveEmail, markEmailRead, convertEmailToTask, setCopilotOpen, sendCopilotPrompt } =
     useAchilles();
   const { canAccess } = useAccess();
   const canChat = canAccess('chat');
@@ -28,7 +30,7 @@ export const MailPhoneBar: React.FC<{
 
   return (
     <div className="md:hidden h-14 shrink-0 px-2 pt-[env(safe-area-inset-top)] box-content flex items-center gap-0.5 border-b border-border">
-      <button type="button" onClick={onBack} aria-label="Back to inbox" className={ICON_BUTTON}>
+      <button ref={backRef} type="button" onClick={onBack} aria-label={`Back to ${MAIL_FOLDER_LABEL[mailFolder]}`} className={ICON_BUTTON}>
         <ChevronLeft className="h-6 w-6" />
       </button>
       <span className="flex-1" />

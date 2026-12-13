@@ -23,8 +23,9 @@ interface Suggestion {
  */
 export const MailPhoneCompose: React.FC<{
   open: boolean;
-  /** Opened for someone (from Contacts, a reply): writing starts in the message, not in To. */
-  prefilled: boolean;
+  /** What compose opened with (from Contacts, a link). With a recipient, writing starts in the message. */
+  initialTo: string;
+  initialSubject: string;
   from: string;
   to: string;
   subject: string;
@@ -35,20 +36,23 @@ export const MailPhoneCompose: React.FC<{
   onBody: (value: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
-}> = ({ open, prefilled, from, to, subject, body, suggestions, onTo, onSubject, onBody, onSubmit, onClose }) => {
+}> = ({ open, initialTo, initialSubject, from, to, subject, body, suggestions, onTo, onSubject, onBody, onSubmit, onClose }) => {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
+  const prefilled = initialTo !== '';
 
   useEffect(() => {
     if (!open) {
       setShowSuggestions(false);
       setConfirmOpen(false);
+      setHighlighted(-1);
     }
   }, [open]);
 
   const canSend = to.trim() !== '' && body.trim() !== '';
-  const dirty = to.trim() !== '' || subject.trim() !== '' || body.trim() !== '';
+  const written = (value: string, initial = '') => value.trim() !== '' && value.trim() !== initial.trim();
+  const dirty = written(to, initialTo) || written(subject, initialSubject) || written(body);
   const back = () => (dirty ? setConfirmOpen(true) : onClose());
   usePhoneBack(open, () => {
     // Back over the question answers it with "Keep editing".
@@ -59,10 +63,13 @@ export const MailPhoneCompose: React.FC<{
 
   if (!open) return null;
 
-  const suggesting = showSuggestions && suggestions.length > 0;
+  const address = to.trim().toLowerCase();
+  const complete = suggestions.some((c) => c.email.toLowerCase() === address);
+  const suggesting = showSuggestions && !complete && suggestions.length > 0;
   const pick = (email: string) => {
     onTo(email);
     setShowSuggestions(false);
+    setHighlighted(-1);
   };
 
   return (
@@ -115,7 +122,7 @@ export const MailPhoneCompose: React.FC<{
             inputMode="email"
             autoCapitalize="none"
             spellCheck={false}
-            pattern="\S+@\S+"
+            pattern="\s*\S+@\S+\s*"
             title="An email address, such as name@company.com"
             required
             role="combobox"
