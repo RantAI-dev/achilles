@@ -184,6 +184,11 @@ Migrations only go forward, so the older server runs against the newer schema. T
 migrations only add. If the new migration broke the older server, restore the dump taken before it
 (next section) after rolling back.
 
+If `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` is set in `/etc/achilles-staging/staging.env`,
+`rollback.sh` refuses to roll back to a commit whose `compose.yaml` predates Egress (`valkey`
+missing). Disable Egress first (see "Optional Egress & Valkey") before rolling back to a
+pre-Egress commit.
+
 ## Backups and the restore test
 
 `achilles-staging-backup.timer` runs `backup.sh` daily at 02:30 VM time. It dumps the database to
@@ -301,22 +306,40 @@ with `Retry-After` if keys are not configured).
 
 LiveKit Egress (`livekit/egress`) and Valkey (`valkey/valkey`) are gated behind
 `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` in `/etc/achilles-staging/staging.env` (off by default when unset
-or `false`). Neither service publishes any port.
+or `false`). Neither service publishes any port. Always set the flag inside `/etc/achilles-staging/staging.env`,
+never as a shell environment variable passed to `install.sh` (on a fresh host, run `install.sh` once
+first to create `staging.env`, then set the flag in `staging.env` and re-run `install.sh`).
 
-- When `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`, `stg_compose` passes `--profile egress` to
-  `docker compose`, starting `valkey` (uid `ACHILLES_VALKEY_UID` default `10004`, read-only root
-  filesystem, `maxmemory 128mb`, `noeviction`) and `egress` (uid `ACHILLES_EGRESS_UID` default `1001:0`,
-  `SIGINT` with a 90 s stop grace period).
-- Running `install.sh` with `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` appends any missing egress secrets to
-  `/etc/achilles-staging/staging.env` (`ACHILLES_VALKEY_PASSWORD`, `ACHILLES_VALKEY_UID`,
-  `ACHILLES_EGRESS_S3_ACCESS_KEY_ID`, `ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY`, `ACHILLES_EGRESS_UID`),
-  adds a scoped `achilles-staging-egress` identity (`Write:<bucket>/egress/*`) to
-  `/etc/achilles-staging/seaweedfs-s3.json`, adds `redis` (`valkey:6379`) to
-  `/etc/achilles-staging/livekit.yaml`, and renders two additional root-only secret files:
-  `/etc/achilles-staging/valkey.conf` (mode `600`, owner `10004:10004`) and
-  `/etc/achilles-staging/egress.yaml` (mode `600`, owner `1001:0`).
-- With the flag unset or `false`, `install.sh` leaves `staging.env`, `seaweedfs-s3.json`, and
-  `livekit.yaml` without egress configuration and creates neither `valkey.conf` nor `egress.yaml`.
+- **Enable:**
+  1. Set `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` in `/etc/achilles-staging/staging.env`.
+  2. Run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`: appends any missing egress
+     secrets to `staging.env` (`ACHILLES_VALKEY_PASSWORD`, `ACHILLES_VALKEY_UID`,
+     `ACHILLES_EGRESS_S3_ACCESS_KEY_ID`, `ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY`, `ACHILLES_EGRESS_UID`),
+     adds the scoped `achilles-staging-egress` identity (`Write:<bucket>/egress/*`) to
+     `/etc/achilles-staging/seaweedfs-s3.json`, adds `redis` (`valkey:6379`) to
+     `/etc/achilles-staging/livekit.yaml`, and renders `/etc/achilles-staging/valkey.conf` (mode `600`,
+     owner `10004:10004`) and `/etc/achilles-staging/egress.yaml` (mode `600`, owner `1001:0`).
+  3. Start `valkey` and `egress` (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_up -d --wait'`,
+     or wait for the next deploy) and restart both `achilles-staging-livekit-1` and
+     `achilles-staging-seaweedfs-1` (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`)
+     so they reload the updated bind-mounted `livekit.yaml` and `seaweedfs-s3.json`.
+  When enabled, `stg_compose` passes `--profile egress` to `docker compose`, starting `valkey` (uid
+  `ACHILLES_VALKEY_UID` default `10004`, read-only root filesystem, `maxmemory 128mb`, `noeviction`)
+  and `egress` (uid `ACHILLES_EGRESS_UID` default `1001:0`, `SIGINT` with a 90 s stop grace period).
+- **Disable:**
+  1. Set `ACHILLES_LIVEKIT_EGRESS_ENABLED=false` in `/etc/achilles-staging/staging.env`.
+  2. Run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`: removes any stale
+     `/etc/achilles-staging/valkey.conf` and `/etc/achilles-staging/egress.yaml`, and re-renders
+     `livekit.yaml` without `redis` and `seaweedfs-s3.json` without `achilles-staging-egress`.
+  3. Restart `achilles-staging-livekit-1` and `achilles-staging-seaweedfs-1`
+     (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`).
+  4. Remove the `egress` and `valkey` containers
+     (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_compose_all_profiles rm -sf egress valkey'`,
+     or let the next deploy's `stg_up` remove them; `recreate-network.sh` also tears them down via
+     `stg_compose_all_profiles down --remove-orphans`).
+- **Rollback guard:** `rollback.sh` refuses to roll back to a commit prior to Egress support while
+  `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`. Disable Egress with the steps above first, then run
+  `rollback.sh`.
 
 Check it end to end with:
 
