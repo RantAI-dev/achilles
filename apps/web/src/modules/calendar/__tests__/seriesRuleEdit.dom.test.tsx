@@ -104,7 +104,9 @@ describe('a changed rule saves what the dialog lists', () => {
     await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=5'));
     await desk.mount('2026-12-21');
     await openEdit(desk);
+    expect(screen.getByText('Counted from the first event of the series.')).toBeTruthy();
     await setNumber(desk, 'Occurrences', 2);
+    expect(screen.getByText('For this and following events, counted from this event.')).toBeTruthy();
     const { total, patch } = await saveFor(desk, 'following');
     expect(total).toBe('2 in total');
     expect(patch.rrule).toBe('FREQ=WEEKLY;BYDAY=MO;COUNT=2');
