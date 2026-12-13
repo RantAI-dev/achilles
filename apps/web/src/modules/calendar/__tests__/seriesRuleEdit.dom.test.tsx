@@ -295,6 +295,36 @@ describe('weekday edits over a moved date', () => {
     expect(patch).toMatchObject({ startLocal: '2026-12-16T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=WE;COUNT=5' });
   });
 
+  for (const [when, between] of [['between', true], ['before', false]] as const) {
+    it(`Thursday picked ${when} two date moves gives the same days`, async () => {
+      const desk = await demoDesk();
+      await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+      await desk.mount('2026-12-14');
+      await openEdit(desk);
+      await desk.user.click(weekday('Tue'));
+      if (!between) await desk.user.click(weekday('Thu'));
+      await pickDate(desk, 'Event date', /December 15th/);
+      if (between) await desk.user.click(weekday('Thu'));
+      await pickDate(desk, 'Event date', /December 16th/);
+      const { patch } = await saveFor(desk, 'following');
+      expect(patch).toMatchObject({ startLocal: '2026-12-16T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=TU,WE,TH;COUNT=5' });
+    });
+  }
+
+  it('clearing the moved day after a pick keeps the day that was there', async () => {
+    const desk = await demoDesk();
+    await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+    await desk.mount('2026-12-14');
+    await openEdit(desk);
+    await desk.user.click(weekday('Tue'));
+    await pickDate(desk, 'Event date', /December 15th/);
+    await desk.user.click(weekday('Tue'));
+    expect(weekday('Mon').getAttribute('aria-pressed')).toBe('true');
+    expect(weekday('Tue').getAttribute('aria-pressed')).toBe('false');
+    const { patch } = await saveFor(desk, 'following');
+    expect(patch).toMatchObject({ startLocal: '2026-12-21T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5' });
+  });
+
   it('a daily series moved to Tuesday and made weekly repeats on Tuesday', async () => {
     const desk = await demoDesk();
     await desk.create(timed('2026-12-07', 'FREQ=DAILY;COUNT=20'));
@@ -392,4 +422,44 @@ describe('a room that is taken on a later date', () => {
       expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
     });
   }
+
+  it('a move only "This event" can make is checked on its own date', async () => {
+    const desk = await demoDesk();
+    const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+    const taken = await desk.call('POST', '/v1/calendar/events', {
+      title: 'Supplier call', startLocal: '2026-12-15T10:00:00', timeZone: 'UTC', durationMinutes: 60, roomId: rooms.data[0].id,
+    });
+    expect(taken.status).toBe(201);
+    // The second Monday of the month cannot move to a Tuesday as a series.
+    await desk.create({ ...timed('2026-12-14', 'FREQ=MONTHLY;BYDAY=2MO;COUNT=6'), roomId: rooms.data[0].id });
+    await desk.mount('2026-12-14');
+    await openEdit(desk);
+    await pickDate(desk, 'Event date', /December 15th/);
+    await screen.findByText(/Room conflicts:.*Dec 15/);
+    expect(screen.queryByText(/Could not check room availability/)).toBeNull();
+    const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+    expect(asked.rrule ?? null).toBeNull();
+  });
+
+  it('a refused "this and following" lists the clash before the series has loaded', async () => {
+    const desk = await demoDesk();
+    const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+    const taken = await desk.call('POST', '/v1/calendar/events', {
+      title: 'Supplier call', startLocal: '2026-12-28T10:00:00', timeZone: 'UTC', durationMinutes: 60, roomId: rooms.data[0].id,
+    });
+    expect(taken.status).toBe(201);
+    const rrule = 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270111T100000Z';
+    const master = await desk.create(timed('2026-12-07', rrule));
+    desk.hold = `/v1/calendar/events/${master.id}`;
+    await desk.mount('2026-12-14');
+    await desk.user.click((await screen.findAllByText(TITLE))[0]);
+    await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await choose(desk, 'Calendar layer', 'Meeting Rooms');
+    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(await screen.findByRole('button', { name: /This and following events/ }));
+    await screen.findByText(/already booked/);
+    await tick(50);
+    expect(desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!.rrule).toBe(rrule);
+    expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
+  });
 });
