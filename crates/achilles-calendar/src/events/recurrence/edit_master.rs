@@ -523,6 +523,10 @@ pub(super) async fn update_master_following(
             },
         );
     }
+    // A guest cannot host the meeting this split would start; refuse before any write.
+    if caller.is_guest() && matches!(follow_up, PostCommitConference::ProvisionSplit { .. }) {
+        return Err(CalendarError::GuestCannotHostMeeting.into());
+    }
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
