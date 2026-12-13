@@ -122,8 +122,8 @@ export function chosenWeekdaysOf(edits: SeriesRuleEdits, baseWeekdays: readonly 
 
 /**
  * The edits after the control showed `shown` and the user left it at `next`. Days are kept against the
- * base of the first pick, so a pick between two date moves changes nothing else; clearing a base day,
- * or a result that base cannot express, starts again from the current base.
+ * base of the first pick, so a pick between two date moves changes nothing else. Clearing a base day,
+ * clicking the day the move replaced, or a result that base cannot express starts again from the current base.
  */
 export function pickWeekdays(edits: SeriesRuleEdits, baseWeekdays: readonly number[], next: readonly number[]): SeriesRuleEdits {
   const shown = chosenWeekdaysOf(edits, baseWeekdays);
@@ -133,7 +133,9 @@ export function pickWeekdays(edits: SeriesRuleEdits, baseWeekdays: readonly numb
     addedWeekdays: [...edits.addedWeekdays.filter((w) => !cleared.includes(w)), ...next.filter((w) => !shown.includes(w) && !edits.removedWeekdays.includes(w))],
     removedWeekdays: edits.removedWeekdays.filter((w) => !next.includes(w)),
   };
-  if (edits.pickedOver && cleared.every((w) => edits.addedWeekdays.includes(w)) && sameWeekdaySet(chosenWeekdaysOf(carried, baseWeekdays), next)) return carried;
+  const clicked = [...cleared, ...next.filter((w) => !shown.includes(w))];
+  const replacedClicked = clicked.some((w) => edits.pickedOver?.includes(w) && !baseWeekdays.includes(w));
+  if (edits.pickedOver && !replacedClicked && cleared.every((w) => edits.addedWeekdays.includes(w)) && sameWeekdaySet(chosenWeekdaysOf(carried, baseWeekdays), next)) return carried;
   return {
     ...edits,
     addedWeekdays: next.filter((w) => !baseWeekdays.includes(w)),

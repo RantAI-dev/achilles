@@ -119,9 +119,9 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
 
   /** The rule a scope's room check asks about: the one it sends, else the one its save keeps. */
   const checkedRule = (scope: 'following' | 'all', resolved: ResolvedScope | null): string | null => {
-    if (resolved?.rule) return resolved.rule;
-    // A refused scope is never saved, and the kept rule may not fit its start; the one date can still be checked.
+    // A refused scope is never saved and its rule may not fit its start; the one date can still be checked.
     if (resolved?.refuse) return null;
+    if (resolved?.rule) return resolved.rule;
     if (masterSeries.master === null || !seriesEdit) {
       // What is left of a count is unknown until the series loads; any other rule goes on unchanged.
       return scope === 'all' || (stored !== null && !ruleParts(stored).has('COUNT')) ? stored : null;
