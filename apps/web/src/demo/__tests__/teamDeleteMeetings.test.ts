@@ -261,6 +261,41 @@ describe('deleting a team and its calendar meetings on the demo transport', () =
     expect(fireDueReminders(s.store, ORG_ID, reminderNowMs(s.store, ORG_ID))).toBe(0);
   });
 
+  test('a cancelled team occurrence stays cancelled as a personal row when its team is deleted', async () => {
+    const s = await setup();
+    const teamId = await createTeam(s);
+    const { id: masterId } = await createSeries(s, { attendeeIds: [JORDAN.id], reminderMinutes: 10 });
+    const seriesMeetingId = await addSeriesMeeting(s, masterId);
+    await patchThis(s, masterId, keyAt(1), { layer: 'team', teamId });
+    const cancelUrl = `/v1/calendar/events/${masterId}?editScope=this&instanceStart=${encodeURIComponent(keyAt(1))}`;
+    expect((await call(s.fetch, s.alex, 'DELETE', cancelUrl)).status).toBe(204);
+    const before = exceptionAt(s, masterId, keyAt(1))!;
+    expect(before.teamId).toBe(teamId);
+    expect(before.cancelledAt).not.toBeNull();
+    const participantsBefore = (await readMeeting(s, seriesMeetingId)).participants.map((p) => p.userId);
+
+    expect((await deleteTeam(s, teamId)).status).toBe(204);
+
+    const kept = exceptionAt(s, masterId, keyAt(1))!;
+    expect(kept.layer).toBe('personal');
+    expect(kept.teamId).toBeNull();
+    expect(kept.cancelledAt).toBe(before.cancelledAt);
+    expect(kept.updatedAt).toBe(before.updatedAt);
+    expect(s.store.calendar.events.get(masterId)).toBeDefined();
+    const view = await readMeeting(s, seriesMeetingId);
+    expect(view).toMatchObject({ status: 'idle', endReason: null });
+    expect(view.participants.map((p) => p.userId)).toEqual(participantsBefore);
+    // No live occurrence on the cancelled day; the other days list as before.
+    const res = await call(s.fetch, s.jordan, 'GET', '/v1/calendar/events?fromAt=2027-01-04T00:00:00.000Z&toAt=2027-01-09T00:00:00.000Z');
+    expect(res.status).toBe(200);
+    const starts = ((await res.json()) as { data: { startAt: string; cancelledAt: string | null }[] }).data
+      .filter((e) => e.cancelledAt === null)
+      .map((e) => e.startAt);
+    expect(starts).not.toContain(keyAt(1));
+    expect(starts).toContain(keyAt(0));
+    expect(starts).toContain(keyAt(2));
+  });
+
   test('a caller who is not an admin changes nothing', async () => {
     const s = await setup();
     const teamId = await createTeam(s);

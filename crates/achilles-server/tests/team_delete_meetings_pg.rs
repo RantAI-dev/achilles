@@ -60,6 +60,9 @@ mod pg;
 
 use pg::TestDb;
 
+#[path = "team_delete_meetings_pg/cancelled.rs"]
+mod cancelled;
+
 const WEB_ORIGIN: &str = "https://work.example.test";
 const PASSWORD: &str = "strong-password-1234";
 const SERIES_START: &str = "2027-01-06T14:00:00";
