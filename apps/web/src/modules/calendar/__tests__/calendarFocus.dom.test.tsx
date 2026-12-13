@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { getTodayIso } from '../../../lib/schedule';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 import { tick } from '../../../auth/__tests__/fakeServer';
@@ -38,7 +37,8 @@ describe('calendar focus from a notification', () => {
   });
 
   it('opens a series master on today, on its occurrence in the loaded window', async () => {
-    const today = getTodayIso();
+    // The calendar runs on UTC here, so its day can differ from the computer's.
+    const today = new Date().toISOString().slice(0, 10);
     const master = eventRow({
       id: STANDUP,
       title: 'Platform standup',
