@@ -1188,10 +1188,12 @@ async fn slower_overlapping_request_does_not_put_removed_person_back() {
     let slow_master = fx.master_id;
     let slow_key = fx.keys[1].clone();
     let slow = tokio::spawn(async move {
-        let mut patch = UpdateEvent::default();
-        patch.edit_scope = Some("this".to_owned());
-        patch.instance_start = Some(slow_key);
-        patch.title = Some(Some("Slower title".to_owned()));
+        let patch = UpdateEvent {
+            edit_scope: Some("this".to_owned()),
+            instance_start: Some(slow_key),
+            title: Some(Some("Slower title".to_owned())),
+            ..Default::default()
+        };
         slow_calendar.update(&slow_caller, slow_master, patch).await
     });
     tokio::time::timeout(Duration::from_secs(20), entered.notified())
