@@ -172,5 +172,5 @@ stderr. Offer `--json` where another program will read the output.
   Approved by `@sulthannauval`.
 - **Lock waits**: a request opens its transaction with `achilles_db::begin_request`, which ends each
   single lock wait after 5 s; the request then answers `503` `unavailable` with `Retry-After: 5`, and
-  nothing in that transaction is saved. `achilles-calendar` and `achilles-meetings` do not use it yet.
+  nothing in that transaction is saved.
 
