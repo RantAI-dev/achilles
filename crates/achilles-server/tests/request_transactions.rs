@@ -6,8 +6,9 @@
 //! a listed row. It works on lines of rustfmt-formatted source: `#[cfg(test)] mod` bodies and `//`
 //! comment lines are left out, strings are not lexed, a statement ends at a line ending in `;` or
 //! at a blank line, and a function body ends at the line that is its indent plus `}`. It cannot
-//! see a lock or write when the connection goes to a helper whose name and SQL both stay out of
-//! the calling function, when another function acquires the connection, when SQL sits in a
+//! see a lock or write in a helper whose name holds neither `for_update` nor `lock_` and is not
+//! in `LOCK_FLAG_HELPERS`, on a connection bound by a pattern (`let Ok(mut conn) = ...`,
+//! `if let`), borrowed under a second name or acquired by another function, when SQL sits in a
 //! variable or a `const`, when a generic executor runs it, when the lock is a `LOCK TABLE` or an
 //! advisory lock, or when a request calls a listed background function.
 
@@ -40,6 +41,9 @@ const POOL_WRITE_ALLOW: &[(&str, usize, &str)] = &[
 /// exact finding count, why waiting there is acceptable.
 #[rustfmt::skip]
 const ACQUIRED_ALLOW: &[(&str, usize, &str)] = &[];
+
+/// Helpers whose last argument says whether they lock the rows they read.
+const LOCK_FLAG_HELPERS: &[&str] = &["fetch_event_row", "find_active_org_members"];
 
 const BEGIN_GUIDANCE: &str = "Use achilles_db::begin_request for a request transaction, or add a row with a reason when no request can reach the code.";
 const POOL_GUIDANCE: &str = "Run the write in a request transaction opened with achilles_db::begin_request, or add a row with a reason when no request can reach the code.";
@@ -207,8 +211,24 @@ fn acquires_pool(text: &str) -> bool {
     joined.contains("pool.acquire()") || joined.contains("pool().acquire()")
 }
 
+/// Whether the call whose arguments start at `args` passes anything but `false` last.
+fn last_argument_locks(args: &str) -> bool {
+    let mut depth = 1_usize;
+    let end = args.find(|c: char| {
+        depth = match c {
+            '(' => depth + 1,
+            ')' => depth - 1,
+            _ => depth,
+        };
+        depth == 0
+    });
+    let list = args[..end.unwrap_or(args.len())].trim_end();
+    let list = list.strip_suffix(',').unwrap_or(list);
+    list.rsplit(',').next().map(str::trim) != Some("false")
+}
+
 /// Whether a statement waits for a row lock or writes rows. A call counts when its name
-/// contains `for_update` or `lock_`. SQL counts when it writes or locks and holds no SKIP
+/// contains `for_update` or `lock_`, or when it sets the flag of a `LOCK_FLAG_HELPERS` row. SQL counts when it writes or locks and holds no SKIP
 /// LOCKED. SQL keywords are uppercase in this repository, so `.update(` is no match.
 fn waits_or_writes(text: &str) -> bool {
     let calls_lock = text.match_indices('(').any(|(open, _)| {
@@ -216,7 +236,9 @@ fn waits_or_writes(text: &str) -> bool {
             .rsplit(|c: char| !word_char(c))
             .next()
             .unwrap_or_default();
-        name != "is_lock_timeout" && (name.contains("for_update") || name.contains("lock_"))
+        let flagged = LOCK_FLAG_HELPERS.contains(&name) && last_argument_locks(&text[open + 1..]);
+        let named = name.contains("for_update") || name.contains("lock_");
+        flagged || (named && name != "is_lock_timeout")
     });
     let tokens: Vec<&str> = text
         .split(|c: char| !word_char(c))
@@ -572,8 +594,17 @@ mod tests {
             ),
             // A lock before the acquire is not after it, and a plain read takes no lock.
             (
-                "fn f() {\n    fetch_rows_for_update(&mut conn).await?;\n    let mut conn = self.pool.acquire().await?;\n    fetch_event_row(&mut conn, org, id).await?;\n}",
+                "fn f() {\n    fetch_rows_for_update(&mut conn).await?;\n    let mut conn = self.pool.acquire().await?;\n    fetch_event_row(&mut conn, org, id, false).await?;\n}",
                 0,
+            ),
+            // A helper that locks when its last argument says so.
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    fetch_event_row(&mut conn, org, id(), true).await?;\n}",
+                1,
+            ),
+            (
+                "fn f() {\n    let mut conn = self.pool.acquire().await?;\n    let active = find_active_org_members(\n        &mut conn,\n        &ids,\n        lock,\n    )\n    .await?;\n}",
+                1,
             ),
             // A lock on a transaction is bounded by begin_request, and a later function does not inherit the connection.
             (
