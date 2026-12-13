@@ -1,6 +1,7 @@
-//! Retry of create/update transactions on deadlock (`40P01`) or serialization
-//! failure (`40001`). A room exclusion violation (`23P01`) maps to
-//! `RoomBookingConflict` and is never retried.
+//! Retry of create/update transactions on deadlock (`40P01`), serialization
+//! failure (`40001`), or a concurrent team deletion racing with a write into
+//! that team (`23503` on `fk_calendar_events_team`). A room exclusion
+//! violation (`23P01`) maps to `RoomBookingConflict` and is never retried.
 
 use std::future::Future;
 
@@ -9,15 +10,20 @@ use achilles_contacts::ContactsError;
 use super::error::CalendarError;
 
 pub(super) const MAX_TX_ATTEMPTS: u32 = 3;
+const FK_CALENDAR_EVENTS_TEAM: &str = "fk_calendar_events_team";
 
-/// Whether a failed create/update transaction hit a deadlock (`40P01`) or a serialization
-/// failure (`40001`) and may safely run again on a fresh transaction. A room exclusion
-/// violation (`23P01`) is never retryable: it maps to `RoomBookingConflict`.
+/// Whether a failed create/update transaction hit a deadlock (`40P01`), a serialization
+/// failure (`40001`), or a foreign-key violation (`23503`) on `fk_calendar_events_team`
+/// (a concurrent team deletion committed before this write) and may safely run again on
+/// a fresh transaction. Other `23503` constraints and room exclusion violations (`23P01`)
+/// are never retryable.
 pub(super) fn is_retryable_tx_error(err: &CalendarError) -> bool {
     matches!(
         err,
         CalendarError::Contacts(ContactsError::Database(sqlx::Error::Database(db)))
             if matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
+                || (db.code().as_deref() == Some("23503")
+                    && db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
     )
 }
 
@@ -52,11 +58,14 @@ mod tests {
     use crate::events::error::CalendarError;
 
     #[derive(Debug)]
-    struct FakeDbErr(&'static str);
+    struct FakeDbErr {
+        code: &'static str,
+        constraint: Option<&'static str>,
+    }
 
     impl std::fmt::Display for FakeDbErr {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{}", self.0)
+            write!(f, "{}", self.code)
         }
     }
 
@@ -64,11 +73,15 @@ mod tests {
 
     impl sqlx::error::DatabaseError for FakeDbErr {
         fn message(&self) -> &str {
-            self.0
+            self.code
         }
 
         fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
-            Some(std::borrow::Cow::Borrowed(self.0))
+            Some(std::borrow::Cow::Borrowed(self.code))
+        }
+
+        fn constraint(&self) -> Option<&str> {
+            self.constraint
         }
 
         fn kind(&self) -> sqlx::error::ErrorKind {
@@ -88,10 +101,17 @@ mod tests {
         }
     }
 
-    fn db_err(code: &'static str) -> CalendarError {
+    fn db_err_with_constraint(
+        code: &'static str,
+        constraint: Option<&'static str>,
+    ) -> CalendarError {
         CalendarError::Contacts(achilles_contacts::ContactsError::Database(
-            sqlx::Error::Database(Box::new(FakeDbErr(code))),
+            sqlx::Error::Database(Box::new(FakeDbErr { code, constraint })),
         ))
+    }
+
+    fn db_err(code: &'static str) -> CalendarError {
+        db_err_with_constraint(code, None)
     }
 
     #[test]
@@ -100,6 +120,25 @@ mod tests {
         assert!(is_retryable_tx_error(&db_err("40001")));
         assert!(!is_retryable_tx_error(&db_err("23P01")));
         assert!(!is_retryable_tx_error(&db_err("23505")));
+    }
+
+    #[test]
+    fn only_team_foreign_key_violation_is_retryable() {
+        assert!(is_retryable_tx_error(&db_err_with_constraint(
+            "23503",
+            Some("fk_calendar_events_team"),
+        )));
+        assert!(!is_retryable_tx_error(&db_err_with_constraint(
+            "23503",
+            Some("fk_calendar_events_room"),
+        )));
+        assert!(!is_retryable_tx_error(&db_err_with_constraint(
+            "23503",
+            Some("fk_calendar_events_organizer"),
+        )));
+        assert!(!is_retryable_tx_error(&db_err_with_constraint(
+            "23503", None,
+        )));
     }
 
     #[test]
@@ -161,5 +200,53 @@ mod tests {
         .await;
         assert!(matches!(result, Err(CalendarError::RoomBookingConflict)));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn team_fk_violation_retries_and_other_fk_does_not() {
+        let team_calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&team_calls);
+        let result = with_tx_retry(|| {
+            let counter = Arc::clone(&counter);
+            async move {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Err::<(), CalendarError>(db_err_with_constraint(
+                        "23503",
+                        Some("fk_calendar_events_team"),
+                    ))
+                } else {
+                    Err(achilles_contacts::ContactsError::field(
+                        "/teamId",
+                        "invalid",
+                        "Team does not exist in this organization.",
+                    )
+                    .into())
+                }
+            }
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(CalendarError::Contacts(
+                achilles_contacts::ContactsError::Invalid(_)
+            ))
+        ));
+        assert_eq!(team_calls.load(Ordering::SeqCst), 2);
+
+        let room_calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&room_calls);
+        let result = with_tx_retry(|| {
+            let counter = Arc::clone(&counter);
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Err::<(), CalendarError>(db_err_with_constraint(
+                    "23503",
+                    Some("fk_calendar_events_room"),
+                ))
+            }
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(room_calls.load(Ordering::SeqCst), 1);
     }
 }
