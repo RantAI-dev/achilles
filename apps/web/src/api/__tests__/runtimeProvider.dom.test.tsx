@@ -30,6 +30,8 @@ import {
   useRequestExternalContact,
 } from '../queries/useContacts';
 import { directoryQueryClient, dirKeys } from '../queries/queryKeys';
+import { useCalendarEvents } from '../queries/useCalendar';
+import { useMeetingsList } from '../queries/useMeetings';
 import { resetAllStores } from '../../store/resetRegistry';
 
 const AT = '2026-11-11T08:30:00.000Z';
@@ -275,5 +277,60 @@ describe('React Query directory hooks', () => {
       await hooks.remExt.mutateAsync('c1');
     });
     expect(countCalls('GET /v1/contacts/external?limit=200')).toBeGreaterThanOrEqual(2);
+  });
+
+  it('refreshes the calendar and meetings reads on their own clients when a team is deleted', async () => {
+    const team = { id: 't1', handle: 'eng', name: 'Eng', description: '', leadId: 'u1', autoSpace: false, defaultSpaceId: null, memberCount: 1, createdAt: AT, updatedAt: AT };
+    const eventsKey =
+      'GET /v1/calendar/events?fromAt=2026-12-06T00%3A00%3A00.000Z&toAt=2026-12-13T00%3A00%3A00.000Z&limit=200';
+    const { runtime, calls } = scriptedRuntime(
+      {
+        'GET /v1/teams?limit=200': () => Response.json({ data: [team], nextCursor: null }),
+        'DELETE /v1/teams/t1': () => new Response(null, { status: 204 }),
+        [eventsKey]: () => Response.json({ data: [], nextCursor: null }),
+        'GET /v1/meetings?limit=100': () => Response.json({ data: [], nextCursor: null }),
+      },
+      { migrated: ['admin.teams', 'teams', 'contacts', 'calendar', 'meetings'] }
+    );
+    runtime.setCapabilities(['admin', 'contacts', 'calendar', 'meetings']);
+
+    let deleteTeamHook!: ReturnType<typeof useDeleteTeam>;
+    function Probe() {
+      const teams = useTeams();
+      const events = useCalendarEvents({ fromAt: '2026-12-06T00:00:00.000Z', toAt: '2026-12-13T00:00:00.000Z' });
+      const meetings = useMeetingsList();
+      deleteTeamHook = useDeleteTeam();
+      return (
+        <div data-testid="ready">{teams.isSuccess && events.isSuccess && meetings.isSuccess ? 'ok' : 'wait'}</div>
+      );
+    }
+
+    // No QueryClientProvider: each module's reads sit on its own fallback client, so a refresh
+    // sent to the directory client would leave the calendar and meetings probes stale.
+    render(
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider
+          config={API_ONLY}
+          capabilities={['admin', 'contacts', 'calendar', 'meetings']}
+          migrated={['admin.teams', 'teams', 'contacts', 'calendar', 'meetings']}
+        >
+          <Probe />
+        </AccessProvider>
+      </RuntimeProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('ready').textContent).toBe('ok'));
+    const countCalls = (key: string) => calls.filter((c) => c.key === key).length;
+    expect(countCalls('GET /v1/teams?limit=200')).toBe(1);
+    expect(countCalls(eventsKey)).toBe(1);
+    expect(countCalls('GET /v1/meetings?limit=100')).toBe(1);
+
+    await act(async () => {
+      await deleteTeamHook.mutateAsync('t1');
+    });
+
+    await waitFor(() => expect(countCalls('GET /v1/teams?limit=200')).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(countCalls(eventsKey)).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(countCalls('GET /v1/meetings?limit=100')).toBeGreaterThanOrEqual(2));
   });
 });
