@@ -14,7 +14,7 @@ use crate::retry::retry_backoff_secs;
 const SWEEPER_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SWEEPER_BATCH_LIMIT: usize = 100;
 const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
-const MAX_JOB_ATTEMPTS: i32 = 10;
+pub(crate) const MAX_JOB_ATTEMPTS: i32 = 10;
 /// A handler's `statement_timeout` cancels a stuck statement first, so the handler sees the error
 /// and the job takes the ordinary retry path. The run itself is dropped only this much later.
 const DROP_GRACE: Duration = Duration::from_secs(1);

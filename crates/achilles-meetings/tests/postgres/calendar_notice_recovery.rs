@@ -334,7 +334,7 @@ async fn deferral_fixture(pool: &PgPool, fx: &Fixture, cancel_first: bool) -> (U
     let cancel_id = insert_notice_state(
         pool,
         fx.org,
-        &notice(fx.meeting_id, cancelled(None)),
+        &notice(fx.meeting_id, cancelled(Some(vec![fx.attendee]))),
         now_ms(pool).await - 1_000,
         "failed",
         10,
@@ -393,6 +393,28 @@ async fn a_recovered_link_removed_defers_to_the_unfinished_cancel() {
         .await
         .unwrap();
     assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "ended");
+    db.finish().await;
+}
+
+/// A cancel notice that still waits for its next ordinary try holds the recovered `LinkRemoved`
+/// back in the same way as a failed one.
+#[tokio::test]
+async fn a_recovered_link_removed_defers_to_a_pending_cancel() {
+    let db = TestDb::new().await;
+    let fx = single_fixture(&db.pool).await;
+    let (cancel_id, removed_id) = deferral_fixture(&db.pool, &fx, false).await;
+    sqlx::query(
+        "UPDATE scheduled_jobs SET status = 'pending', attempts = 3, run_at = now() + interval '1 hour' \
+         WHERE id = $1",
+    )
+    .bind(cancel_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(recover(&db.pool).await.succeeded, 1);
+    assert_eq!(notice_state(&db.pool, removed_id).await.0, "completed");
+    assert_eq!(meeting_status(&db.pool, fx.meeting_id).await, "live");
     db.finish().await;
 }
 

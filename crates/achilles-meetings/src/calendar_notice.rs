@@ -62,17 +62,16 @@ async fn has_unfinished_cancelled_notice(
     org_id: Uuid,
     meeting_id: Uuid,
 ) -> Result<bool, ConferenceError> {
+    let cancel = serde_json::json!({ "meetingId": meeting_id, "ended": { "eventCancelled": {} } });
     let pending: bool = sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM scheduled_jobs \
-             WHERE org_id = $1 AND kind = $2 AND status = 'pending' \
-               AND payload->>'meetingId' = $3 \
-               AND (payload->'ended') ? 'eventCancelled' \
+             WHERE org_id = $1 AND kind = $2 AND status = 'pending' AND payload @> $3 \
          )",
     )
     .bind(org_id)
     .bind(KIND_CALENDAR_NOTICE)
-    .bind(meeting_id.to_string())
+    .bind(&cancel)
     .fetch_one(&mut *conn)
     .await
     .map_err(db_err)?;
@@ -83,7 +82,7 @@ async fn has_unfinished_cancelled_notice(
         conn,
         org_id,
         KIND_CALENDAR_NOTICE,
-        meeting_id,
+        &cancel,
         NOTICE_RECOVERY_MAX_AGE,
     )
     .await
