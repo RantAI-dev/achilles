@@ -440,7 +440,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
                 holidayByDate={holidayByDate} startDate={eventDate} roomConflicts={roomConflicts}
                 listCaption={series.seriesEdit ? 'Dates if you save for all events' : null}
                 monthlyNote={storedRule ? repeat.monthlySentence : null}
-                countHint={series.seriesEdit && storedRule && repeat.displayState.end.kind === 'count' ? 'For this and following events, counted from this event.' : null}
+                countHint={series.seriesEdit && storedRule ? repeat.countHint : null}
                 zoneNote={storedRule && occurrenceStartView && occurrenceStartView.kind === 'timed' && !editingEvent?.isAllDay && ianaTimeZone !== occurrenceStartView.timeZone ? `Days and end date are in ${occurrenceStartView.timeZone} time.` : null}
               />
             )}

@@ -154,5 +154,8 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
     monthlySentence: touched !== null && stored !== null
       ? monthlySentence({ storedRule: stored, chosenFreq: touched.chosenFreq, freqTouched: touched.freq })
       : null,
+    /** An unchanged count is the whole series' own; a typed one is sent as typed for both scopes. */
+    countHint: touched === null || displayState.end.kind !== 'count' ? null
+      : touched.end ? 'For this and following events, counted from this event.' : 'Counted from the first event of the series.',
   };
 }
