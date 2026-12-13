@@ -20,8 +20,10 @@ use super::queries::{
 };
 use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
 use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
+use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
 use crate::caller::Caller;
 use crate::error::MeetingError;
+use crate::types::{AdmissionState, ParticipantRole};
 
 struct ActiveMember {
     org_id: Uuid,
@@ -211,17 +213,14 @@ impl CallService {
         .await?;
 
         // Insert initiator meeting_participant (host, admitted).
-        sqlx::query(
-            "INSERT INTO meeting_participants \
-             (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-             VALUES ($1, $2, $3, $4, 'host', 'admitted')",
-        )
-        .bind(Uuid::now_v7())
-        .bind(meeting_id)
-        .bind(caller.org_id)
-        .bind(caller.user_id)
-        .execute(&mut *tx)
-        .await?;
+        let initiator_row = NewParticipant {
+            id: Uuid::now_v7(),
+            org_id: caller.org_id,
+            user_id: caller.user_id,
+            role: ParticipantRole::Host,
+            state: AdmissionState::Admitted,
+        };
+        write_admission(&mut *tx, meeting_id, AdmissionWrite::Add(&[initiator_row])).await?;
 
         let audit = caller.audit_context()?;
         write_start_meeting_tuples(
@@ -235,20 +234,18 @@ impl CallService {
         )
         .await?;
 
-        if is_ringing {
-            for callee in &callees {
-                sqlx::query(
-                    "INSERT INTO meeting_participants \
-                     (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-                     VALUES ($1, $2, $3, $4, 'participant', 'pending')",
-                )
-                .bind(Uuid::now_v7())
-                .bind(meeting_id)
-                .bind(callee.org_id)
-                .bind(callee.user_id)
-                .execute(&mut *tx)
-                .await?;
-            }
+        if is_ringing && !callees.is_empty() {
+            let callee_rows: Vec<NewParticipant> = callees
+                .iter()
+                .map(|callee| NewParticipant {
+                    id: Uuid::now_v7(),
+                    org_id: callee.org_id,
+                    user_id: callee.user_id,
+                    role: ParticipantRole::Participant,
+                    state: AdmissionState::Pending,
+                })
+                .collect();
+            write_admission(&mut *tx, meeting_id, AdmissionWrite::Add(&callee_rows)).await?;
         }
 
         crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;

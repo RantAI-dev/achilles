@@ -11,9 +11,10 @@ use super::queries::{
     cancel_idle_timeout, cancel_ring_timeout, fetch_call_snapshot, schedule_card_ended,
 };
 use super::types::{CallEndReason, CallMediaKind, CallSnapshot};
+use crate::admission::{AdmissionWrite, write_admission};
 use crate::error::MeetingError;
 use crate::queries::close_meeting_in_tx;
-use crate::types::{EndReason, MeetingKind};
+use crate::types::{AdmissionState, EndReason, MeetingKind};
 
 /// Ends a live call inside the caller's transaction.
 ///
@@ -156,18 +157,14 @@ pub(crate) async fn end_call_in_tx(
         let reap_epoch: i32 = m_row.try_get("reap_epoch")?;
 
         if !ringing_users.is_empty() {
-            let ringing_orgs: Vec<Uuid> = ringing_users.iter().map(|(o, _)| *o).collect();
-            let ringing_uids: Vec<Uuid> = ringing_users.iter().map(|(_, u)| *u).collect();
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'rejected', updated_at = now() \
-                 WHERE meeting_id = $1 \
-                   AND (participant_org_id, user_id) IN (SELECT * FROM UNNEST($2::uuid[], $3::uuid[]))",
+            write_admission(
+                conn,
+                meeting_id,
+                AdmissionWrite::People {
+                    people: &ringing_users,
+                    state: AdmissionState::Rejected,
+                },
             )
-            .bind(meeting_id)
-            .bind(&ringing_orgs)
-            .bind(&ringing_uids)
-            .execute(&mut *conn)
             .await?;
         }
 

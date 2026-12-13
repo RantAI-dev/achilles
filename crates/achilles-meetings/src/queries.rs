@@ -10,6 +10,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use crate::admission::{AdmissionWrite, write_admission};
 use crate::calls::queries::conversation_membership_from;
 use crate::error::MeetingError;
 use crate::types::{
@@ -189,15 +190,11 @@ pub(crate) async fn close_meeting_in_tx(
         .fetch_one(&mut *conn)
         .await?;
 
-        sqlx::query(
-            "UPDATE meeting_participants \
-             SET admission_state = CASE WHEN $2 THEN 'pending' ELSE 'admitted' END, \
-                 updated_at = now() \
-             WHERE meeting_id = $1 AND role <> 'host'",
+        write_admission(
+            conn,
+            meeting_id,
+            AdmissionWrite::ResetBetweenSessions { is_lobby_enabled },
         )
-        .bind(meeting_id)
-        .bind(is_lobby_enabled)
-        .execute(&mut *conn)
         .await?;
     } else {
         sqlx::query(

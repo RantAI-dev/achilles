@@ -19,7 +19,9 @@ use super::events::{
 use super::queries::{fetch_call_snapshot, lock_call_by_id, lock_counter};
 use super::types::{CallEndReason, CallState};
 use super::{KIND_CARD_ENDED, KIND_IDLE_TIMEOUT, KIND_RING_TIMEOUT};
+use crate::admission::{AdmissionWrite, write_admission};
 use crate::media::MediaPlane;
+use crate::types::AdmissionState;
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -195,18 +197,14 @@ async fn run_ring_timeout(conn: &mut PgConnection, job: &DueJob) -> Result<(), J
         .await
         .map_err(|err| JobError::Retry(err.to_string()))?;
 
-    let ringing_orgs: Vec<Uuid> = ringing_users.iter().map(|(o, _)| *o).collect();
-    let ringing_uids: Vec<Uuid> = ringing_users.iter().map(|(_, u)| *u).collect();
-    sqlx::query(
-        "UPDATE meeting_participants \
-         SET admission_state = 'rejected', updated_at = now() \
-         WHERE meeting_id = $1 \
-           AND (participant_org_id, user_id) IN (SELECT * FROM UNNEST($2::uuid[], $3::uuid[]))",
+    write_admission(
+        conn,
+        call.meeting_id,
+        AdmissionWrite::People {
+            people: &ringing_users,
+            state: AdmissionState::Rejected,
+        },
     )
-    .bind(call.meeting_id)
-    .bind(&ringing_orgs)
-    .bind(&ringing_uids)
-    .execute(&mut *conn)
     .await
     .map_err(|err| JobError::Retry(err.to_string()))?;
 

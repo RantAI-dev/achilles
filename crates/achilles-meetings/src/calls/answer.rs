@@ -12,11 +12,12 @@ use super::queries::{
     lock_call_by_id, lock_counter, write_participant_tuple,
 };
 use super::types::{Call, CallEndReason, CallParticipantState, CallScope, CallState};
+use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
 use crate::caller::Caller;
 use crate::error::MeetingError;
 use crate::presence::{ReapClock, any_connected, restart_empty_timer};
 use crate::queries::schedule_remove_participant;
-use crate::types::MeetingStatus;
+use crate::types::{AdmissionState, MeetingStatus, ParticipantRole};
 
 impl CallService {
     /// `POST /v1/calls/{id}/accept`.
@@ -123,32 +124,31 @@ impl CallService {
         .fetch_one(&mut *tx)
         .await?;
 
+        let people = [(caller.org_id, caller.user_id)];
         if call.state == CallState::Ringing && !any_still_ringing {
             end_call_in_tx(&mut tx, call.id, CallEndReason::Declined, true).await?;
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'rejected', updated_at = now() \
-                 WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3",
+            write_admission(
+                &mut *tx,
+                call.meeting_id,
+                AdmissionWrite::People {
+                    people: &people,
+                    state: AdmissionState::Rejected,
+                },
             )
-            .bind(call.meeting_id)
-            .bind(caller.org_id)
-            .bind(caller.user_id)
-            .execute(&mut *tx)
             .await?;
         } else {
             sqlx::query("SELECT id FROM meetings WHERE id = $1 FOR UPDATE")
                 .bind(call.meeting_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'rejected', updated_at = now() \
-                 WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3",
+            write_admission(
+                &mut *tx,
+                call.meeting_id,
+                AdmissionWrite::People {
+                    people: &people,
+                    state: AdmissionState::Rejected,
+                },
             )
-            .bind(call.meeting_id)
-            .bind(caller.org_id)
-            .bind(caller.user_id)
-            .execute(&mut *tx)
             .await?;
 
             let snapshot = fetch_call_snapshot(&mut tx, call.id).await?;
@@ -262,15 +262,15 @@ impl CallService {
 
         if let Some(reason) = end_reason {
             end_call_in_tx(&mut tx, call.id, reason, true).await?;
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'pending', updated_at = now() \
-                 WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3",
+            let people = [(caller.org_id, caller.user_id)];
+            write_admission(
+                &mut *tx,
+                call.meeting_id,
+                AdmissionWrite::People {
+                    people: &people,
+                    state: AdmissionState::Pending,
+                },
             )
-            .bind(call.meeting_id)
-            .bind(caller.org_id)
-            .bind(caller.user_id)
-            .execute(&mut *tx)
             .await?;
         } else {
             let m_row = sqlx::query(
@@ -307,14 +307,15 @@ impl CallService {
                     let mp_id: Uuid = mp_row.try_get("id")?;
                     let was_connected: bool = mp_row.try_get("was_connected")?;
                     if status == MeetingStatus::Live.as_str() {
-                        sqlx::query(
-                            "UPDATE meeting_participants \
-                             SET admission_state = 'pending', livekit_sid = NULL, \
-                                 connected_at = NULL, updated_at = now() \
-                             WHERE id = $1",
+                        write_admission(
+                            &mut *tx,
+                            call.meeting_id,
+                            AdmissionWrite::Row {
+                                participant_id: mp_id,
+                                state: AdmissionState::Pending,
+                                disconnect: true,
+                            },
                         )
-                        .bind(mp_id)
-                        .execute(&mut *tx)
                         .await?;
 
                         if was_connected && !any_connected(&mut tx, call.meeting_id).await? {
@@ -337,13 +338,15 @@ impl CallService {
                         )
                         .await?;
                     } else {
-                        sqlx::query(
-                            "UPDATE meeting_participants \
-                             SET admission_state = 'pending', updated_at = now() \
-                             WHERE id = $1",
+                        write_admission(
+                            &mut *tx,
+                            call.meeting_id,
+                            AdmissionWrite::Row {
+                                participant_id: mp_id,
+                                state: AdmissionState::Pending,
+                                disconnect: false,
+                            },
                         )
-                        .bind(mp_id)
-                        .execute(&mut *tx)
                         .await?;
                     }
                 }
@@ -450,18 +453,18 @@ pub(crate) async fn accept_in_tx(
         .fetch_optional(&mut **tx)
         .await?;
 
-    sqlx::query(
-        "INSERT INTO meeting_participants \
-         (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-         VALUES ($1, $2, $3, $4, 'participant', 'admitted') \
-         ON CONFLICT (meeting_id, participant_org_id, user_id) \
-         DO UPDATE SET admission_state = 'admitted', updated_at = now()",
+    let participant = NewParticipant {
+        id: Uuid::now_v7(),
+        org_id: caller.org_id,
+        user_id: caller.user_id,
+        role: ParticipantRole::Participant,
+        state: AdmissionState::Admitted,
+    };
+    write_admission(
+        tx,
+        call.meeting_id,
+        AdmissionWrite::AddOrAdmit(&participant),
     )
-    .bind(Uuid::now_v7())
-    .bind(call.meeting_id)
-    .bind(caller.org_id)
-    .bind(caller.user_id)
-    .execute(&mut **tx)
     .await?;
 
     let audit = caller.audit_context()?;

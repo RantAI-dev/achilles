@@ -14,10 +14,11 @@ use super::queries::{
     fetch_participants, lock_live_call_by_conversation,
 };
 use super::types::{CallEndReason, CallParticipantState, CallScope, CallState};
+use crate::admission::{AdmissionWrite, write_admission};
 use crate::error::MeetingError;
 use crate::presence::{ReapClock, any_connected, restart_empty_timer};
 use crate::queries::schedule_remove_participant;
-use crate::types::MeetingStatus;
+use crate::types::{AdmissionState, MeetingStatus};
 
 /// The calls implementation of [`ConversationLifecycleHook`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -364,14 +365,15 @@ pub(super) async fn revoke_meeting_access(
     let was_connected: bool = mp_row.try_get("was_connected")?;
 
     if status == MeetingStatus::Live.as_str() {
-        sqlx::query(
-            "UPDATE meeting_participants \
-             SET admission_state = 'rejected', livekit_sid = NULL, \
-                 connected_at = NULL, updated_at = now() \
-             WHERE id = $1",
+        write_admission(
+            conn,
+            call.meeting_id,
+            AdmissionWrite::Row {
+                participant_id: mp_id,
+                state: AdmissionState::Rejected,
+                disconnect: true,
+            },
         )
-        .bind(mp_id)
-        .execute(&mut *conn)
         .await?;
 
         if !call_will_end {
@@ -396,13 +398,15 @@ pub(super) async fn revoke_meeting_access(
             .await?;
         }
     } else {
-        sqlx::query(
-            "UPDATE meeting_participants \
-             SET admission_state = 'rejected', updated_at = now() \
-             WHERE id = $1",
+        write_admission(
+            conn,
+            call.meeting_id,
+            AdmissionWrite::Row {
+                participant_id: mp_id,
+                state: AdmissionState::Rejected,
+                disconnect: false,
+            },
         )
-        .bind(mp_id)
-        .execute(&mut *conn)
         .await?;
     }
 

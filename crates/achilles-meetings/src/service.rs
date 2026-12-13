@@ -12,6 +12,7 @@ use serde::Serialize;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
 use crate::caller::{Caller, subject_for};
 use crate::error::MeetingError;
 use crate::join_eligible::check_join_eligible;
@@ -438,13 +439,15 @@ impl MeetingService {
             && status_str != MeetingStatus::Ended.as_str()
             && !is_locked
         {
-            sqlx::query(
-                "UPDATE meeting_participants \
-                 SET admission_state = 'waiting', updated_at = now() \
-                 WHERE id = $1",
+            write_admission(
+                &mut tx,
+                meeting_id,
+                AdmissionWrite::Row {
+                    participant_id,
+                    state: AdmissionState::Waiting,
+                    disconnect: false,
+                },
             )
-            .bind(participant_id)
-            .execute(&mut *tx)
             .await?;
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
             tx.commit().await?;
@@ -806,37 +809,29 @@ async fn insert_meeting_and_tuples(
     .execute(&mut **tx)
     .await?;
 
-    sqlx::query(
-        "INSERT INTO meeting_participants \
-             (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-         VALUES ($1, $2, $3, $4, 'host', 'admitted')",
-    )
-    .bind(host_participant_id)
-    .bind(meeting_id)
-    .bind(caller.org_id)
-    .bind(caller.user_id)
-    .execute(&mut **tx)
-    .await?;
-
     let invitee_state = if is_lobby_enabled {
-        AdmissionState::Pending.as_str()
+        AdmissionState::Pending
     } else {
-        AdmissionState::Admitted.as_str()
+        AdmissionState::Admitted
     };
+    let mut rows = Vec::with_capacity(1 + participants.len());
+    rows.push(NewParticipant {
+        id: host_participant_id,
+        org_id: caller.org_id,
+        user_id: caller.user_id,
+        role: ParticipantRole::Host,
+        state: AdmissionState::Admitted,
+    });
     for (participant_id, user_id, _) in participants {
-        sqlx::query(
-            "INSERT INTO meeting_participants \
-                 (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-             VALUES ($1, $2, $3, $4, 'participant', $5)",
-        )
-        .bind(participant_id)
-        .bind(meeting_id)
-        .bind(caller.org_id)
-        .bind(user_id)
-        .bind(invitee_state)
-        .execute(&mut **tx)
-        .await?;
+        rows.push(NewParticipant {
+            id: *participant_id,
+            org_id: caller.org_id,
+            user_id: *user_id,
+            role: ParticipantRole::Participant,
+            state: invitee_state,
+        });
     }
+    write_admission(&mut **tx, meeting_id, AdmissionWrite::Add(&rows)).await?;
 
     let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
     let host_rel = Relation::new("host")?;

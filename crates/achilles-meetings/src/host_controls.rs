@@ -5,13 +5,14 @@ use std::time::Duration;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::admission::{AdmissionWrite, write_admission};
 use crate::caller::Caller;
 use crate::error::MeetingError;
 use crate::media::MediaError;
 use crate::presence::{ReapClock, any_connected, restart_empty_timer};
 use crate::queries::{close_meeting_in_tx, fetch_meeting_detail, schedule_remove_participant};
 use crate::service::MeetingService;
-use crate::types::{EndReason, MeetingDetail, MeetingKind, MeetingStatus};
+use crate::types::{AdmissionState, EndReason, MeetingDetail, MeetingKind, MeetingStatus};
 
 const MUTE_ALL_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -81,14 +82,15 @@ impl MeetingService {
             return Err(MeetingError::Conflict("Cannot kick the meeting host."));
         }
 
-        sqlx::query(
-            "UPDATE meeting_participants \
-             SET admission_state = 'rejected', livekit_sid = NULL, connected_at = NULL, \
-                 updated_at = now() \
-             WHERE id = $1",
+        write_admission(
+            &mut tx,
+            meeting_id,
+            AdmissionWrite::Row {
+                participant_id,
+                state: AdmissionState::Rejected,
+                disconnect: true,
+            },
         )
-        .bind(participant_id)
-        .execute(&mut *tx)
         .await?;
 
         crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
