@@ -13,4 +13,5 @@ pub mod media_config;
 pub mod meetings;
 pub mod request_id;
 pub mod s3_config;
+pub mod team_events;
 pub mod time;
