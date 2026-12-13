@@ -16,6 +16,18 @@
         "Tagging",
         "Write"
       ]
+    },
+    {
+      "name": "achilles-local-egress",
+      "credentials": [
+        {
+          "accessKey": "achilles-local-egress-access-key",
+          "secretKey": "achilles-local-egress-secret-key"
+        }
+      ],
+      "actions": [
+        "Write:achilles-local/egress/*"
+      ]
     }
   ]
 }

@@ -158,6 +158,69 @@ services:
       retries: 20
       start_period: 5s
 
+  valkey:
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    profiles: [egress]
+    # Non-root; install.sh renders valkey.conf mode 600 owned by this uid.
+    user: "${ACHILLES_VALKEY_UID:-10004}:${ACHILLES_VALKEY_UID:-10004}"
+    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    volumes:
+      - type: bind
+        source: ${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/valkey.conf
+        target: /etc/valkey/valkey.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [achilles]
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(awk '$$1 == \"requirepass\" { print $$2; exit }' /etc/valkey/valkey.conf)\" valkey-cli PING | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  egress:
+    image: livekit/egress:v1.15.0@sha256:ac244a40268ce1dd1510fbff6eb529609ec68aceff1602343f79be8ca08c355b
+    profiles: [egress]
+    # Non-root; install.sh renders egress.yaml mode 600 owned by this uid:0.
+    user: "${ACHILLES_EGRESS_UID:-1001}:0"
+    depends_on:
+      valkey:
+        condition: service_healthy
+      livekit:
+        condition: service_healthy
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress/egress.yaml
+    volumes:
+      - type: bind
+        source: ${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/egress.yaml
+        target: /etc/egress/egress.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    cpus: ${ACHILLES_EGRESS_CPUS:-2.0}
+    cpu_shares: 256
+    mem_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
+    shm_size: 512m
+    stop_signal: SIGINT
+    stop_grace_period: 90s
+    networks: [achilles]
+    restart: unless-stopped
+    logging: *logging
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9090/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
 # Address plan (docs/staging.md, "Address plan"): gateway .1; static block .0/27 (.2 to .31) for the
 # containers the host or a config reaches by IP, today Caddy .10 (ACHILLES_TRUSTED_PROXIES and the
 # firewall) and LiveKit .11 (the firewall); dynamic pool ip_range .64/26 for every other container;

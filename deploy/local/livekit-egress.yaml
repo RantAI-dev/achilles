@@ -1,0 +1,17 @@
+# Local-only LiveKit config with Redis/Valkey for docker-compose.yml (egress profile).
+# The keys and secrets are public test values; staging renders its own via install.sh.
+port: 7880
+rtc:
+  node_ip: 127.0.0.1
+  use_external_ip: false
+  tcp_port: 7881
+  udp_port: 7882
+keys:
+  achilles-local-livekit-key: achilles-local-livekit-secret-not-for-staging
+webhook:
+  api_key: achilles-local-livekit-key
+  urls:
+    - http://server:8080/internal/webhooks/livekit
+redis:
+  address: valkey:6379
+  password: achilles-local-valkey-password-not-for-staging
