@@ -7,6 +7,7 @@ pub(super) mod exception_insert;
 pub mod holds;
 mod singles;
 mod tombstones;
+pub(super) mod until;
 pub mod window;
 
 use achilles_contacts::ContactsError;

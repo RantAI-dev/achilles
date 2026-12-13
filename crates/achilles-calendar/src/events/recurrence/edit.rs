@@ -574,6 +574,7 @@ async fn update_master(
             exceptions,
             master_attendees,
             &master_rule,
+            &master_start,
             patch,
             json!({ "editScope": "all" }),
         )
@@ -606,6 +607,7 @@ async fn update_master(
             exceptions,
             master_attendees,
             &master_rule,
+            &master_start,
             patch,
             json!({
                 "editScope": "following",
