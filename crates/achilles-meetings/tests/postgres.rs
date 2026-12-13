@@ -4,6 +4,8 @@
 
 #[path = "postgres/calendar_notice.rs"]
 mod calendar_notice;
+#[path = "postgres/calendar_notice_lock_wait.rs"]
+mod calendar_notice_lock_wait;
 #[path = "postgres/calendar_notice_races.rs"]
 mod calendar_notice_races;
 #[path = "postgres/calendar_notice_support.rs"]
