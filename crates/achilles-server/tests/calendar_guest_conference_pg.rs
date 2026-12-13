@@ -465,6 +465,19 @@ fn timed_series(attendee_ids: Vec<String>) -> achilles_calendar::CreateEvent {
     }
 }
 
+/// A single timed event of `kind`, so refused-row tests need no rule and no attendees.
+fn timed_single(title: &str, kind: &str, start: &str) -> achilles_calendar::CreateEvent {
+    achilles_calendar::CreateEvent {
+        title: title.to_owned(),
+        kind: Some(kind.to_owned()),
+        is_all_day: Some(false),
+        start_local: Some(start.to_owned()),
+        time_zone: Some("UTC".to_owned()),
+        duration_minutes: Some(60),
+        ..Default::default()
+    }
+}
+
 /// A linked master and its meeting, plus one linked exception row from a `this` retitle.
 async fn linked_series(p: &People, pool: &PgPool) -> (Uuid, Uuid) {
     let svc = event_service(pool);
@@ -919,6 +932,67 @@ async fn guest_split_refusal_over_http_names_the_new_meeting() {
     assert_eq!(
         body["title"], "Weekly sync",
         "the refused split wrote nothing"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn guest_organizer_delete_on_refused_rows_answers_like_a_member() {
+    let db = TestDb::new().await;
+    assert_eq!(
+        db.run(&["migrate"]).status.code(),
+        Some(0),
+        "migrate failed"
+    );
+    let (p, auth_svc) = setup(&db).await;
+    let svc = event_service(&db.pool);
+    let (master_id, meeting_id) = linked_series(&p, &db.pool).await;
+    // The `this` retitle of the linked series stores an exception row of its own id.
+    let exception_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM calendar_events WHERE org_id = $1 AND series_id = $2")
+            .bind(p.org_id)
+            .bind(master_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    let ooo = svc
+        .create(
+            &p.organizer,
+            timed_single("Away", "ooo", "2027-02-10T14:00:00"),
+        )
+        .await
+        .unwrap();
+    let one_off = svc
+        .create(
+            &p.organizer,
+            timed_single("One off", "event", "2027-02-11T14:00:00"),
+        )
+        .await
+        .unwrap();
+    svc.cancel(&p.organizer, one_off.id).await.unwrap();
+    let guest_cookie = demoted_organizer_cookie(&p, &db.pool, &auth_svc).await;
+
+    for (id, status, code) in [
+        (exception_id, StatusCode::BAD_REQUEST, "invalid_request"),
+        (ooo.id, StatusCode::BAD_REQUEST, "invalid_request"),
+        (one_off.id, StatusCode::CONFLICT, "conflict"),
+    ] {
+        let res = request(
+            &p.app,
+            &guest_cookie,
+            "DELETE",
+            &format!("/v1/calendar/events/{}/conference", id),
+            None,
+        )
+        .await;
+        let (got, body) = error_body(res).await;
+        assert_eq!(got, status, "status for {id}");
+        assert_eq!(body["error"]["code"], code, "code for {id}");
+    }
+    assert_eq!(
+        meeting_status(&db.pool, meeting_id).await,
+        "idle",
+        "a refused delete touches no meeting"
     );
     db.finish().await;
 }
