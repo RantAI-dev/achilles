@@ -50,8 +50,7 @@ fn same_instant(old: &SeriesStart, new: &SeriesStart) -> bool {
 }
 
 /// Whether the stored UNTIL must stay byte for byte: both starts all-day, or both timed with
-/// the same zone and time of day (only the date moved), or both timed at the same instant
-/// written in another zone.
+/// the same zone and time of day (only the date moved, or nothing moved).
 fn until_unchanged(old: &SeriesStart, new: &SeriesStart) -> bool {
     match (old, new) {
         (SeriesStart::AllDay { .. }, SeriesStart::AllDay { .. }) => true,
@@ -66,12 +65,36 @@ fn until_unchanged(old: &SeriesStart, new: &SeriesStart) -> bool {
                 tz: new_tz,
                 ..
             },
-        ) => {
-            (same_zone(old_tz, new_tz) && time_of_day(old_local) == time_of_day(new_local))
-                || same_instant(old, new)
-        }
+        ) => same_zone(old_tz, new_tz) && time_of_day(old_local) == time_of_day(new_local),
         _ => false,
     }
+}
+
+/// Day shift to apply to the last day when both starts name the same instant in different zones:
+/// moving the last day with the start date preserves the last occurrence across DST differences.
+fn zone_day_shift(old: &SeriesStart, new: &SeriesStart) -> Result<jiff::Span, RuleError> {
+    let (
+        SeriesStart::Timed {
+            start_local: old_local,
+            tz: old_tz,
+            ..
+        },
+        SeriesStart::Timed {
+            start_local: new_local,
+            tz: new_tz,
+            ..
+        },
+    ) = (old, new)
+    else {
+        return Ok(jiff::Span::new());
+    };
+    if same_zone(old_tz, new_tz) || !same_instant(old, new) {
+        return Ok(jiff::Span::new());
+    }
+    old_local
+        .date()
+        .until(new_local.date())
+        .map_err(|_| err("out_of_range", "UNTIL is out of range."))
 }
 
 /// The last calendar day of the stored series. A timed UNTIL instant is read in the old
@@ -116,7 +139,10 @@ pub(super) fn adjust_until(
     if until_unchanged(old_start, new_start) {
         return Ok(rule.clone());
     }
-    let last = last_day(until, old_start)?;
+    let shift = zone_day_shift(old_start, new_start)?;
+    let last = last_day(until, old_start)?
+        .checked_add(shift)
+        .map_err(|_| err("out_of_range", "UNTIL is out of range."))?;
     let mut adjusted = rule.clone();
     adjusted.until = Some(match new_start {
         SeriesStart::Timed {
@@ -408,5 +434,52 @@ mod tests {
         let err = parse_stored_rule(&rule.canonical(), &new, false).unwrap_err();
         assert_eq!(err.code, "out_of_range");
         assert_eq!(err.message, "UNTIL cannot be earlier than DTSTART.");
+    }
+
+    #[test]
+    fn row_n_same_instant_in_same_zone_across_dst_gap_is_a_time_change() {
+        let old = timed("2027-03-14T02:30:00", "America/New_York");
+        let new = timed("2027-03-14T03:30:00", "America/New_York");
+        let rule = stored("FREQ=WEEKLY;BYDAY=SU;UNTIL=20270321T063000Z", &old);
+        let rule = adjust(&rule, &old, &new);
+        assert_eq!(
+            rule.canonical(),
+            "FREQ=WEEKLY;BYDAY=SU;UNTIL=20270321T073000Z"
+        );
+        let got = keys(&rule, &new);
+        assert_eq!(
+            got,
+            vec![
+                "2027-03-14T07:30:00.000Z".to_owned(),
+                "2027-03-21T07:30:00.000Z".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn row_o_same_instant_in_another_zone_keeps_the_last_monday_across_dst() {
+        let old = timed("2027-03-01T09:00:00", "America/New_York");
+        let new = timed("2027-03-01T14:00:00", "UTC");
+        let rule = stored("FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T130000Z", &old);
+        let rule = adjust(&rule, &old, &new);
+        assert_eq!(
+            rule.canonical(),
+            "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T140000Z"
+        );
+        let got = keys(&rule, &new);
+        assert_eq!(got.len(), 5);
+        assert_eq!(got.last().unwrap(), "2027-03-29T14:00:00.000Z");
+    }
+
+    #[test]
+    fn row_p_same_instant_in_another_zone_shifts_the_last_day_with_the_start_date() {
+        let old = timed("2027-03-01T19:30:00", "America/New_York");
+        let new = timed("2027-03-02T00:30:00", "UTC");
+        let rule = stored("FREQ=DAILY;UNTIL=20270329T233000Z", &old);
+        let rule = adjust(&rule, &old, &new);
+        assert_eq!(rule.canonical(), "FREQ=DAILY;UNTIL=20270330T003000Z");
+        let got = keys(&rule, &new);
+        assert_eq!(got.len(), 29);
+        assert_eq!(got.last().unwrap(), "2027-03-30T00:30:00.000Z");
     }
 }
