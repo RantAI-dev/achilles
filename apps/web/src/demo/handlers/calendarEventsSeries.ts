@@ -7,7 +7,7 @@ import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswer
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
 import { isOwnAchillesLink } from './calendarSeriesMeetings';
-import { guestDeniedRefusal, guestPatchRefusal, guestRoomBaselineRefusal, guestRoomOrLayerRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
+import { guestDeniedRefusal, guestPatchRefusal, guestRoomBaselineRefusal, guestRoomOrLayerRefusal, guestSplitMeetingRefusal, isUnchangedRebuild, patchRoomBookingRefusal } from './calendarGuestGuard';
 import {
   exceptionRecordOf,
   hasRule,
@@ -391,6 +391,7 @@ export function handleSeriesPatch(
   const tombstoneKeys = new Set(exceptionsOf(events, event.id).filter((ex) => ex.cancelledAt !== null && ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= splitMs).map((ex) => ex.recurrenceInstanceStart!));
   const tailSpans = occurrenceSpans(nextRule.rule, start).filter((s) => !tombstoneKeys.has(formatIsoInstant(s.startAtMs)));
   const refused = patchRoomBookingRefusal(ctx, caller, base, v, tailSpans, (h) => h.familyId === event.id && h.key !== null && Date.parse(h.key) >= splitMs, isUnchangedRebuild(base, v, !('rrule' in obj))); if (refused) return refused;
+  const splitRefused = guestSplitMeetingRefusal(ctx, caller, event, v); if (splitRefused) return splitRefused;
 
   // Live exceptions at or after the split go; tombstones move to the new series while they still
   // hide one of its occurrences, so the split does not bring a cancelled occurrence back.
