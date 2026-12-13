@@ -18,13 +18,6 @@ impl AuthService {
         user_id: Uuid,
         issued_by: Option<Uuid>,
     ) -> Result<PreparedInvite, AuthError> {
-        let now = Instant::now();
-        self.limiter
-            .attempt_invite_resend(user_id, now)
-            .map_err(|retry_after_seconds| AuthError::RateLimited {
-                retry_after_seconds,
-            })?;
-
         // Lock invite tokens before reading the user row so concurrent accept_invite cannot invert lock order.
         sqlx::query(
             "UPDATE auth_tokens SET consumed_at = now(), updated_at = now() \
@@ -58,6 +51,14 @@ impl AuthService {
         .bind(issued_by)
         .execute(&mut **tx)
         .await?;
+
+        // Counted after the last lock wait above: a resend that ends in a lock timeout sent nothing
+        // and may be repeated. A refusal here rolls the writes back with `tx`.
+        self.limiter
+            .attempt_invite_resend(user_id, Instant::now())
+            .map_err(|retry_after_seconds| AuthError::RateLimited {
+                retry_after_seconds,
+            })?;
 
         let link = format!("{}/invite/{}", self.settings.web_origin, invite_token);
         Ok(PreparedInvite {
