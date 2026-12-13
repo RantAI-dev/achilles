@@ -535,6 +535,7 @@ async fn whole_cancel_while_live_keeps_the_session_and_its_controls() {
             UpdateMeetingSettingsInput {
                 is_locked: Some(true),
                 is_lobby_enabled: None,
+                ..Default::default()
             },
         )
         .await
@@ -551,6 +552,7 @@ async fn whole_cancel_while_live_keeps_the_session_and_its_controls() {
             UpdateMeetingSettingsInput {
                 is_locked: Some(false),
                 is_lobby_enabled: None,
+                ..Default::default()
             },
         )
         .await

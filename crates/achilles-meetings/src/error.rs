@@ -34,6 +34,12 @@ pub enum MeetingError {
     /// The caller was denied or kicked from this meeting.
     #[error("meeting rejected")]
     MeetingRejected,
+    /// The meeting is idle and not currently running.
+    #[error("meeting not live")]
+    MeetingNotLive,
+    /// The host disabled chat in this meeting.
+    #[error("meeting chat disabled")]
+    MeetingChatDisabled,
     /// Action conflicts with the target participant's role or meeting state.
     #[error("conflict: {0}")]
     Conflict(&'static str),
@@ -100,6 +106,8 @@ impl From<MeetingError> for ApiError {
             MeetingError::MeetingLocked => Self::new(ErrorCode::MeetingLocked),
             MeetingError::MeetingNotAdmitted => Self::new(ErrorCode::MeetingNotAdmitted),
             MeetingError::MeetingRejected => Self::new(ErrorCode::MeetingRejected),
+            MeetingError::MeetingNotLive => Self::new(ErrorCode::MeetingNotLive),
+            MeetingError::MeetingChatDisabled => Self::new(ErrorCode::MeetingChatDisabled),
             MeetingError::CallAlreadyAnswered => Self::new(ErrorCode::CallAlreadyAnswered),
             MeetingError::CallNotRinging => Self::new(ErrorCode::CallNotRinging),
             MeetingError::CallEnded => Self::new(ErrorCode::CallEnded),
@@ -155,6 +163,15 @@ impl From<MediaError> for MeetingError {
     }
 }
 
+impl From<achilles_message::MessageError> for MeetingError {
+    fn from(err: achilles_message::MessageError) -> Self {
+        match err {
+            achilles_message::MessageError::Invalid(errors) => Self::Invalid(errors),
+            other => Self::Internal(other.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
@@ -195,6 +212,17 @@ mod tests {
             ApiError::from(MeetingError::MeetingRejected).code(),
             ErrorCode::MeetingRejected
         );
+        for (err, code) in [
+            (MeetingError::MeetingNotLive, ErrorCode::MeetingNotLive),
+            (
+                MeetingError::MeetingChatDisabled,
+                ErrorCode::MeetingChatDisabled,
+            ),
+        ] {
+            let api = ApiError::from(err);
+            assert_eq!(api.code(), code);
+            assert_eq!(api.status(), 409);
+        }
         for (err, code) in [
             (
                 MeetingError::CallAlreadyAnswered,

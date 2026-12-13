@@ -110,6 +110,7 @@ async fn lobby_toggle_keeps_connected_and_previously_connected_and_drops_never_c
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await
@@ -171,6 +172,7 @@ async fn lobby_toggle_keeps_connected_and_previously_connected_and_drops_never_c
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(false),
+            ..Default::default()
         },
     )
     .await
@@ -387,6 +389,7 @@ async fn deny_during_session_blocks_all_until_reset_then_restores_earlier_only()
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await
@@ -605,6 +608,7 @@ async fn invite_during_session_with_and_without_lobby() {
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await
@@ -674,6 +678,7 @@ async fn lobby_wait_in_session_3_keeps_sessions_1_and_2_and_knock_changes_nothin
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await

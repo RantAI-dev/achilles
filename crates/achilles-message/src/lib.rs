@@ -37,6 +37,9 @@ pub use cards::{
     CardActionContext, CardActionInput, CardCreateContext, CardCreated, CardError, CardHandler,
     CardOutcome, CardRegistry, CardRegistryError, CardRender,
 };
+pub use cursor::{
+    MessageCursor, MessageDirection, MessagePageRequest, encode_cursor, parse_message_page,
+};
 pub use error::MessageError;
 pub use lifecycle::{
     ConversationCloseReason, ConversationLifecycleHook, LifecycleHookError,
@@ -60,6 +63,6 @@ pub use types::{
 pub use validation::{
     MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_BUZZ_RECIPIENTS,
     MAX_BUZZES_PER_MESSAGE, MAX_CHANNEL_MEMBERS_INPUT, MAX_CHANNEL_NAME_LEN, MAX_DESCRIPTION_LEN,
-    MAX_IDEMPOTENCY_KEY_LEN, MAX_MENTIONS_PER_MESSAGE, MAX_MESSAGE_BODY_LEN, ext_dm_key,
-    org_dm_key,
+    MAX_IDEMPOTENCY_KEY_LEN, MAX_MENTIONS_PER_MESSAGE, MAX_MESSAGE_BODY_LEN, compute_request_hash,
+    ext_dm_key, org_dm_key, validate_idempotency_key, validate_message_body,
 };

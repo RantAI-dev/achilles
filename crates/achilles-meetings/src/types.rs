@@ -171,6 +171,7 @@ pub struct Meeting {
     pub conversation_id: Option<Uuid>,
     pub is_lobby_enabled: bool,
     pub is_locked: bool,
+    pub is_chat_enabled: bool,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub end_reason: Option<EndReason>,
@@ -229,11 +230,12 @@ pub struct CreateMeetingInput {
     pub is_lobby_enabled: bool,
 }
 
-/// Input for updating a meeting's lock and lobby settings.
+/// Input for updating a meeting's lock, lobby, and chat settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UpdateMeetingSettingsInput {
     pub is_locked: Option<bool>,
     pub is_lobby_enabled: Option<bool>,
+    pub is_chat_enabled: Option<bool>,
 }
 
 /// One invited participant for [`crate::MeetingService::seed_meeting_in_tx`].

@@ -96,3 +96,34 @@ pub(crate) async fn emit_roster_changed_to_all(
     }
     Ok(())
 }
+
+/// One `meeting.settings_changed` row per participant row, actor included, when `is_chat_enabled`
+/// changes.
+pub(crate) async fn emit_settings_changed(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+    is_chat_enabled: bool,
+) -> Result<(), MeetingError> {
+    let payload = json!({
+        "meetingId": meeting_id.hyphenated().to_string(),
+        "isChatEnabled": is_chat_enabled,
+    });
+    for (org_id, user_id) in participant_recipients(conn, meeting_id).await? {
+        insert_outbox_event(
+            conn,
+            &NewOutboxEvent {
+                id: Uuid::now_v7(),
+                org_id: Some(org_id),
+                event_type: "meeting.settings_changed".to_owned(),
+                aggregate_type: "meeting".to_owned(),
+                aggregate_id: meeting_id,
+                delivery_mode: DeliveryMode::Targeted,
+                target: Some((org_id, user_id)),
+                payload: payload.clone(),
+            },
+        )
+        .await
+        .map_err(|err| MeetingError::Internal(err.to_string()))?;
+    }
+    Ok(())
+}

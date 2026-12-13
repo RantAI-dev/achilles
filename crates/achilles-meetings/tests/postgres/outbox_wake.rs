@@ -250,6 +250,7 @@ async fn write_methods_grant_wake_permit_and_refused_or_seed_grant_none() {
                         UpdateMeetingSettingsInput {
                             is_locked: Some(true),
                             is_lobby_enabled: None,
+                            ..Default::default()
                         },
                     )
                     .await,
@@ -264,6 +265,7 @@ async fn write_methods_grant_wake_permit_and_refused_or_seed_grant_none() {
                     UpdateMeetingSettingsInput {
                         is_locked: None,
                         is_lobby_enabled: Some(true),
+                        ..Default::default()
                     },
                 )
                 .await

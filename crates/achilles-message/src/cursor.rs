@@ -54,7 +54,7 @@ pub(crate) struct MemberCursor {
 /// Direction for listing messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum MessageDirection {
+pub enum MessageDirection {
     Forward,
     Backward,
 }
@@ -62,7 +62,7 @@ pub(crate) enum MessageDirection {
 /// Opaque cursor for messages list bound to a conversation, direction, and seq.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct MessageCursor {
+pub struct MessageCursor {
     pub v: u8,
     #[serde(with = "uuid_serde")]
     pub cid: Uuid,
@@ -86,7 +86,7 @@ pub(crate) mod uuid_serde {
 
 /// Validated query parameters for `GET /v1/conversations/{id}/messages`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MessagePageRequest {
+pub struct MessagePageRequest {
     pub limit: u32,
     pub direction: MessageDirection,
     pub seq: Option<i64>,
@@ -179,7 +179,7 @@ pub(crate) fn parse_member_page(
     }
 }
 
-pub(crate) fn parse_message_page(
+pub fn parse_message_page(
     conversation_id: Uuid,
     params: &MessageListParams,
 ) -> Result<MessagePageRequest, MessageError> {
@@ -263,7 +263,7 @@ pub(crate) fn parse_nonneg_seq(
     }
 }
 
-pub(crate) fn encode_cursor<T: Serialize>(cursor: &T) -> Result<String, MessageError> {
+pub fn encode_cursor<T: Serialize>(cursor: &T) -> Result<String, MessageError> {
     let bytes = serde_json::to_vec(cursor)
         .map_err(|err| MessageError::Internal(format!("cursor encode failed: {err}")))?;
     Ok(Base64UrlUnpadded::encode_string(&bytes))

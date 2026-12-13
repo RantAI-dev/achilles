@@ -26,6 +26,8 @@ export const ERROR_CODES = {
   meeting_rejected: { status: 409, message: "The host has not let you into this meeting. Ask the host to admit you." },
   meeting_managed_by_calendar: { status: 409, message: "This meeting belongs to a calendar event. Add people to the event instead." },
   meeting_participant_limit_reached: { status: 409, message: "This meeting already has 100 people. Remove someone before adding more." },
+  meeting_not_live: { status: 409, message: "This meeting is not running. Join it to start the chat." },
+  meeting_chat_disabled: { status: 409, message: "The host turned off chat in this meeting. Ask the host to turn it on." },
   room_booking_conflict: { status: 409, message: "The room is already booked for part of that time. Check its availability and pick another slot." },
   room_media_limit_reached: { status: 409, message: "The room already has 10 photos and videos. Remove one before adding another." },
   call_already_answered: { status: 409, message: "This call was already answered on another device." },

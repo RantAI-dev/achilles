@@ -897,6 +897,7 @@ async fn lobby_toggle_emits_roster_only_when_admission_changes() {
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(false),
+            ..Default::default()
         },
     )
     .await
@@ -920,6 +921,7 @@ async fn lobby_toggle_emits_roster_only_when_admission_changes() {
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await
@@ -943,6 +945,7 @@ async fn lobby_toggle_emits_roster_only_when_admission_changes() {
         UpdateMeetingSettingsInput {
             is_locked: None,
             is_lobby_enabled: Some(true),
+            ..Default::default()
         },
     )
     .await
@@ -959,6 +962,7 @@ async fn lobby_toggle_emits_roster_only_when_admission_changes() {
         UpdateMeetingSettingsInput {
             is_locked: Some(true),
             is_lobby_enabled: None,
+            ..Default::default()
         },
     )
     .await

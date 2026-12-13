@@ -293,6 +293,7 @@ async fn end_rotates_room_resets_session_and_delete_room_guard_runs_old_room() {
         UpdateMeetingSettingsInput {
             is_locked: Some(true),
             is_lobby_enabled: None,
+            ..Default::default()
         },
     )
     .await
