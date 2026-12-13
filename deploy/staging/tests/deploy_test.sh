@@ -870,6 +870,217 @@ for n in POSTGRES_PASSWORD $LK_NAMES; do [ "$(env_count "$n")" = 1 ] || fail "$n
 [ "$(lk_yaml .rtc.node_ip)" = 192.168.18.171 ] || fail "rtc.node_ip is $(lk_yaml .rtc.node_ip)"
 teardown
 
+# --- install.sh and lib.sh with optional LiveKit Egress & Valkey ----------------------------
+
+EG_NAMES="ACHILLES_VALKEY_PASSWORD ACHILLES_VALKEY_UID ACHILLES_EGRESS_S3_ACCESS_KEY_ID ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY ACHILLES_EGRESS_UID"
+
+install_setup "flag off (unset and false) writes no egress vars or files and keeps configs identical"
+run install.sh
+expect_rc 0
+[ ! -e "$T/etc/valkey.conf" ] || fail "valkey.conf created when flag unset"
+[ ! -e "$T/etc/egress.yaml" ] || fail "egress.yaml created when flag unset"
+for n in $EG_NAMES; do [ "$(env_count "$n")" -eq 0 ] || fail "$n written when flag unset"; done
+[ "$(jq '.identities | length' "$T/etc/seaweedfs-s3.json")" = 1 ] || fail "seaweedfs-s3.json has >1 identity when flag unset"
+[ "$(lk_yaml '.redis // "absent"')" = "absent" ] || fail "livekit.yaml has redis when flag unset"
+cp "$T/etc/seaweedfs-s3.json" "$T/s3-off"
+cp "$T/etc/livekit.yaml" "$T/lk-off"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=false\n' >>"$T/etc/staging.env"
+cp "$T/etc/staging.env" "$T/env-off"
+run install.sh
+expect_rc 0
+cmp -s "$T/env-off" "$T/etc/staging.env" || fail "staging.env changed when flag=false"
+cmp -s "$T/s3-off" "$T/etc/seaweedfs-s3.json" || fail "seaweedfs-s3.json changed when flag=false"
+cmp -s "$T/lk-off" "$T/etc/livekit.yaml" || fail "livekit.yaml changed when flag=false"
+[ ! -e "$T/etc/valkey.conf" ] || fail "valkey.conf created when flag=false"
+[ ! -e "$T/etc/egress.yaml" ] || fail "egress.yaml created when flag=false"
+teardown
+
+install_setup "invalid ACHILLES_LIVEKIT_EGRESS_ENABLED aborts before modifying anything"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=yes\n' >>"$T/etc/staging.env"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh
+expect_rc_nonzero
+grep -qF "ACHILLES_LIVEKIT_EGRESS_ENABLED" "$T/out" || fail "missing clear error in output: $(cat "$T/out")"
+cmp -s "$T/env-before" "$T/etc/staging.env" || fail "staging.env changed on invalid flag"
+[ ! -e "$T/etc/livekit.yaml" ] || fail "livekit.yaml created on invalid flag"
+[ ! -e "$T/etc/valkey.conf" ] || fail "valkey.conf created on invalid flag"
+[ ! -e "$T/etc/egress.yaml" ] || fail "egress.yaml created on invalid flag"
+dir_has "$T/home/bin" '\.sh$' && fail "scripts installed on invalid flag"
+teardown
+
+install_setup "flag on appends the 5 egress vars once and is idempotent on re-run"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh
+expect_rc 0
+size="$(stat -c %s "$T/env-before")"
+cmp -s "$T/env-before" <(head -c "$size" "$T/etc/staging.env") || fail "existing env bytes changed"
+for n in $LK_NAMES $EG_NAMES; do [ "$(env_count "$n")" = 1 ] || fail "$n appears $(env_count "$n") times, want 1"; done
+[ "$(tail -n +15 "$T/etc/staging.env" | wc -l)" -eq 8 ] || fail "expected 8 appended lines, got: $(tail -n +15 "$T/etc/staging.env")"
+[[ "$(env_val ACHILLES_VALKEY_PASSWORD)" =~ ^[0-9a-f]{64}$ ]] || fail "valkey password is not 64 hex"
+[ "$(env_val ACHILLES_VALKEY_UID)" = 10004 ] || fail "valkey uid is $(env_val ACHILLES_VALKEY_UID)"
+[[ "$(env_val ACHILLES_EGRESS_S3_ACCESS_KEY_ID)" =~ ^[0-9a-f]{32}$ ]] || fail "egress S3 key id is not 32 hex"
+[[ "$(env_val ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)" =~ ^[0-9a-f]{64}$ ]] || fail "egress S3 secret is not 64 hex"
+[ "$(env_val ACHILLES_EGRESS_UID)" = 1001 ] || fail "egress uid is $(env_val ACHILLES_EGRESS_UID)"
+cp "$T/etc/staging.env" "$T/env-first"
+run install.sh
+expect_rc 0
+cmp -s "$T/env-first" "$T/etc/staging.env" || fail "second run changed staging.env"
+teardown
+
+install_setup "flag on rejects an empty egress env var without changing anything"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\nACHILLES_VALKEY_PASSWORD=\n' >>"$T/etc/staging.env"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh
+expect_rc_nonzero
+cmp -s "$T/env-before" "$T/etc/staging.env" || fail "staging.env changed on empty egress var"
+[ ! -e "$T/etc/valkey.conf" ] || fail "valkey.conf created on empty egress var"
+[ ! -e "$T/etc/egress.yaml" ] || fail "egress.yaml created on empty egress var"
+teardown
+
+install_setup "flag on renders seaweedfs-s3.json, livekit.yaml, valkey.conf, and egress.yaml"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+run install.sh
+expect_rc 0
+for f in seaweedfs-s3.json livekit.yaml valkey.conf egress.yaml; do
+  [ -f "$T/etc/$f" ] || fail "missing $f"
+  [ "$(stat -c %a "$T/etc/$f")" = 600 ] || fail "$f mode is $(stat -c %a "$T/etc/$f"), want 600"
+done
+grep -qE -- '^chown 10002:10002 .*seaweedfs-s3\.json' "$FAKE_DIR/log" || fail "seaweedfs-s3.json owner wrong"
+grep -qE -- '^chown 10003:10003 .*livekit\.yaml' "$FAKE_DIR/log" || fail "livekit.yaml owner wrong"
+grep -qE -- '^chown 10004:10004 .*valkey\.conf' "$FAKE_DIR/log" || fail "valkey.conf owner wrong"
+grep -qE -- '^chown 1001:0 .*egress\.yaml' "$FAKE_DIR/log" || fail "egress.yaml owner wrong"
+
+vk_pass="$(env_val ACHILLES_VALKEY_PASSWORD)"
+eg_s3_id="$(env_val ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+eg_s3_sec="$(env_val ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)"
+lk_key="$(env_val ACHILLES_LIVEKIT_API_KEY)"
+lk_sec="$(env_val ACHILLES_LIVEKIT_API_SECRET)"
+
+[ "$(jq '.identities | length' "$T/etc/seaweedfs-s3.json")" = 2 ] || fail "seaweedfs-s3.json identity count != 2"
+[ "$(jq -r '.identities[1].name' "$T/etc/seaweedfs-s3.json")" = achilles-staging-egress ] || fail "second S3 identity wrong"
+[ "$(jq -r '.identities[1].credentials[0].accessKey' "$T/etc/seaweedfs-s3.json")" = "$eg_s3_id" ] || fail "egress S3 key mismatch"
+[ "$(jq -r '.identities[1].credentials[0].secretKey' "$T/etc/seaweedfs-s3.json")" = "$eg_s3_sec" ] || fail "egress S3 secret mismatch"
+[ "$(jq -c '.identities[1].actions' "$T/etc/seaweedfs-s3.json")" = '["Write:achilles-staging/egress/*"]' ] || fail "egress S3 actions wrong"
+
+[ "$(lk_yaml .redis.address)" = "valkey:6379" ] || fail "livekit.yaml redis.address wrong"
+[ "$(lk_yaml .redis.password)" = "$vk_pass" ] || fail "livekit.yaml redis.password wrong"
+
+printf '%s\n' "bind 0.0.0.0" "port 6379" "protected-mode yes" 'save ""' "appendonly no" "maxmemory 128mb" "maxmemory-policy noeviction" "requirepass $vk_pass" >"$T/want-valkey.conf"
+diff -u "$T/want-valkey.conf" "$T/etc/valkey.conf" || fail "valkey.conf contents mismatch"
+
+jq -e --arg lk_key "$lk_key" --arg lk_sec "$lk_sec" --arg vk_pass "$vk_pass" --arg s3_id "$eg_s3_id" --arg s3_sec "$eg_s3_sec" '
+  .api_key == $lk_key and
+  .api_secret == $lk_sec and
+  .ws_url == "ws://livekit:7880" and
+  .insecure == true and
+  .health_port == 9090 and
+  .disallow_local_storage == true and
+  (.video_encoder_threads | type) == "number" and .video_encoder_threads == 2 and
+  .redis.address == "valkey:6379" and .redis.password == $vk_pass and
+  .storage.s3.access_key == $s3_id and .storage.s3.secret == $s3_sec and
+  .storage.s3.region == "us-east-1" and .storage.s3.endpoint == "http://seaweedfs:8333" and
+  .storage.s3.bucket == "achilles-staging" and .storage.s3.force_path_style == true and
+  .session_limits.file_output_max_duration == "4h" and .session_limits.file_output_max_size == 3758096384 and
+  .cpu_cost.room_composite_cpu_cost == 2 and .cpu_cost.web_cpu_cost == 2 and
+  .cpu_cost.audio_room_composite_cpu_cost == 1 and .cpu_cost.audio_web_cpu_cost == 1 and
+  .cpu_cost.participant_cpu_cost == 1 and .cpu_cost.track_composite_cpu_cost == 1 and
+  .cpu_cost.track_cpu_cost == 0.5 and .cpu_cost.memory_source == "cgroup" and
+  .cpu_cost.max_memory == 2 and .cpu_cost.memory_cost == 0 and
+  .cpu_cost.memory_kill_grace_sec == 15
+' "$T/etc/egress.yaml" >/dev/null || fail "egress.yaml fields failed validation: $(cat "$T/etc/egress.yaml")"
+
+printf 'ACHILLES_EGRESS_CPUS=4.0\nACHILLES_EGRESS_ENCODER_THREADS=4\nACHILLES_EGRESS_MAX_MEMORY=3.5\n' >>"$T/etc/staging.env"
+run install.sh
+expect_rc 0
+jq -e '
+  .video_encoder_threads == 4 and
+  .cpu_cost.room_composite_cpu_cost == 4 and
+  .cpu_cost.web_cpu_cost == 4 and
+  .cpu_cost.max_memory == 3.5
+' "$T/etc/egress.yaml" >/dev/null || fail "egress.yaml custom overrides failed: $(cat "$T/etc/egress.yaml")"
+teardown
+
+install_setup "flag on keeps all secrets out of command argv, logs, and stdout"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+run install.sh
+expect_rc 0
+PATH="$T/fakebin:$PATH" jq -n 'argv-probe-jq' >/dev/null 2>&1 || :
+grep -qF argv-probe-jq "$FAKE_DIR/argv" || fail "the fake recorder missed jq"
+for s in "$(env_val ACHILLES_LIVEKIT_API_SECRET)" "$(env_val ACHILLES_VALKEY_PASSWORD)" "$(env_val ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)"; do
+  [ -n "$s" ] || fail "expected non-empty secret"
+  for f in "$FAKE_DIR/argv" "$FAKE_DIR/log" "$T/out"; do
+    grep -qF -- "$s" "$f" && fail "secret leaked into $f"
+  done
+done
+teardown
+
+install_setup "dry run with egress enabled writes nothing, prints no secrets, and names all files"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\nACHILLES_VALKEY_PASSWORD=supersecretvalkeypass\n' >>"$T/etc/staging.env"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh --dry-run
+expect_rc 0
+cmp -s "$T/env-before" "$T/etc/staging.env" || fail "dry run changed staging.env"
+for f in seaweedfs-s3.json livekit.yaml valkey.conf egress.yaml; do
+  [ ! -e "$T/etc/$f" ] || fail "dry run wrote $f"
+done
+grep -qF -- "supersecretvalkeypass" "$T/out" && fail "dry run leaked valkey password"
+grep -qF -- "seaweedfs-s3.json (600, owner 10002:10002)" "$T/out" || fail "dry run omitted seaweedfs-s3.json"
+grep -qF -- "livekit.yaml (600, owner 10003:10003)" "$T/out" || fail "dry run omitted livekit.yaml"
+grep -qF -- "valkey.conf (600, owner 10004:10004)" "$T/out" || fail "dry run omitted valkey.conf"
+grep -qF -- "egress.yaml (600, owner 1001:0)" "$T/out" || fail "dry run omitted egress.yaml"
+for n in ACHILLES_VALKEY_UID ACHILLES_EGRESS_S3_ACCESS_KEY_ID ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY ACHILLES_EGRESS_UID; do
+  grep -qF -- "$n" "$T/out" || fail "dry run did not list missing var $n"
+done
+teardown
+
+setup "stg_compose passes --profile egress if and only if ACHILLES_LIVEKIT_EGRESS_ENABLED is true"
+deployed "$C"
+: >"$FAKE_DIR/compose-config.json"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_compose config >/dev/null"
+lacks "compose-profile"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=false\n' >>"$T/etc/staging.env"
+: >"$FAKE_DIR/log"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_compose config >/dev/null"
+lacks "compose-profile"
+sed -i 's/^ACHILLES_LIVEKIT_EGRESS_ENABLED=false$/ACHILLES_LIVEKIT_EGRESS_ENABLED=true/' "$T/etc/staging.env"
+: >"$FAKE_DIR/log"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_compose config >/dev/null"
+has "compose-profile egress"
+teardown
+
+setup "compose files omit valkey and egress by default and pin them with no published ports under egress profile"
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  REPO_ROOT="$(cd "$here/../../.." && pwd)"
+  docker compose -f "$REPO_ROOT/docker-compose.yml" config --format json >"$T/local-off.json" || fail "local compose config failed"
+  jq -e '(.services | has("valkey") | not) and (.services | has("egress") | not)' "$T/local-off.json" >/dev/null \
+    || fail "local compose includes valkey/egress without --profile egress"
+  docker compose -f "$REPO_ROOT/docker-compose.yml" --profile egress config --format json >"$T/local-on.json" || fail "local egress compose config failed"
+  jq -e '
+    (.services.valkey.image | contains("@sha256:")) and ((.services.valkey.ports // []) | length == 0) and
+    (.services.egress.image | contains("@sha256:")) and ((.services.egress.ports // []) | length == 0)
+  ' "$T/local-on.json" >/dev/null || fail "local egress compose services missing digest pinning or publish ports"
+
+  env ACHILLES_IMAGE_TAG=sha-check ACHILLES_STAGING_HOST=192.0.2.10 ACHILLES_WEB_ORIGIN=https://192.0.2.10 \
+    ACHILLES_S3_PUBLIC_ENDPOINT=https://192.0.2.10:8444 ACHILLES_S3_ACCESS_KEY_ID=check \
+    ACHILLES_S3_SECRET_ACCESS_KEY=check POSTGRES_PASSWORD=check \
+    docker compose -f "$REPO_ROOT/deploy/staging/compose.yaml" config --format json >"$T/stg-off.json" || fail "staging compose config failed"
+  jq -e '(.services | has("valkey") | not) and (.services | has("egress") | not)' "$T/stg-off.json" >/dev/null \
+    || fail "staging compose includes valkey/egress without --profile egress"
+
+  env ACHILLES_IMAGE_TAG=sha-check ACHILLES_STAGING_HOST=192.0.2.10 ACHILLES_WEB_ORIGIN=https://192.0.2.10 \
+    ACHILLES_S3_PUBLIC_ENDPOINT=https://192.0.2.10:8444 ACHILLES_S3_ACCESS_KEY_ID=check \
+    ACHILLES_S3_SECRET_ACCESS_KEY=check POSTGRES_PASSWORD=check \
+    docker compose -f "$REPO_ROOT/deploy/staging/compose.yaml" --profile egress config --format json >"$T/stg-on.json" || fail "staging egress compose config failed"
+  jq -e '
+    (.services.valkey.image | contains("@sha256:")) and ((.services.valkey.ports // []) | length == 0) and
+    (.services.egress.image | contains("@sha256:")) and ((.services.egress.ports // []) | length == 0)
+  ' "$T/stg-on.json" >/dev/null || fail "staging egress compose services missing digest pinning or publish ports"
+else
+  skip "docker compose not installed"
+fi
+teardown
+
 # --- rollback.sh -----------------------------------------------------------------------------
 
 setup "rollback after a failed migrate returns to current-sha and keeps failed-sha"
