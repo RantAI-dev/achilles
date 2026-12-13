@@ -62,6 +62,7 @@ function eventRow(over: Record<string, unknown>): Record<string, unknown> {
 function occurrenceRow(key: string): Record<string, unknown> {
   return eventRow({
     id: MASTER,
+    seriesId: MASTER,
     title: 'Platform standup',
     rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6',
     recurrenceInstanceStart: key,
@@ -142,7 +143,7 @@ async function setup(opts: {
         nextCursor: null,
       }),
     'GET /v1/calendar/events': () => Response.json({ data: opts.events, nextCursor: null }),
-    [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(occurrenceRow(K0)),
+    [`GET /v1/calendar/events/${MASTER}`]: () => Response.json({ ...occurrenceRow(K0), seriesId: null, recurrenceInstanceStart: null }),
     'POST /v1/calendar/free-busy': () => Response.json({ data: [], nextCursor: null }),
     'GET /v1/calendar/rooms/timeline': () => Response.json({ data: [], nextCursor: null }),
     'POST /v1/calendar/rooms/availability': () => Response.json({ roomId: ROOM_ID, isAvailable: true, conflicts: [] }),
@@ -469,7 +470,7 @@ describe('a guest editing an event they organize', () => {
       role: 'guest',
       events: [withMeeting(K0), withMeeting(K1)],
       handlers: {
-        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(withMeeting(K1)),
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json({ ...withMeeting(K0), seriesId: null, recurrenceInstanceStart: null }),
         [`PATCH /v1/calendar/events/${MASTER}`]: () =>
           envelope(403, 'permission_denied', {
             message: 'Guests cannot host the new meeting this change would start. Change this event or all events instead.',

@@ -59,7 +59,7 @@ function eventRow(over: Record<string, unknown>): Record<string, unknown> {
     agendaDocId: null,
     rrule: SERIES_RULE,
     seriesId: null,
-    recurrenceInstanceStart: K0,
+    recurrenceInstanceStart: null,
     reminderMinutes: null,
     cancelledAt: null,
     createdAt: AT,
@@ -68,11 +68,12 @@ function eventRow(over: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-/** Occurrence `key` of the master series: the master's id, its own start, and no rule of its own. */
+/** Occurrence `key` of the master series, as the server sends it: seriesId is its own id, with its key and the rule. */
 function occurrence(key: string): Record<string, unknown> {
   const wall = key.slice(0, 19);
   const endMs = Date.parse(key) + 60 * 60_000;
   return eventRow({
+    seriesId: MASTER,
     startAt: key,
     endAt: new Date(endMs).toISOString(),
     startLocal: wall,
@@ -396,7 +397,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(writes(calls, 'DELETE')[1].path).toBe(`/v1/calendar/events/${MASTER}?editScope=all`);
   });
 
-  it('an all-events rule that drops the series start is refused with the readable message, and nothing is sent', async () => {
+  it('an all-events rule that drops Monday starts the series on its first Thursday (rule 7)', async () => {
     const { calls } = await setupRecurrence({
       events: [occurrence(K0), occurrence(K1)],
       handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})) },
@@ -412,10 +413,18 @@ describe('recurring events in the Calendar form and views', () => {
 
     await user.click(screen.getByRole('button', { name: 'Mon' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
-    await user.click(await screen.findByRole('button', { name: /All events/ }));
+    const allButton = await screen.findByRole('button', { name: /All events/ });
+    expect((allButton as HTMLButtonElement).disabled).toBe(false);
+    await user.click(allButton);
 
-    expect(await screen.findByText('The first occurrence must fall on one of the repeat days.')).toBeTruthy();
-    expect(writes(calls, 'PATCH')).toEqual([]);
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    expect(writes(calls, 'PATCH')[0].body).toMatchObject({
+      editScope: 'all',
+      startLocal: '2026-12-10T10:00:00',
+      rrule: 'FREQ=WEEKLY;BYDAY=TH;COUNT=6',
+    });
+    expect(writes(calls, 'PATCH')[0].body).not.toHaveProperty('instanceStart');
+    expect(screen.queryByText('The first occurrence must fall on one of the repeat days.')).toBeNull();
   });
 
   it('the same Thursday rule is valid from the occurrence and sends for "This and following events"', async () => {
@@ -437,7 +446,7 @@ describe('recurring events in the Calendar form and views', () => {
       body: expect.objectContaining({
         editScope: 'following',
         instanceStart: K1,
-        rrule: 'FREQ=WEEKLY;BYDAY=TH;COUNT=6',
+        rrule: 'FREQ=WEEKLY;BYDAY=TH;COUNT=5',
         startLocal: '2026-12-10T10:00:00',
       }),
     });
@@ -793,7 +802,8 @@ describe('recurring events in the Calendar form and views', () => {
   const MONTHLY_ORDINAL = 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3';
   const MK = '2027-01-11T10:00:00.000Z';
   const monthlyOrdinalRow = () =>
-    eventRow({ rrule: MONTHLY_ORDINAL, startAt: MK, endAt: '2027-01-11T11:00:00.000Z', startLocal: '2027-01-11T10:00:00', recurrenceInstanceStart: MK });
+    eventRow({ seriesId: MASTER, rrule: MONTHLY_ORDINAL, startAt: MK, endAt: '2027-01-11T11:00:00.000Z', startLocal: '2027-01-11T10:00:00', recurrenceInstanceStart: MK });
+  const monthlyOrdinalMaster = () => ({ ...monthlyOrdinalRow(), seriesId: null, recurrenceInstanceStart: null });
 
   async function openMonthlyOrdinalMovedToTuesday(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await screen.findByText('Platform standup'));
@@ -813,8 +823,8 @@ describe('recurring events in the Calendar form and views', () => {
     return setupRecurrence({
       events: [monthlyOrdinalRow()],
       handlers: {
-        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyOrdinalRow()),
-        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyOrdinalRow()),
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyOrdinalMaster()),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyOrdinalMaster()),
       },
     });
   }

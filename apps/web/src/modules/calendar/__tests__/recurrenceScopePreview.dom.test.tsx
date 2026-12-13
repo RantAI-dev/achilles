@@ -57,7 +57,7 @@ function eventRow(over: Record<string, unknown>): Record<string, unknown> {
     agendaDocId: null,
     rrule: SERIES_RULE,
     seriesId: null,
-    recurrenceInstanceStart: K0,
+    recurrenceInstanceStart: null,
     reminderMinutes: null,
     cancelledAt: null,
     createdAt: AT,
@@ -70,6 +70,7 @@ function occurrence(key: string): Record<string, unknown> {
   const wall = key.slice(0, 19);
   const endMs = Date.parse(key) + 60 * 60_000;
   return eventRow({
+    seriesId: MASTER,
     startAt: key,
     endAt: new Date(endMs).toISOString(),
     startLocal: wall,
@@ -242,30 +243,40 @@ describe('the repeat preview follows the chosen scope', () => {
     expect(within(allList).getByText('repeats without an end')).toBeTruthy();
   });
 
-  it('a refused move shows its message under "All events" instead of dates, and the button stays enabled', async () => {
+  it('a refused rule change (2MO moved to Tuesday, interval changed) shows its message and turns Save off', async () => {
+    // Both scopes refuse the shift, so rule 10 keeps the refusal in the form instead of the dialog;
+    // untouched refusals under each scope stay covered in recurrence.dom.test.tsx.
+    const MK = '2027-01-11T10:00:00.000Z';
+    const monthlyMaster = () =>
+      eventRow({
+        rrule: 'FREQ=MONTHLY;BYDAY=2MO;COUNT=3',
+        startAt: MK,
+        endAt: '2027-01-11T11:00:00.000Z',
+        startLocal: '2027-01-11T10:00:00',
+      });
+    act(() => useCalendarUiStore.setState({ selectedDate: '2027-01-11' }));
     const { calls } = await setupPreview({
-      events: [occurrence(K0), occurrence(K1)],
-      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})) },
+      events: [{ ...monthlyMaster(), seriesId: MASTER, recurrenceInstanceStart: MK }],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyMaster()),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(monthlyMaster()),
+      },
     });
     const user = userEvent.setup();
-    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByText('Platform standup'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await screen.findByText('Next occurrences (6 in total)');
-    await user.click(screen.getByRole('button', { name: 'Mon' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await screen.findByLabelText('Title');
+    await user.click(screen.getByRole('button', { name: 'Event date' }));
+    const days = await screen.findAllByRole('button', { name: /January 12th/ });
+    await user.click(days[days.length - 1]);
+    expect(await screen.findByText('Tue, Jan 12, 2027')).toBeTruthy();
+    const every = screen.getByLabelText('Every') as HTMLInputElement;
+    await user.tripleClick(every);
+    await user.keyboard('2');
+    expect(every.value).toBe('2');
 
-    const allButton = await screen.findByRole('button', { name: /All events/ });
-    expect((allButton as HTMLButtonElement).disabled).toBe(false);
-    const allList = await scopeList(allButton);
-    expect(within(allList).getByText('The first occurrence must fall on one of the repeat days.')).toBeTruthy();
-    expect(allList.textContent).not.toContain('Mon, Dec 7');
-
-    const followingList = await scopeList(await screen.findByRole('button', { name: /This and following events/ }));
-    expect(listItems(followingList)).toEqual(['Thu, Dec 10 · 10:00', 'Thu, Dec 17 · 10:00', 'Thu, Dec 24 · 10:00']);
-    expect(within(followingList).getByText('6 in total')).toBeTruthy();
-
-    await user.click(allButton);
-    expect(await screen.findByText('The first occurrence must fall on one of the repeat days.')).toBeTruthy();
+    expect(await screen.findByText(/cannot move/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(true);
     expect(writes(calls, 'PATCH')).toEqual([]);
   });
 

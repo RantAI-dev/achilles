@@ -7,7 +7,7 @@ import type { SeriesRowRef } from '../recurrenceScope';
 const MASTER = '0193b2c4-0000-7000-8000-0000000000c1';
 const MOVED = '0193b2c4-0000-7000-8000-0000000000c2';
 const K = '2027-01-11T03:00:00.000Z';
-const occurrence: SeriesRowRef = { id: MASTER, seriesId: null, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: K };
+const occurrence: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: K };
 const exception: SeriesRowRef = { id: MOVED, seriesId: MASTER, rrule: null, recurrenceInstanceStart: K };
 const body: PatchEventRequest = { title: 'Design review', startLocal: '2027-01-11T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, layer: 'personal' };
 const master = {
@@ -415,7 +415,10 @@ describe('a moved date in a multi-day rule', () => {
   it('a rule the user changed is refused with a message, never dropped in silence', () => {
     const picked = 'FREQ=WEEKLY;BYDAY=MO;COUNT=6';
     const args = { rule: picked, ruleChanged: true, startTouched: true, occurrenceStart: thuOccurrence, storedRule: RULE } as const;
-    expect(validateScopedRule({ ...args, scope: 'all', hasRoom: false, formStart: J('2027-01-11T10:00:00'), masterStart })).not.toBeNull();
+    // Rule 7: dropping Thursday while moving Thu 7 to Mon 11 starts "all" on the master's Monday, so it parses.
+    expect(validateScopedRule({ ...args, scope: 'all', hasRoom: false, formStart: J('2027-01-11T10:00:00'), masterStart })).toBeNull();
+    const pickedReq = scopedPatchRequest({ ...base, ...args, body: formOn('2027-01-11'), row: occurrence, scope: 'all' });
+    expect(pickedReq?.body).toMatchObject({ rrule: picked, startLocal: '2027-01-04T10:00:00' });
     const fitting = 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6';
     const req = scopedPatchRequest({ ...base, ...args, rule: fitting, body: formOn('2027-01-08'), row: occurrence, scope: 'all' });
     expect(req?.body).toMatchObject({ rrule: fitting, startLocal: '2027-01-04T10:00:00' });
@@ -524,13 +527,33 @@ describe('"following" validation uses the start the PATCH sends', () => {
 });
 
 it('"following" checks a new rule against the weekday in the series zone, which is the one it sends', () => {
-  // Sunday evening in Los Angeles is Monday in Jakarta.
+  // Sunday evening in Los Angeles is Monday in Jakarta. Rule 7 moves a Sunday rule's start
+  // forward to Sunday in the series zone (Jakarta), still proving the zone, not the viewer's.
+  const masterStart = { ...OCCURRENCE_START, startLocal: '2027-01-04T10:00:00' };
   const check = (rule: string) => validateScopedRule({
     scope: 'following', rule, ruleChanged: true, startTouched: false, hasRoom: false,
     formStart: { kind: 'timed', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60 },
     occurrenceStart: OCCURRENCE_START,
-    masterStart: { ...OCCURRENCE_START, startLocal: '2027-01-04T10:00:00' },
+    masterStart,
   });
-  expect(check('FREQ=WEEKLY;BYDAY=SU;COUNT=4')).not.toBeNull();
+  expect(check('FREQ=WEEKLY;BYDAY=SU;COUNT=4')).toBeNull();
   expect(check('FREQ=WEEKLY;BYDAY=MO;COUNT=4')).toBeNull();
+  const req = scopedPatchRequest({
+    body: { title: 'Design review', startLocal: '2027-01-10T19:00:00', timeZone: 'America/Los_Angeles', durationMinutes: 60, layer: 'personal' },
+    row: occurrence,
+    scope: 'following',
+    rule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
+    ruleChanged: true,
+    master,
+    occurrenceStart: OCCURRENCE_START,
+    startTouched: false,
+  });
+  expect(req?.body).toMatchObject({
+    editScope: 'following',
+    instanceStart: K,
+    startLocal: '2027-01-17T10:00:00',
+    timeZone: 'Asia/Jakarta',
+    durationMinutes: 60,
+    rrule: 'FREQ=WEEKLY;BYDAY=SU;COUNT=4',
+  });
 });
