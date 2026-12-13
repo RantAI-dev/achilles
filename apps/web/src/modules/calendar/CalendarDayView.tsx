@@ -241,7 +241,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
         >
           <OutsideHoursBands workStartHour={workStartHour} workEndHour={workEndHour} />
           {!isToday && !dayIsWorking && (
-            <WorkingHoursTint workStartHour={workStartHour} workEndHour={workEndHour} className="bg-muted/25" />
+            <WorkingHoursTint workStartHour={workStartHour} workEndHour={workEndHour} />
           )}
           {GRID_HOURS.map((h) => {
             const slotKey = `${selectedDate}T${h}`;
@@ -267,6 +267,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
 
           {isToday && nowIndicatorTopPx !== null && (
             <div
+              data-now-line
               style={{ top: `${nowIndicatorTopPx}px` }}
               className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
             >

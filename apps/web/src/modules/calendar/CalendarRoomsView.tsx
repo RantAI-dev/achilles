@@ -18,6 +18,7 @@ import {
   segmentOnDate,
   segmentPopoverKey,
   stackSegments,
+  uniqueKeys,
 } from './calendarSegments';
 import { useGridScroll, type FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
@@ -258,6 +259,12 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                     return segment ? [{ booking, segment }] : [];
                   })
                   .sort((a, b) => a.segment.startHour - b.segment.startHour);
+                // Two bookings can share an id, so their popover and React keys are made unique by position.
+                const popoverKeys = uniqueKeys(
+                  bookingSegments.map(({ booking, segment }) =>
+                    segmentPopoverKey(`room-${room.id}-${booking.id}-${booking.startAt}`, segment, selectedDate)
+                  )
+                );
                 const stacked = stackSegments(
                   bookingSegments.map(({ booking, segment }) => ({
                     id: `${booking.id}-${booking.startAt}`,
@@ -284,7 +291,10 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                     className="grid border-b border-border min-h-[84px]"
                     style={{ gridTemplateColumns: `var(--rooms-col) minmax(0, 1fr)` }}
                   >
-                    <div className="sticky left-0 z-20 bg-card px-3 sm:px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
+                    <div
+                      data-sticky-room-col
+                      className="sticky left-0 z-30 bg-card px-3 sm:px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5"
+                    >
                       <div className="min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <span
@@ -344,7 +354,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         <div
                           aria-hidden="true"
                           data-outside-hours-band
-                          className="pointer-events-none absolute inset-y-0 left-0 bg-muted/40"
+                          className="pointer-events-none absolute inset-y-0 left-0 bg-muted"
                           style={{ width: `${(bandStart / 24) * 100}%` }}
                         />
                       )}
@@ -352,7 +362,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         <div
                           aria-hidden="true"
                           data-outside-hours-band
-                          className="pointer-events-none absolute inset-y-0 bg-muted/40"
+                          className="pointer-events-none absolute inset-y-0 bg-muted"
                           style={{ left: `${(bandEnd / 24) * 100}%`, width: `${((24 - bandEnd) / 24) * 100}%` }}
                         />
                       )}
@@ -395,6 +405,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
 
                       {isToday && roomsNowLeftPct !== null && (
                         <div
+                          data-now-line
                           style={{ left: `${roomsNowLeftPct}%` }}
                           className="pointer-events-none absolute top-0 bottom-0 z-20 flex flex-col items-center -translate-x-1/2"
                         >
@@ -424,17 +435,19 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         if (booking.title === null || booking.eventId === null) {
                           return (
                             <div
-                              key={`${booking.id}-${booking.startAt}-${selectedDate}`}
+                              key={popoverKeys[bookingIndex]}
                               style={bookingStyle}
-                              aria-label={segmentAriaLabel(
-                                `Booked by ${booking.bookedByDisplayName}`,
-                                segment,
-                                booking.startAt,
-                                viewerTimeZone
-                              )}
                               className="absolute z-10 rounded-md border border-border bg-muted/75 text-muted-foreground pl-3 pr-2.5 py-1.5 text-left flex flex-col justify-between overflow-hidden"
                             >
                               <span className="absolute left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-muted-foreground/45" />
+                              <span className="sr-only">
+                                {segmentAriaLabel(
+                                  `Booked by ${booking.bookedByDisplayName}`,
+                                  segment,
+                                  booking.startAt,
+                                  viewerTimeZone
+                                )}
+                              </span>
                               <div className="flex items-center gap-1 min-w-0">
                                 <Lock className="h-3 w-3 shrink-0 opacity-75" />
                                 <span className="text-xs font-semibold truncate">
@@ -448,17 +461,13 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                           );
                         }
 
-                        const triggerKey = segmentPopoverKey(
-                          `room-${room.id}-${booking.id}-${booking.startAt}`,
-                          segment,
-                          selectedDate
-                        );
+                        const triggerKey = popoverKeys[bookingIndex];
                         const isOpen = selectedEventKey === triggerKey;
                         const existingEvent = events.find((e) => e.id === booking.eventId && e.startAt === booking.startAt);
 
                         return (
                           <Popover.Root
-                            key={`${booking.id}-${booking.startAt}-${selectedDate}`}
+                            key={triggerKey}
                             open={isOpen}
                             onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                           >

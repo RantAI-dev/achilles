@@ -22,8 +22,8 @@ interface EventFormTimesArgs {
  * and length exactly, so an untouched save sends them back unchanged. A new event opened from
  * a grid slot also opens at that slot's hour exactly, even outside working hours; only the
  * default start (no slot chosen) and the timed fields of an all-day row, which has no stored
- * time, take the working-hours defaults. Settings that arrive late refresh only fields the
- * user has not changed in this opening.
+ * time, take the working-hours defaults. Settings that arrive late refresh the fields only while
+ * the user has changed neither the start nor the length in this opening.
  */
 export function useEventFormTimes({ open, editingEvent, prefill, workStartHour, workEndHour }: EventFormTimesArgs) {
   const [startHour, setStartHourState] = useState('10');
@@ -31,17 +31,9 @@ export function useEventFormTimes({ open, editingEvent, prefill, workStartHour, 
   const openingRef = useRef<string | null>(null);
   const startDirtyRef = useRef(false);
   const durationDirtyRef = useRef(false);
-  const startValueRef = useRef('10');
-  const durationValueRef = useRef('1');
 
-  const applyStart = (value: string) => {
-    startValueRef.current = value;
-    setStartHourState(value);
-  };
-  const applyDuration = (value: string) => {
-    durationValueRef.current = value;
-    setDurationState(value);
-  };
+  const applyStart = (value: string) => setStartHourState(value);
+  const applyDuration = (value: string) => setDurationState(value);
   const onStartHourChange = (value: string) => {
     startDirtyRef.current = true;
     applyStart(value);
@@ -87,21 +79,17 @@ export function useEventFormTimes({ open, editingEvent, prefill, workStartHour, 
       applyDuration(slotValue(clamped.durationHours));
       return;
     }
-    // Same opening, settings changed: refresh only fields the user has not touched.
+    // Same opening, settings changed. Once the user changed a field, late settings change neither.
+    if (startDirtyRef.current || durationDirtyRef.current) return;
     if (editingEvent && !editingEvent.isAllDay) return;
     if (!editingEvent && typeof prefill?.startHour === 'number') return;
     const baseStart = editingEvent
       ? editingEvent.startHour
       : Math.min(Math.max(workStartHour, 10), workEndHour - 1);
     const baseDuration = editingEvent ? editingEvent.durationHours : 1;
-    const candidate = clampEventSlot(
-      startDirtyRef.current ? Number(startValueRef.current) : baseStart,
-      durationDirtyRef.current ? Number(durationValueRef.current) : baseDuration,
-      workStartHour,
-      workEndHour
-    );
-    if (!startDirtyRef.current) applyStart(slotValue(candidate.startHour));
-    if (!durationDirtyRef.current) applyDuration(slotValue(candidate.durationHours));
+    const candidate = clampEventSlot(baseStart, baseDuration, workStartHour, workEndHour);
+    applyStart(slotValue(candidate.startHour));
+    applyDuration(slotValue(candidate.durationHours));
     // applyStart/applyDuration only touch refs and setState, so they are safe to omit here.
   }, [open, editingEvent, prefill, workStartHour, workEndHour]);
 
