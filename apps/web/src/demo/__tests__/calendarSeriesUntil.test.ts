@@ -51,7 +51,7 @@ async function listSeriesKeys(fetch: Fetch, cookie: string, seriesId: string): P
 }
 
 describe('demo series PATCH keeps the last day when only the start changes', () => {
-  test('row a: later time on all keeps the last Monday', async () => {
+  test('later time on all keeps the last Monday', async () => {
     const fetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
     const cookie = await login(fetch);
     const master = await createSeries(fetch, cookie, { ...jakarta('2027-01-04T10:00:00'), rrule: WEEKLY_A });
@@ -70,7 +70,7 @@ describe('demo series PATCH keeps the last day when only the start changes', () 
     ]);
   });
 
-  test('row c: later time on following from 11 Jan keeps 1 left in old and 3 in new', async () => {
+  test('later time on following from 11 Jan keeps 1 left in old and 3 in new', async () => {
     const fetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
     const cookie = await login(fetch);
     const master = await createSeries(fetch, cookie, { ...jakarta('2027-01-04T10:00:00'), rrule: WEEKLY_A });
@@ -90,7 +90,7 @@ describe('demo series PATCH keeps the last day when only the start changes', () 
     ]);
   });
 
-  test('row d: timed to all-day keeps the last Monday as a date', async () => {
+  test('timed to all-day keeps the last Monday as a date', async () => {
     const fetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
     const cookie = await login(fetch);
     const master = await createSeries(fetch, cookie, { ...jakarta('2027-01-04T10:00:00'), rrule: WEEKLY_A });
@@ -111,7 +111,7 @@ describe('demo series PATCH keeps the last day when only the start changes', () 
     ]);
   });
 
-  test('row e: all-day to timed keeps the last Monday', async () => {
+  test('all-day to timed keeps the last Monday', async () => {
     const fetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
     const cookie = await login(fetch);
     const master = await createSeries(fetch, cookie, {
@@ -138,7 +138,7 @@ describe('demo series PATCH keeps the last day when only the start changes', () 
     ]);
   });
 
-  test('row f: earlier time on daily whose UNTIL falls before old time keeps 21 occurrences, none on 25 Jan', async () => {
+  test('earlier time on daily whose UNTIL falls before old time keeps 21 occurrences, none on 25 Jan', async () => {
     const fetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
     const cookie = await login(fetch);
     const master = await createSeries(fetch, cookie, {
@@ -157,7 +157,7 @@ describe('demo series PATCH keeps the last day when only the start changes', () 
     expect(keys[keys.length - 1]).toBe('2027-01-24T02:00:00.000Z');
   });
 
-  test('row h: title only keeps UNTIL unchanged', async () => {
+  test('title only keeps UNTIL unchanged', async () => {
     const fetch = createDemoFetchWithStore(new DemoStore(), { browserSession: false });
     const cookie = await login(fetch);
     const master = await createSeries(fetch, cookie, { ...jakarta('2027-01-04T10:00:00'), rrule: WEEKLY_A });

@@ -250,7 +250,7 @@ mod tests {
     const WEEKLY_A: &str = "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125T030000Z";
 
     #[test]
-    fn row_a_later_time_keeps_the_last_monday() {
+    fn later_time_keeps_the_last_monday() {
         let old = timed("2027-01-04T10:00:00", "Asia/Jakarta");
         let new = timed("2027-01-04T15:00:00", "Asia/Jakarta");
         let rule = adjust(&stored(WEEKLY_A, &old), &old, &new);
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn row_b_earlier_time_keeps_the_last_monday() {
+    fn earlier_time_keeps_the_last_monday() {
         let old = timed("2027-01-04T10:00:00", "Asia/Jakarta");
         let new = timed("2027-01-04T08:00:00", "Asia/Jakarta");
         let rule = adjust(&stored(WEEKLY_A, &old), &old, &new);
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn row_c_following_from_the_second_monday_keeps_the_last_monday() {
+    fn following_from_the_second_monday_keeps_the_last_monday() {
         // For following, the old start is the opened occurrence's date at the master's time.
         let old = timed("2027-01-11T10:00:00", "Asia/Jakarta");
         let new = timed("2027-01-11T15:00:00", "Asia/Jakarta");
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn row_d_timed_to_all_day_keeps_the_last_monday_as_a_date() {
+    fn timed_to_all_day_keeps_the_last_monday_as_a_date() {
         let old = timed("2027-01-04T10:00:00", "Asia/Jakarta");
         let new = all_day("2027-01-04");
         let rule = adjust(&stored(WEEKLY_A, &old), &old, &new);
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn row_e_all_day_to_timed_keeps_the_last_monday() {
+    fn all_day_to_timed_keeps_the_last_monday() {
         let old = all_day("2027-01-04");
         let new = timed("2027-01-04T10:00:00", "Asia/Jakarta");
         let rule = stored("FREQ=WEEKLY;BYDAY=MO;UNTIL=20270125", &old);
@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn row_f_until_before_the_old_time_means_the_day_before_is_the_last_day() {
+    fn until_before_the_old_time_means_the_day_before_is_the_last_day() {
         let old = timed("2027-01-04T12:00:00", "Asia/Jakarta");
         let new = timed("2027-01-04T09:00:00", "Asia/Jakarta");
         let rule = stored("FREQ=DAILY;UNTIL=20270125T030000Z", &old);
@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn row_g_new_york_later_time_keeps_the_last_monday() {
+    fn new_york_later_time_keeps_the_last_monday() {
         let old = timed("2027-01-04T21:00:00", "America/New_York");
         let new = timed("2027-01-04T22:00:00", "America/New_York");
         let rule = stored("FREQ=WEEKLY;BYDAY=MO;UNTIL=20270126T020000Z", &old);
@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn row_h_title_only_keeps_until_byte_for_byte() {
+    fn title_only_keeps_until_byte_for_byte() {
         let old = timed("2027-01-04T10:00:00", "Asia/Jakarta");
         let rule = stored(WEEKLY_A, &old);
         assert_eq!(adjust(&rule, &old, &old).canonical(), WEEKLY_A);
@@ -344,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn row_i_same_zone_and_time_after_a_date_move_keeps_until_byte_for_byte() {
+    fn same_zone_and_time_after_a_date_move_keeps_until_byte_for_byte() {
         let old = timed("2027-01-04T10:00:00", "Asia/Jakarta");
         let new = timed("2027-01-05T10:00:00", "Asia/Jakarta");
         let rule = stored("FREQ=DAILY;UNTIL=20270125T030000Z", &old);
@@ -354,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn row_j_same_instant_in_another_zone_keeps_until_byte_for_byte() {
+    fn same_instant_in_another_zone_keeps_until_byte_for_byte() {
         let old = timed("2027-01-04T21:00:00", "America/New_York");
         let new = timed("2027-01-05T09:00:00", "Asia/Jakarta");
         let rule = stored("FREQ=DAILY;UNTIL=20270126T020000Z", &old);
@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn row_k_following_from_the_last_monday_keeps_that_monday() {
+    fn following_from_the_last_monday_keeps_that_monday() {
         let old = timed("2027-01-25T10:00:00", "Asia/Jakarta");
         let new = timed("2027-01-25T15:00:00", "Asia/Jakarta");
         let rule = adjust(&stored(WEEKLY_A, &old), &old, &new);
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn row_l_following_to_all_day_keeps_the_last_monday_as_a_date() {
+    fn following_to_all_day_keeps_the_last_monday_as_a_date() {
         let old = timed("2027-01-11T10:00:00", "Asia/Jakarta");
         let new = all_day("2027-01-11");
         let rule = adjust(&stored(WEEKLY_A, &old), &old, &new);
@@ -437,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn row_n_same_instant_in_same_zone_across_dst_gap_is_a_time_change() {
+    fn same_instant_in_same_zone_across_dst_gap_is_a_time_change() {
         let old = timed("2027-03-14T02:30:00", "America/New_York");
         let new = timed("2027-03-14T03:30:00", "America/New_York");
         let rule = stored("FREQ=WEEKLY;BYDAY=SU;UNTIL=20270321T063000Z", &old);
@@ -457,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn row_o_same_instant_in_another_zone_keeps_the_last_monday_across_dst() {
+    fn same_instant_in_another_zone_keeps_the_last_monday_across_dst() {
         let old = timed("2027-03-01T09:00:00", "America/New_York");
         let new = timed("2027-03-01T14:00:00", "UTC");
         let rule = stored("FREQ=WEEKLY;BYDAY=MO;UNTIL=20270329T130000Z", &old);
@@ -472,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn row_p_same_instant_in_another_zone_shifts_the_last_day_with_the_start_date() {
+    fn same_instant_in_another_zone_shifts_the_last_day_with_the_start_date() {
         let old = timed("2027-03-01T19:30:00", "America/New_York");
         let new = timed("2027-03-02T00:30:00", "UTC");
         let rule = stored("FREQ=DAILY;UNTIL=20270329T233000Z", &old);

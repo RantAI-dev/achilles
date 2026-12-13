@@ -90,7 +90,7 @@ async fn stored_rrule(service: &EventService, owner: &Caller, id: Uuid) -> Optio
 }
 
 #[tokio::test]
-async fn row_a_moving_a_timed_series_later_keeps_the_last_monday() {
+async fn moving_a_timed_series_later_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -125,7 +125,7 @@ async fn row_a_moving_a_timed_series_later_keeps_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_b_moving_a_timed_series_earlier_keeps_the_last_monday() {
+async fn moving_a_timed_series_earlier_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -147,7 +147,7 @@ async fn row_b_moving_a_timed_series_earlier_keeps_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_h_a_title_only_edit_keeps_the_stored_rule() {
+async fn a_title_only_edit_keeps_the_stored_rule() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -168,7 +168,7 @@ async fn row_h_a_title_only_edit_keeps_the_stored_rule() {
 }
 
 #[tokio::test]
-async fn row_c_a_following_split_moved_later_keeps_the_last_monday() {
+async fn a_following_split_moved_later_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -208,7 +208,7 @@ async fn row_c_a_following_split_moved_later_keeps_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_k_a_following_split_at_the_last_monday_keeps_it() {
+async fn a_following_split_at_the_last_monday_keeps_it() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -236,7 +236,7 @@ async fn row_k_a_following_split_at_the_last_monday_keeps_it() {
 }
 
 #[tokio::test]
-async fn row_l_a_following_split_to_all_day_keeps_the_last_monday() {
+async fn a_following_split_to_all_day_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -270,7 +270,7 @@ async fn row_l_a_following_split_to_all_day_keeps_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_d_moving_a_timed_series_to_all_day_keeps_the_last_monday() {
+async fn moving_a_timed_series_to_all_day_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -300,7 +300,7 @@ async fn row_d_moving_a_timed_series_to_all_day_keeps_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_e_moving_an_all_day_series_to_timed_keeps_the_last_monday() {
+async fn moving_an_all_day_series_to_timed_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -346,7 +346,7 @@ async fn row_e_moving_an_all_day_series_to_timed_keeps_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_f_until_before_the_old_time_ends_on_the_day_before() {
+async fn until_before_the_old_time_ends_on_the_day_before() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -383,7 +383,7 @@ async fn row_f_until_before_the_old_time_ends_on_the_day_before() {
 }
 
 #[tokio::test]
-async fn row_g_moving_a_new_york_series_later_keeps_the_last_monday() {
+async fn moving_a_new_york_series_later_keeps_the_last_monday() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
@@ -481,7 +481,7 @@ async fn a_room_series_moved_later_holds_the_room_on_the_last_monday() {
 }
 
 #[tokio::test]
-async fn row_o_moving_zone_at_the_same_instant_keeps_the_last_monday_across_dst() {
+async fn moving_zone_at_the_same_instant_keeps_the_last_monday_across_dst() {
     let db = TestDb::new().await;
     let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let service = EventService::new(db.pool.clone());
