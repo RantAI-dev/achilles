@@ -252,6 +252,15 @@ describe('the working-hours bands', () => {
     expectFullMutedBands();
   });
 
+  it('places the rooms bands at 08:30 and 17:30 across the 24 hours', async () => {
+    await mountView('rooms', '2026-12-15', { handlers: { ...settings, ...roomsHandlers([]) } });
+    await waitFor(() => expect(document.querySelectorAll('[data-outside-hours-band]')).toHaveLength(2));
+    const [early, late] = [...document.querySelectorAll<HTMLElement>('[data-outside-hours-band]')];
+    expect(Number.parseFloat(early.style.width)).toBeCloseTo((8.5 / 24) * 100, 3);
+    expect(Number.parseFloat(late.style.left)).toBeCloseTo((17.5 / 24) * 100, 3);
+    expect(Number.parseFloat(late.style.width)).toBeCloseTo((6.5 / 24) * 100, 3);
+  });
+
   it('keeps the working-hours tint of a non-working day between the bands, never over them', async () => {
     await mountView('week', '2026-12-19', {
       handlers: { 'GET /v1/calendar/settings': settingsHandler('08:30', '17:30') },
