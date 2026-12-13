@@ -18,6 +18,7 @@ pub mod livekit;
 mod lobby;
 mod media;
 mod membership;
+pub mod messages;
 mod presence;
 mod queries;
 mod roster;
@@ -44,6 +45,10 @@ pub use jobs::{
 };
 pub use media::{BoxFuture, JoinGrant, JoinToken, MediaError, MediaPlane, RoomConfig};
 pub use membership::MeetingsMembershipHook;
+pub use messages::{
+    MeetingMessage, MeetingOutboxHandler, insert_message_created_event_for_test,
+    register_outbox_handlers,
+};
 pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};
