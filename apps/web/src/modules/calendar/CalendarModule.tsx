@@ -39,6 +39,7 @@ import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
 import { calendarNowInZone } from './calendarNow';
+import { HOUR_HEIGHT } from './calendarSegments';
 import { useMinuteTick } from './useCalendarTodayIso';
 import { EventFormModal } from './EventFormModal';
 import { useCalendarFocus } from './useCalendarFocus';
@@ -93,7 +94,8 @@ export const CalendarModule: React.FC = () => {
   const ianaTimeZone = getTimezoneIana(primaryTimezone);
 
   const calSettings = useOrgCalendarSettings();
-  const hours = useMemo(
+  // Working hours only bound Smart Schedule proposals; the grids themselves cover the whole day.
+  const workHours = useMemo(
     () => getHoursRange(calSettings.workStartHour, calSettings.workEndHour),
     [calSettings.workStartHour, calSettings.workEndHour]
   );
@@ -279,19 +281,16 @@ export const CalendarModule: React.FC = () => {
 
   const nowMinuteTick = useMinuteTick();
 
-  const { nowIndicatorTopPx, roomsNowLeftPct, currentHourFloat } = useMemo(() => {
+  const { nowIndicatorTopPx, roomsNowLeftPct, nowAtMs } = useMemo(() => {
     void nowMinuteTick;
-    const nowHour = calendarNowInZone(Date.now(), ianaTimeZone).hourFloat;
-    if (nowHour < calSettings.workStartHour || nowHour > calSettings.workEndHour) {
-      return { nowIndicatorTopPx: null, roomsNowLeftPct: null, currentHourFloat: nowHour };
-    }
-    const totalHours = Math.max(1, hours.length);
+    const nowMs = Date.now();
+    const nowHour = calendarNowInZone(nowMs, ianaTimeZone).hourFloat;
     return {
-      nowIndicatorTopPx: (nowHour - calSettings.workStartHour) * 72,
-      roomsNowLeftPct: ((nowHour - calSettings.workStartHour) / totalHours) * 100,
-      currentHourFloat: nowHour,
+      nowIndicatorTopPx: nowHour * HOUR_HEIGHT,
+      roomsNowLeftPct: (nowHour / 24) * 100,
+      nowAtMs: nowMs,
     };
-  }, [calSettings.workStartHour, calSettings.workEndHour, hours.length, nowMinuteTick, ianaTimeZone]);
+  }, [nowMinuteTick, ianaTimeZone]);
 
   const smartScheduledLabel = smartSlotByUser[callerId];
 
@@ -318,7 +317,7 @@ export const CalendarModule: React.FC = () => {
       ...candidateDates.filter((iso) => iso < todayIso),
     ];
 
-    const preferredHours = [...hours].sort((a, b) => {
+    const preferredHours = [...workHours].sort((a, b) => {
       const score = (h: number) => (h === 14 ? 0 : h === 15 ? 1 : h >= 10 && h <= 16 ? 2 : 3);
       return score(a) - score(b) || a - b;
     });
@@ -364,6 +363,7 @@ export const CalendarModule: React.FC = () => {
       chosenSlot = pickSmartSlot({
         orderedCandidates,
         preferredHours,
+        workStartHour: calSettings.workStartHour,
         workEndHour: calSettings.workEndHour,
         ianaTimeZone,
         callerBusy,
@@ -463,8 +463,9 @@ export const CalendarModule: React.FC = () => {
       {effectiveViewMode === 'week' && (
         <CalendarWeekView
           visibleWeekDates={visibleWeekDates}
+          selectedDate={selectedDate}
           todayIso={todayIso}
-          hours={hours}
+          timeZone={ianaTimeZone}
           workStartHour={calSettings.workStartHour}
           workEndHour={calSettings.workEndHour}
           workingDays={calSettings.workingDays}
@@ -496,7 +497,7 @@ export const CalendarModule: React.FC = () => {
         <CalendarDayView
           selectedDate={selectedDate}
           todayIso={todayIso}
-          hours={hours}
+          timeZone={ianaTimeZone}
           workStartHour={calSettings.workStartHour}
           workEndHour={calSettings.workEndHour}
           workingDays={calSettings.workingDays}
@@ -523,7 +524,6 @@ export const CalendarModule: React.FC = () => {
         <CalendarRoomsView
           selectedDate={selectedDate}
           todayIso={todayIso}
-          hours={hours}
           workStartHour={calSettings.workStartHour}
           workEndHour={calSettings.workEndHour}
           rooms={rooms}
@@ -533,7 +533,7 @@ export const CalendarModule: React.FC = () => {
           viewerTimeZone={ianaTimeZone}
           holidayByDate={holidayByDate}
           roomsNowLeftPct={roomsNowLeftPct}
-          currentHourFloat={currentHourFloat}
+          nowAtMs={nowAtMs}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
           onOpenCreateModal={handleOpenCreate}

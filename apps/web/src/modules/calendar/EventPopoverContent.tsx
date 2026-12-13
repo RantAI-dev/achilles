@@ -13,7 +13,7 @@ import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { canViewAsset } from '../../lib/permissions';
-import { formatHour, formatShortDate, getTimezoneIana } from '../../lib/schedule';
+import { formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
@@ -24,7 +24,9 @@ import { summarizeRule } from './recurrenceSummary';
 import { cancelScopeQuery, isMovedOccurrence, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRsvpEnabled } from './useRsvpEnabled';
+import { instantToWallClock } from '../../lib/zonedTime';
 import {
+  formatInstantRange,
   mapEventResponseToView,
   type CalendarBusyBlock,
   type CalendarViewEvent,
@@ -34,10 +36,11 @@ import { cancelledByLine, isCancelledEvent } from './cancelledEvent';
 
 interface BusyPopoverBodyProps {
   busy: CalendarBusyBlock;
+  viewerTimeZone: string;
 }
 
-export const BusyPopoverBody: React.FC<BusyPopoverBodyProps> = ({ busy }) => {
-  const endHour = busy.startHour + busy.durationHours;
+export const BusyPopoverBody: React.FC<BusyPopoverBodyProps> = ({ busy, viewerTimeZone }) => {
+  const endDate = instantToWallClock(busy.endAt, viewerTimeZone).slice(0, 10);
   return (
     <>
       <div className="flex items-start justify-between gap-2">
@@ -60,7 +63,8 @@ export const BusyPopoverBody: React.FC<BusyPopoverBodyProps> = ({ busy }) => {
         </Tooltip>
       </div>
       <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-        {formatShortDate(busy.date)} · {formatHour(busy.startHour)}–{formatHour(endHour)} (
+        {formatShortDate(busy.date)} · {formatInstantRange(busy.startAt, busy.endAt, viewerTimeZone)}
+        {endDate !== busy.date ? ` · ends ${formatShortDate(endDate)}` : ''} (
         {Number(busy.durationHours.toFixed(1))}h)
       </p>
       <p className="mt-2.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground leading-relaxed">
@@ -111,7 +115,6 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   // The organizer answers nothing; an invited attendee answers the event. A cancelled event takes no answer.
   const showAnswer = !cancelled && rsvpOn && !isOrganizer && myAttendee !== undefined;
   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
-  const endHour = ev.startHour + ev.durationHours;
 
   // The event names its meeting; a viewer with the meetings door opens it in the Meetings module.
   const conf = achillesConferenceOf(ev.conference);
@@ -181,7 +184,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
       <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
         {ev.isAllDay
           ? `All day · ${formatShortDate(ev.date)}${ev.endDate !== ev.date ? ` – ${formatShortDate(ev.endDate)}` : ''}`
-          : `${formatShortDate(ev.date)} · ${formatHour(ev.startHour)}–${formatHour(endHour)} (${Number(ev.durationHours.toFixed(1))}h)`}
+          : `${formatShortDate(ev.date)} · ${formatInstantRange(ev.startAt, ev.endAt, viewerZone)}${ev.endDate !== ev.date ? ` · ends ${formatShortDate(ev.endDate)}` : ''} (${Number(ev.durationHours.toFixed(1))}h)`}
       </p>
       {cancelled && (
         <p className="mt-1 text-xs font-medium text-muted-foreground">{cancelledByLine(ev, viewerZone)}</p>
