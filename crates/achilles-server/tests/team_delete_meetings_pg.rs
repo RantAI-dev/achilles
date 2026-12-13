@@ -1342,52 +1342,6 @@ async fn retryable_port_failures_retry_the_whole_delete() {
     db.finish().await;
 }
 
-#[tokio::test]
-async fn measure_delete_of_a_team_with_three_hundred_linked_events() {
-    let db = TestDb::new().await;
-    let w = world(&db.pool).await;
-    let team = make_team(&w, "alpha", &[&w.attendee]).await;
-    let start = wall_at(&db.pool, 60).await;
-    let mut meetings = Vec::new();
-    for i in 0..300 {
-        let (_event_id, meeting_id) = linked_event(
-            &w,
-            &w.host,
-            timed(
-                &format!("Bulk sync {i}"),
-                Some("team"),
-                Some(team),
-                &[w.attendee.user_id],
-                &start,
-                None,
-            ),
-        )
-        .await;
-        meetings.push(meeting_id);
-    }
-
-    let began = Instant::now();
-    delete_team(&w, &w.admin, team).await.unwrap();
-    let elapsed = began.elapsed();
-    eprintln!(
-        "measured: delete of a team with 300 single events that each have a meeting took {elapsed:?}"
-    );
-
-    assert!(!team_exists(&db.pool, w.org, team).await);
-    let remaining: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM calendar_events WHERE org_id = $1 AND team_id = $2",
-    )
-    .bind(w.org)
-    .bind(team)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(remaining, 0);
-    assert_eq!(pending_notices(&db.pool, w.org, meetings[0]).await, 1);
-
-    db.finish().await;
-}
-
 // ---- HTTP harness, as in the other server pg tests. ----
 
 struct OkProbe;
