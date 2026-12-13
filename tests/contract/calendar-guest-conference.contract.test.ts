@@ -23,6 +23,16 @@ describeContract("calendar.rsvp", (target) => {
     await expectErrorEnvelope(await addMeeting(org.guest, own.id), "permission_denied");
   });
 
+  test("a guest organizer's DELETE reads the id in any case and opens no other conference path", async () => {
+    const org = await orgWithRoles(target());
+    const own = await createEvent(org.guest, { title: "Onboarding questions", ...timed("2027-01-06T14:00:00") });
+    expect((await removeMeeting(org.guest, own.id.toUpperCase())).status).toBe(204);
+    for (const rest of ["/", "/occurrence", "/occurrence?instanceStart=2027-01-06T14:00:00.000Z"]) {
+      const res = await call(org.guest, "DELETE", `/v1/calendar/events/${own.id}/conference${rest}`);
+      await expectErrorEnvelope(res, "permission_denied");
+    }
+  });
+
   test("a guest who does not organize the event gets the same 403, whether it exists or not", async () => {
     const org = await orgWithRoles(target());
     const other = await orgWithRoles(target());
