@@ -66,6 +66,14 @@ export function detachDom(): void {
   attached = false;
 }
 
+/**
+ * A plain unit test has no DOM reset, so a toast it shows stays live in Sonner's module state and the
+ * next file's Toaster would show it. Every DOM test file starts without any.
+ */
+export function dismissLeftoverToasts(): void {
+  toast.dismiss();
+}
+
 let cleanupFn: (() => void) | null = null;
 
 /**
