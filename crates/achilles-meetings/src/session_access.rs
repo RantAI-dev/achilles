@@ -19,7 +19,7 @@ pub enum ReadableSessions {
 
 /// Shared SQL predicate on `mp` (`meeting_participants`), `om` (`org_members`), `u` (`users`)
 /// checking whether the participant may read the session identified by `session_expr`.
-fn can_read_session_predicate(session_expr: &str) -> String {
+pub(crate) fn can_read_session_predicate(session_expr: &str) -> String {
     format!(
         "mp.admission_state <> 'rejected' \
          AND om.deactivated_at IS NULL \

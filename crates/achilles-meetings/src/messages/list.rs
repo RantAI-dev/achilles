@@ -9,7 +9,7 @@ use super::types::{MeetingMessage, parse_message_row};
 use crate::caller::Caller;
 use crate::error::MeetingError;
 use crate::service::MeetingService;
-use crate::session_access::ReadableSessions;
+use crate::session_access::{ReadableSessions, can_read_session_predicate};
 use crate::types::Page;
 
 impl MeetingService {
@@ -26,47 +26,58 @@ impl MeetingService {
         let readable = self.readable_sessions(caller, meeting_id).await?;
         let page = parse_message_page(meeting_id, params)?;
 
-        let sessions_filter: Option<&[i32]> = match &readable {
-            ReadableSessions::All => None,
-            ReadableSessions::Only(sessions) if sessions.is_empty() => {
-                return Ok(Page {
-                    data: Vec::new(),
-                    next_cursor: None,
-                });
-            }
-            ReadableSessions::Only(sessions) => Some(sessions.as_slice()),
-        };
+        if matches!(&readable, ReadableSessions::Only(sessions) if sessions.is_empty()) {
+            return Ok(Page {
+                data: Vec::new(),
+                next_cursor: None,
+            });
+        }
 
         let fetch_limit = i64::from(page.limit) + 1;
         let ascending = page.direction == MessageDirection::Forward;
-
-        let sql = if ascending {
-            "SELECT id, meeting_id, session_number, seq, sender_id, body, \
-                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
-             FROM meeting_messages \
-             WHERE meeting_id = $1 \
-               AND ($2::int4[] IS NULL OR session_number = ANY($2)) \
-               AND ($3::bigint IS NULL OR seq > $3) \
-             ORDER BY seq ASC \
-             LIMIT $4"
+        let (seq_cmp, order_dir) = if ascending {
+            (">", "ASC")
         } else {
-            "SELECT id, meeting_id, session_number, seq, sender_id, body, \
-                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
-             FROM meeting_messages \
-             WHERE meeting_id = $1 \
-               AND ($2::int4[] IS NULL OR session_number = ANY($2)) \
-               AND ($3::bigint IS NULL OR seq < $3) \
-             ORDER BY seq DESC \
-             LIMIT $4"
+            ("<", "DESC")
         };
+        let predicate = can_read_session_predicate("mm.session_number");
+        let seq_filter = if page.seq.is_some() {
+            format!("AND mm.seq {seq_cmp} $4 ")
+        } else {
+            String::new()
+        };
+        let limit_param = if page.seq.is_some() { "$5" } else { "$4" };
 
-        let rows = sqlx::query(sql)
+        let sql = format!(
+            "SELECT mm.id, mm.meeting_id, mm.session_number, mm.seq, mm.sender_id, mm.body, \
+                    to_char(mm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
+             FROM meeting_messages mm \
+             JOIN meetings m ON m.id = mm.meeting_id \
+             JOIN meeting_participants mp \
+               ON mp.meeting_id = m.id \
+              AND mp.participant_org_id = $2 \
+              AND mp.user_id = $3 \
+             JOIN org_members om \
+               ON om.org_id = mp.participant_org_id \
+              AND om.user_id = mp.user_id \
+             JOIN users u ON u.id = om.user_id \
+             WHERE mm.meeting_id = $1 \
+               AND m.org_id = $2 \
+               AND m.kind <> 'call' \
+               {seq_filter}\
+               AND {predicate} \
+             ORDER BY mm.seq {order_dir} \
+             LIMIT {limit_param}"
+        );
+
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(meeting_id)
-            .bind(sessions_filter)
-            .bind(page.seq)
-            .bind(fetch_limit)
-            .fetch_all(&self.pool)
-            .await?;
+            .bind(caller.org_id)
+            .bind(caller.user_id);
+        if let Some(seq) = page.seq {
+            query = query.bind(seq);
+        }
+        let rows = query.bind(fetch_limit).fetch_all(&self.pool).await?;
 
         let mut messages = Vec::with_capacity(rows.len());
         for row in &rows {
