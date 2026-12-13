@@ -28,7 +28,7 @@ import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };
 
-function clampedWorkHours(workStartHour: number, workEndHour: number): [number, number] {
+export function clampedWorkHours(workStartHour: number, workEndHour: number): [number, number] {
   const start = Math.min(24, Math.max(0, workStartHour));
   const end = Math.min(24, Math.max(0, workEndHour));
   return [start, Math.max(start, end)];

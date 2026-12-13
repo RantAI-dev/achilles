@@ -10,7 +10,7 @@ import { Button } from '../../components/ui/button';
 import { formatHour, formatShortDate } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
-import { COLOR_STYLES } from './CalendarTimelineItems';
+import { clampedWorkHours, COLOR_STYLES } from './CalendarTimelineItems';
 import { formatInstantRange, type CalendarRoomBooking, type CalendarViewEvent } from './calendarMappers';
 import {
   GRID_HOURS,
@@ -120,8 +120,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
     initialKey: filteredRooms[0] ? `${filteredRooms[0].id}T${initialSlotHour}` : null,
     mode: 'rooms',
   });
-  const bandStart = Math.min(24, Math.max(0, workStartHour));
-  const bandEnd = Math.max(bandStart, Math.min(24, Math.max(0, workEndHour)));
+  const [bandStart, bandEnd] = clampedWorkHours(workStartHour, workEndHour);
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background">
