@@ -257,6 +257,39 @@ describe('a guest splitting a series with a meeting', () => {
 });
 
 describe('a guest organizer removing people and the meeting itself', () => {
+  test('DELETE with the event id in uppercase still ends the meeting', async () => {
+    const world = await guestWorld();
+    const { masterId, meetingId } = await linkedSeries(world);
+    const res = await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${masterId.toUpperCase()}/conference`);
+    expect(res.status).toBe(204);
+    expect(stored(world, masterId).conference).toBeNull();
+    expect(meetingOf(world, meetingId).status).toBe('ended');
+  });
+
+  test('a guest who organizes an event in another organization keeps its meeting', async () => {
+    const world = await guestWorld();
+    const { masterId, meetingId } = await linkedSeries(world);
+    const confBefore = stored(world, masterId).conference;
+    stored(world, masterId).orgId = crypto.randomUUID();
+    await expectForbidden(await call(world.fetch, world.guest, 'DELETE', `/v1/calendar/events/${masterId}/conference`));
+    expect(stored(world, masterId).conference).toEqual(confBefore);
+    expect(meetingOf(world, meetingId).status).toBe('idle');
+  });
+
+  test('DELETE on the occurrence route and on a trailing slash answers 403 and changes nothing', async () => {
+    const world = await guestWorld();
+    const { masterId, meetingId } = await linkedSeries(world);
+    const confBefore = stored(world, masterId).conference;
+    for (const path of [
+      `/v1/calendar/events/${masterId}/conference/occurrence?instanceStart=${K[1]}`,
+      `/v1/calendar/events/${masterId}/conference/`,
+    ]) {
+      await expectForbidden(await call(world.fetch, world.guest, 'DELETE', path));
+    }
+    expect(stored(world, masterId).conference).toEqual(confBefore);
+    expect(meetingOf(world, meetingId).status).toBe('idle');
+  });
+
   test('removing an attendee with scope all takes them out of the meeting', async () => {
     const world = await guestWorld();
     const { masterId, meetingId } = await linkedSeries(world);
