@@ -281,15 +281,16 @@ describe('keyboard slots', () => {
 });
 
 describe('focus-opened popovers and scrolling', () => {
-  it('does not move the grid when a visible card is clicked', async () => {
-    const ev = timedEvent('ev-visible', 'Visible card', '2026-12-15T10:00:00.000Z', '2026-12-15T11:00:00.000Z');
+  it('does not move the grid when a partly visible card is clicked', async () => {
+    const ev = timedEvent('ev-partly', 'Partly visible card', '2026-12-15T10:00:00.000Z', '2026-12-15T11:00:00.000Z');
     await mountView('day', '2026-12-15', { events: [ev] });
-    await screen.findByText('Visible card');
+    await screen.findByText('Partly visible card');
     const container = stubViewport();
     await waitFor(() => expect(container.scrollTop).toBe(648));
-    stubRect(cardByTitle('Visible card'), 74, 142);
+    // Bottom 66 px below the 600 px viewport: a focus would scroll it into view, a click must not.
+    stubRect(cardByTitle('Partly visible card'), 598, 666);
     const user = userEvent.setup();
-    await user.click(cardByTitle('Visible card'));
+    await user.click(cardByTitle('Partly visible card'));
     await sleep(50);
     expect(container.scrollTop).toBe(648);
   });
