@@ -114,7 +114,7 @@ Seluruh modul memakai pola pembuatan dua tingkat agar user selalu menemukan aksi
 2. **Tingkat 2 (Tombol Modul):** Setiap modul memiliki tombol `+ New ...` di header-nya yang membuka dialog khusus modul tersebut.
 
 Alur utama yang sudah diselesaikan:
-- **Calendar `+ New Event`:** Dialog event memiliki toggle opsional **Add Achilles Video Room** yang otomatis memesan video room. Waktu mulai dan durasi dibatasi di dalam jam kerja (`clampEventSlot`) sehingga event tidak melewati jam kerja.
+- **Calendar `+ New Event`:** Dialog event memiliki toggle opsional **Add Achilles Video Room** yang otomatis memesan video room. Waktu mulai dan durasi tidak dibatasi ke jam kerja: klik slot di luar jam kerja (termasuk malam hari) membuka form pada jam slot tersebut dengan pemberitahuan di luar jam kerja, dan hanya nilai default tanpa slot terpilih yang mengikuti jam kerja.
 - **Meetings `+ New Meeting`:** Meeting berjalan melalui siklus `upcoming` → `live` (tombol **Start Meeting**) → `recorded` (tombol **End Meeting**). Meeting yang dijadwalkan dapat menandai slot waktu di kalender Work Week user, sehingga Calendar dan Meetings tetap sinkron.
 - **Approvals:** Header Approvals selebar penuh, dengan tombol `New Request` untuk pengajuan baru. Saat approver memutuskan, requester menerima notifikasi di Notification Center. Keputusan juga dikirim sebagai pesan status ke Chat channel yang terhubung, dan counter unread anggota channel diperbarui.
 - **AppRail & Command Palette:** Keduanya menjadi pintu masuk Quick Actions yang sama, sehingga aksi `New Event`, `New Meeting`, dan `New Request` tersedia tanpa membuka modul terlebih dahulu.
@@ -189,7 +189,7 @@ Pengelolaan jadwal individu, tim, dan aset organisasi.
   - *Copilot Smart Schedule:* Tombol *Smart* mencari slot kosong di minggu berjalan. Pencarian hanya memilih hari kerja yang bukan hari libur, mengutamakan pukul 14:00 dan 15:00, dan melewati slot yang bentrok dengan jadwal peserta. Slot dengan ruang rapat yang bebas diutamakan. Jika semua ruang penuh, pencarian memakai slot tanpa ruang fisik. Akun `guest` tidak memakai ruang fisik.
 - **Jam Kerja & Hari Libur per Organisasi:** Owner dan Admin mengatur `OrganizationCalendarSettings` di Admin Console, pada `Admin → Teams & Spaces`, panel *Calendar, Working Hours & Holidays*. Pengaturan meliputi:
   - `workingDays`: hari kerja dengan skala JS (0 = Minggu sampai 6 = Sabtu).
-  - `workStartHour` dan `workEndHour`: jam kerja organisasi. Event baru otomatis dibatasi ke rentang jam kerja.
+  - `workStartHour` dan `workEndHour`: jam kerja organisasi. Grid Day, Week, dan Rooms menampilkan seluruh hari 00:00–24:00, terbuka dengan posisi jam kerja di baris pertama yang terlihat, dan mengarsir jam di luar rentang kerja.
   - `weekStartsOn`: awal minggu, Senin (1) atau Minggu (0).
   - `holidays`: daftar `CompanyHoliday` dengan jenis `public` (libur nasional) atau `company` (libur perusahaan).
   
@@ -197,7 +197,7 @@ Pengelolaan jadwal individu, tim, dan aset organisasi.
 - **Meeting Room Booking & Anti Double-Booking:**
   - Tampilan `Rooms` berupa timeline per ruang rapat. Klik sel jam yang kosong membuka form event dengan ruang dan jam tersebut sudah terisi.
   - Filter kapasitas (`Any`, `4+`, `6+`, `10+`) dan filter fasilitas dibangun dari field `equipment` pada data ruang organisasi, tanpa daftar fasilitas yang di-hardcode.
-  - Indikator status live (`In use` atau `Available now`) dihitung dari jam saat ini, hanya untuk hari ini di dalam jam kerja.
+  - Indikator status live (`In use` atau `Available now`) dihitung dari jam saat ini untuk hari ini di jam berapa pun, dengan membandingkan instan booking (termasuk booking yang dimulai hari sebelumnya).
   - Bentrok diperiksa di UI dan di store. Form event menampilkan status `Booked` atau `Available` per ruang secara real-time. Store `addCalendarEvent` menolak booking yang bentrok, mencatat audit `ROOM_BOOKING_CONFLICT`, dan memakai helper `getRoomConflicts`.
   - RBAC: akun `guest` eksternal tidak melihat opsi view Rooms. Upaya booking ruang oleh guest diblokir dan tercatat sebagai `CALENDAR_ROOM_BOOKING_BLOCKED`. Event guest dengan layer `rooms` diturunkan ke layer `personal`.
 - **Unified DatePicker Primitive:** Seluruh pemilihan tanggal memakai `DatePicker` (`components/ui/date-picker.tsx`), yaitu Base UI `Popover` yang berisi shadcn `Calendar`. Picker menandai hari libur dan hari non-kerja perusahaan, serta mendukung `minDate`, `clearable` untuk field opsional, dan `variant="cell"` untuk sel Base Grid. Pemakaian per modul: Calendar (form event), Meetings (tanggal meeting), Tasks (due date), Base Grid (kolom tanggal), dan Admin (form hari libur). Aturan: modul tidak memakai `<input type="date">` maupun `<select>` native.
