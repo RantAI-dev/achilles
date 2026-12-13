@@ -60,6 +60,7 @@ export function createCallMeeting(
     conversationId,
     isLobbyEnabled: false,
     isLocked: false,
+    isChatEnabled: true,
     livekitRoomName: `m_${id}`,
     reapEpoch: 0,
     startedAtMs: null,

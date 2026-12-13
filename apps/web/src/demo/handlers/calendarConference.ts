@@ -91,6 +91,7 @@ export function provisionMeeting(store: DemoStore, rec: CalendarEventRecord): Re
     conversationId: null,
     isLobbyEnabled: false,
     isLocked: false,
+    isChatEnabled: true,
     livekitRoomName: `m_${meetingId}`,
     reapEpoch: 0,
     startedAtMs: null,

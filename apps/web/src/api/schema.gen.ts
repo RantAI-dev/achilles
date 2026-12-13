@@ -1545,6 +1545,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/meetings/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists chat messages in a meeting across sessions the caller may read, ascending by `seq`. */
+        get: operations["list_meeting_messages"];
+        put?: never;
+        /** Sends a chat message inside a live meeting with `Idempotency-Key` protection. */
+        post: operations["send_meeting_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/meetings/{id}/mute-all": {
         parameters: {
             query?: never;
@@ -2642,6 +2660,7 @@ export interface components {
             endedAt: string | null;
             hostId: string;
             id: string;
+            isChatEnabled: boolean;
             isLobbyEnabled: boolean;
             isLocked: boolean;
             kind: components["schemas"]["MeetingKindResponse"];
@@ -2656,6 +2675,23 @@ export interface components {
          * @enum {string}
          */
         MeetingKindResponse: "scheduled" | "instant" | "call";
+        /** @description Page of meeting chat messages. */
+        MeetingMessagePageResponse: {
+            data: components["schemas"]["MeetingMessageResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Chat message returned by meeting send and history endpoints. */
+        MeetingMessageResponse: {
+            body: string;
+            createdAt: string;
+            id: string;
+            meetingId: string;
+            senderId: string;
+            /** Format: int64 */
+            seq: number;
+            /** Format: int32 */
+            sessionNumber: number;
+        };
         /** @description Keyset-paginated list of meetings. */
         MeetingPageResponse: {
             data: components["schemas"]["MeetingResponse"][];
@@ -2678,6 +2714,7 @@ export interface components {
             endedAt: string | null;
             hostId: string;
             id: string;
+            isChatEnabled: boolean;
             isLobbyEnabled: boolean;
             isLocked: boolean;
             kind: components["schemas"]["MeetingKindResponse"];
@@ -2892,6 +2929,7 @@ export interface components {
         };
         /** @description Request body for `PATCH /v1/meetings/{id}`. Explicit `null` on any field is rejected with `400`. */
         PatchMeetingRequest: {
+            isChatEnabled?: boolean;
             isLobbyEnabled?: boolean;
             isLocked?: boolean;
         };
@@ -3117,6 +3155,10 @@ export interface components {
             proposedStartAt: string | null;
             rsvp: string;
             userId: string;
+        };
+        /** @description Request body for `POST /v1/meetings/{id}/messages`. */
+        SendMeetingMessageRequest: {
+            body: string;
         };
         /** @description Request body for `POST /v1/conversations/{id}/messages`. */
         SendMessageRequest: {
@@ -10150,6 +10192,158 @@ export interface operations {
             };
             /** @description Media plane timeout */
             504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_meeting_messages: {
+        parameters: {
+            query?: {
+                /** @description Return messages with seq > N */
+                afterSeq?: string;
+                /** @description Return messages with seq < N */
+                beforeSeq?: string;
+                /** @description Opaque cursor bound to this meeting */
+                cursor?: string;
+                /** @description Page size (1..=100, default 50) */
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of messages ascending by seq */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingMessagePageResponse"];
+                };
+            };
+            /** @description Invalid id or query parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call meetings use their conversation for messages */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    send_meeting_message: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Meeting id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendMeetingMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Message created or replayed */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingMessageResponse"];
+                };
+            };
+            /** @description Invalid id, body, or Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not live, ended, rejected, not admitted, chat disabled, call conflict, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
