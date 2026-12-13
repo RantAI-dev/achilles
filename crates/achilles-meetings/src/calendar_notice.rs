@@ -15,8 +15,8 @@ use achilles_core::meetings::{
     LinkedMeetingReader, MeetingEnd, MeetingOpenCheck, not_stored_dedupe_key,
 };
 use achilles_db::jobs::{
-    DueJob, JobContext, JobError, JobRegistry, JobRegistryError, NewScheduledJob,
-    ScheduledJobHandler, schedule_job,
+    DueJob, JobContext, JobError, JobRegistry, JobRegistryError, NewScheduledJob, RecoveryPolicy,
+    ScheduledJobHandler, exists_recoverable_failed_job, schedule_job,
 };
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -29,6 +29,9 @@ use crate::queries::find_active_org_members;
 use crate::roster::evict_removed_participants;
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long an exhausted notice stays recoverable. Shared by the handler's
+/// recovery policy and the settle's deferral check so both mean one span.
+const NOTICE_RECOVERY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_SETTLE_TRIES: usize = 3;
 const NOT_STORED_RETRY_MS: i64 = 60_000;
 
@@ -49,6 +52,44 @@ fn named_ids(linked: &LinkedMeeting) -> BTreeSet<Uuid> {
     ids
 }
 
+/// Whether an unfinished `EventCancelled` notice for this meeting exists:
+/// a `pending` row first (its own statement, for the org pending index), and
+/// only when there is none, a `failed` row recovery will still run. Ids are
+/// not compared: an `EventCancelled` is final for its meeting, so whichever
+/// notice runs first, the cancel is the verdict that must land.
+async fn has_unfinished_cancelled_notice(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<bool, ConferenceError> {
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM scheduled_jobs \
+             WHERE org_id = $1 AND kind = $2 AND status = 'pending' \
+               AND payload->>'meetingId' = $3 \
+               AND (payload->'ended') ? 'eventCancelled' \
+         )",
+    )
+    .bind(org_id)
+    .bind(KIND_CALENDAR_NOTICE)
+    .bind(meeting_id.to_string())
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(db_err)?;
+    if pending {
+        return Ok(true);
+    }
+    exists_recoverable_failed_job(
+        conn,
+        org_id,
+        KIND_CALENDAR_NOTICE,
+        meeting_id,
+        NOTICE_RECOVERY_MAX_AGE,
+    )
+    .await
+    .map_err(db_err)
+}
+
 async fn release_settle_savepoint(conn: &mut PgConnection) -> Result<(), ConferenceError> {
     sqlx::query("RELEASE SAVEPOINT calendar_notice_settle")
         .execute(&mut *conn)
@@ -59,12 +100,15 @@ async fn release_settle_savepoint(conn: &mut PgConnection) -> Result<(), Confere
 
 /// Makes the meeting behind `notice` match the calendar, inside the caller's
 /// transaction. A missing, other-org or event-less meeting, and an ended one,
-/// complete with nothing to do.
+/// complete with nothing to do. Only a notice run by the job handler defers to
+/// an unfinished `EventCancelled` notice; a direct `deliver` or `sync_roster`
+/// applies its verdict at once.
 pub(crate) async fn settle_on(
     conn: &mut PgConnection,
     reader: &dyn LinkedMeetingReader<PgConnection>,
     org_id: Uuid,
     notice: &CalendarNotice,
+    via_job_handler: bool,
 ) -> Result<SettleOutcome, ConferenceError> {
     // Step 1: the meeting's linkage, then the calendar answer, with no locks.
     let step1 = sqlx::query("SELECT org_id, calendar_event_id FROM meetings WHERE id = $1")
@@ -141,6 +185,7 @@ pub(crate) async fn settle_on(
             &meeting,
             linked_now.as_ref(),
             &active,
+            via_job_handler,
         )
         .await?;
         release_settle_savepoint(conn).await?;
@@ -163,6 +208,7 @@ async fn apply_settle(
     meeting: &LockedMeeting,
     linked: Option<&LinkedMeeting>,
     active: &HashMap<Uuid, OrgRole>,
+    via_job_handler: bool,
 ) -> Result<SettleOutcome, ConferenceError> {
     if let Some(linked) = linked {
         if meeting.org_id != Some(org_id)
@@ -207,6 +253,11 @@ async fn apply_settle(
             if meeting.cancelled_stamp {
                 return Ok(SettleOutcome::Done);
             }
+            // The meeting was linked again and its event then cancelled: that
+            // notice lets a live call run on, so this one writes nothing.
+            if via_job_handler && has_unfinished_cancelled_notice(conn, org_id, meeting.id).await? {
+                return Ok(SettleOutcome::Done);
+            }
             end_meeting_now_in_tx(conn, meeting.id, &CancelRow::from(meeting), false).await?;
             Ok(SettleOutcome::Done)
         }
@@ -249,6 +300,12 @@ async fn apply_settle(
             if meeting.status == "live" {
                 // Never written while live; the handler looks again in 60 s.
                 Ok(SettleOutcome::RetryNotStored)
+            } else if via_job_handler
+                && has_unfinished_cancelled_notice(conn, org_id, meeting.id).await?
+            {
+                // The cancel notice stamps the meeting; ending it here would
+                // lose the stamp. It completes through that notice instead.
+                Ok(SettleOutcome::Done)
             } else {
                 end_meeting_now_in_tx(conn, meeting.id, &CancelRow::from(meeting), false).await?;
                 Ok(SettleOutcome::Done)
@@ -291,6 +348,12 @@ impl ScheduledJobHandler for CalendarNoticeHandler {
         JOB_TIMEOUT
     }
 
+    fn recovery(&self) -> Option<RecoveryPolicy> {
+        Some(RecoveryPolicy {
+            max_age: NOTICE_RECOVERY_MAX_AGE,
+        })
+    }
+
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -300,7 +363,7 @@ impl ScheduledJobHandler for CalendarNoticeHandler {
         Box::pin(async move {
             let notice: CalendarNotice = serde_json::from_value(job.payload.clone())
                 .map_err(|err| JobError::Permanent(format!("invalid calendar notice: {err}")))?;
-            let outcome = settle_on(conn, self.reader.as_ref(), job.org_id, &notice)
+            let outcome = settle_on(conn, self.reader.as_ref(), job.org_id, &notice, true)
                 .await
                 .map_err(|err| match err {
                     ConferenceError::Invalid(msg) => JobError::Permanent(msg),

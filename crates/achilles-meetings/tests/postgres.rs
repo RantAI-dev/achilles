@@ -8,6 +8,8 @@ mod calendar_notice;
 mod calendar_notice_lock_wait;
 #[path = "postgres/calendar_notice_races.rs"]
 mod calendar_notice_races;
+#[path = "postgres/calendar_notice_recovery.rs"]
+mod calendar_notice_recovery;
 #[path = "postgres/calendar_notice_support.rs"]
 mod calendar_notice_support;
 #[path = "postgres/calendar_notice_writers.rs"]
