@@ -1611,8 +1611,8 @@ async fn repeated_whole_cancel_notice_is_durable_after_failed_tries() {
     assert_eq!(meeting_status(&fx.pool, fx.meeting_id).await, "live");
     assert_eq!(meeting_cancelled_ms(&fx.pool, fx.meeting_id).await, None);
     assert_eq!(pending_notices(&fx.pool, fx.org, fx.meeting_id).await, 1);
-    // The first cancel's row has exhausted its retries by the time of the
-    // repeat; only the repeat's own row can still reach the meeting.
+    // The test sets the first cancel's row to failed to stand in for
+    // exhausted retries; only the repeat's own row can still reach the meeting.
     let failed: u64 = sqlx::query(
         "UPDATE scheduled_jobs SET status = 'failed', updated_at = now() \
          WHERE org_id = $1 AND kind = $2 AND status = 'pending' \

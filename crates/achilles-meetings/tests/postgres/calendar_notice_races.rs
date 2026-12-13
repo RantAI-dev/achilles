@@ -542,3 +542,102 @@ async fn no_pending_not_stored_after_store_when_handler_was_running() {
     drop(side_pool);
     db.finish().await;
 }
+
+/// A sync whose owning master row dropped the meeting after the write
+/// committed but before its sync read the calendar still lands through the
+/// meeting side, because another row still names the meeting.
+#[tokio::test]
+async fn sync_still_lands_when_the_owning_row_dropped_the_link() {
+    let db = TestDb::new().await;
+    let mut own = own_fixture_inner(&db.pool, true).await;
+    let added = own
+        .calendar
+        .add_conference(&own.calendar_caller, own.master_id)
+        .await
+        .unwrap();
+    let series_meeting: Uuid = added.conference.expect("stored")["meetingId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(series_meeting, own.own_meeting_id);
+    let pausing = Arc::new(PauseDeliverProvisioner {
+        inner: bound_provisioner(&own.pool),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        paused: AtomicBool::new(false),
+    });
+    own.rebind(pausing.clone());
+    let entered = pausing.entered.clone();
+    let release = pausing.release.clone();
+    let write_calendar = own.calendar.clone();
+    let write_caller = own.calendar_caller.clone();
+    let master_id = own.master_id;
+    let write_a = tokio::spawn(async move {
+        write_calendar
+            .update(
+                &write_caller,
+                master_id,
+                UpdateEvent {
+                    edit_scope: Some("all".to_owned()),
+                    title: Some(Some("Rotation handover and notes".to_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .expect("write entered delivery");
+    // Store a row naming the series meeting through a location-only edit of
+    // another occurrence; it carries neither a title nor a people change.
+    let plain = calendar_with(&own.pool, bound_provisioner(&own.pool));
+    plain
+        .update(
+            &own.calendar_caller,
+            own.master_id,
+            UpdateEvent {
+                edit_scope: Some("this".to_owned()),
+                instance_start: Some(own.keys[2].clone()),
+                location: Some(Some("North office".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // Every real write that drops a series link clears all rows, so drop only the master's link with one SQL UPDATE.
+    let dropped =
+        sqlx::query("UPDATE calendar_events SET conference = NULL WHERE org_id = $1 AND id = $2")
+            .bind(own.org)
+            .bind(own.master_id)
+            .execute(&own.pool)
+            .await
+            .unwrap();
+    assert_eq!(dropped.rows_affected(), 1);
+    let occurrence_meeting: Option<String> = sqlx::query_scalar(
+        "SELECT conference->>'meetingId' FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 \
+           AND recurrence_instance_start = $3::timestamptz AND cancelled_at IS NULL",
+    )
+    .bind(own.org)
+    .bind(own.master_id)
+    .bind(own.keys[2].clone())
+    .fetch_one(&own.pool)
+    .await
+    .unwrap();
+    assert_eq!(occurrence_meeting, Some(series_meeting.to_string()));
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(20), write_a)
+        .await
+        .expect("write finished")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        meeting_title(&own.pool, series_meeting).await,
+        "Rotation handover and notes"
+    );
+    assert_eq!(meeting_status(&own.pool, series_meeting).await, "idle");
+    assert_eq!(meeting_cancelled_ms(&own.pool, series_meeting).await, None);
+    assert_eq!(pending_notices(&own.pool, own.org, series_meeting).await, 0);
+    db.finish().await;
+}
