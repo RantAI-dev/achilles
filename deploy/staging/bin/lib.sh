@@ -64,12 +64,25 @@ stg_release_set() {
   printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$1" >"$STG_RELEASE_FILE.tmp" && mv -f "$STG_RELEASE_FILE.tmp" "$STG_RELEASE_FILE"
 }
 
+# True when optional LiveKit Egress and Valkey are enabled in $STG_ENV_FILE.
+stg_egress_enabled() {
+  [ -r "$STG_ENV_FILE" ] || return 1
+  local v
+  v="$(sed -n 's/^ACHILLES_LIVEKIT_EGRESS_ENABLED=//p' "$STG_ENV_FILE" | head -n1 | tr -d '\r')"
+  [ "$v" = "true" ]
+}
+
 # Every Compose call goes through here, so manual commands and scripts use the same project,
 # file, secrets and deployed tag.
 stg_compose() {
   [ -f "$STG_RELEASE_FILE" ] || stg_die "no release yet: $STG_RELEASE_FILE is missing"
+  local extra=()
+  if stg_egress_enabled; then
+    extra+=(--profile egress)
+  fi
   ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
     docker compose -p "$STG_PROJECT" -f "$STG_COMPOSE_FILE" \
+    "${extra[@]}" \
     --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
