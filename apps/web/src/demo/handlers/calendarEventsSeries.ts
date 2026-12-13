@@ -3,6 +3,7 @@
 import { canonicalRule, expandRule, type Occurrence, type Rule, type SeriesStart } from '../../lib/rrule';
 import { formatIsoInstant } from '../../lib/rrule/date';
 import { occurrenceKeyMs, splitRuleAt } from '../../lib/rrule/split';
+import { seriesStartAtOccurrence } from '../../lib/rrule/until';
 import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswers';
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { forgedConferenceErrorFor, provisionMeeting } from './calendarConference';
@@ -31,6 +32,7 @@ import {
   applyValidated,
   type Caller,
   checkEventReferences,
+  keptRuleField,
   occurrenceSpans,
   parseRuleField,
   patchInput,
@@ -333,7 +335,7 @@ export function handleSeriesPatch(
     const roomErr = guestRoomOrLayerRefusal(ctx, caller, event, v); if (roomErr) return roomErr;
     let next: RuleField | null = null;
     if (!('rrule' in obj) || obj.rrule !== null) {
-      next = parseRuleField('rrule' in obj ? obj.rrule : event.rrule, start, hasRoom);
+      next = 'rrule' in obj ? parseRuleField(obj.rrule, start, hasRoom) : keptRuleField(event.rrule!, recordSeriesStart(event), start, hasRoom);
       if (!next.ok) return invalid(ctx, next.errors);
     }
     // A tombstone's instant wants no hold, so the rebuild books nothing new for it, as the server computes.
@@ -371,13 +373,11 @@ export function handleSeriesPatch(
   const roomErr = guestRoomOrLayerRefusal(ctx, caller, base, v); if (roomErr) return roomErr;
   let nextRule: RuleField;
   if ('rrule' in obj) {
-    if (obj.rrule === null) {
-      return invalid(ctx, [fieldError('/rrule', 'invalid', 'rrule cannot be cleared with editScope "following".')]);
-    }
+    if (obj.rrule === null) return invalid(ctx, [fieldError('/rrule', 'invalid', 'rrule cannot be cleared with editScope "following".')]);
     nextRule = parseRuleField(obj.rrule, start, hasRoom);
   } else {
     if (!split.tail) return invalid(ctx, [fieldError('/instanceStart', 'not_an_occurrence', 'No occurrence is left from this point.')]);
-    nextRule = parseRuleField(canonicalRule(split.tail), start, hasRoom);
+    nextRule = keptRuleField(canonicalRule(split.tail), seriesStartAtOccurrence(master.start, keyMs), start, hasRoom);
   }
   if (!nextRule.ok) return invalid(ctx, nextRule.errors);
 
