@@ -132,7 +132,8 @@ async fn lobby_toggle_keeps_connected_and_previously_connected_and_drops_never_c
         ReadableSessions::Only(vec![])
     );
 
-    // Reconnecting later preserves the first joined_at.
+    // Lobby is on and left_early is pending, so the webhook join is refused before any sync:
+    // the session 1 record is untouched and keeps its first joined_at.
     send_webhook_join(&db.pool, "evt_left_3", &room, left_pid, "PA_left2").await;
     let after_reconnect_joined_at: Option<String> = sqlx::query_scalar(
         "SELECT to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -191,6 +192,65 @@ async fn lobby_toggle_keeps_connected_and_previously_connected_and_drops_never_c
         svc.readable_sessions(&conn_c, mid).await.unwrap(),
         ReadableSessions::Only(vec![1])
     );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn reconnect_in_running_session_without_lobby_keeps_first_joined_at() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let person = insert_member(&db.pool, org, "Rejoiner", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let host_c = caller(org, host, OrgRole::Member);
+
+    let m = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Reconnect".to_owned(),
+                participant_ids: vec![person.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = m.meeting.id;
+    let room = format!("m_{mid}");
+    let pid = participant_id(&db.pool, mid, person).await;
+
+    svc.join_meeting(&host_c, mid).await.unwrap();
+    send_webhook_join(&db.pool, "evt_re_1", &room, pid, "PA_re_1").await;
+    send_webhook_left(&db.pool, "evt_re_2", &room, pid, "PA_re_1").await;
+
+    // Pin joined_at to a fixed past time, so a reconnect can only keep it or move it to now().
+    sqlx::query(
+        "UPDATE meeting_participant_sessions \
+         SET joined_at = '2016-05-20T10:00:00Z'::timestamptz \
+         WHERE meeting_id = $1 AND user_id = $2 AND session_number = 1",
+    )
+    .bind(mid)
+    .bind(person)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    send_webhook_join(&db.pool, "evt_re_3", &room, pid, "PA_re_2").await;
+    let joined_at: Option<String> = sqlx::query_scalar(
+        "SELECT to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+         FROM meeting_participant_sessions \
+         WHERE meeting_id = $1 AND user_id = $2 AND session_number = 1",
+    )
+    .bind(mid)
+    .bind(person)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(joined_at.as_deref(), Some("2016-05-20T10:00:00.000000Z"));
 
     db.finish().await;
 }
