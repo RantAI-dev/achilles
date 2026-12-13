@@ -2,6 +2,7 @@ import React from 'react';
 import { Menu, Search } from 'lucide-react';
 import { useAccess } from '../../../api/AccessProvider';
 import { useUnreadNotificationCount } from '../../../api/queries/useNotifications';
+import { MAIL_FOLDER_LABEL } from '../../../modules/mail/mailFolders';
 import { setMailSearchOpen } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ModuleId } from '../../../types/achilles';
@@ -31,7 +32,7 @@ export const PhoneTitleBar: React.FC<{
   onOpenDrawer,
   openerRef,
 }) => {
-  const { appMode, setSearchOpen } = useAchilles();
+  const { appMode, mailFolder, setSearchOpen } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const canNotify = canAccess('notifications');
@@ -39,7 +40,8 @@ export const PhoneTitleBar: React.FC<{
   // The module the shell shows, which falls back to the first open one when the chosen module is not accessible.
   const onPage = appMode === 'prototype' && module !== null && shellModules.includes(module);
   const inMail = onPage && module === 'mail';
-  const title = onPage ? MODULE_TITLES[module] : appMode === 'docs' ? 'Docs' : 'Achilles';
+  const pageTitle = inMail ? MAIL_FOLDER_LABEL[mailFolder] : onPage ? MODULE_TITLES[module] : 'Achilles';
+  const title = appMode === 'docs' ? 'Docs' : pageTitle;
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)]">

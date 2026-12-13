@@ -28,7 +28,7 @@ import { usePhoneComposing } from './phone/usePhoneComposing';
 import { usePhoneOpenItem } from './phone/usePhoneOpenItem';
 import { usePhoneSwipeOpen } from './phone/usePhoneSwipeOpen';
 import { mobilePaneClasses } from './mobilePanes';
-import { useMailReaderOpen } from '../../modules/mail/mailReaderState';
+import { setMailReaderOpen, useMailReaderOpen } from '../../modules/mail/mailReaderState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
 import { TopBar } from './TopBar';
@@ -149,6 +149,10 @@ export const AchillesShell: React.FC = () => {
   useEffect(() => {
     if (composeMailOpen && (inDocs || effectiveModule !== 'mail')) setComposeMailOpen(false);
   }, [composeMailOpen, inDocs, effectiveModule, setComposeMailOpen]);
+  // Here, not in Mail's own mount effects: those would also close an email opened from another module.
+  useEffect(() => {
+    if (inDocs || effectiveModule !== 'mail') setMailReaderOpen(false);
+  }, [inDocs, effectiveModule]);
   // An open conversation, meeting, email or new email is a full-screen page on a phone with its own back button.
   const phoneDetail =
     !inDocs &&
