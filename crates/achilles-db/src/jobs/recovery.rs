@@ -14,13 +14,13 @@ use uuid::Uuid;
 
 use super::JobRegistry;
 use super::sweeper::{
-    JobOutcome, LostAttempt, RunMode, RunReport, parse_claimed_row, run_claimed_job, truncate_error,
+    JobOutcome, LostAttempt, MAX_JOB_ATTEMPTS, RunMode, RunReport, parse_claimed_row,
+    run_claimed_job, truncate_error,
 };
 
 const RECOVERY_POLL_INTERVAL: Duration = Duration::from_secs(60);
 const PASS_BATCH_LIMIT: usize = 100;
 const PASS_TIME_LIMIT: Duration = Duration::from_secs(20);
-const MAX_JOB_ATTEMPTS: i32 = 10;
 
 /// The recoverable condition, shared verbatim by the id list, the claim and
 /// [`exists_recoverable_failed_job`]: `j` is the `scheduled_jobs` alias and
@@ -280,31 +280,26 @@ pub(crate) async fn record_lost_recovery_attempt(
     Ok(JobOutcome::Failed)
 }
 
-/// Whether an unfinished, recoverable `failed` job of `kind` for `org_id`
-/// names `meeting_id` in its payload with an `ended` of `eventCancelled`.
-/// This is the one definition of
-/// recoverable that recovery itself uses, so a caller never defers to a row
-/// recovery will not run. It must be called on the caller's transaction
-/// without holding a pool connection of its own.
+/// Whether `org_id` has a `failed` job of `kind` whose payload contains `payload` and that a
+/// recovery pass with `max_age` will still run. Runs on the caller's connection, so it fits inside
+/// an open transaction.
 pub async fn exists_recoverable_failed_job(
     conn: &mut PgConnection,
     org_id: Uuid,
     kind: &str,
-    meeting_id: Uuid,
+    payload: &serde_json::Value,
     max_age: Duration,
 ) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "SELECT EXISTS ( \
              SELECT 1 FROM scheduled_jobs j \
              JOIN (SELECT $3::text AS kind, $4::float8 AS max_age_secs) p ON p.kind = j.kind \
-             WHERE j.org_id = $1 AND j.payload->>'meetingId' = $2 \
-               AND (j.payload->'ended') ? 'eventCancelled' \
-               AND {RECOVERABLE_CONDITION} \
+             WHERE j.org_id = $1 AND j.payload @> $2 AND {RECOVERABLE_CONDITION} \
          )"
     );
     sqlx::query_scalar::<_, bool>(AssertSqlSafe(sql.as_str()))
         .bind(org_id)
-        .bind(meeting_id.to_string())
+        .bind(payload)
         .bind(kind)
         .bind(max_age.as_secs_f64())
         .fetch_one(&mut *conn)
