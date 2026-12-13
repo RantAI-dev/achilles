@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Drawer } from 'vaul';
 import { cn } from '../../lib/cn';
+import { usePortalContainer } from '../ui/portalContainer';
 import { NotificationBell } from './NotificationBell';
 import { NotificationPanel, type NotificationPanelProps } from './NotificationPanel';
 
@@ -41,9 +42,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     };
   }, []);
 
+  // Inside the phone's drawer a popover would be cut off at its edge, or dead if portalled out of it.
+  const inDrawer = usePortalContainer() !== null;
   const isDndActive = Boolean(panelProps.settings?.isDndActive);
 
-  if (isNarrow) {
+  if (isNarrow || inDrawer) {
     return (
       <Drawer.Root open={open} onOpenChange={onOpenChange} direction="bottom">
         <Drawer.Trigger asChild>

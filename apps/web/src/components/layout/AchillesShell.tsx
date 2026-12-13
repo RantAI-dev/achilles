@@ -4,8 +4,6 @@ import { useAccess } from '../../api/AccessProvider';
 import { CallStageHostContext } from '../../modules/calls/CallStageHostContext';
 import { CallLayer } from '../../modules/calls/CallLayer';
 import { CallsProvider } from '../../modules/calls/CallsProvider';
-import { useChatNav } from '../../modules/chat/state/chatNav';
-import { useMeetingsNav } from '../../modules/meetings/state/meetingsNav';
 import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
@@ -27,6 +25,7 @@ import { PHONE_LIST_MODULES, usePhoneModuleMenu } from './phone/phoneModuleMenu'
 import { PhoneTabBar } from './phone/PhoneTabBar';
 import { PhoneTitleBar } from './phone/PhoneTitleBar';
 import { usePhoneComposing } from './phone/usePhoneComposing';
+import { usePhoneOpenItem } from './phone/usePhoneOpenItem';
 import { usePhoneSwipeOpen } from './phone/usePhoneSwipeOpen';
 import { mobilePaneClasses } from './mobilePanes';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
@@ -108,7 +107,6 @@ export const AchillesShell: React.FC = () => {
   const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen, homeInConversation } =
     useAchilles();
   const { canAccess } = useAccess();
-  const { activeConversationId } = useChatNav();
   const shellModules = useShellModules();
   const resolveActor = useNotificationActors();
   const openNotification = useOpenNotification();
@@ -137,22 +135,22 @@ export const AchillesShell: React.FC = () => {
   const canTasks = canAccess('tasks');
   const canAgents = canAccess('agents');
   const canDlp = canAccess('dlp');
-  const { activeMeetingId } = useMeetingsNav();
-  const panes = mobilePaneClasses(effectiveModule, {
-    chatConversationOpen: Boolean(activeConversationId),
-    meetingOpen: activeMeetingId !== null,
-  });
+  const openItem = usePhoneOpenItem();
+  const panes = mobilePaneClasses(effectiveModule, openItem);
   const isPhone = useIsPhone();
   usePhoneModuleMenu(isPhone, effectiveModule, sidebarOpen, setSidebarOpen);
   const composing = usePhoneComposing();
   // An open conversation or meeting is a full-screen page on a phone with its own back button.
+  const inDocs = effectiveAppMode === 'docs';
   const phoneDetail =
-    (effectiveModule === 'chat' && Boolean(activeConversationId)) || (effectiveModule === 'meetings' && activeMeetingId !== null);
+    !inDocs &&
+    ((effectiveModule === 'chat' && openItem.chatConversationOpen) || (effectiveModule === 'meetings' && openItem.meetingOpen));
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
   // The phone's top buttons float over the page; every page but Home's overview (whose art runs under them) starts below.
-  const floatingTop = isPhone && !phoneDetail && (effectiveModule !== 'home' || homeInConversation);
+  const floatingTop = isPhone && !phoneDetail && (inDocs || effectiveModule !== 'home' || homeInConversation);
   const showTabBar = isPhone && !composing && !phoneDetail;
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => setDrawerOpen(false), [effectiveModule, effectiveAppMode, isPhone]);
   const swipe = usePhoneSwipeOpen(isPhone && !phoneDetail && !drawerOpen, () => setDrawerOpen(true));
   // The expanded call view portals into this element (see CallStageHostContext).
@@ -174,14 +172,14 @@ export const AchillesShell: React.FC = () => {
               className="relative flex-1 min-w-0 flex flex-col"
               {...(showTabBar && { 'data-phone-tabbar': '', style: { '--phone-tab-clear': 'calc(max(env(safe-area-inset-bottom), 12px) + 72px)' } as React.CSSProperties })}
             >
-              {isPhone ? !phoneDetail && <PhoneTitleBar module={effectiveModule} drawerOpen={drawerOpen} onOpenDrawer={() => setDrawerOpen(true)} /> : <TopBar />}
+              {isPhone ? !phoneDetail && <PhoneTitleBar module={effectiveModule} drawerOpen={drawerOpen} onOpenDrawer={() => setDrawerOpen(true)} openerRef={menuButtonRef} /> : <TopBar />}
               <div className={`flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0 ${floatingTop ? 'max-md:pt-[calc(env(safe-area-inset-top)+56px)]' : ''}`}>
                 {/* A real border, not an outer ring: the rail and top bar stack above the panel and hid
                     an outer ring's straight edges, leaving only the corner curve visible. `relative`
                     anchors the Copilot button that floats over the page on a phone. */}
                 <div {...swipe} className="relative flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
                   {/* Outside the mode switch: Docs, opened from the drawer, must not unmount it while it is open. */}
-                  {isPhone && <PhoneDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />}
+                  {isPhone && <PhoneDrawer open={drawerOpen} onOpenChange={setDrawerOpen} openerRef={menuButtonRef} />}
                   {effectiveAppMode === 'prototype' ? (
                     <>
                       {menuInRow && <ContextSidebar className={panes.sidebar} />}

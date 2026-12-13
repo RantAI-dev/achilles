@@ -332,7 +332,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = (
             );
           })}
         </div>
-        <form onSubmit={handleAddComment} className="p-3 border-t border-border flex gap-2">
+        <form data-phone-footer onSubmit={handleAddComment} className="p-3 border-t border-border flex gap-2">
           <input
             type="text"
             value={newComment}

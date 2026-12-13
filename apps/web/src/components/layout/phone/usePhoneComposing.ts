@@ -13,9 +13,9 @@ export function isTextEntry(el: Element | null): boolean {
 }
 
 /**
- * True while the user is writing on a phone: inside a chat conversation, while composing mail, or
- * while a text field has focus (the on-screen keyboard is up). The tab bar and the Copilot button
- * step aside then, as in Slack and Teams, so neither covers a composer or its send button.
+ * True while the user is writing on a phone: composing mail, or a text field has focus (the on-screen
+ * keyboard is up). The tab bar and the Copilot button step aside then, as in Slack and Teams, so
+ * neither covers a composer or its send button.
  */
 export function usePhoneComposing(): boolean {
   const { activeModule, composeMailOpen } = useAchilles();
@@ -51,6 +51,5 @@ export function usePhoneComposing(): boolean {
     return () => observer.disconnect();
   }, [typing]);
 
-  const inConversation = activeModule === 'chat' && Boolean(activeConversationId);
-  return typing || inConversation || composeMailOpen;
+  return typing || composeMailOpen;
 }

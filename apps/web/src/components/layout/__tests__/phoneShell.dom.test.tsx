@@ -5,6 +5,7 @@ import { AccessProvider } from '../../../api/AccessProvider';
 import { CURRENT_USER_ID } from '../../../data/seedData';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { PHONE_QUERY } from '../../../lib/phone';
+import { setActiveConversationId } from '../../../modules/chat/state/chatNav';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../ui/tooltip';
 import { AchillesShell } from '../AchillesShell';
@@ -27,10 +28,10 @@ function setPhone(phone: boolean) {
     }) as MediaQueryList);
 }
 
-function mountShell(path: string, modules = MODULES) {
+function mountShell(path: string, modules = MODULES, mode: 'api' | 'demo' = 'api') {
   window.history.replaceState(null, '', path);
   return render(
-    <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={modules} migrated={modules}>
+    <AccessProvider config={{ mode, hybrid: false }} capabilities={modules} migrated={modules}>
       <AchillesProvider dataSource={seedWorkspaceDataSource}>
         <TooltipProvider>
           <AchillesShell />
@@ -183,6 +184,41 @@ describe('phone shell', () => {
     expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('takes focus into the drawer, and gives it back to the menu button', async () => {
+    setPhone(true);
+    mountShell('/mail');
+    const opener = screen.getByRole('button', { name: /^Open menu/ });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const drawer = await screen.findByRole('dialog');
+    await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement === opener).toBe(true), { timeout: 3000 });
+  });
+
+  it('closes the More sheet when the page changes under it, as browser back does', async () => {
+    setPhone(true);
+    mountShell('/tasks');
+    fireEvent.click(screen.getByLabelText(/^More apps/));
+    expect((await screen.findByRole('dialog')) !== null).toBe(true);
+    await act(async () => {
+      window.history.replaceState(null, '', '/calendar');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const more = () => screen.getByRole('button', { name: /^More apps/, hidden: true });
+    await waitFor(() => expect(more().getAttribute('aria-expanded')).toBe('false'));
+  });
+
+  it('keeps the bars when a link opens a conversation the user is not in', async () => {
+    setPhone(true);
+    mountShell('/chat', MODULES, 'demo');
+    await screen.findByText(/David Kim/, {}, { timeout: 4000 });
+    act(() => setActiveConversationId('conv-not-mine'));
+    expect(tabBar() !== null).toBe(true);
+    expect(screen.queryByPlaceholderText(/Search conversations/) !== null).toBe(true);
+    act(() => setActiveConversationId(null));
+  });
+
   it('New Space closes the drawer and leaves its dialog on the page', async () => {
     setPhone(true);
     mountShell('/workspace', [...MODULES, 'workspace']);
@@ -190,7 +226,8 @@ describe('phone shell', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'New Space' }));
     const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
     await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
-    expect(await screen.findByRole('dialog', { name: 'Create Space' })).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: 'Create Space' });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true), { timeout: 3000 });
   });
 
   it('holds the chat list open on a phone, since the list is the page', () => {

@@ -19,10 +19,16 @@ const FLOAT_BUTTON =
  * notifications, the app's menu) on the left, search on the right, and the page title between.
  * They float over the page; Home's greeting is its heading, so Home shows no title here.
  */
-export const PhoneTitleBar: React.FC<{ module: ModuleId | null; drawerOpen: boolean; onOpenDrawer: () => void }> = ({
+export const PhoneTitleBar: React.FC<{
+  module: ModuleId | null;
+  drawerOpen: boolean;
+  onOpenDrawer: () => void;
+  openerRef: React.RefObject<HTMLButtonElement | null>;
+}> = ({
   module,
   drawerOpen,
   onOpenDrawer,
+  openerRef,
 }) => {
   const { appMode, setSearchOpen } = useAchilles();
   const { canAccess } = useAccess();
@@ -37,6 +43,7 @@ export const PhoneTitleBar: React.FC<{ module: ModuleId | null; drawerOpen: bool
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)]">
       <div className="h-14 px-3 flex items-center gap-2">
         <button
+          ref={openerRef}
           type="button"
           onClick={onOpenDrawer}
           aria-expanded={drawerOpen}

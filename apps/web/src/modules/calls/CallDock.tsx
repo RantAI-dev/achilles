@@ -18,6 +18,7 @@ import { formatCallDuration } from './callLabels';
 import { useCallPeople } from './useCallPeople';
 import type { UserProfile } from '../../types/achilles';
 import { useNow } from './useNow';
+import { useCallWindowBottomInset } from './state/callWindowInset';
 import { INITIAL_CALL_VIEW, type CallViewAction, type CallViewState } from './state/callView';
 
 export interface CallDockProps {
@@ -70,6 +71,7 @@ export function CallDock(props: CallDockProps) {
     ringing = false,
   } = props;
   const people = useCallPeople();
+  const bottomInset = useCallWindowBottomInset();
   const detail = useMeetingDetail(call.meetingId);
   const session = useMeetingSession(detail.data, userId);
   const cameraOn = !audioOnly && call.mediaKind === 'video';
@@ -120,7 +122,7 @@ export function CallDock(props: CallDockProps) {
   if (sessionPhase !== 'connected' || !snapshot || !media) {
     const waiting = phase === 'connecting' || sessionPhase === 'joining' || sessionPhase === 'waiting';
     return (
-      <section aria-label="Call" className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
+      <section aria-label="Call" style={bottomInset > 0 ? { bottom: bottomInset } : undefined} className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
         {waiting ? (
           <span className="text-sm text-muted-foreground">Connecting…</span>
         ) : (
