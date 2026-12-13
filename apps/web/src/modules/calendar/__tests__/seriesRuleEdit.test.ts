@@ -4,7 +4,7 @@
 // Monday, the 7th a Thursday, the 11th a Monday, the 12th a Tuesday, the 17th a Sunday.
 import { describe, expect, it } from 'bun:test';
 import type { SeriesStart } from '../../../lib/rrule';
-import { baseWeekdaysFor, chosenWeekdaysOf, monthlySentence, ruleForScope, startOnRuleDay, storedEndOf, touchedPartsOf, untilDisplayDate, EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
+import { baseWeekdaysFor, chosenWeekdaysOf, monthlySentence, pickWeekdays, ruleForScope, startOnRuleDay, storedEndOf, touchedPartsOf, untilDisplayDate, EMPTY_EDITS, type SeriesRuleEdits } from '../seriesRuleEdit';
 import { scopedSave } from './scopedSave';
 
 const timed = (date: string, zone = 'UTC', time = '10:00:00'): SeriesStart => ({ kind: 'timed', startLocal: `${date}T${time}`, timeZone: zone, durationMinutes: 60 });
@@ -331,5 +331,31 @@ describe('the monthly sentence', () => {
     expect(monthlySentence({ storedRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=3', chosenFreq: 'monthly', freqTouched: true }))
       .toBe('Repeats on the same day of the month as the start.');
     expect(monthlySentence({ storedRule: 'FREQ=MONTHLY;BYDAY=2TU;COUNT=3', chosenFreq: 'weekly', freqTouched: true })).toBeNull();
+  });
+});
+
+describe('weekday clicks between date moves', () => {
+  /** Plays clicks on a weekday and moves to a date over one series, and returns the days shown after each step. */
+  const play = (storedRule: string, steps: (number | string)[]): number[][] => {
+    const occurrenceStart = timed('2026-12-14');
+    let state: SeriesRuleEdits = EMPTY_EDITS;
+    let formStart = occurrenceStart;
+    return steps.map((step) => {
+      const base = () => baseWeekdaysFor({ storedRule, occurrenceStart, formStart });
+      if (typeof step === 'string') formStart = timed(step);
+      else {
+        const shown = chosenWeekdaysOf(state, base());
+        state = pickWeekdays(state, base(), shown.includes(step) ? shown.filter((w) => w !== step) : [...shown, step]);
+      }
+      return chosenWeekdaysOf(state, base());
+    });
+  };
+
+  it('the replaced Monday picked again stays through the next move', () => {
+    expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [2, 1, '2026-12-15', 1, '2026-12-16'])).toEqual([[1, 2], [2], [2], [1, 2], [1, 3]]);
+  });
+
+  it('the replaced Monday cleared again does not return on the next move', () => {
+    expect(play('FREQ=WEEKLY;BYDAY=MO;COUNT=6', [2, '2026-12-16', 1, 1, '2026-12-15'])).toEqual([[1, 2], [2, 3], [1, 2, 3], [2, 3], [2, 3]]);
   });
 });

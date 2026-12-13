@@ -2,7 +2,7 @@
 // what the form opens with, what each scope sends, and the rows the calendar lists afterwards.
 // December 2026: the 7th is a Monday. Written before the change.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import { choose, demoDesk, openEdit, pickDate, saveFor, setNumber, TITLE, weekday } from './seriesRuleEdit.harness';
 
@@ -461,5 +461,21 @@ describe('a room that is taken on a later date', () => {
     await tick(50);
     expect(desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!.rrule).toBe(rrule);
     expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
+  });
+
+  it('a rule that a room refuses is not sent to the room check', async () => {
+    const desk = await demoDesk();
+    const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+    await desk.create({ ...timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'), roomId: rooms.data[0].id });
+    await desk.mount('2026-12-14');
+    await openEdit(desk);
+    const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
+    await tick(300);
+    const before = checks().length;
+    await choose(desk, 'Repeat ends', 'Never');
+    await waitFor(() => expect(checks().length).toBeGreaterThan(before));
+    await tick(50);
+    expect(checks().at(-1)!.body).not.toHaveProperty('rrule');
+    expect(screen.queryByText(/Could not check room availability/)).toBeNull();
   });
 });
