@@ -902,11 +902,13 @@ async fn a_row_finished_by_someone_else_before_its_turn_does_not_run() {
 
     // While the pass is held on the first row, someone else completes the
     // second row and fails the third again, which makes the third not due.
-    sqlx::query("UPDATE scheduled_jobs SET status = 'completed' WHERE id = $1")
-        .bind(completed)
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE scheduled_jobs SET status = 'completed', completed_at = now() WHERE id = $1",
+    )
+    .bind(completed)
+    .execute(&db.pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE scheduled_jobs SET updated_at = now() WHERE id = $1")
         .bind(refailed)
         .execute(&db.pool)
