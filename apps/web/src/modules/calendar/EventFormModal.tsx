@@ -25,7 +25,7 @@ import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState, repeatStateFromRule, seriesStartDate } from './recurrenceRule';
 import { isExceptionRow, isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
-import { scopedStartForScope, validateScopedRule } from './scopedPatch';
+import { scopedStartForScope } from './scopedPatch';
 import { applyStoredZoneToBody, seriesStartOfView, startInStoredZone, startTouchedByForm } from './seriesStartShift';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
@@ -210,7 +210,10 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     formStart,
     masterSeries,
     storedRule: seriesStoredRule,
+    hasRoom,
   });
+  // An edit's list shows the dates "all" would save, so it waits for the series start and hides when "all" is refused.
+  const formListShown = series.seriesEdit === null || (series.masterStart !== null && series.refusalFor('all') === null);
 
   const { roomConflicts, roomCheckFailed, refreshRoomAvailability, attendeeWarnings } =
     useEventFormChecks({
@@ -360,7 +363,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   const chooseScope = async (scope: SeriesScope) => {
     // The rule must parse against the start this scope sends, not just the form's start.
-    const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, occurrenceStart: series.occurrenceStart, masterStart: series.masterStart, hasRoom, storedRule: seriesStoredRule, movedInstance: series.seriesEdit && isExceptionRow(series.seriesEdit) ? series.seriesEdit.recurrenceInstanceStart : null });
+    const problem = series.refusalFor(scope);
     if (problem) { setFormError(problem); series.setScopeOpen(false); return; }
     const plan = conferenceEditPlan({ ...meetingInput, scope });
     if (plan.refuse) { setFormError(plan.refuse); series.setScopeOpen(false); return; }
@@ -440,12 +443,13 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
                 state={repeat.displayState}
                 onChange={repeat.setState}
                 error={repeat.error ?? fieldErrors.rrule ?? null}
-                preview={repeat.preview}
+                preview={formListShown ? repeat.preview : null}
                 timeZone={ianaTimeZone}
                 locked={series.seriesEdit !== null}
                 weekStartsOn={calSettings.weekStartsOn}
                 workingDays={calSettings.workingDays}
                 holidayByDate={holidayByDate} startDate={eventDate} roomConflicts={roomConflicts}
+                listCaption={series.seriesEdit ? 'Dates if you save for all events' : null}
               />
             )}
 
@@ -559,6 +563,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       onChoose={(scope) => void chooseScope(scope)}
       busy={isSaving}
       allDisabledReason={series.allDisabledReason}
+      scopeDates={series.scopeDates && { timeZone: ianaTimeZone, byScope: series.scopeDates }}
     />
     </>
   );

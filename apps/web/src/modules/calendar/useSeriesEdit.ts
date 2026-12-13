@@ -4,7 +4,8 @@ import { useCalendarEvent } from '../../api/queries/useCalendar';
 import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
-import { masterSeriesStart, scopedPatchRequest, scopedStartForScope, shiftBasisForScope, type ScopedPatch } from './scopedPatch';
+import { masterSeriesStart, scopedPatchRequest, scopedStartForScope, shiftBasisForScope, validateScopedRule, type ScopedPatch } from './scopedPatch';
+import { previewOfPatch, type ScopeDates } from './recurrencePreview';
 import { effectiveRuleForScope } from './ruleShift';
 import { seriesStartOfView, startInStoredZone } from './seriesStartShift';
 import type { CalendarViewEvent } from './calendarMappers';
@@ -52,13 +53,15 @@ interface SeriesEditArgs {
   masterSeries: MasterSeries;
   /** The stored rule, so checks and scoped saves send the rule shifted to a moved date. */
   storedRule?: string | null;
+  /** Whether the form books a room, which a rule's refusal depends on. */
+  hasRoom: boolean;
 }
 
 /**
  * Save and cancel for one occurrence of a series: which row to address, which scope to send, and the
  * room check that goes with each scope. The dialog opens on save; `scopedFor` builds the PATCH.
  */
-export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, formStart, masterSeries, storedRule }: SeriesEditArgs) {
+export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, formStart, masterSeries, storedRule, hasRoom }: SeriesEditArgs) {
   const seriesEdit = enabled && editingEvent !== null && isSeriesOccurrence(editingEvent) ? editingEvent : null;
   const masterId = masterSeries.masterId;
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -133,6 +136,26 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
     });
   };
 
+  /** The parser's refusal for a scope under the form's current rule and start, or null. */
+  const refusalFor = (scope: SeriesScope): string | null => {
+    if (!seriesEdit) return null;
+    return validateScopedRule({
+      scope, rule, ruleChanged, startTouched, formStart, occurrenceStart, masterStart: masterSeries.masterStart, hasRoom,
+      storedRule: stored, movedInstance: isExceptionRow(seriesEdit) ? seriesEdit.recurrenceInstanceStart : null,
+    });
+  };
+
+  /** What one scope would save: its dates from the PATCH `scopedFor` builds, or the refusal that stops it. */
+  const scopeDatesFor = (scope: SeriesScope): ScopeDates => {
+    const req = scopedFor(scope);
+    return { dates: req ? previewOfPatch(req.body, scope, masterSeries.master) : null, refusal: refusalFor(scope) };
+  };
+
+  /** The dates of every scope, while the scope dialog is open; null otherwise. */
+  const scopeDates: Record<SeriesScope, ScopeDates> | null = scopeOpen && seriesEdit !== null && pendingBody !== null
+    ? { this: scopeDatesFor('this'), following: scopeDatesFor('following'), all: scopeDatesFor('all') }
+    : null;
+
   /** Why "All events" is off: the series start has not loaded, or failed to. */
   const allDisabledReason = !seriesEdit
     ? null
@@ -147,6 +170,8 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
     seriesCheck,
     checkFor,
     scopedFor,
+    refusalFor,
+    scopeDates,
     scopeOpen,
     setScopeOpen,
     /** Holds the body until a scope is chosen. */
