@@ -52,7 +52,7 @@ function shiftedRule(parts: Map<string, string>, override: Record<string, string
  * How `storedRule` follows a start moved from `occurrenceStart` to `effectiveStart`. Both dates
  * are read as given, so callers pass the opened and moved dates in the series' own zone; this is
  * the date the user moved the occurrence to, not the series start an "all" save may keep. COUNT and
- * UNTIL are carried over unjudged: `validateScopedRule` checks them against the start that is sent.
+ * UNTIL are carried over unjudged: `resolveRowScope` checks them against the start that is sent.
  */
 export function shiftRuleForStart(
   storedRule: string,
