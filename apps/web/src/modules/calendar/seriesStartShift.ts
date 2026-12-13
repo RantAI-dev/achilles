@@ -27,7 +27,7 @@ function spanDays(startOn: string, endOn: string): number {
 }
 
 /** The start's calendar date, read in `timeZone` when one is given and the start is timed. */
-function dateInZone(start: SeriesStart, timeZone: string | null): string {
+export function dateInZone(start: SeriesStart, timeZone: string | null): string {
   if (start.kind === 'allDay' || timeZone === null || timeZone === start.timeZone) {
     return start.kind === 'allDay' ? start.startOn : start.startLocal.slice(0, 10);
   }
@@ -39,7 +39,7 @@ function dateInZone(start: SeriesStart, timeZone: string | null): string {
  * Whether the form still shows the opened row's start. The two wall clocks are compared in the form's
  * zone, because an hour the clocks repeat reads the same twice and cannot be turned back into an instant.
  */
-function showsOpenedStart(form: SeriesStart, opened: SeriesStart | null): boolean {
+export function showsOpenedStart(form: SeriesStart, opened: SeriesStart | null): boolean {
   if (form.kind === 'allDay') return opened?.kind === 'allDay' && form.startOn === opened.startOn;
   if (opened?.kind !== 'timed') return false;
   const instant = wallClockToInstant(opened.startLocal, opened.timeZone);

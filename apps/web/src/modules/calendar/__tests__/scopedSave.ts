@@ -21,6 +21,7 @@ export interface ScopedSaveArgs {
   storedRule?: string | null;
   edits?: SeriesRuleEdits;
   hasRoom?: boolean;
+  viewerTimeZone?: string | null;
 }
 
 export interface ScopedSave {
@@ -49,6 +50,7 @@ export function scopedSave(args: ScopedSaveArgs): ScopedSave {
     storedRule,
     hasRoom: args.hasRoom ?? false,
     edits: args.edits ?? EMPTY_EDITS,
+    viewerTimeZone: args.viewerTimeZone,
   });
   const request = scopedPatchRequest({ body: args.body, row: args.row, scope: args.scope, occurrenceStart: args.occurrenceStart, resolution });
   return { request, resolution, refuse: resolution.refuse };

@@ -25,7 +25,7 @@ import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState } from './recurrenceRule';
 import { isExceptionRow, type SeriesScope } from './recurrenceScope';
-import { applyStoredZoneToBody, seriesStartOfView, startInStoredZone, startTouchedByForm } from './seriesStartShift';
+import { applyStoredZoneToBody, seriesStartOfView, startTouchedByForm } from './seriesStartShift';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
 import { useMasterSeries, useSeriesEdit } from './useSeriesEdit';
@@ -186,8 +186,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     open,
     openingKey: openingIdentity,
     initial: defaultRepeatState(prefill?.date || selectedDate || todayIso),
-    // An edited series keeps its own zone, so its weekdays are read there too.
-    start: startInStoredZone(formStart, occurrenceStartView),
+    start: formStart, viewerTimeZone: ianaTimeZone,
     hasRoom,
     storedRule,
     occurrenceStart: occurrenceStartView,
@@ -199,7 +198,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     edits: repeat.edits,
     ruleTouched: repeat.changed,
     startTouched,
-    formStart,
+    formStart, viewerTimeZone: ianaTimeZone,
     masterSeries,
     storedRule: seriesStoredRule,
     hasRoom,

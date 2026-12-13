@@ -1,9 +1,9 @@
 import type { SeriesStart } from '../../lib/rrule';
-import { formatIsoDate, parseIsoDate } from '../../lib/rrule/date';
+import { addDays as addCivilDays, formatIsoDate, parseIsoDate } from '../../lib/rrule/date';
 import { adjustRuleUntil, lastDayOfUntil, untilForDate } from '../../lib/rrule/until';
 import { isoWeekdayOf, seriesStartDate, MAX_REPEAT_COUNT, type RepeatEnd, type RepeatFreq, type RepeatState } from './recurrenceRule';
 import { occurrencesBefore, rebuildRule, ruleParts, shiftRuleForStart, REFUSE_MESSAGE } from './ruleShift';
-import { addDays } from './seriesStartShift';
+import { addDays, dateInZone, daysBetween, showsOpenedStart } from './seriesStartShift';
 
 // Editing the repeat rule of an existing series, per part. The form does not hold a copy of the
 // whole control state: it holds what the user chose for each part (frequency, interval, end, and
@@ -75,6 +75,50 @@ export function storedEndOf(storedRule: string, occurrenceStart: SeriesStart): R
     if (date !== null) return { kind: 'until', date };
   }
   return { kind: 'never' };
+}
+
+export interface StoredRuleForCrossing {
+  rule: string;
+  /** True when UNTIL moved because the start crossed midnight only in the series zone. */
+  endMoved: boolean;
+}
+
+/**
+ * Stored rule used as the edit base: when the form start crosses midnight only in the series
+ * zone, moves an UNTIL rule's last day by that difference at `oldStart`'s time and zone.
+ */
+export function storedRuleForCrossing(args: {
+  storedRule: string;
+  formStart: SeriesStart;
+  openedStart: SeriesStart | null;
+  oldStart?: SeriesStart | null;
+  viewerTimeZone?: string | null;
+  startTouched?: boolean;
+}): StoredRuleForCrossing {
+  if (args.startTouched === false) return { rule: args.storedRule, endMoved: false };
+  const parts = args.storedRule.split(';');
+  const untilIdx = parts.findIndex((p) => p.startsWith('UNTIL='));
+  if (untilIdx === -1) return { rule: args.storedRule, endMoved: false };
+  const { formStart, openedStart } = args;
+  if (openedStart === null || openedStart.kind === 'allDay' || showsOpenedStart(formStart, openedStart)) {
+    return { rule: args.storedRule, endMoved: false };
+  }
+  const viewerZone = formStart.kind === 'timed' ? formStart.timeZone : (args.viewerTimeZone ?? null);
+  const formInSeries = formStart.kind === 'allDay' ? formStart.startOn : dateInZone(formStart, openedStart.timeZone);
+  const formInViewer = formStart.kind === 'allDay' ? formStart.startOn : dateInZone(formStart, viewerZone);
+  const crossing =
+    daysBetween(dateInZone(openedStart, openedStart.timeZone), formInSeries) -
+    daysBetween(dateInZone(openedStart, viewerZone), formInViewer);
+  if (crossing === 0) return { rule: args.storedRule, endMoved: false };
+  const basisStart = args.oldStart ?? openedStart;
+  const lastDay = lastDayOfUntil(parts[untilIdx].slice(6), basisStart);
+  if (!lastDay) return { rule: args.storedRule, endMoved: false };
+  const nextUntil = untilForDate(addCivilDays(lastDay, crossing), basisStart);
+  if (!nextUntil) return { rule: args.storedRule, endMoved: false };
+  const nextParts = [...parts];
+  nextParts[untilIdx] = `UNTIL=${nextUntil}`;
+  const rule = nextParts.join(';');
+  return { rule, endMoved: rule !== args.storedRule };
 }
 
 /**
@@ -247,6 +291,7 @@ function recountFollowing(args: {
  */
 export function ruleForScope(args: {
   storedRule: string;
+  endMoved?: boolean;
   edits: SeriesRuleEdits;
   baseWeekdays: readonly number[];
   scope: 'following' | 'all';
@@ -265,10 +310,10 @@ export function ruleForScope(args: {
   const shifted = shiftRuleForStart(args.storedRule, args.basisOccurrenceStart, args.basisFormStart);
 
   if (!touched.any) {
-    if (shifted.kind === 'unchanged') return { kind: 'none' };
+    if (shifted.kind === 'unchanged' && !args.endMoved) return { kind: 'none' };
     if (shifted.kind === 'refuse') return { kind: 'refuse', message: shifted.message };
-    const parts = ruleParts(shifted.rule);
-    let rule = shifted.rule;
+    let rule = shifted.kind === 'shifted' ? shifted.rule : args.storedRule;
+    const parts = ruleParts(rule);
     if (args.scope === 'following') {
       const recounted = recountFollowing({ parts, storedRule: args.storedRule, masterStart: args.masterStart, instanceKey: args.instanceKey });
       if ('kind' in recounted) return recounted;
