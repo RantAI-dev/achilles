@@ -65,9 +65,9 @@ mod cancelled;
 
 const WEB_ORIGIN: &str = "https://work.example.test";
 const PASSWORD: &str = "strong-password-1234";
-const SERIES_START: &str = "2027-01-06T14:00:00";
-const KEY1: &str = "2027-01-07T14:00:00.000Z";
-const FIRST_KEY: &str = "2027-01-06T14:00:00.000Z";
+const SERIES_START: &str = "2037-01-06T14:00:00";
+const KEY1: &str = "2037-01-07T14:00:00.000Z";
+const FIRST_KEY: &str = "2037-01-06T14:00:00.000Z";
 
 /// A recording-free media plane: every call succeeds.
 struct FakeMediaPlane;
@@ -1447,7 +1447,7 @@ async fn deleting_the_team_gives_the_series_its_moved_occurrence_reminder_back()
             UpdateEvent {
                 edit_scope: Some("this".to_owned()),
                 instance_start: Some(FIRST_KEY.to_owned()),
-                start_local: Some(Some("2027-01-09T09:00:00".to_owned())),
+                start_local: Some(Some("2037-01-09T09:00:00".to_owned())),
                 layer: Some(Some("team".to_owned())),
                 team_id: Some(Some(team.to_string())),
                 ..Default::default()

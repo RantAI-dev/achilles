@@ -12,8 +12,8 @@ const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
 const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
 const MAYA = usersFixture.find((u) => u.email === 'maya@rantai.test')!;
 const DAY_MS = 86_400_000;
-/** 09:00 UTC on 2027-01-04: the first occurrence of every series below. */
-const FIRST_MS = Date.parse('2027-01-04T09:00:00.000Z');
+/** 09:00 UTC on 2037-01-04: the first occurrence of every series below. */
+const FIRST_MS = Date.parse('2037-01-04T09:00:00.000Z');
 const ORG_ID = orgFixture.id;
 
 type Fetch = ReturnType<typeof createDemoFetchWithStore>;
@@ -79,7 +79,7 @@ async function createSeries(
   const res = await call(s.fetch, s.alex, 'POST', '/v1/calendar/events', {
     title: 'Team delete series',
     isAllDay: false,
-    startLocal: '2027-01-04T09:00:00',
+    startLocal: '2037-01-04T09:00:00',
     timeZone: 'UTC',
     durationMinutes: 60,
     rrule: 'FREQ=DAILY;COUNT=5',
@@ -243,17 +243,17 @@ describe('deleting a team and its calendar meetings on the demo transport', () =
     const teamId = await createTeam(s);
     const { id: masterId } = await createSeries(s, {
       isAllDay: true,
-      startOn: '2027-01-04',
-      endOn: '2027-01-04',
+      startOn: '2037-01-04',
+      endOn: '2037-01-04',
       startLocal: undefined,
       timeZone: undefined,
       durationMinutes: undefined,
       reminderMinutes: 15,
     });
-    const key = '2027-01-04T00:00:00.000Z';
+    const key = '2037-01-04T00:00:00.000Z';
     await patchThis(s, masterId, key, { layer: 'team', teamId });
     // 01:00 on that day in Jakarta, the org zone: six hours before the key's own instant.
-    s.store.calendar.reminderOffsetMs.set(ORG_ID, Date.parse('2027-01-03T18:00:00.000Z') - Date.now());
+    s.store.calendar.reminderOffsetMs.set(ORG_ID, Date.parse('2037-01-03T18:00:00.000Z') - Date.now());
 
     expect((await deleteTeam(s, teamId)).status).toBe(204);
 
@@ -286,7 +286,7 @@ describe('deleting a team and its calendar meetings on the demo transport', () =
     expect(view).toMatchObject({ status: 'idle', endReason: null });
     expect(view.participants.map((p) => p.userId)).toEqual(participantsBefore);
     // No live occurrence on the cancelled day; the other days list as before.
-    const res = await call(s.fetch, s.jordan, 'GET', '/v1/calendar/events?fromAt=2027-01-04T00:00:00.000Z&toAt=2027-01-09T00:00:00.000Z');
+    const res = await call(s.fetch, s.jordan, 'GET', '/v1/calendar/events?fromAt=2037-01-04T00:00:00.000Z&toAt=2037-01-09T00:00:00.000Z');
     expect(res.status).toBe(200);
     const starts = ((await res.json()) as { data: { startAt: string; cancelledAt: string | null }[] }).data
       .filter((e) => e.cancelledAt === null)
