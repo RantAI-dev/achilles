@@ -150,6 +150,7 @@ pub(crate) async fn session_readers(
           AND om.user_id = mp.user_id \
          JOIN users u ON u.id = om.user_id \
          WHERE m.id = $1 \
+           AND mp.participant_org_id = m.org_id \
            AND m.kind <> 'call' \
            AND {} \
          ORDER BY mp.participant_org_id ASC, mp.user_id ASC",
