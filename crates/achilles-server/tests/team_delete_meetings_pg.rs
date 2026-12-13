@@ -1479,6 +1479,170 @@ async fn deleting_the_team_gives_the_series_its_moved_occurrence_reminder_back()
     db.finish().await;
 }
 
+/// A delete whose transaction meets a held event row gives up at the 5 s
+/// lock limit of `begin_request` after one try, answers 503 with
+/// `Retry-After: 5`, and leaves everything unchanged; once the holder lets
+/// go, the same delete works.
+#[tokio::test]
+async fn a_held_event_row_stops_the_delete_at_the_lock_limit_and_a_retry_works() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "alpha", &[&w.attendee]).await;
+    let (event_id, meeting_id) = linked_event(
+        &w,
+        &w.host,
+        timed(
+            "Team sync",
+            Some("team"),
+            Some(team),
+            &[w.attendee.user_id],
+            SERIES_START,
+            None,
+        ),
+    )
+    .await;
+
+    let mut holder = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM calendar_events WHERE org_id = $1 AND id = $2 FOR UPDATE")
+        .bind(w.org)
+        .bind(event_id)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+
+    let port = FlakyPort {
+        inner: PgTeamEventsRemoval::new(),
+        failures_left: AtomicUsize::new(0),
+        retryable: false,
+        lock_calls: AtomicUsize::new(0),
+        remove_calls: AtomicUsize::new(0),
+    };
+    let svc = team_svc(&db.pool);
+    let caller = w.admin.clone();
+    let began = Instant::now();
+    let result = bounded("the blocked delete", svc.delete(&caller, team, &port)).await;
+    let elapsed = began.elapsed();
+    let api = ApiError::from(result.unwrap_err());
+    assert_eq!(api.code(), ErrorCode::Unavailable);
+    assert_eq!(api.status(), 503);
+    assert_eq!(api.retry_after(), Some(5));
+    assert!(
+        elapsed >= Duration::from_secs(4),
+        "the delete waited for the 5 s lock limit, took {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(25),
+        "the delete gave up instead of hanging, took {elapsed:?}"
+    );
+    assert_eq!(
+        port.lock_calls.load(Ordering::SeqCst),
+        1,
+        "tried once, not three times"
+    );
+    assert_eq!(port.remove_calls.load(Ordering::SeqCst), 0);
+    assert!(team_exists(&db.pool, w.org, team).await);
+    assert!(event_exists(&db.pool, w.org, event_id).await);
+    assert_eq!(meeting_row(&db.pool, meeting_id).await.status, "idle");
+    assert_eq!(notice_rows(&db.pool, w.org, meeting_id).await, 0);
+
+    holder.rollback().await.unwrap();
+    delete_team(&w, &w.admin, team).await.unwrap();
+    assert!(!team_exists(&db.pool, w.org, team).await);
+    assert!(!event_exists(&db.pool, w.org, event_id).await);
+    run_notice_jobs(&db.pool, w.org).await;
+    let row = meeting_row(&db.pool, meeting_id).await;
+    assert_eq!(row.status, "ended");
+    assert!(row.cancelled);
+
+    db.finish().await;
+}
+
+/// The notice a team delete wrote hits a held meeting row: the job run
+/// counts as one failed try, the row stays `pending`, and it lands once the
+/// holder lets go.
+#[tokio::test]
+async fn a_held_meeting_row_keeps_the_team_notice_pending_until_the_holder_lets_go() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "alpha", &[&w.attendee]).await;
+    let (_event_id, meeting_id) = linked_event(
+        &w,
+        &w.host,
+        timed(
+            "Team sync",
+            Some("team"),
+            Some(team),
+            &[w.attendee.user_id],
+            SERIES_START,
+            None,
+        ),
+    )
+    .await;
+
+    delete_team(&w, &w.admin, team).await.unwrap();
+    assert_eq!(pending_notices(&db.pool, w.org, meeting_id).await, 1);
+
+    let mut holder = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM meetings WHERE id = $1 FOR UPDATE")
+        .bind(meeting_id)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+
+    let registry = register_calendar_notice_handler(
+        JobRegistry::new(),
+        Arc::new(PgLinkedMeetingReader::new()),
+    )
+    .unwrap();
+    let report = bounded(
+        "the blocked notice run",
+        run_due_jobs_for_org(
+            &db.pool,
+            &registry,
+            w.org,
+            Some(KIND_CALENDAR_NOTICE),
+            0,
+            10,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!((report.retried, report.succeeded, report.failed), (1, 0, 0));
+    let (status, attempts): (String, i32) = sqlx::query_as(
+        "SELECT status, attempts FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND payload->>'meetingId' = $3",
+    )
+    .bind(w.org)
+    .bind(KIND_CALENDAR_NOTICE)
+    .bind(meeting_id.hyphenated().to_string())
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!((status.as_str(), attempts), ("pending", 1));
+    assert_eq!(meeting_row(&db.pool, meeting_id).await.status, "idle");
+
+    holder.rollback().await.unwrap();
+    let report = run_due_jobs_for_org(
+        &db.pool,
+        &registry,
+        w.org,
+        Some(KIND_CALENDAR_NOTICE),
+        3_600,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.succeeded, 1);
+    let row = meeting_row(&db.pool, meeting_id).await;
+    assert_eq!(row.status, "ended");
+    assert!(row.cancelled);
+    assert_eq!(pending_notices(&db.pool, w.org, meeting_id).await, 0);
+
+    db.finish().await;
+}
+
+// ---- HTTP harness, as in the other server pg tests. ----
+
 struct OkProbe;
 impl ReadinessProbe for OkProbe {
     fn check_postgres(
