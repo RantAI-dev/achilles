@@ -54,6 +54,12 @@ interface EventFormRecurrenceProps {
   roomConflicts: readonly RoomConflictResponse[];
   /** Says what the list's dates are, for an edit of a series; null for a new event. */
   listCaption?: string | null;
+  /** What a monthly series repeats on, when the stored day parts are named; null keeps the default sentence. */
+  monthlyNote?: string | null;
+  /** Shown under the occurrence count while a series is edited (rule 5); null otherwise. */
+  countHint?: string | null;
+  /** Shown when the series zone differs from the viewer's (rule 12); null otherwise. */
+  zoneNote?: string | null;
 }
 
 export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
@@ -69,6 +75,9 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
   startDate,
   roomConflicts,
   listCaption = null,
+  monthlyNote = null,
+  countHint = null,
+  zoneNote = null,
 }) => {
   const freqOptions = locked ? FREQ_OPTIONS.filter((o) => o.value !== 'none') : FREQ_OPTIONS;
   const todayIso = useCalendarTodayIso(timeZone);
@@ -149,8 +158,10 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
         </div>
       )}
 
+      {zoneNote && <p className="text-xs text-muted-foreground">{zoneNote}</p>}
+
       {state.freq === 'monthly' && (
-        <p className="text-xs text-muted-foreground">Repeats on the same day of the month as the start.</p>
+        <p className="text-xs text-muted-foreground">{monthlyNote ?? 'Repeats on the same day of the month as the start.'}</p>
       )}
 
       {repeats && (
@@ -179,6 +190,7 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
                 onChange={(e) => onChange({ ...state, end: { kind: 'count', count: Number(e.target.value) } })}
                 className={`${inputClass} w-28`}
               />
+              {countHint && <span className="block text-xs text-muted-foreground">{countHint}</span>}
             </div>
           )}
           {endKind === 'until' && state.end.kind === 'until' && (

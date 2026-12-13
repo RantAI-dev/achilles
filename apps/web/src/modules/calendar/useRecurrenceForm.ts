@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SeriesStart } from '../../lib/rrule';
-import { buildRepeatRule, isoWeekdayOf, seriesStartDate, type RepeatState } from './recurrenceRule';
+import { buildRepeatRule, seriesStartDate, type RepeatEnd, type RepeatState } from './recurrenceRule';
 import { previewRule, type RulePreview } from './recurrencePreview';
-import { shiftRuleForStart } from './ruleShift';
+import { baseWeekdaysFor, displayStateOf, EMPTY_EDITS, monthlySentence, sameEnd, sameWeekdaySet, storedEndOf, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
+import { startInStoredZone } from './seriesStartShift';
 
 export function sameRepeatState(a: RepeatState, b: RepeatState): boolean {
   if (a.freq !== b.freq || a.interval !== b.interval) return false;
-  if (a.end.kind !== b.end.kind) return false;
-  if (a.end.kind === 'count' && b.end.kind === 'count' && a.end.count !== b.end.count) return false;
-  if (a.end.kind === 'until' && b.end.kind === 'until' && a.end.date !== b.end.date) return false;
+  if (!sameEnd(a.end, b.end)) return false;
   const wa = [...a.weekdays].sort((x, y) => x - y).join(',');
   const wb = [...b.weekdays].sort((x, y) => x - y).join(',');
   return wa === wb;
@@ -18,33 +17,37 @@ interface RecurrenceFormArgs {
   open: boolean;
   /** The opening this form belongs to; the initial rule applies once per opening, never per data change. */
   openingKey: string;
-  /** The state the control opens with: the stored rule of a series, or the default for a new event. */
+  /** New-event path: the state the control opens with. A series edit derives its opening state instead. */
   initial: RepeatState;
   start: SeriesStart;
-  /** The start the preview expands from: the series start for an occurrence edit, as "all" would send. */
+  /** New-event path only: an alternate start the built rule may be judged against. */
   previewStart?: SeriesStart | null;
   hasRoom: boolean;
-  /** The stored rule being edited, so a moved date can move the rule under an untouched control. */
+  /** The stored rule of the series being edited; with `occurrenceStart` it puts the hook in series mode. */
   storedRule?: string | null;
-  /** The opened occurrence's own start, as the form showed it before any edit. */
+  /** The opened occurrence's own start in the series zone (the zone its row carries). */
   occurrenceStart?: SeriesStart | null;
 }
 
 /**
- * The repeat control's state, the rule it builds (or the message that stops submit), and the preview.
- * `changed` tells an edit whether the rule moved away from the stored one. When the control was not
- * touched but the date moved, the rule that will be sent is the stored rule shifted to the new date
- * (see ruleShift.ts): chips (`displayState`) and preview show that rule, not the stored one.
+ * The repeat control for a new event holds one state and builds one rule. For a series edit it
+ * holds per-part edits instead (see seriesRuleEdit.ts): `setState` turns what the control emits
+ * into the part that changed, judged against the state it showed, so a moved date re-bases the
+ * weekday chips without freezing the other parts. The state it opens with comes from the stored
+ * rule and the opened occurrence alone, never from the master, so a late master changes nothing
+ * the user sees or typed (rule 8). Per-scope rules are resolved in useSeriesEdit.ts.
  */
 export function useRecurrenceForm({ open, openingKey, initial, start, previewStart, hasRoom, storedRule, occurrenceStart }: RecurrenceFormArgs) {
-  const [state, setState] = useState<RepeatState>(initial);
-  // The opening's initial, not the live one: after midnight the default start rolls, and an
-  // untouched rule must still read as unchanged against what this opening filled.
+  const [state, setStateRaw] = useState<RepeatState>(initial);
   const [appliedInitial, setAppliedInitial] = useState<RepeatState>(initial);
+  const [edits, setEdits] = useState<SeriesRuleEdits>(EMPTY_EDITS);
+  // The last count and end date shown, so switching Ends away and back restores them (rule 13).
+  const [rememberedEnd, setRememberedEnd] = useState<{ count?: number; until?: string }>({});
   const initialKey = JSON.stringify(initial);
+  const stored = storedRule ?? null;
+  const occurrence = occurrenceStart ?? null;
+  const isSeries = stored !== null && occurrence !== null;
 
-  // The initial rule applies once per opening; a later change of `initial` — the midnight roll of
-  // the default start, or a refetch — must not wipe the rule the user is editing.
   const appliedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!open) {
@@ -55,76 +58,101 @@ export function useRecurrenceForm({ open, openingKey, initial, start, previewSta
     appliedRef.current = openingKey;
     const applied = JSON.parse(initialKey) as RepeatState;
     setAppliedInitial(applied);
-    setState(applied);
+    setStateRaw(applied);
+    setEdits(EMPTY_EDITS);
+    const seedEnd = stored !== null && occurrence !== null ? storedEndOf(stored, occurrence) : applied.end;
+    setRememberedEnd(seedEnd.kind === 'count' ? { count: seedEnd.count } : seedEnd.kind === 'until' ? { until: seedEnd.date } : {});
+    // Seeded once per opening from the row that opened it; later prop changes must not reseed.
   }, [open, openingKey, initialKey]);
 
-  const changed = !sameRepeatState(state, appliedInitial);
   const startKey = JSON.stringify(start);
+  const occurrenceKey = JSON.stringify(occurrence);
+  const formStored = useMemo(
+    () => (occurrence !== null ? startInStoredZone(JSON.parse(startKey) as SeriesStart, JSON.parse(occurrenceKey) as SeriesStart) : (JSON.parse(startKey) as SeriesStart)),
+    [startKey, occurrenceKey]
+  );
+  const baseWeekdays = useMemo(
+    () => (isSeries && stored !== null && occurrence !== null
+      ? baseWeekdaysFor({ storedRule: stored, occurrenceStart: JSON.parse(occurrenceKey) as SeriesStart, formStart: JSON.parse(JSON.stringify(formStored)) as SeriesStart })
+      : []),
+    [isSeries, stored, occurrenceKey, formStored]
+  );
+  const touched = isSeries && stored !== null && occurrence !== null
+    ? touchedPartsOf({ storedRule: stored, edits, baseWeekdays, occurrenceStart: occurrence })
+    : null;
+  const displayState = isSeries && stored !== null && occurrence !== null
+    ? displayStateOf({ storedRule: stored, edits, baseWeekdays, occurrenceStart: occurrence })
+    : state;
+  const changed = touched !== null ? touched.any : !sameRepeatState(state, appliedInitial);
+
+  const remember = (end: RepeatEnd) => {
+    if (end.kind === 'count') setRememberedEnd((prev) => (prev.count === end.count ? prev : { ...prev, count: end.count }));
+    else if (end.kind === 'until') setRememberedEnd((prev) => (prev.until === end.date ? prev : { ...prev, until: end.date }));
+  };
+
+  const setState = (next: RepeatState) => {
+    if (isSeries && stored !== null && occurrence !== null) {
+      const prev = displayState;
+      const nextEdits: SeriesRuleEdits = { ...edits, addedWeekdays: [...edits.addedWeekdays], removedWeekdays: [...edits.removedWeekdays] };
+      if (next.freq !== prev.freq) nextEdits.freq = next.freq;
+      if (next.interval !== prev.interval) nextEdits.interval = next.interval;
+      if (next.freq === 'weekly' && !sameWeekdaySet(next.weekdays, prev.weekdays)) {
+        nextEdits.addedWeekdays = next.weekdays.filter((w) => !baseWeekdays.includes(w));
+        nextEdits.removedWeekdays = baseWeekdays.filter((w) => !next.weekdays.includes(w));
+      }
+      if (!sameEnd(next.end, prev.end)) {
+        let end: RepeatEnd = next.end;
+        if (next.end.kind !== prev.end.kind) {
+          if (next.end.kind === 'count') end = { kind: 'count', count: rememberedEnd.count ?? next.end.count };
+          else if (next.end.kind === 'until') end = { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(formStored) };
+        }
+        nextEdits.end = end;
+        remember(end);
+      }
+      setEdits(nextEdits);
+      return;
+    }
+    let effective = next;
+    if (next.end.kind !== state.end.kind) {
+      if (next.end.kind === 'count' && rememberedEnd.count !== undefined) effective = { ...next, end: { kind: 'count', count: rememberedEnd.count } };
+      else if (next.end.kind === 'until') effective = { ...next, end: { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(JSON.parse(startKey) as SeriesStart) } };
+    }
+    remember(effective.end);
+    setStateRaw(effective);
+  };
+
   const altKey = JSON.stringify(previewStart ?? null);
-  const occurrenceKey = JSON.stringify(occurrenceStart ?? null);
-  const stored = storedRule ?? null;
-  // An occurrence edit can send the series start ("all") or its own ("following"); a rule valid from
-  // either may be saved, and the scope dialog checks it against the start of the scope chosen.
   const built = useMemo(() => {
+    if (isSeries) return { ok: true as const, rule: null };
     const startParsed = JSON.parse(startKey) as SeriesStart;
     const altParsed = JSON.parse(altKey) as SeriesStart | null;
-    const occurrenceParsed = JSON.parse(occurrenceKey) as SeriesStart | null;
-    if (!changed && stored !== null && occurrenceParsed !== null) {
-      const following = shiftRuleForStart(stored, occurrenceParsed, startParsed);
-      if (following.kind === 'shifted') return { ok: true as const, rule: following.rule };
-      if (following.kind === 'unchanged') return { ok: true as const, rule: stored };
-      const previewParsed = altParsed ?? startParsed;
-      const fromSeries = shiftRuleForStart(stored, occurrenceParsed, previewParsed);
-      if (fromSeries.kind === 'shifted') return { ok: true as const, rule: fromSeries.rule };
-      if (fromSeries.kind === 'unchanged') return { ok: true as const, rule: stored };
-      // Untouched control: never block submit here. "This event" needs no rule; "all" and
-      // "following" are refused with this message by validateScopedRule in the scope dialog.
-      return { ok: true as const, rule: null };
-    }
     const own = buildRepeatRule(state, startParsed, hasRoom);
     if (own.ok || altParsed === null || altKey === startKey) return own;
-    const fromSeries = buildRepeatRule(state, altParsed, hasRoom);
-    return fromSeries.ok ? fromSeries : own;
-  }, [state, changed, stored, occurrenceKey, startKey, altKey, hasRoom]);
+    const fromAlt = buildRepeatRule(state, altParsed, hasRoom);
+    return fromAlt.ok ? fromAlt : own;
+  }, [isSeries, state, startKey, altKey, hasRoom]);
   const rule = built.ok ? built.rule : null;
   const error = built.ok ? null : built.message;
   const preview = useMemo<RulePreview | null>(() => {
-    if (rule === null) return null;
+    if (isSeries || rule === null) return null;
     const startParsed = JSON.parse(startKey) as SeriesStart;
     const altParsed = JSON.parse(altKey) as SeriesStart | null;
-    const effectiveStart = altParsed ?? startParsed;
-    let raw = rule;
-    const occurrenceParsed = JSON.parse(occurrenceKey) as SeriesStart | null;
-    if (!changed && stored !== null && occurrenceParsed !== null) {
-      const shifted = shiftRuleForStart(stored, occurrenceParsed, effectiveStart);
-      if (shifted.kind === 'shifted') raw = shifted.rule;
-      else if (shifted.kind === 'unchanged') raw = stored;
-    }
-    return previewRule(raw, effectiveStart);
-  }, [rule, changed, stored, occurrenceKey, startKey, altKey]);
-
-  const displayState = useMemo(() => {
-    if (changed || stored === null || state.freq !== 'weekly') return state;
-    const occurrenceParsed = JSON.parse(occurrenceKey) as SeriesStart | null;
-    if (occurrenceParsed === null) return state;
-    const startParsed = JSON.parse(startKey) as SeriesStart;
-    if (shiftRuleForStart(stored, occurrenceParsed, startParsed).kind !== 'shifted') return state;
-    const occurrenceWeekday = isoWeekdayOf(seriesStartDate(occurrenceParsed));
-    const newWeekday = isoWeekdayOf(seriesStartDate(startParsed));
-    const weekdays = [...new Set(state.weekdays.map((w) => (w === occurrenceWeekday ? newWeekday : w)))].sort(
-      (a, b) => a - b
-    );
-    const same = weekdays.length === state.weekdays.length && weekdays.every((w, i) => w === [...state.weekdays].sort((a, b) => a - b)[i]);
-    return same ? state : { ...state, weekdays };
-  }, [state, changed, stored, occurrenceKey, startKey]);
+    return previewRule(rule, altParsed ?? startParsed);
+  }, [isSeries, rule, startKey, altKey]);
 
   return {
-    state,
+    state: displayState,
     displayState,
     setState,
     rule,
     error,
     preview,
     changed,
+    edits: isSeries ? edits : EMPTY_EDITS,
+    touched,
+    baseWeekdays,
+    monthlySentence: touched !== null && stored !== null
+      ? monthlySentence({ storedRule: stored, chosenFreq: touched.chosenFreq, freqTouched: touched.freq })
+      : null,
   };
 }

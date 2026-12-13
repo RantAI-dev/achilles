@@ -24,6 +24,8 @@ interface RecurrenceScopeDialogProps {
   busy?: boolean;
   /** While set, "All events" is off: the series start has not loaded, or failed to. */
   allDisabledReason?: string | null;
+  /** While set, "This and following events" is off for the same reason a series could not be loaded. */
+  followingDisabledReason?: string | null;
   /** The dates each scope saves, or its refusal, in the calendar's zone; absent for callers that list no dates. */
   scopeDates?: { timeZone: string; byScope: Partial<Record<SeriesScope, ScopeDates>> } | null;
 }
@@ -45,6 +47,7 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
   onChoose,
   busy = false,
   allDisabledReason = null,
+  followingDisabledReason = null,
   scopeDates = null,
 }) => {
   const idBase = useId();
@@ -62,7 +65,7 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
         <div className="p-5 space-y-2 overflow-y-auto flex-1 min-h-0" role="group" aria-label="Scope">
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
           {options.map((o) => {
-            const reason = o.scope === 'all' ? allDisabledReason : null;
+            const reason = o.scope === 'all' ? allDisabledReason : o.scope === 'following' ? followingDisabledReason : null;
             const zone = scopeDates?.timeZone;
             const list = scopeDates?.byScope[o.scope];
             const listId = `${idBase}-${o.scope}`;

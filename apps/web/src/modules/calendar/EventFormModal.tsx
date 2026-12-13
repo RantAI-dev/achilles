@@ -23,9 +23,8 @@ import { EventFormReminder, DEFAULT_REMINDER, reminderPatch, reminderValueOf } f
 import { EventFormRoomAndAttendees } from './EventFormRoomAndAttendees';
 import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
-import { defaultRepeatState, repeatStateFromRule, seriesStartDate } from './recurrenceRule';
-import { isExceptionRow, isSeriesOccurrence, type SeriesScope } from './recurrenceScope';
-import { scopedStartForScope } from './scopedPatch';
+import { defaultRepeatState } from './recurrenceRule';
+import { isExceptionRow, type SeriesScope } from './recurrenceScope';
 import { applyStoredZoneToBody, seriesStartOfView, startInStoredZone, startTouchedByForm } from './seriesStartShift';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
@@ -174,28 +173,21 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const formStart: SeriesStart = isAllDay
     ? { kind: 'allDay', startOn: eventDate, endOn: endDate >= eventDate ? endDate : eventDate }
     : { kind: 'timed', startLocal, timeZone: ianaTimeZone, durationMinutes };
-  // Only a master (not an exception row) carries a rule the form can edit.
-  const storedRule = editingEvent && !editingEvent.seriesId ? (editingEvent.rrule ?? null) : null;
+  // Only a non-exception occurrence carries a rule the form can edit (its seriesId is its own id, or null).
+  const storedRule = editingEvent && !isExceptionRow(editingEvent) && editingEvent.rrule ? editingEvent.rrule : null;
   const startTouched = startTouchedByForm({ editingEvent, isAllDay, eventDate, endDate, startLocal, durationMinutes });
-  // An exception row loads its master even with recurrence off: turning its meeting on needs the master's link.
   const masterSeries = useMasterSeries({ enabled: recurrenceOn || (editingEvent !== null && isExceptionRow(editingEvent)), open, editingEvent });
   const occurrenceStartView = editingEvent ? seriesStartOfView(editingEvent) : null;
-  // An exception row has no repeat control, but its "all"/"following" saves still move the master's rule.
   const seriesStoredRule = storedRule ?? masterSeries.master?.rrule ?? null;
-  const shiftedAllStart = scopedStartForScope({ scope: 'all', formStart, occurrenceStart: occurrenceStartView, masterStart: masterSeries.masterStart, movedInstance: editingEvent && isExceptionRow(editingEvent) ? editingEvent.recurrenceInstanceStart : null, startTouched, ruleChanged: true, storedRule: seriesStoredRule });
   /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
   const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
   const meetingInput = { want: wantMeeting, had: hadMeeting, master: masterSeries.master, masterError: masterSeries.isError, oldMasterId: editingEvent ? meetingTargetOf(editingEvent) : null };
   const repeat = useRecurrenceForm({
     open,
     openingKey: openingIdentity,
-    initial:
-      storedRule && editingEvent
-        ? repeatStateFromRule(storedRule, masterSeries.masterStart ? seriesStartDate(masterSeries.masterStart) : editingEvent.date, ianaTimeZone)
-        : defaultRepeatState(prefill?.date || selectedDate || todayIso),
+    initial: defaultRepeatState(prefill?.date || selectedDate || todayIso),
     // An edited series keeps its own zone, so its weekdays are read there too.
     start: startInStoredZone(formStart, occurrenceStartView),
-    previewStart: editingEvent !== null && isSeriesOccurrence(editingEvent) ? (shiftedAllStart ?? formStart) : formStart,
     hasRoom,
     storedRule,
     occurrenceStart: occurrenceStartView,
@@ -204,16 +196,15 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const series = useSeriesEdit({
     enabled: recurrenceOn,
     editingEvent,
-    rule: repeat.rule,
-    ruleChanged: repeat.changed,
+    edits: repeat.edits,
+    ruleTouched: repeat.changed,
     startTouched,
     formStart,
     masterSeries,
     storedRule: seriesStoredRule,
     hasRoom,
+    newRule: repeat.rule,
   });
-  // An edit's list shows the dates "all" would save, so it waits for the series start and hides when "all" is refused.
-  const formListShown = series.seriesEdit === null || (series.masterStart !== null && series.refusalFor('all') === null);
 
   const { roomConflicts, roomCheckFailed, refreshRoomAvailability, attendeeWarnings } =
     useEventFormChecks({
@@ -287,10 +278,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
     setFieldErrors({});
     setFormError(null);
-    if (recurrenceOn && repeat.error) {
-      setFormError(repeat.error);
-      return;
-    }
+    const ruleError = series.seriesEdit ? series.formError : recurrenceOn ? repeat.error : null;
+    if (ruleError) { setFormError(ruleError); return; }
 
     const safeLayer: CalendarLayer = isGuest
       ? 'personal'
@@ -442,14 +431,17 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               <EventFormRecurrence
                 state={repeat.displayState}
                 onChange={repeat.setState}
-                error={repeat.error ?? fieldErrors.rrule ?? null}
-                preview={formListShown ? repeat.preview : null}
+                error={series.seriesEdit ? (series.formError ?? fieldErrors.rrule ?? null) : (repeat.error ?? fieldErrors.rrule ?? null)}
+                preview={series.seriesEdit ? series.allPreview : repeat.preview}
                 timeZone={ianaTimeZone}
                 locked={series.seriesEdit !== null}
                 weekStartsOn={calSettings.weekStartsOn}
                 workingDays={calSettings.workingDays}
                 holidayByDate={holidayByDate} startDate={eventDate} roomConflicts={roomConflicts}
                 listCaption={series.seriesEdit ? 'Dates if you save for all events' : null}
+                monthlyNote={storedRule ? repeat.monthlySentence : null}
+                countHint={series.seriesEdit && storedRule && repeat.displayState.end.kind === 'count' ? 'For this and following events, counted from this event.' : null}
+                zoneNote={storedRule && occurrenceStartView && occurrenceStartView.kind === 'timed' && !editingEvent?.isAllDay && ianaTimeZone !== occurrenceStartView.timeZone ? `Days and end date are in ${occurrenceStartView.timeZone} time.` : null}
               />
             )}
 
@@ -545,7 +537,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               type="submit"
               variant="default"
               size="sm"
-              disabled={!title.trim() || roomConflicts.length > 0 || isSaving || (recurrenceOn && repeat.error !== null)}
+              disabled={!title.trim() || (roomConflicts.length > 0 && !series.seriesEdit) || isSaving || (series.seriesEdit ? series.formError !== null : recurrenceOn && repeat.error !== null)}
             >
               {isSaving ? 'Saving…' : editingEvent ? 'Save Changes' : 'Schedule Event'}
             </Button>
@@ -563,6 +555,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       onChoose={(scope) => void chooseScope(scope)}
       busy={isSaving}
       allDisabledReason={series.allDisabledReason}
+      followingDisabledReason={series.followingDisabledReason}
       scopeDates={series.scopeDates && { timeZone: ianaTimeZone, byScope: series.scopeDates }}
     />
     </>
