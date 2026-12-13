@@ -188,13 +188,11 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
             }
         };
 
+        // No second try after a begin failure: opening the transaction waits for no lock.
         let mut tx = match achilles_db::begin_request(&svc.pool).await {
             Ok(tx) => tx,
             Err(err) => {
                 tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference tx begin failed");
-                if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
-                    continue;
-                }
                 deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
                 return false;
             }
@@ -265,6 +263,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         }
 
         let conf_val = achilles_conference_value(&link);
+        // No second try after a store failure: the rows it writes are locked already.
         if let Err(err) = store_series_conference(
             &mut tx,
             caller.org_id,
@@ -276,9 +275,6 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         {
             let _ = tx.rollback().await;
             tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference store failed");
-            if attempt == 0 && achilles_core::error::is_lock_timeout(&err.to_string()) {
-                continue;
-            }
             deliver_not_stored(svc, caller.org_id, link.meeting_id).await;
             return false;
         }
