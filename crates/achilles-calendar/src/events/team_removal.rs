@@ -148,10 +148,10 @@ async fn remove_team_events(
     let mut master_ids = find_and_lock(conn, org_id, team_id).await?;
     // A split that held the first master can move a team row to a new
     // master while this waits, so look again after locking until no
-    // new family appears.
+    // new family appears. Both lists come back in id order.
     for round in 0..5 {
         let found = find_family_ids(conn, org_id, team_id).await?;
-        if found.iter().all(|id| master_ids.contains(id)) {
+        if found.iter().all(|id| master_ids.binary_search(id).is_ok()) {
             master_ids = found;
             break;
         }
