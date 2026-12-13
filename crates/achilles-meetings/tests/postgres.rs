@@ -22,6 +22,8 @@ mod calls_service;
 mod cancel_live;
 #[path = "postgres/cancel_live_race.rs"]
 mod cancel_live_race;
+#[path = "postgres/chat_switch.rs"]
+mod chat_switch;
 #[path = "postgres/conference.rs"]
 mod conference;
 #[path = "postgres/event_cancelled_reason.rs"]
@@ -34,6 +36,12 @@ mod host_controls;
 mod invite;
 #[path = "postgres/message_outbox.rs"]
 mod message_outbox;
+#[path = "postgres/messages_list.rs"]
+mod messages_list;
+#[path = "postgres/messages_races.rs"]
+mod messages_races;
+#[path = "postgres/messages_send.rs"]
+mod messages_send;
 #[path = "postgres/occurrence_join.rs"]
 mod occurrence_join;
 #[path = "postgres/occurrence_own_meeting.rs"]

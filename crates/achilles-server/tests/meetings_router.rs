@@ -203,6 +203,14 @@ async fn meetings_routes_require_session() {
             "POST",
             "/v1/meetings/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01/join",
         ),
+        (
+            "GET",
+            "/v1/meetings/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01/messages",
+        ),
+        (
+            "POST",
+            "/v1/meetings/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01/messages",
+        ),
     ] {
         let res = app
             .clone()
