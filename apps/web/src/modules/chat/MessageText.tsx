@@ -10,6 +10,7 @@ export interface MessageTextProps {
   hasMentionAll?: boolean;
   selfUserId?: string;
   nameOf?: (userId: string) => string | null;
+  isPlain?: boolean;
 }
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
@@ -54,17 +55,27 @@ function renderPlainWithBold(text: string, keyPrefix: string): React.ReactNode[]
   );
 }
 
-function renderSegmentWithUrlsAndBold(text: string, keyPrefix: string): React.ReactNode[] {
+function renderSegmentWithUrlsAndBold(
+  text: string,
+  keyPrefix: string,
+  isPlain = false
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
   let segmentIndex = 0;
 
+  const pushText = (slice: string, prefix: string) => {
+    if (isPlain) {
+      nodes.push(<React.Fragment key={`${prefix}-raw`}>{slice}</React.Fragment>);
+    } else {
+      nodes.push(...renderPlainWithBold(slice, prefix));
+    }
+  };
+
   for (const match of text.matchAll(URL_PATTERN)) {
     const start = match.index ?? 0;
     if (start > cursor) {
-      nodes.push(
-        ...renderPlainWithBold(text.slice(cursor, start), `${keyPrefix}-s${segmentIndex++}`)
-      );
+      pushText(text.slice(cursor, start), `${keyPrefix}-s${segmentIndex++}`);
     }
     const rawUrl = match[0];
     const { url, trailing } = splitUrlTrailing(rawUrl);
@@ -90,7 +101,7 @@ function renderSegmentWithUrlsAndBold(text: string, keyPrefix: string): React.Re
   }
 
   if (cursor < text.length) {
-    nodes.push(...renderPlainWithBold(text.slice(cursor), `${keyPrefix}-s${segmentIndex++}`));
+    pushText(text.slice(cursor), `${keyPrefix}-s${segmentIndex++}`);
   }
 
   return nodes;
@@ -104,6 +115,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
   hasMentionAll = false,
   selfUserId = '',
   nameOf,
+  isPlain = false,
 }) => {
   const urlSpans = Array.from(body.matchAll(URL_PATTERN), (m) => {
     const start = m.index ?? 0;
@@ -127,7 +139,9 @@ export const MessageText: React.FC<MessageTextProps> = ({
 
   for (const range of ranges) {
     if (range.start > cursor) {
-      nodes.push(...renderSegmentWithUrlsAndBold(body.slice(cursor, range.start), `seg${partIdx++}`));
+      nodes.push(
+        ...renderSegmentWithUrlsAndBold(body.slice(cursor, range.start), `seg${partIdx++}`, isPlain)
+      );
     }
     const isGroup = range.groupId !== undefined;
     const isSelfOrAll =
@@ -153,7 +167,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
   }
 
   if (cursor < body.length) {
-    nodes.push(...renderSegmentWithUrlsAndBold(body.slice(cursor), `seg${partIdx++}`));
+    nodes.push(...renderSegmentWithUrlsAndBold(body.slice(cursor), `seg${partIdx++}`, isPlain));
   }
 
   return (
