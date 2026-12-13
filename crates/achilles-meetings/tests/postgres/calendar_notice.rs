@@ -9,46 +9,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::{MembershipHook, OrgRole};
-use achilles_calendar::PgLinkedMeetingReader;
 use achilles_core::meetings::{
     CalendarNotice, ConferenceProvisioner, KIND_CALENDAR_NOTICE, MeetingEnd,
     ProvisionConferenceRequest, not_stored_dedupe_key,
 };
-use achilles_db::jobs::{
-    JobRegistry, NewScheduledJob, RunReport, run_due_jobs_for_org, schedule_job,
-};
+use achilles_db::jobs::{NewScheduledJob, RunReport, run_due_jobs_for_org, schedule_job};
 use achilles_meetings::{
     KIND_REMOVE_PARTICIPANT, MeetingsConferenceProvisioner, MeetingsMembershipHook,
-    register_calendar_notice_handler,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::calendar_notice_support::{
+    WEB_ORIGIN, bound_provisioner, insert_notice, meeting_cancelled_ms, meeting_status,
+    meeting_title, notice_registry, now_ms, participants, wait_for_blocked,
+};
 use super::cancel_live::{Fixture, run_reap, single_fixture};
 use super::occurrence_join::{fixture as series_fixture, series_times};
 use crate::pg::TestDb;
 use crate::support::{caller, insert_member};
-
-const WEB_ORIGIN: &str = "https://work.example.test";
-
-fn bound_provisioner(pool: &PgPool) -> Arc<dyn ConferenceProvisioner> {
-    Arc::new(
-        MeetingsConferenceProvisioner::new(pool.clone(), WEB_ORIGIN)
-            .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
-    )
-}
-
-fn notice_registry() -> JobRegistry {
-    register_calendar_notice_handler(JobRegistry::new(), Arc::new(PgLinkedMeetingReader::new()))
-        .unwrap()
-}
-
-async fn now_ms(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
 
 /// Inserts one due notice row the way a calendar writer would (unique dedupe key),
 /// then runs this org's due notices once.
@@ -66,62 +45,8 @@ async fn run_notice(pool: &PgPool, org: Uuid, notice: CalendarNotice) -> RunRepo
     .unwrap()
 }
 
-async fn insert_notice(pool: &PgPool, org: Uuid, notice: &CalendarNotice, run_at_ms: i64) {
-    let mut conn = pool.acquire().await.unwrap();
-    schedule_job(
-        &mut conn,
-        &NewScheduledJob {
-            id: Uuid::now_v7(),
-            org_id: org,
-            kind: KIND_CALENDAR_NOTICE.to_owned(),
-            run_at_ms,
-            payload: serde_json::to_value(notice).unwrap(),
-            dedupe_key: Some(format!("{}:{}", notice.meeting_id, Uuid::now_v7())),
-        },
-    )
-    .await
-    .unwrap();
-}
-
 fn notice(meeting_id: Uuid, ended: Option<MeetingEnd>) -> CalendarNotice {
     CalendarNotice { meeting_id, ended }
-}
-
-async fn participants(pool: &PgPool, meeting_id: Uuid) -> Vec<Uuid> {
-    sqlx::query_scalar(
-        "SELECT user_id FROM meeting_participants WHERE meeting_id = $1 ORDER BY user_id ASC",
-    )
-    .bind(meeting_id)
-    .fetch_all(pool)
-    .await
-    .unwrap()
-}
-
-async fn meeting_status(pool: &PgPool, meeting_id: Uuid) -> String {
-    sqlx::query_scalar("SELECT status FROM meetings WHERE id = $1")
-        .bind(meeting_id)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
-
-async fn meeting_title(pool: &PgPool, meeting_id: Uuid) -> String {
-    sqlx::query_scalar("SELECT title FROM meetings WHERE id = $1")
-        .bind(meeting_id)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
-
-async fn meeting_cancelled_ms(pool: &PgPool, meeting_id: Uuid) -> Option<i64> {
-    sqlx::query_scalar(
-        "SELECT trunc(extract(epoch FROM cancelled_at) * 1000)::bigint \
-         FROM meetings WHERE id = $1",
-    )
-    .bind(meeting_id)
-    .fetch_one(pool)
-    .await
-    .unwrap()
 }
 
 async fn set_event_title(pool: &PgPool, event_id: Uuid, title: &str) {
@@ -190,36 +115,6 @@ async fn lock_meeting_row(
         .await
         .unwrap();
     (tx, holder_pid)
-}
-
-/// Waits until a backend other than the excluded ones blocks on `holder_pid`.
-async fn wait_for_blocked(
-    observer: &mut PgConnection,
-    holder_pid: i32,
-    exclude: &[i32],
-    what: &str,
-) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let rows: Vec<(i32, Vec<i32>)> = sqlx::query_as(
-            "SELECT blocked.pid, pg_blocking_pids(blocked.pid) FROM pg_stat_activity blocked \
-             WHERE blocked.datname = current_database()",
-        )
-        .fetch_all(&mut *observer)
-        .await
-        .unwrap();
-        if rows
-            .iter()
-            .any(|(pid, blockers)| !exclude.contains(pid) && blockers.contains(&holder_pid))
-        {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for {what}; lock waits: {rows:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 }
 
 async fn join_live(fx: &Fixture) {
