@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
+use achilles_calendar::reminders::KIND_CALENDAR_REMINDER;
 use achilles_calendar::{
     Caller, ContactsError, CreateEvent, EventService, PgConferenceSeries, PgLinkedMeetingReader,
     PgTeamEventsRemoval, UpdateEvent,
@@ -63,6 +64,7 @@ const WEB_ORIGIN: &str = "https://work.example.test";
 const PASSWORD: &str = "strong-password-1234";
 const SERIES_START: &str = "2027-01-06T14:00:00";
 const KEY1: &str = "2027-01-07T14:00:00.000Z";
+const FIRST_KEY: &str = "2027-01-06T14:00:00.000Z";
 
 /// A recording-free media plane: every call succeeds.
 struct FakeMediaPlane;
@@ -1342,7 +1344,140 @@ async fn retryable_port_failures_retry_the_whole_delete() {
     db.finish().await;
 }
 
-// ---- HTTP harness, as in the other server pg tests. ----
+/// `(instanceStart, run_at_ms)` of the pending reminder job of `event_id`.
+async fn pending_reminder(pool: &PgPool, org: Uuid, event_id: Uuid) -> Option<(String, i64)> {
+    sqlx::query_as(
+        "SELECT payload->>'instanceStart', \
+                trunc(extract(epoch FROM run_at) * 1000)::bigint \
+         FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND dedupe_key = $3 AND status = 'pending'",
+    )
+    .bind(org)
+    .bind(KIND_CALENDAR_REMINDER)
+    .bind(event_id.to_string())
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+/// Every reminder job status of `event_id`, oldest row first.
+async fn reminder_job_statuses(pool: &PgPool, org: Uuid, event_id: Uuid) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT status FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND dedupe_key = $3 \
+         ORDER BY created_at ASC, id ASC",
+    )
+    .bind(org)
+    .bind(KIND_CALENDAR_REMINDER)
+    .bind(event_id.to_string())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Deleting the team of a series cancels the pending reminder job of its
+/// master: the master's rows go with the team, so nothing is left to remind.
+#[tokio::test]
+async fn deleting_the_team_cancels_the_master_reminder_of_its_series() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "alpha", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(
+            &w.host,
+            CreateEvent {
+                reminder_minutes: Some(10),
+                ..daily_series(Some("team"), Some(team), &[w.attendee.user_id])
+            },
+        )
+        .await
+        .unwrap();
+    let scheduled = pending_reminder(&db.pool, w.org, master.id)
+        .await
+        .expect("the master has a pending reminder");
+    assert_eq!(scheduled.0, FIRST_KEY);
+
+    delete_team(&w, &w.admin, team).await.unwrap();
+    assert!(!event_exists(&db.pool, w.org, master.id).await);
+    assert_eq!(
+        reminder_job_statuses(&db.pool, w.org, master.id).await,
+        vec!["cancelled"]
+    );
+    assert!(pending_reminder(&db.pool, w.org, master.id).await.is_none());
+
+    db.finish().await;
+}
+
+/// A personal series with a reminder whose next occurrence was moved into
+/// the team: the delete removes the moved row and leaves the master one
+/// pending reminder job again for that occurrence, which shows again from
+/// the series rule.
+#[tokio::test]
+async fn deleting_the_team_gives_the_series_its_moved_occurrence_reminder_back() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "alpha", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(
+            &w.host,
+            CreateEvent {
+                reminder_minutes: Some(10),
+                ..daily_series(None, None, &[w.attendee.user_id])
+            },
+        )
+        .await
+        .unwrap();
+    let scheduled = pending_reminder(&db.pool, w.org, master.id)
+        .await
+        .expect("the master has a pending reminder");
+    assert_eq!(scheduled.0, FIRST_KEY);
+
+    // The first occurrence moves three days later and into the team, so the
+    // master's reminder moves past it to the second occurrence.
+    let moved = w
+        .calendar
+        .update(
+            &w.host,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("this".to_owned()),
+                instance_start: Some(FIRST_KEY.to_owned()),
+                start_local: Some(Some("2027-01-09T09:00:00".to_owned())),
+                layer: Some(Some("team".to_owned())),
+                team_id: Some(Some(team.to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        pending_reminder(&db.pool, w.org, master.id)
+            .await
+            .unwrap()
+            .0,
+        KEY1,
+        "the master's reminder moved past the moved occurrence"
+    );
+
+    delete_team(&w, &w.admin, team).await.unwrap();
+    assert!(event_exists(&db.pool, w.org, master.id).await);
+    assert!(!event_exists(&db.pool, w.org, moved.id).await);
+    let again = pending_reminder(&db.pool, w.org, master.id)
+        .await
+        .expect("the master has a reminder again");
+    assert_eq!(
+        again, scheduled,
+        "one pending reminder for the restored occurrence"
+    );
+    assert_eq!(
+        reminder_job_statuses(&db.pool, w.org, master.id).await,
+        vec!["pending"]
+    );
+
+    db.finish().await;
+}
 
 struct OkProbe;
 impl ReadinessProbe for OkProbe {
