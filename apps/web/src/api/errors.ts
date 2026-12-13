@@ -38,6 +38,14 @@ export function isApiError(value: unknown, code?: string): value is ApiError {
   return value instanceof ApiError && (code === undefined || value.code === code);
 }
 
+/**
+ * A busy answer, not an absent service: the server asked for a retry soon (a short Retry-After),
+ * so the same action works a moment later. A Retry-After of 60 or more, or none, is not busy.
+ */
+export function isServerBusy(err: unknown): boolean {
+  return isApiError(err) && err.retryAfterSeconds !== null && err.retryAfterSeconds < 60;
+}
+
 /** The text a form shows for a failed request: field error messages when present, else the envelope message. */
 export function formatMutationError(err: unknown): string {
   if (isApiError(err)) {
