@@ -4,8 +4,7 @@ import type { RoomConflictResponse } from '../../api/clients/calendar';
 import type { CalendarHolidayMarker } from '../../components/ui/calendar';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Select, type SelectOption } from '../../components/ui/select';
-import { formatShortDate } from '../../lib/schedule';
-import { occurrenceWallClock, type RulePreview } from './recurrencePreview';
+import { occurrenceLabel, type RulePreview } from './recurrencePreview';
 import { isConflictedOccurrence } from './roomConflictLines';
 import { useCalendarTodayIso } from './useCalendarTodayIso';
 import { MAX_REPEAT_COUNT, type RepeatEnd, type RepeatFreq, type RepeatState } from './recurrenceRule';
@@ -53,6 +52,8 @@ interface EventFormRecurrenceProps {
   startDate: string;
   /** Room bookings clashing with the series, so the colliding preview row can be marked. */
   roomConflicts: readonly RoomConflictResponse[];
+  /** Says what the list's dates are, for an edit of a series; null for a new event. */
+  listCaption?: string | null;
 }
 
 export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
@@ -67,6 +68,7 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
   holidayByDate,
   startDate,
   roomConflicts,
+  listCaption = null,
 }) => {
   const freqOptions = locked ? FREQ_OPTIONS.filter((o) => o.value !== 'none') : FREQ_OPTIONS;
   const todayIso = useCalendarTodayIso(timeZone);
@@ -209,14 +211,13 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
           <span className="text-xs font-medium text-foreground block">
             {preview.total === null ? 'Next occurrences' : `Next occurrences (${preview.total} in total)`}
           </span>
+          {listCaption && <span className="block text-xs text-muted-foreground">{listCaption}</span>}
           <ul className="space-y-0.5 text-xs text-muted-foreground tabular-nums" aria-label="Upcoming occurrences">
             {preview.next.map((occurrence, idx) => {
-              const { date, time } = occurrenceWallClock(occurrence, timeZone);
               const booked = isConflictedOccurrence(occurrence, roomConflicts);
               return (
                 <li key={idx}>
-                  {formatShortDate(date)}
-                  {time ? ` · ${time}` : ''}
+                  {occurrenceLabel(occurrence, timeZone)}
                   {booked ? ' · room booked' : ''}
                 </li>
               );
