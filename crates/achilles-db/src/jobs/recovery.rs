@@ -275,7 +275,7 @@ pub(crate) async fn record_lost_recovery_attempt(
         error = %msg,
         "scheduled job recovery attempt lost; row stays failed"
     );
-    mark_recovery_failed(&mut *tx, lost.job_id, next_attempts, &msg).await?;
+    mark_recovery_failed(&mut tx, lost.job_id, next_attempts, &msg).await?;
     tx.commit().await?;
     Ok(JobOutcome::Failed)
 }
