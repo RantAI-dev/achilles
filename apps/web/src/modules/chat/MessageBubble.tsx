@@ -216,6 +216,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       message={message}
       onReply={allowQuote ? () => onQuoteReply?.(message) : undefined}
       onReplyInThread={allowReply && onOpenThread ? () => onOpenThread(message.id) : undefined}
+      isSelf={isSelf}
+      onReact={
+        chatFeatures.reactions && onToggleReaction
+          ? (emoji) => onToggleReaction(message.id, emoji, selectedEmojis.has(emoji))
+          : undefined
+      }
+      selectedEmojis={selectedEmojis}
+      onTogglePin={chatFeatures.pins && allowPin && onTogglePin ? () => onTogglePin(message.id, isPinned) : undefined}
+      isPinned={isPinned}
+      onBuzz={allowBuzz && onBuzz ? () => onBuzz(message.id) : undefined}
     >
       <div
       data-testid="message-bubble"
