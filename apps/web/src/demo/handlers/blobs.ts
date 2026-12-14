@@ -44,7 +44,7 @@ export function toBlobResource(blob: BlobRecord): BlobResource {
   };
 }
 
-export function contentDisposition(filename: string): string {
+export function contentDisposition(filename: string, disposition: 'inline' | 'attachment' = 'attachment'): string {
   let fallback = '';
   for (const ch of filename) {
     fallback += /^[A-Za-z0-9._ -]$/.test(ch) ? ch : '_';
@@ -56,7 +56,8 @@ export function contentDisposition(filename: string): string {
       ? ch
       : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
   }
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${pct}`;
+  const kind = disposition === 'inline' ? 'inline' : 'attachment';
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${pct}`;
 }
 
 function sha256HexToBase64(hex: string): string {
@@ -70,11 +71,47 @@ function sha256HexToBase64(hex: string): string {
 async function fetchFixtureBytes(url: string): Promise<Uint8Array | null> {
   try {
     const response = await fetch(url);
-    if (!response.ok) return null;
-    return new Uint8Array(await response.arrayBuffer());
+    if (response.ok) return new Uint8Array(await response.arrayBuffer());
   } catch {
-    return null;
+    // Fall through: Bun tests cannot fetch the file:// fixture URL over HTTP.
   }
+  if (url.startsWith('file://')) {
+    const bun = (
+      globalThis as { Bun?: { file: (input: URL) => { arrayBuffer: () => Promise<ArrayBuffer> } } }
+    ).Bun;
+    if (bun) {
+      try {
+        return new Uint8Array(await bun.file(new URL(url)).arrayBuffer());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+interface ByteRange {
+  start: number;
+  end: number;
+}
+
+/** Parses one `bytes=` range against `total`; `null` means malformed, so the caller ignores it. */
+function parseByteRange(header: string, total: number): ByteRange | 'unsatisfiable' | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return null;
+  const [, startRaw, endRaw] = match;
+  if (startRaw === '' && endRaw === '') return null;
+  if (total === 0) return 'unsatisfiable';
+  if (startRaw === '') {
+    const suffix = Number(endRaw);
+    if (suffix === 0) return 'unsatisfiable';
+    return { start: Math.max(0, total - suffix), end: total - 1 };
+  }
+  const start = Number(startRaw);
+  if (start >= total) return 'unsatisfiable';
+  if (endRaw !== '' && start > Number(endRaw)) return 'unsatisfiable';
+  const end = endRaw === '' ? total - 1 : Math.min(Number(endRaw), total - 1);
+  return { start, end };
 }
 
 async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
@@ -421,13 +458,43 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
     return errorResponse('not_found', ctx.requestId);
   }
 
-  const body = new Uint8Array(blob.finalBytes.byteLength);
+  const total = blob.finalBytes.byteLength;
+  const disposition = contentDisposition(blob.filename, tokenRec.disposition ?? 'attachment');
+  const rangeHeader = new Headers(ctx.init.headers).get('range');
+  const range = rangeHeader ? parseByteRange(rangeHeader, total) : null;
+  if (range === 'unsatisfiable') {
+    return new Response(null, {
+      status: 416,
+      headers: {
+        'Content-Range': `bytes */${total}`,
+        'Accept-Ranges': 'bytes',
+        'X-Request-Id': ctx.requestId,
+      },
+    });
+  }
+  if (range) {
+    const slice = blob.finalBytes.slice(range.start, range.end + 1);
+    return new Response(slice, {
+      status: 206,
+      headers: {
+        'Content-Type': blob.contentType,
+        'Content-Disposition': disposition,
+        'Content-Range': `bytes ${range.start}-${range.end}/${total}`,
+        'Content-Length': String(slice.byteLength),
+        'Accept-Ranges': 'bytes',
+        'X-Request-Id': ctx.requestId,
+      },
+    });
+  }
+  const body = new Uint8Array(total);
   body.set(blob.finalBytes);
   return new Response(body, {
     status: 200,
     headers: {
       'Content-Type': blob.contentType,
-      'Content-Disposition': contentDisposition(blob.filename),
+      'Content-Disposition': disposition,
+      'Content-Length': String(total),
+      'Accept-Ranges': 'bytes',
       'X-Request-Id': ctx.requestId,
     },
   });
