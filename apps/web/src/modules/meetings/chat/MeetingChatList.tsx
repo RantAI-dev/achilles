@@ -258,7 +258,7 @@ export const MeetingChatList: React.FC<MeetingChatListProps> = ({
                         </p>
                       ) : (
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-rose-600 dark:text-rose-400">
+                          <span className="text-xs text-destructive">
                             {item.reason ?? 'Not sent.'}
                           </span>
                           {item.canRetry && (

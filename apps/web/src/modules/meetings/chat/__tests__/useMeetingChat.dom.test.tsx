@@ -435,4 +435,60 @@ describe('useMeetingChat', () => {
     await waitFor(() => expect(latest.status).toBe('ready'));
     expect(latest.messages.map((m) => m.seq)).toEqual([1]);
   });
+
+  it('loads once when the router returns a fresh transport wrapper on every call', async () => {
+    // The real TransportRouter.forFeature builds a new delegating object per call and routes per
+    // request. The hook must not rebuild its sync engine (and reload) just because the wrapper
+    // identity changed between renders.
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const requests: TransportRequest[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        requests.push(req);
+        return { data: [makeMsg(1)], nextCursor: null } as T;
+      },
+    };
+    const runtime = {
+      ws,
+      router: {
+        auth: transport,
+        forFeature: () => ({
+          request: <T,>(req: TransportRequest): Promise<T> => transport.request<T>(req),
+        }),
+        external: async () => new Response(),
+      },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    } as unknown as RuntimeHandle;
+
+    let latest!: MeetingChat;
+    function Probe({ meeting }: { meeting: MeetingDetail }) {
+      latest = useMeetingChat(meeting, SELF_ID);
+      return null;
+    }
+    const meeting = makeMeeting('admitted');
+    const wrap = (m: MeetingDetail) => (
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <Probe meeting={m} />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    const view = render(wrap(meeting));
+    await waitFor(() => expect(latest.status).toBe('ready'));
+    expect(latest.messages.map((m) => m.seq)).toEqual([1]);
+    expect(requests).toHaveLength(1);
+
+    view.rerender(wrap(meeting));
+    view.rerender(wrap(meeting));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(requests).toHaveLength(1);
+  });
 });
