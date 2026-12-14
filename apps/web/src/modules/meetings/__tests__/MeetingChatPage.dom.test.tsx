@@ -357,6 +357,8 @@ describe('meeting chat panel on the page', () => {
       expect(await screen.findByRole('heading', { name: 'Choice Call' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
       expect(within(bar()).queryByRole('button', { name: 'Chat' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull();
+      // No preview region either: a call has no meeting chat at all.
+      expect(document.querySelector('[data-stage-box] [aria-live="polite"]')).toBeNull();
     } finally {
       restore();
     }
