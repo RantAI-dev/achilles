@@ -132,7 +132,7 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
                 !showComposer && 'border-t border-border'
               )}
             >
-              <p className="text-xs text-muted-foreground">{access.notice}</p>
+              <p role="status" className="text-xs text-muted-foreground">{access.notice}</p>
               {access.showTurnOnChat && onTurnOnChat && (
                 <Button type="button" variant="outline" size="sm" onClick={onTurnOnChat}>
                   <span>Turn on</span>
