@@ -437,6 +437,36 @@ describe('meeting chat unread and preview on the page', () => {
     }
   }, 25000);
 
+  it('a message that comes while the reader is scrolled up stays unread until they jump to it', async () => {
+    const restore = stubMatchMedia({ '(min-width: 1024px)': true, '(pointer: fine)': true });
+    try {
+      const user = userEvent.setup();
+      const { demo, created, runtime } = await openConnectedMeeting(user, 'Scrolled Up Unread');
+      await user.click(within(bar()).getByRole('button', { name: 'Chat' }));
+      await postMessageAs(demo, JORDAN_ID, created.id, 'scroll-1', 'first line');
+      const row = (await screen.findByText('first line', {}, ASYNC_FIND_TIMEOUT)).closest('[data-message-id]');
+      const list = row?.closest<HTMLElement>('.overflow-y-auto');
+      if (!list) throw new Error('the chat list is not rendered');
+      Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 });
+      Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
+      list.scrollTop = 300;
+      fireEvent.scroll(list);
+
+      await postMessageAs(demo, JORDAN_ID, created.id, 'scroll-2', 'second line');
+      const unread = await within(bar()).findByRole('button', { name: 'Chat, 1 unread message' }, ASYNC_FIND_TIMEOUT);
+      expect(unread.parentElement?.textContent).toBe('1');
+      expect(readMeetingChatSeenSeq(undefined, ALEX_ID, created.id)).toBe(1);
+
+      await user.click(screen.getByRole('button', { name: 'Jump to latest' }));
+      expect(await within(bar()).findByRole('button', { name: 'Chat' })).toBeTruthy();
+      expect(readMeetingChatSeenSeq(undefined, ALEX_ID, created.id)).toBe(2);
+
+      runtime.ws?.disconnect();
+    } finally {
+      restore();
+    }
+  }, 25000);
+
   it('switching meetings removes the preview at once', async () => {
     const restore = stubMatchMedia({ '(min-width: 1024px)': true, '(pointer: fine)': true });
     try {

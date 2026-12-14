@@ -358,7 +358,7 @@ export const MeetingsModule: React.FC = () => {
                 />
                 {meeting.kind !== 'call' && (
                   <MeetingChatPreview
-                    key={meeting.id}
+                    key={`${currentUser.id}:${meeting.id}`}
                     liveMessage={chat.lastLive?.message ?? null}
                     currentUserId={currentUser.id}
                     panelOpen={panel === 'chat'}
