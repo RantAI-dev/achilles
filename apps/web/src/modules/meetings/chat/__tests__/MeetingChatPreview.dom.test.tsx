@@ -136,6 +136,27 @@ describe('MeetingChatPreview', () => {
     expect(harness.timers.delays).toEqual([MEETING_CHAT_PREVIEW_DISMISS_MS]);
   });
 
+  it('stays while the focus is inside, also after the pointer has come and gone', async () => {
+    const harness = makeHarness();
+    const view = renderPreview(harness, { liveMessage: msg({ seq: 1 }) });
+    act(() => screen.getByRole('button', { name: 'Dismiss message preview' }).focus());
+    await userEvent.hover(card(view.container));
+    await userEvent.unhover(card(view.container));
+    expect(harness.timers.delays).toEqual([]);
+    act(() => screen.getByRole('button', { name: /live message 1/ }).focus());
+    expect(harness.timers.delays).toEqual([]);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(harness.timers.delays).toEqual([MEETING_CHAT_PREVIEW_DISMISS_MS]);
+  });
+
+  it('goes away with its announcement when the log is reset', () => {
+    const harness = makeHarness();
+    const view = renderPreview(harness, { liveMessage: msg({ seq: 1 }) });
+    rerenderPreview(view, harness, { liveMessage: null });
+    expect(view.container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expect(announcementRegion(view.container).textContent).toBe('');
+  });
+
   it('a card dismissed under the pointer gives the focus to the Chat button', async () => {
     const harness = makeHarness();
     const view = render(
@@ -223,6 +244,8 @@ describe('MeetingChatPreview', () => {
     expect(harness.onOpenChat).toHaveBeenCalledTimes(1);
     expect(harness.timers.pending.size).toBe(0);
 
+    await user.unhover(card(container));
+    expect(harness.timers.pending.size).toBe(0);
     fireEvent.focusOut(dismiss, { relatedTarget: null });
     expect(harness.timers.delays).toEqual([5000]);
     harness.timers.fireNext();

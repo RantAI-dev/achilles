@@ -52,7 +52,9 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
 }) => {
   const [arrival, setArrival] = useState<MeetingMessage | null>(null);
   const [announcement, setAnnouncement] = useState({ id: '', text: '' });
-  const [held, setHeld] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = hovered || focused;
 
   // Arrival is judged against the gates at the moment the live message changes, not on later
   // re-renders, so opening and closing the panel cannot resurrect a message already dealt with.
@@ -62,7 +64,10 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
 
   useEffect(() => {
     if (!liveMessage) {
+      // The log was reset (removed, let in again): what was shown may no longer be readable.
       seenLiveIdRef.current = null;
+      setArrival(null);
+      setAnnouncement({ id: '', text: '' });
       return;
     }
     if (liveMessage.id === seenLiveIdRef.current) return;
@@ -107,7 +112,9 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
 
   // A card that goes away under the pointer sends no leave event; the next one must not stay held.
   useEffect(() => {
-    if (!showCard) setHeld(false);
+    if (showCard) return;
+    setHovered(false);
+    setFocused(false);
   }, [showCard]);
 
   return (
@@ -120,11 +127,11 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
         <div
           data-meeting-chat-preview=""
           className="absolute bottom-3 left-3 z-20 w-[min(320px,55%)]"
-          onPointerEnter={() => setHeld(true)}
-          onPointerLeave={() => setHeld(false)}
-          onFocus={() => setHeld(true)}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
+          onFocus={() => setFocused(true)}
           onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeld(false);
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
           }}
         >
           <div className="flex items-start gap-1 rounded-xl border border-white/15 bg-zinc-900/95 p-3 text-zinc-100 shadow-xl">
