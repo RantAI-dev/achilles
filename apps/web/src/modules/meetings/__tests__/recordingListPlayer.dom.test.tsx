@@ -63,6 +63,9 @@ interface FakeRecordingServer {
   deleteCalls: string[];
   downloadSeq: number;
   nextExpiresAt: string;
+  useDemoUrls: boolean;
+  failNextInlineDownload: boolean;
+  gatedExternalFetch: Promise<void> | null;
 }
 
 function createFakeServer(recordings: MeetingRecordingResponse[], pageSize = 2): FakeRecordingServer {
@@ -73,6 +76,9 @@ function createFakeServer(recordings: MeetingRecordingResponse[], pageSize = 2):
     deleteCalls: [],
     downloadSeq: 0,
     nextExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+    useDemoUrls: false,
+    failNextInlineDownload: false,
+    gatedExternalFetch: null,
   };
 }
 
@@ -102,11 +108,18 @@ function createFakeRuntime(server: FakeRecordingServer): RuntimeHandle {
         server.downloadSeq += 1;
         const recording = server.recordings.find((r) => r.id === recordingId);
         if (!recording) throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+        if (disposition === 'inline' && server.failNextInlineDownload) {
+          server.failNextInlineDownload = false;
+          throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the download.' });
+        }
+        const url = server.useDemoUrls
+          ? `https://blobs.demo.invalid/${recordingId}-${server.downloadSeq}.mp4`
+          : `https://s3.example.com/${recordingId}-${server.downloadSeq}.mp4`;
         return {
           recording,
           download: {
             method: 'GET',
-            url: `https://s3.example.com/${recordingId}-${server.downloadSeq}.mp4`,
+            url,
             expiresAt: server.nextExpiresAt,
           },
         } as T;
@@ -121,7 +134,14 @@ function createFakeRuntime(server: FakeRecordingServer): RuntimeHandle {
       throw new ApiError({ status: 404, code: 'not_found', message: `Unhandled ${req.method} ${req.path}` });
     },
   };
-  const externalFetch: FetchLike = async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+  const externalFetch: FetchLike = async () => {
+    if (server.gatedExternalFetch) {
+      const gate = server.gatedExternalFetch;
+      server.gatedExternalFetch = null;
+      await gate;
+    }
+    return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+  };
   return {
     router: {
       auth: transport,
@@ -253,6 +273,42 @@ async function findVideo(): Promise<HTMLVideoElement> {
     if (!video) throw new Error('no video element yet');
     return video as HTMLVideoElement;
   });
+}
+
+let objectUrlSeq = 0;
+
+/** Deterministic blob URLs so a test can see exactly which playback URL was revoked, and when. */
+function stubObjectUrls() {
+  const created: string[] = [];
+  const revoked: string[] = [];
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = () => {
+    objectUrlSeq += 1;
+    const url = `blob:mock-${objectUrlSeq}`;
+    created.push(url);
+    return url;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url);
+  };
+  return {
+    created,
+    revoked,
+    restore: () => {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    },
+  };
+}
+
+/** Holds the next playback-resolution fetch until the returned release runs. */
+function gateNextResolve(server: FakeRecordingServer) {
+  let release: () => void = () => {};
+  server.gatedExternalFetch = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => release();
 }
 
 function rowContaining(text: string | RegExp): HTMLElement {
@@ -579,6 +635,96 @@ describe('recording player dialog', () => {
       expect(server.downloadCalls.some((c) => c.disposition === 'attachment')).toBe(true);
     } finally {
       capture.restore();
+    }
+  }, 15000);
+
+  it('reloads and revokes the previous URL only after the renewed src commits', async () => {
+    const server = createFakeServer([makeRecording({ id: 'rec-swap' })]);
+    server.useDemoUrls = true;
+    server.nextExpiresAt = new Date(Date.now() + 10_000).toISOString();
+    const urls = stubObjectUrls();
+    const user = userEvent.setup();
+    try {
+      renderWithProviders({ server });
+      await user.click(await screen.findByRole('button', { name: 'Play' }));
+      const video = await findVideo();
+      await waitFor(() => expect(video.getAttribute('src')).toBe(urls.created[0]));
+      const firstSrc = urls.created[0];
+
+      stubVideo(video, { currentTime: 12, playbackRate: 1, paused: true });
+      const loadSrcs: Array<string | null> = [];
+      const revokedAtLoad: number[] = [];
+      (video as unknown as { load: () => void }).load = () => {
+        loadSrcs.push(video.getAttribute('src'));
+        revokedAtLoad.push(urls.revoked.length);
+      };
+
+      server.nextExpiresAt = new Date(Date.now() + 600_000).toISOString();
+      fireEvent.seeking(video);
+
+      await waitFor(() => expect(server.downloadCalls).toHaveLength(2));
+      await waitFor(() => expect(urls.created).toHaveLength(2));
+      const renewedSrc = urls.created[1];
+      await waitFor(() => expect(video.getAttribute('src')).toBe(renewedSrc));
+      await waitFor(() => expect(loadSrcs).toContain(renewedSrc));
+      await waitFor(() => expect(urls.revoked).toEqual([firstSrc]));
+
+      // The renewal load() ran against the new src already in the DOM, before the old URL was revoked.
+      expect(loadSrcs.length).toBeGreaterThan(0);
+      expect(loadSrcs.every((loadSrc) => loadSrc === renewedSrc)).toBe(true);
+      expect(revokedAtLoad[0]).toBe(0);
+    } finally {
+      urls.restore();
+    }
+  }, 15000);
+
+  it('surfaces a renewal failure, keeps the current src, and Try again recovers', async () => {
+    const server = createFakeServer([makeRecording({ id: 'rec-renewfail' })]);
+    const user = userEvent.setup();
+    renderWithProviders({ server });
+
+    await user.click(await screen.findByRole('button', { name: 'Play' }));
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-renewfail-1.mp4'));
+
+    server.failNextInlineDownload = true;
+    fireEvent.error(video);
+
+    expect(await screen.findByText('Storage refused the download.')).toBeTruthy();
+    expect(video.getAttribute('src')).toContain('rec-renewfail-1.mp4');
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(video.getAttribute('src')).not.toContain('rec-renewfail-1.mp4'));
+    await waitFor(() => expect(screen.queryByText('Storage refused the download.')).toBeNull());
+  }, 15000);
+
+  it('aborts a renewal on close and revokes the URL it resolves to, without swapping src', async () => {
+    const server = createFakeServer([makeRecording({ id: 'rec-close' })]);
+    server.useDemoUrls = true;
+    const urls = stubObjectUrls();
+    const user = userEvent.setup();
+    try {
+      renderWithProviders({ server });
+      await user.click(await screen.findByRole('button', { name: 'Play' }));
+      const video = await findVideo();
+      await waitFor(() => expect(video.getAttribute('src')).toBe(urls.created[0]));
+      const firstSrc = urls.created[0];
+
+      const release = gateNextResolve(server);
+      fireEvent.error(video);
+      await waitFor(() => expect(server.downloadCalls).toHaveLength(2));
+
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+      release();
+      await waitFor(() => expect(urls.created).toHaveLength(2));
+      const lateSrc = urls.created[1];
+      await waitFor(() => expect(urls.revoked).toContain(lateSrc));
+      expect(urls.revoked).toContain(firstSrc);
+      expect(document.querySelector('video')).toBeNull();
+    } finally {
+      urls.restore();
     }
   }, 15000);
 });

@@ -172,7 +172,7 @@ export const MeetingsModule: React.FC = () => {
     if (!panel || !wide) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (document.querySelector('[role="menu"], [role="dialog"]')) return;
+      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
       setPanelChoice(null);
       focusMeetingPanelButton(panel);
     };

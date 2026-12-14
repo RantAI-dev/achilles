@@ -30,6 +30,8 @@ export interface MeetingBarMoreProps {
   onStopRecording?: () => void;
   /** Labels the stop item "Stopping..." and disables it while the stop is in flight. */
   recordingStopping?: boolean;
+  /** Labels the record item "Starting..." and disables it while a start is in flight. */
+  recordingStarting?: boolean;
   onReact: (reaction: MeetingReaction) => void;
   view?: StageViewState;
   onViewChange?: (next: StageViewState) => void;
@@ -50,6 +52,7 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   onStartRecording,
   onStopRecording,
   recordingStopping = false,
+  recordingStarting = false,
   onReact,
   view,
   onViewChange,
@@ -80,13 +83,13 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
         </MenuItem>
       )}
       {onStartRecording && (
-        <MenuItem onClick={onStartRecording}>
+        <MenuItem disabled={recordingStarting} onClick={onStartRecording}>
           <CircleDot aria-hidden="true" className="h-4 w-4" />
-          Record
+          {recordingStarting ? 'Starting...' : 'Record'}
         </MenuItem>
       )}
       {onStopRecording && (
-        <MenuItem destructive={recordingStopping} disabled={recordingStopping} onClick={onStopRecording}>
+        <MenuItem destructive disabled={recordingStopping} onClick={onStopRecording}>
           <Square aria-hidden="true" className="h-4 w-4" />
           {recordingStopping ? 'Stopping...' : 'Stop recording'}
         </MenuItem>

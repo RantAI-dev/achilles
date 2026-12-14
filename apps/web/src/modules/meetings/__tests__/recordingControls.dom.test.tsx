@@ -307,6 +307,27 @@ describe('host Record and Stop control (narrow bar, More menu)', () => {
       restore();
     }
   });
+
+  it('narrow More: Stop recording is destructive while active, and Record is disabled as Starting... while starting', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': false, '(min-width: 1024px)': false });
+    try {
+      const user = userEvent.setup();
+      const active = renderBar({ recordingActive: true, recordingStatus: 'recording' });
+      await user.click(within(active.barEl).getByRole('button', { name: 'More' }));
+      const stopItem = await screen.findByRole('menuitem', { name: 'Stop recording' });
+      expect(stopItem.className).toContain('text-destructive');
+      expect(stopItem.getAttribute('aria-disabled')).not.toBe('true');
+      active.view.unmount();
+
+      const starting = renderBar({ recordingStarting: true });
+      await user.click(within(starting.barEl).getByRole('button', { name: 'More' }));
+      const startItem = await screen.findByRole('menuitem', { name: 'Starting...' });
+      expect(startItem.getAttribute('aria-disabled')).toBe('true');
+      starting.view.unmount();
+    } finally {
+      restore();
+    }
+  }, 15000);
 });
 
 describe('Recordings panel toggle', () => {
