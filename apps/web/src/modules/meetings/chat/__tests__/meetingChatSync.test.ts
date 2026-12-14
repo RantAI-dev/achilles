@@ -376,6 +376,137 @@ describe('meetingChatSync', () => {
     sync.stop();
   });
 
+  it('ready while the first load runs sets the dirty flag so one catch-up follows the load', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const firstLoad = deferred<MeetingMessagePage>();
+    const afterSeqPaths: string[] = [];
+
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        return firstLoad.promise;
+      }
+      afterSeqPaths.push(req.path);
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=1&limit=100`) {
+        return { data: [makeMsg(2)], nextCursor: null };
+      }
+      throw new Error(`unexpected ${req.path}`);
+    });
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync.start();
+
+    ws.emitFrame({ type: 'ready' });
+    firstLoad.resolve({ data: [makeMsg(1)], nextCursor: null });
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(afterSeqPaths).toEqual([`/v1/meetings/${MEETING_ID}/messages?afterSeq=1&limit=100`]);
+    sync.stop();
+  });
+
+  it('ready and resync restart the first load after it failed, so the panel recovers by itself', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let pageCalls = 0;
+
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        pageCalls += 1;
+        if (pageCalls <= 2) {
+          throw new ApiError({ status: 503, code: 'unavailable', message: 'down' });
+        }
+        return { data: [makeMsg(1), makeMsg(2)], nextCursor: null };
+      }
+      throw new Error(`unexpected ${req.path}`);
+    });
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync.start();
+    await sync.idle();
+    expect(sync.getSnapshot().status).toBe('error');
+
+    ws.emitFrame({ type: 'ready' });
+    await sync.idle();
+    expect(sync.getSnapshot().status).toBe('error');
+
+    ws.emitResync();
+    await sync.idle();
+    expect(sync.getSnapshot().status).toBe('ready');
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(pageCalls).toBe(3);
+    sync.stop();
+  });
+
+  it('ready and resync request nothing for a rejected person or while blocked by a 404', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const requests: TransportRequest[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        requests.push(req);
+        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+          throw new ApiError({ status: 404, code: 'not_found', message: 'gone' });
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync.start('rejected');
+    await sync.idle();
+    ws.emitFrame({ type: 'ready' });
+    ws.emitResync();
+    await sync.idle();
+    expect(requests).toHaveLength(0);
+    sync.stop();
+
+    const sync404 = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync404.start();
+    await sync404.idle();
+    const countAt404 = requests.length;
+    expect(countAt404).toBe(1);
+    expect(sync404.getSnapshot().status).toBe('error');
+
+    ws.emitFrame({ type: 'ready' });
+    ws.emitResync();
+    await sync404.idle();
+    expect(requests).toHaveLength(countAt404);
+
+    sync404.recoverFrom404('admitted');
+    await sync404.idle();
+    expect(requests.length).toBeGreaterThan(countAt404);
+    sync404.stop();
+  });
+
   it('retries failed catch-up at 1s, 3s, then 10s, and stops retrying on non-retryable errors', async () => {
     const qc = new QueryClient();
     const ws = createFakeWs();

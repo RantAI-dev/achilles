@@ -430,28 +430,30 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     }
   }
 
+  // `ready` and `resync` behave the same: catch up when the log is loaded, set the dirty flag while
+  // a load runs, and restart a failed first load so the panel recovers when the connection is back.
+  function handleSyncTrigger(): void {
+    if (stopped || blockedBy404) return;
+    if (getLog()?.loaded) {
+      void ensureCatchUp();
+      return;
+    }
+    if (loadLatestInFlight !== null) {
+      latestDirty = true;
+      return;
+    }
+    if (loadStatus === 'error') void loadLatest();
+  }
+
   function handleFrame(frame: unknown): void {
     if (stopped) return;
     if (isReadyFrame(frame)) {
-      if (blockedBy404) return;
-      // The first `ready` while the initial load is still in flight must not cause a second load.
-      if (getLog()?.loaded) {
-        void ensureCatchUp();
-      }
+      handleSyncTrigger();
       return;
     }
     const created = parseMeetingMessageCreatedFrame(frame);
     if (created) {
       handleMessageCreated(created.message);
-    }
-  }
-
-  function handleResync(): void {
-    if (stopped || blockedBy404) return;
-    if (getLog()?.loaded) {
-      void ensureCatchUp();
-    } else if (loadLatestInFlight !== null) {
-      latestDirty = true;
     }
   }
 
@@ -501,7 +503,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       unsubFrame = ws.onFrame(handleFrame);
     }
     if (unsubResync === null) {
-      unsubResync = ws.onResync(handleResync);
+      unsubResync = ws.onResync(handleSyncTrigger);
     }
     if (unsubCache === null) {
       unsubCache = subscribeCacheEvents(notifyListeners);
