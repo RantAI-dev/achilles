@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from measure_recording_memory import read_cgroup_memory, read_container_states
 from measure_recording_metrics import (
     analyze_mp4_file,
     missing_criteria,
@@ -244,34 +245,49 @@ def cmd_sample_loop(args: argparse.Namespace) -> int:
             cg_dirs[name] = _find_cgroup_dir(cid)
 
     Path(args.swap_baseline).write_text(json.dumps(read_host_swap()), encoding="utf-8")
-    with open(args.output, "a", encoding="utf-8") as out_fh:
-        while not os.path.exists(args.stop_file):
-            entry: dict[str, Any] = {"ts": time.time(), "host_swap": read_host_swap(), "containers": {}}
-            fb_stats = _docker_stats_fallback([n for n in containers if not cg_dirs.get(n)])
-            for name in containers:
-                cg = cg_dirs.get(name)
-                if cg and os.path.exists(os.path.join(cg, "cpu.stat")):
+    first_sample = [True]
+
+    def collect(final: bool = False) -> dict[str, Any]:
+        entry: dict[str, Any] = {"ts": time.time(), "host_swap": read_host_swap(), "containers": {}}
+        if first_sample[0] or final:
+            entry["container_states"] = read_container_states(containers)
+        if final:
+            entry["final"] = True
+        fb_stats = _docker_stats_fallback([n for n in containers if not cg_dirs.get(n)])
+        for name in containers:
+            cg = cg_dirs.get(name)
+            if cg and os.path.exists(os.path.join(cg, "cpu.stat")):
+                try:
                     cpu_stat = _read_kv_file(os.path.join(cg, "cpu.stat"))
                     mem_cur = int(Path(os.path.join(cg, "memory.current")).read_text(encoding="utf-8").strip())
                     mem_stat = _read_kv_file(os.path.join(cg, "memory.stat"))
-                    swap_p = os.path.join(cg, "memory.swap.current")
-                    swap_cur = int(Path(swap_p).read_text(encoding="utf-8").strip()) if os.path.exists(swap_p) else 0
                     entry["containers"][name] = {
                         "mem_bytes": max(0, mem_cur - mem_stat.get("inactive_file", 0)),
                         "mem_current_bytes": mem_cur,
-                        "swap_bytes": swap_cur,
                         "usage_usec": cpu_stat.get("usage_usec", 0),
                         "nr_throttled": cpu_stat.get("nr_throttled", 0),
                         "throttled_usec": cpu_stat.get("throttled_usec", 0),
+                        **read_cgroup_memory(cg),
                     }
-                elif name in fb_stats:
-                    entry["containers"][name] = fb_stats[name]
+                except OSError:
+                    continue
+            elif name in fb_stats:
+                entry["containers"][name] = fb_stats[name]
+        return entry
+
+    with open(args.output, "a", encoding="utf-8") as out_fh:
+        while not os.path.exists(args.stop_file):
+            entry = collect()
+            first_sample[0] = False
             out_fh.write(json.dumps(entry) + "\n")
             out_fh.flush()
             for _ in range(int(args.interval * 2)):
                 if os.path.exists(args.stop_file):
                     break
                 time.sleep(0.5)
+        # Without this final sample (sampler died mid-run) stack_oom stays INCOMPLETE.
+        out_fh.write(json.dumps(collect(final=True)) + "\n")
+        out_fh.flush()
     return 0
 
 
@@ -387,6 +403,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     sample_summary = summarize_samples(args.samples, swap_base, meta.get("limits_mb", {}))
 
     report_data = {
+        "mode": meta.get("mode"),
         "packet_loss_pct": combined_loss,
         "sub_loss_str": f"{sub_loss:.2f}%" if sub_loss is not None else "n/a",
         "srv_loss_str": f"{srv_loss:.2f}%" if srv_loss is not None else "n/a",
@@ -406,6 +423,16 @@ def cmd_report(args: argparse.Namespace) -> int:
         "swap_pages_delta": sample_summary["swap_pages_delta"],
         "swap_used_delta_mb": sample_summary["swap_used_delta_mb"],
         "stack_swap_peak_mb": sample_summary["stack_swap_peak_mb"],
+        "stack_swap_by_container": sample_summary.get("stack_swap_by_container", {}),
+        "stack_swap_max_by_container": sample_summary.get("stack_swap_max_by_container", {}),
+        "stack_swap_max_all_zero": sample_summary.get("stack_swap_max_all_zero", False),
+        "stack_swap_max_mb": sample_summary.get("stack_swap_max_mb"),
+        "stack_oom_by_container": sample_summary.get("stack_oom_by_container", {}),
+        "container_states_start": sample_summary.get("container_states_start", {}),
+        "container_states_final": sample_summary.get("container_states_final", {}),
+        "expected_containers": sample_summary.get("expected_containers", []),
+        "oom_kills_total": sample_summary.get("oom_kills_total"),
+        "restarts_total": sample_summary.get("restarts_total"),
         "size_mb": mp4["size_mb"],
         "bitrate_kbps": mp4["bitrate_kbps"],
         "duration_s": mp4["duration_s"],
@@ -421,7 +448,10 @@ def cmd_report(args: argparse.Namespace) -> int:
     print(md)
     print()
     if verdict == "PASS":
-        print("Recommendation: PASS (stay on 4 CPU)")
+        if meta.get("mode") == "local":
+            print("Recommendation: PASS (local limits held; the staging run decides 4 or 8 CPU)")
+        else:
+            print("Recommendation: PASS (stay on 4 CPU)")
     elif verdict == "FAIL":
         print("Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)")
     else:

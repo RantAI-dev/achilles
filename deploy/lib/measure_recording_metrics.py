@@ -12,30 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-
-def read_host_swap() -> dict[str, int]:
-    """Read host swap pages (pswpin+pswpout) and swap used KiB from /proc."""
-    vmstat: dict[str, int] = {}
-    with open("/proc/vmstat", "r", encoding="utf-8") as fh:
-        for line in fh:
-            parts = line.strip().split()
-            if len(parts) >= 2:
-                try:
-                    vmstat[parts[0]] = int(parts[1])
-                except ValueError:
-                    pass
-    swap_total_kb = 0
-    swap_free_kb = 0
-    with open("/proc/meminfo", "r", encoding="utf-8") as fh:
-        for line in fh:
-            if line.startswith("SwapTotal:"):
-                swap_total_kb = int(line.split()[1])
-            elif line.startswith("SwapFree:"):
-                swap_free_kb = int(line.split()[1])
-    return {
-        "swap_pages": vmstat.get("pswpin", 0) + vmstat.get("pswpout", 0),
-        "swap_used_kb": max(0, swap_total_kb - swap_free_kb),
-    }
+from measure_recording_memory import oom_criterion, read_host_swap, swap_criterion
 
 
 def parse_prometheus_metrics(text: str) -> dict[str, Any]:
@@ -325,18 +302,33 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
     """Aggregate 5-second container & host swap samples into peak memory, CPU %, throttling, and swap delta."""
     lines = Path(samples_path).read_text(encoding="utf-8").splitlines() if samples_path and os.path.exists(samples_path) else []
     samples = [json.loads(line) for line in lines if line.strip()]
+    expected = set(limits_mb.keys())
     if not samples:
         # No samples were collected (e.g. target mode): swap was not measured, not zero.
         return {
             "peak_stack_gb": 0.0,
             "stack_swap_peak_mb": None,
+            "stack_swap_by_container": {},
+            "stack_swap_max_by_container": {},
+            "stack_swap_max_all_zero": False,
+            "stack_swap_max_mb": None,
+            "stack_oom_by_container": {},
+            "container_states_start": {},
+            "container_states_final": {},
+            "expected_containers": sorted(expected),
+            "oom_kills_total": None,
+            "restarts_total": None,
             "swap_used_delta_mb": None,
             "swap_pages_delta": None,
             "containers": {},
         }
     peak_stack_bytes = 0
-    peak_stack_swap_bytes = 0
-    has_cgroup_swap = False
+    swap_by: dict[str, int] = {}
+    swap_max_by: dict[str, int] = {}
+    oom_by: dict[str, int] = {}
+    states_start: dict[str, Any] = {}
+    states_final: dict[str, Any] = {}
+    have_start = have_final = False
     max_swap_used_kb = swap_baseline.get("swap_used_kb", 0)
     last_swap_pages = swap_baseline.get("swap_pages", 0)
     per_ctr: dict[str, dict[str, Any]] = {}
@@ -351,14 +343,21 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
         hs = s.get("host_swap", {})
         max_swap_used_kb = max(max_swap_used_kb, int(hs.get("swap_used_kb", 0)))
         last_swap_pages = max(last_swap_pages, int(hs.get("swap_pages", 0)))
+        if not have_start and isinstance(s.get("container_states"), dict):
+            states_start, have_start = s["container_states"], True
+        if s.get("final") is True and isinstance(s.get("container_states"), dict):
+            states_final, have_final = s["container_states"], True
         stack_sum = 0
-        stack_swap_sum = 0
         for name, c in s.get("containers", {}).items():
             mem_b = int(c.get("mem_bytes", 0))
             stack_sum += mem_b
-            if "swap_bytes" in c:
-                has_cgroup_swap = True
-                stack_swap_sum += int(c.get("swap_bytes", 0))
+            swap_seen = [int(c[k]) for k in ("swap_peak_bytes", "swap_bytes") if k in c]
+            if swap_seen:
+                swap_by[name] = max(swap_by.get(name, 0), max(swap_seen))
+            if "swap_max_bytes" in c:
+                swap_max_by[name] = int(c["swap_max_bytes"])
+            if "oom" in c or "oom_kill" in c:
+                oom_by[name] = max(oom_by.get(name, 0), int(c.get("oom", 0)) + int(c.get("oom_kill", 0)))
             rec = per_ctr.setdefault(name, {
                 "peak_mem_bytes": 0, "cpu_samples": [], "limit_mb": limits_mb.get(name, 0),
                 "throttled_periods": 0, "throttled_ms": 0.0,
@@ -376,7 +375,6 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
             elif "cpu_pct" in c:
                 rec["cpu_samples"].append(float(c["cpu_pct"]))
         peak_stack_bytes = max(peak_stack_bytes, stack_sum)
-        peak_stack_swap_bytes = max(peak_stack_swap_bytes, stack_swap_sum)
         prev_ts = ts
 
     for name, rec in per_ctr.items():
@@ -387,9 +385,29 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
         rec["avg_cpu_pct"] = (sum(samples_cpu) / len(samples_cpu)) if samples_cpu else 0.0
         rec["peak_cpu_pct"] = max(samples_cpu) if samples_cpu else 0.0
 
+    if any(v > 0 for v in swap_by.values()):
+        stack_swap_mb: float | None = sum(swap_by.values()) / (1024.0**2)
+    elif expected and expected.issubset(swap_by.keys()):
+        stack_swap_mb = 0.0
+    else:
+        stack_swap_mb = None
+    finite_caps = [v for v in swap_max_by.values() if v >= 0]
+    restarts = None
+    if have_start and have_final:
+        restarts = sum(1 for n, st in states_final.items() if n in states_start and st.get("started_at") != states_start[n].get("started_at"))
     return {
         "peak_stack_gb": peak_stack_bytes / (1024.0**3),
-        "stack_swap_peak_mb": (peak_stack_swap_bytes / (1024.0**2)) if has_cgroup_swap else None,
+        "stack_swap_peak_mb": stack_swap_mb,
+        "stack_swap_by_container": swap_by,
+        "stack_swap_max_by_container": swap_max_by,
+        "stack_swap_max_all_zero": bool(expected) and expected.issubset(swap_max_by.keys()) and all(swap_max_by[n] == 0 for n in expected),
+        "stack_swap_max_mb": (max(finite_caps) / (1024.0**2)) if finite_caps else None,
+        "stack_oom_by_container": oom_by,
+        "container_states_start": states_start,
+        "container_states_final": states_final,
+        "expected_containers": sorted(expected),
+        "oom_kills_total": sum(oom_by.values()) if oom_by else None,
+        "restarts_total": restarts,
         "swap_used_delta_mb": max(0.0, (max_swap_used_kb - swap_baseline.get("swap_used_kb", 0)) / 1024.0),
         "swap_pages_delta": max(0, last_swap_pages - swap_baseline.get("swap_pages", 0)),
         "containers": per_ctr,
@@ -404,6 +422,7 @@ REQUIRED_CRITERIA = (
     "api_p99",
     "peak_stack_memory",
     "swap_delta",
+    "stack_oom",
     "range_206",
 )
 
@@ -418,9 +437,6 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
     api_p99 = data.get("api_p99_ms")
     api_errors = int(data.get("api_errors") or 0)
     peak_mem_gb = data.get("peak_stack_gb")
-    swap_pages = data.get("swap_pages_delta")
-    swap_mb = data.get("swap_used_delta_mb")
-    stack_swap_mb = data.get("stack_swap_peak_mb")
     range_206 = data.get("range_206")
 
     if api_errors > 0:
@@ -433,17 +449,6 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
     # An audio error (no stream / silencedetect failed) fails; None without an error is unmeasured.
     audio_pass: bool | None = False if audio_error else (None if audio_gaps is None else audio_gaps == 0)
 
-    # With cgroup swap data the stack's own swap decides; host-wide page counters alone do not.
-    swap_pass: bool | None
-    if stack_swap_mb is None and (swap_mb is None or swap_pages is None):
-        swap_pass = None
-    elif swap_mb is None:
-        swap_pass = None
-    elif stack_swap_mb is not None:
-        swap_pass = stack_swap_mb == 0.0 and swap_mb <= 0.0
-    else:
-        swap_pass = swap_pages == 0 and swap_mb <= 0.0
-
     return {
         "packet_loss": None if pkt_loss is None else pkt_loss <= 1.0,
         "p95_jitter": None if jitter_ms is None else jitter_ms <= 30.0,
@@ -451,7 +456,8 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
         "audio_gaps": audio_pass,
         "api_p99": api_pass,
         "peak_stack_memory": None if peak_mem_gb is None else peak_mem_gb < 6.5,
-        "swap_delta": swap_pass,
+        "swap_delta": swap_criterion(data),
+        "stack_oom": oom_criterion(data),
         "range_206": None if range_206 is None else bool(range_206),
     }
 
@@ -492,12 +498,39 @@ def render_report(data: dict[str, Any]) -> tuple[str, str]:
         return "N/A" if cond is None else ("PASS" if cond else "FAIL")
 
     pages_txt = "n/a" if swap_pages is None else str(swap_pages)
-    if swap_mb is None or (stack_swap_mb is None and swap_pages is None):
+    mode = data.get("mode")
+    if mode == "local":
+        if stack_swap_mb is None:
+            swp_label = "N/A"
+        elif data.get("stack_swap_max_all_zero"):
+            swp_label = f"stack {stack_swap_mb:.1f} MiB (container swap off)"
+        else:
+            caps = data.get("stack_swap_max_by_container") or {}
+            if caps and any(v == -1 for v in caps.values()):
+                cap_txt = " (swap cap unlimited)"
+            elif caps:
+                cap_txt = f" (swap cap {max(caps.values()) / (1024.0**2):.1f} MiB)"
+            elif data.get("stack_swap_max_mb") is not None:
+                cap_txt = f" (swap cap {float(data['stack_swap_max_mb']):.1f} MiB)"
+            else:
+                cap_txt = ""
+            swp_label = f"stack {stack_swap_mb:.1f} MiB{cap_txt}"
+    elif swap_mb is None and stack_swap_mb is None:
         swp_label = "N/A"
-    elif stack_swap_mb is not None:
+    elif stack_swap_mb is not None and swap_mb is not None:
         swp_label = f"stack {stack_swap_mb:.1f} MiB (host +{swap_mb:.1f} MiB, {pages_txt} pages)"
+    elif stack_swap_mb is not None:
+        swp_label = f"stack {stack_swap_mb:.1f} MiB (host N/A)"
     else:
         swp_label = f"{swap_mb:.1f} MiB ({pages_txt} pages)"
+    oom_by = data.get("stack_oom_by_container") or {}
+    kills = sum(oom_by.values()) if oom_by else data.get("oom_kills_total")
+    restarts = data.get("restarts_total")
+    starts, finals = data.get("container_states_start") or {}, data.get("container_states_final") or {}
+    if restarts is None and starts and finals:
+        restarts = sum(1 for n, st in finals.items() if n in starts and st.get("started_at") != starts[n].get("started_at"))
+    oom_label = "N/A" if kills is None and restarts is None else f"{'N/A' if kills is None else kills} kills / {'N/A' if restarts is None else restarts} restarts"
+    host_label = "N/A" if swap_mb is None or swap_pages is None else f"+{swap_mb:.1f} MiB, {swap_pages} pages (shared machine, other work included)"
 
     if audio_error:
         audio_txt = f"error: {audio_error}"
@@ -522,10 +555,13 @@ def render_report(data: dict[str, Any]) -> tuple[str, str]:
         ("API p99", api_txt, "<= 250 ms, 0 errors", pf(crit["api_p99"])),
         ("Peak stack memory", f"{peak_mem_gb:.2f} GB (cap {data.get('stack_mem_gb', 8)} GB)" if peak_mem_gb is not None else "N/A", "< 6.5 GB", pf(crit["peak_stack_memory"])),
         ("Swap delta", swp_label, "0", pf(crit["swap_delta"])),
+        ("OOM kills / restarts", oom_label, "0", pf(crit["stack_oom"])),
         ("MP4 size & bitrate", f"{data.get('size_mb', 0.0):.2f} MB / {data.get('bitrate_kbps', 0.0):.0f} kbps ({data.get('duration_s', 0.0):.1f}s)", "info", "INFO"),
         ("Stop+upload / hash+backup time", f"stop+upload {data.get('stop_upload_s', 0.0):.1f}s / hash {data.get('hash_s', 0.0):.1f}s / backup {data.get('backup_s', 0.0):.1f}s ({'ok' if backup_ok else 'skipped' if backup_ok is None else 'FAIL'})", "info", "INFO" if backup_ok in (True, None) else "FAIL"),
         ("Range 206 / faststart", f"HTTP 206={r206_txt} / moov-first={'yes' if faststart else 'no'}", "206=yes (faststart info)", pf(crit["range_206"])),
     ]
+    if mode == "local":
+        rows.insert(8, ("Host swap", host_label, "info", "INFO"))
 
     lines = ["| Metric | Measured | Limit | Status |", "|---|---|---|---|"]
     for m, val, lim, st in rows:

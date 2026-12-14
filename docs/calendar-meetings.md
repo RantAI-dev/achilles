@@ -447,11 +447,21 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   screen stream was exercised in a post-fix 10-minute local run. That run passed the six media, API,
   and peak-memory thresholds (0.02% packet loss, 9.63 ms p95 jitter, 0% dropped frames,
   0 silencedetect audio gaps, 101.4 ms API p99, 0.88 GB peak stack memory), but the script's overall
-  verdict was `FAIL` because host-wide swap grew by +33.5 MiB on the shared dev machine. The stack
-  containers run with `--memory-swap` equal to `--memory`, so container swap is disabled by
-  configuration and the 0.0 MiB stack swap does not prove host memory headroom. Audio timestamp gaps
-  and swap must be re-verified in the clean 60-minute local run and the dedicated staging run, which
-  remain pending.
+  verdict was `FAIL` because host-wide swap grew by +33.5 MiB on the shared dev machine. That run
+  recorded neither OOM counters nor audio PTS gaps, so it stays `FAIL` under the rule in effect
+  when it ran and is not re-scored as a pass under the rule below. The stack containers run with
+  `--memory-swap` equal to `--memory`, so container swap is disabled by configuration and
+  exhaustion surfaces as an OOM kill. The measuring script therefore judges swap and OOM by mode.
+  In local mode every stack container must show zero container swap (cgroup peak and current) with
+  no OOM kill or restart (`oom` and `oom_kill` counters plus running and `started_at` compared
+  between the first and final samples); host swap is reported as info only, because the dev
+  machine is shared and other work can swap without the stack doing so. On the dedicated staging
+  VM (target mode, the strict default when no mode is given) the same container checks apply and
+  host swap must not grow either. The trade-off is honest: a local pass cannot prove host-wide
+  memory headroom, and with swap off an OOM kill arrives later than swapping would, so local
+  results only show the local limits held and the staging run decides 4 or 8 CPU. Audio timestamp
+  gaps and swap must be re-verified in the clean 60-minute local run and the dedicated staging
+  run, which remain pending.
 - **The meeting wins.** One recording at a time per machine, enforced by the database rather than by
   Egress. The Egress container has a CPU limit, low CPU weight (`cpu_shares`), and a memory limit, and
   its config matches those bounds; the measured defaults are a container limit of 2.5 CPUs with
@@ -539,15 +549,18 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   1080p scrolling shared screen, speaker changes, light API traffic, and a second 4-person meeting for
   the final 20 minutes; stop and hash while `backup.sh` runs. Stay on 4 CPU when packet loss is at
   most 1%, p95 jitter is at most 30 ms, dropped frames are at most 2%, audible audio gaps equal 0, API
-  p99 is at most 250 ms, and total memory stays under 6.5 GB with zero swap (container throttling is
-  recorded to explain any failure); otherwise move to 8 CPU. Status: the post-fix 10-minute local run
-  (continuous 1080p screen stream) passed the six media, API, and peak-memory thresholds (0.02% packet
-  loss, 9.63 ms p95 jitter, 0% dropped frames, 0 silencedetect audio gaps, 101.4 ms API p99,
-  0.88 GB peak stack memory), while the script's overall verdict was `FAIL` due to a +33.5 MiB
-  host-wide swap delta on the shared dev machine. The stack containers run with `--memory-swap` equal
-  to `--memory`, so container swap is disabled by configuration rather than proving host memory
-  headroom; audio timestamp gaps and swap must be re-verified in the clean 60-minute local run and
-  the dedicated staging run.
+  p99 is at most 250 ms, and total memory stays under 6.5 GB with zero container swap and no OOM
+  kill or restart; on the dedicated staging VM, host swap must not grow either (container
+  throttling is recorded to explain any failure); otherwise move to 8 CPU. Status: the post-fix
+  10-minute local run (continuous 1080p screen stream) passed the six media, API, and peak-memory
+  thresholds (0.02% packet loss, 9.63 ms p95 jitter, 0% dropped frames, 0 silencedetect audio gaps,
+  101.4 ms API p99, 0.88 GB peak stack memory), while the script's overall verdict was `FAIL` due
+  to a +33.5 MiB host-wide swap delta on the shared dev machine under the rule then in effect;
+  that run recorded neither OOM counters nor audio PTS gaps, so it is not re-scored under the
+  local rule. The stack containers run with `--memory-swap` equal to `--memory`, so container
+  swap is disabled by configuration and exhaustion surfaces as an OOM kill; audio timestamp gaps
+  and swap must be re-verified in the clean 60-minute local run and the dedicated staging run,
+  which decides 4 or 8 CPU.
 
 ## Staging
 

@@ -154,6 +154,7 @@ PERL
 
 start_local_stack() {
   local cfg="$WORKDIR/cfg"
+  # Swap stays off on purpose (--memory-swap equals --memory): exhaustion surfaces as an OOM kill, which stack_oom fails on.
   log "starting isolated local stack (${PREFIX}, cpuset=${STACK_CPUSET}, mem cap=${STACK_MEM_GB}GB)..."
   docker network create "$NET_NAME" >/dev/null
 

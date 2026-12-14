@@ -232,22 +232,35 @@ with mp4_slow.open("wb") as fh:
 assert m.check_mp4_faststart(str(mp4_slow))["faststart"] is False
 
 # 5. Samples aggregation & Markdown table pass/fail evaluation
+clean = {"swap_peak_bytes": 0, "swap_bytes": 0, "swap_max_bytes": 0, "oom": 0, "oom_kill": 0}
+states = {n: {"running": True, "oom_killed": False, "started_at": "2026-01-01T00:00:00Z"} for n in ("c-pg", "c-eg")}
 samples_file = tmp / "samples.jsonl"
 samples = [
     {
         "ts": 100.0,
         "host_swap": {"swap_pages": 10, "swap_used_kb": 0},
+        "container_states": states,
         "containers": {
-            "c-pg": {"mem_bytes": 200 * 1024**2, "usage_usec": 1_000_000, "nr_throttled": 1, "throttled_usec": 5_000},
-            "c-eg": {"mem_bytes": 1000 * 1024**2, "usage_usec": 2_000_000, "nr_throttled": 2, "throttled_usec": 10_000},
+            "c-pg": {"mem_bytes": 200 * 1024**2, "usage_usec": 1_000_000, "nr_throttled": 1, "throttled_usec": 5_000, **clean},
+            "c-eg": {"mem_bytes": 1000 * 1024**2, "usage_usec": 2_000_000, "nr_throttled": 2, "throttled_usec": 10_000, **clean},
         },
     },
     {
         "ts": 105.0,
         "host_swap": {"swap_pages": 10, "swap_used_kb": 0},
         "containers": {
-            "c-pg": {"mem_bytes": 256 * 1024**2, "usage_usec": 1_500_000, "nr_throttled": 1, "throttled_usec": 5_000},
-            "c-eg": {"mem_bytes": 1280 * 1024**2, "usage_usec": 9_500_000, "nr_throttled": 5, "throttled_usec": 45_000},
+            "c-pg": {"mem_bytes": 256 * 1024**2, "usage_usec": 1_500_000, "nr_throttled": 1, "throttled_usec": 5_000, **clean},
+            "c-eg": {"mem_bytes": 1280 * 1024**2, "usage_usec": 9_500_000, "nr_throttled": 5, "throttled_usec": 45_000, **clean},
+        },
+    },
+    {
+        "ts": 110.0,
+        "host_swap": {"swap_pages": 10, "swap_used_kb": 0},
+        "final": True,
+        "container_states": states,
+        "containers": {
+            "c-pg": {"mem_bytes": 200 * 1024**2, **clean},
+            "c-eg": {"mem_bytes": 1000 * 1024**2, **clean},
         },
     },
 ]
@@ -257,24 +270,37 @@ assert abs(summary["peak_stack_gb"] - (1536 * 1024**2) / (1024**3)) < 1e-6
 assert summary["containers"]["c-eg"]["throttled_periods"] == 3
 assert abs(summary["containers"]["c-eg"]["throttled_ms"] - 35.0) < 1e-6
 assert abs(summary["containers"]["c-eg"]["avg_cpu_pct"] - 150.0) < 1e-6
+assert summary["stack_swap_by_container"] == {"c-pg": 0, "c-eg": 0} and summary["stack_swap_peak_mb"] == 0.0
+assert summary["stack_oom_by_container"] == {"c-pg": 0, "c-eg": 0} and summary["stack_swap_max_all_zero"] is True
+assert summary["container_states_final"] == summary["container_states_start"] and summary["expected_containers"] == ["c-eg", "c-pg"]
 
 base_data = {
+    "mode": "local",
     "packet_loss_pct": 0.25, "sub_loss_str": "0.25%", "srv_loss_str": "0.10%",
     "p95_jitter_ms": 12.4, "dropped_pct": 0.5, "dropped_frames": 1, "actual_frames": 200,
     "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
     "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
     "peak_stack_gb": 2.8, "stack_mem_gb": 8,
     "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+    "stack_swap_peak_mb": summary["stack_swap_peak_mb"],
+    "stack_swap_by_container": summary["stack_swap_by_container"],
+    "stack_swap_max_by_container": summary["stack_swap_max_by_container"],
+    "stack_swap_max_all_zero": summary["stack_swap_max_all_zero"],
+    "stack_oom_by_container": summary["stack_oom_by_container"],
+    "container_states_start": summary["container_states_start"],
+    "container_states_final": summary["container_states_final"],
+    "expected_containers": summary["expected_containers"],
     "size_mb": 12.3, "bitrate_kbps": 1510.0, "duration_s": 60.0,
     "stop_upload_s": 1.8, "hash_s": 0.3, "backup_s": 2.4, "backup_ok": True,
     "range_206": True, "faststart": True, "containers": summary["containers"],
 }
 md_pass, verdict_pass = m.render_report(base_data)
 assert verdict_pass == "PASS", md_pass
-for expected in ("| Packet loss |", "| p95 jitter |", "| Dropped frames |", "| Audio gaps (>=100ms) |", "| API p99 |", "| Peak stack memory |", "| Swap delta |", "| **TOTAL** |"):
+for expected in ("| Packet loss |", "| p95 jitter |", "| Dropped frames |", "| Audio gaps (>=100ms) |", "| API p99 |", "| Peak stack memory |", "| Swap delta |", "| OOM kills / restarts |", "| Host swap |", "| **TOTAL** |"):
     assert expected in md_pass, f"missing {expected}"
 
-fail_data = dict(base_data, p95_jitter_ms=34.5, peak_stack_gb=6.9, swap_pages_delta=4, audio_gap_count=1)
+fail_data = dict(base_data, p95_jitter_ms=34.5, peak_stack_gb=6.9, swap_pages_delta=4, audio_gap_count=1,
+                 stack_swap_peak_mb=4.5, stack_swap_by_container={"c-pg": 0, "c-eg": 4718592})
 md_fail, verdict_fail = m.render_report(fail_data)
 assert verdict_fail == "FAIL"
 assert md_fail.count("| FAIL |") >= 4, md_fail
@@ -292,30 +318,41 @@ import measure_recording_metrics as m
 
 tmp = Path(sys.argv[1])
 
-# Every other required criterion passes, so only the swap criterion decides each verdict.
+# Every other required criterion passes, so only swap/OOM decide each verdict.
 def passing(**overrides):
+    state = {"running": True, "oom_killed": False, "started_at": "2026-01-01T00:00:00Z"}
     data = {
+        "mode": "local",
         "packet_loss_pct": 0.1, "sub_loss_str": "0.10%", "srv_loss_str": "n/a",
         "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "dropped_frames": 0, "actual_frames": 1200,
         "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
         "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
         "peak_stack_gb": 2.8, "stack_mem_gb": 8,
-        "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "swap_pages_delta": 0, "swap_used_delta_mb": 0.0, "stack_swap_peak_mb": 0.0,
+        "stack_swap_by_container": {"c-eg": 0}, "stack_swap_max_by_container": {"c-eg": 0},
+        "stack_swap_max_all_zero": True, "expected_containers": ["c-eg"],
+        "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": dict(state)}, "container_states_final": {"c-eg": dict(state)},
         "range_206": True, "backup_ok": True,
     }
     data.update(overrides)
     return data
 
-# With cgroup swap data available, the stack's own swap decides the pass: host-wide
-# page counters (pswpin+pswpout) moving without the stack swapping must not fail it.
-ok = m.render_report(passing(stack_swap_peak_mb=0.0, swap_pages_delta=1234, swap_used_delta_mb=0.0))
+# Local mode: container swap decides; host pages moving on the shared machine is INFO only.
+ok = m.render_report(passing(swap_pages_delta=1234, swap_used_delta_mb=0.0))
 assert ok[1] == "PASS", ok[0]
-assert "| Swap delta |" in ok[0], ok[0]
-assert "stack 0.0 MiB (host +0.0 MiB, 1234 pages)" in ok[0], ok[0]
+assert "stack 0.0 MiB (container swap off)" in ok[0], ok[0]
+assert "| Host swap | +0.0 MiB, 1234 pages (shared machine, other work included) | info | INFO |" in ok[0], ok[0]
 assert "| FAIL |" not in ok[0], ok[0]
 
+# Target/omitted mode is strict by default: host swap growth fails the same data.
+for strict in (passing(mode="target", swap_pages_delta=1234), {k: v for k, v in passing(swap_pages_delta=1234).items() if k != "mode"}):
+    md_strict, verdict_strict = m.render_report(strict)
+    assert verdict_strict == "FAIL", md_strict
+    assert md_strict.count("| FAIL |") == 1, md_strict
+
 # Stack swap above zero fails the run even with no host-wide swap movement.
-bad = m.render_report(passing(stack_swap_peak_mb=4.5, swap_pages_delta=0, swap_used_delta_mb=0.0))
+bad = m.render_report(passing(stack_swap_peak_mb=4.5, stack_swap_by_container={"c-eg": 4718592}))
 assert bad[1] == "FAIL", bad[0]
 assert bad[0].count("| FAIL |") == 1, bad[0]
 
@@ -331,12 +368,11 @@ for summary in (
     assert summary["swap_pages_delta"] is None, summary
     assert summary["stack_swap_peak_mb"] is None, summary
 
-md_empty, verdict_empty = m.render_report(passing(
-    swap_pages_delta=None, swap_used_delta_mb=None, stack_swap_peak_mb=None))
+unmeasured = dict(swap_pages_delta=None, swap_used_delta_mb=None, stack_swap_peak_mb=None, stack_swap_by_container={})
+md_empty, verdict_empty = m.render_report(passing(**unmeasured))
 assert verdict_empty == "INCOMPLETE", md_empty
 assert "| Swap delta | N/A | 0 | N/A |" in md_empty, md_empty
-assert "swap_delta" in m.missing_criteria(passing(
-    swap_pages_delta=None, swap_used_delta_mb=None, stack_swap_peak_mb=None))
+assert "swap_delta" in m.missing_criteria(passing(**unmeasured))
 PY
   assert_eq "$rc" "0" "swap criterion unit test"
 }
@@ -346,7 +382,7 @@ case_verdict_never_pass_when_unmeasured() {
   PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
 import measure_recording_metrics as m
 
-REQUIRED = ["packet_loss", "p95_jitter", "dropped_frames", "audio_gaps", "api_p99", "peak_stack_memory", "swap_delta", "range_206"]
+REQUIRED = ["packet_loss", "p95_jitter", "dropped_frames", "audio_gaps", "api_p99", "peak_stack_memory", "swap_delta", "stack_oom", "range_206"]
 
 # Nothing measured: the verdict is INCOMPLETE, never PASS, and every criterion is named as missing.
 md, verdict = m.render_report({})
@@ -410,6 +446,11 @@ def passing(**overrides):
         "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "dropped_frames": 0,
         "actual_frames": 1200, "audio_gap_count": 0, "api_p50_ms": 5.0, "api_p95_ms": 15.0,
         "api_p99_ms": 42.0, "peak_stack_gb": 2.8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "mode": "local", "stack_swap_peak_mb": 0.0, "stack_swap_by_container": {"c-eg": 0},
+        "stack_swap_max_by_container": {"c-eg": 0}, "stack_swap_max_all_zero": True, "expected_containers": ["c-eg"],
+        "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
         "range_206": True, "backup_ok": True,
     }
     data.update(overrides)
@@ -454,8 +495,13 @@ livekit_packet_loss_total{direction="incoming"} 0
 livekit_packet_total{direction="incoming"} 1000
 """
 LOADTEST = "│ Total  │ 2/2    │ 1.2Mbps │ 0 (0%)          │ 0     │\n"
-SAMPLE = {"ts": 100.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0},
-          "containers": {"c-eg": {"mem_bytes": 1024**3, "usage_usec": 1000, "nr_throttled": 0, "throttled_usec": 0}}}
+CLEAN_CTR = {"mem_bytes": 1024**3, "swap_peak_bytes": 0, "swap_bytes": 0, "swap_max_bytes": 0, "oom": 0, "oom_kill": 0}
+STATE = {"c-eg": {"running": True, "oom_killed": False, "started_at": "2026-01-01T00:00:00Z"}}
+HOST_SWAP = {"swap_pages": 8602, "swap_used_kb": 34304}
+SAMPLE = {"ts": 100.0, "host_swap": HOST_SWAP, "container_states": STATE,
+          "containers": {"c-eg": {**CLEAN_CTR, "usage_usec": 1000, "nr_throttled": 0, "throttled_usec": 0}}}
+FINAL_SAMPLE = {"ts": 105.0, "host_swap": HOST_SWAP, "final": True, "container_states": STATE,
+                "containers": {"c-eg": dict(CLEAN_CTR)}}
 
 def run(name, *, prom, containers, api_errors):
     d = tmp / name
@@ -469,7 +515,7 @@ def run(name, *, prom, containers, api_errors):
                                "dropped_frames": 0, "dropped_pct": 0.0, "audio_gap_count": 0,
                                "audio_max_gap_ms": 0.0, "faststart": True, "boxes": []}))
     samples = d / "samples.jsonl"
-    samples.write_text(json.dumps(SAMPLE) + "\n" if containers else "")
+    samples.write_text(json.dumps(SAMPLE) + "\n" + json.dumps(FINAL_SAMPLE) + "\n" if containers else "")
     swap = d / "swap.json"
     swap.write_text(json.dumps({"swap_pages": 0, "swap_used_kb": 0}))
     lat = d / "lat.txt"
@@ -489,14 +535,16 @@ def run(name, *, prom, containers, api_errors):
     return buf.getvalue().strip().splitlines()
 
 lines = run("pass", prom=True, containers=True, api_errors=0)
-assert lines[-1] == "Recommendation: PASS (stay on 4 CPU)", lines[-1]
+assert lines[-1] == "Recommendation: PASS (local limits held; the staging run decides 4 or 8 CPU)", lines[-1]
+assert any("| Host swap | +33.5 MiB, 8602 pages (shared machine, other work included) | info | INFO |" in line for line in lines), lines
+assert any("stack 0.0 MiB (container swap off)" in line for line in lines), lines
 
 lines = run("fail", prom=True, containers=True, api_errors=2)
 assert lines[-1] == "Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)", lines[-1]
 assert any("(errors: 2)" in line for line in lines), lines
 
 lines = run("incomplete", prom=False, containers=False, api_errors=0)
-assert lines[-1] == ("Recommendation: INCOMPLETE (missing metrics: p95_jitter, peak_stack_memory, swap_delta; "
+assert lines[-1] == ("Recommendation: INCOMPLETE (missing metrics: p95_jitter, peak_stack_memory, swap_delta, stack_oom; "
                      "cannot claim PASS)"), lines[-1]
 assert any("| Swap delta | N/A | 0 | N/A |" in line for line in lines), lines
 PY
@@ -748,6 +796,11 @@ def passing(**overrides):
         "actual_frames": 1200, "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
         "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
         "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "mode": "local", "stack_swap_peak_mb": 0.0, "stack_swap_by_container": {"c-eg": 0},
+        "stack_swap_max_by_container": {"c-eg": 0}, "stack_swap_max_all_zero": True, "expected_containers": ["c-eg"],
+        "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
         "range_206": True, "backup_ok": True,
     }
     data.update(overrides)
@@ -985,6 +1038,109 @@ PY
   assert_eq "$rc" "0" "audio timestamp gaps counted"
 }
 
+case_swap_oom_rules() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import json
+import sys
+from pathlib import Path
+
+import measure_recording_memory as mem
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+NAMES = ["c-a", "c-b"]
+def st(**kw):
+    return {"running": True, "oom_killed": False, "started_at": "T0", **kw}
+def clean(**over):
+    data = {
+        "mode": "local", "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0,
+        "dropped_frames": 0, "actual_frames": 1200, "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0, "peak_stack_gb": 2.8, "stack_mem_gb": 8,
+        "swap_pages_delta": 0, "swap_used_delta_mb": 0.0, "stack_swap_peak_mb": 0.0,
+        "stack_swap_by_container": {n: 0 for n in NAMES}, "stack_swap_max_by_container": {n: 0 for n in NAMES},
+        "stack_swap_max_all_zero": True, "expected_containers": list(NAMES),
+        "stack_oom_by_container": {n: 0 for n in NAMES},
+        "container_states_start": {n: st() for n in NAMES}, "container_states_final": {n: st() for n in NAMES},
+        "range_206": True, "backup_ok": True,
+    }
+    data.update(over)
+    return data
+
+# Pure helpers: observed swap/OOM fails first, incomplete coverage is None.
+assert mem.stack_swap_pass({"c-a": 1}, {"c-a", "c-b"}) is False
+assert mem.stack_swap_pass({"c-a": 0}, {"c-a", "c-b"}) is None
+assert mem.stack_oom_pass({"c-a": 0}, {"c-a": st()}, {"c-a": st(oom_killed=True)}, {"c-a"}) is False
+
+# 1. Local PASS with host swap on the shared machine (recommendation covered by report case).
+md1, v1 = m.render_report(clean(swap_used_delta_mb=33.5, swap_pages_delta=8602))
+assert v1 == "PASS", md1
+assert "| Host swap | +33.5 MiB, 8602 pages (shared machine, other work included) | info | INFO |" in md1, md1
+assert "| Swap delta | stack 0.0 MiB (container swap off) | 0 | PASS |" in md1, md1
+assert "| OOM kills / restarts | 0 kills / 0 restarts | 0 | PASS |" in md1, md1
+
+# 2. Same data strict (target or omitted mode) fails on host swap.
+for strict in (clean(mode="target", swap_used_delta_mb=33.5, swap_pages_delta=8602),
+               {k: v for k, v in clean(swap_used_delta_mb=33.5, swap_pages_delta=8602).items() if k != "mode"}):
+    assert m.render_report(strict)[1] == "FAIL", strict.get("mode")
+
+# 3. swap_peak above zero fails even after current swap returns to zero.
+zero = {"swap_peak_bytes": 0, "swap_bytes": 0, "swap_max_bytes": 0, "oom": 0, "oom_kill": 0}
+peak = {**zero, "swap_peak_bytes": 5 * 1024**2}
+rows = [
+    {"ts": 1.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0}, "container_states": {n: st() for n in NAMES},
+     "containers": {"c-a": peak, "c-b": zero}},
+    {"ts": 2.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0}, "final": True, "container_states": {n: st() for n in NAMES},
+     "containers": {"c-a": zero, "c-b": zero}},
+]
+peak_file = tmp / "peak-samples.jsonl"
+peak_file.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+summ = m.summarize_samples(str(peak_file), {"swap_pages": 0, "swap_used_kb": 0}, {"c-a": 100, "c-b": 100})
+assert summ["stack_swap_by_container"]["c-a"] == 5 * 1024**2, summ
+from_summ = clean(stack_swap_peak_mb=summ["stack_swap_peak_mb"], stack_swap_by_container=summ["stack_swap_by_container"],
+                  stack_swap_max_by_container=summ["stack_swap_max_by_container"],
+                  stack_swap_max_all_zero=summ["stack_swap_max_all_zero"], stack_oom_by_container=summ["stack_oom_by_container"],
+                  container_states_start=summ["container_states_start"], container_states_final=summ["container_states_final"],
+                  expected_containers=summ["expected_containers"])
+assert m.render_report(from_summ)[1] == "FAIL", from_summ
+
+# 4. One of two expected containers missing swap data is INCOMPLETE.
+assert m.render_report(clean(stack_swap_by_container={"c-a": 0}, stack_swap_peak_mb=None))[1] == "INCOMPLETE"
+assert "swap_delta" in m.missing_criteria(clean(stack_swap_by_container={"c-a": 0}, stack_swap_peak_mb=None))
+
+# 5. Swap above zero beside a missing container is FAIL, not INCOMPLETE.
+assert m.render_report(clean(stack_swap_by_container={"c-a": 5 * 1024**2}, stack_swap_peak_mb=5.0))[1] == "FAIL"
+
+# 6. An OOM kill fails even while the container is still running.
+md6, v6 = m.render_report(clean(stack_oom_by_container={"c-a": 1, "c-b": 0}))
+assert v6 == "FAIL", md6
+assert "| OOM kills / restarts | 1 kills / 0 restarts | 0 | FAIL |" in md6, md6
+
+# 7. A restart (started_at change) or a stopped final container fails.
+restarted = {n: st() for n in NAMES}; restarted["c-a"] = st(started_at="T1")
+assert m.render_report(clean(container_states_final=restarted))[1] == "FAIL"
+stopped = {n: st() for n in NAMES}; stopped["c-b"] = st(running=False)
+assert m.render_report(clean(container_states_final=stopped))[1] == "FAIL"
+
+# 8. Missing final container states (sampler died mid-run) is INCOMPLETE.
+assert m.render_report(clean(container_states_final={}))[1] == "INCOMPLETE"
+assert "stack_oom" in m.missing_criteria(clean(container_states_final={}))
+
+# 9. Missing cgroup swap files omit keys instead of defaulting to zero.
+assert mem.read_container_states([]) == {}
+cg = tmp / "cg"; cg.mkdir()
+assert mem.read_cgroup_memory(str(cg)) == {}
+(cg / "memory.swap.peak").write_text("1048576\n", encoding="utf-8")
+(cg / "memory.swap.current").write_text("0\n", encoding="utf-8")
+(cg / "memory.swap.max").write_text("max\n", encoding="utf-8")
+(cg / "memory.events").write_text("oom 0\nmax 7\noom_kill 1\nlow 0\n", encoding="utf-8")
+assert mem.read_cgroup_memory(str(cg)) == {"swap_peak_bytes": 1048576, "swap_bytes": 0, "swap_max_bytes": -1, "oom": 0, "oom_kill": 1}
+(cg / "memory.swap.max").write_text("2684354560\n", encoding="utf-8")
+assert mem.read_cgroup_memory(str(cg))["swap_max_bytes"] == 2684354560
+PY
+  assert_eq "$rc" "0" "swap and oom rules"
+}
+
 run_case "help flag" case_help
 run_case "dry-run local" case_dry_run_local
 run_case "dry-run target" case_dry_run_target
@@ -1003,6 +1159,7 @@ run_case "api probe status and curl exit" case_api_probe_status
 run_case "audio absence fails" case_audio_stream_absence
 run_case "cleanup waits before s3 delete" case_cleanup_waits_before_s3_delete
 run_case "audio timestamp gaps" case_audio_timestamp_gaps
+run_case "swap and oom rules" case_swap_oom_rules
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]
