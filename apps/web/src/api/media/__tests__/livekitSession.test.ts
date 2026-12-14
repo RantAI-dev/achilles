@@ -781,4 +781,83 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
       session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
     ).toBeUndefined();
   });
+
+  it('takes speaking from the active speakers when the participant flag is false', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    jordan.isMicrophoneEnabled = true;
+    jordan.isSpeaking = false;
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.activeSpeakers = [jordan];
+    room.emit(RoomEvent.ActiveSpeakersChanged);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.isSpeaking).toBe(true);
+
+    room.activeSpeakers = [];
+    room.emit(RoomEvent.ActiveSpeakersChanged);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.isSpeaking).toBe(false);
+    await session.leave();
+  });
+
+  it('reports no shared-screen sound for a publication without a track', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    const publication: FakePublication = {
+      source: Track.Source.ScreenShareAudio,
+      isMuted: false,
+      track: undefined,
+    };
+    jordan.publications.set(Track.Source.ScreenShareAudio, publication);
+    jordan.isScreenShareEnabled = true;
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.screenShareAudioOn).toBe(
+      false
+    );
+
+    publication.track = fakeTrack();
+    room.emit(RoomEvent.TrackSubscribed, publication.track, publication, jordan);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.screenShareAudioOn).toBe(
+      true
+    );
+    await session.leave();
+  });
+
+  it('drops shared-screen sound on TrackUnsubscribed and on local unpublish', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    const remotePublication: FakePublication = {
+      source: Track.Source.ScreenShareAudio,
+      isMuted: false,
+      track: fakeTrack(),
+    };
+    jordan.publications.set(Track.Source.ScreenShareAudio, remotePublication);
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.screenShareAudioOn).toBe(
+      true
+    );
+
+    remotePublication.track = undefined;
+    room.emit(RoomEvent.TrackUnsubscribed, undefined, remotePublication, jordan);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.screenShareAudioOn).toBe(
+      false
+    );
+
+    const localPublication: FakePublication = {
+      source: Track.Source.ScreenShareAudio,
+      isMuted: false,
+      track: fakeTrack(),
+    };
+    room.localParticipant.publications.set(Track.Source.ScreenShareAudio, localPublication);
+    room.emit(RoomEvent.LocalTrackPublished);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.screenShareAudioOn).toBe(true);
+
+    localPublication.track = undefined;
+    room.emit(RoomEvent.LocalTrackUnpublished);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.screenShareAudioOn).toBe(false);
+    await session.leave();
+  });
 });
