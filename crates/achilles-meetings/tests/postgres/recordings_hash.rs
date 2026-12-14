@@ -1582,3 +1582,143 @@ async fn expired_lease_not_claimed_by_anyone_else_can_still_finish() {
 
     db.finish().await;
 }
+
+enum WrongStoreCase {
+    VerifySize(i64),
+    InsertError(RecordingStoreError),
+}
+
+async fn run_wrong_store_answer_fails_at_once(pool: &PgPool, label: &str, case: WrongStoreCase) {
+    let fix = setup_live_meeting(pool, false).await;
+    let r1 = create_recording_in_status(
+        pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    let r2 = create_recording_in_status(
+        pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE meeting_recordings SET processing_next_at = now() - interval '10 seconds' WHERE id = $1",
+    )
+    .bind(r1)
+    .execute(pool)
+    .await
+    .unwrap();
+    let k1 = storage_key_of(pool, r1).await;
+
+    let store = FakeRecordingBlobStore::new();
+    match case {
+        WrongStoreCase::VerifySize(size_bytes) => {
+            store.push_verify(
+                &k1,
+                VerifyBehavior::Immediate(Ok(VerifiedRecording {
+                    size_bytes,
+                    sha256: [0xAB; 32],
+                })),
+            );
+        }
+        WrongStoreCase::InsertError(err) => {
+            store.state.lock().unwrap().write_before_insert_fail = true;
+            store.push_insert_result(&k1, Err(err));
+        }
+    }
+    let deps = make_deps(pool.clone(), store.clone());
+    let outbox_wake = deps.outbox_wake.clone().unwrap();
+
+    let outcome = hash_once(&deps).await.expect(label);
+    assert_eq!(outcome, HashOutcome::Failed, "{label}");
+    assert_wake_received(&outbox_wake, true, label).await;
+
+    let row = sqlx::query(
+        "SELECT status, end_reason, blob_id, processing_lease_until IS NULL AS lease_is_null, \
+                processing_next_at IS NULL AS next_is_null \
+         FROM meeting_recordings WHERE id = $1",
+    )
+    .bind(r1)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row.try_get::<String, _>("status").unwrap(),
+        "failed",
+        "{label}"
+    );
+    assert_eq!(
+        row.try_get::<Option<String>, _>("end_reason")
+            .unwrap()
+            .as_deref(),
+        Some("processing_failed"),
+        "{label}"
+    );
+    assert!(
+        row.try_get::<Option<Uuid>, _>("blob_id").unwrap().is_none(),
+        "{label}"
+    );
+    assert!(row.try_get::<bool, _>("lease_is_null").unwrap(), "{label}");
+    assert!(row.try_get::<bool, _>("next_is_null").unwrap(), "{label}");
+
+    let blob_count: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE storage_key = $1")
+        .bind(&k1)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(blob_count, 0, "{label}");
+
+    // The next due recording is not blocked by a stale lease and finishes on the next run.
+    assert_eq!(
+        hash_once(&deps).await.unwrap(),
+        HashOutcome::Ready,
+        "{label}"
+    );
+    assert_eq!(
+        recording_status_and_reason(pool, r2).await.0,
+        RecordingStatus::Ready,
+        "{label}"
+    );
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(fix.org_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn wrong_store_answers_fail_at_once_clear_lease_and_do_not_block_next_recording() {
+    let db = TestDb::new().await;
+    let max_plus_one = i64::try_from(MAX_RECORDING_BYTES).unwrap() + 1;
+    run_wrong_store_answer_fails_at_once(&db.pool, "verify size 0", WrongStoreCase::VerifySize(0))
+        .await;
+    run_wrong_store_answer_fails_at_once(
+        &db.pool,
+        "verify size MAX+1",
+        WrongStoreCase::VerifySize(max_plus_one),
+    )
+    .await;
+    run_wrong_store_answer_fails_at_once(
+        &db.pool,
+        "insert Missing",
+        WrongStoreCase::InsertError(RecordingStoreError::Missing),
+    )
+    .await;
+    run_wrong_store_answer_fails_at_once(
+        &db.pool,
+        "insert Invalid",
+        WrongStoreCase::InsertError(RecordingStoreError::Invalid("bad blob".to_owned())),
+    )
+    .await;
+    db.finish().await;
+}
