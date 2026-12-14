@@ -324,8 +324,11 @@ describe('CallDock open chat', () => {
       document.body.append(input);
       return input;
     });
-    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(label));
-    for (const input of inputs) input.remove();
+    try {
+      await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(label));
+    } finally {
+      for (const input of inputs) input.remove();
+    }
   });
 
   it('offers the button in another module although Chat last showed this conversation', async () => {
