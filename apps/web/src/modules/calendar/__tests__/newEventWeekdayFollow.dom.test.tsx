@@ -104,6 +104,22 @@ describe("a new event's weekly day follows the form's date until a weekday is pi
     expect(pressedDays()).toEqual(['Mon', 'Wed']);
   });
 
+  it('a pick in one event does not hold back the next event', async () => {
+    const desk = await demoDesk();
+    await desk.mount('2026-12-14');
+    await openNewEvent(desk);
+    await choose(desk, 'Repeat', 'Weekly');
+    await desk.user.click(weekday('Wed'));
+    expect(pressedDays()).toEqual(['Mon', 'Wed']);
+    await desk.user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.querySelector('[role="dialog"]') === null).toBe(true));
+
+    await openNewEvent(desk);
+    await choose(desk, 'Repeat', 'Weekly');
+    await pickDate(desk, 'Event date', /December 18th/);
+    expect(pressedDays()).toEqual(['Fri']);
+  });
+
   it('an all-day event follows the date the same way', async () => {
     const desk = await demoDesk();
     await desk.mount('2026-12-14');
