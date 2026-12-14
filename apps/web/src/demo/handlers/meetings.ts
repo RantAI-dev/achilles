@@ -41,7 +41,7 @@ const CREATE_KEYS = new Set(['kind', 'title', 'participantIds', 'isLobbyEnabled'
 const EMPTY_KEYS = new Set<string>();
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 
-export function toMeetingResponse(m: MeetingRecord, store: DemoStore): MeetingResponse {
+export function toMeetingResponse(m: MeetingRecord, store: DemoStore, callerUserId: string): MeetingResponse {
   const { scheduleState, expiresAt } = meetingScheduleFields(
     store.calendar.events,
     m,
@@ -63,7 +63,7 @@ export function toMeetingResponse(m: MeetingRecord, store: DemoStore): MeetingRe
     endReason: derivedEndReason(m),
     scheduleState,
     expiresAt,
-    activeRecording: store.meetings.activeRecordingForMeeting(m.id),
+    activeRecording: store.meetings.activeRecordingForMeeting(m.id, callerUserId),
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };
@@ -71,7 +71,8 @@ export function toMeetingResponse(m: MeetingRecord, store: DemoStore): MeetingRe
 
 export function toMeetingDetailResponse(
   m: MeetingRecord,
-  store: DemoStore
+  store: DemoStore,
+  callerUserId: string
 ): MeetingDetailResponse {
   const sorted = [...m.participants].sort((a, b) => {
     if (a.role === 'host' && b.role !== 'host') return -1;
@@ -79,7 +80,7 @@ export function toMeetingDetailResponse(
     return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
   });
   return {
-    ...toMeetingResponse(m, store),
+    ...toMeetingResponse(m, store, callerUserId),
     participants: sorted.map((p) => ({
       participantId: p.id,
       userId: p.userId,
@@ -318,7 +319,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
   syncRunningSession(meeting);
   publishMeetingStatusChanged(ctx.store, meeting);
 
-  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 201, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store, caller.userId), 201, ctx.requestId);
 }
 
 interface MeetingCursor {
@@ -414,7 +415,7 @@ export async function handleListMeetings(ctx: RequestContext): Promise<Response>
   const nextCursor = hasMore && last ? encodeMeetingCursor({ v: 1, order: last.createdOrder, id: last.id }) : null;
 
   const body: MeetingPageResponse = {
-    data: slice.map((m) => toMeetingResponse(m, ctx.store)),
+    data: slice.map((m) => toMeetingResponse(m, ctx.store, caller.userId)),
     nextCursor,
   };
   return jsonResponse(body, 200, ctx.requestId);
@@ -425,7 +426,7 @@ export async function handleGetMeeting(ctx: RequestContext): Promise<Response> {
   if (!auth.ok) return auth.response;
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
-  return jsonResponse(toMeetingDetailResponse(found.meeting, ctx.store), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(found.meeting, ctx.store, auth.caller.userId), 200, ctx.requestId);
 }
 
 export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> {
@@ -528,7 +529,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     roomName: meeting.livekitRoomName,
     identity: participant.id,
     expiresAt: new Date(signed.expiresAtSecs * 1000).toISOString(),
-    activeRecording: ctx.store.meetings.activeRecordingForMeeting(meeting.id),
+    activeRecording: ctx.store.meetings.activeRecordingForMeeting(meeting.id, auth.caller.userId),
   };
   return jsonResponse(response, 200, ctx.requestId);
 }

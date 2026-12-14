@@ -167,7 +167,7 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
   if (curLobby && !nextLobby) ctx.store.meetings.emitRosterChange(meeting.id);
   if (admissionChanged) publishMeetingRosterChangedToAll(ctx.store, meeting);
 
-  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store, auth.caller.userId), 200, ctx.requestId);
 }
 
 export async function handleAdmitParticipant(ctx: RequestContext): Promise<Response> {
@@ -201,7 +201,7 @@ export async function handleAdmitParticipant(ctx: RequestContext): Promise<Respo
     publishMeetingRosterChangedToAll(ctx.store, meeting);
   }
 
-  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store, auth.caller.userId), 200, ctx.requestId);
 }
 
 export async function handleDenyParticipant(ctx: RequestContext): Promise<Response> {
@@ -238,7 +238,7 @@ export async function handleDenyParticipant(ctx: RequestContext): Promise<Respon
     publishMeetingRosterChangedToAll(ctx.store, meeting);
   }
 
-  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store, auth.caller.userId), 200, ctx.requestId);
 }
 
 export async function handleKickParticipant(ctx: RequestContext): Promise<Response> {
@@ -280,7 +280,7 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
   ctx.store.meetings.emitHostAction(meeting.id, { kind: 'kick', userId: target.userId });
   ctx.store.meetings.emitRosterChange(meeting.id);
   publishMeetingRosterChangedToAll(ctx.store, meeting);
-  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store, auth.caller.userId), 200, ctx.requestId);
 }
 
 export async function handleMuteParticipant(ctx: RequestContext): Promise<Response> {
@@ -354,5 +354,5 @@ export async function handleEndMeeting(ctx: RequestContext): Promise<Response> {
     ctx.store.meetings.emitHostAction(meeting.id, { kind: 'end' });
   }
 
-  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store, auth.caller.userId), 200, ctx.requestId);
 }
