@@ -1575,3 +1575,81 @@ async fn orphan_table_skips_used_keys_moves_failed_to_back_and_takes_two_turns_f
     single_pool.close().await;
     db.finish().await;
 }
+
+async fn wait_for_blocked_advisory_lock_on_current_db(pool: &PgPool) {
+    for _ in 0..2_000 {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 \
+                 FROM pg_locks l \
+                 JOIN pg_stat_activity a ON a.pid = l.pid \
+                 WHERE a.datname = current_database() \
+                   AND l.locktype = 'advisory' \
+                   AND NOT l.granted \
+             )",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("expected the hash claim to block on the held advisory lock");
+}
+
+#[tokio::test]
+async fn claim_waits_for_hash_advisory_lock_and_row_stays_unclaimed() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let rec_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+
+    let store = FakeRecordingBlobStore::new();
+    let deps = make_deps(db.pool.clone(), store.clone());
+
+    // Hold the claim advisory lock in this test's own transaction. Without it, two servers
+    // claim two different files at once because neither sees the other's uncommitted lease.
+    let mut holder = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind("meeting_recordings_hash")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let worker_deps = deps.clone();
+    let worker = tokio::spawn(async move { hash_once(&worker_deps).await.unwrap() });
+
+    wait_for_blocked_advisory_lock_on_current_db(&db.pool).await;
+
+    let row = sqlx::query(
+        "SELECT status, processing_attempts, processing_lease_until IS NULL AS lease_is_null \
+         FROM meeting_recordings WHERE id = $1",
+    )
+    .bind(rec_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.try_get::<String, _>("status").unwrap(), "processing");
+    assert_eq!(row.try_get::<i32, _>("processing_attempts").unwrap(), 0);
+    assert!(row.try_get::<bool, _>("lease_is_null").unwrap());
+    assert!(store.verify_calls().is_empty());
+
+    holder.rollback().await.unwrap();
+    assert_eq!(worker.await.unwrap(), HashOutcome::Ready);
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await.0,
+        RecordingStatus::Ready
+    );
+
+    db.finish().await;
+}
