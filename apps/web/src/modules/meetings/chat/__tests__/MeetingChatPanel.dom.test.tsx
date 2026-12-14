@@ -30,8 +30,6 @@ function getUserById(id: string): UserProfile {
 
 function makeMeeting(overrides: Partial<MeetingDetail> = {}): MeetingDetail {
   meetingSeq += 1;
-  const selfAdmission = overrides.participants?.find((p) => p.userId === SELF.id)?.admissionState;
-  void selfAdmission;
   return {
     id: `m-panel-${meetingSeq}`,
     kind: 'instant',
@@ -496,6 +494,14 @@ describe('MeetingChatPanel access states', () => {
     renderPanel({ meeting: emptyWaiting });
     expect(screen.getByText('Messages show here when the host lets you in.')).toBeTruthy();
     expect(screen.queryByLabelText('Message')).toBeNull();
+    cleanup();
+
+    // No lobby to wait in between sessions and after the end.
+    for (const status of ['idle', 'ended'] as const) {
+      const view = renderPanel({ meeting: makeMeeting({ status, participants: participantWith('pending') }) });
+      expect(screen.getByText('No messages yet.')).toBeTruthy();
+      view.view.unmount();
+    }
   });
 
   it('rejected: no list and no box, only the notice', () => {
@@ -548,6 +554,25 @@ describe('MeetingChatPanel announcements', () => {
     });
     expect(region?.textContent).toBe(`${HOST.name}: fresh news`);
     expect(region?.textContent).not.toContain('my own');
+  });
+
+  it('announces two messages of the same millisecond, and the same text again', async () => {
+    const meeting = makeMeeting();
+    const mocks = makeMocks();
+    const { view } = renderPanel({ meeting, mocks });
+    const region = view.container.querySelector('[aria-live="polite"]');
+    const show = (seq: number, body: string) => {
+      const message = makeMsg({ seq, body });
+      rerenderPanel(view, { meeting, mocks, chatOverrides: { messages: [message], lastLive: { message, at: 1001 } } });
+    };
+    show(1, 'ok');
+    await waitFor(() => expect(region?.textContent).toBe(`${HOST.name}: ok`));
+    const said = region?.firstElementChild;
+    show(2, 'ok');
+    await waitFor(() => expect(region?.firstElementChild).not.toBe(said));
+    expect(region?.textContent).toBe(`${HOST.name}: ok`);
+    show(3, 'bye');
+    await waitFor(() => expect(region?.textContent).toBe(`${HOST.name}: bye`));
   });
 });
 

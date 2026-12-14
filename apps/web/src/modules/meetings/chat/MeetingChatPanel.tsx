@@ -37,7 +37,7 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const focusedOnOpenRef = useRef(false);
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncement] = useState({ id: '', text: '' });
   const lastLiveRef = useRef<MeetingChatLiveMessage | null>(chat.lastLive);
 
   // Announce each new message from someone else once. Opening the panel seeds the ref with the
@@ -46,12 +46,10 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
     const live = chat.lastLive;
     const prev = lastLiveRef.current;
     lastLiveRef.current = live;
-    if (!live || live === prev || live.message.id === prev?.message.id || live.at === prev?.at) {
-      return;
-    }
+    if (!live || live.message.id === prev?.message.id) return;
     if (live.message.senderId === currentUserId) return;
     const name = getUserById(live.message.senderId).name;
-    setAnnouncement(`${name}: ${live.message.body}`);
+    setAnnouncement({ id: live.message.id, text: `${name}: ${live.message.body}` });
   }, [chat.lastLive, currentUserId, getUserById]);
 
   // Opening by the bar button: keyboard-sized pointers go straight to the box, others to the panel.
@@ -84,6 +82,7 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
     ownParticipant && (ownParticipant.role === 'host' || meeting.hostId === currentUserId)
   );
   const lobbyWaiting =
+    meeting.status === 'live' &&
     !isHost &&
     (ownParticipant?.admissionState === 'pending' || ownParticipant?.admissionState === 'waiting');
   const lobbyEmpty =
@@ -98,7 +97,8 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
       className="flex min-h-0 flex-1 flex-col overflow-hidden focus:outline-none"
     >
       <div aria-live="polite" className="sr-only">
-        {announcement}
+        {/* Keyed by message, so the same text twice is a new node and is read again. */}
+        <span key={announcement.id}>{announcement.text}</span>
       </div>
 
       {!access.canRead ? (
