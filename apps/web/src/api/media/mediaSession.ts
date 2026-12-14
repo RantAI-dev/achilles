@@ -55,6 +55,10 @@ export interface MediaSessionSnapshot {
   /** Set once when a host mute (server side) turned the local microphone off; cleared by setMicrophone(true). */
   mutedByHost: boolean;
   disconnectReason: MediaDisconnectReason | null;
+  /** Room-level recording flag from LiveKit (`room.isRecording`) or demo store. */
+  isRecording?: boolean;
+  /** Monotonic counter incremented after a LiveKit reconnect, so consent checks run again. */
+  reconnectEpoch?: number;
 }
 
 /** The device kinds the control bar can switch. */
@@ -106,6 +110,10 @@ export interface MediaConnectOptions {
    * it follows detail refetches. Absent means no early hint is trusted.
    */
   resolveParticipant?: (identity: string) => string | null;
+  /** When true and the room is already recording on connect, skip auto-enabling mic and camera. */
+  suppressAutoPublishIfRecording?: boolean;
+  /** Checked on LiveKit reconnect when `room.isRecording` is true; false disables local tracks until Stay. */
+  isRecordingConsented?: () => boolean;
 }
 
 export interface MediaSessionAdapter {
