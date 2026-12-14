@@ -1,3 +1,4 @@
+import type { WithActiveRecording } from '../../api/recordingContractStandIn';
 import type { components } from '../../api/schema.gen';
 import {
   charLength,
@@ -41,7 +42,7 @@ const CREATE_KEYS = new Set(['kind', 'title', 'participantIds', 'isLobbyEnabled'
 const EMPTY_KEYS = new Set<string>();
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 
-export function toMeetingResponse(m: MeetingRecord, store: DemoStore): MeetingResponse {
+export function toMeetingResponse(m: MeetingRecord, store: DemoStore): WithActiveRecording<MeetingResponse> {
   const { scheduleState, expiresAt } = meetingScheduleFields(
     store.calendar.events,
     m,
@@ -63,13 +64,16 @@ export function toMeetingResponse(m: MeetingRecord, store: DemoStore): MeetingRe
     endReason: derivedEndReason(m),
     scheduleState,
     expiresAt,
-    activeRecording: null,
+    activeRecording: store.meetings.activeRecordingForMeeting(m.id),
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };
 }
 
-export function toMeetingDetailResponse(m: MeetingRecord, store: DemoStore): MeetingDetailResponse {
+export function toMeetingDetailResponse(
+  m: MeetingRecord,
+  store: DemoStore
+): WithActiveRecording<MeetingDetailResponse> {
   const sorted = [...m.participants].sort((a, b) => {
     if (a.role === 'host' && b.role !== 'host') return -1;
     if (a.role !== 'host' && b.role === 'host') return 1;
@@ -519,13 +523,13 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     meeting.updatedAt = nowIso;
   }
 
-  const response: JoinMeetingResponse = {
+  const response: WithActiveRecording<JoinMeetingResponse> = {
     token: signed.token,
     serverUrl: DEMO_LIVEKIT_URL,
     roomName: meeting.livekitRoomName,
     identity: participant.id,
     expiresAt: new Date(signed.expiresAtSecs * 1000).toISOString(),
-    activeRecording: null,
+    activeRecording: ctx.store.meetings.activeRecordingForMeeting(meeting.id),
   };
   return jsonResponse(response, 200, ctx.requestId);
 }

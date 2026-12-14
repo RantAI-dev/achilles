@@ -1,10 +1,16 @@
 // `meeting.status_changed`, `meeting.roster_changed`, `meeting.settings_changed`, and
 // `meeting.message_created` frames of the demo door, with the same frame shape and audience rules
 // as the server.
+import type { MeetingRecordingResponse } from '../api/recordingContractStandIn';
 import { randomUuid } from '../lib/randomUuid';
 import { publishTo } from './callsEvents';
 import { canReadMeetingSession } from './meetingSessions';
-import type { EndReason, MeetingMessageRecord, MeetingRecord } from './meetingsStore';
+import type {
+  EndReason,
+  MeetingMessageRecord,
+  MeetingRecord,
+  MeetingRecordingRecord,
+} from './meetingsStore';
 import type { DemoStore } from './store';
 
 /**
@@ -49,6 +55,72 @@ export function publishMeetingSettingsChanged(store: DemoStore, meeting: Meeting
   };
   for (const p of meeting.participants) {
     publishTo(store, p.orgId, p.userId, 'meeting.settings_changed', data);
+  }
+}
+
+/** The wire shape of one recording row; internal demo fields never leave the store. */
+export function toMeetingRecordingResponse(recording: MeetingRecordingRecord): MeetingRecordingResponse {
+  return {
+    id: recording.id,
+    meetingId: recording.meetingId,
+    sessionNumber: recording.sessionNumber,
+    status: recording.status,
+    startedBy: recording.startedBy,
+    startedAt: recording.startedAt,
+    endedAt: recording.endedAt,
+    endReason: recording.endReason,
+    durationSeconds: recording.durationSeconds,
+    sizeBytes: recording.sizeBytes,
+    contentType: recording.contentType,
+    createdAt: recording.createdAt,
+    updatedAt: recording.updatedAt,
+  };
+}
+
+/**
+ * `meeting.recording_changed` to every participant except a rejected one: the lobby still gets
+ * it, so a person waiting for admission sees the consent notice before they are let in.
+ */
+export function publishMeetingRecordingChanged(
+  store: DemoStore,
+  meeting: MeetingRecord,
+  recording: MeetingRecordingRecord
+): void {
+  const data = {
+    meetingId: meeting.id,
+    recordingId: recording.id,
+    sessionNumber: recording.sessionNumber,
+    status: recording.status,
+    startedBy: recording.startedBy,
+    startedAt: recording.startedAt,
+    endedAt: recording.endedAt,
+    endReason: recording.endReason,
+    updatedAt: recording.updatedAt,
+  };
+  for (const p of meeting.participants) {
+    if (p.admissionState === 'rejected') continue;
+    publishTo(store, p.orgId, p.userId, 'meeting.recording_changed', data);
+  }
+}
+
+/** `meeting.recording_ready` only to participants who may read the recording's session now. */
+export function publishMeetingRecordingReady(
+  store: DemoStore,
+  meeting: MeetingRecord,
+  recording: MeetingRecordingRecord
+): void {
+  const eventId = randomUuid();
+  const occurredAt = store.nowIso();
+  const data = { meetingId: meeting.id, recording: toMeetingRecordingResponse(recording) };
+  for (const p of meeting.participants) {
+    if (!canReadMeetingSession(store, meeting, p, recording.sessionNumber)) continue;
+    store.eventBus.publishToUser(p.orgId, p.userId, {
+      id: eventId,
+      type: 'meeting.recording_ready',
+      occurredAt,
+      tenantId: p.orgId,
+      data,
+    });
   }
 }
 

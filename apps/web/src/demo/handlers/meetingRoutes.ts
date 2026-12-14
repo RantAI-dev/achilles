@@ -1,5 +1,12 @@
 import type { RequestContext } from './auth';
 import { handleLiveKitWebhook } from './livekitWebhook';
+import {
+  handleDeleteRecording,
+  handleDownloadRecording,
+  handleListRecordings,
+  handleStartRecording,
+  handleStopRecording,
+} from './meetingRecordings';
 import { handleListMeetingMessages, handleSendMeetingMessage } from './meetingMessages';
 import { handleAddParticipants } from './meetingsInvite';
 import { handleCreateMeeting, handleGetMeeting, handleJoinMeeting, handleListMeetings } from './meetings';
@@ -28,5 +35,9 @@ export const MEETING_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler 
   ['/v1/meetings/:id/mute-all', true, { POST: handleMuteAll }],
   ['/v1/meetings/:id/end', true, { POST: handleEndMeeting }],
   ['/v1/meetings/:id/messages', true, { GET: handleListMeetingMessages, POST: handleSendMeetingMessage }],
+  ['/v1/meetings/:id/recordings', true, { GET: handleListRecordings, POST: handleStartRecording }],
+  ['/v1/meetings/:id/recordings/:recordingId/stop', true, { POST: handleStopRecording }],
+  ['/v1/meetings/:id/recordings/:recordingId/download', true, { GET: handleDownloadRecording }],
+  ['/v1/meetings/:id/recordings/:recordingId', true, { DELETE: handleDeleteRecording }],
   ['/internal/webhooks/livekit', false, { POST: handleLiveKitWebhook }],
 ];

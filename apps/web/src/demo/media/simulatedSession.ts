@@ -77,6 +77,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       let screenStream: MediaStream | null = null;
       /** People the host kicked: they stay off the stage even though the roster still admits them. */
       const kicked = new Set<string>();
+      let isRecording = roster.isRecording?.(options.meetingId) ?? false;
+      const suppressPublish = options.suppressAutoPublishIfRecording === true && isRecording;
 
       const remoteInvitees = roster
         .invitees(options.meetingId)
@@ -87,8 +89,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
           identity: options.identity,
           userId: options.userId,
           isLocal: true,
-          micOn: options.micOn,
-          cameraOn: options.cameraOn,
+          micOn: suppressPublish ? false : options.micOn,
+          cameraOn: suppressPublish ? false : options.cameraOn,
           screenSharing: false,
           screenShareAudioOn: false,
           isSpeaking: false,
@@ -97,7 +99,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         ...remoteInvitees.map((inv) => remoteParticipant(inv.userId)),
       ];
 
-      if (options.cameraOn) {
+      if (options.cameraOn && !suppressPublish) {
         cameraStream = await tryGetUserVideo();
       }
       // The simulated remotes are on the stage too, so the participant list should show them connected.
@@ -109,6 +111,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         reactions: [],
         mutedByHost,
         disconnectReason,
+        isRecording,
       };
 
       function emit(): void {
@@ -118,6 +121,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
           reactions: [...reactions],
           mutedByHost,
           disconnectReason,
+          isRecording,
         };
         for (const listener of [...listeners]) {
           listener();
@@ -158,6 +162,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         screenStream = null;
         unsubscribeHost();
         unsubscribeRoster();
+        unsubscribeRecording();
         for (const p of participants) roster.markConnected(options.meetingId, p.userId, false);
       }
 
@@ -235,6 +240,13 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         emit();
       }
       const unsubscribeRoster = roster.onRosterChange?.(options.meetingId, syncJoined) ?? (() => {});
+      const unsubscribeRecording =
+        roster.onRecordingChange?.(options.meetingId, (next) => {
+          if (!closed) {
+            isRecording = next;
+            emit();
+          }
+        }) ?? (() => {});
 
       const devices = createSimulatedDevices();
       return {
