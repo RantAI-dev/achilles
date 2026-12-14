@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end LiveKit probe: two WebRTC clients (one publisher, one subscriber) join one room through
-# Caddy's /rtc and exchange video, then LiveKit's log must show both on the advertised host address
+# Caddy's /rtc and exchange video, then LiveKit's log must show both on an advertised address
 # (docs/staging.md, "LiveKit smoke test").
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -54,7 +54,7 @@ room="achilles-smoke-$(date -u +%Y%m%dT%H%M%SZ)"
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 stg_log "joining room $room through https://${host}:${app_port}/rtc with 1 publisher and 1 subscriber"
 
-# Host networking: the clients reach LiveKit at the host address it advertises, as a LAN client
+# Host networking: the clients reach LiveKit at an advertised address, as a LAN client
 # would. A container on Docker's default bridge is dropped by the ACHILLES-STAGING chain.
 # The CLI needs no privilege: it runs as nobody with no capability.
 if ! timeout -k 5 "$((LK_SMOKE_SECONDS + 60))" docker run --rm --name "$cli_name" --network host \
@@ -79,8 +79,11 @@ if ! [[ "$pkts" =~ ^[0-9]+$ ]] || [ "$pkts" -eq 0 ]; then
   stg_die "the subscriber received no video packets in $room"
 fi
 
-# Both clients' selected ICE pair must use LiveKit's advertised address (rtc.node_ip) on the media
-# ports, which shows livekit.yaml and the published ports agree.
+# Both clients' selected ICE pair must use an address LiveKit advertises on the media ports,
+# which shows livekit.yaml and the published ports agree. With Egress on, advertise_internal_ip
+# makes LiveKit also advertise its compose address, and a client on this host selects that one
+# instead, so either advertised address passes. Each client must still have been offered the
+# host address on a media port, because LAN clients need that one.
 host_re="${host//./\\.}"
 active="$(stg_compose logs --no-log-prefix --since "$since" livekit 2>/dev/null \
   | grep -F 'participant active' | grep -F "\"room\": \"$room\"" || true)"
@@ -88,10 +91,34 @@ if [ "$(printf '%s' "$active" | grep -c . || true)" -ne 2 ]; then
   printf '%s\n' "$active" >&2
   stg_die "LiveKit did not log two active participants in $room"
 fi
-on_host="$(printf '%s\n' "$active" | grep -cE "\[local\]\[selected:1\][^\"]* host ${host_re}:(7881|7882) " || true)"
-if [ "$on_host" -ne 2 ]; then
+egress_on=0
+lk_ip=""
+selected_re="${host_re}:(7881|7882)"
+if stg_egress_enabled; then
+  egress_on=1
+  # LiveKit's compose address from compose.yaml, read back through the compose config the way
+  # recreate-network.sh reads the static addresses.
+  lk_ip="$(stg_compose config --format json 2>/dev/null \
+    | jq -r '.services.livekit.networks.achilles.ipv4_address // empty')" || lk_ip=""
+  [ -n "$lk_ip" ] || stg_die "could not read LiveKit's address from the compose config"
+  lk_ip_re="${lk_ip//./\\.}"
+  selected_re="(${host_re}|${lk_ip_re}):(7881|7882)"
+fi
+on_selected="$(printf '%s\n' "$active" | grep -cE "\[local\]\[selected:1\][^\"]* host ${selected_re} " || true)"
+if [ "$on_selected" -ne 2 ]; then
   printf '%s\n' "$active" | grep -oE '"(publisher|subscriber)Candidates": \[[^]]*\]' >&2 || true
+  if [ "$egress_on" -eq 1 ]; then
+    stg_die "a client in $room did not select an advertised address (${host} or ${lk_ip}):7881 or :7882"
+  fi
   stg_die "a client in $room did not select LiveKit's advertised address ${host}:7881 or :7882"
+fi
+if [ "$egress_on" -eq 1 ]; then
+  offered_host="$(printf '%s\n' "$active" \
+    | grep -cE "\"(publisher|subscriber)Candidates\": \[[^]]*${host_re}[: ](7881|7882)([^0-9]|$)" || true)"
+  if [ "$offered_host" -ne 2 ]; then
+    printf '%s\n' "$active" | grep -oE '"(publisher|subscriber)Candidates": \[[^]]*\]' >&2 || true
+    stg_die "a client in $room was not offered LiveKit's host address ${host}:7881 or :7882"
+  fi
 fi
 
 stg_log "livekit smoke ok: 2 clients in $room, $pkts video packets received over https://${host}:${app_port}/rtc"

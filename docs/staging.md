@@ -269,7 +269,7 @@ Docker's DNS depends on, one dynamic pool for everything else, and the rest left
 | `10.203.71.1` | Gateway (the host's bridge) | Fixed by `gateway` in `compose.yaml`. |
 | `10.203.71.2` to `.31` (`.0/27`) | Static block | Never handed out by Docker: it lies outside `ip_range`. |
 | `10.203.71.10` | Caddy | Static. `ACHILLES_TRUSTED_PROXIES` trusts `X-Forwarded-For` only from this address, and the firewall jumps match it as the destination after Docker's DNAT. |
-| `10.203.71.11` | LiveKit | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), not this one. |
+| `10.203.71.11` | LiveKit | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), and also this address when Egress is on (`rtc.advertise_internal_ip`, see Optional Egress & Valkey). |
 | `10.203.71.64` to `.127` (`.64/26`) | Dynamic pool (`ip_range`) | PostgreSQL, SeaweedFS, `seaweedfs-init`, the server, optional Valkey and Egress (when enabled), and one-off `compose run` containers such as `migrate`. Containers reach each other by service name, so these addresses may change on every recreate. |
 | `.32` to `.63`, `.128` to `.254` | Free | Room to grow the block or the pool. |
 
@@ -297,6 +297,8 @@ LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILL
 (10003) at `10.203.71.11` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
 renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
 address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
+When Egress is on it also sets `rtc.advertise_internal_ip`, so LiveKit advertises its compose
+address as well as the host address (see Optional Egress & Valkey).
 Only the LiveKit server runs by default: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
 The server verifies LiveKit's signed webhook on `POST /internal/webhooks/livekit` using
 `ACHILLES_LIVEKIT_API_KEY` and `ACHILLES_LIVEKIT_API_SECRET`, returning `204` once recorded (or `503`
@@ -310,6 +312,12 @@ or `false`). Neither service publishes any port. Always set the flag inside `/et
 never as a shell environment variable passed to `install.sh` (on a fresh host, run `install.sh` once
 first to create `staging.env`, then set the flag in `staging.env` and re-run `install.sh`).
 Egress stays off on staging until the web part is deployed.
+
+Turning Egress on also sets `rtc.advertise_internal_ip` in `livekit.yaml`, so LiveKit advertises
+its compose address (`10.203.71.11`) as well as the host address. Without it, the egress container
+cannot reach media through the host address alone because Docker does not DNAT bridge traffic to
+that address, so ufw drops the packet and recordings end as EGRESS_ABORTED ("Start signal not
+received").
 
 - **Enable:**
   1. Set `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` in `/etc/achilles-staging/staging.env`.
@@ -376,8 +384,9 @@ run `install.sh` to render it.
 It pulls the pinned LiveKit CLI image (`livekit/livekit-cli`) and runs it on the host network. One
 publisher and one subscriber join a new room through `wss://192.168.18.171:8443/rtc`, trusting
 Caddy's CA, and exchange video for 10 seconds. The script passes when the subscriber received the
-publisher's track with at least one packet, and LiveKit's log shows both clients on the advertised
-address (`192.168.18.171:7881` or `:7882`). The key and secret reach the CLI through a root-only env
+publisher's track with at least one packet, and LiveKit's log shows both clients on an advertised
+address (`192.168.18.171:7881` or `:7882`, or `10.203.71.11` on those ports when Egress is on,
+with the host address still offered to each client). The key and secret reach the CLI through a root-only env
 file, never a command line. The clients run on the VM itself, so the smoke does not cross the
 `ACHILLES-STAGING` chain; `firewall.sh --check` covers the rules. LiveKit closes the room on its own
 about 20 seconds after the clients leave.
