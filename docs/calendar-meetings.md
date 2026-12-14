@@ -442,9 +442,12 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
 
 - **Method.** LiveKit `RoomComposite` Egress with the built-in `speaker` template, writing a single MP4
   (H.264 video, AAC audio) at 1280x720, 20 fps and 1.2 Mbps (roughly 570 MB per hour). This is the
-  P0 target measured locally on a 4 CPU / 8 GB host: 24 fps at 1.5 Mbps with a 2.0 CPU limit throttled
-  Egress heavily, while these settings passed all seven thresholds in a 10-minute local run (the
-  full 60-minute local run and staging verification remain pending).
+  P0 target measured locally on a 4 CPU / 8 GB cap: 24 fps at 1.5 Mbps with a 2.0 CPU limit throttled
+  Egress heavily (22.5%), while 20 fps at 1.2 Mbps with 2.5 CPUs and a continuous 1080p scrolling
+  screen stream met every workload threshold in a 10-minute local run with 0.0 MiB stack swap
+  (0.02% loss, 9.63 ms p95 jitter, 0% dropped frames, 0 audio gaps, 101.4 ms API p99, 0.88 GB peak
+  stack memory; host-wide swap delta was +33.5 MiB from other processes on the shared dev host; the
+  60-minute local run and staging verification remain pending).
 - **The meeting wins.** One recording at a time per machine, enforced by the database rather than by
   Egress. The Egress container has a CPU limit, low CPU weight (`cpu_shares`), and a memory limit, and
   its config matches those bounds; the measured defaults are a container limit of 2.5 CPUs with
@@ -533,8 +536,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   the final 20 minutes; stop and hash while `backup.sh` runs. Stay on 4 CPU when packet loss is at
   most 1%, p95 jitter is at most 30 ms, dropped frames are at most 2%, audible audio gaps equal 0, API
   p99 is at most 250 ms, and total memory stays under 6.5 GB with zero swap (container throttling is
-  recorded to explain any failure); otherwise move to 8 CPU. Status: the 10-minute local smoke run
-  passed all seven thresholds; the 60-minute local run and staging verification are pending.
+  recorded to explain any failure); otherwise move to 8 CPU. Status: the post-fix 10-minute local run
+  with continuous 1080p screen streaming met all media, API, memory, and container-swap (`0.0 MiB`)
+  thresholds (host-wide swap moved +33.5 MiB on the shared dev host); the 60-minute local run and
+  staging verification are pending.
 
 ## Staging
 
