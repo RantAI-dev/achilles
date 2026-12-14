@@ -299,7 +299,7 @@ export const ChatModule: React.FC = () => {
         ) : conversationsQuery.isError && !conversationsQuery.data ? (
           <div className="flex h-full items-center justify-center p-8">
             <ChatNotice
-              mood="sad"
+              mood="error"
               title="Couldn't load your chats"
               description="Check your connection, then try again."
               onRetry={() => void conversationsQuery.refetch()}
