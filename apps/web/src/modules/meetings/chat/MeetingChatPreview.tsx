@@ -35,7 +35,9 @@ export interface MeetingChatPreviewProps {
  * The newest live message over the stage while Chat is closed, plus its screen-reader announcement.
  * A live message only becomes the preview when it arrives while the panel is closed and the person
  * is connected, so one read in the panel never resurfaces after it closes. The card never takes
- * focus when it appears, and it holds still while the pointer or keyboard focus is on it.
+ * focus when it appears, and it holds still while the pointer or keyboard focus is on it. Its width
+ * is capped at 55% of the stage as well as 320 px, so on a narrow stage it stays clear of the
+ * floating self view at the bottom right.
  */
 export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
   liveMessage,
