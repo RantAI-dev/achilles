@@ -348,6 +348,7 @@ export const MeetingsModule: React.FC = () => {
         meeting={meeting}
         canCreate={canCreate}
         onNewMeeting={() => setCreateDialogOpen(true)}
+        joinRefused={sessionState.joinRefused ?? false}
       />
       {showGraceNotice && (
         <p className="shrink-0 border-b border-border bg-card px-3 py-1.5 text-xs text-muted-foreground sm:px-6">

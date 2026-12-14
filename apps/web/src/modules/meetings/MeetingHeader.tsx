@@ -9,11 +9,12 @@ interface MeetingHeaderProps {
   meeting: MeetingDetail;
   canCreate: boolean;
   onNewMeeting: () => void;
+  joinRefused?: boolean;
 }
 
 /** The slim page header: the title, the status pill and New Meeting. Host actions live in the bar. */
-export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate, onNewMeeting }) => {
-  const presentation = describeMeeting(meeting);
+export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate, onNewMeeting, joinRefused = false }) => {
+  const presentation = describeMeeting(meeting, { joinRefused });
   const statusLabel = presentation.label;
   const statusPillClass =
     presentation.tone === 'live'
