@@ -145,7 +145,7 @@ describe('meetingChatSync', () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
     const { transport, requests } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [makeMsg(1), makeMsg(2)], nextCursor: null };
       }
       if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=2&limit=100`) {
@@ -191,7 +191,7 @@ describe('meetingChatSync', () => {
     const afterSeqPaths: string[] = [];
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return firstLoad.promise;
       }
       afterSeqPaths.push(req.path);
@@ -254,7 +254,7 @@ describe('meetingChatSync', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { gcTime: gcTimeMs } } });
     const ws = createFakeWs();
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [makeMsg(1), makeMsg(2)], nextCursor: null };
       }
       throw new Error(`unexpected ${req.path}`);
@@ -282,7 +282,7 @@ describe('meetingChatSync', () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [makeMsg(1), makeMsg(2)], nextCursor: null };
       }
       if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=2&limit=100`) {
@@ -323,7 +323,7 @@ describe('meetingChatSync', () => {
     const ws = createFakeWs();
     let pageCalls = 0;
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         pageCalls += 1;
         const page =
           pageCalls === 1
@@ -388,7 +388,7 @@ describe('meetingChatSync', () => {
     const afterSeqPaths: string[] = [];
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return firstLoad.promise;
       }
       afterSeqPaths.push(req.path);
@@ -423,7 +423,7 @@ describe('meetingChatSync', () => {
     let pageCalls = 0;
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         pageCalls += 1;
         if (pageCalls <= 2) {
           throw new ApiError({ status: 503, code: 'unavailable', message: 'down' });
@@ -464,7 +464,7 @@ describe('meetingChatSync', () => {
     const transport: Transport = {
       async request<T>(req: TransportRequest): Promise<T> {
         requests.push(req);
-        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
           throw new ApiError({ status: 404, code: 'not_found', message: 'gone' });
         }
         throw new Error(`unexpected ${req.method} ${req.path}`);
@@ -519,7 +519,7 @@ describe('meetingChatSync', () => {
     let catchUpAttempts = 0;
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [makeMsg(1)], nextCursor: null };
       }
       if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=1&limit=100`) {
@@ -570,7 +570,7 @@ describe('meetingChatSync', () => {
     let pageCalls = 0;
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         pageCalls += 1;
         if (pageCalls === 1) {
           return { data: [makeMsg(1), makeMsg(4), makeMsg(5)], nextCursor: null };
@@ -623,7 +623,7 @@ describe('meetingChatSync', () => {
     let refreshCalls = 0;
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [], nextCursor: null };
       }
       if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/messages`) {
@@ -730,7 +730,7 @@ describe('meetingChatSync', () => {
     let postAttempt = 0;
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [], nextCursor: null };
       }
       if (req.method === 'POST') {
@@ -799,7 +799,7 @@ describe('meetingChatSync', () => {
     const postCalls: Array<{ key: string; body: string }> = [];
 
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [], nextCursor: null };
       }
       if (req.method === 'POST') {
@@ -921,7 +921,7 @@ describe('meetingChatSync', () => {
     let keySeq = 0;
     const post = deferred<MeetingMessage>();
     const { transport } = createScriptedTransport((req) => {
-      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
         return { data: [makeMsg(1)], nextCursor: null };
       }
       if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=1&limit=100`) {

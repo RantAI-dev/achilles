@@ -304,10 +304,10 @@ describe('useMeetingChat', () => {
 
     const transport: Transport = {
       async request<T>(req: TransportRequest): Promise<T> {
-        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
           return { data: [makeMsg(3), makeMsg(4)], nextCursor: 'cur-older' } as T;
         }
-        if (req.path === `/v1/meetings/${MEETING_ID}/messages?cursor=cur-older&limit=50`) {
+        if (req.path === `/v1/meetings/${MEETING_ID}/messages?cursor=cur-older&limit=100`) {
           if (failOlder) {
             throw new ApiError({ status: 500, code: 'internal', message: 'err' });
           }
@@ -378,7 +378,7 @@ describe('useMeetingChat', () => {
 
     const transport: Transport = {
       async request<T>(req: TransportRequest): Promise<T> {
-        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=100`) {
           loadCount += 1;
           if (loadCount === 1) {
             return { data: [makeMsg(1, 1)], nextCursor: null } as T;
