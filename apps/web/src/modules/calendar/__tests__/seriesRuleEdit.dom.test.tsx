@@ -49,8 +49,6 @@ describe('the form opens with the stored rule', () => {
   });
 
   it('a title-only save sends no rule', async () => {
-    // 8000: measured 4.4-5.2 s under an 8-CPU-loop busy load, over bun's 5 s per-test default
-    // (the calendar mounts its whole module twice, so the slowest tests sit near the cap there).
     const desk = await demoDesk();
     await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6'));
     await desk.mount('2026-12-07');
@@ -59,7 +57,7 @@ describe('the form opens with the stored rule', () => {
     const { patch } = await saveFor(desk, 'all');
     expect(patch).not.toHaveProperty('rrule');
     expect(patch.startLocal).toBe('2026-12-07T10:00:00');
-  }, 8000);
+  });
 
 });
 
@@ -126,7 +124,7 @@ describe('a changed rule saves what the dialog lists', () => {
     const { total } = await saveFor(desk, 'all');
     expect(total).toBe('4 in total');
     expect(await desk.starts()).toEqual([at('2026-12-07'), at('2026-12-14'), at('2026-12-21'), at('2026-12-28')]);
-  }, 8000);
+  });
 
   it('weekly changed to monthly, all events: the series repeats on the day its own start has', async () => {
     const all = await demoDesk();
@@ -266,7 +264,7 @@ describe('weekday edits over a moved date', () => {
     expect(weekday('Tue').getAttribute('aria-pressed')).toBe('false');
     const { patch } = await saveFor(desk, 'following');
     expect(patch).toMatchObject({ startLocal: '2026-12-21T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=4' });
-  }, 8000);
+  });
 
   it('removing the opened day and moving onto a kept one starts "all" on the series own Monday', async () => {
     const desk = await demoDesk();
@@ -318,7 +316,7 @@ describe('weekday edits over a moved date', () => {
       await pickDate(desk, 'Event date', /December 16th/);
       const { patch } = await saveFor(desk, 'following');
       expect(patch).toMatchObject({ startLocal: '2026-12-16T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=TU,WE,TH;COUNT=5' });
-    }, 8000);
+    });
   }
 
   it('clearing the moved day after a pick keeps the day that was there', async () => {
@@ -333,7 +331,7 @@ describe('weekday edits over a moved date', () => {
     expect(weekday('Tue').getAttribute('aria-pressed')).toBe('false');
     const { patch } = await saveFor(desk, 'following');
     expect(patch).toMatchObject({ startLocal: '2026-12-21T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5' });
-  }, 8000);
+  });
 
   it('a daily series moved to Tuesday and made weekly repeats on Tuesday', async () => {
     const desk = await demoDesk();
@@ -345,7 +343,7 @@ describe('weekday edits over a moved date', () => {
     expect(weekday('Tue').getAttribute('aria-pressed')).toBe('true');
     const { patch } = await saveFor(desk, 'following');
     expect(patch).toMatchObject({ startLocal: '2026-12-15T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=13' });
-  }, 8000);
+  });
 
   it('trying Weekly and going back to Monthly leaves the rule untouched', async () => {
     const desk = await demoDesk();
@@ -400,9 +398,11 @@ describe('while the series itself has not loaded', () => {
     await desk.user.click((await screen.findAllByText(TITLE))[0]);
     await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByRole('combobox', { name: 'Repeat' });
+    const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
+    const before = checks().length;
     await desk.user.click(weekday('Wed'));
-    await waitFor(() => expect(desk.sent.some((s) => s.path === '/v1/calendar/rooms/availability' && String(s.body?.rrule).includes('BYDAY=MO,WE'))).toBe(true));
-    const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+    await waitFor(() => expect(checks().slice(before).some((s) => String(s.body?.rrule).includes('BYDAY=MO,WE'))).toBe(true));
+    const asked = checks().slice(before).at(-1)!.body!;
     expect(asked.rrule).toContain('BYDAY=MO,WE');
     expect(asked.editScope).toBe('following');
   });
@@ -434,11 +434,13 @@ describe('a room that is taken on a later date', () => {
       await openEdit(desk);
       await choose(desk, 'Calendar layer', 'Meeting Rooms');
       await screen.findByText(/Room conflicts:.*Dec 28/);
+      const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
+      const before = checks().length;
       await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
       await desk.user.click(await screen.findByRole('button', { name: new RegExp(scope) }));
       await screen.findByText(/already booked/);
-      await waitFor(() => expect(desk.sent.some((s) => s.path === '/v1/calendar/rooms/availability' && s.body?.rrule === (scope === 'All events' ? 'FREQ=WEEKLY;BYDAY=MO;COUNT=6' : 'FREQ=WEEKLY;BYDAY=MO;COUNT=5'))).toBe(true));
-      const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+      await waitFor(() => expect(checks().length).toBeGreaterThan(before));
+      const asked = checks().slice(before).at(-1)!.body!;
       expect(asked.rrule).toBe(scope === 'All events' ? 'FREQ=WEEKLY;BYDAY=MO;COUNT=6' : 'FREQ=WEEKLY;BYDAY=MO;COUNT=5');
       expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
     });
@@ -476,11 +478,14 @@ describe('a room that is taken on a later date', () => {
     await desk.user.click((await screen.findAllByText(TITLE))[0]);
     await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
     await choose(desk, 'Calendar layer', 'Meeting Rooms');
+    const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
+    await waitFor(() => expect(checks().length).toBeGreaterThan(0));
+    const before = checks().length;
     await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await desk.user.click(await screen.findByRole('button', { name: /This and following events/ }));
     await screen.findByText(/already booked/);
-    await waitFor(() => expect(desk.sent.some((s) => s.path === '/v1/calendar/rooms/availability' && s.body?.rrule === rrule)).toBe(true));
-    expect(desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!.rrule).toBe(rrule);
+    await waitFor(() => expect(checks().length).toBeGreaterThan(before));
+    expect(checks().slice(before).at(-1)!.body!.rrule).toBe(rrule);
     expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
   });
 
@@ -491,12 +496,13 @@ describe('a room that is taken on a later date', () => {
     await desk.mount('2026-12-14');
     await openEdit(desk);
     const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
-    await waitFor(() => expect(checks().length).toBeGreaterThan(0));
+    await waitFor(() => expect(checks().some((s) => s.body?.rrule === 'FREQ=WEEKLY;BYDAY=MO;COUNT=6')).toBe(true));
     const before = checks().length;
     await choose(desk, 'Repeat ends', 'Never');
     await waitFor(() => expect(checks().length).toBeGreaterThan(before));
-    await waitFor(() => expect(checks().at(-1)!.body).not.toHaveProperty('rrule'));
-    expect(checks().at(-1)!.body).not.toHaveProperty('rrule');
+    // Let any follow-up settle so an alert or an unexpected rrule request surfaces before the negative checks.
+    await tick(50);
+    expect(checks().slice(before).every((s) => !('rrule' in (s.body ?? {})))).toBe(true);
     expect(screen.queryByText(/Could not check room availability/)).toBeNull();
   });
 });

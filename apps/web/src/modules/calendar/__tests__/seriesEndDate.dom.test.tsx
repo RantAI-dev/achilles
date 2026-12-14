@@ -67,9 +67,11 @@ describe('a later time keeps the last day', () => {
     const desk = await demoDesk();
     const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
     await open(desk, '2027-01-11', { ...jakarta('2027-01-04'), rrule: WEEKLY, roomId: rooms.data[0].id });
+    const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
+    const before = checks().length;
     await choose(desk, 'Start time', '15:00');
-    await waitFor(() => expect(desk.sent.some((s) => s.path === '/v1/calendar/rooms/availability' && String(s.body?.rrule).includes('UNTIL=20270125T080000Z'))).toBe(true));
-    const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+    await waitFor(() => expect(checks().slice(before).some((s) => String(s.body?.rrule).includes('UNTIL=20270125T080000Z'))).toBe(true));
+    const asked = checks().slice(before).at(-1)!.body!;
     expect(asked.rrule).toContain('UNTIL=20270125T080000Z');
   });
 });
@@ -177,8 +179,6 @@ describe('a time that crosses midnight only in the series zone', () => {
     expect(await desk.starts()).toEqual(mondays('08', ['04', '25']));
   });
 
-  // 8000: measured 4.6 s under an 8-CPU-loop busy load, over bun's 5 s per-test default
-  // (the calendar mounts its whole module twice, so the slowest tests sit near the cap there).
   for (const order of ['before Never', 'while Never', 'after On a date again'] as const) {
     it(`Ends to Never and back, the time changed ${order}, keeps the last Monday`, async () => {
       const desk = await demoDesk();
@@ -192,7 +192,7 @@ describe('a time that crosses midnight only in the series zone', () => {
       expect(screen.getByRole('button', { name: 'Repeat end date' }).textContent).toContain('Jan 25');
       await saveFor(desk, 'all');
       expect(await desk.starts()).toEqual(mondays('08'));
-    }, 8000);
+    });
   }
 
   it('an end date the user picked stays as picked when the time changes after', async () => {
