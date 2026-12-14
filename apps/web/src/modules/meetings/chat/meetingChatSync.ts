@@ -408,7 +408,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       msg.senderId === selfUserId
         ? markMatchingOwnPending(current.pending, msg.body)
         : current.pending;
-    if (msg.senderId !== selfUserId) {
+    if (msg.senderId !== selfUserId && msg.seq > current.loadedSeq) {
       lastLive = { message: msg, at: now() };
     }
 
