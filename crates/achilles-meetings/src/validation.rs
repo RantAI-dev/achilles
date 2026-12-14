@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use achilles_core::error::FieldError;
+use achilles_core::time::{civil_from_days, days_from_civil};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -237,16 +238,68 @@ fn decode_cursor(raw: &str) -> Option<MeetingCursor> {
 }
 
 /// Validates `YYYY-MM-DDTHH:MM:SS.ffffffZ` emitted by PostgreSQL `to_char`.
+///
+/// Mirrors what PostgreSQL accepts when casting the same string to `timestamptz`, so a cursor
+/// that passes here never fails that cast in SQL: digit fields only, a real Gregorian calendar
+/// date (year `0001`..=`9999`), hour `24` only at exactly midnight, seconds up to `60`.
 fn is_cursor_ts(ts: &str) -> bool {
     let b = ts.as_bytes();
-    b.len() == 27
-        && b.get(4) == Some(&b'-')
-        && b.get(7) == Some(&b'-')
-        && b.get(10) == Some(&b'T')
-        && b.get(13) == Some(&b':')
-        && b.get(16) == Some(&b':')
-        && b.get(19) == Some(&b'.')
-        && b.get(26) == Some(&b'Z')
+    if b.len() != 27
+        || b.get(4) != Some(&b'-')
+        || b.get(7) != Some(&b'-')
+        || b.get(10) != Some(&b'T')
+        || b.get(13) != Some(&b':')
+        || b.get(16) != Some(&b':')
+        || b.get(19) != Some(&b'.')
+        || b.get(26) != Some(&b'Z')
+    {
+        return false;
+    }
+    let Some(year) = digit_run(b, 0, 4) else {
+        return false;
+    };
+    let Some(month) = digit_run(b, 5, 2) else {
+        return false;
+    };
+    let Some(day) = digit_run(b, 8, 2) else {
+        return false;
+    };
+    let Some(hour) = digit_run(b, 11, 2) else {
+        return false;
+    };
+    let Some(minute) = digit_run(b, 14, 2) else {
+        return false;
+    };
+    let Some(second) = digit_run(b, 17, 2) else {
+        return false;
+    };
+    let Some(micros) = digit_run(b, 20, 6) else {
+        return false;
+    };
+
+    if !(1..=12).contains(&month) || day == 0 || minute > 59 || second > 60 {
+        return false;
+    }
+    // PostgreSQL refuses year `0000` in this format and accepts hour `24` only as exactly
+    // midnight. Server-emitted years are always `0001`..=`9999`, so neither case occurs there.
+    if year == 0 || hour > 24 || (hour == 24 && (minute != 0 || second != 0 || micros != 0)) {
+        return false;
+    }
+    // Round-tripping through days-from-civil rejects days that do not exist in the month,
+    // including February 29 outside leap years.
+    civil_from_days(days_from_civil(year, month, day)) == (year, month, day)
+}
+
+fn digit_run(bytes: &[u8], start: usize, len: usize) -> Option<i64> {
+    let mut value: i64 = 0;
+    for offset in 0..len {
+        let digit = *bytes.get(start + offset)?;
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + i64::from(digit - b'0');
+    }
+    Some(value)
 }
 
 #[cfg(test)]
@@ -365,5 +418,85 @@ mod tests {
         assert_eq!(fields(&repeated.errors), vec!["/userIds/1"]);
         assert_eq!(repeated.errors[0].code, "duplicate");
         assert_eq!(repeated.ids.len(), 1);
+    }
+
+    #[test]
+    fn cursor_ts_matches_postgresql_timestamptz_acceptance() {
+        let valid = [
+            "2026-11-11T10:00:00.000000Z",
+            "0001-01-01T00:00:00.000000Z",
+            "9999-12-31T23:59:59.999999Z",
+            "2024-02-29T12:30:15.123456Z",
+            "2000-02-29T00:00:00.000000Z",
+            "2026-01-01T24:00:00.000000Z",
+            "2026-01-01T23:59:60.000000Z",
+        ];
+        for ts in valid {
+            assert!(is_cursor_ts(ts), "expected valid: {ts}");
+        }
+
+        let invalid = [
+            "aaaa-aa-aaTaa:aa:aa.aaaaaaZ",
+            "2026-11-11T10:00:00.00000aZ",
+            "0000-01-01T00:00:00.000000Z",
+            "2026-00-01T00:00:00.000000Z",
+            "2026-13-01T00:00:00.000000Z",
+            "2026-01-00T00:00:00.000000Z",
+            "2026-01-32T00:00:00.000000Z",
+            "2026-04-31T00:00:00.000000Z",
+            "2026-02-30T00:00:00.000000Z",
+            "2026-02-29T00:00:00.000000Z",
+            "1900-02-29T00:00:00.000000Z",
+            "2026-01-01T24:00:01.000000Z",
+            "2026-01-01T24:01:00.000000Z",
+            "2026-01-01T24:00:00.000001Z",
+            "2026-01-01T25:00:00.000000Z",
+            "2026-01-01T23:60:00.000000Z",
+            "2026-01-01T23:59:61.000000Z",
+            "2026/01/01T00:00:00.000000Z",
+            "2026-01-01 00:00:00.000000Z",
+            "2026-01-01T00:00:00.000000",
+            "2026-01-01T00:00:00.000Z",
+        ];
+        for ts in invalid {
+            assert!(!is_cursor_ts(ts), "expected invalid: {ts}");
+        }
+    }
+
+    #[test]
+    fn page_rejects_cursor_whose_timestamp_postgresql_would_refuse() {
+        let id = Uuid::now_v7();
+        for ca in [
+            "aaaa-aa-aaTaa:aa:aa.aaaaaaZ",
+            "2026-02-31T00:00:00.000000Z",
+            "2026-13-01T00:00:00.000000Z",
+            "2026-01-01T25:00:00.000000Z",
+            "2026-01-01T23:59:61.000000Z",
+        ] {
+            let raw = encode_cursor(&MeetingCursor {
+                v: 1,
+                ca: ca.to_owned(),
+                id,
+            })
+            .unwrap();
+            let result = parse_meeting_page(None, Some(&raw));
+            assert!(
+                matches!(result, Err(MeetingError::Invalid(_))),
+                "expected Invalid for cursor ca {ca}"
+            );
+            if let Err(MeetingError::Invalid(errors)) = result {
+                assert_eq!(fields(&errors), vec!["cursor"]);
+                assert_eq!(errors[0].code, "invalid");
+            }
+        }
+
+        let raw = encode_cursor(&MeetingCursor {
+            v: 1,
+            ca: "2026-11-11T10:00:00.000000Z".to_owned(),
+            id,
+        })
+        .unwrap();
+        let page = parse_meeting_page(None, Some(&raw)).unwrap();
+        assert_eq!(page.cursor.unwrap().ca, "2026-11-11T10:00:00.000000Z");
     }
 }

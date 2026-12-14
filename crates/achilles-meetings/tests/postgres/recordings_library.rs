@@ -1093,3 +1093,35 @@ async fn active_recording_tracks_live_room_statuses_and_resets_across_sessions()
 
     db.finish().await;
 }
+
+/// Cursor whose `ca` is `aaaa-aa-aaTaa:aa:aa.aaaaaaZ`: right shape, but PostgreSQL refuses the
+/// `timestamptz` cast, so both lists must answer 400 `invalid_request`, never 500.
+const BAD_CURSOR_TS: &str = "eyJ2IjoxLCJjYSI6ImFhYWEtYWEtYWFUYWE6YWE6YWEuYWFhYWFhWiIsImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIn0";
+
+#[tokio::test]
+async fn recordings_list_rejects_cursor_timestamp_postgresql_would_refuse() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        None,
+        &default_recording_config(),
+        RecordingWakes::new(None),
+    );
+
+    assert_err_code(
+        svc.list(
+            &host_c,
+            fix.meeting_id,
+            None,
+            Some(BAD_CURSOR_TS.to_owned()),
+        )
+        .await
+        .unwrap_err(),
+        ErrorCode::InvalidRequest,
+        400,
+    );
+
+    db.finish().await;
+}
