@@ -275,9 +275,12 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
         const stillThere = getLog()?.pending.some((p) => p.key === item.key) ?? false;
         if (stillThere) {
           failSendingItemAndFollowers(item.key, true, 'Not sent.');
+          return false;
         }
-        return false;
+        // The row was removed under the cancelled backoff: later rows must still drain.
+        return true;
       }
+      if (!getLog()?.pending.some((p) => p.key === item.key)) return true;
     }
     return false;
   }
