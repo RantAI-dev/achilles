@@ -309,6 +309,12 @@ export function useMeetingSession(
     // The rejected sighting matters: right after a kick the cached detail can still say
     // admitted, and offering Join then would skip the removed view entirely.
     if (phase !== 'waiting') {
+      // Nobody can be let into an ended meeting. The removed view stays: a kick that empties the
+      // room ends the meeting, and the person must still read that they were removed.
+      if (phase !== 'removed' && meeting.status === 'ended') {
+        setPhase('ended');
+        return;
+      }
       if (
         sawRejectedRef.current &&
         (me?.admissionState === 'admitted' || me?.admissionState === 'pending')

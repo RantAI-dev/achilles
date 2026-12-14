@@ -48,6 +48,7 @@ export const MeetingNotLetInGroup: React.FC<MeetingNotLetInGroupProps> = ({
                 type="button"
                 variant="default"
                 size="sm"
+                className="shrink-0"
                 disabled={isBusy}
                 aria-label={`Let in ${user.name}`}
                 onClick={() => onLetIn(p.userId)}

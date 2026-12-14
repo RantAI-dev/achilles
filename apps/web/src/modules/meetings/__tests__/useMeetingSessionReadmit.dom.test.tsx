@@ -255,6 +255,23 @@ describe('useMeetingSession letting a turned-away person back in', () => {
     expect(h.connectCalls()).toBe(1);
   }, 15000);
 
+  it('a turned-away page shows the ended view once the meeting ends', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const h = await mountJordan(demo, {
+      title: 'Ended while turned away',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+      isLobbyEnabled: true,
+    });
+    const denied = await hostActionAndDetail(demo, h.runtime, h.meetingId, 'deny');
+    h.rerenderWith(denied);
+    await user.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(phaseIs('not_admitted'));
+    h.rerenderWith({ ...denied, status: 'ended' });
+    await waitFor(phaseIs('ended'));
+  }, 15000);
+
   it('a refused join keeps the not-admitted view while the detail is still the old one', async () => {
     const user = userEvent.setup();
     const demo = createDemoRuntime();
@@ -313,6 +330,8 @@ describe('detailPollMs for a turned-away page', () => {
     expect(detailPollMs(detail('live'), 'declined', false)).toBe(detailPollConfig.fastMs);
     expect(detailPollMs(detail('idle'), 'not_admitted', false)).toBe(detailPollConfig.fastMs);
     expect(detailPollMs(detail('ended'), 'declined', false)).toBe(false);
+    const expired = { ...detail('idle'), scheduleState: 'expired' } as MeetingDetail;
+    expect(detailPollMs(expired, 'declined', false)).toBe(false);
   });
 
   it('does not poll while removed, so the removed view is not flipped to ended', () => {

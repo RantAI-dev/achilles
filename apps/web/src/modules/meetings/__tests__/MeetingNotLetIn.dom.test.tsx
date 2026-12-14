@@ -17,7 +17,7 @@ const taylorName = getUserById(TAYLOR_ID).name;
 function meetingWithRejected(over: Partial<MeetingDetail> = {}): MeetingDetail {
   return {
     id: 'm-1',
-    kind: 'instant',
+    kind: 'scheduled',
     status: 'live',
     title: 'Roadmap review',
     hostId: ALEX_ID,
