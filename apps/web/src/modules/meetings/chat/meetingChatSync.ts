@@ -115,6 +115,10 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
 
   const queryKey = meetingChatKey(epoch, meetingId);
 
+  // The log is written with setQueryData and has no query observer; the default gcTime would
+  // collect it five minutes after the last write while the meeting is still open.
+  queryClient.setQueryDefaults(['meeting-chat'], { gcTime: Infinity });
+
   let stopped = false;
   let started = false;
   let generation = 0;

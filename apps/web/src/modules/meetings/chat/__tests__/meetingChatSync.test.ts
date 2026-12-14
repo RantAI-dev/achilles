@@ -243,6 +243,35 @@ describe('meetingChatSync', () => {
     sync.stop();
   });
 
+  it('keeps the log in the query cache past the client gcTime while the meeting is open', async () => {
+    const gcTimeMs = 20;
+    const qc = new QueryClient({ defaultOptions: { queries: { gcTime: gcTimeMs } } });
+    const ws = createFakeWs();
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        return { data: [makeMsg(1), makeMsg(2)], nextCursor: null };
+      }
+      throw new Error(`unexpected ${req.path}`);
+    });
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync.start();
+    await sync.idle();
+
+    // The log has no query observer, so the engine's setQueryData entry must survive its own gcTime.
+    await new Promise((resolve) => setTimeout(resolve, gcTimeMs * 4 + 20));
+    expect(qc.getQueryData(meetingChatKey(EPOCH, MEETING_ID))).toMatchObject({ loaded: true });
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2]);
+    sync.stop();
+  });
+
   it('retries failed catch-up at 1s, 3s, then 10s, and stops retrying on non-retryable errors', async () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
