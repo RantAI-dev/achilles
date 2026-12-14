@@ -511,7 +511,7 @@ describe('MeetingChatPanel access states', () => {
       chatOverrides: { messages: [makeMsg({ seq: 1, body: 'must not show' })] },
     });
     expect(
-      screen.getByText("You can't read the chat of this meeting because the host did not let you in.")
+      screen.getByText("You can't read this chat because the host removed you or did not let you in.")
     ).toBeTruthy();
     expect(screen.queryByText('must not show')).toBeNull();
     expect(screen.queryByLabelText('Message')).toBeNull();
@@ -573,6 +573,21 @@ describe('MeetingChatPanel announcements', () => {
     expect(region?.textContent).toBe(`${HOST.name}: ok`);
     show(3, 'bye');
     await waitFor(() => expect(region?.textContent).toBe(`${HOST.name}: bye`));
+  });
+
+  it('drops the last announcement when the host removes the reader', async () => {
+    const mocks = makeMocks();
+    const { view } = renderPanel({ meeting: makeMeeting(), mocks });
+    const region = view.container.querySelector('[aria-live="polite"]');
+    const message = makeMsg({ seq: 1, body: 'private plan' });
+    rerenderPanel(view, {
+      meeting: makeMeeting(),
+      mocks,
+      chatOverrides: { messages: [message], lastLive: { message, at: 1001 } },
+    });
+    await waitFor(() => expect(region?.textContent).toBe(`${HOST.name}: private plan`));
+    rerenderPanel(view, { meeting: makeMeeting({ participants: participantWith('rejected') }), mocks });
+    await waitFor(() => expect(region?.textContent).toBe(''));
   });
 });
 

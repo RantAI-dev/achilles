@@ -74,7 +74,7 @@ describe('meetingChatAccess (row by row, first match wins)', () => {
       canRead: false,
       composer: 'hidden',
       canSend: false,
-      notice: "You can't read the chat of this meeting because the host did not let you in.",
+      notice: "You can't read this chat because the host removed you or did not let you in.",
       showTurnOnChat: false,
     });
 

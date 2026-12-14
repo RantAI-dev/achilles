@@ -52,6 +52,11 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
     setAnnouncement({ id: live.message.id, text: `${name}: ${live.message.body}` });
   }, [chat.lastLive, currentUserId, getUserById]);
 
+  // A removed person may not read the chat, so the last announcement goes with the list.
+  useEffect(() => {
+    if (!access.canRead) setAnnouncement({ id: '', text: '' });
+  }, [access.canRead]);
+
   // Opening by the bar button: keyboard-sized pointers go straight to the box, others to the panel.
   // Mount only, so a meeting switch with the panel open never steals focus either.
   useEffect(() => {
