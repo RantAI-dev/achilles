@@ -571,4 +571,95 @@ describe('useMeetingChat', () => {
     expect(screen.queryByText('unsent before 404')).toBeNull();
     expect(getDraftSnapshot(draftKey).text).toBe('');
   });
+
+  it('softly verifies on session change and non-live admission change, and drops stale log on remount when session differs', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const ws = createFakeWs();
+    const verifyDeferred = deferred<MeetingMessagePage>();
+    let phase: 'initial' | 'ended' | 'restarted' = 'initial';
+
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'GET' && !req.path.includes('cursor=') && !req.path.includes('afterSeq=')) {
+          if (phase === 'initial') {
+            return { data: [makeMsg(1, 1), makeMsg(2, 1)], nextCursor: null } as T;
+          }
+          return verifyDeferred.promise as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    const runtime = {
+      ws,
+      router: { auth: transport, forFeature: () => transport, external: async () => new Response() },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    } as unknown as RuntimeHandle;
+
+    let latest!: MeetingChat;
+    function Probe({ meeting }: { meeting: MeetingDetail }) {
+      latest = useMeetingChat(meeting, SELF_ID);
+      return null;
+    }
+
+    const wrap = (meeting: MeetingDetail) => (
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <Probe meeting={meeting} />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    const view = render(wrap(makeMeeting('admitted', { status: 'live', startedAt: '2036-06-15T10:00:00.000Z' })));
+    await waitFor(() => expect(latest.status).toBe('ready'));
+    expect(latest.messages.map((m) => m.seq)).toEqual([1, 2]);
+
+    // Normal end -> status stays ready and old messages stay on screen while verifying.
+    phase = 'ended';
+    view.rerender(
+      wrap(
+        makeMeeting('admitted', {
+          status: 'ended',
+          endedAt: '2036-06-15T10:30:00.000Z',
+          updatedAt: '2036-06-15T10:30:00.000Z',
+        })
+      )
+    );
+    expect(latest.status).toBe('ready');
+    expect(latest.messages.map((m) => m.seq)).toEqual([1, 2]);
+
+    await act(async () => {
+      verifyDeferred.resolve({ data: [makeMsg(1, 1), makeMsg(2, 1)], nextCursor: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest.status).toBe('ready');
+    expect(latest.messages.map((m) => m.seq)).toEqual([1, 2]);
+
+    // Unmount and remount in a different session -> confirmed messages are dropped BEFORE load resolves!
+    view.unmount();
+    phase = 'restarted';
+    const remountLoad = deferred<MeetingMessagePage>();
+    transport.request = async <T,>(): Promise<T> => remountLoad.promise as T;
+
+    render(
+      wrap(
+        makeMeeting('admitted', {
+          status: 'live',
+          startedAt: '2036-06-15T11:00:00.000Z',
+          updatedAt: '2036-06-15T11:00:00.000Z',
+        })
+      )
+    );
+    expect(latest.messages).toEqual([]);
+    expect(latest.status).toBe('loading');
+    await act(async () => {
+      remountLoad.resolve({ data: [makeMsg(1, 1), makeMsg(5, 2)], nextCursor: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest.messages.map((m) => m.seq)).toEqual([1, 5]);
+  });
 });
