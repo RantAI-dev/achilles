@@ -1,7 +1,7 @@
 // A series that ends on a date keeps that last day when its time or its all-day
 // switch changes: no occurrence is lost and none is added. Judged by the rows after the save.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import type { TimezoneId } from '../../../lib/schedule';
 import { choose, demoDesk, openEdit, pickDate, saveFor, setNumber, TITLE, type Desk } from './seriesRuleEdit.harness';
@@ -68,7 +68,7 @@ describe('a later time keeps the last day', () => {
     const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
     await open(desk, '2027-01-11', { ...jakarta('2027-01-04'), rrule: WEEKLY, roomId: rooms.data[0].id });
     await choose(desk, 'Start time', '15:00');
-    await tick(50);
+    await waitFor(() => expect(desk.sent.some((s) => s.path === '/v1/calendar/rooms/availability' && String(s.body?.rrule).includes('UNTIL=20270125T080000Z'))).toBe(true));
     const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
     expect(asked.rrule).toContain('UNTIL=20270125T080000Z');
   });
@@ -177,6 +177,8 @@ describe('a time that crosses midnight only in the series zone', () => {
     expect(await desk.starts()).toEqual(mondays('08', ['04', '25']));
   });
 
+  // 8000: measured 4.6 s under an 8-CPU-loop busy load, over bun's 5 s per-test default
+  // (the calendar mounts its whole module twice, so the slowest tests sit near the cap there).
   for (const order of ['before Never', 'while Never', 'after On a date again'] as const) {
     it(`Ends to Never and back, the time changed ${order}, keeps the last Monday`, async () => {
       const desk = await demoDesk();
@@ -190,7 +192,7 @@ describe('a time that crosses midnight only in the series zone', () => {
       expect(screen.getByRole('button', { name: 'Repeat end date' }).textContent).toContain('Jan 25');
       await saveFor(desk, 'all');
       expect(await desk.starts()).toEqual(mondays('08'));
-    });
+    }, 8000);
   }
 
   it('an end date the user picked stays as picked when the time changes after', async () => {

@@ -57,7 +57,9 @@ export async function demoDesk(): Promise<Desk> {
     });
 
   const desk: Desk = {
-    user: userEvent.setup(),
+    // pointerEventsCheck off: user-event otherwise walks every ancestor's computed style per click,
+    // which alone costs about half a second per interaction under happy-dom (measured, see PR).
+    user: userEvent.setup({ pointerEventsCheck: 0 }),
     sent,
     call,
     create: async (body) => {
