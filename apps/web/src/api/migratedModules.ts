@@ -29,6 +29,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   // W3-6w: Meetings and its host controls.
   'meetings',
   'meetings.host',
+  // W3-9w: meeting recordings, listed with meetings.host.
+  'meetings.recording',
   // In-org calls; the demo handlers pass the `calls` contract suite.
   'calls',
   // Calls in ext_dm and external groups; the demo handlers pass the `calls.crossOrg` contract suite.
