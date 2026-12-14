@@ -14,7 +14,7 @@ const FILTERS: ReadonlyArray<{ value: ChatFilter; label: string }> = [
 ];
 
 const CHIP_CLASS =
-  'h-7 shrink-0 cursor-pointer rounded-lg px-2 text-[13px] font-medium transition-colors duration-150 max-md:h-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
+  'h-7 shrink-0 cursor-pointer rounded-lg px-2 text-[13px] font-medium transition-colors duration-150 max-md:h-10 max-md:rounded-full max-md:px-[10.5px] max-md:text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
 const CHIP_ON = 'bg-muted text-foreground';
 const CHIP_OFF =
   'text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted/60 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground';
@@ -103,7 +103,7 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
     }
     const { folder } = chip;
     return (
-      <span key={chip.key} className={cn('inline-flex min-w-0 shrink-0 rounded-lg transition-colors duration-150', on && 'bg-muted')}>
+      <span key={chip.key} className={cn('inline-flex min-w-0 shrink-0 rounded-lg transition-colors duration-150 max-md:rounded-full', on && 'bg-muted')}>
         <button
           type="button"
           data-chip-key={live ? chip.key : undefined}

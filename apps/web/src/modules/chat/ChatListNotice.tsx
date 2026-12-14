@@ -22,8 +22,8 @@ export const ChatListNotice: React.FC<{ state: ListState; onRetry: () => void }>
     return (
       <div aria-hidden data-testid="chat-list-skeleton" className="animate-pulse motion-reduce:animate-none">
         {ROW_WIDTHS.map((width, i) => (
-          <div key={i} className="flex items-center gap-2.5 p-2">
-            <span className="h-9 w-9 shrink-0 rounded-[10px] bg-foreground/[0.07]" />
+          <div key={i} className="flex items-center gap-2.5 p-2 max-md:gap-3">
+            <span className="h-9 w-9 max-md:h-[52px] max-md:w-[52px] max-md:rounded-[15px] shrink-0 rounded-[10px] bg-foreground/[0.07]" />
             <span className="min-w-0 flex-1 space-y-2">
               <span className={`block h-3 rounded bg-foreground/[0.07] ${width}`} />
               <span className="block h-2.5 w-full rounded bg-foreground/[0.05]" />

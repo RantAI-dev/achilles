@@ -293,8 +293,10 @@ describe('phone shell', () => {
     setPhone(true);
     mountShell('/chat');
     expect(tabBar()).not.toBeNull();
-    const search = screen.getByPlaceholderText(/Search conversations/);
-    act(() => search.focus());
+    // In Chat the Search button opens the list's own field, which takes the focus.
+    fireEvent.click(screen.getByRole('button', { name: 'Search chats' }));
+    const search = screen.getByRole('textbox', { name: 'Search chats' });
+    expect(document.activeElement).toBe(search);
     await waitFor(() => expect(tabBar()).toBeNull());
     act(() => search.blur());
     fireEvent.focusOut(search);
