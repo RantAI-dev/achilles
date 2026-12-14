@@ -1671,6 +1671,86 @@ FAKEDOCKER4
   assert_contains "$out" "collideprefix-"
 }
 
+case_collect_loadtest() {
+  local dir="$TMPDIR_TEST/collect" fakebin="$TMPDIR_TEST/collect-bin" rc_out sub_rc=0
+  mkdir -p "$dir" "$fakebin"
+  cat >"$fakebin/docker" <<'FAKEDOCKER5'
+#!/usr/bin/env bash
+case "${1:-}" in
+  wait) exit 0 ;;
+  inspect)
+    [ "${FAKE_INSPECT_FAIL:-0}" = "1" ] && exit 1
+    printf '%s\n' "${FAKE_INSPECT:-false 0}" ;;
+  logs) printf 'fake loadtest log line\n' ;;
+  *) echo "unexpected docker invocation: $*" >&2; exit 99 ;;
+esac
+FAKEDOCKER5
+  chmod +x "$fakebin/docker"
+  run_collect() {
+    (
+      export PATH="$fakebin:$PATH" FAKE_INSPECT="$1" FAKE_INSPECT_FAIL="${2:-0}"
+      eval "$(sed -n '/^collect_loadtest() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+      collect_loadtest "ctr" "$3" 5
+    )
+  }
+  # Still running after the wait: Docker's ExitCode 0 must never be read as success.
+  rc_out="$(run_collect "true 0" 0 "$dir/running.out")" || sub_rc=$?
+  assert_eq "$sub_rc" "0" "collect_loadtest subshell exit (running)"
+  assert_eq "$rc_out" "124" "still-running container reports 124, not 0"
+  # Finished cleanly: the real exit code and the saved logs come back.
+  sub_rc=0
+  rc_out="$(run_collect "false 0" 0 "$dir/done.out")" || sub_rc=$?
+  assert_eq "$sub_rc" "0" "collect_loadtest subshell exit (done)"
+  assert_eq "$rc_out" "0" "finished container reports its exit code"
+  assert_contains "$(cat "$dir/done.out")" "fake loadtest log line"
+  # A non-zero finish keeps its code; a failed inspect fails closed as still running.
+  assert_eq "$(run_collect "false 7" 0 "$dir/failed.out")" "7" "non-zero exit code is preserved"
+  assert_eq "$(run_collect "false 0" 1 "$dir/inspect-fail.out")" "124" "failed inspect reports 124"
+}
+
+case_wait_for_room() {
+  local dir="$TMPDIR_TEST/waitroom" fakebin="$TMPDIR_TEST/waitroom-bin" count sub_rc=0
+  command -v jq >/dev/null 2>&1 || { fail "jq is required for the wait_for_room test"; return; }
+  mkdir -p "$dir" "$fakebin"
+  cat >"$dir/fake_helper.py" <<'PYHELPER2'
+print("fake-jwt-123")
+PYHELPER2
+  cat >"$fakebin/curl" <<'FAKECURL2'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$FAKE_CURL_ARGV"
+cat >"$FAKE_CURL_STDIN"
+n="$(cat "$FAKE_CURL_COUNT" 2>/dev/null || echo 0)"
+n=$((n + 1)); printf '%s' "$n" >"$FAKE_CURL_COUNT"
+if [ "$n" -lt 2 ]; then
+  printf '{"rooms":[]}\n'
+else
+  printf '{"rooms":[{"name":"%s","num_participants":2}]}\n' "$FAKE_ROOM"
+fi
+FAKECURL2
+  chmod +x "$fakebin/curl"
+  # shellcheck disable=SC2034 # the globals below are read by the eval-defined room_ready
+  (
+    export PATH="$fakebin:$PATH"
+    export FAKE_CURL_ARGV="$dir/curl.argv" FAKE_CURL_STDIN="$dir/curl.stdin" \
+      FAKE_CURL_COUNT="$dir/curl.count" FAKE_ROOM="measure-room1-test"
+    HELPER_PY="$dir/fake_helper.py"; LIVEKIT_URL="http://127.0.0.1:7880"; CA_ARGS=()
+    # shellcheck disable=SC2329 # invoked by the eval-defined wait_until
+    die() { echo "die: $*" >&2; exit 1; }
+    # shellcheck disable=SC2329 # invoked by the eval-defined wait_until and wait_for_room
+    sleep() { printf '%s\n' "$*" >>"$dir/sleep.log"; command sleep 0.05; }
+    eval "$(sed -n -e '/^wait_until() {/,/^}/p' -e '/^room_ready() {/,/^}/p' -e '/^wait_for_room() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+    wait_for_room "measure-room1-test"
+  ) >/dev/null 2>"$dir/wait.err" || sub_rc=$?
+  assert_eq "$sub_rc" "0" "wait_for_room exit: $(cat "$dir/wait.err")"
+  count="$(cat "$dir/curl.count" 2>/dev/null || echo 0)"
+  [ "$count" -ge 2 ] || fail "wait_for_room must poll past the empty first response (calls: $count)"
+  grep -Fq -- "fake-jwt-123" "$dir/curl.argv" && fail "JWT leaked into curl argv"
+  grep -Fq -- "ListRooms" "$dir/curl.argv" || fail "ListRooms was not called"
+  grep -Fxq -- "-K" "$dir/curl.argv" || fail "curl must read its config (and the JWT header) from stdin via -K -"
+  assert_contains "$(cat "$dir/curl.stdin")" 'header = "Authorization: Bearer fake-jwt-123"'
+  grep -Fxq -- "3" "$dir/sleep.log" || fail "wait_for_room must sleep 3 after the room is ready"
+}
+
 run_case "help flag" case_help
 run_case "dry-run local" case_dry_run_local
 run_case "dry-run target" case_dry_run_target
@@ -1698,6 +1778,8 @@ run_case "wait-egress status gate" case_wait_egress_status
 run_case "stream stats file" case_stream_stats_file
 run_case "backup early false" case_backup_check_early_false
 run_case "prefix collision" case_prefix_collision
+run_case "collect loadtest exit codes" case_collect_loadtest
+run_case "wait for room participants" case_wait_for_room
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]

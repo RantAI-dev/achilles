@@ -14,6 +14,45 @@ wait_until() {
   done
 }
 
+# The JWT rides stdin via curl -K - so it never appears in curl's argv (visible in ps).
+room_ready() {
+  local room="$1" jwt esc out
+  jwt="$(python3 -B "$HELPER_PY" jwt --room "$room" 2>/dev/null)" || return 1
+  [ -n "$jwt" ] || return 1
+  esc="$(printf '%s' "$jwt" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  out="$(printf 'header = "Authorization: Bearer %s"\n' "$esc" | curl -fsS "${CA_ARGS[@]}" \
+    -H "Content-Type: application/json" -d '{}' -K - \
+    "${LIVEKIT_URL%/}/twirp/livekit.RoomService/ListRooms" 2>/dev/null)" || return 1
+  [ -n "$out" ] || return 1
+  printf '%s' "$out" | jq -e --arg r "$room" \
+    '.rooms[]? | select(.name == $r and (.num_participants // 0) >= 1)' >/dev/null 2>&1
+}
+
+# A blind sleep raced room creation: StartRoomCompositeEgress got HTTP 404 "requested room
+# does not exist". Poll ListRooms until the room has a participant, then let tracks publish.
+wait_for_room() {
+  local room="$1"
+  wait_until "room ${room} participants" 30 room_ready "$room"
+  sleep 3
+}
+
+# Docker reports ExitCode 0 while State.Running is still true, so a wait timeout must never
+# read the exit code as success: still running after the wait is 124, never 0.
+collect_loadtest() {
+  local container_name="$1" out_file="$2" timeout_s="${3:-60}"
+  local state running="" exit_code=""
+  timeout "$timeout_s" docker wait "$container_name" >/dev/null 2>&1 || true
+  state="$(docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' "$container_name" 2>/dev/null || echo "true 1")"
+  read -r running exit_code <<<"$state"
+  if [ "$running" != "false" ]; then
+    exit_code=124
+  else
+    case "$exit_code" in ''|*[!0-9]*) exit_code=1 ;; esac
+  fi
+  docker logs "$container_name" >"$out_file" 2>&1 || true
+  printf '%s\n' "$exit_code"
+}
+
 write_local_configs() {
   local cfg="$WORKDIR/cfg"
   mkdir -p "$cfg"

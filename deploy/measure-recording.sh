@@ -443,7 +443,7 @@ docker run -d --name "${PREFIX}-room1-load" "${CLI_NET_ARGS[@]}" \
   perf load-test --room "$ROOM1" --video-publishers 4 --audio-publishers 4 --subscribers 4 \
   --video-resolution high --layout speaker --simulate-speakers --duration "${LOAD_TOTAL_S}s" >/dev/null
 run_screen_sharer "$ROOM1" "${CLI_NET_ARGS[@]}"
-sleep 5
+wait_for_room "$ROOM1"
 
 log "starting RoomComposite Egress (${WIDTH}x${HEIGHT}@${FPS}fps, ${VIDEO_BITRATE}kbps, s3://${S3_BUCKET}/${MP4_KEY})..."
 egress_s3_args=(); [ "$OMIT_S3_OVERRIDE" -eq 1 ] && egress_s3_args=(--omit-s3-override)
@@ -505,15 +505,9 @@ if [ -n "$SAMPLER_PID" ]; then
   SAMPLER_PID=""
 fi
 
-timeout 25 docker wait "${PREFIX}-room1-load" >/dev/null 2>&1 || true
-ROOM1_LOAD_RC="$(docker inspect -f '{{.State.ExitCode}}' "${PREFIX}-room1-load" 2>/dev/null || echo 1)"
-[[ "$ROOM1_LOAD_RC" =~ ^[0-9]+$ ]] || ROOM1_LOAD_RC=1
-docker logs "${PREFIX}-room1-load" >"$WORKDIR/loadtest_room1.out" 2>&1 || true
+ROOM1_LOAD_RC="$(collect_loadtest "${PREFIX}-room1-load" "$WORKDIR/loadtest_room1.out" 60)"
 if docker inspect "${PREFIX}-room2-load" >/dev/null 2>&1; then
-  timeout 15 docker wait "${PREFIX}-room2-load" >/dev/null 2>&1 || true
-  ROOM2_LOAD_RC="$(docker inspect -f '{{.State.ExitCode}}' "${PREFIX}-room2-load" 2>/dev/null || echo 1)"
-  [[ "$ROOM2_LOAD_RC" =~ ^[0-9]+$ ]] || ROOM2_LOAD_RC=1
-  docker logs "${PREFIX}-room2-load" >"$WORKDIR/loadtest_room2.out" 2>&1 || true
+  ROOM2_LOAD_RC="$(collect_loadtest "${PREFIX}-room2-load" "$WORKDIR/loadtest_room2.out" 60)"
 fi
 
 python3 -B "$HELPER_PY" analyze-mp4 --mp4 "$MP4_LOCAL" --fps "$FPS" >"$WORKDIR/mp4_analysis.json"
