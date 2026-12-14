@@ -6,6 +6,8 @@
 // The server/demo difference lives in one place: `finishRecording` in the fixtures file.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
+import { calendarApi, type CalendarEvent, timed } from "./calendar-events-fixtures.ts";
+import { type AchillesConference, rsvpApi } from "./calendar-rsvp-fixtures.ts";
 import { openDm, type Conversation } from "./chat-fixtures.ts";
 import { start, type Call } from "./calls-fixtures.ts";
 import { EVIL_ORIGIN, freshIp } from "./fixtures.ts";
@@ -335,6 +337,110 @@ describeContract("meetings.recording", (target) => {
       expect(((await join(target(), host, m1.id)) as JoinR).activeRecording).toBeNull();
     } finally {
       await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
+  test("who may watch: host, admitted, invited-absent and invited guest yes; lobby-never-admitted no; kicked empty and 404; non-participants 404; call 409", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const joined = await person(target(), "member", org.orgId);
+    const kicked = await person(target(), "member", org.orgId);
+    const lobbyPerson = await person(target(), "member", org.orgId);
+    const orgAdmin = await person(target(), "admin", org.orgId);
+    const outsider = await person(target(), "member");
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Audience",
+      participantIds: [org.admin.userId, org.owner.userId, org.guest.userId, joined.userId, kicked.userId],
+    });
+    let lobby: { meeting: MeetingDetailR; roomName: string } | undefined;
+    try {
+      await connectLive(target(), joined, m1.id, room1);
+      await connectLive(target(), kicked, m1.id, room1);
+      const rec = await readyRecording(target(), host, m1.id, room1, org.orgId);
+
+      // Host, the admitted joiner, the invited-but-absent admin and owner, and the invited guest.
+      for (const who of [host, joined, org.admin, org.owner, org.guest]) {
+        expect((await recPage(target(), who, m1.id)).data.map((row) => row.id)).toContain(rec.id);
+        expect((await downloadRec(target(), who, m1.id, rec.id)).status).toBe(200);
+      }
+
+      await json(await api(target(), "POST", `/v1/meetings/${m1.id}/participants/${kicked.userId}/kick`, { cookie: host.cookie, body: {} }), 200);
+      expect(await recPage(target(), kicked, m1.id)).toEqual({ data: [], nextCursor: null });
+      await expectErrorEnvelope(await downloadRec(target(), kicked, m1.id, rec.id), "not_found");
+
+      for (const who of [orgAdmin, outsider]) {
+        await expectErrorEnvelope(await listRecs(target(), who, m1.id), "not_found");
+        await expectErrorEnvelope(await downloadRec(target(), who, m1.id, rec.id), "not_found");
+      }
+
+      const callId = await callMeeting(target(), host, org.admin);
+      await expectErrorEnvelope(await listRecs(target(), host, callId), "conflict");
+      await expectErrorEnvelope(await listRecs(target(), org.admin, callId), "conflict");
+      await expectErrorEnvelope(await downloadRec(target(), host, callId, Bun.randomUUIDv7()), "conflict");
+      await expectErrorEnvelope(await listRecs(target(), org.guest, callId), "not_found");
+
+      lobby = await liveMeeting(target(), host, {
+        kind: "scheduled", title: "Lobby audience", participantIds: [lobbyPerson.userId], isLobbyEnabled: true,
+      });
+      await expectErrorEnvelope(await api(target(), "POST", `/v1/meetings/${lobby.meeting.id}/join`, { cookie: lobbyPerson.cookie, body: {} }), "meeting_not_admitted");
+      const lobbyRec = await readyRecording(target(), host, lobby.meeting.id, lobby.roomName, org.orgId);
+      expect((await recPage(target(), host, lobby.meeting.id)).data.map((row) => row.id)).toContain(lobbyRec.id);
+      expect(await recPage(target(), lobbyPerson, lobby.meeting.id)).toEqual({ data: [], nextCursor: null });
+      await expectErrorEnvelope(await downloadRec(target(), lobbyPerson, lobby.meeting.id, lobbyRec.id), "not_found");
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+      if (lobby) await cleanupRecording(target(), host, lobby.meeting.id, lobby.roomName, org.orgId);
+    }
+  });
+
+  test("who may watch across sessions and calendar removal: later invitee sees only the second recording; removed attendee gets 404", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const later = await person(target(), "member", org.orgId);
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Two sessions", participantIds: [],
+    });
+    let room2 = "";
+    try {
+      const rec1 = await readyRecording(target(), host, m1.id, room1, org.orgId);
+      await json(await api(target(), "POST", `/v1/meetings/${m1.id}/end`, { cookie: host.cookie, body: {} }), 200);
+      await json<MeetingDetail>(await api(target(), "POST", `/v1/meetings/${m1.id}/participants`, { cookie: host.cookie, body: { userIds: [later.userId] } }), 200);
+      const joined2 = (await join(target(), host, m1.id)) as JoinR;
+      room2 = joined2.roomName;
+      await send(target(), event("room_started", room2));
+      await send(target(), event("participant_joined", room2, { sid: `PA_${crypto.randomUUID()}`, identity: joined2.identity }));
+      const rec2 = await readyRecording(target(), host, m1.id, room2, org.orgId);
+
+      const laterIds = (await recPage(target(), later, m1.id)).data.map((row) => row.id);
+      expect(laterIds).toContain(rec2.id);
+      expect(laterIds).not.toContain(rec1.id);
+      await expectErrorEnvelope(await downloadRec(target(), later, m1.id, rec1.id), "not_found");
+      expect((await downloadRec(target(), later, m1.id, rec2.id)).status).toBe(200);
+      expect((await recPage(target(), host, m1.id)).data.map((row) => row.id)).toEqual(
+        expect.arrayContaining([rec1.id, rec2.id]),
+      );
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room2 || room1, org.orgId);
+    }
+
+    const { call, createEvent } = calendarApi(target);
+    const { addMeeting } = rsvpApi(target);
+    const ev = await createEvent(host, {
+      title: "Calendar recording", attendeeIds: [org.admin.userId], ...timed("2037-05-10T10:00:00", 60, "UTC"),
+    });
+    const withConf = await json<CalendarEvent>(await addMeeting(host, ev.id), 200);
+    const calMeetingId = (withConf.conference as unknown as AchillesConference).meetingId;
+    const joinedCal = (await join(target(), host, calMeetingId)) as JoinR;
+    await send(target(), event("room_started", joinedCal.roomName));
+    await send(target(), event("participant_joined", joinedCal.roomName, { sid: `PA_${crypto.randomUUID()}`, identity: joinedCal.identity }));
+    try {
+      const calRec = await readyRecording(target(), host, calMeetingId, joinedCal.roomName, org.orgId);
+      expect((await recPage(target(), org.admin, calMeetingId)).data.map((row) => row.id)).toContain(calRec.id);
+      await json(await call(host, "PATCH", `/v1/calendar/events/${ev.id}`, { attendeeIds: [] }), 200);
+      await expectErrorEnvelope(await listRecs(target(), org.admin, calMeetingId), "not_found");
+      await expectErrorEnvelope(await downloadRec(target(), org.admin, calMeetingId, calRec.id), "not_found");
+    } finally {
+      await cleanupRecording(target(), host, calMeetingId, joinedCal.roomName, org.orgId);
     }
   });
 });
