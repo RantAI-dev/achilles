@@ -22,10 +22,16 @@ use crate::error::BlobError;
 use crate::sigv4::{self, Credentials};
 use crate::sniff;
 use crate::store::{ObjectStore, StoreError};
-use crate::validation::{self, content_disposition};
+use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
 
+#[path = "service/server_object.rs"]
+mod server_object;
 #[path = "service/trusted_write.rs"]
 mod trusted_write;
+
+pub use server_object::{
+    MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_STREAM_TIMEOUT, VerifiedServerObject,
+};
 
 const BEST_EFFORT_DELETE_CAP: Duration = Duration::from_secs(2);
 
@@ -161,12 +167,14 @@ pub struct BlobService {
     store: Arc<dyn ObjectStore>,
     config: S3Config,
     creds: Credentials,
+    server_object_timeout: Duration,
 }
 
 impl std::fmt::Debug for BlobService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BlobService")
             .field("config", &self.config)
+            .field("server_object_timeout", &self.server_object_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -191,7 +199,15 @@ impl BlobService {
             store,
             config,
             creds,
+            server_object_timeout: SERVER_OBJECT_STREAM_TIMEOUT,
         }
+    }
+
+    /// Overrides the total streaming timeout used by [`BlobService::verify_server_object`].
+    #[must_use]
+    pub fn with_server_object_timeout(mut self, timeout: Duration) -> Self {
+        self.server_object_timeout = timeout;
+        self
     }
 
     /// Validates `input`, inserts a pending blob with owner/viewer tuples and `blob.created` audit
@@ -581,7 +597,8 @@ impl BlobService {
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
 
-        self.issue_download(caller, row).await
+        self.issue_download(caller, row, ContentDisposition::Attachment)
+            .await
     }
 
     /// Issues a presigned GET URL for a ready blob attached to a conversation without checking a
@@ -594,13 +611,15 @@ impl BlobService {
     ) -> Result<BlobDownload, BlobError> {
         let _ = downloader.org()?;
         let row = self.load_row(blob_org_id, blob_id).await?;
-        self.issue_download(downloader, row).await
+        self.issue_download(downloader, row, ContentDisposition::Attachment)
+            .await
     }
 
     async fn issue_download(
         &self,
         caller: &Caller,
         row: StoredBlob,
+        disposition_kind: ContentDisposition,
     ) -> Result<BlobDownload, BlobError> {
         let actor = caller.actor()?;
         if row.status != BlobStatus::Ready {
@@ -643,7 +662,7 @@ impl BlobService {
         .await?;
         tx.commit().await?;
 
-        let disposition = content_disposition(&row.filename);
+        let disposition = content_disposition_for(disposition_kind, &row.filename);
         let path = self.s3_path(&storage_key);
         let url = sigv4::presign_url(
             &self.creds,

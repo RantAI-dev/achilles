@@ -15,10 +15,11 @@ pub use reclaim::{
     schedule_blob_reclaim,
 };
 pub use service::{
-    Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadTarget, NewBlob,
-    OwnedBlob, UploadTarget, final_key, staging_key,
+    Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadTarget,
+    MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject, OwnedBlob, SERVER_OBJECT_STREAM_TIMEOUT,
+    UploadTarget, VerifiedServerObject, final_key, staging_key,
 };
 pub use store::{
     BoxFuture, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError, VerifiedObject,
 };
-pub use validation::content_disposition;
+pub use validation::{ContentDisposition, content_disposition, content_disposition_for};
