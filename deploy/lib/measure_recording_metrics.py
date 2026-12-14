@@ -3,11 +3,8 @@
 
 from __future__ import annotations
 
-import json
 import math
-import os
 import re
-from pathlib import Path
 from typing import Any
 
 from measure_recording_media import (
@@ -18,7 +15,7 @@ from measure_recording_media import (
     nominal_audio_frame_s,
     parse_silencedetect,
 )
-from measure_recording_memory import oom_criterion, read_host_swap, swap_criterion
+from measure_recording_memory import oom_criterion, read_host_swap, summarize_samples, swap_criterion
 
 
 
@@ -126,143 +123,6 @@ def percentile(values: list[float], pct: float) -> float | None:
     if lo == hi:
         return s[lo]
     return s[lo] + (s[hi] - s[lo]) * (idx - lo)
-
-
-def summarize_samples(
-    samples_path: str,
-    swap_baseline: dict[str, int],
-    limits_mb: dict[str, int],
-    expected_duration_s: float | None = None,
-    sampler_rc: int | None = None,
-) -> dict[str, Any]:
-    """Aggregate 5-second container & host swap samples into peak memory, CPU %, throttling, and swap delta."""
-    lines = Path(samples_path).read_text(encoding="utf-8").splitlines() if samples_path and os.path.exists(samples_path) else []
-    samples = [json.loads(line) for line in lines if line.strip()]
-    expected = set(limits_mb.keys())
-    timestamps = [float(s.get("ts", 0.0)) for s in samples]
-    sample_span_s = (max(timestamps) - min(timestamps)) if len(timestamps) >= 2 else 0.0
-    if not samples:
-        # No samples were collected (e.g. target mode): swap was not measured, not zero.
-        return {
-            "peak_stack_gb": 0.0,
-            "stack_swap_peak_mb": None,
-            "stack_swap_by_container": {},
-            "stack_swap_max_by_container": {},
-            "stack_swap_max_all_zero": False,
-            "stack_swap_max_mb": None,
-            "stack_oom_by_container": {},
-            "container_states_start": {},
-            "container_states_final": {},
-            "expected_containers": sorted(expected),
-            "oom_kills_total": None,
-            "restarts_total": None,
-            "swap_used_delta_mb": None,
-            "swap_pages_delta": None,
-            "containers": {},
-            "sample_span_s": sample_span_s,
-            "present_containers": [],
-            "samples_complete": False,
-            "sampler_rc": sampler_rc,
-        }
-    peak_stack_bytes = 0
-    swap_by: dict[str, int] = {}
-    swap_max_by: dict[str, int] = {}
-    oom_by: dict[str, int] = {}
-    states_start: dict[str, Any] = {}
-    states_final: dict[str, Any] = {}
-    have_start = have_final = False
-    max_swap_used_kb = swap_baseline.get("swap_used_kb", 0)
-    last_swap_pages = swap_baseline.get("swap_pages", 0)
-    per_ctr: dict[str, dict[str, Any]] = {}
-
-    prev_ts: float | None = None
-    prev_usage: dict[str, int] = {}
-    first_throt: dict[str, tuple[int, int]] = {}
-    last_throt: dict[str, tuple[int, int]] = {}
-
-    for s in samples:
-        ts = float(s.get("ts", 0.0))
-        hs = s.get("host_swap", {})
-        max_swap_used_kb = max(max_swap_used_kb, int(hs.get("swap_used_kb", 0)))
-        last_swap_pages = max(last_swap_pages, int(hs.get("swap_pages", 0)))
-        if not have_start and isinstance(s.get("container_states"), dict):
-            states_start, have_start = s["container_states"], True
-        if s.get("final") is True and isinstance(s.get("container_states"), dict):
-            states_final, have_final = s["container_states"], True
-        stack_sum = 0
-        for name, c in s.get("containers", {}).items():
-            mem_b = int(c.get("mem_bytes", 0))
-            stack_sum += mem_b
-            swap_seen = [int(c[k]) for k in ("swap_peak_bytes", "swap_bytes") if k in c]
-            if swap_seen:
-                swap_by[name] = max(swap_by.get(name, 0), max(swap_seen))
-            if "swap_max_bytes" in c:
-                swap_max_by[name] = int(c["swap_max_bytes"])
-            if "oom" in c or "oom_kill" in c:
-                oom_by[name] = max(oom_by.get(name, 0), int(c.get("oom", 0)) + int(c.get("oom_kill", 0)))
-            rec = per_ctr.setdefault(name, {
-                "peak_mem_bytes": 0, "cpu_samples": [], "limit_mb": limits_mb.get(name, 0),
-                "throttled_periods": 0, "throttled_ms": 0.0,
-            })
-            rec["peak_mem_bytes"] = max(rec["peak_mem_bytes"], mem_b)
-            if "usage_usec" in c:
-                u = int(c["usage_usec"])
-                nr_t, t_us = int(c.get("nr_throttled", 0)), int(c.get("throttled_usec", 0))
-                if name not in first_throt:
-                    first_throt[name] = (nr_t, t_us)
-                last_throt[name] = (nr_t, t_us)
-                if prev_ts is not None and name in prev_usage and ts > prev_ts:
-                    rec["cpu_samples"].append(max(0.0, ((u - prev_usage[name]) / ((ts - prev_ts) * 1_000_000.0)) * 100.0))
-                prev_usage[name] = u
-            elif "cpu_pct" in c:
-                rec["cpu_samples"].append(float(c["cpu_pct"]))
-        peak_stack_bytes = max(peak_stack_bytes, stack_sum)
-        prev_ts = ts
-
-    for name, rec in per_ctr.items():
-        if name in first_throt and name in last_throt:
-            rec["throttled_periods"] = max(0, last_throt[name][0] - first_throt[name][0])
-            rec["throttled_ms"] = max(0, last_throt[name][1] - first_throt[name][1]) / 1000.0
-        samples_cpu = rec.pop("cpu_samples")
-        rec["avg_cpu_pct"] = (sum(samples_cpu) / len(samples_cpu)) if samples_cpu else 0.0
-        rec["peak_cpu_pct"] = max(samples_cpu) if samples_cpu else 0.0
-
-    if any(v > 0 for v in swap_by.values()):
-        stack_swap_mb: float | None = sum(swap_by.values()) / (1024.0**2)
-    elif expected and expected.issubset(swap_by.keys()):
-        stack_swap_mb = 0.0
-    else:
-        stack_swap_mb = None
-    finite_caps = [v for v in swap_max_by.values() if v >= 0]
-    restarts = None
-    if have_start and have_final:
-        restarts = sum(1 for n, st in states_final.items() if n in states_start and st.get("started_at") != states_start[n].get("started_at"))
-    # A sampler that missed containers, stopped early, or crashed did not measure the run.
-    present = set(per_ctr.keys())
-    span_ok = not (expected_duration_s is not None and expected_duration_s >= 15 and expected and sample_span_s < expected_duration_s * 0.70)
-    samples_complete = expected.issubset(present) and span_ok and sampler_rc in (None, 0)
-    peak_stack_gb: float | None = (peak_stack_bytes / (1024.0**3)) if samples_complete else None
-    return {
-        "peak_stack_gb": peak_stack_gb,
-        "stack_swap_peak_mb": stack_swap_mb,
-        "stack_swap_by_container": swap_by,
-        "stack_swap_max_by_container": swap_max_by,
-        "stack_swap_max_all_zero": bool(expected) and expected.issubset(swap_max_by.keys()) and all(swap_max_by[n] == 0 for n in expected),
-        "stack_swap_max_mb": (max(finite_caps) / (1024.0**2)) if finite_caps else None,
-        "stack_oom_by_container": oom_by,
-        "container_states_start": states_start,
-        "container_states_final": states_final,
-        "expected_containers": sorted(expected),
-        "oom_kills_total": sum(oom_by.values()) if oom_by else None,
-        "restarts_total": restarts,
-        "swap_used_delta_mb": max(0.0, (max_swap_used_kb - swap_baseline.get("swap_used_kb", 0)) / 1024.0),
-        "swap_pages_delta": max(0, last_swap_pages - swap_baseline.get("swap_pages", 0)),
-        "containers": per_ctr,
-        "sample_span_s": sample_span_s,
-        "present_containers": sorted(present),
-        "samples_complete": samples_complete,
-        "sampler_rc": sampler_rc,
-    }
 
 
 REQUIRED_CRITERIA = (
