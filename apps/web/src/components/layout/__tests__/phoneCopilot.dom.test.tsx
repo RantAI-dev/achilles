@@ -121,7 +121,7 @@ describe('phone Copilot and Search', () => {
     setPhone(true);
     const { unmount } = mountShell('/chat');
     expect(phoneCopilot() !== null).toBe(true);
-    const conversation = (await screen.findAllByText(/David Kim/, {}, { timeout: 4000 }))[0];
+    const conversation = (await screen.findAllByText(/David: /, {}, { timeout: 4000 }))[0];
     fireEvent.click(conversation);
     await waitFor(() => expect(phoneCopilot() === null).toBe(true));
     unmount();

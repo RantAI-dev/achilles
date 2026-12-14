@@ -1,7 +1,7 @@
 // At 390 px the room header has about 326 px for Back, the title and three buttons. Below sm the
 // avatar hides and the title takes the free width. Truncation is CSS only, so the full title stays in the DOM.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import type { UserProfile } from '../../../types/achilles';
@@ -25,7 +25,6 @@ function renderHeader(conversation: Conversation) {
     <TooltipProvider>
       <ConversationHeader
         conversation={conversation}
-        memberCount={3}
         usersById={USERS_BY_ID}
         onBack={() => {}}
         onOpenGroupInfo={() => {}}
@@ -56,16 +55,15 @@ describe('ConversationHeader at a phone width', () => {
     expect(heading.className.split(/\s+/)).toContain('truncate');
     expect(heading.className.split(/\s+/)).toContain('min-w-0');
 
-    const titleSide = heading.parentElement as HTMLElement;
+    const titleSide = heading.closest('.flex-1') as HTMLElement;
     expect(titleSide.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex-1', 'min-w-0']));
   });
 
-  it('keeps Back, Group info with the member count and the options menu', () => {
+  it('keeps Back, Details and the options menu', () => {
     renderHeader(conv());
 
     expect(screen.getByRole('button', { name: 'Back to conversations' })).toBeTruthy();
-    const info = screen.getByRole('button', { name: 'Group info' });
-    expect(within(info).getByText('3')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Conversation options' })).toBeTruthy();
   });
 });

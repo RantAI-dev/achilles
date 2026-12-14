@@ -29,24 +29,24 @@ export function CallButtons({ conversation }: { conversation: Conversation }) {
       )}
       <Tooltip content="Audio call">
         <Button
-          variant="outline"
-          size="sm"
+          variant="ghost"
+          size="iconSm"
           aria-label="Start audio call"
           disabled={busy}
           onClick={() => void calls.start(conversation.id, 'audio')}
         >
-          <Phone className="h-3.5 w-3.5" />
+          <Phone className="h-4 w-4" />
         </Button>
       </Tooltip>
       <Tooltip content="Video call">
         <Button
-          variant="outline"
-          size="sm"
+          variant="ghost"
+          size="iconSm"
           aria-label="Start video call"
           disabled={busy}
           onClick={() => void calls.start(conversation.id, 'video')}
         >
-          <Video className="h-3.5 w-3.5" />
+          <Video className="h-4 w-4" />
         </Button>
       </Tooltip>
     </>

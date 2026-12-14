@@ -83,7 +83,6 @@ function renderHeader(
     <TooltipProvider>
       <ConversationHeader
         conversation={conv}
-        memberCount={2}
         usersById={USERS_BY_ID}
         onBack={() => {}}
         onOpenGroupInfo={() => {}}
@@ -140,9 +139,12 @@ describe('Archive group menu', () => {
     }
   });
 
-  it('hides the options menu entirely in a DM', () => {
+  it('offers only Details in a DM', async () => {
+    const user = userEvent.setup();
     renderHeader(makeConv({ kind: 'dm', name: null, peer: null }), false);
-    expect(screen.queryByRole('button', { name: 'Conversation options' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Conversation options' }));
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Details']);
   });
 
   it('asks before archiving and archives only on confirm', async () => {
@@ -548,7 +550,7 @@ describe('Archived room in the chat module', () => {
       () => jsonResponse({}, 201)
     );
     await openRoom(user);
-    await user.click(await screen.findByRole('button', { name: 'Group info' }));
+    await user.click(await screen.findByRole('button', { name: 'Details' }));
     expect(await screen.findByRole('list', { name: 'Members' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add members' })).toBeNull();
 
