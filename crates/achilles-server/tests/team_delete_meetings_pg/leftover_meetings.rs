@@ -6,9 +6,10 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::Barrier as StdBarrier;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use achilles_core::meetings::LeftoverMeetingFinder;
+use achilles_core::meetings::{ConferenceError, LeftoverMeeting, LeftoverMeetingFinder};
 use achilles_meetings::{EndReason, MeetingError, MeetingStatus, repair_leftover_meetings_once};
 use achilles_server::meetings::PgLeftoverMeetingFinder;
 use tokio::sync::watch;
@@ -895,6 +896,168 @@ async fn empty_result_uses_partial_meeting_index_and_event_org_index() {
         !plan.contains("Seq Scan on meetings"),
         "must not sequentially scan meetings:\n{plan}"
     );
+
+    db.finish().await;
+}
+
+/// Inserts a scheduled meeting pointing at `ev_id` without a `calendar_events` row.
+async fn insert_meeting_awaiting_event(pool: &PgPool, w: &World, ev_id: Uuid, title: &str) -> Uuid {
+    let m_id = meetings_svc(pool)
+        .create_meeting(
+            &mc(&w.host),
+            achilles_meetings::CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: title.to_owned(),
+                participant_ids: vec![w.attendee.user_id.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap()
+        .meeting
+        .id;
+    sqlx::query("UPDATE meetings SET calendar_event_id = $2 WHERE id = $1")
+        .bind(m_id)
+        .bind(ev_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    m_id
+}
+
+/// Inserts the linking `calendar_events` row for `(ev_id, m_id)` on `conn`.
+async fn insert_linking_event_row(
+    conn: &mut PgConnection,
+    w: &World,
+    ev_id: Uuid,
+    m_id: Uuid,
+    title: &str,
+) {
+    let conf = serde_json::json!({
+        "provider": "achilles",
+        "meetingId": m_id.to_string(),
+        "joinUrl": format!("{WEB_ORIGIN}/meetings/{m_id}"),
+    });
+    sqlx::query(
+        "INSERT INTO calendar_events ( \
+             id, org_id, organizer_id, layer, kind, show_as, visibility, title, conference, \
+             is_all_day, start_local, time_zone, duration_minutes, start_at, end_at, sort_at \
+         ) VALUES ( \
+             $1, $2, $3, 'personal', 'event', 'busy', 'default', $4, $5, false, \
+             '2037-06-01 10:00:00', 'UTC', 60, '2037-06-01T10:00:00Z', \
+             '2037-06-01T11:00:00Z', '2037-06-01T10:00:00Z' \
+         )",
+    )
+    .bind(ev_id)
+    .bind(w.org)
+    .bind(w.host.user_id)
+    .bind(title)
+    .bind(&conf)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}
+
+/// Wraps `PgLeftoverMeetingFinder`: once it returns a candidate, inserts the
+/// linking event row before handing the stale candidate to `settle_on`.
+struct InsertEventAfterFind {
+    inner: PgLeftoverMeetingFinder,
+    pool: PgPool,
+    w: World,
+    ev_id: Uuid,
+    m_id: Uuid,
+    inserted: AtomicBool,
+}
+
+impl LeftoverMeetingFinder for InsertEventAfterFind {
+    fn find_batch<'a>(
+        &'a self,
+        after: Option<(Uuid, Uuid)>,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<LeftoverMeeting>, ConferenceError>> {
+        Box::pin(async move {
+            let batch = self.inner.find_batch(after, limit).await?;
+            if !batch.is_empty() && !self.inserted.swap(true, Ordering::SeqCst) {
+                let mut conn = self.pool.acquire().await.unwrap();
+                insert_linking_event_row(&mut conn, &self.w, self.ev_id, self.m_id, "Stale").await;
+            }
+            Ok(batch)
+        })
+    }
+}
+
+#[tokio::test]
+async fn stale_candidate_whose_event_stands_before_settle_is_never_ended() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let ev_id = Uuid::now_v7();
+    let m_id = insert_meeting_awaiting_event(&db.pool, &w, ev_id, "Stale").await;
+
+    let finder = InsertEventAfterFind {
+        inner: PgLeftoverMeetingFinder::new(db.pool.clone()),
+        pool: db.pool.clone(),
+        w,
+        ev_id,
+        m_id,
+        inserted: AtomicBool::new(false),
+    };
+    let reader = PgLinkedMeetingReader::new();
+    let failed = repair_leftover_meetings_once(&db.pool, &finder, &reader)
+        .await
+        .unwrap();
+    assert!(failed.is_empty());
+
+    let row = meeting_row(&db.pool, m_id).await;
+    assert_eq!(row.status, "idle", "standing event must keep meeting idle");
+    assert!(!row.cancelled);
+    assert!(!row.has_ended_at);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn meeting_held_for_share_while_event_insert_uncommitted_is_never_ended() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let ev_id = Uuid::now_v7();
+    let m_id = insert_meeting_awaiting_event(&db.pool, &w, ev_id, "Uncommitted").await;
+
+    // Hold FOR SHARE on the meeting while the linking event insert stays uncommitted.
+    let mut hold_tx = db.pool.begin().await.unwrap();
+    let holder_pid = backend_pid(&mut hold_tx).await;
+    sqlx::query("SELECT status FROM meetings WHERE id = $1 AND org_id = $2 FOR SHARE")
+        .bind(m_id)
+        .bind(w.org)
+        .fetch_one(&mut *hold_tx)
+        .await
+        .unwrap();
+    insert_linking_event_row(&mut hold_tx, &w, ev_id, m_id, "Uncommitted").await;
+
+    let pool = db.pool.clone();
+    let pass_task = tokio::spawn(async move {
+        let finder = PgLeftoverMeetingFinder::new(pool.clone());
+        let reader = PgLinkedMeetingReader::new();
+        repair_leftover_meetings_once(&pool, &finder, &reader).await
+    });
+
+    // Wait until the pass acquires the stale candidate and blocks on `FOR UPDATE`.
+    let mut observer = db.pool.acquire().await.unwrap();
+    let observer_pid = backend_pid(&mut observer).await;
+    wait_for_blocked(&mut observer, holder_pid, &[observer_pid, holder_pid]).await;
+    drop(observer);
+
+    hold_tx.commit().await.unwrap();
+
+    let failed = pass_task.await.unwrap().unwrap();
+    assert!(failed.is_empty());
+
+    let row = meeting_row(&db.pool, m_id).await;
+    assert_eq!(
+        row.status, "idle",
+        "event committed under FOR SHARE must keep meeting idle"
+    );
+    assert!(!row.cancelled);
+    assert!(!row.has_ended_at);
 
     db.finish().await;
 }
