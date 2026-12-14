@@ -1,21 +1,86 @@
-import { listMeetingMessages, type MeetingMessage } from '../../../api/clients/meetings';
+import {
+  listMeetingMessages,
+  type MeetingMessage,
+  type MeetingMessagePage,
+} from '../../../api/clients/meetings';
 import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
 import { mergeDedupeAndSort, mergeOlder } from '../../chat/state/messageLog';
-import { PAGE_LIMIT } from './meetingChatCatchUp';
+import { isRetryableSendError } from '../../chat/state/messagePatches';
+import { PAGE_LIMIT, type SleepReason } from './meetingChatCatchUp';
 import { markOwnPendingAddedByCatchUp, type MeetingMessageLog } from './meetingChatSendQueue';
+
+const DEFAULT_VERIFY_RETRY_DELAYS_MS: readonly number[] = [1000, 3000, 10_000];
+
+/**
+ * Merges a soft-verified newest page into an existing log:
+ * keeps older messages below the page and the old cursor if session N is still present,
+ * otherwise replaces the log with the page while preserving unsent rows.
+ */
+export function mergeSoftVerifiedLog(
+  prev: MeetingMessageLog,
+  page: MeetingMessagePage,
+  selfUserId: string
+): MeetingMessageLog {
+  const marked = markOwnPendingAddedByCatchUp(prev, page.data, selfUserId);
+  const dedupedPage = mergeDedupeAndSort<MeetingMessage>([], page.data);
+  const maxPageSeq = dedupedPage.length > 0 ? dedupedPage[dedupedPage.length - 1].seq : 0;
+
+  if (prev.messages.length === 0) {
+    return {
+      ...marked,
+      messages: dedupedPage,
+      loadedSeq: maxPageSeq,
+      olderCursor: page.nextCursor,
+      hasOlder: page.nextCursor !== null,
+      loaded: true,
+    };
+  }
+
+  let maxSession = prev.messages[0].sessionNumber;
+  for (const m of prev.messages) {
+    if (m.sessionNumber > maxSession) maxSession = m.sessionNumber;
+  }
+
+  const keepsSessionN = dedupedPage.some((m) => m.sessionNumber === maxSession);
+  if (keepsSessionN && dedupedPage.length > 0) {
+    const minPageSeq = dedupedPage[0].seq;
+    const olderKept = prev.messages.filter((m) => m.seq < minPageSeq);
+    return {
+      ...marked,
+      messages: mergeDedupeAndSort(olderKept, dedupedPage),
+      loadedSeq: maxPageSeq,
+      olderCursor: prev.olderCursor,
+      hasOlder: prev.hasOlder,
+      loaded: true,
+    };
+  }
+
+  return {
+    ...marked,
+    messages: dedupedPage,
+    loadedSeq: maxPageSeq,
+    olderCursor: page.nextCursor,
+    hasOlder: page.nextCursor !== null,
+    loaded: true,
+  };
+}
 
 export interface MeetingChatLoaderDeps {
   transport: Transport;
   meetingId: string;
   selfUserId: string;
+  verifyRetryDelaysMs?: readonly number[];
   getGeneration: () => number;
   isStale: (gen: number) => boolean;
   isBlocked: () => boolean;
   getLog: () => MeetingMessageLog | undefined;
   updateLog: (updater: (prev: MeetingMessageLog) => MeetingMessageLog) => MeetingMessageLog;
   setLoadStatus: (status: 'loading' | 'error' | 'ready') => void;
+  sleepMs: (ms: number, gen: number) => { promise: Promise<SleepReason>; wake: () => void };
   onNotFound: () => void;
+  onVerifySuccess: (log: MeetingMessageLog) => void;
+  settleRememberedGapFrame: () => void;
   ensureCatchUp: () => Promise<void>;
   notify: () => void;
   track: <T>(p: Promise<T>) => Promise<T>;
@@ -23,27 +88,44 @@ export interface MeetingChatLoaderDeps {
 
 export interface MeetingChatLoader {
   loadLatest(): Promise<void>;
+  startSoftVerify(resetDirty?: boolean): Promise<void>;
   loadOlder(): Promise<void>;
   abort(): void;
+  clearNeedsVerify(): void;
   resetOlderFailed(): void;
   isLoadingLatest(): boolean;
   markLatestDirty(): void;
+  needsVerify(): boolean;
+  markVerifyDirty(): void;
+  getVerifyPromise(): Promise<void> | null;
+  onVerifySyncTrigger(): void;
   getOlderState(): { isLoadingOlder: boolean; olderFailed: boolean };
 }
 
-/** Owns latest-page and older-page message loading for the meeting chat sync engine. */
+interface SoftVerifyState {
+  gen: number;
+  controller: AbortController;
+  wakeRetry: (() => void) | null;
+  promise: Promise<void>;
+}
+
+/** Owns latest-page, soft-verification, and older-page loading for the meeting chat engine. */
 export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingChatLoader {
   const {
     transport,
     meetingId,
     selfUserId,
+    verifyRetryDelaysMs = DEFAULT_VERIFY_RETRY_DELAYS_MS,
     getGeneration,
     isStale,
     isBlocked,
     getLog,
     updateLog,
     setLoadStatus,
+    sleepMs,
     onNotFound,
+    onVerifySuccess,
+    settleRememberedGapFrame,
     ensureCatchUp,
     notify,
     track,
@@ -52,6 +134,9 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
   let loadLatestInFlight: { promise: Promise<void>; controller: AbortController; gen: number } | null =
     null;
   let latestDirty = false;
+  let softVerifyState: SoftVerifyState | null = null;
+  let needsSoftVerify = false;
+  let verifyDirty = false;
   let loadOlderInFlight: AbortController | null = null;
   let isLoadingOlder = false;
   let olderFailed = false;
@@ -60,9 +145,16 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
     loadLatestInFlight?.controller.abort();
     loadLatestInFlight = null;
     latestDirty = false;
+    softVerifyState?.controller.abort();
+    softVerifyState = null;
     loadOlderInFlight?.abort();
     loadOlderInFlight = null;
     isLoadingOlder = false;
+  }
+
+  function clearNeedsVerify(): void {
+    needsSoftVerify = false;
+    verifyDirty = false;
   }
 
   function resetOlderFailed(): void {
@@ -79,6 +171,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
     const controller = new AbortController();
     latestDirty = false;
     olderFailed = false;
+    clearNeedsVerify();
     setLoadStatus('loading');
     notify();
 
@@ -145,9 +238,105 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
     return entry.promise;
   }
 
+  function startSoftVerify(resetDirty = true): Promise<void> {
+    const gen = getGeneration();
+    if (isStale(gen) || isBlocked()) return Promise.resolve();
+
+    needsSoftVerify = true;
+    if (resetDirty) verifyDirty = false;
+
+    const state: SoftVerifyState = {
+      gen,
+      controller: new AbortController(),
+      wakeRetry: null,
+      promise: undefined as unknown as Promise<void>,
+    };
+    softVerifyState = state;
+
+    state.promise = track(
+      (async () => {
+        let retryAttempt = 0;
+        try {
+          for (;;) {
+            if (isStale(gen)) return;
+            const attemptController = new AbortController();
+            state.controller = attemptController;
+            try {
+              const page = await listMeetingMessages(
+                transport,
+                meetingId,
+                { limit: PAGE_LIMIT },
+                attemptController.signal
+              );
+              if (isStale(gen)) return;
+
+              let finalLog!: MeetingMessageLog;
+              updateLog((prev) => {
+                finalLog = mergeSoftVerifiedLog(prev, page, selfUserId);
+                return finalLog;
+              });
+              needsSoftVerify = false;
+              onVerifySuccess(finalLog);
+              notify();
+
+              const dirty = verifyDirty;
+              verifyDirty = false;
+              if (softVerifyState === state) softVerifyState = null;
+
+              if (dirty && !isStale(gen)) {
+                await ensureCatchUp();
+              } else {
+                settleRememberedGapFrame();
+              }
+              return;
+            } catch (err) {
+              if (isStale(gen)) return;
+              if (isApiError(err) && err.status === 404) {
+                clearNeedsVerify();
+                onNotFound();
+                return;
+              }
+              if (!isRetryableSendError(err)) {
+                return;
+              }
+
+              const delayIdx = Math.min(retryAttempt, verifyRetryDelaysMs.length - 1);
+              const delay = verifyRetryDelaysMs[delayIdx] ?? 10_000;
+              retryAttempt += 1;
+
+              const sleep = sleepMs(delay, gen);
+              state.wakeRetry = sleep.wake;
+              const reason = await sleep.promise;
+              state.wakeRetry = null;
+              if (reason === 'stopped' || isStale(gen)) return;
+              if (reason === 'woken') retryAttempt = 0;
+            }
+          }
+        } finally {
+          if (softVerifyState === state) softVerifyState = null;
+        }
+      })()
+    );
+
+    return state.promise;
+  }
+
+  function onVerifySyncTrigger(): void {
+    if (!needsSoftVerify) return;
+    if (softVerifyState) {
+      if (softVerifyState.wakeRetry) {
+        softVerifyState.wakeRetry();
+      } else {
+        verifyDirty = true;
+      }
+      return;
+    }
+    void startSoftVerify(false);
+  }
+
   async function loadOlder(): Promise<void> {
     const gen = getGeneration();
-    if (isStale(gen) || isBlocked() || isLoadingOlder) return;
+    if (isStale(gen) || isBlocked() || needsSoftVerify || isLoadingOlder) return;
     const current = getLog();
     if (!current || !current.loaded || !current.hasOlder || !current.olderCursor) return;
 
@@ -190,13 +379,21 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
 
   return {
     loadLatest,
+    startSoftVerify,
     loadOlder,
     abort,
+    clearNeedsVerify,
     resetOlderFailed,
     isLoadingLatest: () => loadLatestInFlight !== null,
     markLatestDirty: () => {
       latestDirty = true;
     },
+    needsVerify: () => needsSoftVerify,
+    markVerifyDirty: () => {
+      verifyDirty = true;
+    },
+    getVerifyPromise: () => softVerifyState?.promise ?? null,
+    onVerifySyncTrigger,
     getOlderState: () => ({ isLoadingOlder, olderFailed }),
   };
 }

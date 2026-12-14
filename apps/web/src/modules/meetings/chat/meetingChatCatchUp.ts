@@ -2,9 +2,13 @@ import { listMeetingMessages, type MeetingMessage } from '../../../api/clients/m
 import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
 import { asRecord } from '../../../lib/frameRecord';
-import { mergeDedupeAndSort } from '../../chat/state/messageLog';
+import { advanceLoadedSeq, mergeDedupeAndSort } from '../../chat/state/messageLog';
 import { isRetryableSendError } from '../../chat/state/messagePatches';
-import { markOwnPendingAddedByCatchUp, type MeetingMessageLog } from './meetingChatSendQueue';
+import {
+  markMatchingOwnPending,
+  markOwnPendingAddedByCatchUp,
+  type MeetingMessageLog,
+} from './meetingChatSendQueue';
 
 export const PAGE_LIMIT = 50;
 const CATCH_UP_LIMIT = 100;
@@ -240,4 +244,235 @@ export function startCatchUpLoop(opts: {
   );
 
   return state;
+}
+
+export interface MeetingChatLiveMessage {
+  message: MeetingMessage;
+  at: number;
+}
+
+export interface MeetingChatLiveCoordinatorDeps {
+  transport: Transport;
+  meetingId: string;
+  selfUserId: string;
+  catchUpRetryDelaysMs?: readonly number[];
+  now: () => number;
+  getGeneration: () => number;
+  isStale: (gen: number) => boolean;
+  isBlocked: () => boolean;
+  getLoadStatus: () => 'loading' | 'error' | 'ready';
+  getLog: () => MeetingMessageLog | undefined;
+  updateLog: (updater: (prev: MeetingMessageLog) => MeetingMessageLog) => MeetingMessageLog;
+  sleepMs: (ms: number, gen: number) => { promise: Promise<SleepReason>; wake: () => void };
+  onNotFound: () => void;
+  notify: () => void;
+  track: <T>(p: Promise<T>) => Promise<T>;
+  verifyBridge: {
+    needsVerify(): boolean;
+    markVerifyDirty(): void;
+    getVerifyPromise(): Promise<void> | null;
+    onVerifySyncTrigger(): void;
+    isLoadingLatest(): boolean;
+    markLatestDirty(): void;
+    loadLatest(): Promise<void>;
+  };
+}
+
+export interface MeetingChatLiveCoordinator {
+  ensureCatchUp(): Promise<void>;
+  handleFrame(frame: unknown): void;
+  handleSyncTrigger(): void;
+  settleRememberedGapFrame(): void;
+  getLastLive(): MeetingChatLiveMessage | null;
+  clearLastLive(): void;
+  clearRememberedGapFrame(): void;
+  pruneLastLive(log: MeetingMessageLog): void;
+  abort(): void;
+}
+
+/** Coordinates WS live frames, remembered gap frames, and gap catch-up retries. */
+export function createMeetingChatLiveCoordinator(
+  deps: MeetingChatLiveCoordinatorDeps
+): MeetingChatLiveCoordinator {
+  const {
+    transport,
+    meetingId,
+    selfUserId,
+    catchUpRetryDelaysMs,
+    now,
+    getGeneration,
+    isStale,
+    isBlocked,
+    getLoadStatus,
+    getLog,
+    updateLog,
+    sleepMs,
+    onNotFound,
+    notify,
+    track,
+    verifyBridge,
+  } = deps;
+
+  let catchUpLock: CatchUpState | null = null;
+  let lastLive: MeetingChatLiveMessage | null = null;
+  let rememberedGapFrame: MeetingMessage | null = null;
+
+  function abort(): void {
+    if (catchUpLock) {
+      catchUpLock.controller.abort();
+      catchUpLock = null;
+    }
+  }
+
+  function settleRememberedGapFrame(): void {
+    const remembered = rememberedGapFrame;
+    if (!remembered || isStale(getGeneration())) return;
+    const current = getLog();
+    if (!current || !current.messages.some((m) => m.id === remembered.id)) return;
+    rememberedGapFrame = null;
+    if (lastLive === null || remembered.seq > lastLive.message.seq) {
+      lastLive = { message: remembered, at: now() };
+      notify();
+    }
+  }
+
+  function ensureCatchUp(): Promise<void> {
+    const gen = getGeneration();
+    if (isStale(gen) || isBlocked()) return Promise.resolve();
+    if (verifyBridge.needsVerify()) {
+      verifyBridge.markVerifyDirty();
+      return verifyBridge.getVerifyPromise() ?? Promise.resolve();
+    }
+    const current = getLog();
+    if (!current || !current.loaded) {
+      if (verifyBridge.isLoadingLatest()) verifyBridge.markLatestDirty();
+      return Promise.resolve();
+    }
+    if (catchUpLock) {
+      catchUpLock.dirty = true;
+      catchUpLock.wakeRetry?.();
+      return catchUpLock.promise;
+    }
+
+    const state = startCatchUpLoop({
+      transport,
+      meetingId,
+      selfUserId,
+      catchUpRetryDelaysMs,
+      isStale: () => isStale(gen),
+      getLog,
+      updateLog,
+      sleepMs: (ms) => sleepMs(ms, gen),
+      onNotFound,
+      onFinish: (finished) => {
+        if (catchUpLock === finished) catchUpLock = null;
+        settleRememberedGapFrame();
+      },
+      track,
+    });
+
+    catchUpLock = state;
+    return state.promise;
+  }
+
+  function rememberGapFrame(msg: MeetingMessage): void {
+    if (msg.senderId !== selfUserId && (!rememberedGapFrame || msg.seq > rememberedGapFrame.seq)) {
+      rememberedGapFrame = msg;
+    }
+  }
+
+  function handleMessageCreated(msg: MeetingMessage): void {
+    if (isStale(getGeneration()) || isBlocked() || msg.meetingId !== meetingId) return;
+    if (verifyBridge.needsVerify()) {
+      rememberGapFrame(msg);
+      verifyBridge.markVerifyDirty();
+      return;
+    }
+    const current = getLog();
+    if (!current || !current.loaded) {
+      if (verifyBridge.isLoadingLatest()) verifyBridge.markLatestDirty();
+      return;
+    }
+
+    if (msg.seq > current.loadedSeq + 1) {
+      rememberGapFrame(msg);
+      void ensureCatchUp();
+      return;
+    }
+
+    if (current.messages.some((m) => m.id === msg.id)) return;
+
+    const nextMessages = mergeDedupeAndSort(current.messages, [msg]);
+    if (!nextMessages.some((m) => m.id === msg.id)) return;
+
+    const nextLoadedSeq =
+      msg.seq === current.loadedSeq + 1
+        ? advanceLoadedSeq(nextMessages, current.loadedSeq)
+        : current.loadedSeq;
+
+    const nextPending =
+      msg.senderId === selfUserId
+        ? markMatchingOwnPending(current.pending, msg.body)
+        : current.pending;
+    if (msg.senderId !== selfUserId && msg.seq > current.loadedSeq) {
+      lastLive = { message: msg, at: now() };
+    }
+
+    updateLog((prev) => ({
+      ...prev,
+      messages: nextMessages,
+      loadedSeq: nextLoadedSeq,
+      pending: nextPending,
+    }));
+    notify();
+  }
+
+  function handleSyncTrigger(): void {
+    if (isStale(getGeneration()) || isBlocked()) return;
+    if (verifyBridge.needsVerify()) {
+      verifyBridge.onVerifySyncTrigger();
+      return;
+    }
+    if (getLog()?.loaded) {
+      void ensureCatchUp();
+      return;
+    }
+    if (verifyBridge.isLoadingLatest()) {
+      verifyBridge.markLatestDirty();
+      return;
+    }
+    if (getLoadStatus() === 'error') void verifyBridge.loadLatest();
+  }
+
+  function handleFrame(frame: unknown): void {
+    if (isStale(getGeneration())) return;
+    if (isReadyFrame(frame)) {
+      handleSyncTrigger();
+      return;
+    }
+    const created = parseMeetingMessageCreatedFrame(frame);
+    if (created) {
+      handleMessageCreated(created.message);
+    }
+  }
+
+  return {
+    ensureCatchUp,
+    handleFrame,
+    handleSyncTrigger,
+    settleRememberedGapFrame,
+    getLastLive: () => lastLive,
+    clearLastLive: () => {
+      lastLive = null;
+    },
+    clearRememberedGapFrame: () => {
+      rememberedGapFrame = null;
+    },
+    pruneLastLive: (log: MeetingMessageLog) => {
+      if (lastLive !== null && !log.messages.some((m) => m.id === lastLive!.message.id)) {
+        lastLive = null;
+      }
+    },
+    abort,
+  };
 }

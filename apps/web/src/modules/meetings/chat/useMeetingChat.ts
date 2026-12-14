@@ -63,6 +63,13 @@ function getOwnAdmissionState(
   return meeting.participants.find((p) => p.userId === currentUserId)?.admissionState ?? null;
 }
 
+/** Session key for chat isolation: `live:<startedAt>` while live, else `not-live`. */
+export function meetingSessionKey(
+  meeting: Pick<MeetingDetail, 'status' | 'startedAt'> | undefined
+): string {
+  return meeting?.status === 'live' ? `live:${meeting.startedAt ?? ''}` : 'not-live';
+}
+
 /**
  * Owns the meeting chat log, sync engine, and sequential send queue for the open meeting.
  * Does nothing for calls or when meetings access is off.
@@ -86,8 +93,9 @@ export function useMeetingChat(
     meeting && meeting.kind !== 'call' && canAccess('meetings') ? meeting : undefined;
   const meetingId = activeMeeting?.id ?? null;
   const admissionState = getOwnAdmissionState(activeMeeting, currentUserId);
+  const sessionKey = meetingSessionKey(activeMeeting);
   const detailSignature = activeMeeting
-    ? `${activeMeeting.updatedAt}:${activeMeeting.status}:${admissionState ?? 'none'}`
+    ? `${activeMeeting.updatedAt}:${activeMeeting.status}:${sessionKey}:${admissionState ?? 'none'}`
     : null;
 
   const access = useMemo(
@@ -113,12 +121,13 @@ export function useMeetingChat(
     });
   }, [ws, queryClient, epoch, meetingId, currentUserId]);
 
-  const latestMetaRef = useRef({ admissionState, detailSignature });
-  latestMetaRef.current = { admissionState, detailSignature };
+  const latestMetaRef = useRef({ admissionState, sessionKey, detailSignature });
+  latestMetaRef.current = { admissionState, sessionKey, detailSignature };
 
   const startedMetaRef = useRef<{
     sync: MeetingChatSync;
     admissionState: AdmissionState;
+    sessionKey: string;
     detailSignature: string | null;
   } | null>(null);
 
@@ -127,9 +136,18 @@ export function useMeetingChat(
       startedMetaRef.current = null;
       return;
     }
-    const { admissionState: initialAdmission, detailSignature: initialSig } = latestMetaRef.current;
-    startedMetaRef.current = { sync, admissionState: initialAdmission, detailSignature: initialSig };
-    sync.start(initialAdmission);
+    const {
+      admissionState: initialAdmission,
+      sessionKey: initialSessionKey,
+      detailSignature: initialSig,
+    } = latestMetaRef.current;
+    startedMetaRef.current = {
+      sync,
+      admissionState: initialAdmission,
+      sessionKey: initialSessionKey,
+      detailSignature: initialSig,
+    };
+    sync.start(initialAdmission, initialSessionKey);
     return () => {
       sync.stop();
       if (startedMetaRef.current?.sync === sync) {
@@ -143,17 +161,18 @@ export function useMeetingChat(
     const prev = startedMetaRef.current;
     if (!prev || prev.sync !== sync) return;
 
-    if (prev.admissionState !== admissionState) {
+    if (prev.admissionState !== admissionState || prev.sessionKey !== sessionKey) {
       prev.admissionState = admissionState;
+      prev.sessionKey = sessionKey;
       prev.detailSignature = detailSignature;
-      sync.handleAdmissionChange(admissionState);
+      sync.handleAdmissionChange(admissionState, sessionKey);
       return;
     }
     if (prev.detailSignature !== detailSignature) {
       prev.detailSignature = detailSignature;
-      sync.recoverFrom404(admissionState);
+      sync.recoverFrom404(admissionState, sessionKey);
     }
-  }, [sync, admissionState, detailSignature]);
+  }, [sync, admissionState, sessionKey, detailSignature]);
 
   const subscribe = useCallback(
     (listener: () => void) => (sync ? sync.subscribe(listener) : OFF_SUBSCRIBE()),
