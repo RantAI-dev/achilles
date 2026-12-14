@@ -86,7 +86,7 @@ export function markMatchingOwnPending(
   );
   if (matchIdx === -1) {
     // Every answer of a failed send can be lost although the server stored it: its row is done.
-    // A refused send (not retryable) was never stored, so the message is another one.
+    // A row that offers only Remove was refused and never stored, so the message is another one.
     const lostIdx = pending.findIndex(
       (p) => p.status === 'failed' && p.retryable && p.hasStarted && p.body === body
     );
