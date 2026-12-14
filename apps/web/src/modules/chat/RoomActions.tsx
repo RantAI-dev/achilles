@@ -41,8 +41,8 @@ export interface RoomAction {
 }
 
 /**
- * What the caller may do to the whole group: archive, dissolve or leave it. Whichever
- * view lists `actions` must also render `dialogs`.
+ * What the caller may do to the whole group: archive, dissolve or leave it. The header's menu shows
+ * these on a desktop and the Details page on a phone; `dialogs` must be rendered by whichever does.
  */
 export function useRoomActions({
   conversation,
@@ -186,3 +186,31 @@ export function useRoomActions({
   );
   return { actions, dialogs };
 }
+
+/** The same actions as rows at the end of the phone's Details page. */
+export const RoomActionRows: React.FC<RoomActionsProps> = (props) => {
+  const { actions, dialogs } = useRoomActions(props);
+  return (
+    <>
+      {actions.length > 0 && (
+        <div className="-mx-2">
+          {actions.map(({ label, Icon, destructive, run }) => (
+            <button
+              key={label}
+              type="button"
+              disabled={props.membersLoaded === false}
+              onClick={run}
+              className={`flex h-[50px] w-full cursor-pointer items-center gap-3.5 rounded-[14px] px-2 text-left text-base outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                destructive ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {dialogs}
+    </>
+  );
+};

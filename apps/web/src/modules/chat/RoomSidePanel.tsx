@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Conversation, Member, QuotedMessage } from '../../api/clients/chat';
+import { useIsPhone } from '../../lib/phone';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import type { UserProfile } from '../../types/achilles';
 import { ArchivedComposerNotice, useRoomArchived } from './ArchivedRoom';
 import { createConversationNameLookup } from './chatHelpers';
 import { Composer } from './Composer';
 import { GroupInfoPanel } from './GroupInfoPanel';
 import { PinnedPanel } from './PinnedPanel';
+import type { RoomActionsProps } from './RoomActions';
 import { RoomDock } from './RoomDock';
 import type { Buzz, ChatMessage, MentionCandidate } from './mentionBuzzTypes';
 import { chatNav } from './state/chatNav';
@@ -20,6 +23,8 @@ interface RoomSidePanelProps {
   pinsOpen: boolean;
   groupInfoOpen: boolean;
   onAddMembers: () => void;
+  /** Archive, Dissolve and Leave, which a phone lists at the end of Details. */
+  roomActions?: RoomActionsProps;
   members: Member[];
   usersById: Map<string, UserProfile>;
   currentUser: UserProfile;
@@ -47,6 +52,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   pinsOpen,
   groupInfoOpen,
   onAddMembers,
+  roomActions,
   members,
   usersById,
   currentUser,
@@ -101,9 +107,20 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
     [thread, replyTarget]
   );
 
+  // On a phone the panel is a page of its own, so Back (and the swipe from the edge) closes it, not the room.
+  const isPhone = useIsPhone();
+  const open = openThreadRootId !== null || groupInfoOpen || pinsOpen;
+  usePhoneBack(isPhone && open, () => {
+    if (openThreadRootId !== null) chatNav.setOpenThread(null);
+    else if (pinsOpen) {
+      chatNav.setGroupInfoOpen(true);
+      return false;
+    } else chatNav.closeSidePanel();
+  });
+
   return (
     <RoomDock
-      open={openThreadRootId !== null || groupInfoOpen || pinsOpen}
+      open={open}
       contentKey={openThreadRootId ? `thread:${openThreadRootId}` : groupInfoOpen ? 'details' : 'pins'}
     >
       {openThreadRootId ? (
@@ -153,6 +170,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
           currentOrgRole={currentUser.orgRole}
           isGuest={isGuest}
           onAddMembers={onAddMembers}
+          roomActions={roomActions}
           onClose={() => chatNav.setGroupInfoOpen(false)}
           pins={pins.pins}
           timeZone={timeZone}
