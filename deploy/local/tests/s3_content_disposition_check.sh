@@ -31,7 +31,7 @@ sw_image="$(sed -n 's/^    image: \(chrislusf\/seaweedfs:[^ ]*\)$/\1/p' "$compos
 caddy_image="$(sed -n 's/^FROM \(caddy:[^ ]*\) AS runtime$/\1/p' "$web_dockerfile" | head -n 1)"
 sw_args=(server -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -dir=/data)
 
-prefix="achilles-w39api-deployfix-check"
+prefix="achilles-s3-disposition-check"
 sw_name="$prefix-swfs"
 caddy_name="$prefix-caddy"
 network_name="$prefix-net"
