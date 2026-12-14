@@ -2,13 +2,16 @@
 //! is asked with the exact millisecond, read back from the stored columns, never with
 //! a sleep. The demo mirror is apps/web/src/demo/__tests__/seriesEnded.test.ts.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::{CreateEvent, PgConferenceSeries, UpdateEvent};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use achilles_core::meetings::{AvailabilityError, BoxFuture, ConferenceSeries};
+use achilles_core::meetings::{
+    AvailabilityError, BoxFuture, ConferenceSchedule, ConferenceSeries, MEETING_GRACE_MS,
+};
 use achilles_meetings::{MediaPlane, MeetingError};
 use serde_json::json;
 use sqlx::PgPool;
@@ -72,15 +75,21 @@ async fn cancelled_last_occurrence_ends_at_its_last_end_exactly() {
     let fx = fixture(&db.pool, -1_460, 3, 60).await;
     fx.cancel_this(2).await;
 
-    // The rule's last end is the edge: not ended one millisecond before it, ended at it.
+    // The rule's last end plus 30 days (720 h) is the edge: open through the grace window,
+    // refused at `end + MEETING_GRACE_MS`.
     let edge_ms = column_end_ms(&fx.pool, fx.master_id).await;
+    let grace_edge_ms = edge_ms + MEETING_GRACE_MS;
     assert!(
-        !fx.ended_at_ms(edge_ms - 1).await,
-        "one ms before the last end the series has not ended"
+        !fx.ended_at_ms(edge_ms).await,
+        "at the last end the series is still inside the 30-day grace window"
     );
     assert!(
-        fx.ended_at_ms(edge_ms).await,
-        "at the last end the series has ended"
+        !fx.ended_at_ms(grace_edge_ms - 1).await,
+        "one ms before 30 days past the last end the series is still open"
+    );
+    assert!(
+        fx.ended_at_ms(grace_edge_ms).await,
+        "at 30 days past the last end the series is closed"
     );
     db.finish().await;
 }
@@ -88,8 +97,14 @@ async fn cancelled_last_occurrence_ends_at_its_last_end_exactly() {
 #[tokio::test]
 async fn idle_join_is_meeting_ended_when_every_occurrence_is_past() {
     let db = TestDb::new().await;
-    // Three daily occurrences that all ended over a day ago; the last is cancelled.
-    let fx = fixture(&db.pool, -4_460, 3, 60).await;
+    // Three daily occurrences that ended over a day ago: still open inside 30 days.
+    let inside = fixture(&db.pool, -4_460, 3, 60).await;
+    inside.cancel_this(2).await;
+    assert_eq!(inside.meeting_status().await, "idle");
+    inside.join_ok(inside.attendee).await;
+
+    // Three daily occurrences that all ended over 30 days ago; the last is cancelled.
+    let fx = fixture(&db.pool, -47_520, 3, 60).await;
     fx.cancel_this(2).await;
     assert_eq!(fx.meeting_status().await, "idle");
 
@@ -128,7 +143,7 @@ async fn another_orgs_id_finds_no_row_and_answers_ended() {
 #[tokio::test]
 async fn a_locked_meeting_whose_series_ended_answers_meeting_ended() {
     let db = TestDb::new().await;
-    let fx = fixture(&db.pool, -4_460, 3, 60).await;
+    let fx = fixture(&db.pool, -47_520, 3, 60).await;
     fx.set_locked(true).await;
 
     // The series answer is judged under the row lock before the lock check.
@@ -140,7 +155,7 @@ async fn a_locked_meeting_whose_series_ended_answers_meeting_ended() {
 #[tokio::test]
 async fn a_pending_attendee_is_not_moved_to_waiting_by_an_ended_series() {
     let db = TestDb::new().await;
-    let fx = fixture(&db.pool, -4_460, 3, 60).await;
+    let fx = fixture(&db.pool, -47_520, 3, 60).await;
     sqlx::query("UPDATE meetings SET is_lobby_enabled = true WHERE id = $1")
         .bind(fx.meeting_id)
         .execute(&fx.pool)
@@ -201,21 +216,23 @@ async fn a_moved_last_occurrence_extends_the_end_only_while_it_holds_the_meeting
 
     let rule_end_ms = column_end_ms(&fx.pool, fx.master_id).await;
     let moved_end_ms = exception_end_ms(&fx.pool, fx.org, fx.master_id).await;
+    let rule_grace_edge = rule_end_ms + MEETING_GRACE_MS;
+    let moved_grace_edge = moved_end_ms + MEETING_GRACE_MS;
     assert!(
         moved_end_ms > rule_end_ms,
         "setup: the moved end {moved_end_ms} is past the rule end {rule_end_ms}"
     );
     assert!(
-        !fx.ended_at_ms(rule_end_ms).await,
-        "at the rule's own last end the moved occurrence keeps the series open"
+        !fx.ended_at_ms(rule_grace_edge).await,
+        "at 30 days past the rule's own last end the moved occurrence keeps the series open"
     );
     assert!(
-        !fx.ended_at_ms(moved_end_ms - 1).await,
-        "one ms before the moved end the series has not ended"
+        !fx.ended_at_ms(moved_grace_edge - 1).await,
+        "one ms before 30 days past the moved end the series is still open"
     );
     assert!(
-        fx.ended_at_ms(moved_end_ms).await,
-        "at the moved end the series has ended"
+        fx.ended_at_ms(moved_grace_edge).await,
+        "at 30 days past the moved end the series has expired"
     );
 
     // The same moved occurrence under another provider's link no longer belongs to this
@@ -236,7 +253,11 @@ async fn a_moved_last_occurrence_extends_the_end_only_while_it_holds_the_meeting
         .await
         .unwrap();
     assert!(
-        fx.ended_at_ms(rule_end_ms).await,
+        !fx.ended_at_ms(rule_grace_edge - 1).await,
+        "one ms before 30 days past the rule end it is still open"
+    );
+    assert!(
+        fx.ended_at_ms(rule_grace_edge).await,
         "a moved occurrence with another provider's link does not extend the end"
     );
 
@@ -255,7 +276,7 @@ async fn a_moved_last_occurrence_extends_the_end_only_while_it_holds_the_meeting
         .await
         .unwrap();
     assert!(
-        fx.ended_at_ms(rule_end_ms).await,
+        fx.ended_at_ms(rule_grace_edge).await,
         "a moved occurrence without a link does not extend the end"
     );
     db.finish().await;
@@ -313,25 +334,33 @@ async fn all_day_series_ends_at_2027_01_08_midnight_after_its_last_day() {
     let fx = all_day_fixture(&db.pool).await;
 
     let edge_ms = column_end_ms(&db.pool, fx.master_id).await;
+    let grace_edge_ms = edge_ms + MEETING_GRACE_MS;
     assert_eq!(column_end_day(&db.pool, fx.master_id).await, "2027-01-08");
     assert!(
         !fx.port
-            .series_ended(fx.org, fx.master_id, edge_ms - 1)
-            .await
-            .unwrap(),
-        "one ms before 2027-01-08T00:00:00Z the series has not ended"
-    );
-    assert!(
-        fx.port
             .series_ended(fx.org, fx.master_id, edge_ms)
             .await
             .unwrap(),
-        "at 2027-01-08T00:00:00Z the series has ended"
+        "at 2027-01-08T00:00:00Z the series is still inside the 30-day grace window"
+    );
+    assert!(
+        !fx.port
+            .series_ended(fx.org, fx.master_id, grace_edge_ms - 1)
+            .await
+            .unwrap(),
+        "one ms before 30 days past 2027-01-08T00:00:00Z the series is still open"
+    );
+    assert!(
+        fx.port
+            .series_ended(fx.org, fx.master_id, grace_edge_ms)
+            .await
+            .unwrap(),
+        "at 30 days past 2027-01-08T00:00:00Z the series has expired"
     );
     db.finish().await;
 }
 
-struct AlwaysFails;
+pub(crate) struct AlwaysFails;
 
 impl ConferenceSeries for AlwaysFails {
     fn series_ended<'a>(
@@ -340,6 +369,14 @@ impl ConferenceSeries for AlwaysFails {
         _calendar_event_id: Uuid,
         _at_ms: i64,
     ) -> BoxFuture<'a, Result<bool, AvailabilityError>> {
+        Box::pin(async { Err(AvailabilityError("boom".to_owned())) })
+    }
+
+    fn schedules<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _calendar_event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, ConferenceSchedule>, AvailabilityError>> {
         Box::pin(async { Err(AvailabilityError("boom".to_owned())) })
     }
 }

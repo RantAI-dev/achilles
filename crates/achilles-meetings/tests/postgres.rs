@@ -54,6 +54,8 @@ mod occurrence_roster;
 mod occurrence_without_meeting;
 #[path = "postgres/outbox_wake.rs"]
 mod outbox_wake;
+#[path = "postgres/past_expiry.rs"]
+mod past_expiry;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/roster_frames.rs"]
