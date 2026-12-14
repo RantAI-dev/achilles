@@ -427,4 +427,56 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     expect(hasRecordingConsent('rec-new-host')).toBe(true);
     expect(isHostRecordingStartPending('m-gen')).toBe(false);
   });
+
+  it('honors livekitToken (matching runId & terminalSeq) and boundByRun in isRoomRecordingConsented', () => {
+    const meeting = { id: 'm-lk', kind: 'instant', activeRecording: null };
+    const tracker = { runId: 1, prevRecording: true, prevReconnectEpoch: 0, boundByRun: new Map<number, string>() };
+    const token = { meetingId: 'm-lk', epoch: 0, livekitRunId: 1, bound: false, createdAtTerminalSeq: 0 };
+
+    expect(
+      isRoomRecordingConsented({
+        meeting,
+        meetingId: 'm-lk',
+        epoch: 0,
+        roomIsRecording: true,
+        livekitToken: token,
+        tracker,
+      })
+    ).toBe(true);
+
+    // Terminal event invalidates the livekitToken unless boundByRun records the run.
+    recordRecordingChange(0, {
+      meetingId: 'm-lk',
+      recordingId: 'r1',
+      sessionNumber: 1,
+      status: 'processing',
+      startedBy: 'u-1',
+      startedAt: '2026-12-14T10:00:00.000Z',
+      endedAt: '2026-12-14T10:01:00.000Z',
+      endReason: 'host_stopped',
+      updatedAt: '2026-12-14T10:01:00.000Z',
+    });
+    expect(
+      isRoomRecordingConsented({
+        meeting,
+        meetingId: 'm-lk',
+        epoch: 0,
+        roomIsRecording: true,
+        livekitToken: token,
+        tracker,
+      })
+    ).toBe(false);
+
+    tracker.boundByRun.set(1, '__terminal__');
+    expect(
+      isRoomRecordingConsented({
+        meeting,
+        meetingId: 'm-lk',
+        epoch: 0,
+        roomIsRecording: true,
+        livekitToken: null,
+        tracker,
+      })
+    ).toBe(true);
+  });
 });
