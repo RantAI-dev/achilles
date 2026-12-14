@@ -29,13 +29,14 @@ describe('createConnectionQualityTracker', () => {
     expect(tracker.get('ana')).toBeUndefined();
   });
 
-  it('shows lost at once, and poor after lost does not downgrade it', () => {
+  it('shows lost at once, and poor after lost downgrades it at once', () => {
     const tracker = createConnectionQualityTracker(() => {});
     tracker.observe('ana', 'lost');
     expect(tracker.get('ana')).toBe('lost');
     tracker.observe('ana', 'poor');
+    expect(tracker.get('ana')).toBe('poor');
     jest.advanceTimersByTime(10000);
-    expect(tracker.get('ana')).toBe('lost');
+    expect(tracker.get('ana')).toBe('poor');
   });
 
   it('upgrades a shown poor to lost at once', () => {
@@ -77,14 +78,16 @@ describe('createConnectionQualityTracker', () => {
     expect(tracker.get('ana')).toBe('poor');
   });
 
-  it('keeps the mark when poor returns during the clear hold', () => {
+  it('shows poor at once when poor returns during the clear hold after lost', () => {
     const tracker = createConnectionQualityTracker(() => {});
     tracker.observe('ana', 'lost');
     tracker.observe('ana', 'good');
     jest.advanceTimersByTime(3000);
     tracker.observe('ana', 'poor');
+    expect(tracker.get('ana')).toBe('poor');
     jest.advanceTimersByTime(10000);
-    expect(tracker.get('ana')).toBe('lost');
+    // The poor report cancelled the pending clear, so the poor mark stays.
+    expect(tracker.get('ana')).toBe('poor');
   });
 
   it('treats unknown as a break in a poor streak, without clearing a shown mark', () => {
@@ -108,10 +111,14 @@ describe('createConnectionQualityTracker', () => {
     tracker.observeParticipant('lost', { identity: 'rec', kind: 2 });
     tracker.observeParticipant('lost', { identity: 'EG_x', kind: 0 });
     tracker.observeParticipant('lost', { identity: 'hid', hidden: true, kind: 0 });
+    tracker.observeParticipant('lost', { identity: 'perm-hid', permissions: { hidden: true } });
+    tracker.observeParticipant('lost', { identity: 'perm-rec', permissions: { recorder: true } });
     jest.advanceTimersByTime(10000);
     expect(tracker.get('rec')).toBeUndefined();
     expect(tracker.get('EG_x')).toBeUndefined();
     expect(tracker.get('hid')).toBeUndefined();
+    expect(tracker.get('perm-hid')).toBeUndefined();
+    expect(tracker.get('perm-rec')).toBeUndefined();
   });
 
   it('ignores reports flagged as ignored, as recorders are', () => {
@@ -170,6 +177,35 @@ describe('createConnectionQualityTracker', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
+  it('dispose clears a shown mark and cancels a pending poor timer', () => {
+    const onChange = mock(() => {});
+    const tracker = createConnectionQualityTracker(onChange);
+    tracker.observe('ana', 'lost');
+    tracker.observe('budi', 'poor');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    tracker.dispose();
+    expect(tracker.get('ana')).toBeUndefined();
+    expect(tracker.get('budi')).toBeUndefined();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(10000);
+    expect(tracker.get('budi')).toBeUndefined();
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('dispose makes later reports and clears no-ops', () => {
+    const onChange = mock(() => {});
+    const tracker = createConnectionQualityTracker(onChange);
+    tracker.dispose();
+    tracker.observe('ana', 'lost');
+    tracker.observe('ana', 'poor');
+    tracker.observeParticipant('lost', { identity: 'ana', kind: 0 });
+    tracker.clear('ana');
+    tracker.clearAll();
+    jest.advanceTimersByTime(10000);
+    expect(tracker.get('ana')).toBeUndefined();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('keeps identities apart', () => {
     const tracker = createConnectionQualityTracker(() => {});
     tracker.observe('ana', 'lost');
@@ -189,6 +225,9 @@ describe('isRecorderParticipant', () => {
     expect(isRecorderParticipant({ identity: 'rec', kind: 7 }, 7)).toBe(true);
     expect(isRecorderParticipant({ identity: 'rec', hidden: true, kind: 0 })).toBe(true);
     expect(isRecorderParticipant({ identity: 'EG_example', kind: 0 })).toBe(true);
+    expect(isRecorderParticipant({ identity: 'rec', permissions: { hidden: true } })).toBe(true);
+    expect(isRecorderParticipant({ identity: 'rec', permissions: { recorder: true } })).toBe(true);
+    expect(isRecorderParticipant({ identity: 'ana', permissions: { hidden: false, recorder: false } })).toBe(false);
     expect(isRecorderParticipant({ identity: 'ana', kind: 0 })).toBe(false);
     expect(isRecorderParticipant({ identity: 'ana' })).toBe(false);
   });

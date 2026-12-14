@@ -68,6 +68,7 @@ class FakeParticipant {
   metadata?: string;
   kind: number = 0;
   hidden = false;
+  permissions = { hidden: false, recorder: false };
   isMicrophoneEnabled = false;
   isCameraEnabled = false;
   isScreenShareEnabled = false;
@@ -659,20 +660,22 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
     await session.leave();
   });
 
-  it('gives a recorder no mark, by kind, by hidden flag and by EG_ identity', async () => {
+  it('gives a recorder no mark, by kind, hidden flag, permissions and EG_ identity', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
     const room = FakeRoom.lastInstance!;
     const byKind = new FakeParticipant('rec-kind');
     byKind.kind = ParticipantKind.EGRESS;
     const byHidden = new FakeParticipant('rec-hidden');
     byHidden.hidden = true;
+    const byPermissions = new FakeParticipant('rec-permissions');
+    byPermissions.permissions = { hidden: false, recorder: true };
     const byIdentity = new FakeParticipant('EG_room-1');
-    for (const recorder of [byKind, byHidden, byIdentity]) {
+    for (const recorder of [byKind, byHidden, byPermissions, byIdentity]) {
       room.remoteParticipants.set(recorder.identity, recorder);
       room.emit(RoomEvent.ParticipantConnected, recorder);
       room.emit(RoomEvent.ConnectionQualityChanged, 'lost', recorder);
     }
-    for (const recorder of [byKind, byHidden, byIdentity]) {
+    for (const recorder of [byKind, byHidden, byPermissions, byIdentity]) {
       expect(
         session.getSnapshot().participants.find((p) => p.identity === recorder.identity)?.connectionQuality
       ).toBeUndefined();
@@ -722,5 +725,60 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
       session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
     ).toBeUndefined();
     jest.useRealTimers();
+  });
+
+  it('drops the mark when the participant connects again, without a disconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBe('lost');
+
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBeUndefined();
+    await session.leave();
+  });
+
+  it('emits no still-connected snapshot while disconnect clears the marks', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+
+    const connections: string[] = [];
+    const unsubscribe = session.subscribe(() => connections.push(session.getSnapshot().connection));
+    room.emit(RoomEvent.Disconnected, DisconnectReason.ROOM_DELETED);
+    unsubscribe();
+    expect(connections.length).toBeGreaterThan(0);
+    expect(connections.every((c) => c === 'disconnected')).toBe(true);
+    expect(session.getSnapshot().disconnectReason).toBe('room_closed');
+  });
+
+  it('ignores a quality event that arrives after leave disposed the tracker', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+    await session.leave();
+
+    let calls = 0;
+    session.subscribe(() => {
+      calls += 1;
+    });
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+    expect(calls).toBe(0);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBeUndefined();
   });
 });
