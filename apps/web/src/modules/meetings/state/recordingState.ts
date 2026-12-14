@@ -1,3 +1,4 @@
+import type { MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import {
   getActiveRecording,
   type ActiveRecordingResponse,
@@ -294,6 +295,192 @@ export function getEffectiveActiveRecording(
     livekitRecording,
     livekitStartedAt,
   });
+}
+
+export type RecordingConsentReason =
+  | 'pre_join'
+  | 'lobby'
+  | 'post_join'
+  | 'connect_race'
+  | 'live_start'
+  | 'reconnect';
+
+export interface RecordingConsentPrompt {
+  recordingId: string | null;
+  reason: RecordingConsentReason;
+  willEnableMic: boolean;
+  willEnableCamera: boolean;
+  screenShareStopped: boolean;
+}
+
+export interface LivekitConsentToken {
+  meetingId: string;
+  epoch: number;
+}
+
+export function isLivekitTokenActive(
+  token: LivekitConsentToken | null,
+  meetingId: string,
+  epoch: number
+): boolean {
+  return Boolean(token && token.meetingId === meetingId && token.epoch === epoch);
+}
+
+export function isUnconsentedRecording(
+  effective: EffectiveActiveRecording,
+  livekitToken: LivekitConsentToken | null,
+  meetingId: string,
+  epoch: number
+): boolean {
+  if (!effective.isActive) return false;
+  return effective.recordingId
+    ? !hasRecordingConsent(effective.recordingId)
+    : !isLivekitTokenActive(livekitToken, meetingId, epoch);
+}
+
+export function bindLivekitConsentIfReady(
+  effective: EffectiveActiveRecording,
+  livekitToken: LivekitConsentToken | null,
+  meetingId: string,
+  epoch: number
+): LivekitConsentToken | null {
+  if (!isLivekitTokenActive(livekitToken, meetingId, epoch)) return livekitToken;
+  if (effective.isActive && effective.recordingId) {
+    markRecordingConsented(effective.recordingId);
+    return null;
+  }
+  return effective.isActive ? livekitToken : null;
+}
+
+export function isRoomRecordingConsented(
+  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }> | null | undefined,
+  meetingId: string,
+  epoch: number,
+  livekitToken: LivekitConsentToken | null
+): boolean {
+  if (meeting?.kind === 'call') return true;
+  const effective = reconcileActiveRecording({
+    detailActive: getActiveRecording(meeting),
+    detailUpdatedAt: meeting?.updatedAt ?? null,
+    wsEntry: getMonotonicRecording(epoch, meetingId),
+  });
+  if (effective.recordingId) {
+    return hasRecordingConsent(effective.recordingId);
+  }
+  return isLivekitTokenActive(livekitToken, meetingId, epoch);
+}
+
+export function buildConsentPrompt(
+  recordingId: string | null,
+  reason: RecordingConsentReason,
+  opts?: { willEnableMic?: boolean; willEnableCamera?: boolean; screenShareStopped?: boolean }
+): RecordingConsentPrompt {
+  return {
+    recordingId,
+    reason,
+    willEnableMic: opts?.willEnableMic ?? false,
+    willEnableCamera: opts?.willEnableCamera ?? false,
+    screenShareStopped: opts?.screenShareStopped ?? false,
+  };
+}
+
+export interface LocalMediaFlags {
+  micOn: boolean;
+  cameraOn: boolean;
+  screenSharing: boolean;
+}
+
+export interface ReconnectConsentDecision {
+  prompt: RecordingConsentPrompt | null;
+  restore: { micOn: boolean; cameraOn: boolean } | null;
+  nextPreReconnect: LocalMediaFlags | null;
+  shouldDisableLocal: { mic: boolean; camera: boolean; screenShare: boolean } | null;
+}
+
+export function evaluateReconnectConsent(params: {
+  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }>;
+  epoch: number;
+  snapshot: MediaSessionSnapshot;
+  livekitToken: LivekitConsentToken | null;
+  reconnectIncremented: boolean;
+  hasOpenPrompt: boolean;
+  prevMedia: LocalMediaFlags | null;
+}): ReconnectConsentDecision {
+  const { meeting, epoch, snapshot, livekitToken, reconnectIncremented, hasOpenPrompt, prevMedia } =
+    params;
+  const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording));
+  const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch);
+  const local = snapshot.participants.find((p) => p.isLocal);
+
+  if (reconnectIncremented) {
+    if (unconsented && !isHostRecordingStartPending(meeting.id)) {
+      const prev = prevMedia ?? { micOn: false, cameraOn: false, screenSharing: false };
+      const willEnableMic = prev.micOn && !snapshot.mutedByHost;
+      const willEnableCamera = prev.cameraOn;
+      return {
+        prompt: buildConsentPrompt(effective.recordingId, 'reconnect', {
+          willEnableMic,
+          willEnableCamera,
+          screenShareStopped: prev.screenSharing,
+        }),
+        restore: { micOn: willEnableMic, cameraOn: willEnableCamera },
+        nextPreReconnect: prevMedia,
+        shouldDisableLocal: {
+          mic: Boolean(local?.micOn),
+          camera: Boolean(local?.cameraOn),
+          screenShare: Boolean(local?.screenSharing),
+        },
+      };
+    }
+    return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
+  }
+
+  if (snapshot.connection === 'connected' && !hasOpenPrompt && !unconsented && local) {
+    return {
+      prompt: null,
+      restore: null,
+      nextPreReconnect: {
+        micOn: local.micOn,
+        cameraOn: local.cameraOn,
+        screenSharing: local.screenSharing,
+      },
+      shouldDisableLocal: null,
+    };
+  }
+  return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
+}
+
+export function evaluateConnectedRecording(params: {
+  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }>;
+  epoch: number;
+  livekitRecording: boolean;
+  livekitToken: LivekitConsentToken | null;
+  openPrompt: RecordingConsentPrompt | null;
+}): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
+  const { meeting, epoch, livekitRecording, livekitToken, openPrompt } = params;
+  const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording);
+  const nextLivekitToken = bindLivekitConsentIfReady(effective, livekitToken, meeting.id, epoch);
+
+  if (!effective.isActive) {
+    return { nextLivekitToken, nextPrompt: openPrompt };
+  }
+  if (openPrompt !== null) {
+    const nextPrompt =
+      openPrompt.recordingId === null && effective.recordingId !== null
+        ? { ...openPrompt, recordingId: effective.recordingId }
+        : openPrompt;
+    return { nextLivekitToken, nextPrompt };
+  }
+  if (
+    isHostRecordingStartPending(meeting.id) ||
+    !isUnconsentedRecording(effective, nextLivekitToken, meeting.id, epoch)
+  ) {
+    return { nextLivekitToken, nextPrompt: null };
+  }
+  return {
+    nextLivekitToken,
+    nextPrompt: buildConsentPrompt(effective.recordingId, 'live_start'),
+  };
 }
 
 export function formatUnexpectedRecordingEnd(
