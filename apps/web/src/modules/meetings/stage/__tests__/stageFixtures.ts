@@ -15,6 +15,7 @@ export function person(identity: string, extra: Partial<MediaParticipantState> =
     micOn: true,
     cameraOn: true,
     screenSharing: false,
+    screenShareAudioOn: false,
     isSpeaking: false,
     handRaised: false,
     ...extra,

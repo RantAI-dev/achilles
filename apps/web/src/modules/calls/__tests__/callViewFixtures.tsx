@@ -15,8 +15,8 @@ export function twoPeopleSnapshot(): MediaSessionSnapshot {
   return {
     connection: 'connected',
     participants: [
-      { identity: 'me', userId: ME_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
-      { identity: 'other', userId: OTHER_ID, isLocal: false, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
+      { identity: 'me', userId: ME_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, screenShareAudioOn: false, isSpeaking: false, handRaised: false },
+      { identity: 'other', userId: OTHER_ID, isLocal: false, micOn: true, cameraOn: false, screenSharing: false, screenShareAudioOn: false, isSpeaking: false, handRaised: false },
     ],
     reactions: [],
     mutedByHost: false,

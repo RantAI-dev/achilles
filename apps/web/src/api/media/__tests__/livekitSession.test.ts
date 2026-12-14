@@ -8,6 +8,7 @@ const RoomEvent = {
   Reconnected: 'reconnected',
   Disconnected: 'disconnected',
   ConnectionStateChanged: 'connectionStateChanged',
+  ConnectionQualityChanged: 'connectionQualityChanged',
   ParticipantConnected: 'participantConnected',
   ParticipantDisconnected: 'participantDisconnected',
   TrackPublished: 'trackPublished',
@@ -42,8 +43,12 @@ const Track = {
     Camera: 'camera',
     Microphone: 'microphone',
     ScreenShare: 'screen_share',
+    ScreenShareAudio: 'screen_share_audio',
   },
 } as const;
+
+const MUSIC_STEREO = { preset: 'musicStereo' } as const;
+const ParticipantKind = { STANDARD: 0, INGRESS: 1, EGRESS: 2, SIP: 3, AGENT: 4 } as const;
 
 interface FakeTrack {
   attachCalls: unknown[];
@@ -61,6 +66,8 @@ interface FakePublication {
 class FakeParticipant {
   identity: string;
   metadata?: string;
+  kind: number = 0;
+  hidden = false;
   isMicrophoneEnabled = false;
   isCameraEnabled = false;
   isScreenShareEnabled = false;
@@ -81,6 +88,7 @@ class FakeLocalParticipant extends FakeParticipant {
   micCalls: boolean[] = [];
   camCalls: boolean[] = [];
   screenCalls: boolean[] = [];
+  screenCallArgs: unknown[][] = [];
   publishedData: Array<{ payload: Uint8Array; options: Record<string, unknown> }> = [];
 
   async setMicrophoneEnabled(enabled: boolean): Promise<undefined> {
@@ -95,8 +103,9 @@ class FakeLocalParticipant extends FakeParticipant {
     return undefined;
   }
 
-  async setScreenShareEnabled(enabled: boolean): Promise<undefined> {
+  async setScreenShareEnabled(enabled: boolean, ...rest: unknown[]): Promise<undefined> {
     this.screenCalls.push(enabled);
+    this.screenCallArgs.push([enabled, ...rest]);
     this.isScreenShareEnabled = enabled;
     return undefined;
   }
@@ -176,6 +185,8 @@ mock.module('livekit-client', () => ({
   Track,
   DisconnectReason,
   ConnectionState,
+  ParticipantKind,
+  AudioPresets: { musicStereo: MUSIC_STEREO },
 }));
 
 const { createLiveKitAdapter } = await import('../livekitSession');
@@ -499,5 +510,217 @@ describe('createLiveKitAdapter', () => {
     detach();
     expect(camera.detachCalls).toEqual([element]);
     await session.leave();
+  });
+});
+
+describe('createLiveKitAdapter screen share sound and connection quality', () => {
+  beforeEach(() => {
+    FakeRoom.lastInstance = null;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function fakeTrack(): FakeTrack {
+    return {
+      attachCalls: [],
+      detachCalls: [],
+      attach(el) {
+        this.attachCalls.push(el);
+      },
+      detach(el) {
+        this.detachCalls.push(el);
+      },
+    };
+  }
+
+  it('starts the share with sound: stereo capture without processing, music publish', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+
+    await session.setScreenShare(true);
+    expect(room.localParticipant.screenCallArgs).toEqual([
+      [
+        true,
+        {
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: 2,
+            restrictOwnAudio: true,
+          },
+          systemAudio: 'include',
+          selfBrowserSurface: 'exclude',
+        },
+        { audioPreset: MUSIC_STEREO, dtx: false, red: false },
+      ],
+    ]);
+
+    await session.setScreenShare(false);
+    expect(room.localParticipant.screenCallArgs.at(-1)).toEqual([false]);
+    await session.leave();
+  });
+
+  it('reports screenShareAudioOn only with a screen share audio track, and attaches it', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    const audio = fakeTrack();
+    jordan.publications.set(Track.Source.ScreenShareAudio, {
+      source: Track.Source.ScreenShareAudio,
+      isMuted: false,
+      track: audio,
+    });
+    jordan.isScreenShareEnabled = true;
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+
+    const state = session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee');
+    expect(state?.screenSharing).toBe(true);
+    expect(state?.screenShareAudioOn).toBe(true);
+
+    const element = {} as HTMLMediaElement;
+    const detach = session.attach('jordan-lee', 'screen_share_audio', element);
+    expect(audio.attachCalls).toEqual([element]);
+    detach();
+    expect(audio.detachCalls).toEqual([element]);
+
+    room.localParticipant.publications.set(Track.Source.ScreenShare, {
+      source: Track.Source.ScreenShare,
+      isMuted: false,
+      track: fakeTrack(),
+    });
+    room.emit(RoomEvent.LocalTrackPublished);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.screenShareAudioOn).toBe(false);
+    await session.leave();
+  });
+
+  it('lights no speaking state from shared sound while the microphone is off', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    jordan.isSpeaking = true;
+    jordan.publications.set(Track.Source.ScreenShareAudio, {
+      source: Track.Source.ScreenShareAudio,
+      isMuted: false,
+      track: fakeTrack(),
+    });
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.activeSpeakers = [jordan];
+    room.emit(RoomEvent.ActiveSpeakersChanged);
+
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.isSpeaking).toBe(false);
+
+    jordan.isMicrophoneEnabled = true;
+    room.emit(RoomEvent.ActiveSpeakersChanged);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.isSpeaking).toBe(true);
+    await session.leave();
+  });
+
+  it('shows lost at once over the session and poor after 3 s', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+
+    room.emit(RoomEvent.ConnectionQualityChanged, 'poor', jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBeUndefined();
+    jest.advanceTimersByTime(3000);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBe('poor');
+
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBe('lost');
+
+    room.emit(RoomEvent.ConnectionQualityChanged, 'good', jordan);
+    jest.advanceTimersByTime(5000);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBeUndefined();
+
+    jest.useRealTimers();
+    await session.leave();
+  });
+
+  it('shows your own lost connection at once', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('lost');
+    await session.leave();
+  });
+
+  it('gives a recorder no mark, by kind, by hidden flag and by EG_ identity', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const byKind = new FakeParticipant('rec-kind');
+    byKind.kind = ParticipantKind.EGRESS;
+    const byHidden = new FakeParticipant('rec-hidden');
+    byHidden.hidden = true;
+    const byIdentity = new FakeParticipant('EG_room-1');
+    for (const recorder of [byKind, byHidden, byIdentity]) {
+      room.remoteParticipants.set(recorder.identity, recorder);
+      room.emit(RoomEvent.ParticipantConnected, recorder);
+      room.emit(RoomEvent.ConnectionQualityChanged, 'lost', recorder);
+    }
+    for (const recorder of [byKind, byHidden, byIdentity]) {
+      expect(
+        session.getSnapshot().participants.find((p) => p.identity === recorder.identity)?.connectionQuality
+      ).toBeUndefined();
+    }
+    await session.leave();
+  });
+
+  it('drops the mark when the person leaves and after a reconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBe('lost');
+
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBeUndefined();
+
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('lost');
+    room.emit(RoomEvent.Reconnected);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBeUndefined();
+    await session.leave();
+  });
+
+  it('ends quality timers on leave', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'poor', jordan);
+    jest.useRealTimers();
+    await session.leave();
+    jest.useFakeTimers();
+    jest.advanceTimersByTime(10000);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBeUndefined();
+    jest.useRealTimers();
   });
 });

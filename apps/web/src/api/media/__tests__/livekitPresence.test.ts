@@ -180,6 +180,7 @@ describe('presence hints in livekitSession', () => {
       micOn: false,
       cameraOn: false,
       screenSharing: false,
+      screenShareAudioOn: false,
       isSpeaking: false,
       handRaised: false,
     });

@@ -5,6 +5,7 @@ import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
 import type { UserProfile } from '../../../types/achilles';
 import { cn } from '../../../lib/cn';
+import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 
 /** Where the tile sits: the main area, a grid cell, the filmstrip, or the floating self view. */
 export type StageTileVariant = 'main' | 'grid' | 'strip' | 'self';
@@ -119,6 +120,16 @@ export const StageTile: React.FC<StageTileProps> = ({
         <span className="truncate">{isSelfView ? 'You' : `${name}${youSuffix}`}</span>
         {isHostParticipant && !isSelfView && <span className="shrink-0 text-white/70">Host</span>}
       </div>
+
+      {participant.connectionQuality && (
+        <div className="absolute top-2 left-2 z-10">
+          <ConnectionQualityBadge
+            quality={participant.connectionQuality}
+            isLocal={participant.isLocal}
+            iconOnly={compact || (tileHeight !== undefined && tileHeight < 72)}
+          />
+        </div>
+      )}
 
       {(participant.handRaised || latestReaction) && (
         <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">

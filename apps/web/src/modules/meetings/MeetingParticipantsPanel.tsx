@@ -4,6 +4,7 @@ import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { ConnectionQualityBadge } from './stage/ConnectionQualityBadge';
 import { describeMeeting } from './state/meetingPresentation';
 import type { UserProfile } from '../../types/achilles';
 
@@ -54,6 +55,9 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   );
   const micOnByUserId = new Map(
     (snapshot?.participants ?? []).map((p) => [p.userId, p.micOn] as const)
+  );
+  const roomParticipantByUserId = new Map(
+    (snapshot?.participants ?? []).map((p) => [p.userId, p] as const)
   );
   // The detail refreshes every few seconds and LiveKit's webhook writes its presence, so it lags the
   // room. While this client is in the room, the room's own participant list is the live answer.
@@ -144,6 +148,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
             const user = getUserById(p.userId);
             const isParticipantHost = p.userId === meeting.hostId;
             const micOn = micOnByUserId.get(p.userId);
+            const roomParticipant = roomParticipantByUserId.get(p.userId);
             return (
               <div
                 key={p.userId}
@@ -159,6 +164,14 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                     <p className="text-xs text-muted-foreground">
                       {isInRoom(p) ? 'Connected' : isParticipantHost ? 'Not joined' : 'Invited'}
                     </p>
+                    {roomParticipant?.connectionQuality && (
+                      <ConnectionQualityBadge
+                        quality={roomParticipant.connectionQuality}
+                        isLocal={roomParticipant.isLocal}
+                        variant="panel"
+                        className="mt-1"
+                      />
+                    )}
                   </div>
                 </div>
 

@@ -13,6 +13,8 @@ import {
   type MediaTrackSource,
   type MeetingReaction,
 } from './mediaSession';
+import { createConnectionQualityTracker, type ShownConnectionQuality } from './connectionQuality';
+import { setScreenShareWithAudio } from './screenShareConfig';
 import { createPresenceHints, PRESENCE_TTL_MS } from './roomPresence';
 
 type LiveKitModule = typeof import('livekit-client');
@@ -85,25 +87,33 @@ function mapTrackSource(lk: LiveKitModule, source: MediaTrackSource): Track.Sour
       return lk.Track.Source.Microphone;
     case 'screen_share':
       return lk.Track.Source.ScreenShare;
+    case 'screen_share_audio':
+      return lk.Track.Source.ScreenShareAudio;
   }
 }
 
 function participantState(
+  lk: LiveKitModule,
   p: AnyParticipant,
   isLocal: boolean,
   userId: string,
   activeSpeakers: Set<string>,
-  handRaisedByIdentity: Set<string>
+  handRaisedByIdentity: Set<string>,
+  connectionQuality: ShownConnectionQuality | undefined
 ): MediaParticipantState {
+  const micOn = Boolean(p.isMicrophoneEnabled);
   return {
     identity: p.identity,
     userId,
     isLocal,
-    micOn: Boolean(p.isMicrophoneEnabled),
+    micOn,
     cameraOn: Boolean(p.isCameraEnabled),
     screenSharing: Boolean(p.isScreenShareEnabled),
-    isSpeaking: activeSpeakers.has(p.identity) || Boolean(p.isSpeaking),
+    screenShareAudioOn: Boolean(p.getTrackPublication(lk.Track.Source.ScreenShareAudio)?.track),
+    // Shared-screen sound must not light the speaking ring or move focus: speaking needs the mic.
+    isSpeaking: micOn && (activeSpeakers.has(p.identity) || Boolean(p.isSpeaking)),
     handRaised: handRaisedByIdentity.has(p.identity),
+    connectionQuality,
   };
 }
 
@@ -117,6 +127,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const handRaisedByIdentity = new Set<string>();
       const reactionTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const presence = createPresenceHints();
+      const qualityTracker = createConnectionQualityTracker(() => emit());
       const announcedTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const leftTimers = new Map<string, ReturnType<typeof setTimeout>>();
       let reactions: MediaReactionEvent[] = [];
@@ -133,22 +144,26 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
         const participants: MediaParticipantState[] = [
           participantState(
+            lk,
             room.localParticipant,
             true,
             options.userId,
             activeSpeakers,
-            handRaisedByIdentity
+            handRaisedByIdentity,
+            qualityTracker.get(room.localParticipant.identity)
           ),
         ];
         for (const remote of room.remoteParticipants.values()) {
           if (presence.hasLeft(remote.identity)) continue;
           participants.push(
             participantState(
+              lk,
               remote,
               false,
               resolveUserId(remote.identity, remote.metadata),
               activeSpeakers,
-              handRaisedByIdentity
+              handRaisedByIdentity,
+              qualityTracker.get(remote.identity)
             )
           );
         }
@@ -164,6 +179,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             micOn: false,
             cameraOn: false,
             screenSharing: false,
+            screenShareAudioOn: false,
             isSpeaking: false,
             handRaised: false,
           });
@@ -245,8 +261,13 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       });
 
+      room.on(lk.RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        qualityTracker.observeParticipant(quality, participant, lk.ParticipantKind?.EGRESS);
+      });
+
       room.on(lk.RoomEvent.Disconnected, (reason) => {
         presence.clear();
+        qualityTracker.clearAll();
         clearPresenceTimers();
         connection = 'disconnected';
         disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
@@ -274,6 +295,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.Reconnected, () => {
+        qualityTracker.clearAll();
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
           void room.localParticipant
@@ -287,6 +309,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
+        qualityTracker.clear(participant.identity);
         presence.forget(participant.identity);
         clearPresenceTimer(announcedTimers, participant.identity);
         clearPresenceTimer(leftTimers, participant.identity);
@@ -486,7 +509,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           emit();
         },
         async setScreenShare(on) {
-          await room.localParticipant.setScreenShareEnabled(on);
+          await setScreenShareWithAudio(room.localParticipant, lk, on);
           emit();
         },
         async setHandRaised(raised) {
@@ -536,6 +559,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           if (leftByUser) return;
           leftByUser = true;
           leaving = true;
+          qualityTracker.clearAll();
           clearReactionTimers();
           clearPresenceTimers();
           // Say goodbye while still connected; bounded so a stuck send never blocks the leave.
