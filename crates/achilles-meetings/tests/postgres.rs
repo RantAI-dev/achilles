@@ -58,6 +58,12 @@ mod outbox_wake;
 mod past_expiry;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "postgres/recordings_access.rs"]
+mod recordings_access;
+#[path = "postgres/recordings_state.rs"]
+mod recordings_state;
+#[path = "postgres/recordings_support.rs"]
+mod recordings_support;
 #[path = "postgres/roster_frames.rs"]
 mod roster_frames;
 #[path = "postgres/series_end.rs"]

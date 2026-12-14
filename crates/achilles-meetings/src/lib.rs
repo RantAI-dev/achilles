@@ -23,6 +23,7 @@ mod membership;
 pub mod messages;
 mod presence;
 mod queries;
+mod recordings;
 mod roster;
 mod series_gate;
 mod service;
@@ -57,6 +58,9 @@ pub use messages::{
     insert_message_created_event_for_test, register_outbox_handlers,
 };
 pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
+#[doc(hidden)]
+pub use recordings::for_test as recordings_for_test;
+pub use recordings::{MeetingRecording, RecordingEndReason, RecordingStatus};
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};
 pub use session_repair::{repair_live_sessions_once, run_session_repair};
