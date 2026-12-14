@@ -172,7 +172,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     return (
       <div className="flex-1 flex items-center justify-center p-6">
         <ChatNotice
-          mood="sad"
+          mood="error"
           title="Couldn't load these messages"
           description="Check your connection, then try again."
           onRetry={onReload}
@@ -217,7 +217,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
         {messages.length === 0 && pending.length === 0 ? (
           <div className="flex h-full min-h-[180px] items-center justify-center">
-            <ChatNotice mood="happy" title="No messages yet" description="Say hello to start the conversation." />
+            <ChatNotice mood="chat" title="No messages yet" description="Say hello to start the conversation." />
           </div>
         ) : (
           <div className="@container/timeline mx-auto mt-auto w-full max-w-[860px] space-y-[18px]">

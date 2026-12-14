@@ -26,7 +26,7 @@ export const ChatNotice: React.FC<ChatNoticeProps> = ({
     role={onRetry ? 'alert' : undefined}
     className={cn('flex flex-col items-center text-center', className)}
   >
-    <AchillesCharacter mood={mood} className={size === 'sm' ? 'mb-3 w-14' : 'mb-4 w-20'} />
+    <AchillesCharacter mood={mood} className={size === 'sm' ? 'mb-2 w-16' : 'mb-3 w-24'} />
     <p className={cn('text-balance font-medium text-foreground', size === 'sm' ? 'text-sm' : 'text-base')}>{title}</p>
     {description && (
       <p className="mt-1 max-w-xs text-balance text-sm text-muted-foreground">{description}</p>

@@ -6,7 +6,7 @@ import { ChatNotice } from './ChatNotice';
 type ListState = 'loading' | 'error' | 'empty' | 'search' | 'folder' | ChatFilter;
 
 const NOTHING_HERE: Record<'search' | 'folder' | ChatFilter, { mood: AchillesMood; title: string; description?: string }> = {
-  search: { mood: 'think', title: 'No chats found', description: 'Try another name or word.' },
+  search: { mood: 'search', title: 'No chats found', description: 'Try another name or word.' },
   folder: { mood: 'sleep', title: 'This folder is empty', description: 'Edit it to add chats.' },
   unread: { mood: 'sleep', title: "You're all caught up" },
   groups: { mood: 'sleep', title: 'No groups yet' },
@@ -41,7 +41,7 @@ export const ChatListNotice: React.FC<{ state: ListState; onRetry: () => void }>
         <p className="hidden px-3 py-8 text-center text-sm text-muted-foreground md:block">{title}</p>
         <ChatNotice
           className="px-6 py-16 md:hidden"
-          mood={state === 'error' ? 'sad' : 'happy'}
+          mood={state === 'error' ? 'error' : 'chat'}
           title={title}
           description={
             state === 'error' ? 'Check your connection, then try again.' : 'Start one with a colleague and it will show up here.'
