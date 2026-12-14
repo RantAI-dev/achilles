@@ -1,13 +1,15 @@
 import React from 'react';
 import { useAccess } from '../../api/AccessProvider';
 import { Menu } from '@base-ui/react/menu';
-import { ArrowLeft, Globe, Info, MoreHorizontal } from 'lucide-react';
-import { Button, buttonVariants } from '../../components/ui/button';
+import { Globe, Info, MoreHorizontal } from 'lucide-react';
+import { buttonVariants } from '../../components/ui/button';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { useIsPhone } from '../../lib/phone';
 import { CallButtons } from './CallButtons';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
+import { PhoneRoomBar, PhoneRoomTitle } from './PhoneRoomBar';
 import { useRoomActions, type RoomActionsProps } from './RoomActions';
 import { roomStatusLine } from './roomStatusLine';
 
@@ -24,6 +26,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   ...room
 }) => {
   const { conversation, usersById, members = [], membersLoaded = true } = room;
+  const isPhone = useIsPhone();
   const { actions, dialogs } = useRoomActions(room);
 
   const title = conversationDisplayName(conversation);
@@ -39,28 +42,30 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
       <UserAvatar user={peerProfile} size="md" showPresence={showPresence} />
     ) : null;
 
+  // Archive, Dissolve and Leave are rows in Details on a phone, so the bar holds only Back, the room and calls.
+  if (isPhone) {
+    return (
+      <header>
+        <PhoneRoomBar backLabel="Back to conversations" onBack={onBack} actions={<CallButtons conversation={conversation} />}>
+          <PhoneRoomTitle
+            heading="h1"
+            title={title}
+            status={statusLine}
+            avatar={peerProfile ? <UserAvatar user={peerProfile} size="sm" showPresence /> : <GroupAvatar name={title} id={conversation.id} size="sm" className="[&>div]:h-[34px] [&>div]:w-[34px]" />}
+            pressed={groupInfoOpen}
+            onOpen={onOpenGroupInfo}
+          />
+        </PhoneRoomBar>
+      </header>
+    );
+  }
+
   return (
     <header className="h-14 px-3 md:pl-4 md:pr-2 border-b border-border flex items-center justify-between gap-2 md:gap-3 shrink-0">
       <div className="flex flex-1 items-center gap-2 md:gap-2.5 min-w-0">
-        {/* From md up the list stays beside the room, so there is nothing to go back to. */}
-        <Button
-          variant="ghost"
-          size="iconSm"
-          aria-label="Back to conversations"
-          onClick={onBack}
-          className="shrink-0 md:hidden"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-
         {/* The button lies over the avatar and name, so the name stays a heading. */}
         <div className="relative -ml-1.5 flex min-w-0 items-center gap-2 rounded-[10px] px-1.5 py-1 transition-colors duration-150 md:gap-2.5 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted/70">
-          {/* Below sm the avatar goes, so the title gets the width a 390 px phone leaves. */}
-          {avatar && (
-            <div data-testid="room-header-avatar" className="max-sm:hidden shrink-0">
-              {avatar}
-            </div>
-          )}
+          {avatar && <div className="shrink-0">{avatar}</div>}
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
               <h1 className="min-w-0 truncate text-base font-semibold leading-5 text-foreground md:text-sm md:leading-5">

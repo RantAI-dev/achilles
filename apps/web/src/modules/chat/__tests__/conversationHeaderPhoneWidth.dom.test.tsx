@@ -1,11 +1,12 @@
-// At 390 px the room header has about 326 px for Back, the title and three buttons. Below sm the
-// avatar hides and the title takes the free width. Truncation is CSS only, so the full title stays in the DOM.
-import { afterEach, describe, expect, it } from 'bun:test';
+// On a phone the room header floats: Back, a pill with the room's name that opens Details, and calls.
+// Truncation is CSS only, so the full title stays in the DOM.
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import type { UserProfile } from '../../../types/achilles';
 import { ConversationHeader } from '../ConversationHeader';
+import { asPhone } from './asPhone';
 
 const ALEX = '0193b2c4-0000-7000-8000-00000000a001';
 const LONG_TITLE = 'Quarterly launch planning group';
@@ -39,31 +40,28 @@ function renderHeader(conversation: Conversation) {
   );
 }
 
+let restore = () => {};
+beforeEach(() => {
+  restore = asPhone();
+});
 afterEach(() => {
   cleanup();
+  restore();
 });
 
 describe('ConversationHeader at a phone width', () => {
-  it('hides the avatar below sm and keeps the full title in the DOM', () => {
+  it('keeps the full title in the DOM and lets it truncate', () => {
     renderHeader(conv());
-
-    const avatar = screen.getByTestId('room-header-avatar');
-    expect(avatar.className.split(/\s+/)).toContain('max-sm:hidden');
-
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.textContent).toBe(LONG_TITLE);
     expect(heading.className.split(/\s+/)).toContain('truncate');
-    expect(heading.className.split(/\s+/)).toContain('min-w-0');
-
-    const titleSide = heading.closest('.flex-1') as HTMLElement;
-    expect(titleSide.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex-1', 'min-w-0']));
+    expect(heading.parentElement?.className.split(/\s+/)).toContain('min-w-0');
   });
 
-  it('keeps Back, Details and the options menu', () => {
+  it('holds Back and Details; what can be done to the group is in Details', () => {
     renderHeader(conv());
-
     expect(screen.getByRole('button', { name: 'Back to conversations' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Conversation options' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Conversation options' })).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ import usersFixture from '../../../demo/fixtures/users.json';
 import { resetAllStores } from '../../../store/resetRegistry';
 import type { UserProfile } from '../../../types/achilles';
 import { ChatModule } from '../ChatModule';
+import { asPhone } from './asPhone';
 import { ChatSidebarSection } from '../ChatSidebarSection';
 import { formatConversationPreview } from '../chatHelpers';
 import { ConversationHeader } from '../ConversationHeader';
@@ -119,6 +120,9 @@ const USERS_BY_ID = new Map<string, UserProfile>([
   [ALEX_ID, makeProfile(ALEX_ID, 'Alex Morgan')],
   [JORDAN_ID, makeProfile(JORDAN_ID, 'Jordan Lee')],
 ]);
+
+let restoreWidth = () => {};
+afterEach(() => restoreWidth());
 
 afterEach(async () => {
   cleanup();
@@ -228,6 +232,7 @@ describe('ThreadSummary & ThreadPanel', () => {
   });
 
   it('ThreadPanel shows root, replies, composer slot, and closes on Back and Escape', async () => {
+    restoreWidth = asPhone();
     const user = userEvent.setup();
     let closes = 0;
     const root = makeMsg(1, { replyCount: 1, lastReplyAt: '2026-12-04T09:05:00.000Z', body: 'Root topic' });
