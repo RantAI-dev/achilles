@@ -41,7 +41,6 @@ function renderHeader(conversation: Conversation, calls: CallsValue) {
       <CallsContext.Provider value={calls}>
         <ConversationHeader
           conversation={conversation}
-          memberCount={3}
           usersById={USERS_BY_ID}
           onBack={() => {}}
           onOpenGroupInfo={() => {}}

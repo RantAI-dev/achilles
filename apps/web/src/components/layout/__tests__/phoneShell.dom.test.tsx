@@ -246,7 +246,7 @@ describe('phone shell', () => {
   it('keeps the bars when a link opens a conversation the user is not in', async () => {
     setPhone(true);
     mountShell('/chat', MODULES, 'demo');
-    await screen.findByText(/David Kim/, {}, { timeout: 4000 });
+    await screen.findByText(/David: /, {}, { timeout: 4000 });
     act(() => setActiveConversationId('conv-not-mine'));
     expect(tabBar() !== null).toBe(true);
     expect(screen.queryByPlaceholderText(/Search conversations/) !== null).toBe(true);

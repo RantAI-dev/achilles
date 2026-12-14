@@ -116,7 +116,7 @@ export function formatConversationPreview(c: Conversation, selfUserId: string): 
           : preview.senderId === selfUserId
           ? 'You: '
           : c.kind === 'channel' && preview.senderDisplayName
-            ? `${preview.senderDisplayName}: `
+            ? `${preview.senderDisplayName.split(' ')[0]}: `
             : '';
       const text = `${prefix}${content}`;
       const threadRootId =

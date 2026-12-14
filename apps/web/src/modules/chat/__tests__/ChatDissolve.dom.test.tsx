@@ -32,7 +32,6 @@ function renderHeader(conversation: Conversation, canDissolve: boolean, onDissol
     <TooltipProvider>
       <ConversationHeader
         conversation={conversation}
-        memberCount={2}
         usersById={USERS_BY_ID}
         onBack={() => {}}
         onOpenGroupInfo={() => {}}

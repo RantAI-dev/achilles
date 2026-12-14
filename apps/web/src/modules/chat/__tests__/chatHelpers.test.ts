@@ -59,9 +59,9 @@ describe('formatConversationPreview', () => {
     expect(formatConversationPreview(conv, SELF)).toBe('Alex Morgan removed Sam Rivera.');
   });
 
-  it('prefixes senderDisplayName in channels and omits it in DMs', () => {
+  it('prefixes the first name of the sender in channels and omits it in DMs', () => {
     const channel = makeConv({ kind: 'channel' });
-    expect(formatConversationPreview(channel, SELF)).toBe('Maya Patel: Shipped the mockup');
+    expect(formatConversationPreview(channel, SELF)).toBe('Maya: Shipped the mockup');
 
     const dm = makeConv({ kind: 'dm', name: null, peer: { userId: OTHER, displayName: 'Maya Patel' } });
     expect(formatConversationPreview(dm, SELF)).toBe('Shipped the mockup');
@@ -104,7 +104,7 @@ describe('formatConversationPreview', () => {
         kind: 'text',
       },
     });
-    expect(formatConversationPreview(attChannel, SELF)).toBe('Jordan Lee: Sent 2 files');
+    expect(formatConversationPreview(attChannel, SELF)).toBe('Jordan: Sent 2 files');
 
     const ownAttDm = makeConv({
       kind: 'dm',

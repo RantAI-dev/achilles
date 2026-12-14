@@ -312,7 +312,6 @@ describe('Owner leave with a handover', () => {
       <TooltipProvider>
         <ConversationHeader
           conversation={makeConv()}
-          memberCount={members.length}
           usersById={USERS_BY_ID}
           onBack={() => {}}
           onOpenGroupInfo={() => {}}
@@ -331,7 +330,6 @@ describe('Owner leave with a handover', () => {
       <TooltipProvider>
         <ConversationHeader
           conversation={makeConv()}
-          memberCount={0}
           usersById={USERS_BY_ID}
           onBack={() => {}}
           onOpenGroupInfo={() => {}}

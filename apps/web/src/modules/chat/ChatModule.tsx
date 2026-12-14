@@ -113,20 +113,12 @@ export const ChatModule: React.FC = () => {
     [currentUser.timezone]
   );
 
-  const logMessages = messageLogQuery.data?.messages ?? [];
-
   const mentionCandidates = useMentionCandidates(activeId ?? '');
   const roomBuzz = useRoomBuzz(activeId ?? '', mentionCandidates);
   const nameOf = (userId: string) =>
     members.find((m) => m.userId === userId)?.displayName ??
     usersById.get(userId)?.name ??
     'Former member';
-
-  // The header count comes from the loaded log; the pinned panel pages the full list.
-  const pinnedCount = useMemo(
-    () => logMessages.filter((m) => m.pinnedAt !== null && m.threadRootId === null).length,
-    [logMessages]
-  );
 
   useFillTimeline(activeId, messageLogQuery.data, chatActions.loadOlder);
 
@@ -215,11 +207,6 @@ export const ChatModule: React.FC = () => {
   const handleOpenThread = (rootId: string) => {
     chatNav.setPinsOpen(false);
     chatNav.setOpenThread(rootId);
-  };
-
-  const handleTogglePins = () => {
-    chatNav.setOpenThread(null);
-    chatNav.setPinsOpen(!pinsOpen);
   };
 
   const handleToggleGroupInfo = () => {
@@ -327,29 +314,25 @@ export const ChatModule: React.FC = () => {
         )
       ) : (
         <RoomArchivedProvider archived={isArchived}>
-          <ConversationHeader
-            conversation={activeConversation}
-            memberCount={members.length > 0 ? members.length : activeConversation.memberCount}
-            usersById={usersById}
-            onBack={handleCloseRoom}
-            members={members}
-            membersLoaded={membersQuery.isSuccess}
-            currentUserId={currentUser.id}
-            onLeave={(transferTo) => chatActions.leave(activeConversation.id, transferTo)}
-            onOpenGroupInfo={handleToggleGroupInfo}
-            groupInfoOpen={groupInfoOpen}
-            pinnedCount={pinnedCount}
-            pinsOpen={pinsOpen}
-            onTogglePins={handleTogglePins}
-            canArchive={canArchive}
-            onArchive={handleArchive}
-            onUnarchive={() => void handleUnarchive()}
-            canDissolve={canDissolve}
-            onDissolve={handleDissolve}
-          />
+          <div className="relative flex flex-1 min-h-0 overflow-hidden">
+            <div className="flex flex-1 min-w-0 flex-col">
+              <ConversationHeader
+                conversation={activeConversation}
+                usersById={usersById}
+                onBack={handleCloseRoom}
+                members={members}
+                membersLoaded={membersQuery.isSuccess}
+                currentUserId={currentUser.id}
+                onLeave={(transferTo) => chatActions.leave(activeConversation.id, transferTo)}
+                onOpenGroupInfo={handleToggleGroupInfo}
+                groupInfoOpen={groupInfoOpen}
+                canArchive={canArchive}
+                onArchive={handleArchive}
+                onUnarchive={() => void handleUnarchive()}
+                canDissolve={canDissolve}
+                onDissolve={handleDissolve}
+              />
 
-          <div className="relative flex-1 min-h-0 flex overflow-hidden">
-            <div className="flex-1 min-w-0 flex flex-col">
               <ArchivedRoomBanner
                 conversation={activeConversation}
                 members={members}
