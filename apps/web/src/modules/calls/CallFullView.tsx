@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize, Minimize, Minimize2, MonitorUp } from 'lucide-react';
+import { Maximize, MessageSquare, Minimize, Minimize2, MonitorUp } from 'lucide-react';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import type { UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
@@ -27,6 +27,8 @@ export interface CallFullViewProps {
   onStageChange: (next: StageViewState) => void;
   bar: CallBarState;
   onMinimize: () => void;
+  /** Opens Chat on the call's conversation. Absent hides the button (no Chat access, or the conversation is not in the list). */
+  onOpenChat?: () => void;
   /** `host` fills the module area; `body` fills the window (narrow screens, or no module area). */
   placement: 'host' | 'body';
   /** An incoming or waiting ring. A new ring leaves browser fullscreen so the ring card shows. */
@@ -47,6 +49,7 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
   onStageChange,
   bar,
   onMinimize,
+  onOpenChat,
   placement,
   ringing,
 }) => {
@@ -74,6 +77,13 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
   const clearCopilot = placement === 'host' || canAccess('copilot');
 
   const fade = cn('transition-opacity duration-200 motion-reduce:transition-none', visible ? 'opacity-100' : 'pointer-events-none opacity-0');
+
+  // The call becomes the floating window first, so the media (held above this view) never drops.
+  const openChat = () => {
+    void fullscreen.exit();
+    onMinimize();
+    onOpenChat?.();
+  };
 
   return (
     <PortalContainerContext.Provider value={root}>
@@ -111,6 +121,9 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
               aria-label={fullscreen.isFullscreen ? 'Exit full screen' : 'Enter full screen'}
               onClick={() => void fullscreen.toggle()}
             />
+          )}
+          {onOpenChat && (
+            <ControlButton icon={MessageSquare} aria-label="Open chat" onClick={openChat} />
           )}
           <ControlButton icon={Minimize2} aria-label="Minimize call" onClick={onMinimize} />
         </header>

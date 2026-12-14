@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { GripVertical, Maximize2 } from 'lucide-react';
+import { GripVertical, Maximize2, MessageSquare } from 'lucide-react';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import type { UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
@@ -39,6 +39,8 @@ export interface CallFloatingWindowProps {
   bar: CallBarState;
   onCorner: (corner: CallCorner) => void;
   onExpand: () => void;
+  /** Opens Chat on the call's conversation. Absent hides the button (no Chat access, the conversation is not in the list, or Chat already shows it). */
+  onOpenChat?: () => void;
 }
 
 /**
@@ -57,6 +59,7 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
   bar,
   onCorner,
   onExpand,
+  onOpenChat,
 }) => {
   const cardRef = useRef<HTMLElement | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
@@ -143,6 +146,9 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
           <p className="truncate text-sm font-medium">{title}</p>
           <p className="tabular-nums text-xs text-zinc-400">{elapsed}</p>
         </div>
+        {onOpenChat && (
+          <ControlButton icon={MessageSquare} aria-label="Open chat" className="h-8 w-8" onClick={onOpenChat} />
+        )}
         <ControlButton icon={Maximize2} aria-label="Expand call" className="h-8 w-8" onClick={onExpand} />
       </header>
       <div className="relative aspect-video w-full">
