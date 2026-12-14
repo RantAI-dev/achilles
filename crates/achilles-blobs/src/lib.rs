@@ -18,5 +18,7 @@ pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadTarget, NewBlob,
     OwnedBlob, UploadTarget, final_key, staging_key,
 };
-pub use store::{BoxFuture, ObjectStore, S3ObjectStore, StoreError, VerifiedObject};
+pub use store::{
+    BoxFuture, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError, VerifiedObject,
+};
 pub use validation::content_disposition;

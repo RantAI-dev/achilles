@@ -138,6 +138,11 @@ pub fn sign_headers_with_payload(
     ]
 }
 
+/// URI-encodes and canonicalizes query parameters in SigV4 order.
+pub(crate) fn encode_query(pairs: &[(&str, &str)]) -> String {
+    canonicalize_query(pairs, &[])
+}
+
 /// URI-encodes each path segment once using the SigV4 unreserved set.
 pub(crate) fn encode_path(path: &str) -> String {
     if path.is_empty() {

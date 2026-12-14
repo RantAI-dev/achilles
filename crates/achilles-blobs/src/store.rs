@@ -4,7 +4,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use achilles_core::s3_config::S3Config;
 use bytes::Bytes;
@@ -21,10 +21,17 @@ use crate::error::BlobError;
 use crate::sigv4::{self, Credentials};
 use crate::sniff::SNIFF_PREFIX_BYTES;
 
+#[path = "store/list.rs"]
+mod list;
+
+pub use list::{ListedObject, ListedPage};
+
 /// Boxed future so [`ObjectStore`] stays object-safe without `async-trait`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+const MAX_LIST_BODY_BYTES: usize = 8 * 1024 * 1024;
+const DEFAULT_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Errors returned by [`ObjectStore`] implementations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -32,6 +39,9 @@ pub enum StoreError {
     /// Target object (or copy source) does not exist.
     #[error("object missing")]
     Missing,
+    /// Per-frame idle timeout or request timeout elapsed.
+    #[error("object store timed out")]
+    Timeout,
     /// Non-2xx response (including 3xx), transport error, or mid-stream read error.
     #[error("object store upstream error: {0}")]
     Upstream(String),
@@ -81,6 +91,20 @@ pub trait ObjectStore: Send + Sync {
             ))
         })
     }
+
+    /// Lists objects whose keys begin with `prefix`, using `continuation_token` for subsequent
+    /// pages. Stores that do not support listing return an error.
+    fn list_prefix<'a>(
+        &'a self,
+        _prefix: &'a str,
+        _continuation_token: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ListedPage, StoreError>> {
+        Box::pin(async {
+            Err(StoreError::Upstream(
+                "list_prefix is not supported by this object store".to_owned(),
+            ))
+        })
+    }
 }
 
 /// Real S3 client over `hyper`, `hyper-util`, and `hyper-rustls` (ring + webpki-roots).
@@ -90,6 +114,7 @@ pub struct S3ObjectStore {
     endpoint: String,
     bucket: String,
     creds: Credentials,
+    stream_idle_timeout: Duration,
 }
 
 impl fmt::Debug for S3ObjectStore {
@@ -98,6 +123,7 @@ impl fmt::Debug for S3ObjectStore {
             .field("endpoint", &self.endpoint)
             .field("bucket", &self.bucket)
             .field("creds", &self.creds)
+            .field("stream_idle_timeout", &self.stream_idle_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -136,12 +162,24 @@ impl S3ObjectStore {
                 secret_access_key: config.secret_access_key.clone(),
                 region: config.region.clone(),
             },
+            stream_idle_timeout: DEFAULT_STREAM_IDLE_TIMEOUT,
         })
+    }
+
+    /// Overrides the per-frame idle timeout enforced by [`ObjectStore::read_verified`].
+    #[must_use]
+    pub fn with_stream_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.stream_idle_timeout = timeout;
+        self
     }
 
     fn object_path(&self, key: &str) -> String {
         let trimmed = key.trim_start_matches('/');
         format!("/{}/{}", self.bucket, trimmed)
+    }
+
+    fn bucket_path(&self) -> String {
+        format!("/{}", self.bucket.trim_start_matches('/'))
     }
 
     async fn send_signed(
@@ -150,7 +188,18 @@ impl S3ObjectStore {
         path: &str,
         extra_headers: &[(&str, &str)],
     ) -> Result<http::Response<Incoming>, StoreError> {
-        self.send_signed_body(method, path, extra_headers, Bytes::new())
+        self.send_signed_body(method, path, &[], extra_headers, Bytes::new())
+            .await
+    }
+
+    async fn send_signed_query(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        extra_headers: &[(&str, &str)],
+    ) -> Result<http::Response<Incoming>, StoreError> {
+        self.send_signed_body(method, path, query, extra_headers, Bytes::new())
             .await
     }
 
@@ -158,6 +207,7 @@ impl S3ObjectStore {
         &self,
         method: Method,
         path: &str,
+        query: &[(&str, &str)],
         extra_headers: &[(&str, &str)],
         body: Bytes,
     ) -> Result<http::Response<Incoming>, StoreError> {
@@ -166,7 +216,7 @@ impl S3ObjectStore {
             method: method.as_str(),
             endpoint: &self.endpoint,
             path,
-            query: &[],
+            query,
             headers: extra_headers,
         };
         let signed_headers = sigv4::sign_headers_with_payload(
@@ -175,7 +225,14 @@ impl S3ObjectStore {
             SystemTime::now(),
             &payload_sha256,
         );
-        let full_uri: Uri = format!("{}{}", self.endpoint, sigv4::encode_path(path))
+        let encoded_path = sigv4::encode_path(path);
+        let encoded_query = sigv4::encode_query(query);
+        let uri_str = if encoded_query.is_empty() {
+            format!("{}{encoded_path}", self.endpoint)
+        } else {
+            format!("{}{encoded_path}?{encoded_query}", self.endpoint)
+        };
+        let full_uri: Uri = uri_str
             .parse()
             .map_err(|err| StoreError::Upstream(format!("invalid request uri: {err}")))?;
 
@@ -274,8 +331,19 @@ impl ObjectStore for S3ObjectStore {
     ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
         Box::pin(async move {
             let path = self.object_path(key);
-            let res = self.send_signed(Method::GET, &path, &[]).await?;
+            let res = match tokio::time::timeout(
+                self.stream_idle_timeout,
+                self.send_signed(Method::GET, &path, &[]),
+            )
+            .await
+            {
+                Ok(res) => res?,
+                Err(_elapsed) => return Err(StoreError::Timeout),
+            };
             let status = res.status();
+            if status == StatusCode::NOT_FOUND {
+                return Err(StoreError::Missing);
+            }
             if !status.is_success() {
                 return Err(StoreError::Upstream(format!("GET returned {status}")));
             }
@@ -288,7 +356,15 @@ impl ObjectStore for S3ObjectStore {
             let stop_at = max_bytes.saturating_add(1);
             let mut prefix = Vec::with_capacity(SNIFF_PREFIX_BYTES);
 
-            while let Some(frame_res) = body.frame().await {
+            loop {
+                let frame_opt =
+                    match tokio::time::timeout(self.stream_idle_timeout, body.frame()).await {
+                        Ok(opt) => opt,
+                        Err(_elapsed) => return Err(StoreError::Timeout),
+                    };
+                let Some(frame_res) = frame_opt else {
+                    break;
+                };
                 let frame = frame_res
                     .map_err(|err| StoreError::Upstream(format!("GET stream error: {err}")))?;
                 if let Some(chunk) = frame.data_ref() {
@@ -333,6 +409,7 @@ impl ObjectStore for S3ObjectStore {
                 .send_signed_body(
                     Method::PUT,
                     &path,
+                    &[],
                     &[
                         ("content-type", content_type),
                         ("content-length", length.as_str()),
@@ -360,6 +437,47 @@ impl ObjectStore for S3ObjectStore {
             } else {
                 Err(StoreError::Upstream(format!("DELETE returned {status}")))
             }
+        })
+    }
+
+    fn list_prefix<'a>(
+        &'a self,
+        prefix: &'a str,
+        continuation_token: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ListedPage, StoreError>> {
+        Box::pin(async move {
+            let path = self.bucket_path();
+            let res = match continuation_token {
+                Some(token) => {
+                    self.send_signed_query(
+                        Method::GET,
+                        &path,
+                        &[
+                            ("list-type", "2"),
+                            ("prefix", prefix),
+                            ("continuation-token", token),
+                        ],
+                        &[],
+                    )
+                    .await?
+                }
+                None => {
+                    self.send_signed_query(
+                        Method::GET,
+                        &path,
+                        &[("list-type", "2"), ("prefix", prefix)],
+                        &[],
+                    )
+                    .await?
+                }
+            };
+            let status = res.status();
+            if !status.is_success() {
+                let _body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
+                return Err(StoreError::Upstream(format!("LIST returned {status}")));
+            }
+            let body = read_list_body(res.into_body(), MAX_LIST_BODY_BYTES).await?;
+            list::parse_list_objects_v2(&body)
         })
     }
 }
@@ -396,6 +514,23 @@ async fn read_bounded_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u
             if let Some(slice) = chunk.get(..take) {
                 out.extend_from_slice(slice);
             }
+        }
+    }
+    Ok(out)
+}
+
+async fn read_list_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StoreError> {
+    let mut out = Vec::new();
+    while let Some(frame_res) = body.frame().await {
+        let frame =
+            frame_res.map_err(|err| StoreError::Upstream(format!("LIST stream error: {err}")))?;
+        if let Some(chunk) = frame.data_ref() {
+            if out.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(StoreError::Upstream(
+                    "LIST response exceeded size limit".to_owned(),
+                ));
+            }
+            out.extend_from_slice(chunk);
         }
     }
     Ok(out)
