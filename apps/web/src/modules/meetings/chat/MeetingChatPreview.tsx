@@ -143,7 +143,7 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
               <UserAvatar user={sender} size="sm" />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">{sender.name}</span>
-                <span className="mt-0.5 line-clamp-2 block text-sm text-zinc-300">{arrival.body}</span>
+                <span className="mt-0.5 line-clamp-2 text-sm text-zinc-300">{arrival.body}</span>
               </span>
             </button>
             <button
