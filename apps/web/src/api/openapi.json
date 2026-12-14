@@ -13848,6 +13848,12 @@
               "null"
             ]
           },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "hostId": {
             "type": "string"
           },
@@ -13871,6 +13877,16 @@
             "items": {
               "$ref": "#/components/schemas/MeetingParticipantResponse"
             }
+          },
+          "scheduleState": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MeetingScheduleStateResponse"
+              }
+            ]
           },
           "startedAt": {
             "type": [
@@ -14060,6 +14076,12 @@
               "null"
             ]
           },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "hostId": {
             "type": "string"
           },
@@ -14078,6 +14100,16 @@
           "kind": {
             "$ref": "#/components/schemas/MeetingKindResponse"
           },
+          "scheduleState": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MeetingScheduleStateResponse"
+              }
+            ]
+          },
           "startedAt": {
             "type": [
               "string",
@@ -14094,6 +14126,15 @@
             "type": "string"
           }
         }
+      },
+      "MeetingScheduleStateResponse": {
+        "type": "string",
+        "description": "Schedule-derived lifecycle state for a scheduled, calendar-backed meeting.",
+        "enum": [
+          "upcoming",
+          "grace",
+          "expired"
+        ]
       },
       "MeetingStatusResponse": {
         "type": "string",

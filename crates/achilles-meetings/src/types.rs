@@ -154,6 +154,15 @@ impl AdmissionState {
     }
 }
 
+/// Schedule-derived lifecycle label for a scheduled, calendar-backed meeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeetingScheduleState {
+    Upcoming,
+    Grace,
+    Expired,
+}
+
 /// Summary of a meeting returned by list endpoints.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +184,8 @@ pub struct Meeting {
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub end_reason: Option<EndReason>,
+    pub schedule_state: Option<MeetingScheduleState>,
+    pub expires_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }

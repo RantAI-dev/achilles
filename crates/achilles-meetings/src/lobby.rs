@@ -100,12 +100,19 @@ impl MeetingService {
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
+        let mut fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 
     /// Admits a participant (`pending | waiting | rejected -> admitted`), host only.
@@ -176,12 +183,19 @@ impl MeetingService {
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
+        let mut fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 
     /// Denies a waiting/pending participant (`pending | waiting -> rejected`), host only.
@@ -257,11 +271,18 @@ impl MeetingService {
             crate::status_events::emit_roster_changed_to_all(&mut tx, meeting_id).await?;
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
+        let mut fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 }

@@ -166,12 +166,12 @@ impl MeetingService {
         .await?;
         crate::status_events::emit_status_changed(&mut tx, meeting_id).await?;
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
+        let fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or_else(|| MeetingError::Internal("created meeting missing".to_owned()))?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        Ok(fetched.detail)
     }
 
     /// Lists meetings in `caller.org_id` where the caller is a participant, newest first.
@@ -218,11 +218,11 @@ impl MeetingService {
         let next_cursor = if rows.len() > limit_usize {
             rows.truncate(limit_usize);
             rows.last()
-                .map(|(meeting, cursor_ca)| {
+                .map(|row| {
                     encode_cursor(&MeetingCursor {
                         v: 1,
-                        ca: cursor_ca.clone(),
-                        id: meeting.id,
+                        ca: row.cursor_ca.clone(),
+                        id: row.meeting.id,
                     })
                 })
                 .transpose()?
@@ -230,8 +230,22 @@ impl MeetingService {
             None
         };
 
+        let now_ms = rows.first().map_or(0, |r| r.now_ms);
+        let mut meetings: Vec<(Meeting, bool)> = rows
+            .into_iter()
+            .map(|r| (r.meeting, r.is_cancelled))
+            .collect();
+        {
+            let mut refs: Vec<(&mut Meeting, bool)> = meetings
+                .iter_mut()
+                .map(|(m, is_cancelled)| (m, *is_cancelled))
+                .collect();
+            self.enrich_meeting_schedules(caller.org_id, &mut refs, now_ms)
+                .await;
+        }
+
         Ok(Page {
-            data: rows.into_iter().map(|(m, _)| m).collect(),
+            data: meetings.into_iter().map(|(m, _)| m).collect(),
             next_cursor,
         })
     }
@@ -246,11 +260,12 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
 
         let mut conn = self.pool.acquire().await?;
-        let detail = fetch_meeting_detail(&mut conn, meeting_id, caller.org_id, caller.user_id)
-            .await?
-            .ok_or(MeetingError::NotFound)?;
-        if detail.meeting.kind == MeetingKind::Call {
-            let Some(conv_id) = detail.meeting.conversation_id else {
+        let mut fetched =
+            fetch_meeting_detail(&mut conn, meeting_id, caller.org_id, caller.user_id)
+                .await?
+                .ok_or(MeetingError::NotFound)?;
+        if fetched.detail.meeting.kind == MeetingKind::Call {
+            let Some(conv_id) = fetched.detail.meeting.conversation_id else {
                 return Err(MeetingError::NotFound);
             };
             if !crate::calls::queries::is_conversation_member(
@@ -264,7 +279,15 @@ impl MeetingService {
                 return Err(MeetingError::NotFound);
             }
         }
-        Ok(detail)
+        drop(conn);
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 
     /// Joins a meeting, transitioning `idle -> live` (or resetting empty timer) and minting a 60 s token.
@@ -631,6 +654,7 @@ impl MeetingService {
 
         fetch_meeting_detail(tx, input.id, caller.org_id, caller.user_id)
             .await?
+            .map(|fetched| fetched.detail)
             .ok_or_else(|| MeetingError::Internal("seeded meeting missing".to_owned()))
     }
 

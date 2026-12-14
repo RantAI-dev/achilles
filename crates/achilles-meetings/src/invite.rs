@@ -14,7 +14,7 @@ use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
 use crate::caller::{Caller, subject_for};
 use crate::error::MeetingError;
 use crate::invite_events::{emit_meeting_invited, emit_roster_changed};
-use crate::queries::{fetch_meeting_detail, find_active_org_members};
+use crate::queries::{FetchedMeetingDetail, fetch_meeting_detail, find_active_org_members};
 use crate::service::MeetingService;
 use crate::types::{AdmissionState, MeetingDetail, MeetingKind, MeetingStatus, ParticipantRole};
 use crate::validation::{field_error, validate_add_user_ids};
@@ -55,10 +55,17 @@ impl MeetingService {
         self.require_host(caller, meeting_id).await?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let detail = add_in_tx(&mut tx, caller, meeting_id, &checked.ids).await?;
+        let mut fetched = add_in_tx(&mut tx, caller, meeting_id, &checked.ids).await?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 }
 
@@ -67,7 +74,7 @@ async fn add_in_tx(
     caller: &Caller,
     meeting_id: Uuid,
     invitees: &[(usize, Uuid)],
-) -> Result<MeetingDetail, MeetingError> {
+) -> Result<FetchedMeetingDetail, MeetingError> {
     // Lock order as conference.rs: org_members FOR SHARE in id order, then the meeting row, then its
     // participant rows. Two adds of one id therefore serialize on the meeting row.
     let mut sorted: Vec<Uuid> = invitees.iter().map(|(_, uid)| *uid).collect();
@@ -273,7 +280,7 @@ async fn load_detail(
     tx: &mut Transaction<'_, Postgres>,
     caller: &Caller,
     meeting_id: Uuid,
-) -> Result<MeetingDetail, MeetingError> {
+) -> Result<FetchedMeetingDetail, MeetingError> {
     fetch_meeting_detail(tx, meeting_id, caller.org_id, caller.user_id)
         .await?
         .ok_or(MeetingError::NotFound)

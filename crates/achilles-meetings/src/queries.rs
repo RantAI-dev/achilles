@@ -267,15 +267,30 @@ pub(crate) async fn find_active_org_members(
     Ok(map)
 }
 
+pub(crate) struct FetchedMeetingDetail {
+    pub detail: MeetingDetail,
+    pub is_cancelled: bool,
+    pub now_ms: i64,
+}
+
+pub(crate) struct ListedMeetingRow {
+    pub meeting: Meeting,
+    pub is_cancelled: bool,
+    pub now_ms: i64,
+    pub cursor_ca: String,
+}
+
 pub(crate) async fn fetch_meeting_detail(
     conn: &mut PgConnection,
     meeting_id: Uuid,
     caller_org_id: Uuid,
     caller_user_id: Uuid,
-) -> Result<Option<MeetingDetail>, MeetingError> {
+) -> Result<Option<FetchedMeetingDetail>, MeetingError> {
     let maybe_row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT id, kind, status, title, host_user_id, calendar_event_id, conversation_id, \
                 is_lobby_enabled, is_locked, is_chat_enabled, \
+                (cancelled_at IS NOT NULL) AS is_cancelled, \
+                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                 to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 {}, \
@@ -308,6 +323,8 @@ pub(crate) async fn fetch_meeting_detail(
         return Ok(None);
     };
     let meeting = parse_meeting_row(&row)?;
+    let is_cancelled: bool = row.try_get("is_cancelled")?;
+    let now_ms: i64 = row.try_get("now_ms")?;
 
     let p_rows = sqlx::query(
         "SELECT id, user_id, role, admission_state, (connected_at IS NOT NULL) AS is_connected \
@@ -337,9 +354,13 @@ pub(crate) async fn fetch_meeting_detail(
         });
     }
 
-    Ok(Some(MeetingDetail {
-        meeting,
-        participants,
+    Ok(Some(FetchedMeetingDetail {
+        detail: MeetingDetail {
+            meeting,
+            participants,
+        },
+        is_cancelled,
+        now_ms,
     }))
 }
 
@@ -350,13 +371,15 @@ pub(crate) async fn list_meetings_page(
     perm_ids: &[Uuid],
     cursor: Option<&MeetingCursor>,
     fetch_limit: i64,
-) -> Result<Vec<(Meeting, String)>, MeetingError> {
+) -> Result<Vec<ListedMeetingRow>, MeetingError> {
     let cursor_ca = cursor.map(|c| c.ca.as_str());
     let cursor_id = cursor.map(|c| c.id);
 
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT m.id, m.kind, m.status, m.title, m.host_user_id, m.calendar_event_id, \
                 m.conversation_id, m.is_lobby_enabled, m.is_locked, m.is_chat_enabled, \
+                (m.cancelled_at IS NOT NULL) AS is_cancelled, \
+                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                 to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 {}, \
@@ -395,8 +418,15 @@ pub(crate) async fn list_meetings_page(
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let meeting = parse_meeting_row(&row)?;
+        let is_cancelled: bool = row.try_get("is_cancelled")?;
+        let now_ms: i64 = row.try_get("now_ms")?;
         let cursor_ca: String = row.try_get("cursor_ca")?;
-        out.push((meeting, cursor_ca));
+        out.push(ListedMeetingRow {
+            meeting,
+            is_cancelled,
+            now_ms,
+            cursor_ca,
+        });
     }
     Ok(out)
 }
@@ -431,6 +461,8 @@ fn parse_meeting_row(row: &PgRow) -> Result<Meeting, MeetingError> {
         started_at: row.try_get("started_at")?,
         ended_at: row.try_get("ended_at")?,
         end_reason,
+        schedule_state: None,
+        expires_at: None,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
