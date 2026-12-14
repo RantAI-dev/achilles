@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button';
 import { usePortalContainer } from '../../components/ui/portalContainer';
 import { cn } from '../../lib/cn';
 
-export type MeetingPanel = 'participants' | 'notes' | 'chat';
+export type MeetingPanel = 'participants' | 'notes' | 'chat' | 'recordings';
 
 /**
  * The panel open before anyone chooses one: Participants, or Notes when the meeting has notes.
@@ -20,12 +20,14 @@ const PANEL_TITLE: Record<MeetingPanel, string> = {
   participants: 'Participants',
   notes: 'Notes',
   chat: 'Chat',
+  recordings: 'Recordings',
 };
 
 const CLOSE_LABEL: Record<MeetingPanel, string> = {
   participants: 'Close participants',
   notes: 'Close notes',
   chat: 'Close chat',
+  recordings: 'Close recordings',
 };
 
 /** Focuses the bar button that toggles `panel`, so closing a panel leaves focus where it started. */
@@ -42,6 +44,7 @@ interface MeetingSidePanelContentProps {
   participants: React.ReactNode;
   notes: React.ReactNode;
   chat: React.ReactNode;
+  recordings?: React.ReactNode;
 }
 
 /** Header with the panel's name and a close button, then the panel's body. */
@@ -51,6 +54,7 @@ const MeetingSidePanelContent: React.FC<MeetingSidePanelContentProps> = ({
   participants,
   notes,
   chat,
+  recordings,
 }) => (
   <>
     <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
@@ -70,7 +74,7 @@ const MeetingSidePanelContent: React.FC<MeetingSidePanelContentProps> = ({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chat}</div>
     ) : (
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {panel === 'participants' ? participants : notes}
+        {panel === 'participants' ? participants : panel === 'recordings' ? recordings : notes}
       </div>
     )}
   </>
@@ -82,6 +86,7 @@ export interface MeetingSidePanelProps {
   participants: React.ReactNode;
   notes: React.ReactNode;
   chat: React.ReactNode;
+  recordings?: React.ReactNode;
 }
 
 /** The desktop side column (1024 px and wider): a calm card column beside the stage. */
@@ -104,6 +109,7 @@ export interface MeetingSidePanelDrawerProps {
   participants: React.ReactNode;
   notes: React.ReactNode;
   chat: React.ReactNode;
+  recordings?: React.ReactNode;
 }
 
 /**
@@ -167,6 +173,7 @@ export const MeetingSidePanelDrawer: React.FC<MeetingSidePanelDrawerProps> = (pr
                 participants={props.participants}
                 notes={props.notes}
                 chat={props.chat}
+                recordings={props.recordings}
               />
             </>
           )}

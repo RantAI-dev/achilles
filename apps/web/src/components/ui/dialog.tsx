@@ -2,6 +2,7 @@ import React from 'react';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { usePortalContainer } from './portalContainer';
 
 export const Dialog = BaseDialog.Root;
 export const DialogTrigger = BaseDialog.Trigger;
@@ -73,8 +74,11 @@ export const DialogContent: React.FC<DialogContentProps> = ({
   alignTop = false,
   instant = false,
 }) => {
+  // Inside a fullscreen element the browser draws only its subtree, so the dialog must portal
+  // into the same container menus use; outside one this is `document.body`, as before.
+  const container = usePortalContainer();
   return (
-    <BaseDialog.Portal>
+    <BaseDialog.Portal container={container ?? undefined}>
       <BaseDialog.Backdrop
         className={cn(
           'fixed inset-0 z-50 bg-black/45 backdrop-blur-[1.5px]',

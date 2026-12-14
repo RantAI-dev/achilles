@@ -6,6 +6,8 @@ import type { UserProfile, WorkspaceAsset } from '../../types/achilles';
 import { MeetingWaitingView } from './MeetingWaitingView';
 import { describeMeeting } from './state/meetingPresentation';
 import { formatMeetingStatusLabel } from './state/statusLabel';
+import { RecordingIndicator } from './RecordingIndicator';
+import type { EffectiveActiveRecording } from './state/recordingState';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { StageView } from './stage/StageView';
 import type { StageViewState } from './stage/stageLayout';
@@ -19,6 +21,27 @@ interface MeetingStageProps {
   getUserById: (id: string) => UserProfile;
   view: StageViewState;
   onViewChange: (next: StageViewState) => void;
+  /** The merged recording state; the REC mark shows to everyone while it is active. */
+  effectiveRecording?: EffectiveActiveRecording | null;
+  /** The Recordings card for ended, expired, and past meetings (non-calls only, built by the page). */
+  recordingsSection?: React.ReactNode;
+}
+
+function WaitingWithRecordings({
+  recordingsSection,
+  children,
+}: {
+  recordingsSection?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="h-full min-h-0 overflow-y-auto p-4">
+      <div className="flex min-h-full flex-col">
+        {children}
+        {recordingsSection && <div className="mx-auto w-full max-w-2xl pb-4">{recordingsSection}</div>}
+      </div>
+    </div>
+  );
 }
 
 const CO_VIEW_CLASS =
@@ -48,6 +71,8 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   getUserById,
   view,
   onViewChange,
+  effectiveRecording,
+  recordingsSection,
 }) => {
   const { phase, session, snapshot, resetPhase } = sessionState;
   const coViewAsset = canViewLinkedAsset && linkedAsset ? linkedAsset : null;
@@ -75,10 +100,15 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
           onViewChange={onViewChange}
           hostUserId={meeting.hostId}
         />
-        {local?.screenSharing && (
-          <span className="absolute left-3 top-3 z-10 rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white">
-            Sharing screen
-          </span>
+        {(effectiveRecording?.isActive || local?.screenSharing) && (
+          <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
+            {effectiveRecording?.isActive && <RecordingIndicator recording={effectiveRecording} />}
+            {local?.screenSharing && (
+              <span className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white">
+                Sharing screen
+              </span>
+            )}
+          </div>
         )}
         {coViewAsset && (
           <CoViewButton asset={coViewAsset} onOpen={onOpenAsset} className="absolute right-3 top-3 z-10 max-w-xs" />
@@ -99,13 +129,20 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   // phase from a closed room keeps its own view first, and its Back button leads here.
   if (presentation.closed === 'expired' && phase !== 'ended') {
     return (
-      <div className="h-full min-h-0 overflow-y-auto p-4">
+      <WaitingWithRecordings recordingsSection={recordingsSection}>
         <MeetingWaitingView phase="expired" onBack={resetPhase} />
-      </div>
+      </WaitingWithRecordings>
     );
   }
 
   if (phase === 'waiting' || phase === 'locked' || phase === 'ended') {
+    if (phase === 'ended') {
+      return (
+        <WaitingWithRecordings recordingsSection={recordingsSection}>
+          <MeetingWaitingView phase={phase} onBack={resetPhase} />
+        </WaitingWithRecordings>
+      );
+    }
     return (
       <div className="h-full min-h-0 overflow-y-auto p-4">
         <MeetingWaitingView phase={phase} onBack={resetPhase} />
@@ -116,22 +153,22 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   // A refused join on a meeting with no schedule state: the ended view, and no way back to a Join.
   if (joinRefused && presentation.closed === 'ended' && meeting.status === 'idle') {
     return (
-      <div className="h-full min-h-0 overflow-y-auto p-4">
+      <WaitingWithRecordings recordingsSection={recordingsSection}>
         <MeetingWaitingView phase="ended" onBack={resetPhase} hideBack />
-      </div>
+      </WaitingWithRecordings>
     );
   }
 
   // A meeting whose detail already says ended opens on the ended view, not the pre-join preview.
   if (meeting.status === 'ended') {
     return (
-      <div className="h-full min-h-0 overflow-y-auto p-4">
+      <WaitingWithRecordings recordingsSection={recordingsSection}>
         <MeetingWaitingView
           phase="ended"
           onBack={resetPhase}
           endReasonLabel={formatMeetingStatusLabel(meeting)}
         />
-      </div>
+      </WaitingWithRecordings>
     );
   }
 
@@ -175,6 +212,9 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
 
         {coViewAsset && <CoViewButton asset={coViewAsset} onOpen={onOpenAsset} />}
       </div>
+      {presentation.label === 'Past' && recordingsSection && (
+        <div className="mx-auto mt-4 w-full max-w-2xl">{recordingsSection}</div>
+      )}
     </div>
   );
 };

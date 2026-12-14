@@ -12,6 +12,7 @@ import {
   useMuteParticipant,
   usePatchMeeting,
 } from '../../api/queries/useMeetings';
+import { formatUserFacingError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { PortalContainerContext } from '../../components/ui/portalContainer';
 import { canViewAsset } from '../../lib/permissions';
@@ -28,7 +29,9 @@ import { MeetingChatPanel } from './chat/MeetingChatPanel';
 import { MeetingChatPreview } from './chat/MeetingChatPreview';
 import { useMeetingChatSeen } from './chat/meetingChatSeen';
 import { useMeetingChat } from './chat/useMeetingChat';
+import { MeetingRecordingsPanel } from './MeetingRecordingsPanel';
 import { MeetingStage } from './MeetingStage';
+import { RecordingConsentDialog } from './RecordingConsentDialog';
 import { NewMeetingDialog } from './NewMeetingDialog';
 import { useMeetingAgendaDocId, useVisibleMeetingEvent } from './state/meetingAgenda';
 import { useMeetingNotes } from './state/meetingNotes';
@@ -36,6 +39,7 @@ import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
+import { useMeetingRecording } from './state/useMeetingRecording';
 import { useMeetingSession } from './state/useMeetingSession';
 import { getTimezoneIana } from '../../lib/schedule';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
@@ -83,6 +87,34 @@ export const MeetingsModule: React.FC = () => {
   const pollMs = detailPollMs(initialDetail, sessionState.phase, isHost);
 
   const { data: meeting = initialDetail } = useMeetingDetail(resolvedId, { pollMs });
+  const recording = useMeetingRecording({
+    meeting,
+    snapshot: sessionState.snapshot,
+    isHost,
+    onUnexpectedEnd: (message) => showToast('Recording ended', message, 'info'),
+  });
+  const handleStartRecording = async () => {
+    try {
+      await recording.startRecording();
+    } catch (err) {
+      showToast(
+        'Could not start recording',
+        formatUserFacingError(err, 'Could not start recording. Please try again.'),
+        'info'
+      );
+    }
+  };
+  const handleStopRecording = async () => {
+    try {
+      await recording.stopRecording();
+    } catch (err) {
+      showToast(
+        'Could not stop recording',
+        formatUserFacingError(err, 'Could not stop recording. Please try again.'),
+        'info'
+      );
+    }
+  };
   const notes = useMeetingNotes(meeting?.id);
   // The chat log lives for the open meeting even while its panel is closed; a call does nothing.
   const chat = useMeetingChat(meeting, currentUser.id);
@@ -118,9 +150,11 @@ export const MeetingsModule: React.FC = () => {
     ? null
     : rawPanel === 'chat' && meeting?.kind === 'call'
       ? null
-      : rawPanel === 'notes' && !notes
+      : rawPanel === 'recordings' && meeting?.kind === 'call'
         ? null
-        : rawPanel;
+        : rawPanel === 'notes' && !notes
+          ? null
+          : rawPanel;
 
   // The unread count and read mark for the open meeting; the mark only moves while the panel is
   // open, the page is visible and the list is at the bottom.
@@ -335,11 +369,34 @@ export const MeetingsModule: React.FC = () => {
       />
     ) : null;
 
+  const recordingsNode =
+    meeting.kind !== 'call' ? (
+      <MeetingRecordingsPanel
+        meetingId={meeting.id}
+        isHost={isHost}
+        viewerZone={viewerZone}
+        showToast={showToast}
+      />
+    ) : null;
+  const recordingsCardNode =
+    meeting.kind !== 'call' ? (
+      <div className="rounded-lg border border-border bg-card p-4 text-foreground">
+        <h3 className="mb-3 text-sm font-semibold">Recordings</h3>
+        <MeetingRecordingsPanel
+          meetingId={meeting.id}
+          isHost={isHost}
+          viewerZone={viewerZone}
+          showToast={showToast}
+        />
+      </div>
+    ) : null;
+
   const sidePanelProps = {
     onClose: () => setPanelChoice(null),
     participants: participantsNode,
     notes: notesNode,
     chat: chatNode,
+    recordings: recordingsNode,
   };
 
   return (
@@ -370,6 +427,8 @@ export const MeetingsModule: React.FC = () => {
                   getUserById={getUserById}
                   view={stageView.view}
                   onViewChange={stageView.setView}
+                  effectiveRecording={recording.effectiveRecording}
+                  recordingsSection={recordingsCardNode ?? undefined}
                 />
                 {meeting.kind !== 'call' && (
                   <MeetingChatPreview
@@ -398,6 +457,13 @@ export const MeetingsModule: React.FC = () => {
                   onPanelChange={setPanelChoice}
                   unreadCount={unreadCount}
                   notesAvailable={Boolean(notes)}
+                  canRecord={canAccess('meetings.recording')}
+                  recordingActive={recording.effectiveRecording.isActive}
+                  recordingStatus={recording.effectiveRecording.status}
+                  recordingStarting={recording.isStarting}
+                  recordingStopping={recording.isStopping}
+                  onStartRecording={() => void handleStartRecording()}
+                  onStopRecording={() => void handleStopRecording()}
                   fullscreen={fullscreen}
                   controlsVisible={controlsVisible}
                 />
@@ -408,6 +474,11 @@ export const MeetingsModule: React.FC = () => {
           {panel && wide && <MeetingSidePanel {...sidePanelProps} panel={panel} />}
           {!wide && <MeetingSidePanelDrawer {...sidePanelProps} panel={panel} />}
           <StageAudio session={sessionState.session} />
+          <RecordingConsentDialog
+            prompt={sessionState.consentPrompt}
+            onStay={() => sessionState.acceptConsent()}
+            onLeave={() => sessionState.declineConsent()}
+          />
         </PortalContainerContext.Provider>
       </div>
 
