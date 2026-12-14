@@ -7,13 +7,14 @@ import type { UserProfile } from '../../types/achilles';
 import { createConversationNameLookup } from './chatHelpers';
 import { ChatNotice } from './ChatNotice';
 import { cardActionKey } from './CardMessage';
-import { DaySeparator } from './DaySeparator';
+import { DaySeparator, UnreadSeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import { useLiveMessageIds } from './state/liveMessages';
 import type { MessageLog } from './state/messageLog';
+import { firstUnreadId, splitRunAt } from './state/unreadStart';
 import { forgetSettledPending } from './state/pendingEnter';
 import { mainTimeline } from './state/messagePatches';
 import { useMessageActions } from './state/useMessageActions';
@@ -51,9 +52,12 @@ interface MessageListProps {
   onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
   /** W2-13: the viewer's cut is set, so messages from before they joined are not in this timeline. */
   historyHiddenBeforeJoin?: boolean;
+  /** What was unread when the room opened; the "New" divider goes above its first message. */
+  unreadSpan?: { after: number; through: number };
 }
 
 const EMPTY_MESSAGES: never[] = [];
+const NO_UNREAD = { after: 0, through: 0 };
 
 export const MessageList: React.FC<MessageListProps> = ({
   conversationId,
@@ -79,6 +83,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   getBuzzReceipts,
   onBuzzReceiptsOpenChange,
   historyHiddenBeforeJoin = false,
+  unreadSpan = NO_UNREAD,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveMessageIds = useLiveMessageIds(conversationId);
@@ -129,9 +134,10 @@ export const MessageList: React.FC<MessageListProps> = ({
     forgetSettledPending(conversationId, pendingKeys);
   }, [conversationId, pendingKeys]);
 
+  const unreadId = firstUnreadId(messages, unreadSpan, currentUser.id, log?.hasOlder ?? false);
   const daySections = useMemo(
-    () => groupMessages(messages, currentUser.id, timeZone),
-    [messages, currentUser.id, timeZone]
+    () => splitRunAt(groupMessages(messages, currentUser.id, timeZone), unreadId),
+    [messages, currentUser.id, timeZone, unreadId]
   );
 
   const timelineScroll = useTimelineScroll({
@@ -180,7 +186,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       <div
         ref={scrollRef}
         onScroll={timelineScroll.onScroll}
-        className="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none]"
+        className="flex flex-1 min-h-0 flex-col overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none] *:shrink-0"
       >
         {log?.hasOlder && (
           <div className="flex justify-center pb-3">
@@ -214,37 +220,39 @@ export const MessageList: React.FC<MessageListProps> = ({
             <ChatNotice mood="happy" title="No messages yet" description="Say hello to start the conversation." />
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="mx-auto mt-auto w-full max-w-[860px] space-y-[18px]">
             {daySections.map((section) => (
-              <div key={section.dayKey} className="space-y-3">
+              <div key={section.dayKey} className="space-y-[18px]">
                 <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />
                 {section.runs.map((run) => (
-                  <MessageRunView
-                    key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}
-                    conversationId={conversationId}
-                    conversationKind={conversationKind}
-                    run={run}
-                    members={members}
-                    membersById={membersById}
-                    usersById={usersById}
-                    timeZone={timeZone}
-                    selfUserId={currentUser.id}
-                    isGuest={isGuest}
-                    highlightedMessageId={highlightedMessageId}
-                    nameOf={nameOf}
-                    groupHandleOf={groupHandleOf}
-                    onOpenThread={onOpenThread}
-                    onQuoteReply={onQuoteReply}
-                    onQuotedClick={onQuotedClick}
-                    onToggleReaction={onToggleReaction}
-                    onTogglePin={onTogglePin}
-                    onBuzz={onBuzz}
-                    getBuzzReceipts={getBuzzReceipts}
-                    onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-                    liveMessageIds={liveMessageIds}
-                    busyActionKeys={busyActionKeys}
-                    onCardAction={handleCardAction}
-                  />
+                  <React.Fragment key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}>
+                    {unreadId !== null && run.messages[0]?.id === unreadId && <UnreadSeparator />}
+                    <MessageRunView
+                      conversationId={conversationId}
+                      conversationKind={conversationKind}
+                      run={run}
+                      members={members}
+                      membersById={membersById}
+                      usersById={usersById}
+                      timeZone={timeZone}
+                      selfUserId={currentUser.id}
+                      isGuest={isGuest}
+                      highlightedMessageId={highlightedMessageId}
+                      nameOf={nameOf}
+                      groupHandleOf={groupHandleOf}
+                      onOpenThread={onOpenThread}
+                      onQuoteReply={onQuoteReply}
+                      onQuotedClick={onQuotedClick}
+                      onToggleReaction={onToggleReaction}
+                      onTogglePin={onTogglePin}
+                      onBuzz={onBuzz}
+                      getBuzzReceipts={getBuzzReceipts}
+                      onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                      liveMessageIds={liveMessageIds}
+                      busyActionKeys={busyActionKeys}
+                      onCardAction={handleCardAction}
+                    />
+                  </React.Fragment>
                 ))}
               </div>
             ))}

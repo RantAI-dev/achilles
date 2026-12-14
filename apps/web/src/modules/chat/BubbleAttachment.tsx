@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Image as ImageIcon, Loader2, Paperclip } from 'lucide-react';
+import { Download, FileText, Image as ImageIcon, Loader2 } from 'lucide-react';
 import type { Attachment } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { formatFileSize, isImageContentType } from './chatHelpers';
@@ -40,7 +40,7 @@ const ImageAttachmentThumbnail: React.FC<BubbleAttachmentProps> = ({
   if (!downloadQuery.data) {
     return (
       <div
-        className="w-44 h-32 rounded-lg border border-border/60 bg-muted/60 flex flex-col items-center justify-center gap-1.5 text-muted-foreground"
+        className="w-44 h-32 rounded-xl bg-background flex flex-col items-center justify-center gap-1.5 text-muted-foreground"
         aria-label={`Loading ${attachment.filename}`}
       >
         <ImageIcon className="h-5 w-5 opacity-60" />
@@ -54,7 +54,7 @@ const ImageAttachmentThumbnail: React.FC<BubbleAttachmentProps> = ({
       href={downloadQuery.data}
       download={attachment.filename}
       title={attachment.filename}
-      className="block overflow-hidden rounded-lg border border-border/60 bg-muted/30 transition-opacity duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-95"
+      className="block overflow-hidden rounded-xl bg-background transition-opacity duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-95"
     >
       <img
         src={downloadQuery.data}
@@ -97,18 +97,16 @@ const FileAttachmentRow: React.FC<BubbleAttachmentProps> = ({ conversationId, at
       <button
         type="button"
         onClick={handleClick}
-        className="inline-flex items-center gap-2 rounded-lg border border-border/70 bg-card/85 px-2.5 py-1.5 text-xs text-foreground transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent cursor-pointer max-w-full"
+        className="inline-flex max-w-full cursor-pointer items-center gap-2.5 rounded-xl bg-background py-2 pr-3.5 pl-2 text-left text-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
-        <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-        <span className="font-medium truncate max-w-[180px]">{attachment.filename}</span>
-        <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
-          {formatFileSize(attachment.sizeBytes)}
+        <span className="cal-tone-orange inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-[var(--ce-bg)] text-[var(--ce-text)]">
+          {downloadQuery.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
         </span>
-        {downloadQuery.isFetching ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground shrink-0" />
-        ) : (
-          <Download className="h-3.5 w-3.5 text-primary shrink-0" />
-        )}
+        <span className="min-w-0">
+          <span className="block max-w-[240px] truncate text-sm font-medium leading-snug">{attachment.filename}</span>
+          <span className="block text-xs text-muted-foreground tabular-nums">{formatFileSize(attachment.sizeBytes)}</span>
+        </span>
+        <Download className="h-4 w-4 shrink-0 text-muted-foreground" />
       </button>
       {downloadQuery.isError && (
         <span role="alert" className="text-[11px] text-rose-600 dark:text-rose-400">

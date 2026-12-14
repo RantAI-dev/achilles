@@ -272,9 +272,11 @@ export class ChatStore {
       this.messagesByConversation.set(conv.id, []);
     }
 
+    const seededAt = seededMessageTimes(chatFixture, now);
     for (const m of chatFixture.messages) {
       const conv = this.conversations.get(m.conversationId);
       if (!conv) continue;
+      const at = seededAt.get(m.id) ?? now;
       conv.lastSeq += 1;
       const seq = conv.lastSeq;
       const body = trimWhitespace(m.body);
@@ -287,7 +289,7 @@ export class ChatStore {
         kind: 'text',
         body,
         attachments: [],
-        createdAt: now,
+        createdAt: at,
         card: null,
         system: null,
       };
@@ -304,9 +306,9 @@ export class ChatStore {
         message: this.extras.toMessageResponse(msg),
         groupMentionNotices: [],
       });
-      conv.lastMessageAt = now;
+      conv.lastMessageAt = at;
       conv.lastMessageOrder = this.nextOrder();
-      conv.updatedAt = now;
+      conv.updatedAt = at;
     }
 
     for (const c of chatFixture.conversations) {
@@ -517,6 +519,26 @@ export function isEligibleGroupMember(
     membership.deactivatedAt === null &&
     user.status === 'active'
   );
+}
+
+/**
+ * The demo's chats look lived in: rooms were last active at different times, a few minutes apart
+ * inside a room. Message order inside every room stays the fixture's.
+ */
+function seededMessageTimes(
+  fixture: { conversations: readonly { id: string }[]; messages: readonly { id: string; conversationId: string }[] },
+  nowIso: string
+): Map<string, string> {
+  const now = Date.parse(nowIso);
+  const times = new Map<string, string>();
+  fixture.conversations.forEach((c, room) => {
+    const ids = fixture.messages.filter((m) => m.conversationId === c.id).map((m) => m.id);
+    ids.forEach((id, i) => {
+      const minutesAgo = 2 + room * 17 + (ids.length - 1 - i) * 4;
+      times.set(id, new Date(now - minutesAgo * 60_000).toISOString());
+    });
+  });
+  return times;
 }
 
 /** The fixture backfill: the creator if eligible, else the first eligible member in roster order. */

@@ -86,7 +86,7 @@ function renderSegmentWithUrlsAndBold(
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline underline-offset-2 text-primary font-medium transition-opacity duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-80"
+          className="underline underline-offset-2 text-link transition-opacity duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-80"
         >
           {url}
         </a>
@@ -154,8 +154,8 @@ export const MessageText: React.FC<MessageTextProps> = ({
         data-mention-group={isGroup ? 'true' : undefined}
         className={
           isSelfOrAll
-            ? 'inline-block rounded px-1 py-0.5 text-[13px] font-semibold bg-amber-500/20 text-amber-900 ring-1 ring-amber-500/35 dark:bg-amber-500/25 dark:text-amber-200 dark:ring-amber-400/40'
-            : 'inline-block rounded px-1 py-0.5 text-[13px] font-medium bg-primary/12 text-primary dark:bg-primary/20'
+            ? 'rounded-[5px] bg-mention px-1 py-px font-semibold text-link'
+            : 'rounded-[5px] bg-mention px-1 py-px font-medium text-link'
         }
       >
         {isGroup
@@ -171,7 +171,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
   }
 
   return (
-    <div className="text-sm text-foreground leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+    <div className="text-[14.5px] leading-[1.55] text-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
       {nodes}
     </div>
   );

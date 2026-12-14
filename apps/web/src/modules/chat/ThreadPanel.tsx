@@ -288,7 +288,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                   position="single"
                   members={members}
                   timeZone={timeZone}
-                  showTimestamp
+                  showMeta
                   selfUserId={currentUser.id}
                   canReply={false}
                   canPin={!isGuest}

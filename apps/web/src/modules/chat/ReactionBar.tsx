@@ -72,16 +72,16 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
               aria-label={`${reaction.emoji} ${reaction.count}, ${tooltip}`}
               disabled={archived}
               onClick={() => onToggle(reaction.emoji, reacted)}
-              className={`inline-flex items-center gap-1 h-6 rounded-full border px-2 text-xs leading-none select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 motion-reduce:transition-none ${
+              className={`inline-flex items-center gap-1.5 h-[26px] rounded-full px-2.5 text-[13px] leading-none select-none cursor-pointer transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 motion-reduce:transition-none ${
                 reacted
-                  ? 'border-primary/40 bg-primary/12 text-primary dark:bg-primary/20 dark:border-primary/45'
-                  : 'border-border bg-card text-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:border-primary/25'
+                  ? 'bg-mention font-medium text-link'
+                  : 'bg-muted text-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-brand-soft-2'
               }`}
             >
               <span className="text-[13px] leading-none" aria-hidden="true">
                 {reaction.emoji}
               </span>
-              <span className="font-mono text-[11px] font-medium tabular-nums">
+              <span className="tabular-nums">
                 {reaction.count}
               </span>
             </button>
