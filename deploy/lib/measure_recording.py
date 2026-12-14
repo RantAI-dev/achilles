@@ -163,6 +163,23 @@ def _read_webhook_events(webhook_url: str | None, webhook_file: str | None) -> l
     return events
 
 
+_EGRESS_STATUS_BY_CODE = {0: "EGRESS_STARTING", 1: "EGRESS_ACTIVE", 2: "EGRESS_ENDING", 3: "EGRESS_COMPLETE",
+                          4: "EGRESS_FAILED", 5: "EGRESS_ABORTED", 6: "EGRESS_LIMIT_REACHED"}
+_EGRESS_TERMINAL_FAILED = {"EGRESS_FAILED", "EGRESS_ABORTED", "EGRESS_LIMIT_REACHED"}
+
+
+def _egress_status_name(value: Any) -> str:
+    """Normalize an egress status given as a name, a proto numeric enum, or a numeric string."""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return _EGRESS_STATUS_BY_CODE.get(value, str(value))
+    if isinstance(value, float) and value.is_integer():
+        return _EGRESS_STATUS_BY_CODE.get(int(value), str(value))
+    text = str(value or "").strip()
+    return _EGRESS_STATUS_BY_CODE.get(int(text), text) if text.isdigit() else text
+
+
 def cmd_wait_egress(args: argparse.Namespace) -> int:
     key, secret = _require_env("LIVEKIT_API_KEY"), _require_env("LIVEKIT_API_SECRET")
     deadline = time.monotonic() + args.timeout
@@ -171,16 +188,21 @@ def cmd_wait_egress(args: argparse.Namespace) -> int:
         for ev in _read_webhook_events(args.webhook_url, args.webhook_file):
             ei = ev.get("egressInfo") or ev.get("egress_info") or {}
             if (ei.get("egressId") or ei.get("egress_id")) == args.egress_id and args.want_event and ev.get("event") == args.want_event:
-                print(json.dumps({"source": "webhook", "event": args.want_event, "egress": ei}))
-                return 0
+                status = _egress_status_name(ei.get("status") if ei.get("status") is not None else ei.get("state"))
+                if status in target_states:
+                    print(json.dumps({"source": "webhook", "event": args.want_event, "egress": ei}))
+                    return 0
+                # An egress_ended (or any terminal failure) that is not a wanted state is a failure, never success.
+                if ev.get("event") == "egress_ended" or status in _EGRESS_TERMINAL_FAILED:
+                    raise RuntimeError(f"Egress {args.egress_id} webhook {ev.get('event')} reported {status}: {ei.get('error', '')}")
         token = sign_livekit_jwt(key, secret, {"roomRecord": True, "roomList": True, "roomAdmin": True})
         res = twirp_call(args.livekit_url, "livekit.Egress/ListEgress", {"egress_id": args.egress_id}, token)
         for item in res.get("items") or []:
-            status = str(item.get("status", ""))
+            status = _egress_status_name(item.get("status"))
             if status in target_states:
                 print(json.dumps({"source": "list_egress", "status": status, "egress": item}))
                 return 0
-            if status in ("EGRESS_FAILED", "EGRESS_ABORTED") and status not in target_states:
+            if status in _EGRESS_TERMINAL_FAILED:
                 raise RuntimeError(f"Egress {args.egress_id} entered {status}: {item.get('error', '')}")
         time.sleep(0.5)
     raise RuntimeError(f"Timed out waiting for egress {args.egress_id} states={args.states}")
@@ -294,35 +316,44 @@ def cmd_sample_loop(args: argparse.Namespace) -> int:
 STREAM_CHUNK_BYTES = 64 * 1024
 
 
-def _send_chunk(conn: socket.socket, payload: memoryview, stop_file: str) -> bool:
-    """Send one chunk in full. Return False if the stop file appears first."""
+def _send_chunk(conn: socket.socket, payload: memoryview, stop_file: str) -> tuple[bool, int]:
+    """Send one chunk in full. Return (completed, bytes_sent); False if the stop file appears first."""
     conn.settimeout(0.5)
+    sent_total = 0
     while len(payload):
         if os.path.exists(stop_file):
-            return False
+            return False, sent_total
         try:
             sent = conn.send(payload)
         except socket.timeout:
             continue
+        sent_total += sent
         payload = payload[sent:]
-    return True
+    return True, sent_total
 
 
-def _stream_h264(conn: socket.socket, data: bytes, stop_file: str) -> None:
+def _stream_h264(conn: socket.socket, data: bytes, stop_file: str, on_progress: Any = None) -> int:
     """Send the Annex-B file again and again until the stop file appears or the reader disconnects.
 
     livekit-cli reads the socket at its own --fps pace, so send() waits for it and the stream never
     runs ahead of the reader. A reader that goes away raises BrokenPipeError or ConnectionResetError,
     both OSError subclasses; the caller then goes back to accepting connections.
+    Returns the number of bytes sent on this connection.
     """
     view = memoryview(data)
+    sent_total = 0
     try:
         while not os.path.exists(stop_file):
             for off in range(0, len(view), STREAM_CHUNK_BYTES):
-                if not _send_chunk(conn, view[off:off + STREAM_CHUNK_BYTES], stop_file):
-                    return
+                done, sent = _send_chunk(conn, view[off:off + STREAM_CHUNK_BYTES], stop_file)
+                sent_total += sent
+                if on_progress is not None:
+                    on_progress(sent)
+                if not done:
+                    return sent_total
     except OSError:
-        return
+        return sent_total
+    return sent_total
 
 
 def _exit_on_term(signum: int, frame: Any) -> None:
@@ -335,6 +366,17 @@ def cmd_stream_h264_loop(args: argparse.Namespace) -> int:
     if not data:
         raise RuntimeError(f"empty H.264 file: {args.file}")
     signal.signal(signal.SIGTERM, _exit_on_term)
+    stats: dict[str, int] = {"bytes_sent": 0, "connections": 0}
+    stats_file = getattr(args, "stats_file", "") or ""
+
+    def write_stats() -> None:
+        if stats_file:
+            Path(stats_file).write_text(json.dumps(stats), encoding="utf-8")
+
+    def on_progress(sent: int) -> None:
+        stats["bytes_sent"] += sent
+        write_stats()
+
     try:
         os.unlink(args.socket)
     except FileNotFoundError:
@@ -351,14 +393,18 @@ def cmd_stream_h264_loop(args: argparse.Namespace) -> int:
         os.chmod(args.socket, 0o666)
         srv.listen(4)
         srv.settimeout(0.5)
+        write_stats()
         while not os.path.exists(args.stop_file):
             try:
                 conn, _ = srv.accept()
             except socket.timeout:
                 continue
+            stats["connections"] += 1
+            write_stats()
             with conn:
-                _stream_h264(conn, data, args.stop_file)
+                _stream_h264(conn, data, args.stop_file, on_progress)
     finally:
+        write_stats()
         srv.close()
         try:
             os.unlink(args.socket)
@@ -377,16 +423,23 @@ def cmd_report(args: argparse.Namespace) -> int:
     mp4 = json.loads(Path(args.mp4_json).read_text(encoding="utf-8"))
     prom = parse_prometheus_metrics(Path(args.prom).read_text(encoding="utf-8", errors="replace")) if args.prom and os.path.exists(args.prom) else {"p95_jitter_ms": None, "server_loss_pct": None}
 
-    sub_losses = [
-        p["loss_pct"]
+    parsed_loadtests = [
+        parse_loadtest_output(Path(lf).read_text(encoding="utf-8", errors="replace"))
         for lf in args.loadtests
         if os.path.exists(lf)
-        for p in [parse_loadtest_output(Path(lf).read_text(encoding="utf-8", errors="replace"))]
-        if p["loss_pct"] is not None
     ]
+    summaries = [p for p in parsed_loadtests if p.get("has_summary") and p["loss_pct"] is not None]
+    sub_losses = [p["loss_pct"] for p in summaries]
     sub_loss = max(sub_losses) if sub_losses else None
     srv_loss = prom["server_loss_pct"]
     combined_loss = max([x for x in (sub_loss, srv_loss) if x is not None], default=None)
+    loadtest_rcs = meta.get("loadtest_rcs")
+    if not isinstance(loadtest_rcs, list):
+        loadtest_rcs = [rc for rc in (meta.get("room1_load_rc"), meta.get("room2_load_rc")) if rc is not None]
+    loadtest_error = any(rc != 0 for rc in loadtest_rcs)
+    expected_loadtests = meta.get("expected_loadtests")
+    if expected_loadtests is None:
+        expected_loadtests = len(args.loadtests) if args.loadtests else 0
 
     latencies: list[float] = []
     if args.api_latencies and os.path.exists(args.api_latencies):
@@ -400,16 +453,33 @@ def cmd_report(args: argparse.Namespace) -> int:
     api_errors = _count_nonempty_lines(args.api_errors) if args.api_errors and os.path.exists(args.api_errors) else 0
 
     swap_base = json.loads(Path(args.swap_baseline).read_text(encoding="utf-8")) if args.swap_baseline and os.path.exists(args.swap_baseline) else {"swap_pages": 0, "swap_used_kb": 0}
-    sample_summary = summarize_samples(args.samples, swap_base, meta.get("limits_mb", {}))
+    sample_summary = summarize_samples(
+        args.samples, swap_base, meta.get("limits_mb", {}),
+        expected_duration_s=meta.get("expected_duration_s"), sampler_rc=meta.get("sampler_rc"),
+    )
 
     report_data = {
         "mode": meta.get("mode"),
         "packet_loss_pct": combined_loss,
+        "sub_loss_pct": sub_loss,
+        "srv_loss_pct": srv_loss,
+        "expected_loadtests": expected_loadtests,
+        "parsed_loadtests": len(summaries),
+        "loadtest_rcs": loadtest_rcs,
+        "loadtest_error": loadtest_error,
         "sub_loss_str": f"{sub_loss:.2f}%" if sub_loss is not None else "n/a",
         "srv_loss_str": f"{srv_loss:.2f}%" if srv_loss is not None else "n/a",
         "p95_jitter_ms": prom["p95_jitter_ms"],
         "dropped_pct": mp4["dropped_pct"],
         "dropped_frames": mp4["dropped_frames"],
+        "pts_dropped_frames": mp4.get("pts_dropped_frames"),
+        "duplicate_frames": mp4.get("duplicate_frames"),
+        "duplicate_pct": mp4.get("duplicate_pct"),
+        "kept_frames": mp4.get("kept_frames"),
+        "duplicate_check_error": mp4.get("duplicate_check_error"),
+        "video_duration_s": mp4.get("video_duration_s"),
+        "audio_duration_s": mp4.get("audio_duration_s"),
+        "expected_duration_s": meta.get("expected_duration_s"),
         "actual_frames": mp4["actual_frames"],
         "audio_gap_count": mp4["audio_gap_count"],
         "audio_max_gap_ms": mp4["audio_max_gap_ms"],
@@ -433,6 +503,12 @@ def cmd_report(args: argparse.Namespace) -> int:
         "expected_containers": sample_summary.get("expected_containers", []),
         "oom_kills_total": sample_summary.get("oom_kills_total"),
         "restarts_total": sample_summary.get("restarts_total"),
+        "sample_span_s": sample_summary.get("sample_span_s"),
+        "present_containers": sample_summary.get("present_containers"),
+        "samples_complete": sample_summary.get("samples_complete"),
+        "sampler_rc": meta.get("sampler_rc"),
+        "screen_sharer_errors": meta.get("screen_sharer_errors"),
+        "screen_stream_bytes": meta.get("screen_stream_bytes"),
         "size_mb": mp4["size_mb"],
         "bitrate_kbps": mp4["bitrate_kbps"],
         "duration_s": mp4["duration_s"],
@@ -457,7 +533,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     else:
         missing = ", ".join(missing_criteria(report_data))
         print(f"Recommendation: INCOMPLETE (missing metrics: {missing}; cannot claim PASS)")
-    return 0
+    # Exit codes: 0 = PASS, 1 = FAIL, 2 = INCOMPLETE (the shell script propagates this).
+    return {"PASS": 0, "FAIL": 1}.get(verdict, 2)
 
 
 def _count_nonempty_lines(path: str) -> int:
@@ -487,7 +564,7 @@ def build_parser() -> argparse.ArgumentParser:
     psl.add_argument("--interval", type=float, default=5.0)
     pstream = sub.add_parser("stream-h264-loop")
     pstream.add_argument("--file", required=True); pstream.add_argument("--socket", required=True)
-    pstream.add_argument("--stop-file", required=True)
+    pstream.add_argument("--stop-file", required=True); pstream.add_argument("--stats-file", default="")
     pa = sub.add_parser("analyze-mp4")
     pa.add_argument("--mp4", required=True); pa.add_argument("--fps", type=float, required=True)
     pr = sub.add_parser("report")

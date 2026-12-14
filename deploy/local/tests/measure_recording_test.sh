@@ -55,6 +55,8 @@ case_help() {
   assert_contains "$out" "--egress-s3-endpoint"
   assert_contains "$out" "--ca-cert"
   assert_contains "$out" "--keep-s3-object"
+  assert_contains "$out" "0 = PASS, 1 = FAIL, 2 = INCOMPLETE"
+  assert_contains "$out" "achilles-w3119-measure-<run-id>"
 }
 
 case_dry_run_local() {
@@ -67,6 +69,7 @@ case_dry_run_local() {
   assert_contains "$out" "cpus=2.5, shares=256, max_mem=2.0G, threads=2"
   assert_contains "$out" "final 1/3 = 300s"
   assert_contains "$out" "6912 MiB <= 8192 MiB"
+  assert_contains "$out" "achilles-w3119-measure-"
 }
 
 case_dry_run_target() {
@@ -291,6 +294,8 @@ base_data = {
     "container_states_final": summary["container_states_final"],
     "expected_containers": summary["expected_containers"],
     "size_mb": 12.3, "bitrate_kbps": 1510.0, "duration_s": 60.0,
+    "expected_duration_s": 60, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+    "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
     "stop_upload_s": 1.8, "hash_s": 0.3, "backup_s": 2.4, "backup_ok": True,
     "range_206": True, "faststart": True, "containers": summary["containers"],
 }
@@ -334,6 +339,8 @@ def passing(**overrides):
         "stack_oom_by_container": {"c-eg": 0},
         "container_states_start": {"c-eg": dict(state)}, "container_states_final": {"c-eg": dict(state)},
         "range_206": True, "backup_ok": True,
+        "expected_duration_s": 60, "duration_s": 60.0, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+        "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
     }
     data.update(overrides)
     return data
@@ -382,7 +389,7 @@ case_verdict_never_pass_when_unmeasured() {
   PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
 import measure_recording_metrics as m
 
-REQUIRED = ["packet_loss", "p95_jitter", "dropped_frames", "audio_gaps", "api_p99", "peak_stack_memory", "swap_delta", "stack_oom", "range_206"]
+REQUIRED = ["packet_loss", "p95_jitter", "dropped_frames", "audio_gaps", "api_p99", "peak_stack_memory", "swap_delta", "stack_oom", "range_206", "recording_duration", "backup", "screen_share"]
 
 # Nothing measured: the verdict is INCOMPLETE, never PASS, and every criterion is named as missing.
 md, verdict = m.render_report({})
@@ -452,6 +459,8 @@ def passing(**overrides):
         "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
         "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
         "range_206": True, "backup_ok": True,
+        "expected_duration_s": 60, "duration_s": 60.0, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+        "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
     }
     data.update(overrides)
     return data
@@ -500,19 +509,26 @@ STATE = {"c-eg": {"running": True, "oom_killed": False, "started_at": "2026-01-0
 HOST_SWAP = {"swap_pages": 8602, "swap_used_kb": 34304}
 SAMPLE = {"ts": 100.0, "host_swap": HOST_SWAP, "container_states": STATE,
           "containers": {"c-eg": {**CLEAN_CTR, "usage_usec": 1000, "nr_throttled": 0, "throttled_usec": 0}}}
-FINAL_SAMPLE = {"ts": 105.0, "host_swap": HOST_SWAP, "final": True, "container_states": STATE,
+FINAL_SAMPLE = {"ts": 150.0, "host_swap": HOST_SWAP, "final": True, "container_states": STATE,
                 "containers": {"c-eg": dict(CLEAN_CTR)}}
 
-def run(name, *, prom, containers, api_errors):
+def run(name, *, prom, containers, api_errors, loadtest_rcs=(0,), with_loadtest=True, expected_loadtests=1):
     d = tmp / name
     d.mkdir()
     meta = d / "meta.json"
     meta.write_text(json.dumps({"run_id": name, "mode": "local", "stack_mem_gb": 8, "stop_upload_s": 1.0,
                                 "hash_s": 0.5, "backup_s": 2.0, "backup_ok": True, "range_206": True,
+                                "expected_duration_s": 60, "expected_loadtests": expected_loadtests,
+                                "loadtest_rcs": list(loadtest_rcs),
+                                "room1_load_rc": loadtest_rcs[0] if loadtest_rcs else 1,
+                                "screen_sharer_errors": 0, "screen_stream_bytes": 1000000, "sampler_rc": 0,
                                 "limits_mb": {"c-eg": 2560}}))
     mp4 = d / "mp4.json"
     mp4.write_text(json.dumps({"size_mb": 12.0, "duration_s": 60.0, "bitrate_kbps": 1500.0, "actual_frames": 1200,
-                               "dropped_frames": 0, "dropped_pct": 0.0, "audio_gap_count": 0,
+                               "dropped_frames": 0, "dropped_pct": 0.0, "pts_dropped_frames": 0,
+                               "duplicate_frames": 0, "duplicate_pct": 0.0, "kept_frames": 1200,
+                               "duplicate_check_error": None, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+                               "audio_gap_count": 0,
                                "audio_max_gap_ms": 0.0, "faststart": True, "boxes": []}))
     samples = d / "samples.jsonl"
     samples.write_text(json.dumps(SAMPLE) + "\n" + json.dumps(FINAL_SAMPLE) + "\n" if containers else "")
@@ -528,25 +544,38 @@ def run(name, *, prom, containers, api_errors):
     lt.write_text(LOADTEST)
     ns = argparse.Namespace(meta=str(meta), mp4_json=str(mp4), samples=str(samples), swap_baseline=str(swap),
                             prom=str(prom_path) if prom else "", api_latencies=str(lat), api_errors=str(errs),
-                            loadtests=[str(lt)])
+                            loadtests=[str(lt)] if with_loadtest else [])
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        assert cli.cmd_report(ns) == 0
-    return buf.getvalue().strip().splitlines()
+        rc = cli.cmd_report(ns)
+    return buf.getvalue().strip().splitlines(), rc
 
-lines = run("pass", prom=True, containers=True, api_errors=0)
+lines, rc = run("pass", prom=True, containers=True, api_errors=0)
+assert rc == 0, (rc, lines)
 assert lines[-1] == "Recommendation: PASS (local limits held; the staging run decides 4 or 8 CPU)", lines[-1]
 assert any("| Host swap | +33.5 MiB, 8602 pages (shared machine, other work included) | info | INFO |" in line for line in lines), lines
 assert any("stack 0.0 MiB (container swap off)" in line for line in lines), lines
 
-lines = run("fail", prom=True, containers=True, api_errors=2)
+lines, rc = run("fail", prom=True, containers=True, api_errors=2)
+assert rc == 1, (rc, lines)
 assert lines[-1] == "Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)", lines[-1]
 assert any("(errors: 2)" in line for line in lines), lines
 
-lines = run("incomplete", prom=False, containers=False, api_errors=0)
+lines, rc = run("incomplete", prom=False, containers=False, api_errors=0)
+assert rc == 2, (rc, lines)
 assert lines[-1] == ("Recommendation: INCOMPLETE (missing metrics: p95_jitter, peak_stack_memory, swap_delta, stack_oom; "
                      "cannot claim PASS)"), lines[-1]
 assert any("| Swap delta | N/A | 0 | N/A |" in line for line in lines), lines
+
+# Missing subscriber summary with passing server loss: INCOMPLETE (rc 2), never a srv-only PASS.
+lines, rc = run("missing-loadtest", prom=True, containers=True, api_errors=0, with_loadtest=False)
+assert rc == 2, (rc, lines)
+assert lines[-1].startswith("Recommendation: INCOMPLETE") and "packet_loss" in lines[-1], lines[-1]
+
+# A load-test container that exited non-zero fails the run (rc 1) even with clean losses.
+lines, rc = run("loadtest-rc", prom=True, containers=True, api_errors=0, loadtest_rcs=(3,))
+assert rc == 1, (rc, lines)
+assert lines[-1] == "Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)", lines[-1]
 PY
   assert_eq "$rc" "0" "report recommendation line"
 }
@@ -777,8 +806,12 @@ state = {"audio": "", "audio_rc": 0, "sil_rc": 0, "sil_err": "", "packets": ""}
 
 def fake_run(cmd, capture_output=True, text=True, check=False, **kwargs):
     joined = " ".join(cmd)
+    if "mpdecimate" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="frame=0\nframe=3\n", stderr="")
     if cmd[0] == "ffmpeg":
         return subprocess.CompletedProcess(cmd, state["sil_rc"], stdout="", stderr=state["sil_err"])
+    if "stream=codec_name" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout=state.get("codec", "aac,48000\n"), stderr="")
     if "packet=pts_time" in joined:
         return subprocess.CompletedProcess(cmd, 0, stdout=state["packets"], stderr="")
     if "stream=codec_type" in joined:
@@ -802,12 +835,14 @@ def passing(**overrides):
         "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
         "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
         "range_206": True, "backup_ok": True,
+        "expected_duration_s": 60, "duration_s": 60.0, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+        "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
     }
     data.update(overrides)
     return data
 
-orig_run = m.subprocess.run
-m.subprocess.run = fake_run
+orig_run = subprocess.run
+subprocess.run = fake_run
 try:
     # No audio stream: silencedetect succeeding with no gaps must not score 0/PASS.
     state.update(audio="", audio_rc=0, sil_rc=0, sil_err="")
@@ -839,7 +874,7 @@ try:
                                           audio_error=res["audio_error"]))
     assert verdict == "PASS", md
 finally:
-    m.subprocess.run = orig_run
+    subprocess.run = orig_run
 
 # No audio_error and no measurement: INCOMPLETE, not FAIL and not PASS.
 md, verdict = m.render_report(passing(audio_gap_count=None, audio_max_gap_ms=None))
@@ -869,17 +904,19 @@ import sys
 
 with open(os.environ["CLEANUP_LOG"], "a", encoding="utf-8") as fh:
     fh.write("helper " + " ".join(sys.argv[1:]) + "\n")
+if "wait-egress" in sys.argv:
+    sys.exit(int(os.environ.get("CLEANUP_WAIT_RC", "0")))
 PYHELPER
   chmod +x "$fakebin/curl" "$fakebin/docker"
 
   # shellcheck disable=SC2034 # the globals below are read by cleanup, which the eval defines
   run_cleanup() {
-    local code="$1" stopped="${2:-0}" terminal="${3:-0}"
+    local code="$1" stopped="${2:-0}" terminal="${3:-0}" wait_rc="${4:-0}"
     : >"$order"
     out="$(
       (
         export PATH="$fakebin:$PATH"
-        export CLEANUP_LOG="$order" CURL_CODE="$code"
+        export CLEANUP_LOG="$order" CURL_CODE="$code" CLEANUP_WAIT_RC="$wait_rc"
         HELPER_PY="$dir/helper.py"
         STOP_FILE="$dir/stop"; WORKDIR="$dir/work"; mkdir -p "$WORKDIR"
         BG_PIDS=(); CONTAINERS_CREATED=(); SAMPLER_PID=""
@@ -937,6 +974,17 @@ PYHELPER
   curl_line="$(grep -n 'curl .*DELETE' "$order" | head -n1 | cut -d: -f1)"
   [ -z "$wait_line" ] || fail "cleanup must not wait again when EGRESS_TERMINAL=1: $(cat "$order")"
   [ -n "$curl_line" ] || fail "cleanup must still delete the S3 object when terminal: $(cat "$order")"
+
+  # wait-egress times out (rc 1): no blind DELETE, and the warning names the object and egress.
+  rc=0
+  run_cleanup 204 0 0 1
+  assert_eq "$rc" "0" "cleanup subshell exit when wait-egress times out"
+  grep -q 'EGRESS_LIMIT_REACHED' "$order" || fail "cleanup wait must include EGRESS_LIMIT_REACHED: $(cat "$order")"
+  grep -q -- '--timeout 90' "$order" || fail "cleanup wait must use a 90s timeout: $(cat "$order")"
+  curl_line="$(grep -n 'curl .*DELETE' "$order" | head -n1 | cut -d: -f1)"
+  [ -z "$curl_line" ] || fail "cleanup must not DELETE when egress never reached a terminal state: $(cat "$order")"
+  assert_contains "$out" "s3://bkt/egress/measure/run.mp4"
+  assert_contains "$out" "egress_id=EG_test"
 }
 
 case_audio_timestamp_gaps() {
@@ -987,12 +1035,17 @@ with mp4.open("wb") as fh:
     write_box(fh, b"moov", 8)
     write_box(fh, b"mdat", 16)
 
-state = {"packets": "0.0,1.0\n1.0,1.0\n2.0,1.0\n3.0,1.0\n"}
+_aac_dur = 1024.0 / 48000.0
+state = {"packets": "".join(f"{i * _aac_dur:.6f},{_aac_dur:.6f}\n" for i in range(142))}
 
 def fake_run(cmd, capture_output=True, text=True, check=False, **kwargs):
     joined = " ".join(cmd)
+    if "mpdecimate" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="frame=0\nframe=2\n", stderr="")
     if cmd[0] == "ffmpeg":
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    if "stream=codec_name" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="aac,48000\n", stderr="")
     if "packet=pts_time" in joined:
         return subprocess.CompletedProcess(cmd, 0, stdout=state["packets"], stderr="")
     if "stream=codec_type" in joined:
@@ -1011,17 +1064,20 @@ def passing(**overrides):
         "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
         "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
         "range_206": True, "backup_ok": True,
+        "expected_duration_s": 60, "duration_s": 60.0, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+        "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
     }
     data.update(overrides)
     return data
 
-orig_run = m.subprocess.run
-m.subprocess.run = fake_run
+orig_run = subprocess.run
+subprocess.run = fake_run
 try:
     res = m.analyze_mp4_file(str(mp4), 20.0)
     assert res["audio_error"] is None, res
     assert res["audio_gap_count"] == 1, res
-    assert abs(res["audio_max_gap_ms"] - 5950.0) < 1e-6, res
+    expected_gap_ms = (9.95 - 142 * _aac_dur) * 1000.0
+    assert abs(res["audio_max_gap_ms"] - expected_gap_ms) < 1.0, res
     md, verdict = m.render_report(passing(
         audio_gap_count=res["audio_gap_count"], audio_max_gap_ms=res["audio_max_gap_ms"],
         audio_error=res["audio_error"]))
@@ -1033,7 +1089,7 @@ try:
     assert res["audio_gap_count"] is None and res["audio_max_gap_ms"] is None, res
     assert res["audio_error"] == "no audio packets", res
 finally:
-    m.subprocess.run = orig_run
+    subprocess.run = orig_run
 PY
   assert_eq "$rc" "0" "audio timestamp gaps counted"
 }
@@ -1063,6 +1119,8 @@ def clean(**over):
         "stack_oom_by_container": {n: 0 for n in NAMES},
         "container_states_start": {n: st() for n in NAMES}, "container_states_final": {n: st() for n in NAMES},
         "range_206": True, "backup_ok": True,
+        "expected_duration_s": 60, "duration_s": 60.0, "video_duration_s": 59.95, "audio_duration_s": 60.0,
+        "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
     }
     data.update(over)
     return data
@@ -1141,6 +1199,478 @@ PY
   assert_eq "$rc" "0" "swap and oom rules"
 }
 
+case_b1_real_audio_hole() {
+  local dir="$TMPDIR_TEST/b1" rc=0
+  mkdir -p "$dir"
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then fail "ffmpeg/ffprobe required for the real MP4 tests"; return; fi
+  # Real MP4 with a mid-stream audio hole: packets t in [2,4) are dropped, so mp4mux stretches
+  # the previous packet duration instead of leaving a PTS gap (raw gap and silencedetect both read 0).
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=320x180:rate=20:duration=8" \
+    -f lavfi -i "sine=f=440:r=48000:d=8" \
+    -filter_complex "[1:a]aselect='not(between(t,2,4))',asetpts=PTS-STARTPTS[a]" \
+    -map 0:v -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$dir/hole.mp4" 2>/dev/null; then
+    fail "ffmpeg could not generate the B1 hole MP4"
+    return
+  fi
+  PYTHONPATH="$LIB_DIR" python3 -B - "$dir/hole.mp4" <<'PY' || rc=$?
+import sys
+
+import measure_recording_metrics as m
+
+mp4 = sys.argv[1]
+nominal = 1024.0 / 48000.0
+# Pure cap check: a stretched 4s packet duration hides the hole uncapped, exposes it capped.
+stretched = [(0.0, nominal), (nominal, 4.0), (nominal + 4.0, nominal)]
+assert m.compute_audio_timestamp_gaps(stretched, 0.0, nominal + 4.0 + nominal)["gap_count"] == 0
+capped = m.compute_audio_timestamp_gaps(stretched, 0.0, nominal + 4.0 + nominal, max_packet_dur_s=nominal)
+assert capped["gap_count"] == 1, capped
+assert abs(capped["max_gap_ms"] - (4.0 - nominal) * 1000.0) < 1.0, capped
+assert m.nominal_audio_frame_s("aac", "48000") == nominal
+assert m.nominal_audio_frame_s("aac", None) == nominal
+assert m.nominal_audio_frame_s("opus", "48000") == 0.060
+assert m.nominal_audio_frame_s("mp3", "44100") == 0.050
+
+res = m.analyze_mp4_file(mp4, 20.0)
+assert res["audio_error"] is None, res
+assert res["audio_gap_count"] is not None and res["audio_gap_count"] >= 1, res
+
+def passing(**overrides):
+    data = {
+        "mode": "local", "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0,
+        "dropped_pct": res["dropped_pct"], "dropped_frames": res["dropped_frames"],
+        "pts_dropped_frames": res["pts_dropped_frames"], "duplicate_frames": res["duplicate_frames"],
+        "actual_frames": res["actual_frames"], "duration_s": res["duration_s"],
+        "video_duration_s": res["video_duration_s"], "audio_duration_s": res["audio_duration_s"],
+        "expected_duration_s": 8, "audio_gap_count": res["audio_gap_count"],
+        "audio_max_gap_ms": res["audio_max_gap_ms"], "audio_error": res["audio_error"],
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "stack_swap_peak_mb": 0.0, "stack_swap_by_container": {"c-eg": 0},
+        "stack_swap_max_by_container": {"c-eg": 0}, "stack_swap_max_all_zero": True,
+        "expected_containers": ["c-eg"], "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "range_206": True, "backup_ok": True, "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
+    }
+    data.update(overrides)
+    return data
+
+md, verdict = m.render_report(passing())
+assert verdict == "FAIL", md
+assert "| Audio gaps (>=100ms) |" in md and "| FAIL |" in md, md
+assert res["dropped_pct"] <= 2.0, res
+PY
+  assert_eq "$rc" "0" "B1 real mid-stream audio hole detected"
+}
+
+case_b3_duplicate_frames_real() {
+  local dir="$TMPDIR_TEST/b3" rc=0
+  mkdir -p "$dir"
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then fail "ffmpeg/ffprobe required for the real MP4 tests"; return; fi
+  # 8 fps content duplicated to a constant-PTS 20 fps stream (what Egress videorate produces).
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=320x180:rate=8:duration=4" \
+    -f lavfi -i "sine=f=440:r=48000:d=4" \
+    -vf fps=20 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest "$dir/dup.mp4" 2>/dev/null; then
+    fail "ffmpeg could not generate the duplicated-frames MP4"
+    return
+  fi
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=320x180:rate=20:duration=4" \
+    -f lavfi -i "sine=f=440:r=48000:d=4" \
+    -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest "$dir/healthy.mp4" 2>/dev/null; then
+    fail "ffmpeg could not generate the healthy MP4"
+    return
+  fi
+  PYTHONPATH="$LIB_DIR" python3 -B - "$dir" <<'PY' || rc=$?
+import sys
+from pathlib import Path
+
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+dup = m.analyze_mp4_file(str(tmp / "dup.mp4"), 20.0)
+assert dup["actual_frames"] >= 60, dup
+assert dup["pts_dropped_frames"] == 0, dup
+assert dup["duplicate_pct"] > 50.0, dup
+assert dup["dropped_pct"] > 50.0, dup
+assert dup["duplicate_check_error"] is None, dup
+
+healthy = m.analyze_mp4_file(str(tmp / "healthy.mp4"), 20.0)
+assert healthy["duplicate_pct"] <= 2.0, healthy
+assert healthy["dropped_pct"] <= 2.0, healthy
+assert healthy["audio_gap_count"] == 0, healthy
+
+def passing(res, expected):
+    return {
+        "mode": "local", "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0,
+        "dropped_pct": res["dropped_pct"], "dropped_frames": res["dropped_frames"],
+        "pts_dropped_frames": res["pts_dropped_frames"], "duplicate_frames": res["duplicate_frames"],
+        "actual_frames": res["actual_frames"], "duration_s": res["duration_s"],
+        "video_duration_s": res["video_duration_s"], "audio_duration_s": res["audio_duration_s"],
+        "expected_duration_s": expected, "audio_gap_count": res["audio_gap_count"],
+        "audio_max_gap_ms": res["audio_max_gap_ms"], "audio_error": res["audio_error"],
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "stack_swap_peak_mb": 0.0, "stack_swap_by_container": {"c-eg": 0},
+        "stack_swap_max_by_container": {"c-eg": 0}, "stack_swap_max_all_zero": True,
+        "expected_containers": ["c-eg"], "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "range_206": True, "backup_ok": True, "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
+    }
+
+md_dup, verdict_dup = m.render_report(passing(dup, 4))
+assert verdict_dup == "FAIL", md_dup
+assert "dup " in md_dup, md_dup
+md_ok, verdict_ok = m.render_report(passing(healthy, 4))
+assert verdict_ok == "PASS", md_ok
+PY
+  assert_eq "$rc" "0" "B3 duplicated frames detected, healthy passes"
+}
+
+case_b2_recording_duration() {
+  local dir="$TMPDIR_TEST/b2" rc=0
+  mkdir -p "$dir"
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then fail "ffmpeg/ffprobe required for the real MP4 tests"; return; fi
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=320x180:rate=20:duration=3" \
+    -f lavfi -i "sine=f=440:r=48000:d=3" \
+    -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$dir/trunc.mp4" 2>/dev/null; then
+    fail "ffmpeg could not generate the truncated MP4"
+    return
+  fi
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=320x180:rate=20:duration=0.05" \
+    -f lavfi -i "sine=f=440:r=48000:d=0.05" \
+    -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$dir/one.mp4" 2>/dev/null; then
+    fail "ffmpeg could not generate the one-frame MP4"
+    return
+  fi
+  PYTHONPATH="$LIB_DIR" python3 -B - "$dir" <<'PY' || rc=$?
+import sys
+from pathlib import Path
+
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+
+def passing(res, **overrides):
+    data = {
+        "mode": "local", "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0,
+        "dropped_pct": res["dropped_pct"], "dropped_frames": res["dropped_frames"],
+        "pts_dropped_frames": res["pts_dropped_frames"], "duplicate_frames": res["duplicate_frames"],
+        "actual_frames": res["actual_frames"], "duration_s": res["duration_s"],
+        "video_duration_s": res["video_duration_s"], "audio_duration_s": res["audio_duration_s"],
+        "expected_duration_s": 20, "audio_gap_count": res["audio_gap_count"],
+        "audio_max_gap_ms": res["audio_max_gap_ms"], "audio_error": res["audio_error"],
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "stack_swap_peak_mb": 0.0, "stack_swap_by_container": {"c-eg": 0},
+        "stack_swap_max_by_container": {"c-eg": 0}, "stack_swap_max_all_zero": True,
+        "expected_containers": ["c-eg"], "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "range_206": True, "backup_ok": True, "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
+    }
+    data.update(overrides)
+    return data
+
+# 3s of a 20s recording is truncated: FAIL on recording_duration, row rendered.
+trunc = m.analyze_mp4_file(str(tmp / "trunc.mp4"), 20.0)
+assert trunc["duration_s"] < 15.0, trunc
+md, verdict = m.render_report(passing(trunc))
+assert verdict == "FAIL", md
+assert "| Recording duration |" in md, md
+rec_row = [line for line in md.splitlines() if line.startswith("| Recording duration |")][0]
+assert "/ target 20.0s" in rec_row and rec_row.rstrip().endswith("| FAIL |"), rec_row
+
+# A single-frame MP4 fails recording_duration even before any duration math.
+one = m.analyze_mp4_file(str(tmp / "one.mp4"), 20.0)
+assert one["actual_frames"] == 1, one
+md_one, verdict_one = m.render_report(passing(one))
+assert verdict_one == "FAIL", md_one
+assert m.evaluate_criteria(passing(one))["recording_duration"] is False
+
+# Pure rules: unmeasured target is INCOMPLETE; a short video span alone fails.
+base = passing(trunc, expected_duration_s=3, duration_s=3.0, video_duration_s=2.95, audio_duration_s=3.0)
+assert m.render_report(base)[1] == "PASS", m.render_report(base)[0]
+assert m.evaluate_criteria(passing(trunc, expected_duration_s=None))["recording_duration"] is None
+assert "recording_duration" in m.missing_criteria(passing(trunc, expected_duration_s=None))
+short_video = passing(trunc, expected_duration_s=20, duration_s=19.0, video_duration_s=3.0, audio_duration_s=19.0)
+assert m.evaluate_criteria(short_video)["recording_duration"] is False
+short_audio = passing(trunc, expected_duration_s=20, duration_s=19.0, video_duration_s=18.95, audio_duration_s=2.0)
+assert m.evaluate_criteria(short_audio)["recording_duration"] is False
+# 85% rule at 30s and above: 25s of 60s fails, 51s passes (>= 51.0).
+assert m.evaluate_criteria(passing(trunc, expected_duration_s=60, duration_s=25.0, video_duration_s=25.0, audio_duration_s=25.0))["recording_duration"] is False
+assert m.evaluate_criteria(passing(trunc, expected_duration_s=60, duration_s=51.0, video_duration_s=51.0, audio_duration_s=51.0))["recording_duration"] is True
+PY
+  assert_eq "$rc" "0" "B2 truncated and one-frame recordings fail"
+}
+
+case_b5_strict_criteria() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import json
+import sys
+from pathlib import Path
+
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+
+def passing(**overrides):
+    state = {"running": True, "oom_killed": False, "started_at": "T0"}
+    data = {
+        "mode": "local", "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0,
+        "dropped_frames": 0, "actual_frames": 1200, "duration_s": 60.0, "video_duration_s": 59.95,
+        "audio_duration_s": 60.0, "expected_duration_s": 60, "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0, "peak_stack_gb": 2.8, "stack_mem_gb": 8,
+        "swap_pages_delta": 0, "swap_used_delta_mb": 0.0, "stack_swap_peak_mb": 0.0,
+        "stack_swap_by_container": {"c-eg": 0}, "stack_swap_max_by_container": {"c-eg": 0},
+        "stack_swap_max_all_zero": True, "expected_containers": ["c-eg"],
+        "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": dict(state)}, "container_states_final": {"c-eg": dict(state)},
+        "range_206": True, "backup_ok": True, "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
+        "expected_loadtests": 1, "parsed_loadtests": 1, "sub_loss_pct": 0.1, "loadtest_error": False,
+        "sampler_rc": 0,
+    }
+    data.update(overrides)
+    return data
+
+assert m.render_report(passing())[1] == "PASS"
+
+# Backup: unmeasured is INCOMPLETE (never PASS), failed is FAIL.
+md_b, v_b = m.render_report(passing(backup_ok=None))
+assert v_b == "INCOMPLETE", md_b
+assert "backup" in m.missing_criteria(passing(backup_ok=None))
+assert m.render_report(passing(backup_ok=False))[1] == "FAIL"
+
+# Screen share: any sharer error or zero streamed bytes fails; unmeasured is INCOMPLETE.
+assert m.render_report(passing(screen_sharer_errors=2))[1] == "FAIL"
+assert m.render_report(passing(screen_stream_bytes=0))[1] == "FAIL"
+assert m.render_report(passing(screen_sharer_errors=None, screen_stream_bytes=None))[1] == "INCOMPLETE"
+assert "screen_share" in m.missing_criteria(passing(screen_stream_bytes=None))
+
+# Packet loss: server loss alone never passes when a subscriber summary is missing.
+missing_lt = passing(packet_loss_pct=0.0, sub_loss_pct=None, parsed_loadtests=0)
+md_lt, v_lt = m.render_report(missing_lt)
+assert v_lt == "INCOMPLETE", md_lt
+assert "packet_loss" in m.missing_criteria(missing_lt)
+assert m.render_report(passing(loadtest_error=True))[1] == "FAIL"
+assert m.evaluate_criteria(passing(loadtest_error=True))["packet_loss"] is False
+
+# Sampler completeness: crashed sampler, short span, and missing containers are INCOMPLETE.
+assert m.render_report(passing(sampler_rc=1))[1] == "INCOMPLETE"
+assert "peak_stack_memory" in m.missing_criteria(passing(sampler_rc=1))
+short_span = passing(sample_span_s=5.0, present_containers=["c-eg"], samples_complete=False)
+assert m.render_report(short_span)[1] == "INCOMPLETE"
+assert "peak_stack_memory" in m.missing_criteria(short_span)
+one_ctr = passing(expected_containers=["c-eg", "c-pg"], present_containers=["c-eg"], samples_complete=False)
+assert m.render_report(one_ctr)[1] == "INCOMPLETE"
+assert "peak_stack_memory" in m.missing_criteria(one_ctr)
+
+# summarize_samples folds the same completeness into peak_stack_gb.
+def write_samples(name, rows):
+    path = tmp / name
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    return str(path)
+
+both = [
+    {"ts": 0.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0}, "containers": {"c-a": {"mem_bytes": 1024}, "c-b": {"mem_bytes": 2048}}},
+    {"ts": 50.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0}, "containers": {"c-a": {"mem_bytes": 1024}, "c-b": {"mem_bytes": 2048}}},
+]
+summ = m.summarize_samples(write_samples("both.jsonl", both), {"swap_pages": 0, "swap_used_kb": 0}, {"c-a": 100, "c-b": 100}, expected_duration_s=60)
+assert summ["samples_complete"] is True and summ["peak_stack_gb"] is not None, summ
+assert summ["sample_span_s"] == 50.0 and summ["present_containers"] == ["c-a", "c-b"], summ
+
+api_only = [
+    {"ts": 0.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0}, "containers": {"c-a": {"mem_bytes": 1024}}},
+    {"ts": 50.0, "host_swap": {"swap_pages": 0, "swap_used_kb": 0}, "containers": {"c-a": {"mem_bytes": 1024}}},
+]
+summ_one = m.summarize_samples(write_samples("one.jsonl", api_only), {"swap_pages": 0, "swap_used_kb": 0}, {"c-a": 100, "c-b": 100}, expected_duration_s=60)
+assert summ_one["samples_complete"] is False and summ_one["peak_stack_gb"] is None, summ_one
+
+summ_short = m.summarize_samples(write_samples("short.jsonl", both[:1] + [{**both[1], "ts": 5.0}]), {"swap_pages": 0, "swap_used_kb": 0}, {"c-a": 100, "c-b": 100}, expected_duration_s=60)
+assert summ_short["samples_complete"] is False and summ_short["peak_stack_gb"] is None, summ_short
+
+summ_rc = m.summarize_samples(write_samples("both2.jsonl", both), {"swap_pages": 0, "swap_used_kb": 0}, {"c-a": 100, "c-b": 100}, expected_duration_s=60, sampler_rc=3)
+assert summ_rc["samples_complete"] is False and summ_rc["peak_stack_gb"] is None, summ_rc
+
+# Load-test parser flags whether a real summary table was present.
+no_summary = m.parse_loadtest_output("│ Sub 0  │ TR_X │ audio │ 10 │ 1kbps │ 1 (10%) │\n")
+assert no_summary["has_summary"] is False and no_summary["loss_pct"] is None, no_summary
+assert no_summary["subscriber_packets"] == 10, no_summary
+with_summary = m.parse_loadtest_output("│ Total  │ 2/2 │ 1Mbps │ 0 (0%) │ 0 │\n")
+assert with_summary["has_summary"] is True and with_summary["loss_pct"] == 0.0, with_summary
+PY
+  assert_eq "$rc" "0" "B5 strict backup/screen/packet/sampler criteria"
+}
+
+case_wait_egress_status() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+import argparse
+import contextlib
+import io
+import os
+
+import measure_recording as cli
+
+os.environ["LIVEKIT_API_KEY"] = "key"
+os.environ["LIVEKIT_API_SECRET"] = "secret"
+events = []
+cli._read_webhook_events = lambda url, path: list(events)
+cli.twirp_call = lambda *args, **kwargs: {"items": []}
+
+def ns(states, want="egress_ended"):
+    return argparse.Namespace(livekit_url="https://lk.example", egress_id="EG1", states=states,
+                              want_event=want, webhook_url="", webhook_file="", timeout=5.0)
+
+def expect_raise(states, needle):
+    try:
+        cli.cmd_wait_egress(ns(states))
+    except RuntimeError as exc:
+        assert needle in str(exc), str(exc)
+        return
+    raise AssertionError(f"expected RuntimeError containing {needle}")
+
+def ended(status):
+    return [{"event": "egress_ended", "egressInfo": {"egressId": "EG1", "status": status, "error": "boom"}}]
+
+# egress_ended with EGRESS_FAILED while waiting for EGRESS_COMPLETE must fail, not return 0.
+events[:] = ended("EGRESS_FAILED")
+expect_raise("EGRESS_COMPLETE", "EGRESS_FAILED")
+# Proto numeric 4 is EGRESS_FAILED and must fail the same way.
+events[:] = ended(4)
+expect_raise("EGRESS_COMPLETE", "EGRESS_FAILED")
+# Numeric-string statuses normalize too (6 = EGRESS_LIMIT_REACHED).
+events[:] = ended("6")
+expect_raise("EGRESS_COMPLETE", "EGRESS_LIMIT_REACHED")
+# Numeric 3 = EGRESS_COMPLETE returns 0 only because it is a wanted state.
+events[:] = ended(3)
+with contextlib.redirect_stdout(io.StringIO()):
+    assert cli.cmd_wait_egress(ns("EGRESS_COMPLETE")) == 0
+# A wanted ABORTED state returns 0.
+events[:] = ended("EGRESS_ABORTED")
+with contextlib.redirect_stdout(io.StringIO()):
+    assert cli.cmd_wait_egress(ns("EGRESS_COMPLETE,EGRESS_ABORTED")) == 0
+# The ListEgress fallback path also normalizes numeric failed statuses.
+events[:] = []
+cli.twirp_call = lambda *args, **kwargs: {"items": [{"status": 4, "error": "list-boom"}]}
+expect_raise("EGRESS_COMPLETE", "EGRESS_FAILED")
+PY
+  assert_eq "$rc" "0" "wait-egress webhook status gate"
+}
+
+case_stream_stats_file() {
+  local dir="$TMPDIR_TEST/stats" sock stop fixture stats pid srv_rc=0 tries=0
+  mkdir -p "$dir"
+  sock="$dir/screen.sock"; stop="$dir/stop"; fixture="$dir/screen.h264"; stats="$dir/stats.json"
+  python3 -B -c 'import sys; sys.stdout.buffer.write(bytes(i % 251 for i in range(150001)))' >"$fixture"
+  python3 -B "$LIB_DIR/measure_recording.py" stream-h264-loop --file "$fixture" --socket "$sock" \
+    --stop-file "$stop" --stats-file "$stats" &
+  pid=$!
+  if ! wait_for_socket "$sock"; then
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+    fail "stats stream socket never appeared"
+    return
+  fi
+  python3 -B - "$sock" <<'PY' || fail "stats client failed"
+import socket
+import sys
+
+c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+c.settimeout(5)
+c.connect(sys.argv[1])
+got = 0
+while got < 100000:
+    chunk = c.recv(65536)
+    if not chunk:
+        sys.exit(f"stream ended after {got} bytes")
+    got += len(chunk)
+c.close()
+PY
+  touch "$stop"
+  while kill -0 "$pid" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 50 ]; then kill -9 "$pid" 2>/dev/null; fail "stats stream helper still running 5s after stop file"; break; fi
+    sleep 0.1
+  done
+  wait "$pid" && srv_rc=0 || srv_rc=$?
+  assert_eq "$srv_rc" "0" "stats stream helper exit code"
+  [ -f "$stats" ] || fail "stats file was not written"
+  python3 -B - "$stats" <<'PY' || fail "stats file contents wrong"
+import json
+import sys
+
+stats = json.load(open(sys.argv[1], encoding="utf-8"))
+assert stats["connections"] >= 1, stats
+assert stats["bytes_sent"] > 0, stats
+PY
+}
+
+case_backup_check_early_false() {
+  local dir="$TMPDIR_TEST/backup" fakebin="$TMPDIR_TEST/backup-bin" brc
+  mkdir -p "$dir/work" "$fakebin"
+  cat >"$fakebin/docker" <<'FAKEDOCKER3'
+#!/usr/bin/env bash
+case "${1:-}" in
+  rm) exit 0 ;;
+  run)
+    if [ "${FAKE_DOCKER_RUN_OK:-0}" = "1" ]; then exit 0; fi
+    exit 125 ;;
+  exec)
+    case "$*" in
+      *pg_dump*) printf 'dumpbytes\n' ;;
+      *pg_restore*)
+        if [ "${FAKE_RESTORE_OK:-0}" = "1" ]; then exit 0; fi
+        exit 1 ;;
+      *) exit 0 ;;
+    esac ;;
+  *) exit 0 ;;
+esac
+FAKEDOCKER3
+  chmod +x "$fakebin/docker"
+  # shellcheck disable=SC2034 # WORKDIR/PREFIX/IMG_POSTGRES are read by the eval-defined function
+  run_backup() {
+    (
+      export PATH="$fakebin:$PATH" FAKE_DOCKER_RUN_OK="$1" FAKE_RESTORE_OK="$2"
+      WORKDIR="$dir/work"; PREFIX="testprefix"; IMG_POSTGRES="img:pg"
+      eval "$(sed -n '/^run_backup_check() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+      run_backup_check
+    ) >/dev/null 2>&1
+    echo $?
+  }
+  # docker run fails (125): backup_ok is false from the start, never missing/null.
+  rm -f "$dir/work/backup_ok" "$dir/work/backup_s"
+  brc="$(run_backup 0 0)"
+  [ "$brc" -ne 0 ] || fail "backup check must fail when docker run returns 125"
+  assert_eq "$(cat "$dir/work/backup_ok" 2>/dev/null)" "false" "docker run failure writes backup_ok=false"
+  assert_eq "$(cat "$dir/work/backup_s" 2>/dev/null)" "0" "docker run failure writes backup_s=0"
+  # Only a successful pg_restore overwrites backup_ok with true.
+  brc="$(run_backup 1 1)"
+  assert_eq "$brc" "0" "backup check exit code on success"
+  assert_eq "$(cat "$dir/work/backup_ok" 2>/dev/null)" "true" "successful restore writes backup_ok=true"
+}
+
+case_prefix_collision() {
+  local fakebin="$TMPDIR_TEST/collide-bin" out="" rc=0
+  mkdir -p "$fakebin"
+  cat >"$fakebin/docker" <<'FAKEDOCKER4'
+#!/usr/bin/env bash
+if [ "${1:-}" = "ps" ]; then echo "collideprefix-postgres"; exit 0; fi
+echo "unexpected docker invocation: $*" >&2
+exit 99
+FAKEDOCKER4
+  chmod +x "$fakebin/docker"
+  out="$(PATH="$fakebin:$PATH" bash "$SCRIPT" --prefix collideprefix --duration 60s 2>&1)" || rc=$?
+  assert_eq "$rc" "2" "prefix collision exit code"
+  assert_contains "$out" "already exist"
+  assert_contains "$out" "collideprefix-"
+}
+
 run_case "help flag" case_help
 run_case "dry-run local" case_dry_run_local
 run_case "dry-run target" case_dry_run_target
@@ -1160,6 +1690,14 @@ run_case "audio absence fails" case_audio_stream_absence
 run_case "cleanup waits before s3 delete" case_cleanup_waits_before_s3_delete
 run_case "audio timestamp gaps" case_audio_timestamp_gaps
 run_case "swap and oom rules" case_swap_oom_rules
+run_case "B1 real audio hole" case_b1_real_audio_hole
+run_case "B3 duplicate frames" case_b3_duplicate_frames_real
+run_case "B2 recording duration" case_b2_recording_duration
+run_case "B5 strict criteria" case_b5_strict_criteria
+run_case "wait-egress status gate" case_wait_egress_status
+run_case "stream stats file" case_stream_stats_file
+run_case "backup early false" case_backup_check_early_false
+run_case "prefix collision" case_prefix_collision
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]
