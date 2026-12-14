@@ -23,7 +23,7 @@ export function detailPollMs(
   // the person has read it. Roster frames (sent to every participant row, rejected included)
   // and the reconnect resync still refresh a removed page.
   if (phase === 'declined' || phase === 'not_admitted') {
-    return detailPollConfig.fastMs;
+    return detail.scheduleState === 'expired' ? false : detailPollConfig.fastMs;
   }
   if (isHost && detail.isLobbyEnabled) return detailPollConfig.fastMs;
   if (isHost && detail.status === 'live') return detailPollConfig.slowMs;
