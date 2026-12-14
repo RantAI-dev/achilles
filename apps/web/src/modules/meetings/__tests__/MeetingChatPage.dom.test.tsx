@@ -378,11 +378,14 @@ describe('meeting chat unread and preview on the page', () => {
       const postRes = await postMessageAs(demo, JORDAN_ID, created.id, 'peer-preview-1', 'peer preview hello');
       expect(postRes.status).toBe(201);
 
+      // The count needs the detail poll that reports the meeting live, up to five seconds later, and
+      // the card goes away after five seconds. The pointer on it keeps it there.
+      const previewText = await screen.findByText('peer preview hello', {}, ASYNC_FIND_TIMEOUT);
+      await user.hover(previewText);
       await waitFor(
         () => expect(within(bar()).getByRole('button', { name: 'Chat, 1 unread message' })).toBeTruthy(),
         ASYNC_FIND_TIMEOUT
       );
-      const previewText = await screen.findByText('peer preview hello');
       const previewCard = previewText.closest('[data-meeting-chat-preview]');
       if (!previewCard) throw new Error('preview card not rendered over the stage');
       expect(previewCard.hasAttribute('data-controls')).toBe(false);
