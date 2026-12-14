@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use achilles_blobs::{ObjectStore, S3ObjectStore, StoreError};
+use achilles_blobs::{ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError};
 use achilles_core::config::S3Config;
 use sha2_011::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -43,6 +43,12 @@ enum MockResponse {
         bytes_sent: Arc<AtomicU64>,
         stop: Arc<Notify>,
     },
+    /// Delays before headers and/or between body chunks to test per-frame idle timeouts.
+    Trickle {
+        header_delay: Duration,
+        headers: String,
+        chunks: Vec<(Duration, Vec<u8>)>,
+    },
 }
 
 struct MockS3 {
@@ -64,52 +70,78 @@ impl MockS3 {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     break;
                 };
-                let Some(req) = read_http_request(&mut sock).await else {
-                    continue;
-                };
-                reqs_bg.lock().unwrap().push(req);
+                let queue = Arc::clone(&queue);
+                let reqs_bg = Arc::clone(&reqs_bg);
+                tokio::spawn(async move {
+                    let Some(req) = read_http_request(&mut sock).await else {
+                        return;
+                    };
+                    reqs_bg.lock().unwrap().push(req);
 
-                let action = queue.lock().unwrap().pop_front();
-                match action {
-                    Some(MockResponse::Raw(bytes)) => {
-                        let _ = sock.write_all(&bytes).await;
-                        let _ = sock.flush().await;
-                        let _ = sock.shutdown().await;
-                    }
-                    Some(MockResponse::PartialLargeBody {
-                        total_len,
-                        content_type,
-                        first_chunk,
-                        bytes_sent,
-                        stop,
-                    }) => {
-                        let headers = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {total_len}\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
-                        );
-                        if sock.write_all(headers.as_bytes()).await.is_ok()
-                            && sock.write_all(&first_chunk).await.is_ok()
-                        {
-                            bytes_sent.fetch_add(
-                                u64::try_from(first_chunk.len()).unwrap_or(u64::MAX),
-                                Ordering::SeqCst,
-                            );
+                    let action = queue.lock().unwrap().pop_front();
+                    match action {
+                        Some(MockResponse::Raw(bytes)) => {
+                            let _ = sock.write_all(&bytes).await;
                             let _ = sock.flush().await;
+                            let _ = sock.shutdown().await;
                         }
-                        tokio::select! {
-                            () = stop.notified() => {}
-                            () = tokio::time::sleep(Duration::from_secs(10)) => {}
+                        Some(MockResponse::PartialLargeBody {
+                            total_len,
+                            content_type,
+                            first_chunk,
+                            bytes_sent,
+                            stop,
+                        }) => {
+                            let headers = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {total_len}\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
+                            );
+                            if sock.write_all(headers.as_bytes()).await.is_ok()
+                                && sock.write_all(&first_chunk).await.is_ok()
+                            {
+                                bytes_sent.fetch_add(
+                                    u64::try_from(first_chunk.len()).unwrap_or(u64::MAX),
+                                    Ordering::SeqCst,
+                                );
+                                let _ = sock.flush().await;
+                            }
+                            tokio::select! {
+                                () = stop.notified() => {}
+                                () = tokio::time::sleep(Duration::from_secs(10)) => {}
+                            }
+                            let _ = sock.shutdown().await;
                         }
-                        let _ = sock.shutdown().await;
+                        Some(MockResponse::Trickle {
+                            header_delay,
+                            headers,
+                            chunks,
+                        }) => {
+                            if !header_delay.is_zero() {
+                                tokio::time::sleep(header_delay).await;
+                            }
+                            if sock.write_all(headers.as_bytes()).await.is_ok() {
+                                let _ = sock.flush().await;
+                                for (delay, data) in chunks {
+                                    if !delay.is_zero() {
+                                        tokio::time::sleep(delay).await;
+                                    }
+                                    if sock.write_all(&data).await.is_err() {
+                                        break;
+                                    }
+                                    let _ = sock.flush().await;
+                                }
+                            }
+                            let _ = sock.shutdown().await;
+                        }
+                        None => {
+                            let _ = sock
+                                .write_all(
+                                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                )
+                                .await;
+                            let _ = sock.shutdown().await;
+                        }
                     }
-                    None => {
-                        let _ = sock
-                            .write_all(
-                                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                            )
-                            .await;
-                        let _ = sock.shutdown().await;
-                    }
-                }
+                });
             }
         });
 
@@ -433,4 +465,233 @@ async fn delete_204_succeeds_and_sends_signed_delete() {
     assert_eq!(recorded[0].header("host"), Some(mock.host_port().as_str()));
     let auth = recorded[0].header("authorization").unwrap();
     assert!(auth.contains("/ap-southeast-3/s3/aws4_request,"), "{auth}");
+}
+
+#[tokio::test]
+async fn read_verified_maps_404_to_missing_and_5xx_to_upstream() {
+    let mock = MockS3::start(vec![
+        raw_response(
+            "404 Not Found",
+            &[],
+            b"<Error><Code>NoSuchKey</Code></Error>",
+        ),
+        raw_response("500 Internal Server Error", &[], b""),
+        raw_response("503 Service Unavailable", &[], b""),
+    ])
+    .await;
+    let store = build_store(mock.endpoint(), "us-east-1");
+
+    assert_eq!(
+        store.read_verified("egress/missing.mp4", 1024).await,
+        Err(StoreError::Missing)
+    );
+    assert!(matches!(
+        store.read_verified("egress/err500.mp4", 1024).await,
+        Err(StoreError::Upstream(_))
+    ));
+    assert!(matches!(
+        store.read_verified("egress/err503.mp4", 1024).await,
+        Err(StoreError::Upstream(_))
+    ));
+}
+
+#[tokio::test]
+async fn read_verified_enforces_per_frame_idle_timeout_while_allowing_trickle() {
+    let trickle_chunks: Vec<(Duration, Vec<u8>)> = (0..5)
+        .map(|i| (Duration::from_millis(45), vec![b'A' + i; 16]))
+        .collect();
+    let expected_trickle: Vec<u8> = (0..5).flat_map(|i| vec![b'A' + i; 16]).collect();
+    let expected_sha: [u8; 32] = Sha256::digest(&expected_trickle).into();
+
+    let mock = MockS3::start(vec![
+        // 1. Stalled before headers arrive.
+        MockResponse::Trickle {
+            header_delay: Duration::from_millis(450),
+            headers: "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            chunks: vec![(Duration::ZERO, b"late".to_vec())],
+        },
+        // 2. Headers arrive promptly, first frame arrives, then second frame stalls past idle.
+        MockResponse::Trickle {
+            header_delay: Duration::ZERO,
+            headers: "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            chunks: vec![
+                (Duration::ZERO, b"hello".to_vec()),
+                (Duration::from_millis(450), b"world".to_vec()),
+            ],
+        },
+        // 3. Slow trickling stream: 5 * 45ms = 225ms > 150ms idle timeout, each gap < 150ms.
+        MockResponse::Trickle {
+            header_delay: Duration::from_millis(20),
+            headers: format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n",
+                expected_trickle.len()
+            ),
+            chunks: trickle_chunks,
+        },
+    ])
+    .await;
+
+    let store = build_store(mock.endpoint(), "us-east-1")
+        .with_stream_idle_timeout(Duration::from_millis(150));
+
+    assert_eq!(
+        store.read_verified("egress/stall-head.mp4", 1024).await,
+        Err(StoreError::Timeout)
+    );
+    assert_eq!(
+        store.read_verified("egress/stall-body.mp4", 1024).await,
+        Err(StoreError::Timeout)
+    );
+
+    let ok = store
+        .read_verified("egress/trickle.mp4", 1024)
+        .await
+        .unwrap();
+    assert_eq!(ok.length, expected_trickle.len() as u64);
+    assert_eq!(ok.sha256, expected_sha);
+    assert_eq!(ok.content_type.as_deref(), Some("video/mp4"));
+}
+
+#[tokio::test]
+async fn list_prefix_signs_query_pages_unescapes_xml_and_rejects_malformed_or_oversized() {
+    let page1_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
+        "<Name>achilles-test</Name>",
+        "<Prefix>egress/</Prefix>",
+        "<IsTruncated>true</IsTruncated>",
+        "<NextContinuationToken>tok&amp;1&lt;next&gt;</NextContinuationToken>",
+        "<Contents>",
+        "<Key>egress/a&amp;b&lt;c&gt;&quot;d&apos;e&#32;&#x2F;1.mp4</Key>",
+        "<LastModified>2026-12-03T10:00:00.000Z</LastModified>",
+        "<Size>1234</Size>",
+        "</Contents>",
+        "<Contents>",
+        "<Key>egress/2.mp4</Key>",
+        "<LastModified>2026-12-03T10:00:00+00:00</LastModified>",
+        "<Size>0</Size>",
+        "</Contents>",
+        "</ListBucketResult>",
+    );
+    let page2_xml = concat!(
+        "<ListBucketResult>",
+        "<IsTruncated>false</IsTruncated>",
+        "<Contents>",
+        "<Key>egress/3.mp4</Key>",
+        "<LastModified>2026-12-03T10:00:00.45-00:00</LastModified>",
+        "<Size>4294967296</Size>",
+        "</Contents>",
+        "</ListBucketResult>",
+    );
+    let empty_xml = "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>";
+    let missing_token_xml = "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>";
+    let truncated_xml = "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a</Key>";
+    let oversized_body = vec![b' '; 8 * 1024 * 1024 + 1];
+
+    let mock = MockS3::start(vec![
+        raw_response(
+            "200 OK",
+            &[("Content-Type", "application/xml")],
+            page1_xml.as_bytes(),
+        ),
+        raw_response(
+            "200 OK",
+            &[("Content-Type", "application/xml")],
+            page2_xml.as_bytes(),
+        ),
+        raw_response(
+            "200 OK",
+            &[("Content-Type", "application/xml")],
+            empty_xml.as_bytes(),
+        ),
+        raw_response("503 Service Unavailable", &[], b"busy"),
+        raw_response(
+            "200 OK",
+            &[("Content-Type", "application/xml")],
+            missing_token_xml.as_bytes(),
+        ),
+        raw_response(
+            "200 OK",
+            &[("Content-Type", "application/xml")],
+            truncated_xml.as_bytes(),
+        ),
+        raw_response(
+            "200 OK",
+            &[("Content-Type", "application/xml")],
+            &oversized_body,
+        ),
+    ])
+    .await;
+
+    let store = build_store(mock.endpoint(), "us-east-1");
+
+    let page1 = store.list_prefix("egress/", None).await.unwrap();
+    assert_eq!(
+        page1,
+        ListedPage {
+            objects: vec![
+                ListedObject {
+                    key: "egress/a&b<c>\"d'e /1.mp4".to_owned(),
+                    last_modified_ms: 1_796_292_000_000,
+                    size: 1234,
+                },
+                ListedObject {
+                    key: "egress/2.mp4".to_owned(),
+                    last_modified_ms: 1_796_292_000_000,
+                    size: 0,
+                },
+            ],
+            next_continuation_token: Some("tok&1<next>".to_owned()),
+        }
+    );
+
+    let page2 = store
+        .list_prefix("egress/", page1.next_continuation_token.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(
+        page2,
+        ListedPage {
+            objects: vec![ListedObject {
+                key: "egress/3.mp4".to_owned(),
+                last_modified_ms: 1_796_292_000_450,
+                size: 4_294_967_296,
+            }],
+            next_continuation_token: None,
+        }
+    );
+
+    let empty = store.list_prefix("empty/", None).await.unwrap();
+    assert_eq!(
+        empty,
+        ListedPage {
+            objects: vec![],
+            next_continuation_token: None,
+        }
+    );
+
+    for label in ["503", "missing-token", "truncated-xml", "oversized"] {
+        let err = store.list_prefix("bad/", None).await.unwrap_err();
+        assert!(matches!(err, StoreError::Upstream(_)), "{label}: {err:?}");
+    }
+
+    let recorded = mock.requests();
+    assert_eq!(recorded[0].method, "GET");
+    assert_eq!(
+        recorded[0].path,
+        "/achilles-test?list-type=2&prefix=egress%2F"
+    );
+    assert!(
+        recorded[0]
+            .header("authorization")
+            .unwrap()
+            .starts_with("AWS4-HMAC-SHA256 ")
+    );
+    assert_eq!(recorded[1].method, "GET");
+    assert_eq!(
+        recorded[1].path,
+        "/achilles-test?continuation-token=tok%261%3Cnext%3E&list-type=2&prefix=egress%2F"
+    );
 }

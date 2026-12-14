@@ -708,6 +708,12 @@ impl BlobService {
                 }
             }
             Ok(None) | Err(StoreError::Missing) => return VerifyOutcome::StagingMissing,
+            Err(StoreError::Timeout) => {
+                return VerifyOutcome::Failed {
+                    err: BlobError::Timeout,
+                    delete_final_key: false,
+                };
+            }
             Err(StoreError::Upstream(cause)) => {
                 return VerifyOutcome::Failed {
                     err: BlobError::Upstream(cause),
@@ -719,6 +725,12 @@ impl BlobService {
         match self.store.copy(staging, final_key).await {
             Ok(()) => {}
             Err(StoreError::Missing) => return VerifyOutcome::StagingMissing,
+            Err(StoreError::Timeout) => {
+                return VerifyOutcome::Failed {
+                    err: BlobError::Timeout,
+                    delete_final_key: false,
+                };
+            }
             Err(StoreError::Upstream(cause)) => {
                 return VerifyOutcome::Failed {
                     err: BlobError::Upstream(cause),
@@ -747,6 +759,10 @@ impl BlobService {
             Err(StoreError::Missing) => VerifyOutcome::Failed {
                 err: BlobError::Upstream("copied final object disappeared".to_owned()),
                 delete_final_key: false,
+            },
+            Err(StoreError::Timeout) => VerifyOutcome::Failed {
+                err: BlobError::Timeout,
+                delete_final_key: true,
             },
             Err(StoreError::Upstream(cause)) => VerifyOutcome::Failed {
                 err: BlobError::Upstream(cause),
