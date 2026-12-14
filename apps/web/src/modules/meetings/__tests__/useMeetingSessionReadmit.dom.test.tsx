@@ -228,8 +228,10 @@ describe('useMeetingSession letting a turned-away person back in', () => {
     await waitFor(phaseIs('connected'));
     expect(h.connectCalls()).toBe(1);
 
-    // The host kicks Jordan; his session ends as removed.
-    await hostActionAndDetail(demo, h.runtime, h.meetingId, 'kick');
+    // The host kicks Jordan; the refreshed detail shows him rejected, then his session
+    // ends as removed (the order the roster frame and the disconnect arrive in).
+    const kicked = await hostActionAndDetail(demo, h.runtime, h.meetingId, 'kick');
+    h.rerenderWith(kicked);
     const session = h.session();
     expect(session).not.toBeNull();
     // Drive the same snapshot change a real session reports on a kick.
@@ -255,10 +257,15 @@ describe('detailPollMs for a turned-away page', () => {
   const detail = (status: 'idle' | 'live' | 'ended') =>
     ({ status, isLobbyEnabled: false }) as unknown as MeetingDetail;
 
-  it('polls fast while declined, not admitted or removed, and stops at ended', () => {
+  it('polls fast while declined or not admitted, and stops at ended', () => {
     expect(detailPollMs(detail('live'), 'declined', false)).toBe(detailPollConfig.fastMs);
     expect(detailPollMs(detail('idle'), 'not_admitted', false)).toBe(detailPollConfig.fastMs);
-    expect(detailPollMs(detail('live'), 'removed', false)).toBe(detailPollConfig.fastMs);
-    expect(detailPollMs(detail('ended'), 'removed', false)).toBe(false);
+    expect(detailPollMs(detail('ended'), 'declined', false)).toBe(false);
+  });
+
+  it('does not poll while removed, so the removed view is not flipped to ended', () => {
+    // A kick that empties the room ends the meeting; polling would advance the detail to
+    // ended and replace the removed view. Roster frames still refresh this page.
+    expect(detailPollMs(detail('live'), 'removed', false)).toBe(false);
   });
 });
