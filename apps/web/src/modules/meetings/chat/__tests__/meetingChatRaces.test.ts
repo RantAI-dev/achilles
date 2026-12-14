@@ -380,4 +380,33 @@ describe('meetingChatRaces', () => {
     expect(sync.getSnapshot().log.pending.every((p) => p.status !== 'sending')).toBe(true);
     sync.stop();
   });
+
+  it('mergeSoftVerifiedLog ends unsent rows only for page messages newer than loadedSeq', () => {
+    const prev = {
+      messages: [makeMsg(1), makeMsg(5)],
+      loadedSeq: 5,
+      olderCursor: null,
+      hasOlder: false,
+      pending: [
+        { key: 'k-old', body: 'old-hi', status: 'sending' as const, retryable: true, reason: null, hasStarted: true },
+        { key: 'k-new', body: 'new-hi', status: 'sending' as const, retryable: true, reason: null, hasStarted: true },
+      ],
+      loaded: true,
+    };
+    const next = mergeSoftVerifiedLog(
+      prev,
+      {
+        data: [
+          makeMsg(3, { id: 'mr-own-3', senderId: SELF, body: 'old-hi' }),
+          makeMsg(6, { id: 'mr-own-6', senderId: SELF, body: 'new-hi' }),
+        ],
+        nextCursor: null,
+      },
+      SELF
+    );
+    expect(next.pending.map((p) => [p.key, p.confirmedByFrame])).toEqual([
+      ['k-old', undefined],
+      ['k-new', true],
+    ]);
+  });
 });

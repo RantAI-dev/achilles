@@ -22,8 +22,13 @@ export function mergeSoftVerifiedLog(
   page: MeetingMessagePage,
   selfUserId: string
 ): MeetingMessageLog {
-  const marked = markOwnPendingAddedByCatchUp(prev, page.data, selfUserId);
   const dedupedPage = mergeDedupeAndSort<MeetingMessage>([], page.data);
+  // Only messages newer than the log may end an unsent row, as in loadLatest.
+  const marked = markOwnPendingAddedByCatchUp(
+    prev,
+    dedupedPage.filter((m) => m.seq > prev.loadedSeq),
+    selfUserId
+  );
   const maxPageSeq = dedupedPage.length > 0 ? dedupedPage[dedupedPage.length - 1].seq : 0;
 
   if (prev.messages.length === 0) {
