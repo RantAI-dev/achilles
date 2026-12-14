@@ -1,5 +1,7 @@
 //! Single writer for `meeting_recordings.status` and lifecycle transitions.
 
+use std::time::Duration;
+
 use achilles_core::time::format_epoch_ms;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -602,4 +604,115 @@ pub(crate) async fn stop_active_recording_in_tx(
         return Ok(false);
     };
     to_stopping(conn, row.id, RecordingEndReason::MeetingEnded).await
+}
+
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE` and the hash advisory lock.
+/// Does not write `status`.
+pub(crate) async fn claim_processing_attempt(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    expected_attempt: i32,
+    lease_duration: Duration,
+) -> Result<Option<i32>, MeetingError> {
+    let lease_ms = i64::try_from(lease_duration.as_millis()).unwrap_or(i64::MAX);
+    let claimed_attempt: Option<i32> = sqlx::query_scalar(
+        "UPDATE meeting_recordings \
+         SET processing_attempts = processing_attempts + 1, \
+             processing_lease_until = now() + ($3 * interval '1 millisecond'), \
+             updated_at = now() \
+         WHERE id = $1 \
+           AND status = 'processing' \
+           AND processing_attempts = $2 \
+           AND processing_next_at <= now() \
+           AND (processing_lease_until IS NULL OR processing_lease_until <= now()) \
+         RETURNING processing_attempts",
+    )
+    .bind(recording_id)
+    .bind(expected_attempt)
+    .bind(lease_ms)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(claimed_attempt)
+}
+
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. Does not write `status`.
+pub(crate) async fn schedule_processing_retry(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    claimed_attempt: i32,
+    retry_delay: Duration,
+) -> Result<bool, MeetingError> {
+    let delay_ms = i64::try_from(retry_delay.as_millis()).unwrap_or(i64::MAX);
+    let res = sqlx::query(
+        "UPDATE meeting_recordings \
+         SET processing_lease_until = NULL, \
+             processing_next_at = now() + ($3 * interval '1 millisecond'), \
+             updated_at = now() \
+         WHERE id = $1 \
+           AND status = 'processing' \
+           AND processing_attempts = $2",
+    )
+    .bind(recording_id)
+    .bind(claimed_attempt)
+    .bind(delay_ms)
+    .execute(&mut *conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. Gives back a claimed
+/// attempt on worker shutdown without writing `status`.
+pub(crate) async fn give_back_processing_attempt(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    claimed_attempt: i32,
+) -> Result<bool, MeetingError> {
+    let res = sqlx::query(
+        "UPDATE meeting_recordings \
+         SET processing_attempts = processing_attempts - 1, \
+             processing_lease_until = NULL, \
+             processing_next_at = now(), \
+             updated_at = now() \
+         WHERE id = $1 \
+           AND status = 'processing' \
+           AND processing_attempts = $2 \
+           AND processing_attempts > 0",
+    )
+    .bind(recording_id)
+    .bind(claimed_attempt)
+    .execute(&mut *conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. Fences the final
+/// failure to `status = 'processing'` and `processing_attempts = claimed_attempt`, then delegates
+/// the status write to [`to_failed`].
+pub(crate) async fn fail_claimed_processing(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    claimed_attempt: i32,
+) -> Result<bool, MeetingError> {
+    let owns_attempt: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id \
+         FROM meeting_recordings \
+         WHERE id = $1 \
+           AND status = 'processing' \
+           AND processing_attempts = $2 \
+         FOR UPDATE",
+    )
+    .bind(recording_id)
+    .bind(claimed_attempt)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if owns_attempt.is_none() {
+        return Ok(false);
+    }
+    to_failed(
+        conn,
+        recording_id,
+        RecordingEndReason::ProcessingFailed,
+        ReasonRule::Override,
+    )
+    .await
 }

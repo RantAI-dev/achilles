@@ -1,0 +1,62 @@
+//! Object storage port for verifying, persisting, and deleting recorded meeting media.
+
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::media::BoxFuture;
+
+/// Maximum verified recording size accepted by the hash worker (4 GiB).
+pub const MAX_RECORDING_BYTES: u64 = 4_294_967_296;
+
+/// Size and digest returned by [`RecordingBlobStore::verify`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifiedRecording {
+    pub size_bytes: i64,
+    pub sha256: [u8; 32],
+}
+
+/// Parameters passed to [`RecordingBlobStore::insert_blob`] inside the finish transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewRecordingBlob<'a> {
+    pub org_id: Uuid,
+    pub storage_key: &'a str,
+    pub filename: &'a str,
+    pub verified: &'a VerifiedRecording,
+}
+
+/// Failures from [`RecordingBlobStore`].
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RecordingStoreError {
+    /// The object does not exist.
+    #[error("recording object missing")]
+    Missing,
+    /// Empty, too large, or not an MP4.
+    #[error("invalid recording object: {0}")]
+    Invalid(String),
+    /// Worth another attempt.
+    #[error("recording store unavailable: {0}")]
+    Unavailable(String),
+}
+
+/// Storage port used by the recording hash worker outside and inside finish transactions.
+pub trait RecordingBlobStore: Send + Sync {
+    /// Streams the object once: `0 < size <= max_bytes`, first bytes are `video/mp4`, SHA-256.
+    fn verify<'a>(
+        &'a self,
+        storage_key: &'a str,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<VerifiedRecording, RecordingStoreError>>;
+
+    /// Inserts the ready blob row in the caller's transaction, with no permission tuple. Returns its id.
+    fn insert_blob<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        blob: NewRecordingBlob<'a>,
+    ) -> BoxFuture<'a, Result<Uuid, RecordingStoreError>>;
+
+    /// Deletes the object; a missing one counts as done.
+    fn delete_object<'a>(
+        &'a self,
+        storage_key: &'a str,
+    ) -> BoxFuture<'a, Result<(), RecordingStoreError>>;
+}
