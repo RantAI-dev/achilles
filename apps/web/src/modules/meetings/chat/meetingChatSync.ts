@@ -203,7 +203,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     },
     sleepMs: sleepCancellable,
     onNotFound: handle404,
-    onVerifySuccess: (finalLog) => live.pruneLastLive(finalLog),
+    pruneLastLive: (log) => live.pruneLastLive(log),
     settleRememberedGapFrame: () => live.settleRememberedGapFrame(),
     ensureCatchUp: () => live.ensureCatchUp(),
     notify: notifyListeners,

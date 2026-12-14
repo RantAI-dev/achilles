@@ -92,7 +92,7 @@ export interface MeetingChatLoaderDeps {
   setLoadStatus: (status: 'loading' | 'error' | 'ready') => void;
   sleepMs: (ms: number, gen: number) => { promise: Promise<SleepReason>; wake: () => void };
   onNotFound: () => void;
-  onVerifySuccess: (log: MeetingMessageLog) => void;
+  pruneLastLive: (log: MeetingMessageLog) => void;
   settleRememberedGapFrame: () => void;
   ensureCatchUp: () => Promise<void>;
   notify: () => void;
@@ -138,7 +138,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
     setLoadStatus,
     sleepMs,
     onNotFound,
-    onVerifySuccess,
+    pruneLastLive,
     settleRememberedGapFrame,
     ensureCatchUp,
     notify,
@@ -299,7 +299,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
                 return finalLog;
               });
               needsSoftVerify = false;
-              onVerifySuccess(finalLog);
+              pruneLastLive(finalLog);
               notify();
 
               const dirty = verifyDirty;
@@ -321,7 +321,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
               }
               if (!isRetryableSendError(err)) {
                 // An unchecked log must not stay readable: drop confirmed rows, keep unsent ones.
-                updateLog((prev) => ({
+                const emptied = updateLog((prev) => ({
                   ...prev,
                   messages: [],
                   loadedSeq: 0,
@@ -329,6 +329,8 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
                   hasOlder: false,
                   loaded: false,
                 }));
+                // The last live message is still announced and previewed, so it goes as well.
+                pruneLastLive(emptied);
                 clearNeedsVerify();
                 setLoadStatus('error');
                 notify();
