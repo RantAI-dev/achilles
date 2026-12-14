@@ -1,15 +1,27 @@
 import React, { useState } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Copy, MessageSquare, Reply } from 'lucide-react';
+import { useIsPhone } from '../../lib/phone';
 import { useRoomArchived } from './ArchivedRoom';
 import type { ChatMessage } from './mentionBuzzTypes';
+import { PhoneMessageActions } from './PhoneMessageActions';
 
-interface MessageContextMenuProps {
-  message: ChatMessage;
+/** What can be done to one message; a missing handler means it is not offered here. */
+export interface MessageMenuActions {
   /** Quoting is offered only where the composer can send (an archived room hides it). */
   onReply?: () => void;
   /** "Reply in thread" is a main-timeline action; the thread panel passes nothing. */
   onReplyInThread?: () => void;
+  onReact?: (emoji: string) => void;
+  selectedEmojis?: ReadonlySet<string>;
+  onTogglePin?: () => void;
+  isPinned?: boolean;
+  onBuzz?: () => void;
+}
+
+interface MessageContextMenuProps extends MessageMenuActions {
+  message: ChatMessage;
+  isSelf?: boolean;
   children: React.ReactNode;
 }
 
@@ -21,9 +33,28 @@ const itemClass =
 /**
  * Right-click (or Shift+F10 / ContextMenu key while focus is inside) on a message opens
  * Reply, Reply in thread, and Copy text (W2-17). The trigger's `display: contents` keeps the
- * bubble layout untouched.
+ * bubble layout untouched. On a phone the same message answers to touch instead.
  */
-export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
+export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({ isSelf = false, children, ...props }) => {
+  const isPhone = useIsPhone();
+  const archived = useRoomArchived();
+  if (!isPhone) return <PointerMenu {...props}>{children}</PointerMenu>;
+  const { message, selectedEmojis, isPinned, ...actions } = props;
+  return (
+    <PhoneMessageActions
+      isSelf={isSelf}
+      body={message.body}
+      selectedEmojis={selectedEmojis}
+      isPinned={isPinned}
+      // An archived room refuses every write, so only Copy is left.
+      {...(archived ? {} : actions)}
+    >
+      {children}
+    </PhoneMessageActions>
+  );
+};
+
+const PointerMenu: React.FC<Pick<MessageContextMenuProps, 'message' | 'onReply' | 'onReplyInThread' | 'children'>> = ({
   message,
   onReply,
   onReplyInThread,
