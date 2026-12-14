@@ -12,7 +12,7 @@ export const QuoteReplyBar: React.FC<QuoteReplyBarProps> = ({ target, onCancel }
   return (
     <div
       data-testid="quote-reply-bar"
-      className="mb-2 flex min-w-0 items-center gap-2 rounded-md border border-border border-l-2 border-l-primary/60 bg-muted/50 py-1 pl-2 pr-1"
+      className="mb-1.5 flex min-w-0 items-center gap-2 rounded-[18px] bg-background py-1 pl-3 pr-1.5"
     >
       <span className="shrink-0 text-xs font-semibold text-foreground">
         Reply to {target.senderName}

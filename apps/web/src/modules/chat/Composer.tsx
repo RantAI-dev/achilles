@@ -1,15 +1,17 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Menu } from '@base-ui/react/menu';
-import { AlertCircle, CheckCircle2, Loader2, Paperclip, Plus, RotateCcw, Send, BarChart3, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, CheckCircle2, Loader2, RotateCcw, Smile, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation, Message } from '../../api/clients/chat';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
-import { Button, buttonVariants } from '../../components/ui/button';
+import { Button } from '../../components/ui/button';
+import { ComposerAddMenu } from './ComposerAddMenu';
 import { NewPollDialog } from './NewPollDialog';
-import { conversationDisplayName, formatFileSize } from './chatHelpers';
+import { formatFileSize } from './chatHelpers';
 import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
+import { ReactionPicker } from './ReactionPicker';
+import { useAutosizeTextarea } from './useAutosizeTextarea';
 import { useComposerHeight } from './useComposerHeight';
 import type { ComposerMentions, MentionCandidate, PickedMention } from './mentionBuzzTypes';
 import {
@@ -82,7 +84,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const isGuest = isGuestProp ?? !canMentionAll;
   const [pollOpen, setPollOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const listboxId = useId();
   const transport = useFeatureTransport('chat');
   const runtime = useRuntime();
@@ -93,6 +95,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const draftKey = threadRootId ? `${conversation.id}:thread:${threadRootId}` : conversation.id;
   const { text: draft, attachments, limitNote } = useConversationDraft(draftKey);
+  useAutosizeTextarea(inputRef, draft);
 
   const [pickedMentions, setPickedMentions] = useState<PickedMention[]>([]);
   const [pickedAll, setPickedAll] = useState(false);
@@ -204,7 +207,19 @@ export const Composer: React.FC<ComposerProps> = ({
     });
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const insertEmoji = (emoji: string) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const nextCaret = start + emoji.length;
+    setDraftText(draftKey, draft.slice(0, start) + emoji + draft.slice(el?.selectionEnd ?? start));
+    setCaretPos(nextCaret);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextCaret, nextCaret);
+    });
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextValue = e.target.value;
     const nextCaret = e.target.selectionStart ?? nextValue.length;
     setDraftText(draftKey, nextValue);
@@ -216,12 +231,21 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter that confirms an IME candidate belongs to the IME.
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Escape' && !pickerOpen && replyTarget && onCancelReply) {
       // Cancel the quote reply without also closing the thread panel or the room (W2-17).
       e.preventDefault();
       e.stopPropagation();
       onCancelReply();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !(pickerOpen && mentionItems.length > 0)) {
+      // A touch keyboard has no Shift+Enter, so there Enter makes the new line and the button sends.
+      if (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches) return;
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
       return;
     }
     if (!pickerOpen) return;
@@ -313,20 +337,15 @@ export const Composer: React.FC<ComposerProps> = ({
     });
   };
 
-  const label = conversationDisplayName(conversation);
   const placeholder =
     placeholderOverride ??
-    (threadRootId
-      ? 'Reply in thread...'
-      : conversation.kind === 'channel'
-        ? `Message #${label}...`
-        : `Message ${label}...`);
+    (threadRootId ? 'Reply in thread' : 'Message');
   const clampedActive =
     mentionItems.length > 0 ? Math.max(0, Math.min(activeIndex, mentionItems.length - 1)) : -1;
 
   return (
-    <form ref={composerRef} onSubmit={handleSubmit} className="p-4 border-t border-border bg-card">
-      <div className="relative rounded-lg border border-input bg-background p-2.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+    <form ref={composerRef} onSubmit={handleSubmit} className="px-3 pb-3 md:px-6 md:pb-4">
+      <div className="relative mx-auto w-full max-w-[860px]">
         <MentionPicker
           open={pickerOpen}
           query={mentionTrigger?.query ?? ''}
@@ -339,134 +358,127 @@ export const Composer: React.FC<ComposerProps> = ({
           onSelect={handleSelectMention}
         />
 
-        {replyTarget && (
-          <QuoteReplyBar target={replyTarget} onCancel={() => onCancelReply?.()} />
-        )}
-
-        {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {attachments.map((att) => (
-              <div
-                key={att.localId}
-                className={`inline-flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
-                  att.status === 'failed'
-                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                    : 'border-border bg-muted/40 text-foreground'
-                }`}
-              >
-                {att.status === 'uploading' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground shrink-0" />
-                ) : att.status === 'ready' ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                ) : (
-                  <AlertCircle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                )}
-                <span className="font-medium truncate max-w-[160px]">{att.file.name}</span>
-                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {formatFileSize(att.file.size)}
-                </span>
-                {att.status === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() => handleRetryUpload(att.localId)}
-                    aria-label={`Retry upload ${att.file.name}`}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/15 cursor-pointer"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Retry
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleRemoveAttachment(att.localId)}
-                  aria-label={`Remove ${att.file.name}`}
-                  className="p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-                {att.status === 'failed' && (
-                  // Own wrapping row: touch users read the whole reason (HTTPS included) without a tooltip.
-                  <span className="w-full break-words text-rose-700 dark:text-rose-300">{att.error}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {limitNote && (
           <p role="alert" className="mb-2 px-1 text-xs text-amber-700 dark:text-amber-300">
             {limitNote}
           </p>
         )}
 
-        <input
-          ref={inputRef}
-          type="text"
-          value={draft}
-          onChange={handleInputChange}
-          onKeyDown={handleInputKeyDown}
-          onClick={(e) => setCaretPos(e.currentTarget.selectionStart)}
-          placeholder={placeholder}
-          aria-label={threadRootId ? 'Thread reply input' : 'Message input'}
-          aria-expanded={pickerOpen}
-          aria-controls={pickerOpen ? listboxId : undefined}
-          aria-activedescendant={
-            pickerOpen && clampedActive >= 0 ? `${listboxId}-opt-${clampedActive}` : undefined
-          }
-          className="w-full h-9 px-2 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-        />
-
-        <div className="mt-1.5 pt-2 border-t border-border flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              aria-label="Attach files"
-              onChange={handleFilesSelected}
-              className="hidden"
-            />
-            {!isGuest && !threadRootId && (
-              <Menu.Root>
-                <Menu.Trigger
-                  aria-label="Add to message"
-                  className={buttonVariants({ variant: 'ghost', size: 'iconSm' })}
-                >
-                  <Plus className="h-4 w-4" />
-                </Menu.Trigger>
-                <Menu.Portal>
-                  <Menu.Positioner sideOffset={6} align="end" className="z-50">
-                    <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                      <Menu.Item
-                        onClick={() => setPollOpen(true)}
-                        className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium cursor-pointer outline-none data-[highlighted]:bg-accent"
-                      >
-                        <BarChart3 className="h-4 w-4" />
-                        <span>Create poll</span>
-                      </Menu.Item>
-                    </Menu.Popup>
-                  </Menu.Positioner>
-                </Menu.Portal>
-              </Menu.Root>
+        <div className="flex items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            aria-label="Attach files"
+            onChange={handleFilesSelected}
+            className="hidden"
+          />
+          <ComposerAddMenu
+            canPoll={!isGuest && !threadRootId}
+            attachDisabled={attachments.length >= MAX_COMPOSER_ATTACHMENTS}
+            onAttach={() => fileInputRef.current?.click()}
+            onCreatePoll={() => setPollOpen(true)}
+          />
+          <div className="min-w-0 flex-1 rounded-[22px] bg-muted p-1">
+            {replyTarget && (
+              <QuoteReplyBar target={replyTarget} onCancel={() => onCancelReply?.()} />
             )}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={attachments.length >= MAX_COMPOSER_ATTACHMENTS}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-            >
-              <Paperclip className="h-3.5 w-3.5" />
-              <span>Attach files</span>
-            </button>
-            <span className="text-xs text-muted-foreground hidden md:inline">
-              Press Enter to send
-            </span>
-          </div>
 
-          <Button type="submit" size="sm" disabled={!canSend}>
-            <Send className="h-3.5 w-3.5" />
-            Send
-          </Button>
+            {attachments.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap gap-2 p-1">
+                {attachments.map((att) => (
+                  <div
+                    key={att.localId}
+                    className={`inline-flex flex-wrap items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-xs ${
+                      att.status === 'failed'
+                        ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                        : 'border-transparent bg-background text-foreground'
+                    }`}
+                  >
+                    {att.status === 'uploading' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground shrink-0" />
+                    ) : att.status === 'ready' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                    )}
+                    <span className="font-medium truncate max-w-[160px]">{att.file.name}</span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {formatFileSize(att.file.size)}
+                    </span>
+                    {att.status === 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRetryUpload(att.localId)}
+                        aria-label={`Retry upload ${att.file.name}`}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/15 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Retry
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttachment(att.localId)}
+                      aria-label={`Remove ${att.file.name}`}
+                      className="p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                    {att.status === 'failed' && (
+                      // Own wrapping row: touch users read the whole reason (HTTPS included) without a tooltip.
+                      <span className="w-full break-words text-rose-700 dark:text-rose-300">{att.error}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-end gap-1 pl-2">
+              {/* 16 px on phones: iOS zooms the page into any smaller field. */}
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={draft}
+                onChange={handleInputChange}
+                onKeyDown={handleInputKeyDown}
+                onClick={(e) => setCaretPos(e.currentTarget.selectionStart)}
+                placeholder={placeholder}
+                aria-label={threadRootId ? 'Thread reply input' : 'Message input'}
+                aria-expanded={pickerOpen}
+                aria-controls={pickerOpen ? listboxId : undefined}
+                aria-activedescendant={
+                  pickerOpen && clampedActive >= 0 ? `${listboxId}-opt-${clampedActive}` : undefined
+                }
+                className="block h-8 max-md:h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-sm leading-5 max-md:text-base max-md:leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              <ReactionPicker
+                align="end"
+                onSelect={insertEmoji}
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="iconSm"
+                    aria-label="Insert emoji"
+                    title="Insert emoji"
+                    className="shrink-0 rounded-full hover:bg-background max-md:hidden"
+                  >
+                    <Smile className="h-[18px] w-[18px]" />
+                  </Button>
+                }
+              />
+              <Button
+                type="submit"
+                size="iconSm"
+                aria-label="Send"
+                title="Send"
+                disabled={!canSend}
+                className="shrink-0 rounded-full max-md:h-9 max-md:w-9 disabled:opacity-30"
+              >
+                <ArrowUp className="h-[18px] w-[18px]" />
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
       {!isGuest && !threadRootId && (
@@ -478,7 +490,7 @@ export const Composer: React.FC<ComposerProps> = ({
         />
       )}
       {groupHints.length > 0 && (
-        <div role="status" data-chat-hint="group-mention" className="mt-1.5 space-y-0.5">
+        <div role="status" data-chat-hint="group-mention" className="mx-auto mt-1.5 w-full max-w-[860px] space-y-0.5 px-2">
           {groupHints.map((line, index) => (
             <p key={index} className="text-xs text-muted-foreground">
               {line}
