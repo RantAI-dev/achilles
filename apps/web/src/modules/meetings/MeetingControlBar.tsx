@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import NumberFlow from '@number-flow/react';
-import { ChevronUp, Hand, LogIn, Maximize2, MessageSquare, Minimize2, MonitorUp, NotebookText, PhoneOff, Users } from 'lucide-react';
+import { ChevronUp, CircleDot, Film, Hand, LogIn, Maximize2, MessageSquare, Minimize2, MonitorUp, NotebookText, PhoneOff, Square, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MeetingReaction } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
@@ -41,6 +41,14 @@ export interface MeetingControlBarProps {
   /** Unread meeting chat messages; the Chat button carries the count while there are any. */
   unreadCount?: number;
   notesAvailable?: boolean;
+  /** Whether capture may start here (`meetings.recording`); Stop stays available when it turns off. */
+  canRecord?: boolean;
+  recordingActive?: boolean;
+  recordingStatus?: 'starting' | 'recording' | 'stopping' | null;
+  recordingStarting?: boolean;
+  recordingStopping?: boolean;
+  onStartRecording?: () => void;
+  onStopRecording?: () => void;
   fullscreen?: FullscreenControl;
   /** False hides the bar (idle in fullscreen). Hidden controls stay in the tab order. */
   controlsVisible?: boolean;
@@ -67,6 +75,13 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   onPanelChange,
   unreadCount = 0,
   notesAvailable = false,
+  canRecord = false,
+  recordingActive = false,
+  recordingStatus = null,
+  recordingStarting = false,
+  recordingStopping = false,
+  onStartRecording,
+  onStopRecording,
   fullscreen,
   controlsVisible = true,
 }) => {
@@ -164,6 +179,13 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   const togglePanel = (next: MeetingPanel) => onPanelChange?.(panel === next ? null : next);
 
+  // Recording capture is the host's alone, on a live non-call meeting. Starting needs the
+  // capability; stopping stays available while active even if the capability turned off.
+  const recordingGate = isHost && isConnected && meeting.status === 'live' && meeting.kind !== 'call';
+  const showStartRecording = recordingGate && !recordingActive && canRecord && Boolean(onStartRecording);
+  const showStopRecording = recordingGate && recordingActive && Boolean(onStopRecording);
+  const stopDisabled = recordingStopping || recordingStatus === 'stopping';
+
   // While you present, the stage card holds "Stop sharing"; a second one here would be a duplicate.
   const shareAction = isConnected && !screenSharing ? () => void handleToggleScreen() : undefined;
   const leaveGroup = (
@@ -242,6 +264,25 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             {shareAction && (
               <ControlButton icon={MonitorUp} label="Share screen" aria-label="Share screen" onClick={shareAction} />
             )}
+            {showStartRecording && (
+              <ControlButton
+                icon={CircleDot}
+                label={recordingStarting ? 'Starting...' : 'Record'}
+                aria-label="Start recording"
+                disabled={recordingStarting}
+                onClick={onStartRecording}
+              />
+            )}
+            {showStopRecording && (
+              <ControlButton
+                icon={Square}
+                label={stopDisabled ? 'Stopping...' : 'Stop recording'}
+                aria-label={stopDisabled ? 'Stopping recording' : 'Stop recording'}
+                danger
+                disabled={stopDisabled}
+                onClick={onStopRecording}
+              />
+            )}
             <ReactionPicker onReact={(reaction) => void handleReact(reaction)} />
             <ControlButton
               icon={Hand}
@@ -270,6 +311,9 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onRaiseHand={() => void handleToggleHand()}
             onAddPeople={onAddPeople}
             onReact={(reaction) => void handleReact(reaction)}
+            onStartRecording={showStartRecording ? onStartRecording : undefined}
+            onStopRecording={showStopRecording ? onStopRecording : undefined}
+            recordingStopping={stopDisabled}
             view={view}
             onViewChange={onViewChange}
             onPictureInPicture={onPictureInPicture}
@@ -337,6 +381,16 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             active={panel === 'notes'}
             data-meeting-panel-button="notes"
             onClick={() => togglePanel('notes')}
+          />
+        )}
+        {onPanelChange && meeting.kind !== 'call' && (
+          <ControlButton
+            icon={Film}
+            aria-label="Recordings"
+            aria-pressed={panel === 'recordings'}
+            active={panel === 'recordings'}
+            data-meeting-panel-button="recordings"
+            onClick={() => togglePanel('recordings')}
           />
         )}
         {hostMenu && <HostMenu meeting={meeting} host={hostMenu} />}

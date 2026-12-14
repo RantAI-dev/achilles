@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hand, Maximize2, Minimize2, MonitorUp, MoreHorizontal, UserPlus } from 'lucide-react';
+import { CircleDot, Hand, Maximize2, Minimize2, MonitorUp, MoreHorizontal, Square, UserPlus } from 'lucide-react';
 import { MEETING_REACTIONS, type MeetingReaction } from '../../api/media/mediaSession';
 import {
   MenuContent,
@@ -24,6 +24,12 @@ export interface MeetingBarMoreProps {
   onRaiseHand?: () => void;
   /** Omit to hide the Add people item (calls add people by ringing, not here). */
   onAddPeople?: () => void;
+  /** Omit to hide the Record item (non-hosts, calls, and capability-off starts). */
+  onStartRecording?: () => void;
+  /** Shown while a recording is active, even if capture was switched off mid-recording. */
+  onStopRecording?: () => void;
+  /** Labels the stop item "Stopping..." and disables it while the stop is in flight. */
+  recordingStopping?: boolean;
   onReact: (reaction: MeetingReaction) => void;
   view?: StageViewState;
   onViewChange?: (next: StageViewState) => void;
@@ -41,6 +47,9 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   handRaised = false,
   onRaiseHand,
   onAddPeople,
+  onStartRecording,
+  onStopRecording,
+  recordingStopping = false,
   onReact,
   view,
   onViewChange,
@@ -68,6 +77,18 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
         <MenuItem onClick={onAddPeople}>
           <UserPlus aria-hidden="true" className="h-4 w-4" />
           Add people
+        </MenuItem>
+      )}
+      {onStartRecording && (
+        <MenuItem onClick={onStartRecording}>
+          <CircleDot aria-hidden="true" className="h-4 w-4" />
+          Record
+        </MenuItem>
+      )}
+      {onStopRecording && (
+        <MenuItem destructive={recordingStopping} disabled={recordingStopping} onClick={onStopRecording}>
+          <Square aria-hidden="true" className="h-4 w-4" />
+          {recordingStopping ? 'Stopping...' : 'Stop recording'}
         </MenuItem>
       )}
       <div className="flex items-center gap-1 px-1 py-1.5">
