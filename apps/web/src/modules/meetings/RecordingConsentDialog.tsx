@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Button } from '../../components/ui/button';
 import { usePortalContainer } from '../../components/ui/portalContainer';
@@ -41,11 +41,6 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
   const [pending, setPending] = useState(false);
   const open = prompt !== null;
 
-  useEffect(() => {
-    if (!open) return;
-    stayRef.current?.focus({ preventScroll: true });
-  }, [open, prompt?.recordingId, prompt?.reason]);
-
   const run = async (action: () => Promise<void> | void) => {
     if (pending || busy) return;
     setPending(true);
@@ -66,6 +61,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
         <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto px-4 py-6">
           <BaseDialog.Popup
             role="alertdialog"
+            initialFocus={stayRef}
             className="relative w-full max-w-md rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none"
           >
             <div className="px-5 py-4">
