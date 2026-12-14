@@ -153,8 +153,8 @@ describe('Chat messenger UI behaviours', () => {
 
       await user.click(await screen.findByRole('button', { name: /Product Team/ }));
       await screen.findByRole('heading', { level: 1, name: 'Product Team' });
-      // The member count opens Group info; its Add members button opens the dialog.
-      await user.click(screen.getByRole('button', { name: 'Group info' }));
+      // The Details button opens the panel; its Add members button opens the dialog.
+      await user.click(screen.getByRole('button', { name: 'Details' }));
       await user.click(await screen.findByRole('button', { name: 'Add members' }));
       expect(await screen.findByRole('dialog')).toBeTruthy();
 
@@ -221,7 +221,6 @@ describe('Chat messenger UI behaviours', () => {
       <TooltipProvider>
         <ConversationHeader
           conversation={makeConv({ kind: 'channel', name: 'Engineering' })}
-          memberCount={4}
                     usersById={new Map()}
           onBack={() => {}}
           onOpenGroupInfo={() => {}}
@@ -238,12 +237,11 @@ describe('Chat messenger UI behaviours', () => {
     await user.click(within(confirmDialog).getByRole('button', { name: 'Leave group' }));
     expect(leftCount).toBe(1);
 
-    // Omitting onLeave or rendering a DM hides the menu.
+    // A DM keeps the menu for Details, without leaving.
     rerender(
       <TooltipProvider>
         <ConversationHeader
           conversation={makeConv({ kind: 'dm', name: null, peer: { userId: JORDAN_ID, displayName: 'Jordan' } })}
-          memberCount={2}
                     usersById={new Map()}
           onBack={() => {}}
           onOpenGroupInfo={() => {}}
@@ -251,7 +249,9 @@ describe('Chat messenger UI behaviours', () => {
         />
       </TooltipProvider>
     );
-    expect(screen.queryByRole('button', { name: 'Conversation options' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Conversation options' }));
+    expect(await screen.findByRole('menuitem', { name: 'Details' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Leave group' }) === null).toBe(true);
   });
 
   it('ChatSidebarSection renders preview, time, and 99+ unread badge', async () => {
@@ -323,7 +323,7 @@ describe('Chat messenger UI behaviours', () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText('Jordan Lee: Build is green')).toBeTruthy();
+    expect(await screen.findByText('Jordan: Build is green')).toBeTruthy();
     expect(screen.getByText('99+')).toBeTruthy();
     expect(screen.getByText('You: Sent 2 files')).toBeTruthy();
   });

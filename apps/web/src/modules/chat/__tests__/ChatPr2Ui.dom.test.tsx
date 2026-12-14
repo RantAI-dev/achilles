@@ -505,31 +505,7 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
     expect(bubbles.map((b) => b.getAttribute('data-position'))).toEqual(['first', 'last']);
   });
 
-  it('ConversationHeader shows pin count and ChatSidebar preview prefixes In thread when threadRootId is set', async () => {
-    const user = userEvent.setup();
-    let toggled = 0;
-
-    render(
-      <TooltipProvider>
-        <ConversationHeader
-          conversation={makeConv()}
-          memberCount={3}
-                    usersById={USERS_BY_ID}
-          onBack={() => {}}
-          onOpenGroupInfo={() => {}}
-          pinnedCount={4}
-          pinsOpen={false}
-          onTogglePins={() => {
-            toggled += 1;
-          }}
-        />
-      </TooltipProvider>
-    );
-
-    const pinBtn = screen.getByRole('button', { name: 'Pinned messages (4)' });
-    await user.click(pinBtn);
-    expect(toggled).toBe(1);
-
+  it('prefixes In thread on the list preview when threadRootId is set', () => {
     const conv = makeConv({
       lastMessage: {
         id: 'm1',
@@ -543,6 +519,6 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
         kind: 'text',
       },
     });
-    expect(formatConversationPreview(conv, ALEX_ID)).toBe('In thread: Jordan Lee: Sounds good to me');
+    expect(formatConversationPreview(conv, ALEX_ID)).toBe('In thread: Jordan: Sounds good to me');
   });
 });

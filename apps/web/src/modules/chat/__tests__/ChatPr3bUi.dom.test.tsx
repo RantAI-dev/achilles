@@ -461,7 +461,6 @@ describe('ConversationHeader labels', () => {
     return wrap(
       <ConversationHeader
         conversation={conv}
-        memberCount={2}
         isGuest={false}
         usersById={USERS_BY_ID}
         onBack={() => {}}
