@@ -10,9 +10,11 @@ LIB_DIR="$REPO_ROOT/deploy/lib"
 
 failures=0
 passed=0
+skipped=0
 case_name=""
 
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+skip() { echo "SKIP [$case_name] $*"; skipped=$((skipped + 1)); case_skipped=1; }
 assert_eq() { [ "$1" = "$2" ] || fail "expected '$2', got '$1' (${3:-})"; }
 assert_contains() { grep -Fq -- "$2" <<<"$1" || fail "expected output to contain '$2'"; }
 
@@ -28,10 +30,10 @@ chmod +x "$FAKE_BIN/docker"
 trap 'rm -rf "$TMPDIR_TEST"' EXIT
 
 run_case() {
-  case_name="$1"; case_ok=1
+  case_name="$1"; case_ok=1; case_skipped=0
   shift
   "$@"
-  [ "$case_ok" -eq 1 ] && passed=$((passed + 1))
+  if [ "$case_skipped" -eq 0 ] && [ "$case_ok" -eq 1 ]; then passed=$((passed + 1)); fi
 }
 
 # Dry-run runs with no inherited ACHILLES_* or S3_* variables, so the host shell cannot change a result.
@@ -1199,10 +1201,182 @@ PY
   assert_eq "$rc" "0" "swap and oom rules"
 }
 
+case_mp4_analysis_fixtures() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+mp4 = tmp / "fixture.mp4"
+
+def write_box(fh, name, payload_len):
+    fh.write(struct.pack(">I4s", 8 + payload_len, name) + b"\x00" * payload_len)
+
+with mp4.open("wb") as fh:
+    write_box(fh, b"ftyp", 4)
+    write_box(fh, b"moov", 8)
+    write_box(fh, b"mdat", 16)
+
+nominal = 1024.0 / 48000.0
+state = {
+    "duration": "4.0",
+    "video_pts": [i / 20.0 for i in range(80)],
+    "audio_packets": [(i * nominal, nominal) for i in range(188)],
+    "codec": "aac,48000\n",
+    "mpdecimate_stdout": "frame=80\nprogress=end\n",
+    "mpdecimate_rc": 0,
+    "sil_rc": 0,
+}
+
+def fake_run(cmd, capture_output=True, text=True, check=False, **kwargs):
+    joined = " ".join(cmd)
+    if "mpdecimate" in joined:
+        return subprocess.CompletedProcess(cmd, state["mpdecimate_rc"], stdout=state["mpdecimate_stdout"], stderr="")
+    if cmd[0] == "ffmpeg":
+        return subprocess.CompletedProcess(cmd, state["sil_rc"], stdout="", stderr="")
+    if "stream=codec_name" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout=state["codec"], stderr="")
+    if "packet=pts_time" in joined:
+        packets = "".join(f"{pts:.6f},{dur:.6f}\n" for pts, dur in state["audio_packets"])
+        return subprocess.CompletedProcess(cmd, 0, stdout=packets, stderr="")
+    if "stream=codec_type" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="audio\n", stderr="")
+    if "format=duration" in joined:
+        fmt = {"duration": state["duration"], "size": str(mp4.stat().st_size), "bit_rate": "1000000"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"format": fmt}), stderr="")
+    if "best_effort_timestamp_time" in joined:
+        pts_text = "".join(f"{pts:.6f}\n" for pts in state["video_pts"])
+        return subprocess.CompletedProcess(cmd, 0, stdout=pts_text, stderr="")
+    raise AssertionError(f"unexpected command: {cmd}")
+
+def passing(res, expected, **overrides):
+    data = {
+        "mode": "local", "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0,
+        "dropped_pct": res["dropped_pct"], "dropped_frames": res["dropped_frames"],
+        "pts_dropped_frames": res["pts_dropped_frames"], "duplicate_frames": res["duplicate_frames"],
+        "actual_frames": res["actual_frames"], "duration_s": res["duration_s"],
+        "video_duration_s": res["video_duration_s"], "audio_duration_s": res["audio_duration_s"],
+        "expected_duration_s": expected, "audio_gap_count": res["audio_gap_count"],
+        "audio_max_gap_ms": res["audio_max_gap_ms"], "audio_error": res["audio_error"],
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "stack_swap_peak_mb": 0.0, "stack_swap_by_container": {"c-eg": 0},
+        "stack_swap_max_by_container": {"c-eg": 0}, "stack_swap_max_all_zero": True,
+        "expected_containers": ["c-eg"], "stack_oom_by_container": {"c-eg": 0},
+        "container_states_start": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "container_states_final": {"c-eg": {"running": True, "oom_killed": False, "started_at": "T0"}},
+        "range_206": True, "backup_ok": True, "screen_sharer_errors": 0, "screen_stream_bytes": 1000000,
+    }
+    data.update(overrides)
+    return data
+
+def analyze():
+    return m.analyze_mp4_file(str(mp4), 20.0)
+
+orig_run = subprocess.run
+subprocess.run = fake_run
+try:
+    # Good file: 20 fps, continuous audio, no duplicates, no silence -> PASS.
+    res = analyze()
+    assert res["actual_frames"] == 80 and res["pts_dropped_frames"] == 0, res
+    assert res["dropped_pct"] == 0.0 and res["dropped_frames"] == 0, res
+    assert res["audio_gap_count"] == 0 and res["audio_error"] is None, res
+    assert m.evaluate_criteria(passing(res, 4))["recording_duration"] is True
+    md, verdict = m.render_report(passing(res, 4))
+    assert verdict == "PASS", md
+
+    # B1 hole: a stretched 4s packet duration hides the hole uncapped; the
+    # nominal cap in analyze_mp4_file exposes it as one ~3978.7 ms gap.
+    stretched = [(0.0, nominal), (nominal, 4.0), (nominal + 4.0, nominal)]
+    assert m.compute_audio_timestamp_gaps(stretched, 0.0, nominal + 4.0 + nominal)["gap_count"] == 0
+    state["audio_packets"] = stretched
+    res = analyze()
+    assert res["audio_gap_count"] == 1, res
+    assert abs(res["audio_max_gap_ms"] - (4.0 - nominal) * 1000.0) < 1.0, res
+    assert res["dropped_pct"] == 0.0, res
+    md, verdict = m.render_report(passing(res, 4))
+    assert verdict == "FAIL", md
+    assert m.nominal_audio_frame_s("aac", "48000") == nominal
+    assert m.nominal_audio_frame_s("aac", None) == nominal
+    assert m.nominal_audio_frame_s("opus", "48000") == 0.060
+    assert m.nominal_audio_frame_s("mp3", "44100") == 0.050
+    # B3 doubled frames: constant PTS hides the drops, mpdecimate exposes them.
+    state.update(
+        video_pts=[i / 20.0 for i in range(80)],
+        audio_packets=[(i * nominal, nominal) for i in range(188)],
+        mpdecimate_stdout="frame=33\nprogress=end\n", mpdecimate_rc=0,
+    )
+    res = analyze()
+    assert res["actual_frames"] == 80 and res["pts_dropped_frames"] == 0, res
+    assert abs(res["duplicate_pct"] - 58.75) < 1e-6, res
+    assert res["dropped_pct"] > 50.0, res
+    assert res["duplicate_check_error"] is None, res
+    assert m.evaluate_criteria(passing(res, 4))["dropped_frames"] is False
+    md, verdict = m.render_report(passing(res, 4))
+    assert verdict == "FAIL", md
+
+    # A failed mpdecimate run fails closed at 100% dropped, never 0%.
+    state.update(mpdecimate_stdout="", mpdecimate_rc=1)
+    res = analyze()
+    assert res["duplicate_check_error"] == "mpdecimate failed", res
+    assert res["dropped_pct"] == 100.0, res
+    assert m.evaluate_criteria(passing(res, 4))["dropped_frames"] is False
+    assert m.render_report(passing(res, 4))[1] == "FAIL"
+
+    # B2 truncated: 3s of a 20s recording fails recording_duration.
+    state.update(
+        duration="3.0",
+        video_pts=[i / 20.0 for i in range(60)],
+        audio_packets=[(i * nominal, nominal) for i in range(141)],
+        mpdecimate_stdout="frame=60\nprogress=end\n", mpdecimate_rc=0,
+    )
+    trunc = analyze()
+    assert trunc["duration_s"] == 3.0 and trunc["actual_frames"] == 60, trunc
+    assert m.evaluate_criteria(passing(trunc, 20))["recording_duration"] is False
+    md, verdict = m.render_report(passing(trunc, 20))
+    assert verdict == "FAIL", md
+    assert "| Recording duration |" in md, md
+
+    # A single-frame MP4 fails recording_duration too.
+    state.update(
+        duration="0.05", video_pts=[0.0],
+        audio_packets=[(0.0, nominal), (nominal, nominal)],
+        mpdecimate_stdout="frame=1\nprogress=end\n",
+    )
+    one = analyze()
+    assert one["actual_frames"] == 1, one
+    assert m.evaluate_criteria(passing(one, 20))["recording_duration"] is False
+    assert m.render_report(passing(one, 20))[1] == "FAIL"
+
+    # Pure rules: no target is INCOMPLETE; a short video or audio span alone fails.
+    assert m.evaluate_criteria(passing(trunc, None))["recording_duration"] is None
+    assert "recording_duration" in m.missing_criteria(passing(trunc, None))
+    assert m.render_report(passing(trunc, None))[1] == "INCOMPLETE"
+    short_video = passing(trunc, 20, duration_s=19.0, video_duration_s=3.0, audio_duration_s=19.0)
+    assert m.evaluate_criteria(short_video)["recording_duration"] is False
+    short_audio = passing(trunc, 20, duration_s=19.0, video_duration_s=18.95, audio_duration_s=2.0)
+    assert m.evaluate_criteria(short_audio)["recording_duration"] is False
+    # 85% rule at 60s: 25s fails, 51s passes (>= 51.0).
+    at_25 = passing(trunc, 60, duration_s=25.0, video_duration_s=25.0, audio_duration_s=25.0)
+    at_51 = passing(trunc, 60, duration_s=51.0, video_duration_s=51.0, audio_duration_s=51.0)
+    assert m.evaluate_criteria(at_25)["recording_duration"] is False
+    assert m.evaluate_criteria(at_51)["recording_duration"] is True
+finally:
+    subprocess.run = orig_run
+PY
+  assert_eq "$rc" "0" "mp4 analysis fixtures (mocked ffprobe/ffmpeg)"
+}
+
 case_b1_real_audio_hole() {
   local dir="$TMPDIR_TEST/b1" rc=0
   mkdir -p "$dir"
-  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then fail "ffmpeg/ffprobe required for the real MP4 tests"; return; fi
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then skip "ffmpeg/ffprobe not installed"; return; fi
   # Real MP4 with a mid-stream audio hole: packets t in [2,4) are dropped, so mp4mux stretches
   # the previous packet duration instead of leaving a PTS gap (raw gap and silencedetect both read 0).
   if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
@@ -1267,7 +1441,7 @@ PY
 case_b3_duplicate_frames_real() {
   local dir="$TMPDIR_TEST/b3" rc=0
   mkdir -p "$dir"
-  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then fail "ffmpeg/ffprobe required for the real MP4 tests"; return; fi
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then skip "ffmpeg/ffprobe not installed"; return; fi
   # 8 fps content duplicated to a constant-PTS 20 fps stream (what Egress videorate produces).
   if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
     -f lavfi -i "testsrc2=size=320x180:rate=8:duration=4" \
@@ -1333,7 +1507,7 @@ PY
 case_b2_recording_duration() {
   local dir="$TMPDIR_TEST/b2" rc=0
   mkdir -p "$dir"
-  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then fail "ffmpeg/ffprobe required for the real MP4 tests"; return; fi
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then skip "ffmpeg/ffprobe not installed"; return; fi
   if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
     -f lavfi -i "testsrc2=size=320x180:rate=20:duration=3" \
     -f lavfi -i "sine=f=440:r=48000:d=3" \
@@ -1665,6 +1839,12 @@ echo "unexpected docker invocation: $*" >&2
 exit 99
 FAKEDOCKER4
   chmod +x "$fakebin/docker"
+  # Stubs for the other required tools, so the collision check is reached
+  # even when ffmpeg/ffprobe are absent from PATH.
+  for bin in ffmpeg ffprobe jq curl; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/$bin"
+    chmod +x "$fakebin/$bin"
+  done
   out="$(PATH="$fakebin:$PATH" bash "$SCRIPT" --prefix collideprefix --duration 60s 2>&1)" || rc=$?
   assert_eq "$rc" "2" "prefix collision exit code"
   assert_contains "$out" "already exist"
@@ -1866,6 +2046,7 @@ run_case "audio absence fails" case_audio_stream_absence
 run_case "cleanup waits before s3 delete" case_cleanup_waits_before_s3_delete
 run_case "audio timestamp gaps" case_audio_timestamp_gaps
 run_case "swap and oom rules" case_swap_oom_rules
+run_case "mp4 analysis fixtures" case_mp4_analysis_fixtures
 run_case "B1 real audio hole" case_b1_real_audio_hole
 run_case "B3 duplicate frames" case_b3_duplicate_frames_real
 run_case "B2 recording duration" case_b2_recording_duration
@@ -1878,5 +2059,5 @@ run_case "collect loadtest exit codes" case_collect_loadtest
 run_case "wait for room participants" case_wait_for_room
 run_case "screen share fps follows recording fps" case_screen_share_fps
 
-echo "measure_recording_test: ${passed} passed, ${failures} failed"
+echo "measure_recording_test: ${passed} passed, ${skipped} skipped, ${failures} failed"
 [ "$failures" -eq 0 ]
