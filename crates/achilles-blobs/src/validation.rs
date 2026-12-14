@@ -20,6 +20,24 @@ pub(crate) struct ValidatedNewBlob {
     pub sha256_hex: String,
 }
 
+/// `Content-Disposition` mode used for presigned download URLs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentDisposition {
+    Inline,
+    Attachment,
+}
+
+impl ContentDisposition {
+    /// Returns the HTTP `Content-Disposition` disposition type string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inline => "inline",
+            Self::Attachment => "attachment",
+        }
+    }
+}
+
 /// Validates every field of `input` at once (returning `BlobError::Invalid` if any field fails),
 /// then checks `size_bytes <= max_size_bytes` (returning `BlobError::TooLarge`).
 pub(crate) fn validate_new_blob(
@@ -28,35 +46,21 @@ pub(crate) fn validate_new_blob(
 ) -> Result<ValidatedNewBlob, BlobError> {
     let mut errors = Vec::new();
 
-    let filename = input.filename.trim().to_owned();
-    let char_count = filename.chars().count();
-    if char_count == 0 {
-        errors.push(field_error("/filename", "required", "Must not be empty."));
-    } else if char_count > MAX_FILENAME_CHARS {
-        errors.push(field_error(
-            "/filename",
-            "too_long",
-            "Must be at most 255 characters.",
-        ));
-    } else if filename
-        .chars()
-        .any(|c| c == '/' || c == '\\' || c.is_control())
-    {
-        errors.push(field_error(
-            "/filename",
-            "invalid_format",
-            "Must not contain slashes or control characters.",
-        ));
-    }
+    let filename = match validate_filename(&input.filename) {
+        Ok(name) => Some(name),
+        Err(err) => {
+            errors.push(err);
+            None
+        }
+    };
 
-    let content_type = input.content_type.to_ascii_lowercase();
-    if !is_valid_content_type(&content_type) {
-        errors.push(field_error(
-            "/contentType",
-            "invalid_format",
-            "Must be a valid media type such as application/pdf.",
-        ));
-    }
+    let content_type = match validate_content_type(&input.content_type) {
+        Ok(ct) => Some(ct),
+        Err(err) => {
+            errors.push(err);
+            None
+        }
+    };
 
     if input.size_bytes < 1 {
         errors.push(field_error(
@@ -88,17 +92,55 @@ pub(crate) fn validate_new_blob(
     let sha256_hex = hex::encode(sha256_bytes);
 
     Ok(ValidatedNewBlob {
-        filename,
-        content_type,
+        filename: filename.unwrap_or_default(),
+        content_type: content_type.unwrap_or_default(),
         size_bytes: input.size_bytes,
         sha256_bytes,
         sha256_hex,
     })
 }
 
-/// Formats `Content-Disposition` with an ASCII fallback and RFC 5987 UTF-8 filename.
+pub(crate) fn validate_filename(raw: &str) -> Result<String, FieldError> {
+    let filename = raw.trim().to_owned();
+    let char_count = filename.chars().count();
+    if char_count == 0 {
+        Err(field_error("/filename", "required", "Must not be empty."))
+    } else if char_count > MAX_FILENAME_CHARS {
+        Err(field_error(
+            "/filename",
+            "too_long",
+            "Must be at most 255 characters.",
+        ))
+    } else if filename
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c.is_control())
+    {
+        Err(field_error(
+            "/filename",
+            "invalid_format",
+            "Must not contain slashes or control characters.",
+        ))
+    } else {
+        Ok(filename)
+    }
+}
+
+pub(crate) fn validate_content_type(raw: &str) -> Result<String, FieldError> {
+    let content_type = raw.to_ascii_lowercase();
+    if is_valid_content_type(&content_type) {
+        Ok(content_type)
+    } else {
+        Err(field_error(
+            "/contentType",
+            "invalid_format",
+            "Must be a valid media type such as application/pdf.",
+        ))
+    }
+}
+
+/// Formats `Content-Disposition` with `disposition`, an ASCII fallback, and RFC 5987 UTF-8 filename.
 #[must_use]
-pub fn content_disposition(filename: &str) -> String {
+pub fn content_disposition_for(disposition: ContentDisposition, filename: &str) -> String {
     let mut fallback = String::with_capacity(filename.len());
     for ch in filename.chars() {
         if is_fallback_char(ch) {
@@ -117,7 +159,14 @@ pub fn content_disposition(filename: &str) -> String {
         }
     }
 
-    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{pct}")
+    let kind = disposition.as_str();
+    format!("{kind}; filename=\"{fallback}\"; filename*=UTF-8''{pct}")
+}
+
+/// Formats `Content-Disposition` (`attachment`) with an ASCII fallback and RFC 5987 UTF-8 filename.
+#[must_use]
+pub fn content_disposition(filename: &str) -> String {
+    content_disposition_for(ContentDisposition::Attachment, filename)
 }
 
 pub(crate) fn field_error(field: &str, code: &str, message: &str) -> FieldError {
@@ -379,5 +428,11 @@ mod tests {
             content_disposition("a  b.pdf"),
             "attachment; filename=\"a  b.pdf\"; filename*=UTF-8''a%20%20b.pdf"
         );
+        assert_eq!(
+            content_disposition_for(ContentDisposition::Inline, "Q4 \"Board\" résumé (1).mp4"),
+            "inline; filename=\"Q4 _Board_ r_sum_ _1_.mp4\"; filename*=UTF-8''Q4%20%22Board%22%20r%C3%A9sum%C3%A9%20%281%29.mp4"
+        );
+        assert_eq!(ContentDisposition::Inline.as_str(), "inline");
+        assert_eq!(ContentDisposition::Attachment.as_str(), "attachment");
     }
 }

@@ -7,6 +7,8 @@
 mod create_ready;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "postgres/server_object.rs"]
+mod server_object;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -15,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_blobs::{
-    BlobError, BlobService, BlobStatus, BoxFuture, Caller, NewBlob, ObjectStore, S3ObjectStore,
+    BlobError, BlobService, BlobStatus, BoxFuture, Caller, ContentDisposition, ListedObject,
+    ListedPage, MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject, ObjectStore, S3ObjectStore,
     StoreError, VerifiedObject, content_disposition, staging_key,
 };
 use achilles_core::error::ApiError;
@@ -55,6 +58,8 @@ struct FakeState {
     fail_delete: Option<StoreError>,
     copy_delay: Duration,
     copy_barrier: Option<Arc<Barrier>>,
+    read_pause: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    simulated_lengths: HashMap<String, u64>,
     /// Inserted as a ready row during the next `put`, so a racing writer's row is in place first.
     put_race: Option<RaceRow>,
 }
@@ -88,6 +93,21 @@ impl FakeStore {
 
     fn arm_put_race(&self, race: RaceRow) {
         self.state.lock().unwrap().put_race = Some(race);
+    }
+
+    fn arm_read_pause(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        self.state.lock().unwrap().read_pause = Some((Arc::clone(&entered), Arc::clone(&release)));
+        (entered, release)
+    }
+
+    fn set_simulated_length(&self, key: &str, length: u64) {
+        self.state
+            .lock()
+            .unwrap()
+            .simulated_lengths
+            .insert(key.to_owned(), length);
     }
 
     fn keys(&self) -> Vec<String> {
@@ -197,24 +217,67 @@ impl ObjectStore for FakeStore {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
         Box::pin(async move {
-            let mut g = self.state.lock().unwrap();
-            g.read_calls += 1;
+            let pause = {
+                let mut g = self.state.lock().unwrap();
+                g.read_calls += 1;
+                g.read_pause.take()
+            };
+            if let Some((entered, release)) = pause {
+                entered.notify_one();
+                release.notified().await;
+            }
+            let g = self.state.lock().unwrap();
             if let Some(err) = g.fail_read.clone() {
                 return Err(err);
             }
             let Some(obj) = g.objects.get(key) else {
                 return Err(StoreError::Missing);
             };
-            let limit = usize::try_from(max_bytes.saturating_add(1)).unwrap_or(usize::MAX);
+            let simulated = g.simulated_lengths.get(key).copied();
+            let cap_u64 = max_bytes.saturating_add(1);
+            let limit = usize::try_from(cap_u64).unwrap_or(usize::MAX);
             let taken = &obj.bytes[..obj.bytes.len().min(limit)];
             let digest: [u8; 32] = Sha256::digest(taken).into();
+            let length = match simulated {
+                Some(sim_len) => sim_len.min(cap_u64),
+                None => taken.len() as u64,
+            };
             Ok(VerifiedObject {
-                length: taken.len() as u64,
+                length,
                 sha256: digest,
                 prefix: taken[..taken.len().min(achilles_blobs::sniff::SNIFF_PREFIX_BYTES)]
                     .to_vec(),
                 content_type: obj.content_type.clone(),
                 content_disposition: obj.content_disposition.clone(),
+            })
+        })
+    }
+
+    fn list_prefix<'a>(
+        &'a self,
+        prefix: &'a str,
+        _continuation_token: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ListedPage, StoreError>> {
+        Box::pin(async move {
+            let g = self.state.lock().unwrap();
+            let mut objects: Vec<ListedObject> = g
+                .objects
+                .iter()
+                .filter(|(k, _)| k.starts_with(prefix))
+                .map(|(k, v)| ListedObject {
+                    key: k.clone(),
+                    last_modified_ms: 0,
+                    size: g
+                        .simulated_lengths
+                        .get(k)
+                        .copied()
+                        .unwrap_or(v.bytes.len() as u64),
+                })
+                .collect();
+            objects.sort_by(|a, b| a.key.cmp(&b.key));
+            Ok(ListedPage {
+                objects,
+                next_continuation_token: None,
             })
         })
     }
