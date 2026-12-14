@@ -1,5 +1,13 @@
-import type { ConnectionState, DisconnectReason, Room, Track } from 'livekit-client';
+import type { Track } from 'livekit-client';
 import { requireDeviceSwitched, toDeviceOptions } from './deviceOptions';
+import {
+  isRecorderParticipant,
+  mapConnectionState,
+  mapDisconnectReason,
+  mapTrackSource,
+  participantState,
+  resolveUserId,
+} from './livekitHelpers';
 import {
   MEDIA_TOPICS,
   MEETING_REACTIONS,
@@ -13,12 +21,9 @@ import {
   type MediaTrackSource,
   type MeetingReaction,
 } from './mediaSession';
-import { createConnectionQualityTracker, type ShownConnectionQuality } from './connectionQuality';
+import { createConnectionQualityTracker } from './connectionQuality';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { createPresenceHints, PRESENCE_TTL_MS } from './roomPresence';
-
-type LiveKitModule = typeof import('livekit-client');
-type AnyParticipant = Room['localParticipant'] | NonNullable<ReturnType<Room['remoteParticipants']['get']>>;
 
 const REACTION_TTL_MS = 4000;
 const MAX_REACTIONS = 20;
@@ -27,95 +32,6 @@ const LEAVE_GOODBYE_BUDGET_MS = 450;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-function resolveUserId(identity: string, metadata?: string): string {
-  if (metadata) {
-    try {
-      const parsed = JSON.parse(metadata) as { userId?: unknown };
-      if (typeof parsed.userId === 'string' && parsed.userId.length > 0) {
-        return parsed.userId;
-      }
-    } catch {
-      // Ignore malformed participant metadata and fall back to identity.
-    }
-  }
-  return identity;
-}
-
-function mapConnectionState(lk: LiveKitModule, state: ConnectionState): MediaConnectionState {
-  switch (state) {
-    case lk.ConnectionState.Connected:
-      return 'connected';
-    case lk.ConnectionState.Connecting:
-      return 'connecting';
-    case lk.ConnectionState.Reconnecting:
-    case lk.ConnectionState.SignalReconnecting:
-      return 'reconnecting';
-    case lk.ConnectionState.Disconnected:
-      return 'disconnected';
-  }
-}
-
-function mapDisconnectReason(
-  lk: LiveKitModule,
-  reason: DisconnectReason | undefined,
-  leftByUser: boolean
-): MediaDisconnectReason {
-  if (leftByUser || reason === lk.DisconnectReason.CLIENT_INITIATED) {
-    return 'left';
-  }
-  switch (reason) {
-    case lk.DisconnectReason.PARTICIPANT_REMOVED:
-      return 'removed';
-    case lk.DisconnectReason.ROOM_DELETED:
-      return 'room_closed';
-    case lk.DisconnectReason.SIGNAL_CLOSE:
-    case lk.DisconnectReason.STATE_MISMATCH:
-    case lk.DisconnectReason.JOIN_FAILURE:
-    case lk.DisconnectReason.SERVER_SHUTDOWN:
-      return 'network';
-    default:
-      return 'unknown';
-  }
-}
-
-function mapTrackSource(lk: LiveKitModule, source: MediaTrackSource): Track.Source {
-  switch (source) {
-    case 'camera':
-      return lk.Track.Source.Camera;
-    case 'microphone':
-      return lk.Track.Source.Microphone;
-    case 'screen_share':
-      return lk.Track.Source.ScreenShare;
-    case 'screen_share_audio':
-      return lk.Track.Source.ScreenShareAudio;
-  }
-}
-
-function participantState(
-  lk: LiveKitModule,
-  p: AnyParticipant,
-  isLocal: boolean,
-  userId: string,
-  activeSpeakers: Set<string>,
-  handRaisedByIdentity: Set<string>,
-  connectionQuality: ShownConnectionQuality | undefined
-): MediaParticipantState {
-  const micOn = Boolean(p.isMicrophoneEnabled);
-  return {
-    identity: p.identity,
-    userId,
-    isLocal,
-    micOn,
-    cameraOn: Boolean(p.isCameraEnabled),
-    screenSharing: Boolean(p.isScreenShareEnabled),
-    screenShareAudioOn: Boolean(p.getTrackPublication(lk.Track.Source.ScreenShareAudio)?.track),
-    // Shared-screen sound must not light the speaking ring or move focus: speaking needs the mic.
-    isSpeaking: micOn && (activeSpeakers.has(p.identity) || Boolean(p.isSpeaking)),
-    handRaised: handRaisedByIdentity.has(p.identity),
-    connectionQuality,
-  };
-}
 
 export function createLiveKitAdapter(): MediaSessionAdapter {
   return {
@@ -139,6 +55,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let localMicMuted = !options.micOn;
       let leaving = false;
       let leftByUser = false;
+      let isRecording = Boolean(room.isRecording);
+      let reconnectEpoch = 0;
 
       function buildSnapshot(): MediaSessionSnapshot {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
@@ -154,6 +72,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           ),
         ];
         for (const remote of room.remoteParticipants.values()) {
+          if (isRecorderParticipant(lk, remote)) continue;
           if (presence.hasLeft(remote.identity)) continue;
           participants.push(
             participantState(
@@ -171,6 +90,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         // already in the room: the connected row wins.
         const knownUserIds = new Set(participants.map((p) => p.userId));
         for (const hint of presence.liveAnnounced()) {
+          if (hint.identity.startsWith('EG_')) continue;
           if (room.remoteParticipants.has(hint.identity) || knownUserIds.has(hint.userId)) continue;
           participants.push({
             identity: hint.identity,
@@ -191,6 +111,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           reactions: [...reactions],
           mutedByHost,
           disconnectReason,
+          isRecording,
+          reconnectEpoch,
         };
       }
 
@@ -275,7 +197,16 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       });
 
+      const recordingStatusEvent = (lk.RoomEvent as Partial<typeof lk.RoomEvent>).RecordingStatusChanged;
+      if (recordingStatusEvent) {
+        room.on(recordingStatusEvent, (recording: boolean) => {
+          isRecording = Boolean(recording);
+          emit();
+        });
+      }
+
       room.on(lk.RoomEvent.ParticipantConnected, (participant) => {
+        if (isRecorderParticipant(lk, participant)) return;
         qualityTracker.clear(participant.identity);
         // The server's own update supersedes both hints; a rejoined guest whose joined packet was
         // lost must not stay hidden behind a stale left mark for the rest of its ttl.
@@ -296,6 +227,20 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       });
 
+      const disableUnconsentedTracksOnReconnect = async (): Promise<void> => {
+        localMicMuted = true;
+        localMicToggleDepth += 1;
+        try {
+          await room.localParticipant.setMicrophoneEnabled(false);
+        } catch { /* ignore */ } finally {
+          localMicToggleDepth -= 1;
+        }
+        try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
+        try { await room.localParticipant.setScreenShareEnabled(false); } catch { /* ignore */ }
+        reconnectEpoch += 1;
+        emit();
+      };
+
       room.on(lk.RoomEvent.Reconnected, () => {
         qualityTracker.clearAll();
         if (handRaisedByIdentity.has(options.identity)) {
@@ -307,10 +252,17 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             })
             .catch(() => {});
         }
+        isRecording = Boolean(room.isRecording);
+        if (isRecording && options.isRecordingConsented && !options.isRecordingConsented()) {
+          void disableUnconsentedTracksOnReconnect();
+          return;
+        }
+        reconnectEpoch += 1;
         emit();
       });
 
       room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
+        if (isRecorderParticipant(lk, participant)) return;
         qualityTracker.clear(participant.identity);
         presence.forget(participant.identity);
         clearPresenceTimer(announcedTimers, participant.identity);
@@ -385,11 +337,18 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       room.on(
         lk.RoomEvent.DataReceived,
         (payload, participant, _kind, topic, _encryptionType, participantIdentity) => {
+          if (participant && isRecorderParticipant(lk, participant)) return;
           if (topic === MEDIA_TOPICS.presence) {
             // The sender may not be in remoteParticipants yet, when participant is undefined but
             // the asserted identity still arrives as the sixth argument.
             const senderIdentity = participant?.identity ?? participantIdentity;
             if (!senderIdentity || senderIdentity === room.localParticipant.identity) return;
+            if (
+              senderIdentity.startsWith('EG_') ||
+              isRecorderParticipant(lk, room.remoteParticipants.get(senderIdentity))
+            ) {
+              return;
+            }
             let parsed: unknown;
             try {
               parsed = JSON.parse(decoder.decode(payload));
@@ -464,6 +423,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       await room.connect(options.serverUrl, options.token);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
+      isRecording = Boolean(room.isRecording);
 
       // Announce before enabling devices: a guest with both off would otherwise reach the host
       // only on the server's 3 s batched update. Fire and forget so a slow send cannot delay tracks.
@@ -477,9 +437,14 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       // A refused or missing device must not cost the join: the user stays in with it off, and the
       // snapshot shows it off, which the UI turns into a notice.
-      await room.localParticipant.setMicrophoneEnabled(options.micOn).catch(() => undefined);
-      await room.localParticipant.setCameraEnabled(options.cameraOn).catch(() => undefined);
-      emit();
+      if (options.suppressAutoPublishIfRecording && isRecording) {
+        localMicMuted = true;
+        emit();
+      } else {
+        await room.localParticipant.setMicrophoneEnabled(options.micOn).catch(() => undefined);
+        await room.localParticipant.setCameraEnabled(options.cameraOn).catch(() => undefined);
+        emit();
+      }
 
       return {
         getSnapshot: () => snapshot,
