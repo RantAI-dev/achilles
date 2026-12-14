@@ -56,6 +56,7 @@ function remoteParticipant(userId: string): MediaParticipantState {
     micOn: true,
     cameraOn: false,
     screenSharing: false,
+    screenShareAudioOn: false,
     isSpeaking: false,
     handRaised: false,
   };
@@ -89,6 +90,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
           micOn: options.micOn,
           cameraOn: options.cameraOn,
           screenSharing: false,
+          screenShareAudioOn: false,
           isSpeaking: false,
           handRaised: false,
         },

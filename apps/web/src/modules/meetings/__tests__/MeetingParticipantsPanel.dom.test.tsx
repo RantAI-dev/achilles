@@ -124,7 +124,11 @@ describe('MeetingParticipantsPanel roster status', () => {
   });
 });
 
-function roomSnapshot(connection: MediaConnectionState, userIds: string[]): MediaSessionSnapshot {
+function roomSnapshot(
+  connection: MediaConnectionState,
+  userIds: string[],
+  qualityByUserId: Record<string, 'poor' | 'lost'> = {}
+): MediaSessionSnapshot {
   return {
     connection,
     participants: userIds.map((userId, i) => ({
@@ -134,8 +138,10 @@ function roomSnapshot(connection: MediaConnectionState, userIds: string[]): Medi
       micOn: false,
       cameraOn: false,
       screenSharing: false,
+      screenShareAudioOn: false,
       isSpeaking: false,
       handRaised: false,
+      connectionQuality: qualityByUserId[userId],
     })),
     reactions: [],
     mutedByHost: false,
@@ -176,5 +182,35 @@ describe('MeetingParticipantsPanel presence', () => {
   it('uses the meeting detail while the host\'s room is not connected', () => {
     panel(meeting(), { isHost: true, snapshot: roomSnapshot('reconnecting', [ALEX_ID, JORDAN_ID]) });
     expect(statusOf(jordan)).toBe('Invited');
+  });
+});
+
+describe('MeetingParticipantsPanel connection quality', () => {
+  const jordan = getUserById(JORDAN_ID).name;
+
+  it('shows a poor connection mark for another person in their row, quietly', () => {
+    panel(meeting(), {
+      isHost: true,
+      snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID], { [JORDAN_ID]: 'poor' }),
+    });
+    const badge = screen.getByLabelText('Poor connection');
+    expect(badge).toBeTruthy();
+    expect(badge.getAttribute('aria-live')).toBeNull();
+  });
+
+  it('shows your own lost connection in your row, announced politely', () => {
+    panel(meeting(), {
+      isHost: true,
+      snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID], { [ALEX_ID]: 'lost' }),
+    });
+    const badge = screen.getByLabelText('Connection lost');
+    expect(badge.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('shows no mark when no connection quality is reported', () => {
+    panel(meeting(), { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]) });
+    expect(screen.queryByLabelText('Poor connection')).toBeNull();
+    expect(screen.queryByLabelText('Your connection is poor')).toBeNull();
+    expect(screen.queryByText(jordan, { exact: false })).toBeTruthy();
   });
 });

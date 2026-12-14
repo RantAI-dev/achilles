@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import type { MediaSession } from '../../../api/media/mediaSession';
+import type { MediaSession, MediaTrackSource } from '../../../api/media/mediaSession';
 
 /**
- * Plays every remote microphone. The owner of the session renders it once, outside StageView and
- * any portal, so audio does not remount or play twice when the layout or the mode changes.
+ * Plays every remote microphone and every remote shared-screen sound, each in its own element,
+ * so shared sound plays even while that person's microphone is off, and muting a microphone
+ * never touches it. The local user's own tracks never play here. The owner of the session
+ * renders it once, outside StageView and any portal, so audio does not remount or play twice
+ * when the layout or the mode changes. Meetings and calls both render it.
  */
 export const StageAudio: React.FC<{ session: MediaSession | null }> = ({ session }) => {
   const subscribe = useCallback((listener: () => void) => (session ? session.subscribe(listener) : () => {}), [session]);
@@ -13,20 +16,29 @@ export const StageAudio: React.FC<{ session: MediaSession | null }> = ({ session
   return (
     <>
       {snapshot.participants
-        .filter((p) => !p.isLocal && p.micOn)
+        .filter((p) => !p.isLocal)
         .map((p) => (
-          <RemoteAudio key={p.identity} identity={p.identity} session={session} />
+          <React.Fragment key={p.identity}>
+            {p.micOn && <RemoteAudio identity={p.identity} source="microphone" session={session} />}
+            {p.screenShareAudioOn && (
+              <RemoteAudio identity={p.identity} source="screen_share_audio" session={session} />
+            )}
+          </React.Fragment>
         ))}
     </>
   );
 };
 
-const RemoteAudio: React.FC<{ identity: string; session: MediaSession }> = ({ identity, session }) => {
+const RemoteAudio: React.FC<{ identity: string; source: MediaTrackSource; session: MediaSession }> = ({
+  identity,
+  source,
+  session,
+}) => {
   const ref = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    return session.attach(identity, 'microphone', el);
-  }, [identity, session]);
+    return session.attach(identity, source, el);
+  }, [identity, session, source]);
   return <audio ref={ref} autoPlay />;
 };
