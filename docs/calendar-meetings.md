@@ -351,7 +351,7 @@ Who reads:
   time the person connected, because `connected_at` is cleared when they leave.
 - Removed from the event: the records go with the participant row and the meeting answers 404. A person added
   again starts with nothing from before.
-- A deactivated member reads nothing and gets no frame.
+- A deactivated member reads nothing and gets no message frame.
 - A call (`kind = 'call'`) counts sessions and records nobody. Its text goes to the call's conversation.
 
 Writing the records:
@@ -377,7 +377,7 @@ Delivery:
 - Message text is in `meeting_messages` and in frames and responses only, never in a log line or an audit row.
 
 Routes and the chat switch:
-- `POST /v1/meetings/{id}/messages` requires `Idempotency-Key` and `{ "body": string }` (trimmed, 1 to 4,000 chars, no control chars besides newline and tab) and answers 201 with `{ id, meetingId, sessionNumber, seq, senderId, body, createdAt }`. Checks run in order: 503 `unavailable`, 401, 400 malformed id, 404 non-participant / 409 `conflict` on a call, 415 / 400 body and key, 409 `meeting_rejected`, idempotency replay (201, or 409 `conflict` on another text, also when ended, idle, or the switch is off), 409 `meeting_ended` / 409 `meeting_not_live`, 409 `meeting_not_admitted`, 409 `meeting_chat_disabled` (the host bypasses the lobby and switch checks; the caller need not be connected).
+- `POST /v1/meetings/{id}/messages` requires `Idempotency-Key` and `{ "body": string }` (trimmed, 1 to 4,000 chars, no control chars besides newline and tab) and answers 201 with `{ id, meetingId, sessionNumber, seq, senderId, body, createdAt }`. Checks run in order: 401, 503 `unavailable`, 400 malformed id, 404 non-participant / 409 `conflict` on a call, 415 / 400 body and key, 409 `meeting_rejected`, idempotency replay (201, or 409 `conflict` on another text, also when ended, idle, or the switch is off), 409 `meeting_ended` / 409 `meeting_not_live`, 409 `meeting_not_admitted`, 409 `meeting_chat_disabled` (the host bypasses the lobby and switch checks; the caller need not be connected).
 - `GET /v1/meetings/{id}/messages` takes `limit` (default 50, max 100) and at most one of `cursor`, `afterSeq`, `beforeSeq`, returning `{ "data": [...], "nextCursor": ... }` ascending by `seq` (default newest page, walking back) filtered to the sessions the caller may read. It works between sessions, after the end, and while the switch is off, returning an empty page when the caller may read no session.
 - `PATCH /v1/meetings/{id}` accepts `isChatEnabled` (boolean; `null` is rejected). A change writes one `meeting.chat_setting_changed` audit row (`{ "isChatEnabled": ... }`) and one targeted `meeting.settings_changed` frame (`{ "meetingId", "isChatEnabled" }`) per participant row; sending the current value is a no-op. Meeting summaries and details carry `isChatEnabled` next to `isLocked` (default `true`; calls carry `true`).
 - Error codes: `meeting_not_live` (409) and `meeting_chat_disabled` (409).
