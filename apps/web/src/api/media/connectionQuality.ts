@@ -2,7 +2,9 @@
  * Settles raw per-participant connection quality into the mark the stage may show.
  * LiveKit reports excellent, good, poor, lost and unknown, often in short bursts, so:
  * - `lost` shows at once;
- * - `poor` shows only after it held for 3 s without a break;
+ * - `poor` shows only after it held for 3 s without a break, except straight after
+ *   `lost`: a poor report then means the person is connected again, so the mark
+ *   leaves `lost` and shows `poor` at once instead of holding `lost` for ever;
  * - a shown mark clears only after 5 s of good or excellent.
  * Repeated reports of the same state do not restart its timer: quality updates arrive
  * periodically, so restarting would postpone the mark forever. A different state ends the
@@ -19,6 +21,8 @@ export interface RecorderLikeParticipant {
   /** LiveKit ParticipantKind: the numeric EGRESS value, or its name. */
   kind?: string | number;
   hidden?: boolean;
+  /** The real client's permission flags; there is no top-level `hidden` on a participant. */
+  permissions?: { hidden?: boolean; recorder?: boolean };
 }
 
 /** True for recorders: egress kind, hidden, or an `EG_` identity. `egressKind` is the client's EGRESS value. */
@@ -29,6 +33,8 @@ export function isRecorderParticipant(
   return (
     participant.identity.startsWith('EG_') ||
     participant.hidden === true ||
+    participant.permissions?.hidden === true ||
+    participant.permissions?.recorder === true ||
     (egressKind !== undefined && participant.kind === egressKind) ||
     participant.kind === 'EGRESS' ||
     participant.kind === 2
@@ -51,10 +57,17 @@ export interface ConnectionQualityTracker {
   clear(identity: string): void;
   /** Ends every timer and mark. Call on disconnect and reconnect, so no stale mark survives. */
   clearAll(): void;
+  /**
+   * Ends every timer and mark for good and ignores every later report. Call at the start
+   * of `leave()`, so a late event during the goodbye flush cannot emit. A session that can
+   * connect again after a disconnect must `clearAll` instead of disposing.
+   */
+  dispose(): void;
 }
 
 export function createConnectionQualityTracker(onChange: () => void): ConnectionQualityTracker {
   const states = new Map<string, IdentityState>();
+  let disposed = false;
 
   function stateFor(identity: string): IdentityState {
     let state = states.get(identity);
@@ -79,7 +92,7 @@ export function createConnectionQualityTracker(onChange: () => void): Connection
   }
 
   function observe(identity: string, quality: string, ignored = false): void {
-    if (ignored) return;
+    if (ignored || disposed) return;
     const state = stateFor(identity);
     if (quality === 'lost') {
       cancel(state, 'poorTimer');
@@ -89,8 +102,13 @@ export function createConnectionQualityTracker(onChange: () => void): Connection
     }
     if (quality === 'poor') {
       cancel(state, 'clearTimer');
-      // Lost is worse than poor and stays until good quality clears it.
-      if (state.shown === 'lost' || state.shown === 'poor' || state.poorTimer) return;
+      if (state.shown === 'poor' || state.poorTimer) return;
+      // Poor after lost: the person is connected again, so leave `lost` now rather than
+      // holding it until good quality (which may not come) clears it.
+      if (state.shown === 'lost') {
+        setShown(state, 'poor');
+        return;
+      }
       state.poorTimer = setTimeout(() => {
         state.poorTimer = null;
         setShown(state, 'poor');
@@ -125,10 +143,12 @@ export function createConnectionQualityTracker(onChange: () => void): Connection
     },
     get: (identity) => states.get(identity)?.shown,
     clear(identity) {
+      if (disposed) return;
       const state = states.get(identity);
       if (state) drop(identity, state);
     },
     clearAll() {
+      if (disposed) return;
       let dropped = false;
       for (const [identity, state] of [...states]) {
         cancel(state, 'poorTimer');
@@ -136,6 +156,18 @@ export function createConnectionQualityTracker(onChange: () => void): Connection
         if (state.shown) dropped = true;
         states.delete(identity);
       }
+      if (dropped) onChange();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      let dropped = false;
+      for (const state of states.values()) {
+        cancel(state, 'poorTimer');
+        cancel(state, 'clearTimer');
+        if (state.shown) dropped = true;
+      }
+      states.clear();
       if (dropped) onChange();
     },
   };
