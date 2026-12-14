@@ -20,11 +20,17 @@ export interface MeetingRosterSource {
   onHostAction(meetingId: string, listener: (e: HostActionEvent) => void): () => void;
   /** Optional: a roster that can change while the stage is open calls `listener` on each change. */
   onRosterChange?(meetingId: string, listener: () => void): () => void;
+  /** Optional: whether the meeting is recording right now. */
+  isRecording?(meetingId: string): boolean;
+  /** Optional: called with the new flag whenever recording starts or stops holding the lock. */
+  onRecordingChange?(meetingId: string, listener: (isRecording: boolean) => void): () => void;
 }
 
 export interface FixtureRosterSource extends MeetingRosterSource {
   emitHostAction(meetingId: string, event: HostActionEvent): void;
   emitRosterChange(meetingId: string): void;
+  emitRecordingChange(meetingId: string): void;
+  setRecording(meetingId: string, isRecording: boolean): void;
   isConnected(meetingId: string, userId: string): boolean;
 }
 
@@ -33,6 +39,8 @@ const userNamesById = new Map(usersFixture.map((u) => [u.id, u.name]));
 export function createFixtureRosterSource(): FixtureRosterSource {
   const listeners = new Map<string, Set<(e: HostActionEvent) => void>>();
   const rosterListeners = new Map<string, Set<() => void>>();
+  const recordingListeners = new Map<string, Set<(isRecording: boolean) => void>>();
+  const recordingByMeeting = new Map<string, boolean>();
   const connectedUsers = new Map<string, Set<string>>();
 
   return {
@@ -101,6 +109,39 @@ export function createFixtureRosterSource(): FixtureRosterSource {
         listener();
       }
     },
+    isRecording(meetingId: string): boolean {
+      return recordingByMeeting.get(meetingId) ?? false;
+    },
+    onRecordingChange(meetingId: string, listener: (isRecording: boolean) => void): () => void {
+      let set = recordingListeners.get(meetingId);
+      if (!set) {
+        set = new Set();
+        recordingListeners.set(meetingId, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) {
+          recordingListeners.delete(meetingId);
+        }
+      };
+    },
+    emitRecordingChange(meetingId: string): void {
+      const set = recordingListeners.get(meetingId);
+      if (!set) return;
+      const isRecording = recordingByMeeting.get(meetingId) ?? false;
+      for (const listener of [...set]) {
+        listener(isRecording);
+      }
+    },
+    setRecording(meetingId: string, isRecording: boolean): void {
+      recordingByMeeting.set(meetingId, isRecording);
+      const set = recordingListeners.get(meetingId);
+      if (!set) return;
+      for (const listener of [...set]) {
+        listener(isRecording);
+      }
+    },
   };
 }
 
@@ -120,5 +161,7 @@ export function createStoreRosterSource(store: DemoStore): MeetingRosterSource {
     markConnected: (meetingId, userId, connected) => store.meetings.markConnected(meetingId, userId, connected),
     onHostAction: (meetingId, listener) => store.meetings.onHostAction(meetingId, listener),
     onRosterChange: (meetingId, listener) => store.meetings.onRosterChange(meetingId, listener),
+    isRecording: (meetingId) => store.meetings.activeRecordingForMeeting(meetingId) !== null,
+    onRecordingChange: (meetingId, listener) => store.meetings.onRecordingChange(meetingId, listener),
   };
 }

@@ -1,9 +1,16 @@
+import type { ActiveRecordingResponse, RecordingEndReason, RecordingStatus } from '../api/recordingContractStandIn';
 import type { components } from '../api/schema.gen';
 import meetingsFixture from './fixtures/meetings.json';
 import { syncRunningSession } from './meetingSessions';
-import { publishMeetingRosterChangedToAll, publishMeetingStatusChanged } from './meetingStatusEvents';
+import {
+  publishMeetingRecordingChanged,
+  publishMeetingRecordingReady,
+  publishMeetingRosterChangedToAll,
+  publishMeetingStatusChanged,
+} from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
+import { attachSampleRecordingBlob, seedSampleRecording } from './handlers/meetingRecordings';
 
 export type MeetingKind = components['schemas']['MeetingKindResponse'];
 export type MeetingStatus = components['schemas']['MeetingStatusResponse'];
@@ -69,6 +76,31 @@ export interface MeetingRecord {
 
 export type MeetingMessageRecord = components['schemas']['MeetingMessageResponse'];
 
+export const RECORDING_ORG_QUOTA_BYTES = 53_687_091_200;
+const SEED_RECORDING_MEETING_ID = '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01';
+const ACTIVE_RECORDING_STATUSES = new Set<RecordingStatus>(['starting', 'recording', 'stopping']);
+
+export interface MeetingRecordingRecord {
+  id: string;
+  orgId: string;
+  meetingId: string;
+  sessionNumber: number;
+  status: RecordingStatus;
+  startedBy: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  endReason: RecordingEndReason | null;
+  durationSeconds: number | null;
+  sizeBytes: number | null;
+  contentType: 'video/mp4';
+  blobId: string | null;
+  createdAt: string;
+  createdOrder: number;
+  updatedAt: string;
+  /** Internal: started in a browser session, so close/stop progress to a playable ready file. */
+  browserOrigin?: boolean;
+}
+
 export interface MeetingIdempotencyRecord {
   storedBody: string;
   message: MeetingMessageRecord;
@@ -82,11 +114,20 @@ export class MeetingsStore {
   private messageIdempotency = new Map<string, MeetingIdempotencyRecord>();
   private hostListeners = new Map<string, Set<(action: MeetingHostAction) => void>>();
   private rosterListeners = new Map<string, Set<() => void>>();
+  private recordingListeners = new Map<string, Set<(isRecording: boolean) => void>>();
   private orderSeq = 0;
+  recordingsByMeeting = new Map<string, MeetingRecordingRecord[]>();
+  /** Per-org recording quota in bytes; mutable so tests can force the storage-limit refusal. */
+  orgRecordingQuotaBytes = RECORDING_ORG_QUOTA_BYTES;
+  /** Browser progression timers for recordings; every one is cleared by `reset()`. */
+  recordingTimers = new Set<ReturnType<typeof setTimeout>>();
   /** Injected by DemoStore: publishes `meeting.status_changed` after `closeMeeting`, the one close helper. */
   statusPublisher: ((meeting: MeetingRecord) => void) | null = null;
   /** Injected by DemoStore: publishes `meeting.roster_changed` when `markConnected` flips a connection. */
   rosterPublisher: ((meeting: MeetingRecord) => void) | null = null;
+  recordingPublisher: ((meeting: MeetingRecord, recording: MeetingRecordingRecord) => void) | null = null;
+  recordingReadyPublisher: ((meeting: MeetingRecord, recording: MeetingRecordingRecord) => void) | null = null;
+  private demoStore: DemoStore | null = null;
 
   nowMs(): number {
     return Date.now();
@@ -104,6 +145,11 @@ export class MeetingsStore {
   reset(store: DemoStore): void {
     this.statusPublisher = (meeting) => publishMeetingStatusChanged(store, meeting);
     this.rosterPublisher = (meeting) => publishMeetingRosterChangedToAll(store, meeting);
+    this.recordingPublisher = (meeting, recording) => publishMeetingRecordingChanged(store, meeting, recording);
+    this.recordingReadyPublisher = (meeting, recording) => publishMeetingRecordingReady(store, meeting, recording);
+    this.demoStore = store;
+    for (const timer of this.recordingTimers) clearTimeout(timer);
+    this.recordingTimers.clear();
     this.meetings.clear();
     this.webhookEventIds.clear();
     this.messagesByMeeting.clear();
@@ -111,6 +157,9 @@ export class MeetingsStore {
     this.messageIdempotency.clear();
     this.hostListeners.clear();
     this.rosterListeners.clear();
+    this.recordingListeners.clear();
+    this.recordingsByMeeting.clear();
+    this.orgRecordingQuotaBytes = RECORDING_ORG_QUOTA_BYTES;
     this.orderSeq = 0;
     this.seedFixtures(store);
   }
@@ -203,6 +252,9 @@ export class MeetingsStore {
         participants,
       });
     }
+    // One ready sample on the first fixture meeting, readable in session 1 by its whole roster.
+    const seedMeeting = this.meetings.get(SEED_RECORDING_MEETING_ID);
+    if (seedMeeting) this.addRecording(seedSampleRecording(store, seedMeeting));
   }
 
   findByRoomName(roomName: string): MeetingRecord | undefined {
@@ -223,6 +275,102 @@ export class MeetingsStore {
 
   findParticipantById(m: MeetingRecord, participantId: string): MeetingParticipantRecord | undefined {
     return m.participants.find((p) => p.id === participantId);
+  }
+
+  recordingsForMeeting(meetingId: string): MeetingRecordingRecord[] {
+    return this.recordingsByMeeting.get(meetingId) ?? [];
+  }
+
+  findRecording(meetingId: string, recordingId: string): MeetingRecordingRecord | undefined {
+    return this.recordingsForMeeting(meetingId).find((r) => r.id === recordingId);
+  }
+
+  findRecordingById(recordingId: string): MeetingRecordingRecord | undefined {
+    for (const list of this.recordingsByMeeting.values()) {
+      const found = list.find((r) => r.id === recordingId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  addRecording(recording: MeetingRecordingRecord): void {
+    const list = this.recordingsByMeeting.get(recording.meetingId) ?? [];
+    list.push(recording);
+    this.recordingsByMeeting.set(recording.meetingId, list);
+  }
+
+  removeRecording(meetingId: string, recordingId: string): MeetingRecordingRecord | undefined {
+    const list = this.recordingsByMeeting.get(meetingId);
+    const index = list ? list.findIndex((r) => r.id === recordingId) : -1;
+    if (!list || index < 0) return undefined;
+    return list.splice(index, 1)[0];
+  }
+
+  activeRecordingRecord(meetingId: string): MeetingRecordingRecord | undefined {
+    return this.recordingsForMeeting(meetingId).find((r) => ACTIVE_RECORDING_STATUSES.has(r.status));
+  }
+
+  activeRecordingForMeeting(meetingId: string): ActiveRecordingResponse | null {
+    if (this.meetings.get(meetingId)?.kind === 'call') return null;
+    const recording = this.activeRecordingRecord(meetingId);
+    if (!recording) return null;
+    return {
+      id: recording.id,
+      sessionNumber: recording.sessionNumber,
+      status: recording.status as ActiveRecordingResponse['status'],
+      startedBy: recording.startedBy,
+      startedAt: recording.startedAt,
+      updatedAt: recording.updatedAt,
+    };
+  }
+
+  /** The machine-wide lock: at most one meeting records at a time, in any org. */
+  anyActiveRecording(): MeetingRecordingRecord | undefined {
+    for (const list of this.recordingsByMeeting.values()) {
+      const found = list.find((r) => ACTIVE_RECORDING_STATUSES.has(r.status));
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  orgUsedRecordingBytes(orgId: string): number {
+    let total = 0;
+    for (const list of this.recordingsByMeeting.values()) {
+      for (const r of list) {
+        if (r.orgId === orgId && (r.status === 'processing' || r.status === 'ready')) total += r.sizeBytes ?? 0;
+      }
+    }
+    return total;
+  }
+
+  onRecordingChange(meetingId: string, listener: (isRecording: boolean) => void): () => void {
+    let listeners = this.recordingListeners.get(meetingId);
+    if (!listeners) {
+      listeners = new Set();
+      this.recordingListeners.set(meetingId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.recordingListeners.get(meetingId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.recordingListeners.delete(meetingId);
+    };
+  }
+
+  emitRecordingChange(meetingId: string): void {
+    const listeners = this.recordingListeners.get(meetingId);
+    if (!listeners) return;
+    const isRecording = this.activeRecordingRecord(meetingId) !== undefined;
+    for (const listener of [...listeners]) listener(isRecording);
+  }
+
+  scheduleRecordingTimer(ms: number, fn: () => void): void {
+    const timer = setTimeout(() => {
+      this.recordingTimers.delete(timer);
+      fn();
+    }, ms);
+    this.recordingTimers.add(timer);
   }
 
   /** The server's `users_in_meeting`: connected to a live meeting of this org, or to a cross-org call. */
@@ -271,6 +419,35 @@ export class MeetingsStore {
       m.endReason = reason;
       m.reapEpoch += 1;
       m.updatedAt = nowIso;
+    }
+    // An active recording ends with the meeting. `processing` releases the one-recording lock at
+    // once; a browser-started one becomes a playable ready file after a brief delay.
+    const activeRecording = this.activeRecordingRecord(m.id);
+    if (activeRecording) {
+      const startedMs = Date.parse(activeRecording.startedAt);
+      activeRecording.status = 'processing';
+      activeRecording.endReason = 'meeting_ended';
+      activeRecording.endedAt = nowIso;
+      activeRecording.durationSeconds = Number.isFinite(startedMs)
+        ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
+        : 0;
+      activeRecording.updatedAt = nowIso;
+      this.recordingPublisher?.(m, activeRecording);
+      this.emitRecordingChange(m.id);
+      if (activeRecording.browserOrigin) {
+        const recordingId = activeRecording.id;
+        this.scheduleRecordingTimer(800, () => {
+          const current = this.findRecording(m.id, recordingId);
+          const storeRef = this.demoStore;
+          if (!current || current.status !== 'processing' || !storeRef) return;
+          attachSampleRecordingBlob(storeRef, current);
+          current.status = 'ready';
+          current.updatedAt = this.nowIso();
+          this.recordingPublisher?.(m, current);
+          this.recordingReadyPublisher?.(m, current);
+          this.emitRecordingChange(m.id);
+        });
+      }
     }
     syncRunningSession(m);
     this.statusPublisher?.(m);
