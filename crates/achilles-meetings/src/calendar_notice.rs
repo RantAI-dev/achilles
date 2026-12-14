@@ -35,11 +35,13 @@ const NOTICE_RECOVERY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_SETTLE_TRIES: usize = 3;
 const NOT_STORED_RETRY_MS: i64 = 60_000;
 
-/// What a settle left for the caller to do about a `NotStored` notice.
+/// What a settle did or left for the caller to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettleOutcome {
-    /// Nothing more: the notice is done (an immediate `deliver` commits as-is).
+    /// Nothing more: the notice is done, without ending or stamping the meeting.
     Done,
+    /// This settle ended the meeting or stamped `cancelled_at` on it.
+    EndedOrStamped,
     /// The meeting is live and unlinked: the job handler schedules the same
     /// `NotStored` notice again and looks after the call closes.
     RetryNotStored,
@@ -267,7 +269,7 @@ async fn apply_settle(
                 return Ok(SettleOutcome::Done);
             }
             end_meeting_now_in_tx(conn, meeting.id, &CancelRow::from(meeting), false).await?;
-            Ok(SettleOutcome::Done)
+            Ok(SettleOutcome::EndedOrStamped)
         }
         Some(MeetingEnd::EventCancelled { last_attendee_ids }) => {
             if let Some(last_ids) = last_attendee_ids {
@@ -290,7 +292,7 @@ async fn apply_settle(
             if meeting.status == "live" {
                 // The call runs on; the stamp ends it for good at its close. On an
                 // already stamped meeting this changes nothing more.
-                sqlx::query(
+                let result = sqlx::query(
                     "UPDATE meetings \
                      SET cancelled_at = now(), updated_at = now() \
                      WHERE id = $1 AND cancelled_at IS NULL",
@@ -299,10 +301,15 @@ async fn apply_settle(
                 .execute(&mut *conn)
                 .await
                 .map_err(db_err)?;
+                if result.rows_affected() > 0 {
+                    Ok(SettleOutcome::EndedOrStamped)
+                } else {
+                    Ok(SettleOutcome::Done)
+                }
             } else {
                 end_meeting_now_in_tx(conn, meeting.id, &CancelRow::from(meeting), true).await?;
+                Ok(SettleOutcome::EndedOrStamped)
             }
-            Ok(SettleOutcome::Done)
         }
         Some(MeetingEnd::NotStored) => {
             if meeting.status == "live" {
@@ -316,7 +323,7 @@ async fn apply_settle(
                 Ok(SettleOutcome::Done)
             } else {
                 end_meeting_now_in_tx(conn, meeting.id, &CancelRow::from(meeting), false).await?;
-                Ok(SettleOutcome::Done)
+                Ok(SettleOutcome::EndedOrStamped)
             }
         }
     }

@@ -3,22 +3,22 @@
 //! concurrent passes, and skipping in-flight `NotStored` provisions.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::PgLinkedMeetingReader;
 use achilles_core::meetings::{
     BoxFuture, CalendarNotice, ConferenceError, KIND_CALENDAR_NOTICE, LeftoverMeeting,
-    LeftoverMeetingFinder, MeetingEnd, not_stored_dedupe_key,
+    LeftoverMeetingFinder, LinkedMeeting, LinkedMeetingReader, MeetingEnd, not_stored_dedupe_key,
 };
 use achilles_db::jobs::{
     JobRegistry, NewScheduledJob, recover_failed_jobs, run_due_jobs_for_org, schedule_job,
 };
 use achilles_meetings::{
     CreateMeetingInput, EndReason, MediaPlane, MeetingError, MeetingService, MeetingStatus,
-    register_calendar_notice_handler, repair_leftover_meetings_once,
-    repair_leftover_meetings_with_batch, run_leftover_repair_every,
+    register_calendar_notice_handler, repair_leftover_meetings_with_batch,
+    run_leftover_repair_every,
 };
 use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{Barrier, Notify, watch};
@@ -480,14 +480,18 @@ async fn concurrent_repair_passes_end_each_meeting_once() {
             let finder = PgTestFinder { pool: pool.clone() };
             let reader = PgLinkedMeetingReader::new();
             b.wait().await;
-            repair_leftover_meetings_once(&pool, &finder, &reader)
+            let report = repair_leftover_meetings_with_batch(&pool, &finder, &reader, 50, None)
                 .await
-                .unwrap()
+                .unwrap();
+            assert!(report.failed.is_empty());
+            report.repaired
         }));
     }
+    let mut total_repaired = 0;
     for h in handles {
-        assert!(h.await.unwrap().is_empty());
+        total_repaired += h.await.unwrap();
     }
+    assert_eq!(total_repaired, mids.len());
 
     for mid in mids {
         let status: String = sqlx::query_scalar("SELECT status FROM meetings WHERE id = $1")
@@ -775,6 +779,74 @@ async fn pass_leaves_live_meeting_to_its_failed_recoverable_link_removed_notice(
         "ended",
         "the recovered notice ends the meeting"
     );
+
+    db.finish().await;
+}
+
+/// Holds both passes after `pre_row` and before `settle_on` takes `FOR UPDATE`,
+/// so both see the meeting idle before either commits.
+struct OverlapAtFirstCalendarRead {
+    inner: PgLinkedMeetingReader,
+    barrier: Arc<Barrier>,
+    waited: AtomicBool,
+}
+
+impl LinkedMeetingReader<PgConnection> for OverlapAtFirstCalendarRead {
+    fn linked<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        calendar_event_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<LinkedMeeting>, ConferenceError>> {
+        Box::pin(async move {
+            if !self.waited.swap(true, Ordering::SeqCst) {
+                self.barrier.wait().await;
+            }
+            self.inner
+                .linked(conn, org_id, calendar_event_id, meeting_id)
+                .await
+        })
+    }
+}
+
+/// Two overlapping passes on the same leftover meeting must count one repair
+/// total, not one per pass.
+#[tokio::test]
+async fn overlapping_passes_count_each_repaired_meeting_once() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let att = insert_member(&db.pool, org, "Att", OrgRole::Member).await;
+    let _mid =
+        insert_scheduled_meeting_with_event_id(&db.pool, org, host, att, Uuid::now_v7(), "Overlap")
+            .await;
+
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let b = Arc::clone(&barrier);
+        let pool = db.pool.clone();
+        handles.push(tokio::spawn(async move {
+            let finder = PgTestFinder { pool: pool.clone() };
+            let reader = OverlapAtFirstCalendarRead {
+                inner: PgLinkedMeetingReader::new(),
+                barrier: b,
+                waited: AtomicBool::new(false),
+            };
+            let report = repair_leftover_meetings_with_batch(&pool, &finder, &reader, 50, None)
+                .await
+                .unwrap();
+            assert!(report.failed.is_empty());
+            report.repaired
+        }));
+    }
+
+    let mut total_repaired = 0;
+    for h in handles {
+        total_repaired += h.await.unwrap();
+    }
+    assert_eq!(total_repaired, 1, "one repair must be counted once");
 
     db.finish().await;
 }
