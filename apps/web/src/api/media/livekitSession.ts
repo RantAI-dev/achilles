@@ -266,15 +266,17 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.Disconnected, (reason) => {
+        // Disconnected state first (clear, not dispose: the room may connect again), so clearing emits no still-connected snapshot.
+        connection = 'disconnected';
+        disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
         presence.clear();
         qualityTracker.clearAll();
         clearPresenceTimers();
-        connection = 'disconnected';
-        disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
         emit();
       });
 
       room.on(lk.RoomEvent.ParticipantConnected, (participant) => {
+        qualityTracker.clear(participant.identity);
         // The server's own update supersedes both hints; a rejoined guest whose joined packet was
         // lost must not stay hidden behind a stale left mark for the rest of its ttl.
         presence.forgetAnnounced(participant.identity);
@@ -559,7 +561,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           if (leftByUser) return;
           leftByUser = true;
           leaving = true;
-          qualityTracker.clearAll();
+          qualityTracker.dispose();
           clearReactionTimers();
           clearPresenceTimers();
           // Say goodbye while still connected; bounded so a stuck send never blocks the leave.
