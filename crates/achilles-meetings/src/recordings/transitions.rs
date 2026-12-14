@@ -90,6 +90,7 @@ pub(crate) struct ClaimedAttempt {
     pub attempt: i32,
     pub lease_until_us: i64,
 }
+
 /// Input to move a recording into `processing` once a finished MP4 file is observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProcessingInput {
@@ -562,11 +563,7 @@ async fn to_failed_inner(
                OR ( \
                    status = 'processing' \
                    AND processing_attempts = $4 \
-                   AND processing_lease_until = ( \
-                       '1970-01-01 00:00:00+00'::timestamptz \
-                       + (($5::bigint / 1000000) * interval '1 second') \
-                       + (($5::bigint % 1000000) * interval '1 microsecond') \
-                   ) \
+                   AND (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $5 \
                ) \
            )",
     )
@@ -654,11 +651,7 @@ async fn to_ready_inner(
                ($5::bigint IS NULL AND processing_lease_until IS NULL) \
                OR ( \
                    $5::bigint IS NOT NULL \
-                   AND processing_lease_until = ( \
-                       '1970-01-01 00:00:00+00'::timestamptz \
-                       + (($5::bigint / 1000000) * interval '1 second') \
-                       + (($5::bigint % 1000000) * interval '1 microsecond') \
-                   ) \
+                   AND (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $5 \
                ) \
            ) \
          RETURNING org_id, meeting_id",
@@ -705,11 +698,7 @@ pub(crate) async fn owns_claimed_attempt(
     }
     let matches_lease: bool = sqlx::query_scalar(
         "SELECT COALESCE( \
-             processing_lease_until = ( \
-                 '1970-01-01 00:00:00+00'::timestamptz \
-                 + (($2::bigint / 1000000) * interval '1 second') \
-                 + (($2::bigint % 1000000) * interval '1 microsecond') \
-             ), \
+             (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $2, \
              false \
          ) \
          FROM meeting_recordings \
@@ -773,11 +762,7 @@ pub(crate) async fn schedule_processing_retry(
          WHERE id = $1 \
            AND status = 'processing' \
            AND processing_attempts = $2 \
-           AND processing_lease_until = ( \
-               '1970-01-01 00:00:00+00'::timestamptz \
-               + (($4::bigint / 1000000) * interval '1 second') \
-               + (($4::bigint % 1000000) * interval '1 microsecond') \
-           )",
+           AND (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $4",
     )
     .bind(recording_id)
     .bind(claimed_attempt)
@@ -806,11 +791,7 @@ pub(crate) async fn give_back_processing_attempt(
            AND status = 'processing' \
            AND processing_attempts = $2 \
            AND processing_attempts > 0 \
-           AND processing_lease_until = ( \
-               '1970-01-01 00:00:00+00'::timestamptz \
-               + (($3::bigint / 1000000) * interval '1 second') \
-               + (($3::bigint % 1000000) * interval '1 microsecond') \
-           )",
+           AND (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $3",
     )
     .bind(recording_id)
     .bind(claimed_attempt)
