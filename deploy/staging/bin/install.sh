@@ -442,8 +442,8 @@ if [ "$egress_enabled" = "true" ]; then
     s3_region="$(env_get ACHILLES_S3_REGION)"; s3_region="${s3_region:-us-east-1}"
     s3_bucket="$(env_get ACHILLES_S3_BUCKET)"; s3_bucket="${s3_bucket:-achilles-staging}"
     eg_uid="$(env_get ACHILLES_EGRESS_UID)"; eg_uid="${eg_uid:-1001}"
-    eg_cpus="$(env_get ACHILLES_EGRESS_CPUS)"; eg_cpus="${eg_cpus:-2.5}"
-    eg_threads="$(env_get ACHILLES_EGRESS_ENCODER_THREADS)"; eg_threads="${eg_threads:-2}"
+    eg_cpus="$(env_get ACHILLES_EGRESS_CPUS)"; eg_cpus="${eg_cpus:-3.0}"
+    eg_threads="$(env_get ACHILLES_EGRESS_ENCODER_THREADS)"; eg_threads="${eg_threads:-3}"
     eg_max_mem="$(env_get ACHILLES_EGRESS_MAX_MEMORY)"; eg_max_mem="${eg_max_mem:-2.0}"
 
     [ -n "$lk_key" ] || stg_die "ACHILLES_LIVEKIT_API_KEY missing in $STG_ENV_FILE"

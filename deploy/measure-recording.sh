@@ -23,11 +23,11 @@ AUDIO_BITRATE=128
 STACK_CPUSET="0-3"
 LOAD_CPUSET="4-7"
 STACK_MEM_GB=8
-EGRESS_CPUS="2.5"
+EGRESS_CPUS="3.0"
 EGRESS_CPU_SHARES=256
 EGRESS_MEM="2560m"
 EGRESS_MAX_MEM="2.0"
-EGRESS_THREADS=2
+EGRESS_THREADS=3
 EGRESS_CAP_DROP="true"
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 PREFIX="achilles-w3119-measure-${RUN_ID}"
@@ -68,11 +68,11 @@ Options:
   --stack-cpuset <cpus>         CPU set for local stack containers (default: 0-3)
   --load-cpuset <cpus>          CPU set for load generator containers (default: 4-7)
   --stack-mem-gb <int>          Total local stack memory cap in GB (default: 8)
-  --egress-cpus <float>         Egress container CPU limit (default: 2.5)
+  --egress-cpus <float>         Egress container CPU limit (default: 3.0)
   --egress-cpu-shares <int>     Egress container CPU shares (default: 256)
   --egress-mem <size>           Egress container memory limit, e.g. 2560m (default: 2560m)
   --egress-max-mem <float>      Egress yaml cpu_cost.max_memory in GB (default: 2.0)
-  --egress-threads <int>        Egress video_encoder_threads (default: 2)
+  --egress-threads <int>        Egress video_encoder_threads (default: 3)
   --egress-cap-drop true|false  Drop all capabilities on Egress container (default: true)
   --prefix <name>               Container/network name prefix (default: achilles-w3119-measure-<run-id>)
   --livekit-url <url>           Target LiveKit Twirp URL (required in target mode)
