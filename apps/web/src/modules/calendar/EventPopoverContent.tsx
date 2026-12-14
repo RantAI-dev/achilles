@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Building2, CalendarX, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
+import { Building2, CalendarX, Eye, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
 import {
@@ -32,6 +32,8 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { useActingCaller } from '../../store/useActingCaller';
+import { useMeetingsList } from '../../api/queries/useMeetings';
+import { describeMeeting } from '../meetings/state/meetingPresentation';
 import { cancelledByLine, isCancelledEvent } from './cancelledEvent';
 
 interface BusyPopoverBodyProps {
@@ -119,6 +121,9 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   // The event names its meeting; a viewer with the meetings door opens it in the Meetings module.
   const conf = achillesConferenceOf(ev.conference);
   const canJoinMeeting = !cancelled && conf !== null && canAccess('meetings');
+  const { data: meetingsList } = useMeetingsList({ enabled: canJoinMeeting });
+  const meetingRow = conf ? meetingsList?.find((m) => m.id === conf.meetingId) : undefined;
+  const meetingAction = meetingRow ? describeMeeting(meetingRow).eventAction : 'Join Meeting';
 
   const linkedAgenda = ev.agendaDocId ? assets.find((a) => a.id === ev.agendaDocId) : undefined;
   const canOpenAgenda = linkedAgenda
@@ -253,8 +258,12 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
                 setActiveModule('meetings');
               }}
             >
-              <Video className="h-3.5 w-3.5" />
-              Join Meeting
+              {meetingAction === 'View Meeting' ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <Video className="h-3.5 w-3.5" />
+              )}
+              {meetingAction}
             </Button>
           )}
           {canOpenAgenda && linkedAgenda && (
