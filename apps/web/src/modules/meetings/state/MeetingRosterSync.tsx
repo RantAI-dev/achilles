@@ -1,10 +1,25 @@
 import { useEffect } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
 import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetings';
+import {
+  getActiveRecording,
+  type WithActiveRecording,
+} from '../../../api/recordingContractStandIn';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';
 import { asRecord } from '../../../lib/frameRecord';
+import {
+  parseMeetingRecordingChangedFrame,
+  parseMeetingRecordingReadyFrame,
+  type MeetingRecordingChangedFrame,
+} from './recordingFrame';
+import {
+  frameToMonotonicEntry,
+  isRecordingUpdateAtLeastAsNew,
+  recordRecordingChange,
+  toActiveRecordingResponse,
+} from './recordingState';
 import { parseMeetingRosterFrame } from './rosterFrame';
 import { parseMeetingSettingsFrame, type MeetingSettingsFrame } from './settingsFrame';
 import { isAtLeastAsNew, parseMeetingStatusFrame, type MeetingStatusFrame } from './statusFrame';
@@ -93,6 +108,37 @@ export function MeetingRosterSync(): null {
       }
     };
 
+    const applyRecordingChangedFrame = (frame: MeetingRecordingChangedFrame): void => {
+      const accepted = recordRecordingChange(epoch, frame);
+      const listKey = meetingKeys.list(epoch);
+      const detailKey = meetingKeys.detail(epoch, frame.meetingId);
+      const recordingsKey = meetingKeys.recordings(epoch, frame.meetingId);
+
+      if (accepted) {
+        const entry = frameToMonotonicEntry(frame);
+        const nextActive = toActiveRecordingResponse(entry);
+        queryClient.setQueryData<WithActiveRecording<MeetingResponse>[]>(listKey, (prev) => {
+          if (!prev) return prev;
+          const index = prev.findIndex((m) => m.id === frame.meetingId);
+          if (index < 0) return prev;
+          const existing = getActiveRecording(prev[index]);
+          if (existing && !isRecordingUpdateAtLeastAsNew(entry, existing)) return prev;
+          const next = [...prev];
+          next[index] = { ...next[index], activeRecording: nextActive };
+          return next;
+        });
+        queryClient.setQueryData<WithActiveRecording<MeetingDetail>>(detailKey, (prev) => {
+          if (!prev) return prev;
+          const existing = getActiveRecording(prev);
+          if (existing && !isRecordingUpdateAtLeastAsNew(entry, existing)) return prev;
+          return { ...prev, activeRecording: nextActive };
+        });
+      }
+
+      void queryClient.invalidateQueries({ queryKey: recordingsKey });
+      void queryClient.invalidateQueries({ queryKey: detailKey });
+    };
+
     const offFrame = ws.onFrame((frame) => {
       if (asRecord(frame)?.type === 'ready') {
         void queryClient.invalidateQueries({
@@ -109,6 +155,18 @@ export function MeetingRosterSync(): null {
       const settings = parseMeetingSettingsFrame(frame);
       if (settings) {
         applySettingsFrame(settings);
+        return;
+      }
+      const recordingChanged = parseMeetingRecordingChangedFrame(frame);
+      if (recordingChanged) {
+        applyRecordingChangedFrame(recordingChanged);
+        return;
+      }
+      const recordingReady = parseMeetingRecordingReadyFrame(frame);
+      if (recordingReady) {
+        void queryClient.invalidateQueries({
+          queryKey: meetingKeys.recordings(epoch, recordingReady.meetingId),
+        });
         return;
       }
       const roster = parseMeetingRosterFrame(frame);

@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import type { MeetingDetail } from '../../../api/clients/meetings';
+import type { MeetingRecordingResponse } from '../../../api/clients/meetingRecordings';
+import type { MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import { useStartRecording, useStopRecording } from '../../../api/queries/useMeetingRecordings';
+import { useSessionEpoch } from '../../../api/RuntimeProvider';
+import {
+  beginHostRecordingStart,
+  cancelHostRecordingStart,
+  completeHostRecordingStart,
+  formatUnexpectedRecordingEnd,
+  getEffectiveActiveRecording,
+  getMonotonicRecording,
+  getRecordingStateVersion,
+  recordRecordingChange,
+  subscribeRecordingState,
+  type EffectiveActiveRecording,
+} from './recordingState';
+
+export interface UseMeetingRecordingOptions {
+  meeting: MeetingDetail | undefined;
+  snapshot: MediaSessionSnapshot | null;
+  isHost: boolean;
+  onUnexpectedEnd?: (message: string) => void;
+}
+
+export interface MeetingRecordingControlState {
+  effectiveRecording: EffectiveActiveRecording;
+  isStarting: boolean;
+  isStopping: boolean;
+  startRecording: () => Promise<MeetingRecordingResponse | null>;
+  stopRecording: () => Promise<MeetingRecordingResponse | null>;
+  unexpectedEndNotice: string | null;
+}
+
+export function useMeetingRecording({
+  meeting,
+  snapshot,
+  isHost,
+  onUnexpectedEnd,
+}: UseMeetingRecordingOptions): MeetingRecordingControlState {
+  const sessionEpoch = useSessionEpoch();
+  useSyncExternalStore(subscribeRecordingState, getRecordingStateVersion);
+
+  const startMutation = useStartRecording();
+  const stopMutation = useStopRecording();
+
+  const onUnexpectedEndRef = useRef(onUnexpectedEnd);
+  onUnexpectedEndRef.current = onUnexpectedEnd;
+
+  const livekitStartedAtRef = useRef<{ key: string; startedAt: string } | null>(null);
+  const notifiedUnexpectedRef = useRef<Set<string>>(new Set());
+
+  const meetingKey = meeting ? `${sessionEpoch}:${meeting.id}` : '';
+  const livekitRecording = Boolean(snapshot?.isRecording) && meeting?.kind !== 'call';
+
+  if (livekitRecording && meetingKey) {
+    if (livekitStartedAtRef.current?.key !== meetingKey) {
+      livekitStartedAtRef.current = {
+        key: meetingKey,
+        startedAt: new Date().toISOString(),
+      };
+    }
+  } else {
+    livekitStartedAtRef.current = null;
+  }
+
+  const effectiveRecording = getEffectiveActiveRecording(
+    meeting,
+    sessionEpoch,
+    livekitRecording,
+    livekitStartedAtRef.current?.startedAt ?? null
+  );
+
+  const wsEntry =
+    meeting && meeting.kind !== 'call'
+      ? getMonotonicRecording(sessionEpoch, meeting.id)
+      : null;
+
+  const unexpectedEndNotice =
+    meeting &&
+    meeting.kind !== 'call' &&
+    isHost &&
+    meeting.status === 'live' &&
+    wsEntry
+      ? formatUnexpectedRecordingEnd(wsEntry.status, wsEntry.endReason)
+      : null;
+
+  useEffect(() => {
+    if (!unexpectedEndNotice || !meeting || !wsEntry) return;
+    const dedupeKey = `${sessionEpoch}:${meeting.id}:${wsEntry.id}:${wsEntry.status}`;
+    if (notifiedUnexpectedRef.current.has(dedupeKey)) return;
+    notifiedUnexpectedRef.current.add(dedupeKey);
+    onUnexpectedEndRef.current?.(unexpectedEndNotice);
+  }, [unexpectedEndNotice, meeting, wsEntry, sessionEpoch]);
+
+  const startRecording = useCallback(async (): Promise<MeetingRecordingResponse | null> => {
+    if (!meeting || meeting.kind === 'call') return null;
+    beginHostRecordingStart(meeting.id);
+    try {
+      const rec = await startMutation.mutateAsync(meeting.id);
+      completeHostRecordingStart(meeting.id, rec.id);
+      recordRecordingChange(sessionEpoch, {
+        meetingId: meeting.id,
+        recordingId: rec.id,
+        sessionNumber: rec.sessionNumber,
+        status: rec.status,
+        startedBy: rec.startedBy,
+        startedAt: rec.startedAt,
+        endedAt: rec.endedAt,
+        endReason: rec.endReason,
+        updatedAt: rec.updatedAt,
+      });
+      return rec;
+    } catch (err) {
+      cancelHostRecordingStart(meeting.id);
+      throw err;
+    }
+  }, [meeting, startMutation, sessionEpoch]);
+
+  const stopRecording = useCallback(async (): Promise<MeetingRecordingResponse | null> => {
+    const recordingId = effectiveRecording.recordingId;
+    if (!meeting || meeting.kind === 'call' || !recordingId) return null;
+    const rec = await stopMutation.mutateAsync({ meetingId: meeting.id, recordingId });
+    recordRecordingChange(sessionEpoch, {
+      meetingId: meeting.id,
+      recordingId: rec.id,
+      sessionNumber: rec.sessionNumber,
+      status: rec.status,
+      startedBy: rec.startedBy,
+      startedAt: rec.startedAt,
+      endedAt: rec.endedAt,
+      endReason: rec.endReason,
+      updatedAt: rec.updatedAt,
+    });
+    return rec;
+  }, [meeting, effectiveRecording.recordingId, stopMutation, sessionEpoch]);
+
+  return {
+    effectiveRecording,
+    isStarting: startMutation.isPending,
+    isStopping: stopMutation.isPending,
+    startRecording,
+    stopRecording,
+    unexpectedEndNotice,
+  };
+}

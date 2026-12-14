@@ -1,0 +1,156 @@
+import type {
+  MeetingRecordingResponse,
+  RecordingEndReason,
+  RecordingStatus,
+} from '../../../api/recordingContractStandIn';
+import { asRecord } from '../../../lib/frameRecord';
+
+export interface MeetingRecordingChangedFrame {
+  meetingId: string;
+  recordingId: string;
+  sessionNumber: number;
+  status: RecordingStatus;
+  startedBy: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  endReason: RecordingEndReason | null;
+  updatedAt: string;
+}
+
+export interface MeetingRecordingReadyFrame {
+  meetingId: string;
+  recording: MeetingRecordingResponse;
+}
+
+const RECORDING_STATUSES = new Set<string>([
+  'starting',
+  'recording',
+  'stopping',
+  'processing',
+  'ready',
+  'failed',
+]);
+
+const RECORDING_END_REASONS = new Set<string>([
+  'host_stopped',
+  'meeting_ended',
+  'max_duration',
+  'max_size',
+  'egress_interrupted',
+  'egress_lost',
+  'start_timeout',
+  'processing_failed',
+]);
+
+function stringOrNull(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === 'string' ? value : undefined;
+}
+
+function numberOrNull(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+export function parseMeetingRecordingChangedFrame(
+  frame: unknown
+): MeetingRecordingChangedFrame | null {
+  const obj = asRecord(frame);
+  if (!obj || obj.type !== 'event') return null;
+  const event = asRecord(obj.event);
+  if (!event || event.type !== 'meeting.recording_changed') return null;
+  const data = asRecord(event.data);
+  if (!data) return null;
+
+  const meetingId = nonEmptyString(data.meetingId);
+  const recordingId = nonEmptyString(data.recordingId);
+  const startedAt = nonEmptyString(data.startedAt);
+  const updatedAt = nonEmptyString(data.updatedAt);
+  if (!meetingId || !recordingId || !startedAt || !updatedAt) return null;
+
+  if (typeof data.sessionNumber !== 'number' || !Number.isInteger(data.sessionNumber)) return null;
+  if (typeof data.status !== 'string' || !RECORDING_STATUSES.has(data.status)) return null;
+
+  const startedBy = stringOrNull(data.startedBy);
+  const endedAt = stringOrNull(data.endedAt);
+  const endReason = stringOrNull(data.endReason);
+  if (startedBy === undefined || endedAt === undefined || endReason === undefined) return null;
+  if (endReason !== null && !RECORDING_END_REASONS.has(endReason)) return null;
+
+  return {
+    meetingId,
+    recordingId,
+    sessionNumber: data.sessionNumber,
+    status: data.status as RecordingStatus,
+    startedBy,
+    startedAt,
+    endedAt,
+    endReason: endReason as RecordingEndReason | null,
+    updatedAt,
+  };
+}
+
+export function parseMeetingRecordingReadyFrame(
+  frame: unknown
+): MeetingRecordingReadyFrame | null {
+  const obj = asRecord(frame);
+  if (!obj || obj.type !== 'event') return null;
+  const event = asRecord(obj.event);
+  if (!event || event.type !== 'meeting.recording_ready') return null;
+  const data = asRecord(event.data);
+  if (!data) return null;
+
+  const meetingId = nonEmptyString(data.meetingId);
+  const rec = asRecord(data.recording);
+  if (!meetingId || !rec) return null;
+
+  const id = nonEmptyString(rec.id);
+  const recMeetingId = nonEmptyString(rec.meetingId);
+  const startedAt = nonEmptyString(rec.startedAt);
+  const createdAt = nonEmptyString(rec.createdAt);
+  const updatedAt = nonEmptyString(rec.updatedAt);
+  const contentType = nonEmptyString(rec.contentType);
+  if (!id || !recMeetingId || !startedAt || !createdAt || !updatedAt || !contentType) return null;
+
+  if (typeof rec.sessionNumber !== 'number' || !Number.isInteger(rec.sessionNumber)) return null;
+  if (typeof rec.status !== 'string' || !RECORDING_STATUSES.has(rec.status)) return null;
+
+  const startedBy = stringOrNull(rec.startedBy);
+  const endedAt = stringOrNull(rec.endedAt);
+  const endReason = stringOrNull(rec.endReason);
+  const durationSeconds = numberOrNull(rec.durationSeconds);
+  const sizeBytes = numberOrNull(rec.sizeBytes);
+  if (
+    startedBy === undefined ||
+    endedAt === undefined ||
+    endReason === undefined ||
+    durationSeconds === undefined ||
+    sizeBytes === undefined
+  ) {
+    return null;
+  }
+  if (endReason !== null && !RECORDING_END_REASONS.has(endReason)) return null;
+
+  return {
+    meetingId,
+    recording: {
+      id,
+      meetingId: recMeetingId,
+      sessionNumber: rec.sessionNumber,
+      status: rec.status as RecordingStatus,
+      startedBy,
+      startedAt,
+      endedAt,
+      endReason: endReason as RecordingEndReason | null,
+      durationSeconds,
+      sizeBytes,
+      contentType,
+      createdAt,
+      updatedAt,
+    },
+  };
+}
