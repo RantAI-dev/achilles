@@ -326,6 +326,12 @@ Rules:
     `ConferenceSeries::schedules` lookup per page outside any transaction. Ended, cancelled,
     instant, call, and unbounded meetings emit `null` for both, and a calendar lookup error on
     list or detail logs a warning and returns `null` rather than failing the read.
+  - The web reads only `scheduleState`, never its own clock, through one function
+    (`describeMeeting` in `apps/web/src/modules/meetings/state/meetingPresentation.ts`): `grace`
+    reads "Past" and can still be joined, an idle `expired` meeting reads "Expired" and offers no
+    Join while Participants, Notes and Chat stay readable, and a live meeting always reads Live. A
+    join refused with `meeting_ended` refreshes list and detail and closes the open page until a
+    refresh brings another `expiresAt`.
 - A join to a scheduled, calendar-backed meeting asks the calendar (`ConferenceSeries`) once,
   before its transaction, whether the event or series has closed or expired. The answer is used
   only under the meeting row lock, and only when the locked meeting is idle: then a closed or
