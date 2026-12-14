@@ -314,6 +314,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onStartRecording={showStartRecording ? onStartRecording : undefined}
             onStopRecording={showStopRecording ? onStopRecording : undefined}
             recordingStopping={stopDisabled}
+            recordingStarting={recordingStarting}
             view={view}
             onViewChange={onViewChange}
             onPictureInPicture={onPictureInPicture}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React, { useState } from 'react';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
@@ -8,15 +8,21 @@ import { AccessProvider } from '../../../api/AccessProvider';
 import type { MeetingRecordingResponse } from '../../../api/clients/meetingRecordings';
 import { ApiError } from '../../../api/errors';
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
+import { createDemoRuntime } from '../../../demo';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { PortalContainerContext } from '../../../components/ui/portalContainer';
 import { MeetingRecordingsPanel } from '../MeetingRecordingsPanel';
 import { RecordingConsentDialog } from '../RecordingConsentDialog';
+import { setActiveMeetingId } from '../state/meetingsNav';
 import type { RecordingConsentPrompt } from '../state/useMeetingSession';
 import {
   ALEX_ID,
+  JORDAN_ID,
+  createMeetingViaApi,
   expectEveryButtonNamed,
+  mountMeetingsPage,
   setupMeetingPageEnvironment,
+  stubMatchMedia,
   teardownMeetingPageEnvironment,
 } from './meetingPageHarness';
 
@@ -237,5 +243,47 @@ describe('recording player dialog accessibility', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(play);
+  }, 20000);
+});
+
+describe('desktop panel Escape and the consent dialog', () => {
+  it('Escape does not close the open desktop panel while the consent dialog is open', async () => {
+    const restore = stubMatchMedia({ '(min-width: 1024px)': true });
+    try {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const created = await createMeetingViaApi(demo, ALEX_ID, {
+        title: 'Consent Escape',
+        kind: 'instant',
+        participantIds: [JORDAN_ID],
+      });
+      setActiveMeetingId(created.id);
+      mountMeetingsPage(demo, ALEX_ID);
+      expect(await screen.findByRole('heading', { name: 'Consent Escape' })).toBeTruthy();
+      // The side panel is open by default at desktop width.
+      expect(await screen.findByRole('button', { name: 'Close participants' })).toBeTruthy();
+      // The consent dialog renders in its own root below, which rebinds `screen` to that root;
+      // page queries go through the body-rooted handle captured here.
+      const page = within(document.body);
+
+      const consent = renderConsent(makePrompt(), { stay: 0, leave: 0 });
+      expect(await screen.findByRole('alertdialog')).toBeTruthy();
+
+      await user.keyboard('{Escape}');
+      // While the modal consent dialog is open the page behind it is inert and hidden from the
+      // accessibility tree, so the still-open panel is checked in the DOM.
+      expect(document.querySelector('[aria-label="Close participants"]')).toBeTruthy();
+      expect(page.getByRole('alertdialog')).toBeTruthy();
+
+      consent.view.unmount();
+      await waitFor(() => expect(page.queryByRole('alertdialog')).toBeNull());
+
+      await user.keyboard('{Escape}');
+      await waitFor(() =>
+        expect(document.querySelector('[aria-label="Close participants"]')).toBeNull()
+      );
+    } finally {
+      restore();
+    }
   }, 20000);
 });

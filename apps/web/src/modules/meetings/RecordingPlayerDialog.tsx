@@ -55,14 +55,17 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   const transport = useFeatureTransport('meetings');
   const runtime = useRuntime();
   const [src, setSrc] = useState<string | undefined>(undefined);
+  const [loadSeq, setLoadSeq] = useState(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const retryCountRef = useRef(0);
   const renewingRef = useRef(false);
+  const renewAbortRef = useRef<AbortController | null>(null);
   const pendingRestoreRef = useRef<PendingRestore | null>(null);
   const revokeRef = useRef<(() => void) | null>(null);
+  const pendingRevokeRef = useRef<(() => void) | null>(null);
   const expiresAtMsRef = useRef(Number.POSITIVE_INFINITY);
   const triggerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -121,6 +124,14 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
     // transport and external are read through refs: the router hands out fresh wrappers per call.
   }, [recordingId, meetingId]);
 
+  // A renewal in flight for the previous recording must not swap this recording's src.
+  useEffect(() => {
+    return () => {
+      renewAbortRef.current?.abort();
+      renewAbortRef.current = null;
+    };
+  }, [recordingId]);
+
   // Return focus to the Play button that opened the dialog, and release the playback URL on close.
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -128,6 +139,11 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     if (!open && wasOpenRef.current) {
+      renewAbortRef.current?.abort();
+      renewAbortRef.current = null;
+      renewingRef.current = false;
+      pendingRevokeRef.current?.();
+      pendingRevokeRef.current = null;
       revokeRef.current?.();
       revokeRef.current = null;
       setSrc(undefined);
@@ -140,11 +156,30 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
 
   useEffect(
     () => () => {
+      renewAbortRef.current?.abort();
+      renewAbortRef.current = null;
+      pendingRevokeRef.current?.();
+      pendingRevokeRef.current = null;
       revokeRef.current?.();
       revokeRef.current = null;
     },
     []
   );
+
+  // Runs after React commits a renewed src: reload the element, then release the previous URL.
+  // Reloading or revoking earlier would still hit the old src in the DOM. loadSeq covers a
+  // renewed URL that happens to be identical to the previous one.
+  useEffect(() => {
+    if (!src) return;
+    try {
+      videoRef.current?.load();
+    } catch {
+      // Loading is best-effort here; the new src still applies on the next play.
+    }
+    const previous = pendingRevokeRef.current;
+    pendingRevokeRef.current = null;
+    if (previous && previous !== revokeRef.current) previous();
+  }, [src, loadSeq]);
 
   const renewPlayback = useCallback(async () => {
     const current = recordingRef.current;
@@ -159,7 +194,9 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
     pendingRestoreRef.current = video
       ? { currentTime: video.currentTime || 0, playbackRate: video.playbackRate || 1, paused: video.paused }
       : null;
+    renewAbortRef.current?.abort();
     const controller = new AbortController();
+    renewAbortRef.current = controller;
     try {
       const res = await getRecordingDownload(
         transportRef.current,
@@ -168,21 +205,20 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         'inline',
         controller.signal
       );
+      if (controller.signal.aborted) return;
       const resolved = await resolveRecordingPlaybackSrc(externalRef.current, res.download.url, controller.signal);
       if (controller.signal.aborted) {
         resolved.revoke();
         return;
       }
-      revokeRef.current?.();
+      // Keep the previous URL alive until the [src, loadSeq] effect runs after React commits
+      // the new src; revoking or calling load() now would still hit the old src in the DOM.
+      pendingRevokeRef.current = revokeRef.current;
       revokeRef.current = resolved.revoke;
       expiresAtMsRef.current = parseExpiryMs(res.download.expiresAt);
       setPlaybackError(null);
       setSrc(resolved.src);
-      try {
-        videoRef.current?.load();
-      } catch {
-        // Loading is best-effort here; the new src still applies on the next play.
-      }
+      setLoadSeq((seq) => seq + 1);
     } catch (err) {
       if (!controller.signal.aborted) {
         setPlaybackError(
@@ -190,6 +226,7 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         );
       }
     } finally {
+      if (renewAbortRef.current === controller) renewAbortRef.current = null;
       renewingRef.current = false;
     }
   }, []);
