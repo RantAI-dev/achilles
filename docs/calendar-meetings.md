@@ -542,6 +542,12 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   the crash. `processing` does not hold the one-recording lock. The REC indicator turns on as soon as
   the row is `starting`, not only after the webhook, so nobody is recorded without notice. A
   `starting` row that does not advance within 30 s is stopped and the host is notified.
+- **Who talks to Egress.** A meeting close only commits the row as `stopping`; it calls no LiveKit and
+  schedules no sweeper job, so a slow LiveKit never holds up kicks or ring timeouts. The comparing task
+  (every 10 s, or when woken) sends the stop. A start that LiveKit certainly refused (404 or another
+  4xx except 408 and 429) ends as `failed`; a timeout, a transport error, 408, 429 or a 5xx leaves the
+  row in `stopping` with the lock held until the comparing task has seen that no recorder runs. No row
+  holds the lock for ever: `stopping` ends as `failed` after 15 minutes even when LiveKit never answers.
 - **Stops.** A recording stops when the host stops it, when the meeting closes, at 4 hours, or at 3.5 GiB.
   The file written up to that point is kept and registered, including when Egress stops for a deploy or
   its memory limit: the container stops with `SIGINT` and a 90 s grace period so Egress finishes the
