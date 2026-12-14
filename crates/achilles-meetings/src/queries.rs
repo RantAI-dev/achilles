@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::admission::{AdmissionWrite, write_admission};
 use crate::calls::queries::conversation_membership_from;
 use crate::error::MeetingError;
+use crate::recordings::{ActiveRecording, RecordingStatus};
 use crate::types::{
     AdmissionState, EndReason, Meeting, MeetingDetail, MeetingKind, MeetingParticipant,
     MeetingStatus, ParticipantRole,
@@ -282,6 +283,85 @@ pub(crate) struct ListedMeetingRow {
     pub cursor_ca: String,
 }
 
+const ACTIVE_RECORDING_COLS: &str = "\
+    ar.id AS active_recording_id, \
+    ar.session_number AS active_recording_session_number, \
+    ar.status AS active_recording_status, \
+    ar.started_by AS active_recording_started_by, \
+    ar.started_at AS active_recording_started_at, \
+    ar.updated_at AS active_recording_updated_at";
+
+fn active_recording_lateral_join(meeting_alias: &str) -> String {
+    format!(
+        "LEFT JOIN LATERAL ( \
+             SELECT r.id, r.session_number, r.status, r.started_by, \
+                    to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
+                    to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+             FROM meeting_recordings r \
+             WHERE {meeting_alias}status = 'live' \
+               AND {meeting_alias}kind <> 'call' \
+               AND r.org_id = {meeting_alias}org_id \
+               AND r.meeting_id = {meeting_alias}id \
+               AND r.livekit_room_name = {meeting_alias}livekit_room_name \
+               AND r.status IN ('starting', 'recording', 'stopping') \
+             ORDER BY r.created_at DESC, r.id DESC \
+             LIMIT 1 \
+         ) ar ON true"
+    )
+}
+
+fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, MeetingError> {
+    let Some(id) = row.try_get::<Option<Uuid>, _>("active_recording_id")? else {
+        return Ok(None);
+    };
+    let session_number: Option<i32> = row.try_get("active_recording_session_number")?;
+    let status_raw: Option<String> = row.try_get("active_recording_status")?;
+    let started_by: Option<Uuid> = row.try_get("active_recording_started_by")?;
+    let started_at: Option<String> = row.try_get("active_recording_started_at")?;
+    let updated_at: Option<String> = row.try_get("active_recording_updated_at")?;
+
+    let status_str = status_raw
+        .ok_or_else(|| MeetingError::Internal("active recording missing status".to_owned()))?;
+    let status = RecordingStatus::parse(&status_str).ok_or_else(|| {
+        MeetingError::Internal(format!("unknown active recording status: {status_str}"))
+    })?;
+    Ok(Some(ActiveRecording {
+        id,
+        session_number: session_number.ok_or_else(|| {
+            MeetingError::Internal("active recording missing session_number".to_owned())
+        })?,
+        status,
+        started_by,
+        started_at: started_at.ok_or_else(|| {
+            MeetingError::Internal("active recording missing started_at".to_owned())
+        })?,
+        updated_at: updated_at.ok_or_else(|| {
+            MeetingError::Internal("active recording missing updated_at".to_owned())
+        })?,
+    }))
+}
+
+pub(crate) async fn fetch_active_recording_for_meeting(
+    pool: &PgPool,
+    meeting_id: Uuid,
+) -> Result<Option<ActiveRecording>, MeetingError> {
+    let sql = format!(
+        "SELECT {ACTIVE_RECORDING_COLS} \
+         FROM meetings m \
+         {} \
+         WHERE m.id = $1",
+        active_recording_lateral_join("m.")
+    );
+    let maybe_row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(meeting_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = maybe_row else {
+        return Ok(None);
+    };
+    parse_active_recording_row(&row)
+}
+
 pub(crate) async fn fetch_meeting_detail(
     conn: &mut PgConnection,
     meeting_id: Uuid,
@@ -289,31 +369,34 @@ pub(crate) async fn fetch_meeting_detail(
     caller_user_id: Uuid,
 ) -> Result<Option<FetchedMeetingDetail>, MeetingError> {
     let maybe_row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT id, kind, status, title, host_user_id, calendar_event_id, conversation_id, \
-                is_lobby_enabled, is_locked, is_chat_enabled, \
-                (cancelled_at IS NOT NULL) AS is_cancelled, \
+        "SELECT m.id, m.kind, m.status, m.title, m.host_user_id, m.calendar_event_id, \
+                m.conversation_id, m.is_lobby_enabled, m.is_locked, m.is_chat_enabled, \
+                (m.cancelled_at IS NOT NULL) AS is_cancelled, \
                 trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
-                to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
-                to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
+                to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
+                to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 {}, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
-         FROM meetings \
-         WHERE id = $1 \
+                {ACTIVE_RECORDING_COLS}, \
+                to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+         FROM meetings m \
+         {} \
+         WHERE m.id = $1 \
            AND ( \
-               org_id = $2 \
+               m.org_id = $2 \
                OR ( \
-                   org_id IS NULL \
-                   AND kind = 'call' \
+                   m.org_id IS NULL \
+                   AND m.kind = 'call' \
                    AND EXISTS ( \
                        SELECT 1 FROM meeting_participants mp \
-                       WHERE mp.meeting_id = meetings.id \
+                       WHERE mp.meeting_id = m.id \
                          AND mp.participant_org_id = $2 \
                          AND mp.user_id = $3 \
                    ) \
                ) \
            )",
-        derived_end_reason_expr("")
+        derived_end_reason_expr("m."),
+        active_recording_lateral_join("m.")
     )))
     .bind(meeting_id)
     .bind(caller_org_id)
@@ -385,10 +468,12 @@ pub(crate) async fn list_meetings_page(
                 to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 {}, \
+                {ACTIVE_RECORDING_COLS}, \
                 to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
          FROM meetings m \
+         {} \
          WHERE m.id = ANY($1) \
            AND (m.org_id = $2 OR (m.org_id IS NULL AND m.kind = 'call')) \
            AND EXISTS ( \
@@ -406,6 +491,7 @@ pub(crate) async fn list_meetings_page(
          ORDER BY m.created_at DESC, m.id DESC \
          LIMIT $6",
         derived_end_reason_expr("m."),
+        active_recording_lateral_join("m."),
         conversation_membership_from("m.conversation_id", Some("$2"), Some("$3"))
     )))
     .bind(perm_ids)
@@ -449,6 +535,8 @@ fn parse_meeting_row(row: &PgRow) -> Result<Meeting, MeetingError> {
         })
         .transpose()?;
 
+    let active_recording = parse_active_recording_row(row)?;
+
     Ok(Meeting {
         id: row.try_get("id")?,
         kind,
@@ -465,6 +553,7 @@ fn parse_meeting_row(row: &PgRow) -> Result<Meeting, MeetingError> {
         end_reason,
         schedule_state: None,
         expires_at: None,
+        active_recording,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })

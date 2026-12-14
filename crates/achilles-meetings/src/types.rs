@@ -186,6 +186,7 @@ pub struct Meeting {
     pub end_reason: Option<EndReason>,
     pub schedule_state: Option<MeetingScheduleState>,
     pub expires_at: Option<String>,
+    pub active_recording: Option<crate::recordings::ActiveRecording>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -222,6 +223,7 @@ pub struct JoinMeetingResponse {
     pub room_name: String,
     pub identity: String,
     pub expires_at: String,
+    pub active_recording: Option<crate::recordings::ActiveRecording>,
 }
 
 /// Keyset-paginated list response.

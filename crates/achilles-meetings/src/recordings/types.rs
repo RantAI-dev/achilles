@@ -122,6 +122,20 @@ pub struct MeetingRecording {
     pub updated_at: String,
 }
 
+/// Active recording summary embedded on `Meeting` and `JoinMeetingResponse` (`ActiveRecordingResponse`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRecording {
+    #[serde(serialize_with = "uuid_string")]
+    pub id: Uuid,
+    pub session_number: i32,
+    pub status: RecordingStatus,
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub started_by: Option<Uuid>,
+    pub started_at: String,
+    pub updated_at: String,
+}
+
 pub(crate) fn recording_storage_key(org_id: Uuid, recording_id: Uuid) -> String {
     format!(
         "egress/{}/{}.mp4",
@@ -228,6 +242,29 @@ mod tests {
                 "contentType": "video/mp4",
                 "createdAt": "2026-11-11T08:30:00.000Z",
                 "updatedAt": "2026-11-11T09:00:05.000Z",
+            })
+        );
+    }
+
+    #[test]
+    fn active_recording_serializes_in_frozen_camel_case_shape() {
+        let active = ActiveRecording {
+            id: Uuid::nil(),
+            session_number: 1,
+            status: RecordingStatus::Recording,
+            started_by: Some(Uuid::nil()),
+            started_at: "2026-11-11T08:30:00.000Z".to_owned(),
+            updated_at: "2026-11-11T08:31:00.000Z".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&active).unwrap(),
+            serde_json::json!({
+                "id": "00000000-0000-0000-0000-000000000000",
+                "sessionNumber": 1,
+                "status": "recording",
+                "startedBy": "00000000-0000-0000-0000-000000000000",
+                "startedAt": "2026-11-11T08:30:00.000Z",
+                "updatedAt": "2026-11-11T08:31:00.000Z",
             })
         );
     }
