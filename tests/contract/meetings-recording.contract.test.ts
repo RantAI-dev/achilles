@@ -131,4 +131,87 @@ describeContract("meetings.recording", (target) => {
       if (m5) await cleanupRecording(target(), host, m5.meeting.id, m5.roomName, org.orgId);
     }
   });
+
+  test("stop: host only, 404s, idempotent stopping with one audit row, 409 after it ended; ending the meeting stops it", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Stop me", participantIds: [org.admin.userId],
+    });
+    const { meeting: m2 } = await liveMeeting(target(), host, { kind: "scheduled", title: "Other meeting", participantIds: [] });
+    try {
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      await expectErrorEnvelope(await stopRec(target(), org.admin, m1.id, rec.id, {}), "permission_denied");
+      await expectErrorEnvelope(await stopRec(target(), host, m1.id, Bun.randomUUIDv7(), {}), "not_found");
+      await expectErrorEnvelope(await stopRec(target(), host, m2.id, rec.id, {}), "not_found");
+      const callId = await callMeeting(target(), host, org.admin);
+      await expectErrorEnvelope(await stopRec(target(), host, callId, Bun.randomUUIDv7(), {}), "conflict");
+
+      const stopping = await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      expectRecordingKeys(stopping);
+      expect(stopping.status).toBe("stopping");
+      const again = await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      expect(again.status).toBe("stopping");
+      expect(await auditCount(target(), org.orgId, "meeting.recording_stopped", rec.id)).toBe(1);
+
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec.id, roomName: room1 });
+      const ready = await waitReady(target(), host, m1.id, rec.id);
+      expect(ready.endReason).toBe("host_stopped");
+      await expectErrorEnvelope(await stopRec(target(), host, m1.id, rec.id, {}), "recording_not_active");
+
+      // Ending the meeting stops its recording with meeting_ended; stop stays 200 while stopping.
+      const rec2 = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      await json(await api(target(), "POST", `/v1/meetings/${m1.id}/end`, { cookie: host.cookie, body: {} }), 200);
+      const halted = (await recPage(target(), host, m1.id)).data.find((row) => row.id === rec2.id);
+      expect(halted).toMatchObject({ status: "stopping", endReason: "meeting_ended" });
+      expect((await json<RecordingRec>(await stopRec(target(), host, m1.id, rec2.id, {}), 200)).status).toBe("stopping");
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec2.id, roomName: room1 });
+      expect(await waitReady(target(), host, m1.id, rec2.id)).toMatchObject({ status: "ready", endReason: "meeting_ended" });
+      await expectErrorEnvelope(await stopRec(target(), host, m1.id, rec2.id, {}), "recording_not_active");
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
+  test("delete: host only, 409 while recording, stopping and processing, 204, gone, second 404, one audit row", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Delete me", participantIds: [org.admin.userId],
+    });
+    try {
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      await expectErrorEnvelope(await deleteRec(target(), org.admin, m1.id, rec.id), "permission_denied");
+      await expectErrorEnvelope(await deleteRec(target(), host, m1.id, rec.id), "conflict");
+      await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      await expectErrorEnvelope(await deleteRec(target(), host, m1.id, rec.id), "conflict");
+
+      // Processing is brief (the hash worker wakes on the webhook), so the MP4 is large and the
+      // poll is tight: delete must answer 409 conflict while the recording is hashing.
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec.id, roomName: room1, bytes: mp4Bytes(16 * 1024 * 1024) });
+      let sawProcessing = false;
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const seen = (await recPage(target(), host, m1.id)).data.find((row) => row.id === rec.id);
+        if (!seen || seen.status === "ready" || seen.status === "failed") break;
+        if (seen.status === "processing") {
+          await expectErrorEnvelope(await deleteRec(target(), host, m1.id, rec.id), "conflict");
+          sawProcessing = true;
+          break;
+        }
+        if (Date.now() >= deadline) break;
+        await Bun.sleep(2);
+      }
+      expect(sawProcessing).toBe(true);
+      await waitReady(target(), host, m1.id, rec.id);
+
+      const gone = await deleteRec(target(), host, m1.id, rec.id);
+      expect(gone.status, await gone.text()).toBe(204);
+      expect((await recPage(target(), host, m1.id)).data.map((row) => row.id)).not.toContain(rec.id);
+      await expectErrorEnvelope(await deleteRec(target(), host, m1.id, rec.id), "not_found");
+      expect(await auditCount(target(), org.orgId, "meeting.recording_deleted", rec.id)).toBe(1);
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
 });
