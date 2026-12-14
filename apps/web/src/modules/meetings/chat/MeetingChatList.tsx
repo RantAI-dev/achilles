@@ -31,6 +31,8 @@ interface MeetingChatListProps {
   showToast: MeetingChatToast;
   /** Someone waiting in the lobby with nothing readable yet (plan Panel 9). */
   lobbyEmpty?: boolean;
+  /** Reports after every commit whether the list sits at the bottom, for the read mark. */
+  onAtBottomChange?: (atBottom: boolean) => void;
 }
 
 /** Distance from the top of the scroller that triggers loading older messages. */
@@ -54,6 +56,7 @@ export const MeetingChatList: React.FC<MeetingChatListProps> = ({
   getUserById,
   showToast,
   lobbyEmpty = false,
+  onAtBottomChange,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const tz = resolveIanaTimeZone(timeZone);
@@ -84,6 +87,13 @@ export const MeetingChatList: React.FC<MeetingChatListProps> = ({
     lastSenderId: messages[messages.length - 1]?.senderId ?? null,
     selfUserId: currentUserId,
   });
+
+  // The list knows the bottom after the commit that landed the newest message; the parent does
+  // not guess it from "Jump to latest".
+  const atBottom = timelineScroll.isAtBottom;
+  useEffect(() => {
+    onAtBottomChange?.(atBottom);
+  }, [atBottom, onAtBottomChange]);
 
   const loadOlderIfAllowed = () => {
     if (hasOlder && !isLoadingOlder && !olderFailed) onLoadOlder();

@@ -23,6 +23,12 @@ export interface TimelineScroll {
   onScroll: (event: UIEvent<HTMLDivElement>) => void;
   showJumpToLatest: boolean;
   jumpToLatest: () => void;
+  /**
+   * Whether the view sits at the bottom right now, including the commit that just landed a new
+   * message pinned there. Callers that must react to an arrival after the render (a read mark)
+   * read this instead of guessing from `showJumpToLatest`.
+   */
+  isAtBottom: boolean;
 }
 
 interface ViewMetrics {
@@ -75,6 +81,7 @@ export function useTimelineScroll({
   const highlightRef = useRef(highlightActive);
   const observer = useRef<ResizeObserver | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [isAtBottom, setIsAtBottom] = useState(true);
 
   // A resize, a late image or a font changes the scroller or its content without a new message.
   // The observer re-pins only a view that was at the bottom before the change.
@@ -85,6 +92,7 @@ export function useTimelineScroll({
       if (!el || !view.current?.atBottom || highlightRef.current) return;
       scrollToBottom(el);
       view.current = measure(el);
+      setIsAtBottom(view.current.atBottom);
     });
     observer.current = ro;
     return () => {
@@ -139,12 +147,14 @@ export function useTimelineScroll({
 
     seen.current = { scopeKey, firstId, lastId, pendingCount };
     view.current = measure(el);
+    setIsAtBottom(view.current.atBottom);
     highlightRef.current = highlightActive;
   }, [scrollRef, scopeKey, firstId, lastId, pendingCount, highlightActive, lastSenderId, selfUserId]);
 
   const onScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const metrics = measure(event.currentTarget);
     view.current = metrics;
+    setIsAtBottom(metrics.atBottom);
     if (metrics.atBottom) setShowJumpToLatest(false);
   }, []);
 
@@ -153,8 +163,9 @@ export function useTimelineScroll({
     if (!el) return;
     scrollToBottom(el);
     view.current = measure(el);
+    setIsAtBottom(view.current.atBottom);
     setShowJumpToLatest(false);
   }, [scrollRef]);
 
-  return { onScroll, showJumpToLatest, jumpToLatest };
+  return { onScroll, showJumpToLatest, jumpToLatest, isAtBottom };
 }
