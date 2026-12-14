@@ -64,7 +64,7 @@ export const MeetingsSidebarSection: React.FC = () => {
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                       m.status === 'live'
-                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        ? 'bg-rose-500/15 text-rose-800 dark:text-rose-300'
                         : m.status === 'idle'
                           ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
                           : 'bg-muted text-muted-foreground'
