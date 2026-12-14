@@ -1006,6 +1006,46 @@ describe('meetingChatSync', () => {
     expect(sync.getSnapshot().unsent).toEqual([]);
     sync.stop();
   });
+
+  it('coming back to the page ends the failed row of a send the server stored, not one with an older twin', async () => {
+    const twin = makeMsg(1, { senderId: SELF, body: 'twin' });
+    let stored: MeetingMessage[] = [twin];
+    let keySeq = 0;
+    const queryClient = new QueryClient();
+    const { transport } = createScriptedTransport((req) => {
+      if (req.method === 'POST') throw new ApiError({ status: 0, code: 'unavailable', message: 'net' });
+      return { data: [...stored].reverse(), nextCursor: null };
+    });
+    const open = () => {
+      const sync = createMeetingChatSync({
+        transport,
+        ws: createFakeWs(),
+        queryClient,
+        epoch: EPOCH,
+        meetingId: MEETING_ID,
+        selfUserId: SELF,
+        newKey: () => `k-${++keySeq}`,
+        sendRetryDelaysMs: [],
+      });
+      sync.start();
+      return sync;
+    };
+    const first = open();
+    await first.idle();
+    first.send('mine');
+    await first.idle();
+    first.send('twin');
+    await first.idle();
+    expect(first.getSnapshot().unsent.map((u) => u.body)).toEqual(['mine', 'twin']);
+    first.stop();
+
+    stored = [twin, makeMsg(2, { senderId: SELF, body: 'mine' })];
+    const second = open();
+    await second.idle();
+    expect(second.getSnapshot().log.messages.map((m) => m.body)).toEqual(['twin', 'mine']);
+    expect(second.getSnapshot().unsent.map((u) => u.body)).toEqual(['twin']);
+    second.stop();
+  });
 });
 
 describe('markOwnPendingAddedByCatchUp', () => {

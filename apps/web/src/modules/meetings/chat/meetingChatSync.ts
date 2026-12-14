@@ -25,6 +25,7 @@ import {
 import {
   createMeetingChatSendQueue,
   markMatchingOwnPending,
+  markOwnPendingAddedByCatchUp,
   toUnsentList,
   type MeetingChatUnsent,
   type MeetingMessageLog,
@@ -296,7 +297,10 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
           const deduped = mergeDedupeAndSort<MeetingMessage>([], page.data);
           const maxSeq = deduped.length > 0 ? deduped[deduped.length - 1].seq : 0;
           updateLog((prev) => ({
-            ...prev,
+            // Coming back: an own message stored while away ends its unsent row, as in a catch-up.
+            ...(prev.loaded
+              ? markOwnPendingAddedByCatchUp(prev, deduped.filter((m) => m.seq > prev.loadedSeq), selfUserId)
+              : prev),
             messages: deduped,
             loadedSeq: maxSeq,
             olderCursor: page.nextCursor,
