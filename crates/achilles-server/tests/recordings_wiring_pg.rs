@@ -621,7 +621,7 @@ fn sign_webhook_jwt(body: &[u8]) -> String {
 }
 
 #[tokio::test]
-async fn egress_gc_keeps_all_recording_states_and_removes_untracked_files() {
+async fn egress_gc_keeps_recording_files_except_old_failures_and_untracked() {
     let db = TestDb::new().await;
     let auth_svc = test_auth_service(db.pool.clone());
     let (org_id, host_id, meeting_id, room_name, session_number, _) =
