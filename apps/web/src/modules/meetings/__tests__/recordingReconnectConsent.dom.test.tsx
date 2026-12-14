@@ -45,6 +45,7 @@ class ReconnectFakeSession implements MediaSession {
   micCalls: boolean[] = [];
   camCalls: boolean[] = [];
   screenCalls: boolean[] = [];
+  micDisableDelayMs = 0;
   private listeners = new Set<() => void>();
   private snap: MediaSessionSnapshot;
 
@@ -62,7 +63,12 @@ class ReconnectFakeSession implements MediaSession {
   subscribe = (l: () => void) => { this.listeners.add(l); return () => { this.listeners.delete(l); }; };
   private emit() { for (const l of [...this.listeners]) l(); }
   emitPatch(patch: Partial<MediaSessionSnapshot>) { this.snap = { ...this.snap, ...patch }; this.emit(); }
-  async setMicrophone(on: boolean) { this.micCalls.push(on); this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, micOn: on } : p) }; this.emit(); }
+  async setMicrophone(on: boolean) {
+    if (!on && this.micDisableDelayMs > 0) await new Promise((r) => setTimeout(r, this.micDisableDelayMs));
+    this.micCalls.push(on);
+    this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, micOn: on } : p) };
+    this.emit();
+  }
   async setCamera(on: boolean) { this.camCalls.push(on); this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, cameraOn: on } : p) }; this.emit(); }
   async setScreenShare(on: boolean) { this.screenCalls.push(on); this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, screenSharing: on } : p) }; this.emit(); }
   async setHandRaised() {}
@@ -134,10 +140,12 @@ describe('query-cache-bound reconnect recording verification', () => {
     s.micCalls.length = 0; s.camCalls.length = 0; s.screenCalls.length = 0;
 
     // Reconnect finding r2 via query cache must show reconnect prompt (not live_start) and restore mic/cam on Stay.
+    s.micDisableDelayMs = 30;
     detailRes = makeMeeting(makeRec('r2', T3), T3);
     await act(async () => { s.emitPatch({ reconnectEpoch: 1, isRecording: true }); await tick(); });
-    await waitFor(() => expect(screen.getByTestId('c-id').textContent).toBe('r2'));
-    expect(screen.getByTestId('c-reason').textContent).toBe('reconnect');
+    await waitFor(() => expect(screen.getByTestId('c-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('c-id').textContent).toBe('r2');
+    s.micDisableDelayMs = 0;
     expect(screen.getByTestId('c-mic').textContent).toBe('true');
     expect(screen.getByTestId('c-cam').textContent).toBe('true');
     expect(screen.getByTestId('c-scr').textContent).toBe('true');
