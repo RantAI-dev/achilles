@@ -493,6 +493,74 @@ async fn reconcile_uses_observed_at_and_rechecks_locked_row_state() {
         recording_status_and_reason(&db.pool, rec_left).await,
         (RecordingStatus::Recording, None)
     );
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rec_left)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    // 4. The decision compares against `observed_at` (captured before the LiveKit calls), never
+    //    against the time of the decision: hold the pass in `list_room` until the database clock
+    //    is past the 30 s edge (polling `now()`, no fixed sleep) and the row must still be
+    //    `starting`.
+    let rec_edge = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Starting,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE meeting_recordings SET started_at = now() - interval '29 seconds' WHERE id = $1",
+    )
+    .bind(rec_edge)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let mut gate4 = fake.push_list_room_gate();
+    fake.push_list_room_answer(Ok(Vec::new()));
+    fake.push_has_recorder_answer(Ok(false));
+    let deps4 = deps.clone();
+    let pass4 = tokio::spawn(async move { reconcile_once(&deps4).await });
+    gate4.wait_entered().await;
+
+    // The pass captured `observed_at` when it entered `list_room`. Re-stamp `started_at` to 29 s
+    // before NOW so the `observed_at`-vs-`started_at` gap stays safely below the 30 s edge even
+    // when the capture was delayed under load, then hold until a decision made at decision time
+    // would cross the edge.
+    sqlx::query(
+        "UPDATE meeting_recordings SET started_at = now() - interval '29 seconds' WHERE id = $1",
+    )
+    .bind(rec_edge)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    loop {
+        let age_secs: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM (now() - started_at))::float8 \
+             FROM meeting_recordings \
+             WHERE id = $1",
+        )
+        .bind(rec_edge)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        if age_secs > 31.0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    gate4.release();
+    pass4.await.unwrap().unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_edge).await,
+        (RecordingStatus::Starting, None)
+    );
 
     db.finish().await;
 }

@@ -5,9 +5,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::finish::{apply_job, parse_recording_key, valid_egress_id};
-use super::transitions::{
-    LockedRecording, bind_egress_id, clear_recorder_left, lock_recording, set_recorder_left,
-};
+use super::transitions::{LockedRecording, clear_recorder_left, lock_recording, set_recorder_left};
 use crate::egress::EgressJob;
 use crate::error::MeetingError;
 use crate::livekit::egress::EgressInfoWire;
@@ -104,98 +102,71 @@ pub(crate) async fn handle_egress_event(
     Ok(RecordingWebhookEffect::default())
 }
 
-/// Applies a recorder `participant_joined` event: clears `recorder_left_at` and binds `egress_id`
-/// if still null, without changing recording status.
+/// Applies a recorder `participant_joined` event: clears `recorder_left_at` on the active row that
+/// owns the recorder's `egress_id`. A participant identity never stores an `egress_id`; the id
+/// comes only from the start answer, an `egress_*` event, or `ListEgress`, all checked against our
+/// storage key.
 pub(crate) async fn handle_recorder_joined(
     tx: &mut PgConnection,
-    room_name: Option<&str>,
     identity: &str,
 ) -> Result<RecordingWebhookEffect, MeetingError> {
-    if let Some(locked) = lock_active_recorder_target(tx, room_name, identity).await? {
+    if let Some(locked) = lock_active_recorder_target(tx, identity).await? {
         clear_recorder_left(tx, locked.row.id).await?;
-        if locked.row.egress_id.is_none()
-            && let Some(egress_id) = valid_egress_id(identity)
-        {
-            bind_egress_id(tx, locked.row.id, egress_id).await?;
-        }
     }
     Ok(RecordingWebhookEffect::default())
 }
 
-/// Applies a recorder `participant_left` event: stamps `recorder_left_at` if null on its active
-/// row and requests a reconcile wake.
+/// Applies a recorder `participant_left` event: stamps `recorder_left_at` if null on the active row
+/// that owns the recorder's `egress_id`. Even without a matching row the left still asks for a
+/// comparing pass, since a recorder we can no longer attribute may have been recording.
 pub(crate) async fn handle_recorder_left(
     tx: &mut PgConnection,
-    room_name: Option<&str>,
     identity: &str,
 ) -> Result<RecordingWebhookEffect, MeetingError> {
-    if let Some(locked) = lock_active_recorder_target(tx, room_name, identity).await? {
+    if let Some(locked) = lock_active_recorder_target(tx, identity).await? {
         set_recorder_left(tx, locked.row.id).await?;
-        return Ok(RecordingWebhookEffect {
-            wake_reconcile: true,
-            wake_hash: false,
-        });
     }
-    Ok(RecordingWebhookEffect::default())
+    Ok(RecordingWebhookEffect {
+        wake_reconcile: true,
+        wake_hash: false,
+    })
 }
 
+/// Finds the active recording row owning this recorder identity by `egress_id` alone; a room name
+/// cannot prove which recording the job belongs to.
 async fn lock_active_recorder_target(
     tx: &mut PgConnection,
-    room_name: Option<&str>,
     identity: &str,
 ) -> Result<Option<LockedRecording>, MeetingError> {
     let candidates = egress_id_candidates(identity);
-
-    let mut rec_id: Option<Uuid> = None;
-    if !candidates.is_empty() {
-        let candidate_refs: Vec<String> = candidates.iter().map(|s| (*s).to_owned()).collect();
-        rec_id = sqlx::query_scalar(
-            "SELECT id \
-             FROM meeting_recordings \
-             WHERE egress_id = ANY($1) \
-               AND status IN ('starting', 'recording', 'stopping') \
-             LIMIT 1",
-        )
-        .bind(&candidate_refs)
-        .fetch_optional(&mut *tx)
-        .await?;
+    if candidates.is_empty() {
+        return Ok(None);
     }
-
-    if rec_id.is_none()
-        && let Some(room) = room_name
-    {
-        rec_id = sqlx::query_scalar(
-            "SELECT id \
-             FROM meeting_recordings \
-             WHERE livekit_room_name = $1 \
-               AND status IN ('starting', 'recording', 'stopping') \
-             LIMIT 1",
-        )
-        .bind(room)
-        .fetch_optional(&mut *tx)
-        .await?;
-    }
-
+    let candidate_refs: Vec<String> = candidates.iter().map(|s| (*s).to_owned()).collect();
+    let rec_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id \
+         FROM meeting_recordings \
+         WHERE egress_id = ANY($1) \
+           AND status IN ('starting', 'recording', 'stopping') \
+         LIMIT 1",
+    )
+    .bind(&candidate_refs)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some(rec_id) = rec_id else {
         return Ok(None);
     };
     let Some(locked) = lock_recording(tx, rec_id).await? else {
         return Ok(None);
     };
-    if !locked.row.status.is_active() {
-        return Ok(None);
-    }
-
-    let egress_matches = locked
+    let egress_still_matches = locked
         .row
         .egress_id
         .as_deref()
         .is_some_and(|eid| candidates.contains(&eid));
-    let room_matches = room_name.is_some_and(|rn| locked.row.livekit_room_name == rn);
-    if !egress_matches && !room_matches {
+    if !locked.row.status.is_active() || !egress_still_matches {
         return Ok(None);
     }
-
     Ok(Some(locked))
 }
 

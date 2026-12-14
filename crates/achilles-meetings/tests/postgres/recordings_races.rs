@@ -1,6 +1,7 @@
 //! PostgreSQL race, guard-order, start/stop lifecycle, and close tests for meeting recordings.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_core::config::RecordingConfig;
@@ -415,6 +416,128 @@ async fn race_stop_and_meeting_close_while_start_blocked() {
                 egress_id: "EG_cancel_3".to_owned(),
             },
         ]
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn race_row_rebound_while_start_blocked_stops_answered_job_and_owner_row_keeps_job() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = crate::recordings_support::FakeEgressPlane::new();
+    let rec_svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        RecordingWakes::new(None),
+    );
+
+    // 1. The row bound ANOTHER id while `egress.start` was blocked: the answered job belongs to no
+    //    row we track, so it is stopped after the commit and the row keeps its id.
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(EgressJob {
+        egress_id: "EG_answered_1".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Active,
+        file: None,
+    }));
+    let svc1 = rec_svc.clone();
+    let h1 = host_c.clone();
+    let start_task = tokio::spawn(async move { svc1.start(&h1, fix.meeting_id).await });
+    tokio::time::timeout(Duration::from_secs(10), gate.wait_entered())
+        .await
+        .expect("egress.start must reach the gate");
+
+    let rec1 = latest_recording_id(&db.pool, fix.meeting_id).await;
+    sqlx::query("UPDATE meeting_recordings SET egress_id = 'EG_rebound_1' WHERE id = $1")
+        .bind(rec1)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    gate.release();
+    let started = start_task.await.unwrap().unwrap();
+    assert_eq!(started.id, rec1);
+    assert_eq!(started.status, RecordingStatus::Starting);
+    assert_eq!(
+        egress_id_of(&db.pool, rec1).await.as_deref(),
+        Some("EG_rebound_1")
+    );
+    assert_eq!(
+        fake.take_calls(),
+        vec![
+            EgressCall::Start {
+                room: fix.room_name.clone(),
+                storage_key: storage_key_of(fix.org_id, rec1),
+            },
+            EgressCall::Stop {
+                egress_id: "EG_answered_1".to_owned(),
+            },
+        ]
+    );
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rec1)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    // 2. The answered id belongs to ANOTHER recording row (already finished, but still owning its
+    //    `egress_id`): that row owns the job, so nothing is stopped and the starting row keeps its
+    //    null id. The row is not active, so a second `start` is allowed.
+    let other_fix = setup_live_meeting(&db.pool, false).await;
+    let owner_rec = create_recording_in_status(
+        &db.pool,
+        other_fix.org_id,
+        other_fix.meeting_id,
+        other_fix.session_number,
+        &other_fix.room_name,
+        Some(other_fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    sqlx::query("UPDATE meeting_recordings SET egress_id = 'EG_answered_2' WHERE id = $1")
+        .bind(owner_rec)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(EgressJob {
+        egress_id: "EG_answered_2".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Active,
+        file: None,
+    }));
+    let svc2 = rec_svc.clone();
+    let h2 = host_c.clone();
+    let start_task = tokio::spawn(async move { svc2.start(&h2, fix.meeting_id).await });
+    tokio::time::timeout(Duration::from_secs(10), gate.wait_entered())
+        .await
+        .expect("egress.start must reach the gate");
+
+    gate.release();
+    let started2 = start_task.await.unwrap().unwrap();
+    assert_eq!(started2.status, RecordingStatus::Starting);
+    assert_eq!(
+        egress_id_of(&db.pool, started2.id).await,
+        None,
+        "the row must not steal the other row's id"
+    );
+    assert_eq!(
+        egress_id_of(&db.pool, owner_rec).await.as_deref(),
+        Some("EG_answered_2")
+    );
+    assert_eq!(
+        fake.take_calls(),
+        vec![EgressCall::Start {
+            room: fix.room_name.clone(),
+            storage_key: storage_key_of(fix.org_id, started2.id),
+        }],
+        "a job owned by another row must not be stopped"
     );
 
     db.finish().await;
@@ -904,11 +1027,12 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
         503,
     );
 
+    let wakes_off = RecordingWakes::new(None);
     let svc_off = make_recording_service(
         db.pool.clone(),
         Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
         &cfg_off,
-        RecordingWakes::new(None),
+        wakes_off.clone(),
     );
 
     // 2. Not a participant (including org admin outside meeting) -> NotFound.
@@ -957,34 +1081,7 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
         409,
     );
 
-    // 5. Ended meeting -> MeetingEnded.
-    let instant = fix
-        .service
-        .create_meeting(
-            &host_c,
-            CreateMeetingInput {
-                kind: "instant".to_owned(),
-                title: "Instant".to_owned(),
-                participant_ids: vec![],
-                is_lobby_enabled: false,
-            },
-        )
-        .await
-        .unwrap();
-    fix.service
-        .end_meeting(&host_c, instant.meeting.id)
-        .await
-        .unwrap();
-    assert_err_code(
-        svc_off
-            .stop(&host_c, instant.meeting.id, rec_id)
-            .await
-            .unwrap_err(),
-        ErrorCode::MeetingEnded,
-        409,
-    );
-
-    // 6. Recording not of this meeting / missing -> NotFound.
+    // 5. Recording not of this meeting / missing -> NotFound.
     let other_fix = setup_live_meeting(&db.pool, false).await;
     let other_host = caller(other_fix.org_id, other_fix.host_id, OrgRole::Member);
     assert_err_code(
@@ -1004,9 +1101,10 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
         404,
     );
 
-    // 7. Flag off -> stop STILL works! And idempotent second stop writes only 1 audit + 1 event.
+    // 6. Flag off -> stop STILL works! And idempotent second stop writes only 1 audit + 1 event.
     //    Also test `egress.stop` failing on first stop -> still succeeds and wakes reconcile.
     fake.push_stop_answer(Err(MediaError::Upstream(500)));
+    let reconcile_wake = wakes_off.reconcile.notified();
     let events_before: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM outbox_events \
          WHERE payload->>'recordingId' = $1 AND target_user_id = $2",
@@ -1020,6 +1118,9 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
     let stopped1 = svc_off.stop(&host_c, fix.meeting_id, rec_id).await.unwrap();
     assert_eq!(stopped1.status, RecordingStatus::Stopping);
     assert_eq!(stopped1.end_reason, Some(RecordingEndReason::HostStopped));
+    tokio::time::timeout(Duration::from_secs(5), reconcile_wake)
+        .await
+        .expect("failed egress.stop must wake reconcile");
 
     let stopped2 = svc_off.stop(&host_c, fix.meeting_id, rec_id).await.unwrap();
     assert_eq!(stopped2.status, RecordingStatus::Stopping);
@@ -1066,7 +1167,7 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
         ]
     );
 
-    // 8. Scheduled meeting returned to idle -> stop still succeeds on its stopping recording.
+    // 7. Scheduled meeting returned to idle -> stop still succeeds on its stopping recording.
     fix.service
         .end_meeting(&host_c, fix.meeting_id)
         .await
@@ -1074,7 +1175,7 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
     let stopped_idle = svc_off.stop(&host_c, fix.meeting_id, rec_id).await.unwrap();
     assert_eq!(stopped_idle.status, RecordingStatus::Stopping);
 
-    // 9. `processing`, `ready`, `failed` -> RecordingNotActive.
+    // 8. `processing`, `ready`, `failed` -> RecordingNotActive.
     sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
         .bind(rec_id)
         .execute(&db.pool)
@@ -1104,6 +1205,40 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
             409,
         );
     }
+
+    // 9. Ended meeting: the recording's own status answers, never `meeting_ended`.
+    let instant = fix
+        .service
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "instant".to_owned(),
+                title: "Instant".to_owned(),
+                participant_ids: vec![],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    fix.service
+        .end_meeting(&host_c, instant.meeting.id)
+        .await
+        .unwrap();
+    let ended_rec = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        instant.meeting.id,
+        1,
+        "ended-room",
+        Some(fix.host_id),
+        RecordingStatus::Stopping,
+    )
+    .await;
+    let stopped_ended = svc_off
+        .stop(&host_c, instant.meeting.id, ended_rec)
+        .await
+        .unwrap();
+    assert_eq!(stopped_ended.status, RecordingStatus::Stopping);
 
     db.finish().await;
 }

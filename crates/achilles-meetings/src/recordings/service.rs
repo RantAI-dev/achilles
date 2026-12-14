@@ -316,7 +316,7 @@ impl RecordingService {
         }
 
         let m_row = sqlx::query(
-            "SELECT kind, status \
+            "SELECT kind \
              FROM meetings \
              WHERE id = $1 AND org_id = $2 \
              FOR UPDATE",
@@ -329,12 +329,8 @@ impl RecordingService {
             return Err(MeetingError::NotFound);
         };
         let kind: String = m_row.try_get("kind")?;
-        let status: String = m_row.try_get("status")?;
         if kind == MeetingKind::Call.as_str() {
             return Err(MeetingError::call_meeting_conflict());
-        }
-        if status == MeetingStatus::Ended.as_str() {
-            return Err(MeetingError::MeetingEnded);
         }
 
         let Some(row) =
@@ -498,6 +494,12 @@ async fn finish_start_after_tx1(
                         }
                     }
                 }
+            } else if !job.status.is_terminal() && locked.row.egress_id.is_some() {
+                // The row settled with a different id while `egress.start` was in flight, so the
+                // answered job belongs to no row we track and must not run on. A `false` from
+                // `bind_egress_id` above means another row owns the id; that row owns the job and
+                // stops it.
+                stop_after_commit = true;
             }
 
             let final_row = fetch_recording_row(&mut tx, recording_id)

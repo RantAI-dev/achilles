@@ -205,6 +205,17 @@ pub(crate) fn decide(
     if row.status == RecordingStatus::Stopping {
         let stop_since = row.stop_requested_at_ms.unwrap_or(row.started_at_ms);
         if elapsed_ms(obs.observed_at_ms, stop_since) > MAX_STOPPING_DURATION_MS {
+            // One last stop goes out for the known id even when the list never answered, unless
+            // the observed job is `Ending` and finishes on its own.
+            let job_ending = matches!(
+                lookup,
+                JobLookup::Matched(job) if job.status == EgressStatus::Ending
+            );
+            let stop_egress_id = if job_ending {
+                None
+            } else {
+                effective_egress_id.map(str::to_owned)
+            };
             return Action {
                 bind_egress_id,
                 recorder_left: RecorderLeftAction::Keep,
@@ -212,7 +223,7 @@ pub(crate) fn decide(
                     reason: lost_reason_for(row),
                     rule: ReasonRule::Override,
                 },
-                stop_egress_id: None,
+                stop_egress_id,
             };
         }
     }
@@ -241,7 +252,7 @@ pub(crate) fn decide(
                         bind_egress_id,
                         recorder_left,
                         status: StatusAction::ToFailed { reason, rule },
-                        stop_egress_id: None,
+                        stop_egress_id: stop_if_not_ending,
                     }
                 } else {
                     Action {
@@ -315,7 +326,7 @@ pub(crate) fn decide(
                         bind_egress_id,
                         recorder_left,
                         status: StatusAction::ToFailed { reason, rule },
-                        stop_egress_id: None,
+                        stop_egress_id: stop_if_not_ending,
                     }
                 } else if let Some(reason) = stop_reason {
                     Action {
@@ -404,7 +415,7 @@ pub(crate) fn decide(
                     bind_egress_id: None,
                     recorder_left,
                     status: StatusAction::ToFailed { reason, rule },
-                    stop_egress_id: None,
+                    stop_egress_id: row.egress_id.clone(),
                 }
             } else if over_max {
                 Action {
@@ -438,15 +449,20 @@ pub(crate) fn decide(
                 list_room_ok,
                 obs,
             );
-            let status = match fail {
-                Some((reason, rule)) => StatusAction::ToFailed { reason, rule },
-                None => StatusAction::None,
-            };
-            Action {
-                bind_egress_id: None,
-                recorder_left,
-                status,
-                stop_egress_id: None,
+            if let Some((reason, rule)) = fail {
+                Action {
+                    bind_egress_id: None,
+                    recorder_left,
+                    status: StatusAction::ToFailed { reason, rule },
+                    stop_egress_id: row.egress_id.clone(),
+                }
+            } else {
+                Action {
+                    bind_egress_id: None,
+                    recorder_left,
+                    status: StatusAction::None,
+                    stop_egress_id: None,
+                }
             }
         }
         RecordingStatus::Processing | RecordingStatus::Ready | RecordingStatus::Failed => {
@@ -927,7 +943,8 @@ mod tests {
             RecorderLeftAction::Set
         );
 
-        // Recording + Active job: 25_000 ms stays active; 25_001 ms fails `egress_lost`.
+        // Recording + Active job: 25_000 ms stays active; 25_001 ms fails `egress_lost` and the
+        // known id goes out as one last stop.
         recording.recorder_left_at_ms = Some(BASE_MS + 1_000);
         assert_eq!(
             decide(
@@ -941,24 +958,25 @@ mod tests {
             ),
             Action::noop()
         );
+        let gone_25 = decide(
+            &recording,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + 1_000 + RECORDER_LEFT_GRACE_MS + 1,
+                room_jobs: Some(vec![active]),
+                has_recorder: Some(false),
+            },
+        );
         assert_eq!(
-            decide(
-                &recording,
-                true,
-                &Observation {
-                    observed_at_ms: BASE_MS + 1_000 + RECORDER_LEFT_GRACE_MS + 1,
-                    room_jobs: Some(vec![active]),
-                    has_recorder: Some(false),
-                },
-            )
-            .status,
+            gone_25.status,
             StatusAction::ToFailed {
                 reason: RecordingEndReason::EgressLost,
                 rule: ReasonRule::Override,
             }
         );
+        assert_eq!(gone_25.stop_egress_id, Some("EG_row".to_owned()));
 
-        // Recording + Ending job uses 95 s grace, not 25 s.
+        // Recording + Ending job uses 95 s grace, not 25 s; an Ending job is never stopped.
         assert_eq!(
             decide(
                 &recording,
@@ -971,24 +989,25 @@ mod tests {
             ),
             Action::noop()
         );
+        let gone_95 = decide(
+            &recording,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + 1_000 + ENDING_RECORDER_LEFT_GRACE_MS + 1,
+                room_jobs: Some(vec![ending]),
+                has_recorder: Some(false),
+            },
+        );
         assert_eq!(
-            decide(
-                &recording,
-                true,
-                &Observation {
-                    observed_at_ms: BASE_MS + 1_000 + ENDING_RECORDER_LEFT_GRACE_MS + 1,
-                    room_jobs: Some(vec![ending]),
-                    has_recorder: Some(false),
-                },
-            )
-            .status,
+            gone_95.status,
             StatusAction::ToFailed {
                 reason: RecordingEndReason::EgressLost,
                 rule: ReasonRule::Override,
             }
         );
+        assert_eq!(gone_95.stop_egress_id, None);
 
-        // Stopping row uses 95 s grace and keeps `start_timeout`.
+        // Stopping row uses 95 s grace and keeps `start_timeout`; the row's id still stops.
         let mut stopping = base_row(RecordingStatus::Stopping);
         stopping.end_reason = Some(RecordingEndReason::StartTimeout);
         stopping.recorder_left_at_ms = Some(BASE_MS + 1_000);
@@ -1004,22 +1023,23 @@ mod tests {
             ),
             Action::noop()
         );
+        let stopping_gone = decide(
+            &stopping,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + 1_000 + ENDING_RECORDER_LEFT_GRACE_MS + 1,
+                room_jobs: Some(Vec::new()),
+                has_recorder: Some(false),
+            },
+        );
         assert_eq!(
-            decide(
-                &stopping,
-                true,
-                &Observation {
-                    observed_at_ms: BASE_MS + 1_000 + ENDING_RECORDER_LEFT_GRACE_MS + 1,
-                    room_jobs: Some(Vec::new()),
-                    has_recorder: Some(false),
-                },
-            )
-            .status,
+            stopping_gone.status,
             StatusAction::ToFailed {
                 reason: RecordingEndReason::StartTimeout,
                 rule: ReasonRule::Override,
             }
         );
+        assert_eq!(stopping_gone.stop_egress_id, Some("EG_row".to_owned()));
 
         // Stopping with null `egress_id` does not set `recorder_left_at`.
         stopping.egress_id = None;
@@ -1112,42 +1132,47 @@ mod tests {
                     reason: RecordingEndReason::EgressLost,
                     rule: ReasonRule::Override,
                 },
-                stop_egress_id: None,
+                stop_egress_id: Some("EG_row".to_owned()),
             }
         );
         let mut stopping_start_timeout = stopping_host.clone();
         stopping_start_timeout.end_reason = Some(RecordingEndReason::StartTimeout);
+        let start_timeout_action = decide(
+            &stopping_start_timeout,
+            true,
+            &failed_calls(MAX_STOPPING_DURATION_MS + 1),
+        );
         assert_eq!(
-            decide(
-                &stopping_start_timeout,
-                true,
-                &failed_calls(MAX_STOPPING_DURATION_MS + 1),
-            )
-            .status,
+            start_timeout_action.status,
             StatusAction::ToFailed {
                 reason: RecordingEndReason::StartTimeout,
                 rule: ReasonRule::Override,
             }
         );
+        assert_eq!(
+            start_timeout_action.stop_egress_id,
+            Some("EG_row".to_owned())
+        );
 
         // Rule 6 (> 15 min) beats Rule 2 (Active job) and Rule 5 (recorder present).
         let active_job = job("EG_row", EgressStatus::Active, None);
+        let rule6_beats = decide(
+            &stopping_host,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + MAX_STOPPING_DURATION_MS + 1,
+                room_jobs: Some(vec![active_job]),
+                has_recorder: Some(true),
+            },
+        );
         assert_eq!(
-            decide(
-                &stopping_host,
-                true,
-                &Observation {
-                    observed_at_ms: BASE_MS + MAX_STOPPING_DURATION_MS + 1,
-                    room_jobs: Some(vec![active_job]),
-                    has_recorder: Some(true),
-                },
-            )
-            .status,
+            rule6_beats.status,
             StatusAction::ToFailed {
                 reason: RecordingEndReason::EgressLost,
                 rule: ReasonRule::Override,
             }
         );
+        assert_eq!(rule6_beats.stop_egress_id, Some("EG_row".to_owned()));
 
         // Rule 1 (terminal job) beats Rule 6 (> 15 min).
         let done_job = complete_job("EG_row", None);
@@ -1232,6 +1257,176 @@ mod tests {
                 bind_egress_id: None,
                 recorder_left: RecorderLeftAction::Keep,
                 status: StatusAction::None,
+                stop_egress_id: Some("EG_row".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn to_failed_returns_known_stop_egress_id_per_rule() {
+        let failed_calls = |dt: i64| Observation {
+            observed_at_ms: BASE_MS + dt,
+            room_jobs: None,
+            has_recorder: None,
+        };
+
+        // 15 minute rule with `list_room` unanswered: the row's known id still goes out as one
+        // last stop after the commit.
+        let stopping = base_row(RecordingStatus::Stopping);
+        let unreachable = decide(&stopping, true, &failed_calls(MAX_STOPPING_DURATION_MS + 1));
+        assert_eq!(
+            unreachable.status,
+            StatusAction::ToFailed {
+                reason: RecordingEndReason::EgressLost,
+                rule: ReasonRule::Override,
+            }
+        );
+        assert_eq!(unreachable.stop_egress_id, Some("EG_row".to_owned()));
+
+        // 15 minute rule with a matched Active job still stops; a matched Ending job is left to
+        // finish on its own.
+        let over_15_min = MAX_STOPPING_DURATION_MS + 1;
+        let active_stop = decide(
+            &stopping,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + over_15_min,
+                room_jobs: Some(vec![job("EG_row", EgressStatus::Active, None)]),
+                has_recorder: Some(false),
+            },
+        );
+        assert_eq!(active_stop.stop_egress_id, Some("EG_row".to_owned()));
+        let ending_stop = decide(
+            &stopping,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + over_15_min,
+                room_jobs: Some(vec![job("EG_row", EgressStatus::Ending, None)]),
+                has_recorder: Some(false),
+            },
+        );
+        assert_eq!(ending_stop.stop_egress_id, None);
+
+        // Recorder-gone rule with no matched job (`list_room` ok): the row's id still stops.
+        let mut stopping_gone = base_row(RecordingStatus::Stopping);
+        stopping_gone.recorder_left_at_ms = Some(BASE_MS + 1_000);
+        let no_job_stop = decide(
+            &stopping_gone,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + 1_000 + ENDING_RECORDER_LEFT_GRACE_MS + 1,
+                room_jobs: Some(Vec::new()),
+                has_recorder: Some(false),
+            },
+        );
+        assert_eq!(
+            no_job_stop.status,
+            StatusAction::ToFailed {
+                reason: RecordingEndReason::EgressLost,
+                rule: ReasonRule::Override,
+            }
+        );
+        assert_eq!(no_job_stop.stop_egress_id, Some("EG_row".to_owned()));
+
+        // Recorder-gone rule while binding a new id: the id being bound is what stops.
+        let mut stopping_null = base_row(RecordingStatus::Stopping);
+        stopping_null.egress_id = None;
+        stopping_null.recorder_left_at_ms = Some(BASE_MS + 1_000);
+        let bind_action = decide(
+            &stopping_null,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + 1_000 + ENDING_RECORDER_LEFT_GRACE_MS + 1,
+                room_jobs: Some(vec![job(
+                    "EG_bound",
+                    EgressStatus::Active,
+                    Some(storage_key()),
+                )]),
+                has_recorder: Some(false),
+            },
+        );
+        assert_eq!(
+            bind_action.status,
+            StatusAction::ToFailed {
+                reason: RecordingEndReason::EgressLost,
+                rule: ReasonRule::Override,
+            }
+        );
+        assert_eq!(bind_action.bind_egress_id, Some("EG_bound".to_owned()));
+        assert_eq!(bind_action.stop_egress_id, Some("EG_bound".to_owned()));
+
+        // Rule 4 knows no id (`egress_id` null, nothing being bound): nothing to stop.
+        let mut starting_null = base_row(RecordingStatus::Starting);
+        starting_null.egress_id = None;
+        let rule4 = decide(
+            &starting_null,
+            true,
+            &Observation {
+                observed_at_ms: BASE_MS + NO_JOB_GRACE_MS + 1,
+                room_jobs: Some(Vec::new()),
+                has_recorder: Some(false),
+            },
+        );
+        assert_eq!(
+            rule4.status,
+            StatusAction::ToFailed {
+                reason: RecordingEndReason::StartTimeout,
+                rule: ReasonRule::KeepFirst,
+            }
+        );
+        assert_eq!(rule4.stop_egress_id, None);
+    }
+
+    #[test]
+    fn rule4_needs_a_confirmed_absent_recorder() {
+        // Rule 4 requires `has_recorder == Some(false)`: a failed recorder check (`None`) must
+        // never fail the row. Changing the condition to `!= Some(true)` (treating a failed check
+        // as "no recorder") makes this test fail.
+        let mut starting = base_row(RecordingStatus::Starting);
+        starting.egress_id = None;
+        assert_eq!(
+            decide(
+                &starting,
+                true,
+                &Observation {
+                    observed_at_ms: BASE_MS + NO_JOB_GRACE_MS + 1,
+                    room_jobs: Some(Vec::new()),
+                    has_recorder: None,
+                },
+            ),
+            Action {
+                bind_egress_id: None,
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::ToStopping {
+                    reason: RecordingEndReason::StartTimeout,
+                },
+                stop_egress_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn starting_timeout_with_list_failed_stops_the_stored_id() {
+        // A `starting` row past 30 s with a stored `egress_id` and a failed `list_room`: the row
+        // moves to `stopping(start_timeout)` and the stored id still goes out as one last stop.
+        // Removing that stop makes this test fail.
+        let starting = base_row(RecordingStatus::Starting);
+        assert_eq!(
+            decide(
+                &starting,
+                true,
+                &Observation {
+                    observed_at_ms: BASE_MS + STARTING_TIMEOUT_MS + 1,
+                    room_jobs: None,
+                    has_recorder: None,
+                },
+            ),
+            Action {
+                bind_egress_id: None,
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::ToStopping {
+                    reason: RecordingEndReason::StartTimeout,
+                },
                 stop_egress_id: Some("EG_row".to_owned()),
             }
         );
