@@ -16,7 +16,9 @@ export interface ConnectionQualityBadgeProps {
 
 const TILE_CLASSES: Record<ShownConnectionQuality, string> = {
   poor: 'border-amber-400/40 bg-amber-500/20 text-amber-200',
-  lost: 'border-red-400/40 bg-red-500/20 text-red-200',
+  // Solid badge fill with its foreground: red text on the dark tile reaches only about
+  // 3:1 contrast, white on the badge fill reaches 4.75:1 in both themes.
+  lost: 'border-badge bg-badge text-badge-foreground',
 };
 
 const PANEL_CLASSES: Record<ShownConnectionQuality, string> = {
@@ -42,7 +44,8 @@ export const ConnectionQualityBadge: React.FC<ConnectionQualityBadgeProps> = ({
   const Icon = quality === 'poor' ? SignalLow : WifiOff;
   return (
     <span
-      aria-label={label}
+      role={iconOnly ? 'img' : undefined}
+      aria-label={iconOnly ? label : undefined}
       aria-live={isLocal ? 'polite' : undefined}
       className={cn(
         'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs font-medium backdrop-blur-sm',

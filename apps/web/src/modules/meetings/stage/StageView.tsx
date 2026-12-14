@@ -71,6 +71,7 @@ export const StageView: React.FC<StageViewProps> = ({
       pinned={view.pinnedIdentity === participant.identity}
       compact={compact}
       tileHeight={options?.tileHeight}
+      tileWidth={options?.tileWidth}
       labelReserveRight={options?.labelReserveRight}
       onTogglePin={
         compact
