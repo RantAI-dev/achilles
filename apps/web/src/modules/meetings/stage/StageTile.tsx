@@ -27,6 +27,8 @@ export interface StageTileProps {
   labelReserveRight?: number;
   /** The tile's height in px, as the layout sized it; below 72 px the hand badge shows only its icon. */
   tileHeight?: number;
+  /** The tile's width in px, as the layout sized it; below 220 px the connection mark shows only its icon. */
+  tileWidth?: number;
 }
 
 const PRESS =
@@ -54,6 +56,7 @@ export const StageTile: React.FC<StageTileProps> = ({
   compact = false,
   labelReserveRight,
   tileHeight,
+  tileWidth,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -121,12 +124,22 @@ export const StageTile: React.FC<StageTileProps> = ({
         {isHostParticipant && !isSelfView && <span className="shrink-0 text-white/70">Host</span>}
       </div>
 
-      {participant.connectionQuality && (
-        <div className="absolute top-2 left-2 z-10">
+      {/* Below 56 px tall every corner is taken (name pill, hand, minimise), so the mark hides there. */}
+      {participant.connectionQuality && !(tileHeight !== undefined && tileHeight < 56) && (
+        <div
+          className={cn(
+            'absolute z-10',
+            tileHeight !== undefined && tileHeight < 72 ? 'top-1 left-1' : 'top-2 left-2'
+          )}
+        >
           <ConnectionQualityBadge
             quality={participant.connectionQuality}
             isLocal={participant.isLocal}
-            iconOnly={compact || (tileHeight !== undefined && tileHeight < 72)}
+            iconOnly={
+              isSelfView ||
+              (tileWidth !== undefined && tileWidth < 220) ||
+              (tileHeight !== undefined && tileHeight < 72)
+            }
           />
         </div>
       )}
