@@ -34,6 +34,8 @@ mod guest_organizer;
 mod host_controls;
 #[path = "postgres/invite.rs"]
 mod invite;
+#[path = "postgres/leftover_repair.rs"]
+mod leftover_repair;
 #[path = "postgres/message_outbox.rs"]
 mod message_outbox;
 #[path = "postgres/messages_list.rs"]
