@@ -390,7 +390,9 @@ describe('Composer height publishing for the toast dock (W2-24)', () => {
 
   afterEach(() => {
     globalThis.ResizeObserver = RealResizeObserver;
-    HTMLElement.prototype.getBoundingClientRect = realGetBoundingClientRect;
+    // The real method lives on Element.prototype; assigning it back would leave a copy here that
+    // hides later stubs of Element.prototype from other test files in this process.
+    delete (HTMLElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
     document.documentElement.style.removeProperty('--composer-height');
   });
 
@@ -405,5 +407,61 @@ describe('Composer height publishing for the toast dock (W2-24)', () => {
 
     unmount();
     expect(document.documentElement.style.getPropertyValue('--composer-height')).toBe('');
+  });
+});
+
+describe('Composer multi-line text', () => {
+  const mountPlain = () => {
+    const sends: string[] = [];
+    mountComposer(
+      () => null,
+      undefined,
+      async (body) => {
+        sends.push(body);
+        return null;
+      }
+    );
+    return { sends, input: screen.getByLabelText('Message input') as HTMLTextAreaElement };
+  };
+
+  it('adds a line with Shift+Enter and sends every line with Enter', async () => {
+    const user = userEvent.setup();
+    const { sends, input } = mountPlain();
+
+    await user.type(input, 'Two notes:{Shift>}{Enter}{/Shift}1. Slide 4');
+    expect(sends).toEqual([]);
+    await user.type(input, '{Enter}');
+
+    expect(sends).toEqual(['Two notes:\n1. Slide 4']);
+    expect(input.value).toBe('');
+  });
+
+  it('keeps Enter as a new line on a touch device, where the button sends', async () => {
+    const realMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query.includes('coarse') })) as typeof window.matchMedia;
+    try {
+      const user = userEvent.setup();
+      const { sends, input } = mountPlain();
+
+      await user.type(input, 'one{Enter}two');
+      expect(sends).toEqual([]);
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+
+      expect(sends).toEqual(['one\ntwo']);
+    } finally {
+      window.matchMedia = realMatchMedia;
+    }
+  });
+
+  it('inserts a picked emoji at the caret', async () => {
+    const user = userEvent.setup();
+    const { input } = mountPlain();
+
+    await user.type(input, 'ab');
+    input.setSelectionRange(1, 1);
+    await user.click(screen.getByRole('button', { name: 'Insert emoji' }));
+    await user.click((await screen.findAllByRole('button', { name: '👍' }))[0] as HTMLElement);
+
+    await waitFor(() => expect(input.value).toBe('a👍b'));
   });
 });
