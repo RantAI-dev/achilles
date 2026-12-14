@@ -6,6 +6,7 @@ import {
   type RecordingErrorCode,
 } from '../../api/recordingContractStandIn';
 import {
+  collectUnknownFields,
   errorResponse,
   type FieldError,
   fieldError,
@@ -14,6 +15,7 @@ import {
   noContentResponse,
   parseRawQuery,
   parseUuid,
+  readJsonObject,
   trimWhitespace,
 } from '../http';
 import { canReadMeetingSession, syncRunningSession } from '../meetingSessions';
@@ -26,7 +28,7 @@ import type { MeetingRecord, MeetingRecordingRecord } from '../meetingsStore';
 import type { DemoStore } from '../store';
 import { randomUuid } from '../../lib/randomUuid';
 import { type RequestContext, resolveCaller } from './auth';
-import { parseEmptyOrUnitBody, requireMeetingForParticipant } from './meetings';
+import { requireMeetingForParticipant } from './meetings';
 
 /** The bundled playable sample every demo-produced ready recording points at (39,874 bytes, 6 s). */
 export const SAMPLE_RECORDING_SIZE_BYTES = 39_874;
@@ -56,15 +58,29 @@ export function recordingErrorResponse(
   );
 }
 
+const EMPTY_BODY_KEYS = new Set<string>();
+
+/**
+ * The `Json` extractor order at this route's 64 KiB cap: content type first (415), then size
+ * (413), then JSON shape (400). An absent or empty body is accepted without a content-type check.
+ */
 async function recordingBodyError(ctx: RequestContext): Promise<Response | null> {
   const body = ctx.init.body;
   let byteLength = 0;
   if (typeof body === 'string') byteLength = new TextEncoder().encode(body).length;
   else if (body instanceof ArrayBuffer) byteLength = body.byteLength;
   else if (ArrayBuffer.isView(body)) byteLength = body.byteLength;
+  if (byteLength === 0) return null;
+  const mime = (new Headers(ctx.init.headers).get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (!(mime === 'application/json' || (mime.startsWith('application/') && mime.endsWith('+json')))) {
+    return errorResponse('unsupported_media_type', ctx.requestId);
+  }
   if (byteLength > MAX_RECORDING_BODY_BYTES) return errorResponse('payload_too_large', ctx.requestId);
-  const parsed = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
-  return parsed.ok ? null : parsed.response;
+  const parsed = await readJsonObject(body);
+  if (!parsed) return errorResponse('invalid_request', ctx.requestId);
+  const unknown = collectUnknownFields(parsed, EMPTY_BODY_KEYS);
+  if (unknown.length > 0) return errorResponse('invalid_request', ctx.requestId, { errors: unknown });
+  return null;
 }
 
 function invalidIdError(ctx: RequestContext, field: string): Response {
@@ -86,7 +102,8 @@ export function attachSampleRecordingBlob(store: DemoStore, recording: MeetingRe
     store.chat.blobs.set(blobId, {
       id: blobId,
       orgId: recording.orgId,
-      ownerUserId: recording.startedBy ?? '',
+      // Server-owned, like the server's register_server_object: no user holds blob permission tuples.
+      ownerUserId: '',
       filename: SAMPLE_RECORDING_FILENAME,
       contentType: 'video/mp4',
       sizeBytes: SAMPLE_RECORDING_SIZE_BYTES,
@@ -297,8 +314,12 @@ export async function handleStopRecording(ctx: RequestContext): Promise<Response
   if (!auth.ok) return auth.response;
   const bodyError = await recordingBodyError(ctx);
   if (bodyError) return bodyError;
-  if (!parseUuid(ctx.params.id ?? '')) return invalidIdError(ctx, 'id');
-  if (!parseUuid(ctx.params.recordingId ?? '')) return invalidIdError(ctx, 'recordingId');
+  const idErrors: FieldError[] = [];
+  if (!parseUuid(ctx.params.id ?? '')) idErrors.push(fieldError('id', 'invalid_format', 'Must be a valid UUID.'));
+  if (!parseUuid(ctx.params.recordingId ?? '')) {
+    idErrors.push(fieldError('recordingId', 'invalid_format', 'Must be a valid UUID.'));
+  }
+  if (idErrors.length > 0) return errorResponse('invalid_request', ctx.requestId, { errors: idErrors });
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
@@ -338,10 +359,10 @@ export function handleListRecordings(ctx: RequestContext): Response {
   } else if (rawLimit !== undefined) {
     const trimmed = trimWhitespace(rawLimit);
     const parsedLimit = WHOLE_INT_RE.test(trimmed) ? Number(trimmed) : NaN;
-    if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
-      errors.push(fieldError('limit', 'out_of_range', 'Limit must be between 1 and 100.'));
+    if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+      errors.push(fieldError('limit', 'out_of_range', 'Limit must be at least 1.'));
     } else {
-      limit = parsedLimit;
+      limit = Math.min(parsedLimit, 100);
     }
   }
   let cursor: RecordingCursor | null = null;
@@ -429,8 +450,12 @@ export function handleDownloadRecording(ctx: RequestContext): Response {
 export function handleDeleteRecording(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  if (!parseUuid(ctx.params.id ?? '')) return invalidIdError(ctx, 'id');
-  if (!parseUuid(ctx.params.recordingId ?? '')) return invalidIdError(ctx, 'recordingId');
+  const idErrors: FieldError[] = [];
+  if (!parseUuid(ctx.params.id ?? '')) idErrors.push(fieldError('id', 'invalid_format', 'Must be a valid UUID.'));
+  if (!parseUuid(ctx.params.recordingId ?? '')) {
+    idErrors.push(fieldError('recordingId', 'invalid_format', 'Must be a valid UUID.'));
+  }
+  if (idErrors.length > 0) return errorResponse('invalid_request', ctx.requestId, { errors: idErrors });
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
   const { meeting, participant } = found;

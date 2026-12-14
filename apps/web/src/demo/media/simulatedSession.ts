@@ -99,9 +99,20 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         ...remoteInvitees.map((inv) => remoteParticipant(inv.userId)),
       ];
 
+      // Subscribe before the camera await: a recording starting while getUserMedia is pending
+      // must land in the first snapshot, not be lost before the post-connect subscription exists.
+      let snapshotReady = false;
+      const unsubscribeRecording =
+        roster.onRecordingChange?.(options.meetingId, (next) => {
+          if (closed) return;
+          isRecording = next;
+          if (snapshotReady) emit();
+        }) ?? (() => {});
+
       if (options.cameraOn && !suppressPublish) {
         cameraStream = await tryGetUserVideo();
       }
+      isRecording = roster.isRecording?.(options.meetingId) ?? isRecording;
       // The simulated remotes are on the stage too, so the participant list should show them connected.
       for (const p of participants) roster.markConnected(options.meetingId, p.userId, true);
 
@@ -113,6 +124,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         disconnectReason,
         isRecording,
       };
+      snapshotReady = true;
 
       function emit(): void {
         snapshot = {
@@ -240,13 +252,6 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         emit();
       }
       const unsubscribeRoster = roster.onRosterChange?.(options.meetingId, syncJoined) ?? (() => {});
-      const unsubscribeRecording =
-        roster.onRecordingChange?.(options.meetingId, (next) => {
-          if (!closed) {
-            isRecording = next;
-            emit();
-          }
-        }) ?? (() => {});
 
       const devices = createSimulatedDevices();
       return {
