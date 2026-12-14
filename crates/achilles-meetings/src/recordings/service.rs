@@ -194,7 +194,7 @@ impl RecordingService {
             return Err(MeetingError::MeetingEnded);
         }
         if status != MeetingStatus::Live.as_str() {
-            return Err(MeetingError::MeetingNotLive);
+            return Err(MeetingError::MeetingNotLiveForRecording);
         }
 
         crate::sessions::sync_running_session(&mut tx, meeting_id).await?;
