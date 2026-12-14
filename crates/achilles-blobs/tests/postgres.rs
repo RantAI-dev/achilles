@@ -5,6 +5,8 @@
 
 #[path = "postgres/create_ready.rs"]
 mod create_ready;
+#[path = "postgres/egress_gc.rs"]
+mod egress_gc;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/server_object.rs"]
@@ -59,6 +61,10 @@ struct FakeState {
     copy_delay: Duration,
     copy_barrier: Option<Arc<Barrier>>,
     read_pause: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    list_pause: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    list_page_size: Option<usize>,
+    list_calls: usize,
+    last_modified_ms: HashMap<String, i64>,
     simulated_lengths: HashMap<String, u64>,
     /// Inserted as a ready row during the next `put`, so a racing writer's row is in place first.
     put_race: Option<RaceRow>,
@@ -100,6 +106,29 @@ impl FakeStore {
         let release = Arc::new(tokio::sync::Notify::new());
         self.state.lock().unwrap().read_pause = Some((Arc::clone(&entered), Arc::clone(&release)));
         (entered, release)
+    }
+
+    fn arm_list_pause(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        self.state.lock().unwrap().list_pause = Some((Arc::clone(&entered), Arc::clone(&release)));
+        (entered, release)
+    }
+
+    fn set_list_page_size(&self, page_size: Option<usize>) {
+        self.state.lock().unwrap().list_page_size = page_size;
+    }
+
+    fn set_last_modified_ms(&self, key: &str, ms: i64) {
+        self.state
+            .lock()
+            .unwrap()
+            .last_modified_ms
+            .insert(key.to_owned(), ms);
+    }
+
+    fn list_calls(&self) -> usize {
+        self.state.lock().unwrap().list_calls
     }
 
     fn set_simulated_length(&self, key: &str, length: u64) {
@@ -256,9 +285,18 @@ impl ObjectStore for FakeStore {
     fn list_prefix<'a>(
         &'a self,
         prefix: &'a str,
-        _continuation_token: Option<&'a str>,
+        continuation_token: Option<&'a str>,
     ) -> BoxFuture<'a, Result<ListedPage, StoreError>> {
         Box::pin(async move {
+            let pause = {
+                let mut g = self.state.lock().unwrap();
+                g.list_calls += 1;
+                g.list_pause.take()
+            };
+            if let Some((entered, release)) = pause {
+                entered.notify_one();
+                release.notified().await;
+            }
             let g = self.state.lock().unwrap();
             let mut objects: Vec<ListedObject> = g
                 .objects
@@ -266,7 +304,7 @@ impl ObjectStore for FakeStore {
                 .filter(|(k, _)| k.starts_with(prefix))
                 .map(|(k, v)| ListedObject {
                     key: k.clone(),
-                    last_modified_ms: 0,
+                    last_modified_ms: g.last_modified_ms.get(k).copied().unwrap_or(0),
                     size: g
                         .simulated_lengths
                         .get(k)
@@ -275,9 +313,29 @@ impl ObjectStore for FakeStore {
                 })
                 .collect();
             objects.sort_by(|a, b| a.key.cmp(&b.key));
+            let (objects, next_continuation_token) = match g.list_page_size {
+                Some(page_size) if page_size > 0 => {
+                    let filtered: Vec<ListedObject> = match continuation_token {
+                        Some(after_key) => objects
+                            .into_iter()
+                            .filter(|o| o.key.as_str() > after_key)
+                            .collect(),
+                        None => objects,
+                    };
+                    let has_more = filtered.len() > page_size;
+                    let page: Vec<ListedObject> = filtered.into_iter().take(page_size).collect();
+                    let next = if has_more {
+                        page.last().map(|o| o.key.clone())
+                    } else {
+                        None
+                    };
+                    (page, next)
+                }
+                _ => (objects, None),
+            };
             Ok(ListedPage {
                 objects,
-                next_continuation_token: None,
+                next_continuation_token,
             })
         })
     }
