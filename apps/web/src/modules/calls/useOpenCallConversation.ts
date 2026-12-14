@@ -19,45 +19,26 @@ const FOCUS_WAIT_MS = 2000;
 
 /**
  * The pressed button unmounts as Chat opens, so focus goes to the composer on screen, not the page
- * body. Chat may still be loading its code, and the view settles around the click (the full call
- * view closing, the conversation loading, the composer node being replaced), so focusing once is
- * not enough: keep trying within the bound until the composer verifiably holds focus, and keep
- * watching until the bound in case the node we focused is replaced. It stops once the person has
- * moved focus somewhere intentional. Not on phones, where it would raise the keyboard over the
- * conversation. Returns a cancel function.
+ * body. Chat may still be loading its code, hence the bounded wait. It stops once the person has
+ * moved focus. Not on phones, where it would raise the keyboard over the conversation.
+ * Returns a cancel function.
  */
-export function focusComposer(): () => void {
+function focusComposer(): () => void {
   if (window.matchMedia?.('(max-width: 767px)').matches) return () => {};
   const until = Date.now() + FOCUS_WAIT_MS;
   const pressed = document.activeElement;
   let frame = 0;
-  let cancelled = false;
-  let focused: HTMLElement | null = null;
   const attempt = () => {
-    if (cancelled) return;
     const active = document.activeElement;
-    const ours = active !== null && active === focused;
-    // Focus on the body is nobody's choice yet: the pressed button unmounted, or the node we
-    // focused was replaced. Anything else means the person moved focus; never take it back.
-    if (!ours && active && active !== document.body && active !== pressed) return;
-    const holdsFocus = ours && focused !== null && focused.isConnected;
-    if (!holdsFocus) {
-      // An open thread stays open and covers the room on narrow widths, so its own input gets the focus.
-      const label =
-        chatNav.getSnapshot().openThreadRootId === null ? 'Message input' : 'Thread reply input';
-      const input = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
-      if (input && !input.disabled) {
-        focused = input;
-        input.focus();
-      }
-    }
-    if (Date.now() < until) frame = requestAnimationFrame(attempt);
+    if (active && active !== document.body && active !== pressed) return;
+    // An open thread stays open and covers the room on narrow widths, so its own input gets the focus.
+    const label = chatNav.getSnapshot().openThreadRootId === null ? 'Message input' : 'Thread reply input';
+    const input = document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    if (input) input.focus();
+    else if (Date.now() < until) frame = requestAnimationFrame(attempt);
   };
   frame = requestAnimationFrame(attempt);
-  return () => {
-    cancelled = true;
-    cancelAnimationFrame(frame);
-  };
+  return () => cancelAnimationFrame(frame);
 }
 
 /**
