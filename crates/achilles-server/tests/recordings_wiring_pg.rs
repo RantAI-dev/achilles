@@ -8,6 +8,7 @@
 //! 4. Signed `egress_ended` webhook wakes the hash worker immediately (well before 30 s poll).
 //! 5. Shutdown during a long verify ends promptly and gives back the attempt.
 //! 6. Server binary `/v1/auth/me` capability `meetings.recording` with flag on/off and clean SIGTERM.
+//! 7. Server binary runs the comparing task, the hash worker and the cleanup loop, with flag on/off.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -1234,16 +1235,22 @@ async fn shutdown_during_long_verify_ends_promptly_and_returns_attempt() {
     db.finish().await;
 }
 
-async fn spawn_empty_s3_server() -> (u16, watch::Sender<bool>) {
+/// In-process S3 stub with no objects. It answers a list request with an empty listing and any
+/// object request with `NoSuchKey`. It returns the request line of every request it served.
+async fn spawn_empty_s3_server() -> (u16, watch::Sender<bool>, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&requests);
     let (stop_tx, mut stop_rx) = watch::channel(false);
     tokio::spawn(async move {
-        let body = r#"<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>achilles-test</Name><Prefix>egress/</Prefix><IsTruncated>false</IsTruncated></ListBucketResult>"#;
-        let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
+        let listing = http_reply(
+            "200 OK",
+            r#"<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>achilles-test</Name><Prefix>egress/</Prefix><IsTruncated>false</IsTruncated></ListBucketResult>"#,
+        );
+        let missing = http_reply(
+            "404 Not Found",
+            r#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>"#,
         );
         loop {
             tokio::select! {
@@ -1256,10 +1263,18 @@ async fn spawn_empty_s3_server() -> (u16, watch::Sender<bool>) {
                 } => break,
                 accepted = listener.accept() => {
                     let Ok((mut sock, _)) = accepted else { break; };
-                    let reply = reply.clone();
+                    let (listing, missing, log) =
+                        (listing.clone(), missing.clone(), Arc::clone(&log));
                     tokio::spawn(async move {
                         let mut buf = [0u8; 2048];
-                        let _ = sock.read(&mut buf).await;
+                        let read = sock.read(&mut buf).await.unwrap_or(0);
+                        let line = String::from_utf8_lossy(&buf[..read])
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned();
+                        let reply = if line.contains("list-type=2") { &listing } else { &missing };
+                        log.lock().unwrap().push(line);
                         let _ = sock.write_all(reply.as_bytes()).await;
                         let _ = sock.shutdown().await;
                     });
@@ -1267,7 +1282,14 @@ async fn spawn_empty_s3_server() -> (u16, watch::Sender<bool>) {
             }
         }
     });
-    (port, stop_tx)
+    (port, stop_tx, requests)
+}
+
+fn http_reply(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
 }
 
 fn free_port() -> u16 {
@@ -1345,15 +1367,9 @@ impl Drop for ChildGuard {
     }
 }
 
-fn assert_binary_capability_and_sigterm(
-    db_url: &str,
-    s3_port: u16,
-    egress_enabled: bool,
-    email: &str,
-    password: &str,
-) {
-    let port = free_port();
-    let child = Command::new(BIN)
+/// Starts the real server binary on `port` against `db_url` and the S3 stub on `s3_port`.
+fn spawn_server(db_url: &str, port: u16, s3_port: u16, egress_enabled: bool) -> Child {
+    Command::new(BIN)
         .env_clear()
         .env("DATABASE_URL", db_url)
         .env("ACHILLES_HOST", "127.0.0.1")
@@ -1380,7 +1396,39 @@ fn assert_binary_capability_and_sigterm(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
+        .unwrap()
+}
+
+/// Sends SIGTERM to the server and waits up to `timeout` for it to exit.
+fn sigterm_and_wait(child: &mut Child, timeout: Duration) -> std::process::ExitStatus {
+    let killed = Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
         .unwrap();
+    assert!(killed.success());
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("server did not exit within {timeout:?} of SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn assert_binary_capability_and_sigterm(
+    db_url: &str,
+    s3_port: u16,
+    egress_enabled: bool,
+    email: &str,
+    password: &str,
+) {
+    let port = free_port();
+    let child = spawn_server(db_url, port, s3_port, egress_enabled);
     let mut guard = ChildGuard(Some(child));
 
     wait_until_ready(guard.child_mut(), port);
@@ -1424,24 +1472,7 @@ fn assert_binary_capability_and_sigterm(
     );
 
     let mut child = guard.take();
-    let killed = Command::new("kill")
-        .arg("-TERM")
-        .arg(child.id().to_string())
-        .status()
-        .unwrap();
-    assert!(killed.success());
-
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let exit_status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("server did not exit within 5 s shutdown timeout on SIGTERM");
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let exit_status = sigterm_and_wait(&mut child, Duration::from_secs(5));
     assert_eq!(exit_status.code(), Some(0));
 }
 
@@ -1452,7 +1483,7 @@ async fn binary_exposes_recording_capability_only_when_flag_enabled_and_stops_on
     let (_org_id, _host_id, _meeting_id, _room_name, _session_number, _) =
         setup_org_host_and_meeting(&db.pool, &auth_svc).await;
 
-    let (s3_port, s3_stop) = spawn_empty_s3_server().await;
+    let (s3_port, s3_stop, _s3_requests) = spawn_empty_s3_server().await;
     let db_url = db.url();
 
     tokio::task::spawn_blocking(move || {
@@ -1476,4 +1507,208 @@ async fn binary_exposes_recording_capability_only_when_flag_enabled_and_stops_on
 
     let _ = s3_stop.send(true);
     db.finish().await;
+}
+
+/// The org, host and meeting session that the recordings of the binary test belong to.
+struct RecordingSeat {
+    org_id: Uuid,
+    host_id: Uuid,
+    meeting_id: Uuid,
+    room_name: String,
+    session_number: i32,
+}
+
+/// The bound for each worker to act. The comparing task acts on its first pass, and the hash
+/// worker acts on the webhook wake, since its own poll is 30 s.
+const RECORDING_WORKER_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Starts the real binary with the egress flag on, then off, on one database. In each run the
+/// comparing task fails a `starting` row only it can end, the cleanup loop lists `egress/` in S3,
+/// and the hash worker fails a `processing` row that only the signed webhook's wake reaches in time.
+#[tokio::test]
+async fn binary_runs_recording_workers_with_flag_on_and_off() {
+    let db = TestDb::new().await;
+    let auth_svc = test_auth_service(db.pool.clone());
+    let (org_id, host_id, meeting_id, room_name, session_number, _) =
+        setup_org_host_and_meeting(&db.pool, &auth_svc).await;
+    let seat = RecordingSeat {
+        org_id,
+        host_id,
+        meeting_id,
+        room_name,
+        session_number,
+    };
+    let db_url = db.url();
+    for egress_enabled in [true, false] {
+        run_recording_workers_once(&db.pool, &db_url, &seat, egress_enabled).await;
+    }
+    db.finish().await;
+}
+
+async fn run_recording_workers_once(
+    pool: &PgPool,
+    db_url: &str,
+    seat: &RecordingSeat,
+    egress_enabled: bool,
+) {
+    let (s3_port, s3_stop, s3_requests) = spawn_empty_s3_server().await;
+
+    // A `starting` row with no egress id and no job, started over 60 s ago. Rule 4 of the comparing
+    // task fails it on that task's first pass, and nothing else touches a starting row.
+    let stale = insert_recording_row(pool, seat, false).await;
+    sqlx::query(
+        "UPDATE meeting_recordings SET started_at = now() - interval '2 minutes' WHERE id = $1",
+    )
+    .bind(stale)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let port = free_port();
+    let guard = ChildGuard(Some(spawn_server(db_url, port, s3_port, egress_enabled)));
+    let mut guard = tokio::task::spawn_blocking(move || {
+        let mut guard = guard;
+        wait_until_ready(guard.child_mut(), port);
+        guard
+    })
+    .await
+    .unwrap();
+
+    // The cleanup loop is spawned after the hash worker, and the hash worker's first pass only
+    // reads the database, so this listing is seen after that pass.
+    wait_for_s3_request(&s3_requests, "prefix=egress").await;
+    wait_for_status(pool, stale, "failed").await;
+    let (end_reason, attempts): (Option<String>, i32) = sqlx::query_as(
+        "SELECT end_reason, processing_attempts FROM meeting_recordings WHERE id = $1",
+    )
+    .bind(stale)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(end_reason.as_deref(), Some("start_timeout"));
+    assert_eq!(
+        attempts, 0,
+        "the hash worker never claimed the starting row"
+    );
+
+    // A `recording` row the webhook can match by egress id. The webhook moves it to `processing`,
+    // and only the hash worker can fail it from there, because its object is missing from S3.
+    let hashed = insert_recording_row(pool, seat, true).await;
+    let egress_id = format!("EG_{}", Uuid::now_v7().simple());
+    sqlx::query("UPDATE meeting_recordings SET egress_id = $2 WHERE id = $1")
+        .bind(hashed)
+        .bind(&egress_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let key = recording_key(seat.org_id, hashed);
+    let body = serde_json::to_vec(&json!({
+        "id": format!("evt_{}", Uuid::now_v7().simple()),
+        "event": "egress_ended",
+        "egressInfo": {
+            "egressId": egress_id,
+            "roomName": seat.room_name,
+            "status": 3,
+            "fileResults": [{
+                "filename": key,
+                "location": format!("s3://achilles-test/{key}"),
+                "size": i64::try_from(mp4_sample().len()).unwrap(),
+                "duration": 5_000_000_000_i64,
+            }],
+        }
+    }))
+    .unwrap();
+    let jwt = sign_webhook_jwt(&body);
+    let body_len = body.len();
+    let request = format!(
+        "POST /internal/webhooks/livekit HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {jwt}\r\nContent-Type: application/webhook+json\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n{}",
+        String::from_utf8(body).unwrap()
+    );
+    let res = http_exchange(port, request).await;
+    assert_eq!(res.status, 204, "webhook answer: {}", res.body);
+    wait_for_status(pool, hashed, "failed").await;
+    let attempts: i32 =
+        sqlx::query_scalar("SELECT processing_attempts FROM meeting_recordings WHERE id = $1")
+            .bind(hashed)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(attempts >= 1, "the hash worker claimed the processing row");
+    wait_for_s3_request(&s3_requests, &key).await;
+
+    let mut child = guard.take();
+    let exit_status =
+        tokio::task::spawn_blocking(move || sigterm_and_wait(&mut child, Duration::from_secs(5)))
+            .await
+            .unwrap();
+    assert_eq!(exit_status.code(), Some(0));
+    let _ = s3_stop.send(true);
+}
+
+async fn insert_recording_row(pool: &PgPool, seat: &RecordingSeat, recording: bool) -> Uuid {
+    let id = Uuid::now_v7();
+    let new = NewRecording {
+        id,
+        org_id: seat.org_id,
+        meeting_id: seat.meeting_id,
+        session_number: seat.session_number,
+        livekit_room_name: seat.room_name.clone(),
+        started_by: Some(seat.host_id),
+    };
+    let mut tx = pool.begin().await.unwrap();
+    assert!(insert_starting(&mut tx, &new).await.unwrap());
+    if recording {
+        assert!(to_recording(&mut tx, id).await.unwrap());
+    }
+    tx.commit().await.unwrap();
+    id
+}
+
+/// Polls the recording's status until it is `want`, and fails once the worker deadline passes.
+async fn wait_for_status(pool: &PgPool, id: Uuid, want: &str) {
+    let deadline = Instant::now() + RECORDING_WORKER_DEADLINE;
+    loop {
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM meeting_recordings WHERE id = $1")
+                .bind(id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        if status == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "recording {id} is still {status} after {RECORDING_WORKER_DEADLINE:?}, wanted {want}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Polls the S3 stub's request log until a request line contains `needle`.
+async fn wait_for_s3_request(requests: &Mutex<Vec<String>>, needle: &str) {
+    let deadline = Instant::now() + RECORDING_WORKER_DEADLINE;
+    loop {
+        if requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains(needle))
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the S3 stub saw no request containing {needle:?} within {RECORDING_WORKER_DEADLINE:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Runs one blocking HTTP exchange with the server off the async runtime.
+async fn http_exchange(port: u16, raw: String) -> HttpResponse {
+    tokio::task::spawn_blocking(move || send_http_request(port, &raw))
+        .await
+        .unwrap()
+        .expect("the server answers the request")
 }
