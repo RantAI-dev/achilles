@@ -1,10 +1,15 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, CheckCircle2, Loader2, RotateCcw, Smile, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Smile, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation, Message } from '../../api/clients/chat';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { ComposerAddMenu } from './ComposerAddMenu';
+import { ComposerSendButton, deleteRecording } from './ComposerSendButton';
+import { VoiceLockHint, VoiceProblem, VoiceTrashButton } from './VoiceRecorderParts';
+import { VoiceRecordingBar } from './VoiceRecordingBar';
+import { sendVoice } from './state/voiceOutbox';
+import { canRecordVoice, useRecorder, useVoiceRecorder } from './state/voiceRecorder';
 import { NewPollDialog } from './NewPollDialog';
 import { useIsPhone } from '../../lib/phone';
 import { cn } from '../../lib/cn';
@@ -346,6 +351,27 @@ export const Composer: React.FC<ComposerProps> = ({
     });
   };
 
+  const recorder = useVoiceRecorder(draftKey);
+  const voicePhase = useRecorder(recorder, (r) => r.phase);
+  const voiceProblem = useRecorder(recorder, (r) => r.problem);
+  const recording = voicePhase !== 'idle';
+  const handsFree = voicePhase === 'locked' || voicePhase === 'review';
+
+  const handleSendVoice = async () => {
+    const replyToMessageId = replyTarget?.messageId ?? null;
+    const take = await recorder.send();
+    if (!take) return;
+    // The recording carries the quote from here, so the bar is free for the next message.
+    onCancelReply?.();
+    sendVoice(draftKey, {
+      take,
+      deps: uploadDeps,
+      keepFailed: threadRootId !== null,
+      send: (blobId) =>
+        replyToMessageId !== null ? onSend('', [blobId], undefined, replyToMessageId) : onSend('', [blobId]),
+    });
+  };
+
   const isPhone = useIsPhone();
   const placeholder =
     placeholderOverride ??
@@ -374,7 +400,9 @@ export const Composer: React.FC<ComposerProps> = ({
           </p>
         )}
 
-        <div className="flex items-end gap-2">
+        {voiceProblem && <VoiceProblem problem={voiceProblem} onClose={() => recorder.dismissProblem()} />}
+
+        <div className="relative flex items-end gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -383,12 +411,26 @@ export const Composer: React.FC<ComposerProps> = ({
             onChange={handleFilesSelected}
             className="hidden"
           />
-          <ComposerAddMenu
-            canPoll={!isGuest && !threadRootId}
-            attachDisabled={attachments.length >= MAX_COMPOSER_ATTACHMENTS}
-            onAttach={() => fileInputRef.current?.click()}
-            onCreatePoll={() => setPollOpen(true)}
-          />
+          {handsFree ? (
+            <VoiceTrashButton onDelete={() => deleteRecording(recorder)} />
+          ) : (
+            // While the mic is held the field takes this button's room, without a jump.
+            <div
+              inert={recording}
+              className={cn(
+                'shrink-0 transition-[opacity,margin] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                recording && '-mr-12 opacity-0 max-md:-mr-[54px]'
+              )}
+            >
+              <ComposerAddMenu
+                canPoll={!isGuest && !threadRootId}
+                attachDisabled={attachments.length >= MAX_COMPOSER_ATTACHMENTS}
+                onAttach={() => fileInputRef.current?.click()}
+                onCreatePoll={() => setPollOpen(true)}
+              />
+            </div>
+          )}
+          {voicePhase === 'hold' && <VoiceLockHint />}
           <div className={cn('min-w-0 flex-1 rounded-[22px] bg-muted p-1 max-md:rounded-[23px]', isPhone && PHONE_GLASS)}>
             {replyTarget && (
               <QuoteReplyBar target={replyTarget} onCancel={() => onCancelReply?.()} />
@@ -444,10 +486,13 @@ export const Composer: React.FC<ComposerProps> = ({
               </div>
             )}
 
-            <div className="flex items-end gap-1 pl-2">
+            <div className="relative flex items-end gap-1 pl-2">
+              {recording && <VoiceRecordingBar recorder={recorder} phase={voicePhase} />}
               {/* 16 px on phones: iOS zooms the page into any smaller field. */}
               <div className="relative min-w-0 flex-1">
-              {mirror.ranges.length > 0 && <ComposerMentionMirror ref={mirror.ref} text={draft} ranges={mirror.ranges} />}
+              {mirror.ranges.length > 0 && !recording && (
+                <ComposerMentionMirror ref={mirror.ref} text={draft} ranges={mirror.ranges} />
+              )}
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -463,10 +508,15 @@ export const Composer: React.FC<ComposerProps> = ({
                   pickerOpen && clampedActive >= 0 ? `${listboxId}-opt-${clampedActive}` : undefined
                 }
                 onScroll={mirror.onScroll}
-                className={`relative block h-8 max-md:h-9 w-full resize-none bg-transparent focus:outline-none placeholder:text-muted-foreground ${COMPOSER_TEXT} ${
+                className={cn(
+                  'relative block h-8 max-md:h-9 w-full resize-none bg-transparent placeholder:text-muted-foreground focus:outline-none',
+                  COMPOSER_TEXT,
                   // The mirror behind draws the letters; the textarea keeps the caret and selection.
-                  mirror.ranges.length > 0 ? 'text-transparent caret-foreground' : 'text-foreground'
-                }`}
+                  mirror.ranges.length > 0 && !recording ? 'text-transparent caret-foreground' : 'text-foreground',
+                  recording && 'pointer-events-none opacity-0'
+                )}
+                // Hidden by sight only, so the focus and the phone's keyboard stay where they are.
+                readOnly={recording}
               />
               </div>
               <ReactionPicker
@@ -478,22 +528,22 @@ export const Composer: React.FC<ComposerProps> = ({
                     size="iconSm"
                     aria-label="Insert emoji"
                     title="Insert emoji"
-                    className="shrink-0 rounded-full hover:bg-background max-md:hidden"
+                    className={cn('shrink-0 rounded-full hover:bg-background max-md:hidden', recording && 'invisible')}
                   >
                     <Smile className="h-[18px] w-[18px]" />
                   </Button>
                 }
               />
-              <Button
-                type="submit"
-                size="iconSm"
-                aria-label="Send"
-                title="Send"
-                disabled={!canSend}
-                className="shrink-0 rounded-full max-md:h-9 max-md:w-9 disabled:opacity-30"
-              >
-                <ArrowUp className="h-[18px] w-[18px]" />
-              </Button>
+              <span aria-live="polite" className="sr-only">
+                {recording ? (voicePhase === 'review' ? 'Recording stopped' : 'Recording') : ''}
+              </span>
+              <ComposerSendButton
+                mic={trimmed.length === 0 && attachments.length === 0 && canRecordVoice()}
+                canSend={canSend}
+                recorder={recorder}
+                phase={voicePhase}
+                onSendVoice={() => void handleSendVoice()}
+              />
             </div>
           </div>
         </div>
