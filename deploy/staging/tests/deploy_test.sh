@@ -976,13 +976,13 @@ jq -e --arg lk_key "$lk_key" --arg lk_sec "$lk_sec" --arg vk_pass "$vk_pass" --a
   .insecure == true and
   .health_port == 9090 and
   .disallow_local_storage == true and
-  (.video_encoder_threads | type) == "number" and .video_encoder_threads == 2 and
+  (.video_encoder_threads | type) == "number" and .video_encoder_threads == 3 and
   .redis.address == "valkey:6379" and .redis.password == $vk_pass and
   .storage.s3.access_key == $s3_id and .storage.s3.secret == $s3_sec and
   .storage.s3.region == "us-east-1" and .storage.s3.endpoint == "http://seaweedfs:8333" and
   .storage.s3.bucket == "achilles-staging" and .storage.s3.force_path_style == true and
   .session_limits.file_output_max_duration == "4h" and .session_limits.file_output_max_size == 3758096384 and
-  .cpu_cost.room_composite_cpu_cost == 2.5 and .cpu_cost.web_cpu_cost == 2.5 and
+  .cpu_cost.room_composite_cpu_cost == 3.0 and .cpu_cost.web_cpu_cost == 3.0 and
   .cpu_cost.audio_room_composite_cpu_cost == 1 and .cpu_cost.audio_web_cpu_cost == 1 and
   .cpu_cost.participant_cpu_cost == 1 and .cpu_cost.track_composite_cpu_cost == 1 and
   .cpu_cost.track_cpu_cost == 0.5 and .cpu_cost.memory_source == "cgroup" and

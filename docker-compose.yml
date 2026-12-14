@@ -101,7 +101,7 @@ services:
       EGRESS_CONFIG_FILE: /etc/egress/egress.yaml
     volumes:
       - ./deploy/local/egress.yaml:/etc/egress/egress.yaml:ro
-    cpus: ${ACHILLES_EGRESS_CPUS:-2.5}
+    cpus: ${ACHILLES_EGRESS_CPUS:-3.0}
     cpu_shares: 256
     mem_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}
     memswap_limit: ${ACHILLES_EGRESS_MEM_LIMIT:-2560m}

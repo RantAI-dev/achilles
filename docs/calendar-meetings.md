@@ -456,7 +456,27 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   `pg_dump`/`pg_restore` on a one-row test table, not `deploy/staging/bin/backup.sh`. But the script's overall
   verdict was `FAIL` because host-wide swap grew by +33.5 MiB on the shared dev machine. That run
   recorded neither OOM counters nor audio PTS gaps, so it stays `FAIL` under the rule in effect
-  when it ran and is not re-scored as a pass under the rule below. The stack containers run with
+  when it ran and is not re-scored as a pass under the rule below. A later 150 s local run at
+  2.5 CPUs and 2 encoder threads, with the same 20 fps screen share, failed on visual duplicate
+  frames: Egress hit CFS quota throttling (177 periods, 6960.8 ms, 4.6% of the run) during
+  Chromium decode and layout bursts, freezing all 5 independent video tiles at once
+  (`tblend YMAX = 0..6`) and duplicating 2.46% of frames (75/3046, above the 2.0% limit), even
+  though LiveKit peaked at 60.6% with no throttling and the total stack peaked at 333.9% of the
+  400% cap. Raising the defaults to 3.0 CPUs and 3 encoder threads (still `cpu_shares` 256, so
+  Egress keeps low CFS weight against the meeting) removed that failure in a repeat 150 s local
+  run: every threshold passed (exit 0, `PASS`) — packet loss 0.06% (sub 0.06%, srv 0.05%), p95
+  jitter 9.66 ms (interpolated inside the 1/10/30 ms buckets, within the <= 10 ms limit), dropped
+  frames 1.16% (PTS 0, dup 36/3110), recording duration 155.5 s against the 150.0 s target,
+  0 audio gaps of at least 100 ms by both `silencedetect` and capped-nominal-frame PTS (max
+  0 ms), screen share with 0 errors and 379198987 bytes streamed, API p99 103.1 ms from the
+  local Perl `/ready` probe, peak stack memory 0.73 GB for the local 6-container stack excluding
+  the Rust server, web app, and Caddy, container swap delta 0.0 MiB with container swap off,
+  0 OOM kills and 0 restarts, and host swap +0.0 MiB (2421 pages) reported as info only.
+  Egress throttling dropped to 13 periods and 164.0 ms (0.11% of the run); LiveKit averaged
+  48.3% and peaked at 88.9% with no throttling; the total stack averaged 224.9% and peaked at
+  368.5% of the 400% cap. The MP4 was 24.63 MB at 1329 kbps over 155.5 s, stop and upload took
+  0.9 s, hashing 0.2 s, the one-row `pg_dump`/`pg_restore` check 5.9 s (ok), and a Range request
+  returned 206 (`yes`). The stack containers run with
   `--memory-swap` equal to `--memory`, so container swap is disabled by configuration and
   exhaustion surfaces as an OOM kill. The measuring script therefore judges swap and OOM by mode.
   In local mode every stack container must show zero container swap (cgroup peak and current) with
@@ -467,14 +487,14 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   host swap must not grow either. The trade-off is honest: a local pass cannot prove host-wide
   memory headroom, and with swap off an OOM kill arrives later than swapping would, so local
   results only show the local limits held and the staging run decides 4 or 8 CPU. Audio timestamp
-  gaps and swap must be re-verified in the clean 60-minute local run and the dedicated staging
-  run, which remain pending.
+  gaps and swap must still be re-verified in the clean 60-minute local run and the dedicated
+  staging run, which remain pending.
 - **The meeting wins.** One recording at a time per machine, enforced by the database rather than by
   Egress. The Egress container has a CPU limit, low CPU weight (`cpu_shares`), and a memory limit, and
-  its config matches those bounds; the measured defaults are a container limit of 2.5 CPUs with
+  its config matches those bounds; the measured defaults are a container limit of 3.0 CPUs with
   `cpu_shares` 256, `mem_limit` 2560m, and `memswap_limit` 2560m, and `room_composite_cpu_cost` /
-  `web_cpu_cost` 2.5, `video_encoder_threads` 2 (an integer `uint`, so `floor(2.5) = 2`, intentionally
-  matching the 2.5 CPU budget), `memory_source` `cgroup`, `max_memory` 2.0, `memory_kill_grace_sec` 15,
+  `web_cpu_cost` 3.0, `video_encoder_threads` 3 (an integer `uint` that now matches the 3.0 CPU
+  budget directly), `memory_source` `cgroup`, `max_memory` 2.0, `memory_kill_grace_sec` 15,
   and `memory_cost` 0 (`max_memory` stays below the container memory limit and exceeds Egress's idle
   footprint plus 1 GB of headroom). If no capacity is available, start returns `503` with a clear
   error code and the meeting continues unaffected.
@@ -566,10 +586,20 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   101.4 ms API p99, 0.88 GB peak stack memory), while the script's overall verdict was `FAIL` due
   to a +33.5 MiB host-wide swap delta on the shared dev machine under the rule then in effect;
   that run recorded neither OOM counters nor audio PTS gaps, so it is not re-scored under the
-  local rule. The stack containers run with `--memory-swap` equal to `--memory`, so container
-  swap is disabled by configuration and exhaustion surfaces as an OOM kill; audio timestamp gaps
-  and swap must be re-verified in the clean 60-minute local run and the dedicated staging run,
-  which decides 4 or 8 CPU. The earlier 10-minute numbers are qualified as in Method above: its
+  local rule. A later 150 s local run at 2.5 CPUs and 2 encoder threads then failed on throttling
+  (177 periods, 6960.8 ms, 4.6% of the run) and 2.46% duplicated frames (75/3046, above the 2.0%
+  limit), freezing all 5 video tiles during Chromium decode and layout bursts. At the new
+  defaults of 3.0 CPUs and 3 encoder threads, a repeat 150 s local run passed every script
+  threshold (exit 0, `PASS`): 0.06% packet loss, 9.66 ms p95 jitter, 1.16% dropped frames
+  (PTS 0, dup 36/3110), 0 audio gaps of at least 100 ms by both `silencedetect` and
+  capped-nominal-frame PTS, 103.1 ms API p99 from the local Perl `/ready` probe, 0.73 GB peak
+  stack memory for the local 6-container stack excluding the Rust server, web app, and Caddy,
+  zero container swap and OOM kills, and Egress throttling down to 13 periods (164.0 ms, 0.11%);
+  see Method above for the full numbers. The stack containers run with `--memory-swap` equal to
+  `--memory`, so container swap is disabled by configuration and exhaustion surfaces as an OOM
+  kill; audio timestamp gaps and swap must still be re-verified in the clean 60-minute local run
+  and the dedicated staging run, which remain pending and decide 4 or 8 CPU. The earlier
+  10-minute numbers are qualified as in Method above: its
   API p99 hit the local Perl `/ready` probe (`psql SELECT 1`), not the Rust Achilles server; its
   0.88 GB peak stack memory covers Postgres, SeaweedFS, Valkey, LiveKit, Egress, and the Perl
   probe, excluding the Rust server, web app, and Caddy; its 0% dropped frames used PTS-gap
