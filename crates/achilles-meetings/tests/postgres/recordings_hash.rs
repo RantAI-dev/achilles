@@ -1653,3 +1653,183 @@ async fn claim_waits_for_hash_advisory_lock_and_row_stays_unclaimed() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn late_success_after_failed_and_deleted_recording_deletes_the_file() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let rec_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    let key = storage_key_of(&db.pool, rec_id).await;
+
+    let store = FakeRecordingBlobStore::new();
+    let gate = VerifyGate {
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+    };
+    // Worker 1's read is gated; the queued result is the later run that fails the row.
+    store.push_verify(
+        &key,
+        VerifyBehavior::Gated {
+            gate: gate.clone(),
+            result: Ok(FakeRecordingBlobStore::default_verified()),
+        },
+    );
+    store.push_verify(
+        &key,
+        VerifyBehavior::Immediate(Err(RecordingStoreError::Missing)),
+    );
+
+    let deps = make_deps(db.pool.clone(), store.clone());
+    let worker_deps = deps.clone();
+    let worker = tokio::spawn(async move { hash_once(&worker_deps).await.unwrap() });
+    gate.entered.notified().await;
+
+    // A second run takes the row (expired lease), fails it, and the row is then deleted.
+    sqlx::query(
+        "UPDATE meeting_recordings SET processing_lease_until = now() - interval '1 minute' WHERE id = $1",
+    )
+    .bind(rec_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(hash_once(&deps).await.unwrap(), HashOutcome::Failed);
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await.0,
+        RecordingStatus::Failed
+    );
+    // The trigger stores only rows deleted while `processing`, so nothing is recorded here.
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rec_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let orphans: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recording_orphan_keys")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(orphans, 0);
+
+    // The late worker must still see to its own file: inserted as an orphan, then drained.
+    gate.release.notify_one();
+    assert_eq!(worker.await.unwrap(), HashOutcome::Deleted);
+    assert_eq!(store.delete_calls(), vec![key.clone()]);
+    let orphans: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recording_orphan_keys")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(orphans, 0);
+    let blobs_for_key: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM blobs WHERE storage_key = $1")
+            .bind(&key)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(blobs_for_key, 0);
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(fix.org_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn late_success_after_ready_and_deleted_recording_keeps_file_blob_stays() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let rec_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    let key = storage_key_of(&db.pool, rec_id).await;
+
+    let store = FakeRecordingBlobStore::new();
+    let gate = VerifyGate {
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+    };
+    store.push_verify(
+        &key,
+        VerifyBehavior::Gated {
+            gate: gate.clone(),
+            result: Ok(FakeRecordingBlobStore::default_verified()),
+        },
+    );
+    // The later run that completes while worker 1 is stalled.
+    store.push_verify(
+        &key,
+        VerifyBehavior::Immediate(Ok(FakeRecordingBlobStore::default_verified())),
+    );
+
+    let deps = make_deps(db.pool.clone(), store.clone());
+    let worker_deps = deps.clone();
+    let worker = tokio::spawn(async move { hash_once(&worker_deps).await.unwrap() });
+    gate.entered.notified().await;
+
+    // A second run takes the row (expired lease) and makes it `ready` with a blob row.
+    sqlx::query(
+        "UPDATE meeting_recordings SET processing_lease_until = now() - interval '1 minute' WHERE id = $1",
+    )
+    .bind(rec_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(hash_once(&deps).await.unwrap(), HashOutcome::Ready);
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await.0,
+        RecordingStatus::Ready
+    );
+
+    // The ready row is deleted while its blob row stays: the trigger stores nothing,
+    // and the blob row is what must keep the object alive.
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rec_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let blob_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE storage_key = $1")
+        .bind(&key)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(blob_rows, 1);
+
+    gate.release.notify_one();
+    assert_eq!(worker.await.unwrap(), HashOutcome::Deleted);
+    // The drain's in-use check, not the late worker, decides about the delete.
+    assert!(store.delete_calls().is_empty());
+    let orphans: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recording_orphan_keys")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(orphans, 0);
+    let blob_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE storage_key = $1")
+        .bind(&key)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(blob_rows, 1);
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(fix.org_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.finish().await;
+}

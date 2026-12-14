@@ -311,10 +311,7 @@ async fn hash_once_inner(
 
     match read_step {
         ReadStep::Shutdown => {
-            if let Err(err) =
-                give_back_claimed_recording(deps, claimed.recording_id, claimed.claimed_attempt)
-                    .await
-            {
+            if let Err(err) = give_back_claimed_recording(deps, &claimed).await {
                 tracing::warn!(
                     recording_id = %claimed.recording_id,
                     attempt = claimed.claimed_attempt,
@@ -331,6 +328,7 @@ async fn hash_once_inner(
                     Ok(HashOutcome::Ready)
                 }
                 Ok(FinishResult::Gone) => {
+                    insert_orphan_key(deps, &claimed.storage_key).await?;
                     drain_orphan_recording_keys(deps).await?;
                     Ok(HashOutcome::Deleted)
                 }
@@ -343,13 +341,7 @@ async fn hash_once_inner(
                         error = %err,
                         "recording hash finish failed; retrying or failing"
                     );
-                    retry_or_fail_claimed_recording(
-                        deps,
-                        claimed.recording_id,
-                        claimed.claimed_attempt,
-                        timings,
-                    )
-                    .await
+                    retry_or_fail_claimed_recording(deps, &claimed, timings).await
                 }
             }
         }
@@ -359,7 +351,7 @@ async fn hash_once_inner(
                 attempt = claimed.claimed_attempt,
                 "recording object missing during verification"
             );
-            fail_claimed_recording(deps, claimed.recording_id, claimed.claimed_attempt).await
+            fail_claimed_recording(deps, &claimed).await
         }
         ReadStep::Completed(Err(RecordingStoreError::Invalid(reason))) => {
             tracing::warn!(
@@ -368,7 +360,7 @@ async fn hash_once_inner(
                 error = %reason,
                 "recording object invalid during verification"
             );
-            fail_claimed_recording(deps, claimed.recording_id, claimed.claimed_attempt).await
+            fail_claimed_recording(deps, &claimed).await
         }
         ReadStep::Completed(Err(RecordingStoreError::Unavailable(reason))) => {
             tracing::warn!(
@@ -377,13 +369,7 @@ async fn hash_once_inner(
                 error = %reason,
                 "recording store unavailable during verification"
             );
-            retry_or_fail_claimed_recording(
-                deps,
-                claimed.recording_id,
-                claimed.claimed_attempt,
-                timings,
-            )
-            .await
+            retry_or_fail_claimed_recording(deps, &claimed, timings).await
         }
         ReadStep::TimedOut => {
             tracing::warn!(
@@ -391,13 +377,7 @@ async fn hash_once_inner(
                 attempt = claimed.claimed_attempt,
                 "recording verification timed out"
             );
-            retry_or_fail_claimed_recording(
-                deps,
-                claimed.recording_id,
-                claimed.claimed_attempt,
-                timings,
-            )
-            .await
+            retry_or_fail_claimed_recording(deps, &claimed, timings).await
         }
     }
 }
@@ -490,6 +470,25 @@ async fn claim_recording_for_hash(
         storage_key: locked.row.storage_key,
         claimed_attempt,
     }))
+}
+
+/// Stores a claimed storage key as an orphan before draining: the delete trigger records only
+/// rows deleted while `processing`, so a row another run failed and that was then deleted would
+/// otherwise leave its file behind. `ON CONFLICT` keeps a trigger-recorded key intact.
+async fn insert_orphan_key(
+    deps: &RecordingHashDeps,
+    storage_key: &str,
+) -> Result<(), MeetingError> {
+    let mut tx = achilles_db::begin_request(&deps.pool).await?;
+    sqlx::query(
+        "INSERT INTO meeting_recording_orphan_keys (storage_key) VALUES ($1) \
+         ON CONFLICT (storage_key) DO NOTHING",
+    )
+    .bind(storage_key)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn read_recording_with_limits(
@@ -604,24 +603,25 @@ async fn try_finish_recording(
 
 async fn fail_claimed_recording(
     deps: &RecordingHashDeps,
-    recording_id: Uuid,
-    claimed_attempt: i32,
+    claimed: &ClaimedRecording,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    let Some(locked) = lock_recording(&mut tx, recording_id).await? else {
+    let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
         tx.rollback().await?;
+        insert_orphan_key(deps, &claimed.storage_key).await?;
         drain_orphan_recording_keys(deps).await?;
         return Ok(HashOutcome::Deleted);
     };
 
     if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed_attempt
+        || locked.row.processing_attempts != claimed.claimed_attempt
     {
         tx.commit().await?;
         return Ok(HashOutcome::LeaseLost);
     }
 
-    let failed = fail_claimed_processing(&mut tx, recording_id, claimed_attempt).await?;
+    let failed =
+        fail_claimed_processing(&mut tx, claimed.recording_id, claimed.claimed_attempt).await?;
     tx.commit().await?;
     if !failed {
         return Ok(HashOutcome::LeaseLost);
@@ -632,26 +632,27 @@ async fn fail_claimed_recording(
 
 async fn retry_or_fail_claimed_recording(
     deps: &RecordingHashDeps,
-    recording_id: Uuid,
-    claimed_attempt: i32,
+    claimed: &ClaimedRecording,
     timings: HashWorkerTimings,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    let Some(locked) = lock_recording(&mut tx, recording_id).await? else {
+    let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
         tx.rollback().await?;
+        insert_orphan_key(deps, &claimed.storage_key).await?;
         drain_orphan_recording_keys(deps).await?;
         return Ok(HashOutcome::Deleted);
     };
 
     if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed_attempt
+        || locked.row.processing_attempts != claimed.claimed_attempt
     {
         tx.commit().await?;
         return Ok(HashOutcome::LeaseLost);
     }
 
-    if claimed_attempt >= MAX_PROCESSING_ATTEMPTS {
-        let failed = fail_claimed_processing(&mut tx, recording_id, claimed_attempt).await?;
+    if claimed.claimed_attempt >= MAX_PROCESSING_ATTEMPTS {
+        let failed =
+            fail_claimed_processing(&mut tx, claimed.recording_id, claimed.claimed_attempt).await?;
         tx.commit().await?;
         if !failed {
             return Ok(HashOutcome::LeaseLost);
@@ -660,9 +661,14 @@ async fn retry_or_fail_claimed_recording(
         return Ok(HashOutcome::Failed);
     }
 
-    let delay = timings.retry_delay_for_attempt(claimed_attempt);
-    let scheduled =
-        schedule_processing_retry(&mut tx, recording_id, claimed_attempt, delay).await?;
+    let delay = timings.retry_delay_for_attempt(claimed.claimed_attempt);
+    let scheduled = schedule_processing_retry(
+        &mut tx,
+        claimed.recording_id,
+        claimed.claimed_attempt,
+        delay,
+    )
+    .await?;
     tx.commit().await?;
     if !scheduled {
         return Ok(HashOutcome::LeaseLost);
@@ -672,23 +678,25 @@ async fn retry_or_fail_claimed_recording(
 
 async fn give_back_claimed_recording(
     deps: &RecordingHashDeps,
-    recording_id: Uuid,
-    claimed_attempt: i32,
+    claimed: &ClaimedRecording,
 ) -> Result<(), MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    let Some(locked) = lock_recording(&mut tx, recording_id).await? else {
+    let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
         tx.rollback().await?;
+        // Shutdown drains nothing: the next worker turn empties the orphan table.
+        insert_orphan_key(deps, &claimed.storage_key).await?;
         return Ok(());
     };
 
     if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed_attempt
+        || locked.row.processing_attempts != claimed.claimed_attempt
     {
         tx.commit().await?;
         return Ok(());
     }
 
-    let _ = give_back_processing_attempt(&mut tx, recording_id, claimed_attempt).await?;
+    let _ = give_back_processing_attempt(&mut tx, claimed.recording_id, claimed.claimed_attempt)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
