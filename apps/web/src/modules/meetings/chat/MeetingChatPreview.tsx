@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import type { MeetingMessage } from '../../../api/clients/meetings';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import type { UserProfile } from '../../../types/achilles';
+import { focusMeetingPanelButton } from '../MeetingSidePanel';
 
 export const MEETING_CHAT_PREVIEW_DISMISS_MS = 5000;
 
@@ -51,7 +52,6 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
 }) => {
   const [arrival, setArrival] = useState<MeetingMessage | null>(null);
   const [announcement, setAnnouncement] = useState({ id: '', text: '' });
-  const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
 
   // Arrival is judged against the gates at the moment the live message changes, not on later
@@ -70,7 +70,6 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
     if (liveMessage.senderId === currentUserId) return;
     const gate = gateRef.current;
     if (gate.panelOpen || !gate.canPreview || !gate.connected) return;
-    setDismissedId(null);
     setArrival(liveMessage);
     setAnnouncement({
       id: liveMessage.id,
@@ -103,8 +102,13 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
 
   const sender = arrival ? getUserById(arrival.senderId) : null;
   const showCard = Boolean(
-    arrival && sender && !panelOpen && canPreview && connected && arrival.id !== dismissedId
+    arrival && sender && !panelOpen && canPreview && connected
   );
+
+  // A card that goes away under the pointer sends no leave event; the next one must not stay held.
+  useEffect(() => {
+    if (!showCard) setHeld(false);
+  }, [showCard]);
 
   return (
     <>
@@ -138,7 +142,10 @@ export const MeetingChatPreview: React.FC<MeetingChatPreviewProps> = ({
             <button
               type="button"
               aria-label="Dismiss message preview"
-              onClick={() => setDismissedId(arrival.id)}
+              onClick={() => {
+                setArrival(null);
+                focusMeetingPanelButton('chat');
+              }}
               className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X aria-hidden="true" className="h-4 w-4" />

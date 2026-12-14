@@ -10,8 +10,8 @@ import {
   type MeetingMessageLog,
 } from './meetingChatSendQueue';
 
-export const PAGE_LIMIT = 50;
-const CATCH_UP_LIMIT = 100;
+/** The most the API gives, so a late joiner's first page can fill the unread badge up to 99+. */
+export const PAGE_LIMIT = 100;
 const DEFAULT_CATCH_UP_RETRY_DELAYS_MS: readonly number[] = [1000, 3000, 10_000];
 
 export interface MeetingChatTimers {
@@ -134,7 +134,7 @@ export async function runMeetingChatCatchUpPass(opts: {
     const page = await listMeetingMessages(
       transport,
       meetingId,
-      cursor !== undefined ? { cursor, limit: CATCH_UP_LIMIT } : { afterSeq, limit: CATCH_UP_LIMIT },
+      cursor !== undefined ? { cursor, limit: PAGE_LIMIT } : { afterSeq, limit: PAGE_LIMIT },
       signal
     );
     if (isStale()) return;
