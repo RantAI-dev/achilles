@@ -20,7 +20,7 @@ import { useGuestCollaboratorIds } from '../../modules/chat/useGuestCollaborator
 import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { useMeetingsList } from '../../api/queries/useMeetings';
 import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
-import { formatMeetingStatusLabel } from '../../modules/meetings/state/statusLabel';
+import { describeMeeting } from '../../modules/meetings/state/meetingPresentation';
 import { isListedMeeting } from '../../modules/meetings/state/listedMeetings';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
@@ -673,7 +673,7 @@ export const CommandPalette: React.FC = () => {
                 {visibleMeetings.slice(0, 6).map((m) => (
                   <Command.Item
                     key={m.id}
-                    value={`meeting ${m.title} ${m.status}`}
+                    value={`meeting ${m.title} ${m.status} ${describeMeeting(m).label}`}
                     onSelect={() =>
                       closeAnd(() => {
                         setActiveModule('meetings');
@@ -687,7 +687,7 @@ export const CommandPalette: React.FC = () => {
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-foreground truncate">{m.title}</p>
                         <p className="text-xs text-muted-foreground truncate">
-                          {formatMeetingStatusLabel(m)}
+                          {describeMeeting(m).label}
                         </p>
                       </div>
                     </div>

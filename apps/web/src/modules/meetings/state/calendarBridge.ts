@@ -3,6 +3,7 @@ import { useAccess } from '../../../api/AccessProvider';
 import type { MeetingResponse } from '../../../api/clients/meetings';
 import { useMeetingsList } from '../../../api/queries/useMeetings';
 import type { MeetingRecord } from '../../../types/achilles';
+import { describeMeeting } from './meetingPresentation';
 import { getMeetingNotes } from './meetingNotes';
 import { setActiveMeetingId as setNavActiveMeetingId } from './meetingsNav';
 
@@ -10,8 +11,16 @@ export function mapMeetingToRecord(m: MeetingResponse, currentUserId: string): M
   const notes = getMeetingNotes(m.id);
   const status: MeetingRecord['status'] =
     m.status === 'live' ? 'live' : m.status === 'idle' ? 'upcoming' : 'recorded';
+  // Past and Expired keep the upcoming record status; only the label changes, so lists are unchanged.
+  const presentation = describeMeeting(m);
   const timeLabel =
-    m.status === 'live' ? 'Live Now' : m.status === 'idle' ? 'Scheduled' : 'Ended';
+    m.status === 'live'
+      ? 'Live Now'
+      : m.status === 'ended'
+        ? 'Ended'
+        : presentation.label === 'Past' || presentation.label === 'Expired'
+          ? presentation.label
+          : 'Scheduled';
 
   return {
     id: m.id,
