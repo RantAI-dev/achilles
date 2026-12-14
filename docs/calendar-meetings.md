@@ -446,7 +446,14 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   Egress heavily (22.5%), while 20 fps at 1.2 Mbps with 2.5 CPUs and a continuous 1080p scrolling
   screen stream was exercised in a post-fix 10-minute local run. That run passed the six media, API,
   and peak-memory thresholds (0.02% packet loss, 9.63 ms p95 jitter, 0% dropped frames,
-  0 silencedetect audio gaps, 101.4 ms API p99, 0.88 GB peak stack memory), but the script's overall
+  0 silencedetect audio gaps, 101.4 ms API p99, 0.88 GB peak stack memory). Those numbers carry
+  qualifications: the API p99 (101.4 ms) hit the local Perl `/ready` probe (`psql SELECT 1`), not
+  the Rust Achilles server; the peak stack memory (0.88 GB) covers Postgres, SeaweedFS, Valkey,
+  LiveKit, Egress, and the Perl probe, excluding the Rust server, web app, and Caddy; the 0%
+  dropped frames used PTS-gap checks only, before visual duplicate-frame detection for Egress
+  `videorate` duplicates was added; LiveKit's jitter histogram buckets are 1, 10, 30 ms, so
+  9.63 ms is an interpolation inside the <= 10 ms bucket; and the local backup check ran
+  `pg_dump`/`pg_restore` on a one-row test table, not `deploy/staging/bin/backup.sh`. But the script's overall
   verdict was `FAIL` because host-wide swap grew by +33.5 MiB on the shared dev machine. That run
   recorded neither OOM counters nor audio PTS gaps, so it stays `FAIL` under the rule in effect
   when it ran and is not re-scored as a pass under the rule below. The stack containers run with
@@ -517,6 +524,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   older than 24 hours that belong to no blob and no running recording, as well as unreferenced recording
   blobs (cascades also delete pending removal rows). Before starting, the server enforces a per-org
   storage limit with a default. Recordings are excluded from the staging backup (`docs/staging.md`).
+  The SeaweedFS `Write:<bucket>/egress/*` permission permits PUT/multipart and DELETE under
+  `egress/*` (no READ/LIST/Admin and no access outside `egress/*`).
 - **Who watches.** Follows the in-meeting chat rule: a `meeting_participant_sessions` record for that
   recording's session, not rejected, still on the meeting and in the organization. Invited and absent
   users have access; someone first invited in a later occurrence does not see an earlier occurrence's
@@ -560,7 +569,16 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   local rule. The stack containers run with `--memory-swap` equal to `--memory`, so container
   swap is disabled by configuration and exhaustion surfaces as an OOM kill; audio timestamp gaps
   and swap must be re-verified in the clean 60-minute local run and the dedicated staging run,
-  which decides 4 or 8 CPU.
+  which decides 4 or 8 CPU. The earlier 10-minute numbers are qualified as in Method above: its
+  API p99 hit the local Perl `/ready` probe (`psql SELECT 1`), not the Rust Achilles server; its
+  0.88 GB peak stack memory covers Postgres, SeaweedFS, Valkey, LiveKit, Egress, and the Perl
+  probe, excluding the Rust server, web app, and Caddy; its 0% dropped frames used PTS-gap
+  checks only, before visual duplicate-frame detection for `videorate` duplicates; its 9.63 ms
+  p95 jitter is an interpolation inside LiveKit's <= 10 ms histogram bucket (buckets are
+  1, 10, 30 ms); and its local backup check ran `pg_dump`/`pg_restore` on a one-row test table,
+  not `deploy/staging/bin/backup.sh`. `--mode target` currently cannot collect remote container
+  cgroups, VM swap, or LiveKit Prometheus metrics over the network, so `--mode target` returns
+  `INCOMPLETE` (exit 2) until remote sampling is wired before the staging 60-minute run.
 
 ## Staging
 

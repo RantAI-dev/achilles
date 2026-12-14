@@ -59,6 +59,18 @@ if [ -f "$STG_ENV_FILE" ]; then
     ""|false|true) ;;
     *) stg_die "invalid ACHILLES_LIVEKIT_EGRESS_ENABLED in $STG_ENV_FILE: expected empty, false, or true" ;;
   esac
+  # Validate egress tuning now, before any file is rendered below: an invalid value must
+  # exit without leaving partially rendered config behind (empty means the render default).
+  for egress_var in ACHILLES_EGRESS_CPUS ACHILLES_EGRESS_ENCODER_THREADS ACHILLES_EGRESS_MAX_MEMORY; do
+    egress_val="$(env_get "$egress_var")"
+    [ -n "$egress_val" ] || continue
+    case "$egress_var" in
+      ACHILLES_EGRESS_ENCODER_THREADS)
+        { [[ "$egress_val" =~ ^[0-9]+$ ]] && [ "$egress_val" -gt 0 ]; } || stg_die "invalid $egress_var in $STG_ENV_FILE: $egress_val" ;;
+      *)
+        { [[ "$egress_val" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v v="$egress_val" 'BEGIN { exit !(v > 0) }'; } || stg_die "invalid $egress_var in $STG_ENV_FILE: $egress_val" ;;
+    esac
+  done
 fi
 
 format_https_origin() {

@@ -1001,6 +1001,20 @@ jq -e '
 ' "$T/etc/egress.yaml" >/dev/null || fail "egress.yaml custom overrides failed: $(cat "$T/etc/egress.yaml")"
 teardown
 
+install_setup "invalid egress tuning fails before any file is rendered"
+for bad in "ACHILLES_EGRESS_CPUS=0" "ACHILLES_EGRESS_CPUS=0.0" "ACHILLES_EGRESS_ENCODER_THREADS=0" \
+           "ACHILLES_EGRESS_MAX_MEMORY=abc" "ACHILLES_EGRESS_CPUS=-1"; do
+  # Each bad line is appended fresh: env_get reads the first match, so rewrite the file per case.
+  installed_env
+  printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n%s\n' "$bad" >>"$T/etc/staging.env"
+  run install.sh
+  expect_rc_nonzero
+  for f in seaweedfs-s3.json livekit.yaml valkey.conf egress.yaml; do
+    [ ! -e "$T/etc/$f" ] || fail "invalid $bad rendered $f before failing"
+  done
+done
+teardown
+
 install_setup "flag on keeps all secrets out of command argv, logs, and stdout"
 printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
 run install.sh
