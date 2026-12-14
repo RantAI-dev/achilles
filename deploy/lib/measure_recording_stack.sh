@@ -233,15 +233,19 @@ start_local_stack() {
 }
 
 run_backup_check() {
+  # Fail closed from the first line: only a successful pg_restore below writes "true".
+  echo "false" >"$WORKDIR/backup_ok"; echo "0" >"$WORKDIR/backup_s"
   local dump_file="$WORKDIR/backup.dump" t0 t1
   t0="$(python3 -B -c 'import time; print(time.monotonic())')"
   if ! docker exec "${PREFIX}-postgres" pg_dump -Fc -U achilles -d achilles >"$dump_file" 2>/dev/null; then
     echo "false" >"$WORKDIR/backup_ok"; echo "0" >"$WORKDIR/backup_s"; return 1
   fi
   docker rm -fv "${PREFIX}-restore-test" >/dev/null 2>&1 || true
-  docker run -d --name "${PREFIX}-restore-test" --network none \
+  if ! docker run -d --name "${PREFIX}-restore-test" --network none \
     -e POSTGRES_USER=achilles -e POSTGRES_DB=achilles -e POSTGRES_HOST_AUTH_METHOD=trust \
-    "$IMG_POSTGRES" >/dev/null
+    "$IMG_POSTGRES" >/dev/null; then
+    echo "false" >"$WORKDIR/backup_ok"; echo "0" >"$WORKDIR/backup_s"; return 1
+  fi
   local deadline=$((SECONDS + 45))
   until docker exec "${PREFIX}-restore-test" pg_isready -h 127.0.0.1 -U achilles -d achilles >/dev/null 2>&1 \
     && docker exec "${PREFIX}-restore-test" psql -h 127.0.0.1 -U achilles -d achilles -c "SELECT 1" >/dev/null 2>&1; do
@@ -259,4 +263,66 @@ run_backup_check() {
   docker rm -fv "${PREFIX}-restore-test" >/dev/null 2>&1 || true
   t1="$(python3 -B -c 'import time; print(time.monotonic())')"
   python3 -B -c "print(f'{${t1} - ${t0}:.3f}')" >"$WORKDIR/backup_s"
+}
+
+# The screen share is a Unix socket served by the host, not a file in the container: `lk room join`
+# unpublishes a file track after its 20 s of video, but a stream from a socket runs until stopped.
+# A join that exits non-zero while the run is live is counted in screen_sharer_errors, never swallowed.
+run_screen_sharer() {
+  local room="$1"; shift
+  local -a net_args=("$@")
+  echo "0" >"$WORKDIR/screen_sharer_errors"
+  (
+    while [ ! -f "$STOP_FILE" ]; do
+      sharer_rc=0
+      docker run --rm --name "${PREFIX}-room1-screen" "${net_args[@]}" \
+        --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
+        --env-file "$WORKDIR/lk-cli.env" -v "$WORKDIR/media:/media" "${CA_DOCKER_ARGS[@]}" \
+        "$IMG_LK_CLI" room join --identity screen-sharer \
+        --publish h264:///media/screen.sock --fps 15 --publish /media/tone.ogg "$room" >/dev/null 2>&1 || sharer_rc=$?
+      if [ "$sharer_rc" -ne 0 ] && [ ! -f "$STOP_FILE" ]; then
+        prev_errors="$(cat "$WORKDIR/screen_sharer_errors" 2>/dev/null || echo 0)"
+        case "$prev_errors" in ''|*[!0-9]*) prev_errors=0 ;; esac
+        echo "$((prev_errors + 1))" >"$WORKDIR/screen_sharer_errors"
+      fi
+      [ -f "$STOP_FILE" ] && break
+      sleep 1
+    done
+  ) &
+  BG_PIDS+=("$!")
+}
+
+generate_media() {
+  local media_dir="$WORKDIR/media"
+  mkdir -p "$media_dir"; chmod 755 "$media_dir"
+  log "generating synthetic 1080p scrolling screen-share and continuous Opus tone..."
+  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
+    -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01,drawtext=text='FRAME %{frame_num}':x=40:y=40:fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6" \
+    -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
+    -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264" 2>/dev/null; then
+    ffmpeg -nostdin -hide_banner -loglevel error -y \
+      -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
+      -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01" \
+      -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
+      -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264"
+  fi
+  local tone_dur=$((DURATION_SEC + 60))
+  [ "$tone_dur" -gt 3900 ] && tone_dur=3900
+  ffmpeg -nostdin -hide_banner -loglevel error -y \
+    -f lavfi -i "sine=f=440:r=48000:d=${tone_dur}" \
+    -c:a libopus -b:a 64k -vbr off "$media_dir/tone.ogg"
+  chmod 644 "$media_dir/screen.h264" "$media_dir/tone.ogg"
+}
+
+run_s3_verify_and_hash() {
+  local obj_url="$1" mp4_out="$2" hdr_file="$WORKDIR/range_headers.txt" t0 t1
+  curl_s3_auth | curl -sS -D "$hdr_file" -o /dev/null -H "Range: bytes=0-65535" "${CA_ARGS[@]}" \
+    --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url"
+  if grep -qE '^HTTP/[0-9.]+ 206 ' "$hdr_file"; then echo "true" >"$WORKDIR/range_206"; else echo "false" >"$WORKDIR/range_206"; fi
+  t0="$(python3 -B -c 'import time; print(time.monotonic())')"
+  curl_s3_auth | curl -fsS "${CA_ARGS[@]}" --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url" \
+    | tee "$mp4_out" | sha256sum | awk '{print $1}' >"$WORKDIR/mp4_sha256"
+  t1="$(python3 -B -c 'import time; print(time.monotonic())')"
+  python3 -B -c "print(f'{${t1} - ${t0}:.3f}')" >"$WORKDIR/hash_s"
 }

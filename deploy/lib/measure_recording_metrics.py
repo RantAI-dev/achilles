@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Metrics parsing, MP4 analysis, and Markdown reporting for measure-recording.sh."""
+"""Metrics parsing and Markdown reporting for measure-recording.sh (MP4 analysis lives in measure_recording_media)."""
 
 from __future__ import annotations
 
@@ -7,12 +7,19 @@ import json
 import math
 import os
 import re
-import struct
-import subprocess
 from pathlib import Path
 from typing import Any
 
+from measure_recording_media import (
+    analyze_mp4_file,
+    check_mp4_faststart,
+    compute_audio_timestamp_gaps,
+    compute_dropped_frames,
+    nominal_audio_frame_s,
+    parse_silencedetect,
+)
 from measure_recording_memory import oom_criterion, read_host_swap, swap_criterion
+
 
 
 def parse_prometheus_metrics(text: str) -> dict[str, Any]:
@@ -98,192 +105,15 @@ def parse_loadtest_output(text: str) -> dict[str, Any]:
         pct = float(m_total.group(2))
         if total_pkts > 0 and lost > 0:
             pct = max(pct, (lost / (total_pkts + lost)) * 100.0)
-        return {"loss_pct": pct, "lost_packets": lost, "received_packets": total_pkts}
+        return {"loss_pct": pct, "lost_packets": lost, "received_packets": total_pkts, "subscriber_packets": total_pkts, "has_summary": True}
 
     sub_matches = list(sub_re.finditer(text))
     if sub_matches:
         pcts = [float(m.group(2)) for m in sub_matches]
         lost = sum(int(m.group(1)) for m in sub_matches)
-        return {"loss_pct": max(pcts), "lost_packets": lost, "received_packets": total_pkts}
+        return {"loss_pct": max(pcts), "lost_packets": lost, "received_packets": total_pkts, "subscriber_packets": total_pkts, "has_summary": True}
 
-    return {"loss_pct": None, "lost_packets": 0, "received_packets": total_pkts}
-
-
-def check_mp4_faststart(path: str) -> dict[str, Any]:
-    """Inspect top-level MP4 boxes to confirm moov appears before mdat."""
-    boxes: list[str] = []
-    size = os.path.getsize(path)
-    with open(path, "rb") as fh:
-        offset = 0
-        while offset + 8 <= size:
-            fh.seek(offset)
-            hdr = fh.read(8)
-            if len(hdr) < 8:
-                break
-            box_size, box_type_b = struct.unpack(">I4s", hdr)
-            boxes.append(box_type_b.decode("ascii", errors="replace"))
-            if box_size == 1:
-                ext = fh.read(8)
-                if len(ext) < 8:
-                    break
-                box_size = struct.unpack(">Q", ext)[0]
-            elif box_size == 0:
-                break
-            if box_size < 8:
-                break
-            offset += box_size
-    faststart = "moov" in boxes and "mdat" in boxes and boxes.index("moov") < boxes.index("mdat")
-    return {"boxes": boxes, "faststart": faststart}
-
-
-def compute_dropped_frames(pts_list: list[float], expected_fps: float) -> dict[str, Any]:
-    """Compute dropped frame count and percentage from video frame PTS gaps (> 1.5 / fps).
-
-    A recording with no video frames is 100% dropped, never 0%, so an empty MP4 cannot pass.
-    """
-    if not pts_list:
-        return {"actual_frames": 0, "dropped_frames": 0, "dropped_pct": 100.0}
-    if expected_fps <= 0:
-        raise ValueError(f"expected_fps must be positive, got {expected_fps}")
-    pts = sorted(pts_list)
-    dt_expected = 1.0 / expected_fps
-    threshold = 1.5 * dt_expected
-    dropped = 0
-    for i in range(1, len(pts)):
-        gap = pts[i] - pts[i - 1]
-        if gap > threshold:
-            dropped += max(1, round(gap / dt_expected) - 1)
-    total_expected = len(pts) + dropped
-    pct = (dropped / total_expected) * 100.0
-    return {"actual_frames": len(pts), "dropped_frames": dropped, "dropped_pct": pct}
-
-
-def parse_silencedetect(output: str) -> dict[str, Any]:
-    """Parse ffmpeg silencedetect output for gaps >= 100ms."""
-    durs = [float(m.group(1)) for m in re.finditer(r"silence_duration:\s*([0-9]+(?:\.[0-9]+)?)", output)]
-    return {"gap_count": len(durs), "max_gap_ms": max(durs) * 1000.0 if durs else 0.0}
-
-
-def compute_audio_timestamp_gaps(
-    audio_packets: list[tuple[float, float]],
-    video_start_s: float,
-    video_end_s: float,
-    min_gap_s: float = 0.1,
-) -> dict[str, Any]:
-    """Count leading, internal, and trailing audio PTS gaps of at least min_gap_s.
-
-    silencedetect only sees silent samples, so missing audio packets (audio that
-    starts late, ends early, or has a hole) must be counted from packet timestamps.
-    An empty packet list returns no gaps here; the caller reports it as an error.
-    """
-    if not audio_packets:
-        return {"gap_count": 0, "max_gap_ms": 0.0, "gaps_s": []}
-    packets = sorted((float(pts), float(dur)) for pts, dur in audio_packets)
-    gaps_s: list[float] = []
-    leading = packets[0][0] - video_start_s
-    if leading >= min_gap_s:
-        gaps_s.append(leading)
-    for (prev_pts, prev_dur), (next_pts, _next_dur) in zip(packets, packets[1:]):
-        gap = next_pts - (prev_pts + prev_dur)
-        if gap >= min_gap_s:
-            gaps_s.append(gap)
-    last_pts, last_dur = packets[-1]
-    trailing = video_end_s - (last_pts + last_dur)
-    if trailing >= min_gap_s:
-        gaps_s.append(trailing)
-    return {
-        "gap_count": len(gaps_s),
-        "max_gap_ms": max(gaps_s) * 1000.0 if gaps_s else 0.0,
-        "gaps_s": gaps_s,
-    }
-
-
-def analyze_mp4_file(mp4: str, fps: float) -> dict[str, Any]:
-    """Run ffprobe + ffmpeg silencedetect + atom order check on a recorded MP4."""
-    probe_fmt = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration,size,bit_rate", "-of", "json", mp4],
-        capture_output=True, text=True, check=True,
-    )
-    fmt = json.loads(probe_fmt.stdout).get("format", {})
-    duration_s = float(fmt.get("duration") or 0.0)
-    size_bytes = int(fmt.get("size") or os.path.getsize(mp4))
-    bitrate_kbps = float(fmt.get("bit_rate") or 0.0) / 1000.0
-
-    probe_pts = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", mp4],
-        capture_output=True, text=True, check=True,
-    )
-    pts_list: list[float] = []
-    for line in probe_pts.stdout.splitlines():
-        s = line.strip().rstrip(",")
-        if s and s != "N/A":
-            try:
-                pts_list.append(float(s))
-            except ValueError:
-                pass
-    drop_stats = compute_dropped_frames(pts_list, fps)
-
-    audio_probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", mp4],
-        capture_output=True, text=True, check=False,
-    )
-    has_audio = audio_probe.returncode == 0 and any(line.strip() for line in audio_probe.stdout.splitlines())
-
-    audio_pkt_proc = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", mp4],
-        capture_output=True, text=True, check=False,
-    )
-    audio_packets: list[tuple[float, float]] = []
-    if audio_pkt_proc.returncode == 0:
-        for line in audio_pkt_proc.stdout.splitlines():
-            fields = [f.strip() for f in line.strip().split(",") if f.strip()]
-            if len(fields) < 2 or fields[0] == "N/A" or fields[1] == "N/A":
-                continue
-            try:
-                audio_packets.append((float(fields[0]), float(fields[1])))
-            except ValueError:
-                continue
-    if pts_list:
-        video_start_s = min(pts_list)
-        video_end_s = max(pts_list)
-    else:
-        video_start_s = 0.0
-        video_end_s = duration_s
-
-    sil_proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", mp4, "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
-        capture_output=True, text=True, check=False,
-    )
-    # No audio stream/packets, or a failed silencedetect, is not "0 gaps": it must fail, never pass.
-    audio_error: str | None = None
-    audio_gap_count: int | None = None
-    audio_max_gap_ms: float | None = None
-    if not has_audio:
-        audio_error = "no audio stream"
-    elif not audio_packets:
-        audio_error = "no audio packets"
-    elif sil_proc.returncode != 0:
-        audio_error = "silencedetect failed"
-    else:
-        silence = parse_silencedetect(sil_proc.stderr + "\n" + sil_proc.stdout)
-        ts_gaps = compute_audio_timestamp_gaps(audio_packets, video_start_s, video_end_s)
-        audio_gap_count = silence["gap_count"] + ts_gaps["gap_count"]
-        audio_max_gap_ms = max(silence["max_gap_ms"], ts_gaps["max_gap_ms"])
-    atoms = check_mp4_faststart(mp4)
-
-    return {
-        "size_mb": size_bytes / (1024.0 * 1024.0),
-        "duration_s": duration_s,
-        "bitrate_kbps": bitrate_kbps,
-        "actual_frames": drop_stats["actual_frames"],
-        "dropped_frames": drop_stats["dropped_frames"],
-        "dropped_pct": drop_stats["dropped_pct"],
-        "audio_gap_count": audio_gap_count,
-        "audio_max_gap_ms": audio_max_gap_ms,
-        "audio_error": audio_error,
-        "faststart": atoms["faststart"],
-        "boxes": atoms["boxes"],
-    }
+    return {"loss_pct": None, "lost_packets": 0, "received_packets": total_pkts, "subscriber_packets": total_pkts, "has_summary": False}
 
 
 def percentile(values: list[float], pct: float) -> float | None:
@@ -298,11 +128,19 @@ def percentile(values: list[float], pct: float) -> float | None:
     return s[lo] + (s[hi] - s[lo]) * (idx - lo)
 
 
-def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_mb: dict[str, int]) -> dict[str, Any]:
+def summarize_samples(
+    samples_path: str,
+    swap_baseline: dict[str, int],
+    limits_mb: dict[str, int],
+    expected_duration_s: float | None = None,
+    sampler_rc: int | None = None,
+) -> dict[str, Any]:
     """Aggregate 5-second container & host swap samples into peak memory, CPU %, throttling, and swap delta."""
     lines = Path(samples_path).read_text(encoding="utf-8").splitlines() if samples_path and os.path.exists(samples_path) else []
     samples = [json.loads(line) for line in lines if line.strip()]
     expected = set(limits_mb.keys())
+    timestamps = [float(s.get("ts", 0.0)) for s in samples]
+    sample_span_s = (max(timestamps) - min(timestamps)) if len(timestamps) >= 2 else 0.0
     if not samples:
         # No samples were collected (e.g. target mode): swap was not measured, not zero.
         return {
@@ -321,6 +159,10 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
             "swap_used_delta_mb": None,
             "swap_pages_delta": None,
             "containers": {},
+            "sample_span_s": sample_span_s,
+            "present_containers": [],
+            "samples_complete": False,
+            "sampler_rc": sampler_rc,
         }
     peak_stack_bytes = 0
     swap_by: dict[str, int] = {}
@@ -395,8 +237,13 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
     restarts = None
     if have_start and have_final:
         restarts = sum(1 for n, st in states_final.items() if n in states_start and st.get("started_at") != states_start[n].get("started_at"))
+    # A sampler that missed containers, stopped early, or crashed did not measure the run.
+    present = set(per_ctr.keys())
+    span_ok = not (expected_duration_s is not None and expected_duration_s >= 15 and expected and sample_span_s < expected_duration_s * 0.70)
+    samples_complete = expected.issubset(present) and span_ok and sampler_rc in (None, 0)
+    peak_stack_gb: float | None = (peak_stack_bytes / (1024.0**3)) if samples_complete else None
     return {
-        "peak_stack_gb": peak_stack_bytes / (1024.0**3),
+        "peak_stack_gb": peak_stack_gb,
         "stack_swap_peak_mb": stack_swap_mb,
         "stack_swap_by_container": swap_by,
         "stack_swap_max_by_container": swap_max_by,
@@ -411,6 +258,10 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
         "swap_used_delta_mb": max(0.0, (max_swap_used_kb - swap_baseline.get("swap_used_kb", 0)) / 1024.0),
         "swap_pages_delta": max(0, last_swap_pages - swap_baseline.get("swap_pages", 0)),
         "containers": per_ctr,
+        "sample_span_s": sample_span_s,
+        "present_containers": sorted(present),
+        "samples_complete": samples_complete,
+        "sampler_rc": sampler_rc,
     }
 
 
@@ -424,12 +275,75 @@ REQUIRED_CRITERIA = (
     "swap_delta",
     "stack_oom",
     "range_206",
+    "recording_duration",
+    "backup",
+    "screen_share",
 )
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _samples_incomplete(data: dict[str, Any]) -> bool:
+    """True when sampler evidence is present but incomplete (missing containers, short span, crashed sampler)."""
+    if data.get("sampler_rc") not in (None, 0):
+        return True
+    if data.get("samples_complete") is False:
+        return True
+    expected = set(data.get("expected_containers") or [])
+    present = data.get("present_containers")
+    if expected and isinstance(present, (list, tuple, set)) and not expected.issubset(set(present)):
+        return True
+    expected_dur = _as_float(data.get("expected_duration_s"))
+    span = _as_float(data.get("sample_span_s"))
+    return bool(expected and expected_dur is not None and expected_dur >= 15 and span is not None and span < expected_dur * 0.70)
+
+
+def _recording_duration_criterion(data: dict[str, Any]) -> bool | None:
+    expected = _as_float(data.get("expected_duration_s"))
+    duration_s = _as_float(data.get("duration_s"))
+    if expected is None or duration_s is None:
+        return None
+    min_dur = max(1.0, expected * 0.85) if expected >= 30 else max(1.0, expected * 0.75)
+    actual_frames = data.get("actual_frames")
+    if actual_frames is not None and int(actual_frames) < 2:
+        return False
+    video_dur = _as_float(data.get("video_duration_s"))
+    audio_dur = _as_float(data.get("audio_duration_s"))
+    ok = (
+        duration_s >= min_dur
+        and (duration_s if video_dur is None else video_dur) >= min_dur
+        and (duration_s if audio_dur is None else audio_dur) >= min_dur
+    )
+    return bool(ok)
+
+
+def _packet_loss_criterion(data: dict[str, Any], pkt_loss: float | None) -> bool | None:
+    if data.get("loadtest_error"):
+        return False
+    expected_lt = data.get("expected_loadtests")
+    if expected_lt is not None:
+        # Server loss alone never passes: every expected subscriber summary must be parsed.
+        if data.get("parsed_loadtests") != int(expected_lt) or data.get("sub_loss_pct") is None or pkt_loss is None:
+            return None
+    return None if pkt_loss is None else pkt_loss <= 1.0
+
+
+def _screen_share_criterion(data: dict[str, Any]) -> bool | None:
+    errors = data.get("screen_sharer_errors")
+    stream_bytes = data.get("screen_stream_bytes")
+    if errors is None or stream_bytes is None:
+        return None
+    return bool(int(errors) == 0 and int(stream_bytes) > 0) if int(errors) == 0 else False
 
 
 def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
     """Return True (pass), False (fail) or None (not measured) for each required criterion."""
-    pkt_loss = data.get("packet_loss_pct")
+    pkt_loss = _as_float(data.get("packet_loss_pct"))
     jitter_ms = data.get("p95_jitter_ms")
     drop_pct = data.get("dropped_pct")
     audio_gaps = data.get("audio_gap_count")
@@ -449,16 +363,27 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
     # An audio error (no stream / silencedetect failed) fails; None without an error is unmeasured.
     audio_pass: bool | None = False if audio_error else (None if audio_gaps is None else audio_gaps == 0)
 
+    samples_incomplete = _samples_incomplete(data)
+    peak_pass: bool | None = None if peak_mem_gb is None or samples_incomplete else peak_mem_gb < 6.5
+    oom_pass = oom_criterion(data)
+    if samples_incomplete and oom_pass is True:
+        oom_pass = None
+    backup_ok = data.get("backup_ok")
+    backup_pass: bool | None = True if backup_ok is True else (False if backup_ok is False else None)
+
     return {
-        "packet_loss": None if pkt_loss is None else pkt_loss <= 1.0,
+        "packet_loss": _packet_loss_criterion(data, pkt_loss),
         "p95_jitter": None if jitter_ms is None else jitter_ms <= 30.0,
         "dropped_frames": None if drop_pct is None else drop_pct <= 2.0,
         "audio_gaps": audio_pass,
         "api_p99": api_pass,
-        "peak_stack_memory": None if peak_mem_gb is None else peak_mem_gb < 6.5,
+        "peak_stack_memory": peak_pass,
         "swap_delta": swap_criterion(data),
-        "stack_oom": oom_criterion(data),
+        "stack_oom": oom_pass,
         "range_206": None if range_206 is None else bool(range_206),
+        "recording_duration": _recording_duration_criterion(data),
+        "backup": backup_pass,
+        "screen_share": _screen_share_criterion(data),
     }
 
 
@@ -547,21 +472,45 @@ def render_report(data: dict[str, Any]) -> tuple[str, str]:
         api_txt += f" (errors: {api_errors})"
     r206_txt = "N/A" if range_206 is None else ("yes" if range_206 else "no")
 
+    if drop_pct is None:
+        dropped_txt = "N/A"
+    elif data.get("pts_dropped_frames") is not None or data.get("duplicate_frames") is not None:
+        dup_err = data.get("duplicate_check_error")
+        dup_txt = "dup check error" if dup_err else f"dup {data.get('duplicate_frames', 0)}"
+        pts_shown = data.get("pts_dropped_frames") if data.get("pts_dropped_frames") is not None else data.get("dropped_frames", 0)
+        dropped_txt = f"{drop_pct:.2f}% (pts {pts_shown}, {dup_txt} / {data.get('actual_frames', 0)})"
+    else:
+        dropped_txt = f"{drop_pct:.2f}% ({data.get('dropped_frames', 0)}/{data.get('actual_frames', 0)})"
+
+    expected_dur = _as_float(data.get("expected_duration_s"))
+    duration_s = _as_float(data.get("duration_s"))
+    if expected_dur is None or duration_s is None:
+        rec_dur_txt, rec_dur_lim = "N/A", ">= 85% of target"
+    else:
+        min_dur = max(1.0, expected_dur * 0.85) if expected_dur >= 30 else max(1.0, expected_dur * 0.75)
+        rec_dur_txt, rec_dur_lim = f"{duration_s:.1f}s / target {expected_dur:.1f}s", f">= {min_dur:.1f}s"
+
+    scr_errs, scr_bytes = data.get("screen_sharer_errors"), data.get("screen_stream_bytes")
+    scr_txt = "N/A" if scr_errs is None or scr_bytes is None else f"errors {scr_errs}, stream {scr_bytes} bytes"
+
     rows = [
         ("Packet loss", f"{pkt_loss:.2f}% (sub: {data.get('sub_loss_str', 'n/a')}, srv: {data.get('srv_loss_str', 'n/a')})" if pkt_loss is not None else "N/A", "<= 1.0%", pf(crit["packet_loss"])),
         ("p95 jitter", f"{jitter_ms:.2f} ms" if jitter_ms is not None else "N/A", "<= 30 ms", pf(crit["p95_jitter"])),
-        ("Dropped frames", f"{drop_pct:.2f}% ({data.get('dropped_frames', 0)}/{data.get('actual_frames', 0)})" if drop_pct is not None else "N/A", "<= 2.0%", pf(crit["dropped_frames"])),
+        ("Dropped frames", dropped_txt, "<= 2.0%", pf(crit["dropped_frames"])),
+        ("Recording duration", rec_dur_txt, rec_dur_lim, pf(crit["recording_duration"])),
         ("Audio gaps (>=100ms)", audio_txt, "0", pf(crit["audio_gaps"])),
+        ("Screen share", scr_txt, "0 errors, bytes > 0", pf(crit["screen_share"])),
         ("API p99", api_txt, "<= 250 ms, 0 errors", pf(crit["api_p99"])),
         ("Peak stack memory", f"{peak_mem_gb:.2f} GB (cap {data.get('stack_mem_gb', 8)} GB)" if peak_mem_gb is not None else "N/A", "< 6.5 GB", pf(crit["peak_stack_memory"])),
         ("Swap delta", swp_label, "0", pf(crit["swap_delta"])),
         ("OOM kills / restarts", oom_label, "0", pf(crit["stack_oom"])),
         ("MP4 size & bitrate", f"{data.get('size_mb', 0.0):.2f} MB / {data.get('bitrate_kbps', 0.0):.0f} kbps ({data.get('duration_s', 0.0):.1f}s)", "info", "INFO"),
-        ("Stop+upload / hash+backup time", f"stop+upload {data.get('stop_upload_s', 0.0):.1f}s / hash {data.get('hash_s', 0.0):.1f}s / backup {data.get('backup_s', 0.0):.1f}s ({'ok' if backup_ok else 'skipped' if backup_ok is None else 'FAIL'})", "info", "INFO" if backup_ok in (True, None) else "FAIL"),
+        ("Stop+upload / hash+backup time", f"stop+upload {data.get('stop_upload_s', 0.0):.1f}s / hash {data.get('hash_s', 0.0):.1f}s / backup {data.get('backup_s', 0.0):.1f}s ({'ok' if backup_ok is True else 'skipped' if backup_ok is None else 'FAIL'})", "backup ok", pf(crit["backup"])),
         ("Range 206 / faststart", f"HTTP 206={r206_txt} / moov-first={'yes' if faststart else 'no'}", "206=yes (faststart info)", pf(crit["range_206"])),
     ]
     if mode == "local":
-        rows.insert(8, ("Host swap", host_label, "info", "INFO"))
+        swap_idx = next(i for i, row in enumerate(rows) if row[0] == "Swap delta")
+        rows.insert(swap_idx, ("Host swap", host_label, "info", "INFO"))
 
     lines = ["| Metric | Measured | Limit | Status |", "|---|---|---|---|"]
     for m, val, lim, st in rows:

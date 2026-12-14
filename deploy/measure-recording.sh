@@ -29,7 +29,8 @@ EGRESS_MEM="2560m"
 EGRESS_MAX_MEM="2.0"
 EGRESS_THREADS=2
 EGRESS_CAP_DROP="true"
-PREFIX="achilles-w3119-meas"
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+PREFIX="achilles-w3119-measure-${RUN_ID}"
 LIVEKIT_URL=""
 LIVEKIT_RTC_URL=""
 S3_ENDPOINT=""
@@ -73,7 +74,7 @@ Options:
   --egress-max-mem <float>      Egress yaml cpu_cost.max_memory in GB (default: 2.0)
   --egress-threads <int>        Egress video_encoder_threads (default: 2)
   --egress-cap-drop true|false  Drop all capabilities on Egress container (default: true)
-  --prefix <name>               Container/network name prefix (default: achilles-w3119-meas)
+  --prefix <name>               Container/network name prefix (default: achilles-w3119-measure-<run-id>)
   --livekit-url <url>           Target LiveKit Twirp URL (required in target mode)
   --livekit-rtc-url <url>       Target URL for livekit-cli clients, e.g. via Caddy (target mode;
                                 default: --livekit-url)
@@ -95,6 +96,8 @@ Options:
   --keep-mp4 <path>             Copy downloaded MP4 to <path> for manual inspection
   --dry-run                     Validate args, print resolved config and plan, touch no Docker
   -h, --help                    Show this help and exit
+
+Exit status (after a run): 0 = PASS, 1 = FAIL, 2 = INCOMPLETE.
 EOF
 }
 
@@ -293,6 +296,11 @@ for bin in docker ffmpeg ffprobe jq curl python3 realpath; do
   command -v "$bin" >/dev/null 2>&1 || die "required tool not found: $bin"
 done
 [ -f "$HELPER_PY" ] || die "missing helper script: $HELPER_PY"
+# Refuse to reuse a live run's prefix: cleanup removes <prefix>-room* containers by name.
+existing_names="$(docker ps -a --format '{{.Names}}' 2>/dev/null || true)"
+if grep -q "^${PREFIX}-" <<<"$existing_names"; then
+  die "containers with prefix ${PREFIX}- already exist; refusing to reuse another run's prefix (pass --prefix <unique-name>)"
+fi
 
 # shellcheck source=lib/measure_recording_stack.sh
 . "${SCRIPT_DIR}/lib/measure_recording_stack.sh"
@@ -309,7 +317,6 @@ if [ "$MODE" = "target" ]; then
   export LIVEKIT_API_KEY LIVEKIT_API_SECRET S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 fi
 
-RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 WORKDIR="$(mktemp -d)"
 chmod 700 "$WORKDIR"
 STOP_FILE="$WORKDIR/stop"
@@ -322,7 +329,12 @@ EGRESS_STOPPED=0
 EGRESS_TERMINAL=0
 MP4_KEY=""
 SAMPLER_PID=""
+SAMPLER_RC=""
+ROOM1_LOAD_RC=""
+ROOM2_LOAD_RC=""
+EXPECTED_LOADTESTS=1
 
+# shellcheck disable=SC2329 # invoked via the EXIT/INT/TERM trap below
 cleanup() {
   local rc=$?
   touch "$STOP_FILE" >/dev/null 2>&1 || true
@@ -335,16 +347,22 @@ cleanup() {
   # Egress may still be finalising the upload; deleting the object now could race it, so wait
   # for a terminal state even when stop-egress ran but wait-egress was interrupted.
   if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ] && [ -n "$EGRESS_ID" ] && [ "$EGRESS_TERMINAL" -eq 0 ] && [ -n "$LIVEKIT_URL" ]; then
-    timeout 15 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" --states EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED --timeout 15 >/dev/null 2>&1 || true
+    if timeout 95 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" --states EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED,EGRESS_LIMIT_REACHED --timeout 90 >/dev/null 2>&1; then
+      EGRESS_TERMINAL=1
+    fi
   fi
   if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ] && [ -n "$EGRESS_ID" ]; then
-    local del_code
-    del_code="$(curl_s3_auth | timeout 30 curl -sS -o /dev/null -w '%{http_code}' -X DELETE --max-time 20 "${CA_ARGS[@]}" \
-      --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY}" 2>/dev/null || true)"
-    case "$del_code" in
-      2*|404) ;;
-      *) log "warning: S3 DELETE ${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY} returned HTTP ${del_code:-<curl error>}" ;;
-    esac
+    if [ "$EGRESS_TERMINAL" -eq 1 ]; then
+      local del_code
+      del_code="$(curl_s3_auth | timeout 30 curl -sS -o /dev/null -w '%{http_code}' -X DELETE --max-time 20 "${CA_ARGS[@]}" \
+        --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY}" 2>/dev/null || true)"
+      case "$del_code" in
+        2*|404) ;;
+        *) log "warning: S3 DELETE ${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY} returned HTTP ${del_code:-<curl error>}" ;;
+      esac
+    else
+      log "warning: egress_id=${EGRESS_ID} did not reach a terminal state within 90s; not deleting s3://${S3_BUCKET}/${MP4_KEY} (remove it once Egress finishes uploading)"
+    fi
   fi
   for c in "${CONTAINERS_CREATED[@]}"; do docker rm -fv "$c" >/dev/null 2>&1 || true; done
   docker rm -fv "${PREFIX}-room1-load" "${PREFIX}-room1-screen" "${PREFIX}-room2-load" "${PREFIX}-restore-test" >/dev/null 2>&1 || true
@@ -361,29 +379,6 @@ curl_s3_auth() {
   esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   esc_sec="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf 'user = "%s:%s"\n' "$esc_id" "$esc_sec"
-}
-
-generate_media() {
-  local media_dir="$WORKDIR/media"
-  mkdir -p "$media_dir"; chmod 755 "$media_dir"
-  log "generating synthetic 1080p scrolling screen-share and continuous Opus tone..."
-  if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
-    -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
-    -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01,drawtext=text='FRAME %{frame_num}':x=40:y=40:fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6" \
-    -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
-    -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264" 2>/dev/null; then
-    ffmpeg -nostdin -hide_banner -loglevel error -y \
-      -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
-      -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01" \
-      -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
-      -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264"
-  fi
-  local tone_dur=$((DURATION_SEC + 60))
-  [ "$tone_dur" -gt 3900 ] && tone_dur=3900
-  ffmpeg -nostdin -hide_banner -loglevel error -y \
-    -f lavfi -i "sine=f=440:r=48000:d=${tone_dur}" \
-    -c:a libopus -b:a 64k -vbr off "$media_dir/tone.ogg"
-  chmod 644 "$media_dir/screen.h264" "$media_dir/tone.ogg"
 }
 
 run_api_loop() {
@@ -412,38 +407,9 @@ run_api_loop() {
 start_screen_stream() {
   local sock="$WORKDIR/media/screen.sock"
   python3 -B "$HELPER_PY" stream-h264-loop --file "$WORKDIR/media/screen.h264" \
-    --socket "$sock" --stop-file "$STOP_FILE" &
+    --socket "$sock" --stop-file "$STOP_FILE" --stats-file "$WORKDIR/screen_stream_stats.json" &
   BG_PIDS+=("$!")
   wait_until "screen stream socket ${sock}" 5 test -S "$sock"
-}
-
-run_screen_sharer() {
-  local room="$1"; shift
-  local -a net_args=("$@")
-  (
-    while [ ! -f "$STOP_FILE" ]; do
-      docker run --rm --name "${PREFIX}-room1-screen" "${net_args[@]}" \
-        --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
-        --env-file "$WORKDIR/lk-cli.env" -v "$WORKDIR/media:/media" "${CA_DOCKER_ARGS[@]}" \
-        "$IMG_LK_CLI" room join --identity screen-sharer \
-        --publish h264:///media/screen.sock --fps 15 --publish /media/tone.ogg "$room" >/dev/null 2>&1 || true
-      [ -f "$STOP_FILE" ] && break
-      sleep 1
-    done
-  ) &
-  BG_PIDS+=("$!")
-}
-
-run_s3_verify_and_hash() {
-  local obj_url="$1" mp4_out="$2" hdr_file="$WORKDIR/range_headers.txt" t0 t1
-  curl_s3_auth | curl -sS -D "$hdr_file" -o /dev/null -H "Range: bytes=0-65535" "${CA_ARGS[@]}" \
-    --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url"
-  if grep -qE '^HTTP/[0-9.]+ 206 ' "$hdr_file"; then echo "true" >"$WORKDIR/range_206"; else echo "false" >"$WORKDIR/range_206"; fi
-  t0="$(python3 -B -c 'import time; print(time.monotonic())')"
-  curl_s3_auth | curl -fsS "${CA_ARGS[@]}" --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "$obj_url" \
-    | tee "$mp4_out" | sha256sum | awk '{print $1}' >"$WORKDIR/mp4_sha256"
-  t1="$(python3 -B -c 'import time; print(time.monotonic())')"
-  python3 -B -c "print(f'{${t1} - ${t0}:.3f}')" >"$WORKDIR/hash_s"
 }
 
 generate_media
@@ -499,6 +465,7 @@ ROOM2_OFFSET=$(( (DURATION_SEC * 2) / 3 )); ROOM2_DUR=$((DURATION_SEC - ROOM2_OF
 if [ "$NO_ROOM2" -eq 0 ] && [ "$ROOM2_DUR" -ge 5 ]; then
   sleep "$ROOM2_OFFSET"
   log "starting Room 2 load-test (${ROOM2}) for final ${ROOM2_DUR}s..."
+  EXPECTED_LOADTESTS=2
   docker run -d --name "${PREFIX}-room2-load" "${CLI_NET_ARGS[@]}" \
     --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
     --env-file "$WORKDIR/lk-cli.env" "${CA_DOCKER_ARGS[@]}" "$IMG_LK_CLI" \
@@ -532,26 +499,59 @@ fi
 [ -n "$PROM_URL" ] && { curl -fsS "$PROM_URL" >"$WORKDIR/prom_metrics.txt" 2>/dev/null || : >"$WORKDIR/prom_metrics.txt"; }
 
 touch "$STOP_FILE"
-[ -n "$SAMPLER_PID" ] && { wait "$SAMPLER_PID" >/dev/null 2>&1 || true; SAMPLER_PID=""; }
+if [ -n "$SAMPLER_PID" ]; then
+  SAMPLER_RC=0
+  wait "$SAMPLER_PID" >/dev/null 2>&1 || SAMPLER_RC=$?
+  SAMPLER_PID=""
+fi
 
 timeout 25 docker wait "${PREFIX}-room1-load" >/dev/null 2>&1 || true
+ROOM1_LOAD_RC="$(docker inspect -f '{{.State.ExitCode}}' "${PREFIX}-room1-load" 2>/dev/null || echo 1)"
+[[ "$ROOM1_LOAD_RC" =~ ^[0-9]+$ ]] || ROOM1_LOAD_RC=1
 docker logs "${PREFIX}-room1-load" >"$WORKDIR/loadtest_room1.out" 2>&1 || true
 if docker inspect "${PREFIX}-room2-load" >/dev/null 2>&1; then
   timeout 15 docker wait "${PREFIX}-room2-load" >/dev/null 2>&1 || true
+  ROOM2_LOAD_RC="$(docker inspect -f '{{.State.ExitCode}}' "${PREFIX}-room2-load" 2>/dev/null || echo 1)"
+  [[ "$ROOM2_LOAD_RC" =~ ^[0-9]+$ ]] || ROOM2_LOAD_RC=1
   docker logs "${PREFIX}-room2-load" >"$WORKDIR/loadtest_room2.out" 2>&1 || true
 fi
 
 python3 -B "$HELPER_PY" analyze-mp4 --mp4 "$MP4_LOCAL" --fps "$FPS" >"$WORKDIR/mp4_analysis.json"
 
-BACKUP_OK_JSON="null"; [ -f "$WORKDIR/backup_ok" ] && BACKUP_OK_JSON="$(cat "$WORKDIR/backup_ok")"
+BACKUP_OK_JSON="null"
+[ -f "$WORKDIR/backup_ok" ] && BACKUP_OK_JSON="$(cat "$WORKDIR/backup_ok")"
+case "$BACKUP_OK_JSON" in true|false) ;; *) BACKUP_OK_JSON="null" ;; esac
+if [ "$MODE" = "local" ] && [ "$NO_BACKUP" -eq 0 ] && [ "$BACKUP_OK_JSON" = "null" ]; then
+  BACKUP_OK_JSON="false"
+fi
 BACKUP_S="$(cat "$WORKDIR/backup_s" 2>/dev/null || echo 0)"; HASH_S="$(cat "$WORKDIR/hash_s" 2>/dev/null || echo 0)"
 RANGE_206="$(cat "$WORKDIR/range_206" 2>/dev/null || echo false)"
+SCREEN_SHARER_ERRORS_JSON="null"
+if [ -f "$WORKDIR/screen_sharer_errors" ]; then
+  SCREEN_SHARER_ERRORS_JSON="$(cat "$WORKDIR/screen_sharer_errors")"
+  [[ "$SCREEN_SHARER_ERRORS_JSON" =~ ^[0-9]+$ ]] || SCREEN_SHARER_ERRORS_JSON=1
+fi
+SCREEN_STREAM_BYTES_JSON="null"
+if [ -f "$WORKDIR/screen_stream_stats.json" ]; then
+  SCREEN_STREAM_BYTES_JSON="$(python3 -B -c "import json,sys; print(int(json.load(open(sys.argv[1])).get('bytes_sent', 0)))" "$WORKDIR/screen_stream_stats.json" 2>/dev/null || echo null)"
+  [[ "$SCREEN_STREAM_BYTES_JSON" =~ ^[0-9]+$ ]] || SCREEN_STREAM_BYTES_JSON="null"
+fi
+LOADTEST_RCS_JSON="[${ROOM1_LOAD_RC:-1}]"
+[ -n "$ROOM2_LOAD_RC" ] && LOADTEST_RCS_JSON="[${ROOM1_LOAD_RC:-1}, ${ROOM2_LOAD_RC}]"
 
 cat >"$WORKDIR/run_meta.json" <<EOF
 {
   "run_id": "${RUN_ID}",
   "mode": "${MODE}",
   "stack_mem_gb": ${STACK_MEM_GB},
+  "expected_duration_s": ${DURATION_SEC},
+  "expected_loadtests": ${EXPECTED_LOADTESTS},
+  "room1_load_rc": ${ROOM1_LOAD_RC:-1},
+  "room2_load_rc": ${ROOM2_LOAD_RC:-null},
+  "loadtest_rcs": ${LOADTEST_RCS_JSON},
+  "screen_sharer_errors": ${SCREEN_SHARER_ERRORS_JSON},
+  "screen_stream_bytes": ${SCREEN_STREAM_BYTES_JSON},
+  "sampler_rc": ${SAMPLER_RC:-null},
   "stop_upload_s": ${STOP_UPLOAD_S},
   "hash_s": ${HASH_S},
   "backup_s": ${BACKUP_S},
@@ -564,7 +564,9 @@ EOF
 LOADTEST_ARGS=(); for lf in "$WORKDIR"/loadtest_room*.out; do [ -f "$lf" ] && LOADTEST_ARGS+=("$lf"); done
 prom_args=(); [ -f "$WORKDIR/prom_metrics.txt" ] && prom_args=(--prom "$WORKDIR/prom_metrics.txt")
 
+REPORT_RC=0
 python3 -B "$HELPER_PY" report --meta "$WORKDIR/run_meta.json" --mp4-json "$WORKDIR/mp4_analysis.json" \
   --samples "$WORKDIR/samples.jsonl" --swap-baseline "$WORKDIR/swap_base.json" \
   "${prom_args[@]}" --api-latencies "$WORKDIR/api_latencies.txt" --api-errors "$WORKDIR/api_errors.txt" \
-  --loadtests "${LOADTEST_ARGS[@]}"
+  --loadtests "${LOADTEST_ARGS[@]}" || REPORT_RC=$?
+exit "$REPORT_RC"
