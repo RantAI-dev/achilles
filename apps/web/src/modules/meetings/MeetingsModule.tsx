@@ -35,7 +35,9 @@ import { useMeetingNotes } from './state/meetingNotes';
 import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
+import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
 import { useMeetingSession } from './state/useMeetingSession';
+import { getTimezoneIana } from '../../lib/schedule';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { StageAudio } from './stage/StageAudio';
 import { useReserveCallWindowBottom } from '../calls/state/callWindowInset';
@@ -57,6 +59,7 @@ export const MeetingsModule: React.FC = () => {
   } = useAchilles();
   const { canAccess } = useAccess();
   const { activeMeetingId, createDialogOpen } = useMeetingsNav();
+  const viewerZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const isGuest = currentUser.orgRole === 'guest';
   const canCreate = !isGuest && canAccess('meetings');
 
@@ -198,8 +201,13 @@ export const MeetingsModule: React.FC = () => {
     );
   }
 
-  // Add people is the host's, on a meeting that is live or waiting and not tied to a calendar event or a call.
-  const canAddPeople = isHost && meeting.status !== 'ended' && meeting.kind !== 'call' && meeting.calendarEventId === null;
+  const presentation = describeMeeting(meeting, { joinRefused: sessionState.joinRefused ?? false });
+  // Add people is the host's, on a meeting that is not closed and not tied to a calendar event or a call.
+  const canAddPeople = isHost && presentation.closed === null && meeting.kind !== 'call' && meeting.calendarEventId === null;
+  const showGraceNotice =
+    presentation.label === 'Past' &&
+    sessionState.phase !== 'connected' &&
+    sessionState.phase !== 'joining';
   const openCalendarEvent = () => {
     // The linked event may not be visible to this caller (invited to one occurrence only):
     // open the visible occurrence the fallback found instead.
@@ -298,6 +306,7 @@ export const MeetingsModule: React.FC = () => {
       }
       onAddPeople={canAddPeople ? () => setAddPeopleOpen(true) : undefined}
       onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
+      joinRefused={sessionState.joinRefused ?? false}
     />
   );
 
@@ -340,6 +349,11 @@ export const MeetingsModule: React.FC = () => {
         canCreate={canCreate}
         onNewMeeting={() => setCreateDialogOpen(true)}
       />
+      {showGraceNotice && (
+        <p className="shrink-0 border-b border-border bg-card px-3 py-1.5 text-xs text-muted-foreground sm:px-6">
+          {graceNoticeText(meeting.expiresAt, undefined, viewerZone)}
+        </p>
+      )}
 
       <div ref={attachStageBox} data-stage-box="" className="flex-1 min-h-0 flex overflow-hidden">
         <PortalContainerContext.Provider value={stageBox}>

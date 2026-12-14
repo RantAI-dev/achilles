@@ -20,7 +20,7 @@ export const NO_MEETING_CHAT_ACCESS: MeetingChatAccess = {
   showTurnOnChat: false,
 };
 
-type AccessMeeting = Pick<MeetingDetail, 'status' | 'hostId' | 'isChatEnabled' | 'participants'>;
+type AccessMeeting = Pick<MeetingDetail, 'status' | 'hostId' | 'isChatEnabled' | 'participants' | 'scheduleState'>;
 
 /** Evaluates who may read and write in meeting chat (first match wins). */
 export function getMeetingChatAccess(
@@ -53,7 +53,10 @@ export function getMeetingChatAccess(
       canRead: true,
       composer: 'hidden',
       canSend: false,
-      notice: 'The meeting is not running. You can write when it starts.',
+      notice:
+        meeting.scheduleState === 'expired'
+          ? 'This meeting link has expired. You can still read the chat.'
+          : 'The meeting is not running. You can write when it starts.',
       showTurnOnChat: false,
     };
   }

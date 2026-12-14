@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Lock, PhoneOff, ShieldAlert, XCircle } from 'lucide-react';
+import { CalendarX, Clock, Lock, PhoneOff, ShieldAlert, XCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import type { MeetingSessionPhase } from './state/useMeetingSession';
 
@@ -7,10 +7,12 @@ interface MeetingWaitingViewProps {
   phase: Extract<
     MeetingSessionPhase,
     'waiting' | 'declined' | 'not_admitted' | 'locked' | 'removed' | 'ended'
-  >;
+  > | 'expired';
   onBack: () => void;
   /** Full ended label such as "Ended · Ended by host", shown under the ended copy. */
   endReasonLabel?: string;
+  /** Hides the Back button; used where going back would offer a Join that a refusal already denied. */
+  hideBack?: boolean;
 }
 
 const VIEW_COPY: Record<
@@ -47,12 +49,18 @@ const VIEW_COPY: Record<
     subtitle: 'The room is closed.',
     icon: <PhoneOff className="h-6 w-6 text-zinc-400" />,
   },
+  expired: {
+    title: 'This meeting link has expired',
+    subtitle: 'Links close 30 days after the event ends.',
+    icon: <CalendarX className="h-6 w-6 text-zinc-400" />,
+  },
 };
 
 export const MeetingWaitingView: React.FC<MeetingWaitingViewProps> = ({
   phase,
   onBack,
   endReasonLabel,
+  hideBack = false,
 }) => {
   const copy = VIEW_COPY[phase];
 
@@ -68,7 +76,7 @@ export const MeetingWaitingView: React.FC<MeetingWaitingViewProps> = ({
           <p className="text-xs font-medium text-zinc-300">{endReasonLabel}</p>
         )}
       </div>
-      {phase !== 'waiting' && (
+      {phase !== 'waiting' && phase !== 'expired' && !hideBack && (
         <Button variant="secondary" size="sm" onClick={onBack}>
           Back to room details
         </Button>

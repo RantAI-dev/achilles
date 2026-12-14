@@ -13,6 +13,7 @@ import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
 import { MeetingBarMore } from './MeetingBarMore';
 import { MeetingBarTitle } from './MeetingBarTitle';
 import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/meetingChatSeen';
+import { describeMeeting } from './state/meetingPresentation';
 import type { MeetingPanel } from './MeetingSidePanel';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { ControlButton, controlButtonClass } from './stage/controls/ControlButton';
@@ -100,8 +101,10 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const cameraOn = isConnected ? (localParticipant?.cameraOn ?? false) : preCamOn;
   const screenSharing = localParticipant?.screenSharing ?? false;
   const handRaised = localParticipant?.handRaised ?? false;
-  const showMedia = meeting.status !== 'ended';
-  const hostMenu = host && showsHostMenu(meeting, isHost) ? host : null;
+  const presentation = describeMeeting(meeting, { joinRefused: sessionState.joinRefused ?? false });
+  // A connected person never loses controls because of the cached schedule state.
+  const showMedia = isConnected || presentation.canJoin;
+  const hostMenu = host && showsHostMenu(meeting, isHost, { joinRefused: sessionState.joinRefused ?? false, connected: isConnected }) ? host : null;
 
   const participantCount = isConnected
     ? (snapshot?.participants.length ?? 0)
@@ -276,7 +279,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
         {isConnected && leaveGroup}
 
-        {!isConnected && phase !== 'waiting' && meeting.status !== 'ended' && (
+        {!isConnected && phase !== 'waiting' && presentation.canJoin && (
           <Button
             type="button"
             variant="default"
