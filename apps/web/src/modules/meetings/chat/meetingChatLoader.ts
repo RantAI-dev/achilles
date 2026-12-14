@@ -120,6 +120,7 @@ interface SoftVerifyState {
   controller: AbortController;
   wakeRetry: (() => void) | null;
   promise: Promise<void>;
+  cancelled: boolean;
 }
 
 /** Owns latest-page, soft-verification, and older-page loading for the meeting chat engine. */
@@ -177,6 +178,14 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
   function loadLatest(): Promise<void> {
     const gen = getGeneration();
     if (isStale(gen) || isBlocked()) return Promise.resolve();
+    if (softVerifyState) {
+      // A fresh load supersedes the check: wake it so its loop exits without another request.
+      const abandoned = softVerifyState;
+      softVerifyState = null;
+      abandoned.cancelled = true;
+      abandoned.controller.abort();
+      abandoned.wakeRetry?.();
+    }
     if (loadLatestInFlight && loadLatestInFlight.gen === gen) {
       return loadLatestInFlight.promise;
     }
@@ -263,6 +272,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
       controller: new AbortController(),
       wakeRetry: null,
       promise: undefined as unknown as Promise<void>,
+      cancelled: false,
     };
     softVerifyState = state;
 
@@ -281,7 +291,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
                 { limit: PAGE_LIMIT },
                 attemptController.signal
               );
-              if (isStale(gen)) return;
+              if (state.cancelled || isStale(gen)) return;
 
               let finalLog!: MeetingMessageLog;
               updateLog((prev) => {
@@ -303,7 +313,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
               }
               return;
             } catch (err) {
-              if (isStale(gen)) return;
+              if (state.cancelled || isStale(gen)) return;
               if (isApiError(err) && err.status === 404) {
                 clearNeedsVerify();
                 onNotFound();
@@ -333,7 +343,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
               state.wakeRetry = sleep.wake;
               const reason = await sleep.promise;
               state.wakeRetry = null;
-              if (reason === 'stopped' || isStale(gen)) return;
+              if (reason === 'stopped' || isStale(gen) || state.cancelled) return;
               if (reason === 'woken') retryAttempt = 0;
             }
           }
