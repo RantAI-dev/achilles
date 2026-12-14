@@ -43,6 +43,8 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+base64ct.workspace = true
+hmac.workspace = true
 http-body-util.workspace = true
 tower.workspace = true
 
@@ -96,6 +98,10 @@ required-features = ["pg-tests"]
 
 [[test]]
 name = "team_delete_meetings_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "recordings_wiring_pg"
 required-features = ["pg-tests"]
 
 [lints]
