@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SeriesStart } from '../../lib/rrule';
-import { buildRepeatRule, seriesStartDate, type RepeatEnd, type RepeatState } from './recurrenceRule';
+import { buildRepeatRule, isoWeekdayOf, seriesStartDate, type RepeatEnd, type RepeatState } from './recurrenceRule';
 import { previewRule, type RulePreview } from './recurrencePreview';
 import { baseWeekdaysFor, displayStateOf, EMPTY_EDITS, monthlySentence, pickWeekdays, sameEnd, sameWeekdaySet, storedEndOf, storedRuleForCrossing, touchedPartsOf, type SeriesRuleEdits } from './seriesRuleEdit';
 import { startInStoredZone } from './seriesStartShift';
@@ -30,15 +30,19 @@ interface RecurrenceFormArgs {
 }
 
 /**
- * The repeat control for a new event holds one state and builds one rule. For a series edit it
- * holds per-part edits instead (see seriesRuleEdit.ts): `setState` turns what the control emits
- * into the part that changed, judged against the state it showed, so a moved date re-bases the
- * weekday chips without freezing the other parts. The state it opens with comes from the stored
- * rule and the opened occurrence alone, never from the master, so a late master changes nothing
- * the user sees or typed. Per-scope rules are resolved in useSeriesEdit.ts.
+ * The repeat control for a new event holds one state and builds one rule. Until the user picks or
+ * clears a weekday chip, a weekly repeat follows the form's date (as in Google Calendar), so the
+ * first occurrence always falls on a repeat day; a pick freezes the chips, and the parser's
+ * message then tells them to add the moved day. For a series edit it holds per-part edits instead
+ * (see seriesRuleEdit.ts): `setState` turns what the control emits into the part that changed,
+ * judged against the state it showed, so a moved date re-bases the weekday chips without freezing
+ * the other parts. The state it opens with comes from the stored rule and the opened occurrence
+ * alone, never from the master, so a late master changes nothing the user sees or typed.
+ * Per-scope rules are resolved in useSeriesEdit.ts.
  */
 export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, storedRule, occurrenceStart, viewerTimeZone }: RecurrenceFormArgs) {
   const [state, setStateRaw] = useState<RepeatState>(initial);
+  const [weekdaysPicked, setWeekdaysPicked] = useState(false);
   const [appliedInitial, setAppliedInitial] = useState<RepeatState>(initial);
   const [edits, setEdits] = useState<SeriesRuleEdits>(EMPTY_EDITS);
   // The last count and end date shown, so switching Ends away and back restores them.
@@ -59,6 +63,7 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
     const applied = JSON.parse(initialKey) as RepeatState;
     setAppliedInitial(applied);
     setStateRaw(applied);
+    setWeekdaysPicked(false);
     setEdits(EMPTY_EDITS);
     const seedEnd = stored !== null && occurrence !== null ? storedEndOf(stored, occurrence) : applied.end;
     // A stored end date is read again when it comes back: it can move with the start (see storedRuleForCrossing).
@@ -71,6 +76,12 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
   const formStored = useMemo(
     () => (occurrence !== null ? startInStoredZone(JSON.parse(startKey) as SeriesStart, JSON.parse(occurrenceKey) as SeriesStart) : (JSON.parse(startKey) as SeriesStart)),
     [startKey, occurrenceKey]
+  );
+  // A weekly day nobody chose is the form's date, in the zone the form shows it in; only a new
+  // event follows the date this way, a series edit re-bases through baseWeekdaysFor instead.
+  const followedState = useMemo(
+    () => (!isSeries && !weekdaysPicked ? { ...state, weekdays: [isoWeekdayOf(seriesStartDate(formStored))] } : state),
+    [isSeries, weekdaysPicked, state, formStored]
   );
   const baseRule = useMemo(
     () => (isSeries && stored !== null
@@ -94,7 +105,7 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
     : null;
   const displayState = isSeries && baseRule !== null && occurrence !== null
     ? displayStateOf({ storedRule: baseRule, edits, baseWeekdays, occurrenceStart: occurrence })
-    : state;
+    : followedState;
   const changed = touched !== null ? touched.any : !sameRepeatState(state, appliedInitial);
 
   const remember = (end: RepeatEnd) => {
@@ -128,6 +139,8 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
       return;
     }
     let effective = next;
+    // Only a chip click (weekly) can change the weekdays the control showed; the other parts send them back as shown.
+    if (!sameWeekdaySet(next.weekdays, displayState.weekdays)) setWeekdaysPicked(true);
     if (next.end.kind !== state.end.kind) {
       if (next.end.kind === 'count' && rememberedEnd.count !== undefined) effective = { ...next, end: { kind: 'count', count: rememberedEnd.count } };
       else if (next.end.kind === 'until') effective = { ...next, end: { kind: 'until', date: rememberedEnd.until ?? seriesStartDate(JSON.parse(startKey) as SeriesStart) } };
@@ -138,8 +151,8 @@ export function useRecurrenceForm({ open, openingKey, initial, start, hasRoom, s
 
   const built = useMemo(() => {
     if (isSeries) return { ok: true as const, rule: null };
-    return buildRepeatRule(state, JSON.parse(startKey) as SeriesStart, hasRoom);
-  }, [isSeries, state, startKey, hasRoom]);
+    return buildRepeatRule(followedState, JSON.parse(startKey) as SeriesStart, hasRoom);
+  }, [isSeries, followedState, startKey, hasRoom]);
   const rule = built.ok ? built.rule : null;
   const error = built.ok ? null : built.message;
   const preview = useMemo<RulePreview | null>(() => {
