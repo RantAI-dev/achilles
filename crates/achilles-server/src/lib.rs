@@ -15,6 +15,7 @@ pub mod notifications;
 pub mod openapi;
 pub mod org;
 mod ready;
+pub mod recordings;
 mod router;
 pub mod seed_dev;
 mod serve;

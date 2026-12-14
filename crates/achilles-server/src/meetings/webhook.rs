@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::livekit::WebhookVerifier;
-use achilles_meetings::{WebhookOutcome, apply_livekit_webhook};
+use achilles_meetings::{RecordingWakes, WebhookOutcome, apply_livekit_webhook_event};
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -22,13 +22,25 @@ const MAX_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
 pub struct LiveKitWebhookState {
     pool: PgPool,
     verifier: Option<WebhookVerifier>,
+    wakes: RecordingWakes,
 }
 
 impl LiveKitWebhookState {
     /// Creates [`LiveKitWebhookState`] with an optional [`WebhookVerifier`].
     #[must_use]
     pub fn new(pool: PgPool, verifier: Option<WebhookVerifier>) -> Self {
-        Self { pool, verifier }
+        Self {
+            pool,
+            verifier,
+            wakes: RecordingWakes::default(),
+        }
+    }
+
+    /// Attaches recording worker and outbox wakes triggered by handled webhook events.
+    #[must_use]
+    pub fn with_recording_wakes(mut self, wakes: RecordingWakes) -> Self {
+        self.wakes = wakes;
+        self
     }
 }
 
@@ -71,11 +83,24 @@ async fn handle_livekit_webhook(
             .into_response();
     }
 
-    match apply_livekit_webhook(&state.pool, &bytes).await {
-        Ok(WebhookOutcome::Invalid) => ApiError::new(ErrorCode::InvalidRequest)
-            .with_message("The webhook payload is not valid.")
-            .into_response(),
-        Ok(WebhookOutcome::Handled) => StatusCode::NO_CONTENT.into_response(),
+    match apply_livekit_webhook_event(&state.pool, &bytes).await {
+        Ok(applied) => match applied.outcome {
+            WebhookOutcome::Invalid => ApiError::new(ErrorCode::InvalidRequest)
+                .with_message("The webhook payload is not valid.")
+                .into_response(),
+            WebhookOutcome::Handled => {
+                if applied.wake_reconcile {
+                    state.wakes.reconcile.notify_one();
+                }
+                if applied.wake_hash {
+                    state.wakes.hash.notify_one();
+                }
+                if let Some(outbox) = &state.wakes.outbox {
+                    outbox.notify_one();
+                }
+                StatusCode::NO_CONTENT.into_response()
+            }
+        },
         Err(err) => ApiError::from(err).into_response(),
     }
 }

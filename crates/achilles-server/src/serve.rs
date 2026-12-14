@@ -12,8 +12,12 @@ use achilles_meetings::calls::{
     CallService, CallsContactPairHook, CallsLifecycleHook, PgActiveCallReader, register_call_card,
     register_call_job_handlers,
 };
-use achilles_meetings::livekit::{LiveKitMediaPlane, NoopMediaPlane, WebhookVerifier};
-use achilles_meetings::{MediaError, MediaPlane, MeetingsMembershipHook};
+use achilles_meetings::livekit::{
+    LiveKitEgressPlane, LiveKitMediaPlane, NoopEgressPlane, NoopMediaPlane, WebhookVerifier,
+};
+use achilles_meetings::{
+    EgressPlane, MediaError, MediaPlane, MeetingsMembershipHook, RecordingWakes,
+};
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
@@ -26,13 +30,14 @@ use tokio::sync::{Notify, watch};
 use crate::auth::{AuthState, CAPABILITIES};
 use crate::calls::CallsState;
 use crate::chat::{ChatState, GatewayFanout};
-use crate::meetings::{LiveKitWebhookState, MeetingsState};
+use crate::meetings::{LiveKitWebhookState, MeetingsState, RecordingSetup};
 use crate::notifications::{
     CalendarNotificationSource, CallsNotificationSource, ChatNotificationSource,
     GatewayNotificationPublisher, NotificationsState,
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
+use crate::recordings::RecordingWorkers;
 use crate::router::build_app_with_meetings;
 use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
@@ -102,9 +107,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             "LiveKit media plane configuration is incomplete; meetings disabled"
         );
     }
-    let (media, public_url, webhook_verifier) = match &config.media {
+    let (media, egress, public_url, webhook_verifier) = match &config.media {
         Some(media_cfg) => {
-            let plane: Arc<dyn MediaPlane> = match media_cfg.mode {
+            let (plane, egress): (Arc<dyn MediaPlane>, Arc<dyn EgressPlane>) = match media_cfg.mode
+            {
                 MediaPlaneMode::LiveKit => {
                     let url = media_cfg.url.as_deref().ok_or_else(|| {
                         ServerError::Media(MediaError::Transport("missing LiveKit URL".to_owned()))
@@ -112,22 +118,31 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     let keys = media_cfg.keys.clone().ok_or_else(|| {
                         ServerError::Media(MediaError::Transport("missing LiveKit keys".to_owned()))
                     })?;
-                    Arc::new(LiveKitMediaPlane::new(url, keys)?)
+                    (
+                        Arc::new(LiveKitMediaPlane::new(url, keys.clone())?),
+                        Arc::new(LiveKitEgressPlane::new(url, keys)?),
+                    )
                 }
-                MediaPlaneMode::Noop => Arc::new(NoopMediaPlane::new(media_cfg.keys.clone())),
+                MediaPlaneMode::Noop => (
+                    Arc::new(NoopMediaPlane::new(media_cfg.keys.clone())),
+                    Arc::new(NoopEgressPlane::new()),
+                ),
             };
             let verifier = media_cfg.keys.clone().map(WebhookVerifier::new);
-            (Some(plane), media_cfg.public_url.clone(), verifier)
+            (
+                Some(plane),
+                Some(egress),
+                media_cfg.public_url.clone(),
+                verifier,
+            )
         }
-        None => (None, String::new(), None),
+        None => (None, None, String::new(), None),
     };
-    let mut capabilities: Vec<String> =
-        CAPABILITIES.iter().map(|name| (*name).to_owned()).collect();
-    if config.media.is_some() {
-        capabilities.push("meetings".to_owned());
-        capabilities.push("meetings.host".to_owned());
-        capabilities.push("calls".to_owned());
-    }
+    let capabilities = server_capabilities(
+        config.media.is_some(),
+        config.s3.is_some(),
+        config.recording.egress_enabled,
+    );
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
@@ -153,6 +168,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let notify = Arc::new(Notify::new());
     // Wakes the notification consumer each time the dispatcher claims a committed row.
     let consumer_wake = Arc::new(Notify::new());
+    let recording_wakes = RecordingWakes::new(Some(Arc::clone(&notify)));
     let meetings = MeetingsState::new(
         auth.clone(),
         db.pool().clone(),
@@ -161,7 +177,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         public_url,
     )
     .with_web_origin(config.web.web_origin.clone())
-    .with_outbox_wake(Arc::clone(&notify));
+    .with_outbox_wake(Arc::clone(&notify))
+    .with_recording(RecordingSetup {
+        egress: egress.clone(),
+        config: config.recording,
+        wakes: recording_wakes.clone(),
+        blobs: blobs.clone(),
+    });
     let job_wake = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
@@ -227,7 +249,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         cards,
     ));
     let calls = CallsState::new(auth.clone(), call_service, media.clone());
-    let webhook = LiveKitWebhookState::new(db.pool().clone(), webhook_verifier);
+    let webhook = LiveKitWebhookState::new(db.pool().clone(), webhook_verifier)
+        .with_recording_wakes(recording_wakes.clone());
     let ws = WsState::new(
         auth,
         Arc::clone(&gateway),
@@ -243,7 +266,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let job_registry = register_call_job_handlers(job_registry, media)?;
     let job_registry = achilles_calendar::reminders::register_job_handlers(job_registry)?;
     // Without object storage there are no blobs to reclaim, so the job is not registered.
-    let job_registry = match blob_store {
+    let job_registry = match blob_store.clone() {
         Some(store) => achilles_blobs::register_job_handlers(job_registry, store)?,
         None => job_registry,
     };
@@ -260,7 +283,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let router = build_app_with_meetings(
         state,
         org,
-        blobs,
+        blobs.clone(),
         ws,
         chat,
         notifications,
@@ -321,6 +344,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Some(notify),
         shutdown_tx.subscribe(),
     ));
+    let recording_workers = RecordingWorkers::spawn(
+        db.pool(),
+        egress,
+        blobs,
+        blob_store,
+        config.recording.egress_enabled,
+        &recording_wakes,
+        &shutdown_tx,
+    );
 
     let mut server = std::pin::pin!(
         axum::serve(
@@ -347,13 +379,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 recovery_handle,
                 session_repair_handle,
                 leftover_repair_handle,
+                recording_workers.join(),
             );
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _, _, _, _) = tokio::join!(
+                let (server_res, (), _, _, _, _, _, _, ()) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
@@ -362,6 +395,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     recovery_handle,
                     session_repair_handle,
                     leftover_repair_handle,
+                    recording_workers.join(),
                 );
                 server_res
             };
@@ -406,6 +440,25 @@ async fn wait_for_shutdown_signal() {
     }
 }
 
+/// Computes the capability list exposed in `/v1/auth/me`, login, and invite acceptance.
+pub(crate) fn server_capabilities(
+    has_media: bool,
+    has_s3: bool,
+    egress_enabled: bool,
+) -> Vec<String> {
+    let mut capabilities: Vec<String> =
+        CAPABILITIES.iter().map(|name| (*name).to_owned()).collect();
+    if has_media {
+        capabilities.push("meetings".to_owned());
+        capabilities.push("meetings.host".to_owned());
+        capabilities.push("calls".to_owned());
+        if has_s3 && egress_enabled {
+            capabilities.push("meetings.recording".to_owned());
+        }
+    }
+    capabilities
+}
+
 /// Registers every aggregate outbox handler for the server's dispatcher.
 fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
     let router = achilles_message::register_outbox_handlers(OutboxRouter::new())?;
@@ -422,5 +475,25 @@ mod tests {
         let router = build_outbox_router().unwrap();
         assert!(router.handler("conversation").is_some());
         assert!(router.handler("meeting").is_some());
+    }
+
+    #[test]
+    fn server_capabilities_gates_meetings_and_recording_on_config() {
+        for has_media in [false, true] {
+            for has_s3 in [false, true] {
+                for egress_enabled in [false, true] {
+                    let caps = server_capabilities(has_media, has_s3, egress_enabled);
+                    let has = |name: &str| caps.iter().any(|c| c == name);
+                    assert_eq!(has("meetings"), has_media);
+                    assert_eq!(has("meetings.host"), has_media);
+                    assert_eq!(has("calls"), has_media);
+                    assert_eq!(
+                        has("meetings.recording"),
+                        has_media && has_s3 && egress_enabled,
+                        "media={has_media}, s3={has_s3}, egress_enabled={egress_enabled}"
+                    );
+                }
+            }
+        }
     }
 }
