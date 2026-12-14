@@ -16,6 +16,7 @@ import { useInlineError, type CallBarState } from './CallControls';
 import { useCallStageHost } from './CallStageHostContext';
 import { formatCallDuration } from './callLabels';
 import { useCallPeople } from './useCallPeople';
+import { useOpenCallConversation } from './useOpenCallConversation';
 import type { UserProfile } from '../../types/achilles';
 import { useNow } from './useNow';
 import { useCallWindowBottomInset } from './state/callWindowInset';
@@ -71,6 +72,7 @@ export function CallDock(props: CallDockProps) {
     ringing = false,
   } = props;
   const people = useCallPeople();
+  const callChat = useOpenCallConversation(call.conversationId);
   const bottomInset = useCallWindowBottomInset();
   const detail = useMeetingDetail(call.meetingId);
   const session = useMeetingSession(detail.data, userId);
@@ -186,6 +188,7 @@ export function CallDock(props: CallDockProps) {
       onStageChange={stage.setView}
       bar={bar}
       onMinimize={() => onViewChange({ type: 'minimize' })}
+      onOpenChat={callChat.canOpenChat ? callChat.openChat : undefined}
       placement={inModuleArea ? 'host' : 'body'}
       ringing={ringing}
     />
@@ -201,6 +204,9 @@ export function CallDock(props: CallDockProps) {
       bar={bar}
       onCorner={(corner) => onViewChange({ type: 'corner', corner })}
       onExpand={() => onViewChange({ type: 'expand' })}
+      onOpenChat={
+        callChat.canOpenChat && !callChat.chatShowsConversation ? callChat.openChat : undefined
+      }
     />
   );
 
