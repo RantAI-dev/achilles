@@ -52,7 +52,7 @@ impl RecordingBlobStore for BlobServiceRecordingStore {
         Box::pin(async move {
             let inserted = self
                 .blobs
-                .insert_server_object_in_tx(
+                .insert_verified_object_in_tx(
                     conn,
                     NewServerObject {
                         org_id: blob.org_id,
@@ -99,8 +99,8 @@ fn map_blob_error(err: BlobError) -> RecordingStoreError {
             }
         }
         BlobError::TooLarge => RecordingStoreError::Invalid(err.to_string()),
-        // Conflict means the object changed or disappeared between verify and registration;
-        // retrying up to the hash worker's attempt cap re-reads the current object.
+        // Conflict means a blob row already exists for this key (unique violation on insert);
+        // retrying up to the hash worker's attempt cap re-checks before giving up.
         BlobError::Conflict
         | BlobError::Denied
         | BlobError::Upstream(_)

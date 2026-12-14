@@ -83,6 +83,74 @@ async fn verify_and_register_server_object_streams_once_and_records_system_audit
 }
 
 #[tokio::test]
+async fn insert_verified_object_in_tx_inserts_without_head_and_conflicts_on_duplicate() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let mp4 = mp4_sample();
+    let expected_sha: [u8; 32] = Sha256::digest(&mp4).into();
+    let key = format!("egress/{org_id}/verified-no-head.mp4");
+    f.store.put(&key, &mp4, "video/mp4", "verified-no-head.mp4");
+    // A HEAD would report the wrong size and conflict; the verified insert must not HEAD at all.
+    f.store.set_simulated_length(&key, 9999);
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let blob = f
+        .service
+        .insert_verified_object_in_tx(
+            &mut tx,
+            NewServerObject {
+                org_id,
+                storage_key: &key,
+                filename: "verified-no-head.mp4",
+                content_type: "video/mp4",
+                detected_type: "video/mp4",
+                size_bytes: i64::try_from(mp4.len()).unwrap(),
+                sha256: expected_sha,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(f.store.s3_calls(), (0, 0, 0));
+    assert_eq!(blob.status, BlobStatus::Ready);
+    assert_eq!(blob.size_bytes, i64::try_from(mp4.len()).unwrap());
+
+    let (actor_type, audit_org): (String, Option<Uuid>) = sqlx::query_as(
+        "SELECT actor_type, org_id FROM audit_logs \
+         WHERE object_id = $1 AND action = 'blob.uploaded'",
+    )
+    .bind(blob.id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(actor_type, "system");
+    assert_eq!(audit_org, Some(org_id));
+
+    let mut tx2 = f.db.pool.begin().await.unwrap();
+    let dup_err = f
+        .service
+        .insert_verified_object_in_tx(
+            &mut tx2,
+            NewServerObject {
+                org_id,
+                storage_key: &key,
+                filename: "verified-no-head.mp4",
+                content_type: "video/mp4",
+                detected_type: "video/mp4",
+                size_bytes: i64::try_from(mp4.len()).unwrap(),
+                sha256: expected_sha,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(dup_err, BlobError::Conflict), "{dup_err:?}");
+    let _ = tx2.rollback().await;
+    assert_eq!(f.store.s3_calls(), (0, 0, 0));
+
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn server_object_enforces_4gib_boundary_nonempty_sniff_missing_and_duplicate_key() {
     let f = Fixture::new().await;
     let org_id = f.create_org("Org").await;

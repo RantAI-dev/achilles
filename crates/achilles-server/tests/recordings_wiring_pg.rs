@@ -162,6 +162,7 @@ struct FakeStoreState {
     last_modified_ms: HashMap<String, i64>,
     fail_reads: VecDeque<StoreError>,
     head_overrides: HashMap<String, u64>,
+    head_calls: usize,
     read_pause: Option<(Arc<Notify>, Arc<Notify>)>,
     deletes: Vec<String>,
 }
@@ -194,8 +195,8 @@ impl FakeObjectStore {
             .insert(key.to_owned(), len);
     }
 
-    fn clear_head_override(&self, key: &str) {
-        self.state.lock().unwrap().head_overrides.remove(key);
+    fn head_calls(&self) -> usize {
+        self.state.lock().unwrap().head_calls
     }
 
     fn arm_read_pause(&self) -> (Arc<Notify>, Arc<Notify>) {
@@ -209,7 +210,8 @@ impl FakeObjectStore {
 impl ObjectStore for FakeObjectStore {
     fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
         Box::pin(async move {
-            let g = self.state.lock().unwrap();
+            let mut g = self.state.lock().unwrap();
+            g.head_calls += 1;
             if let Some(&len) = g.head_overrides.get(key) {
                 return Ok(Some(len));
             }
@@ -927,7 +929,7 @@ async fn hash_worker_adapter_creates_unshared_blob_and_general_download_refuses_
 }
 
 #[tokio::test]
-async fn hash_worker_adapter_fails_missing_or_non_mp4_and_retries_unavailable_or_conflict() {
+async fn hash_worker_adapter_fails_missing_or_non_mp4_and_retries_unavailable_without_head() {
     let db = TestDb::new().await;
     let auth_svc = test_auth_service(db.pool.clone());
     let (org_id, host_id, meeting_id, room_name, session_number, _) =
@@ -1025,30 +1027,23 @@ async fn hash_worker_adapter_fails_missing_or_non_mp4_and_retries_unavailable_or
     assert_eq!(st, "processing");
     assert_eq!(attempts, 1);
 
-    // 4. Conflict during insert_blob (head size changed after verify) -> retried, then succeeds.
+    // 4. Finishing makes no HEAD call inside the transaction: a wrong HEAD size is ignored,
+    // the HEAD count does not move, and the recording becomes ready after the verify retry.
     store.set_head_override(&retry_key, 9999);
-    sqlx::query("UPDATE meeting_recordings SET processing_next_at = now() - interval '1 second' WHERE id = $1")
-        .bind(retry_id)
-        .execute(&db.pool)
-        .await
-        .unwrap();
-    assert_eq!(hash_once(&deps).await.unwrap(), HashOutcome::Retried);
-    let (st, attempts): (String, i32) =
-        sqlx::query_as("SELECT status, processing_attempts FROM meeting_recordings WHERE id = $1")
-            .bind(retry_id)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-    assert_eq!(st, "processing");
-    assert_eq!(attempts, 2);
-
-    store.clear_head_override(&retry_key);
+    let heads_before = store.head_calls();
     sqlx::query("UPDATE meeting_recordings SET processing_next_at = now() - interval '1 second' WHERE id = $1")
         .bind(retry_id)
         .execute(&db.pool)
         .await
         .unwrap();
     assert_eq!(hash_once(&deps).await.unwrap(), HashOutcome::Ready);
+    assert_eq!(store.head_calls(), heads_before);
+    let st: String = sqlx::query_scalar("SELECT status FROM meeting_recordings WHERE id = $1")
+        .bind(retry_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(st, "ready");
 
     db.finish().await;
 }
