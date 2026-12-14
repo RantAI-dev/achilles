@@ -9,8 +9,9 @@ import { connected, create, event, join, type MeetingDetail, participant, read, 
 import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 
 const DETAIL_KEYS = [
-  "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "hostId", "id", "isChatEnabled",
-  "isLobbyEnabled", "isLocked", "kind", "participants", "startedAt", "status", "title", "updatedAt",
+  "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "hostId", "id",
+  "isChatEnabled", "isLobbyEnabled", "isLocked", "kind", "participants", "scheduleState", "startedAt", "status",
+  "title", "updatedAt",
 ];
 
 function call(target: ContractTarget, who: Person, method: string, path: string, body?: unknown): Promise<Response> {
