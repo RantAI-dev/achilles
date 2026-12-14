@@ -7,6 +7,7 @@ import { createAppRuntime } from '../../../api/runtime';
 import type { DemoFetch } from '../../../api/demoRuntimeTypes';
 import { createDemoRuntime } from '../../../demo';
 import type { TransportRequest } from '../../../api/http';
+import { resetObjectUrlRefCounts } from '../../../api/queries/objectUrls';
 
 /** Room A of the demo seed; it has two photos (demo/fixtures/room-media.json). */
 export const DEMO_ROOM_A_ID = 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4';
@@ -89,6 +90,8 @@ export function stubMediaBrowser(): () => void {
     return original.fetch(input, init);
   }) as typeof fetch;
   return () => {
+    // A held URL outlives the test, and the next file in this process would see it revoked.
+    resetObjectUrlRefCounts();
     URL.createObjectURL = original.create;
     URL.revokeObjectURL = original.revoke;
     globalThis.fetch = original.fetch;
