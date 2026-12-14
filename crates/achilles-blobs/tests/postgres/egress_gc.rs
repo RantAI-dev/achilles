@@ -1,7 +1,7 @@
 //! PostgreSQL integration tests for daily `egress/` garbage collection (`egress_gc`).
 
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use achilles_blobs::{
     ActiveEgressKeys, EGRESS_GC_INTERVAL, EGRESS_GC_MIN_AGE, EgressGcConfig, EgressGcDeps,
@@ -200,6 +200,71 @@ impl ObjectStore for AdversarialListStore {
                 page.next_continuation_token = Some(tok.clone());
             }
             Ok(page)
+        })
+    }
+}
+
+/// Object store whose `list_prefix` never terminates: each page hands back the next token of an
+/// endless cycle, so a GC sweep without cycle detection would page forever.
+struct CyclingTokenStore {
+    inner: Arc<FakeStore>,
+    tokens: Mutex<VecDeque<String>>,
+    list_calls: AtomicUsize,
+}
+
+impl CyclingTokenStore {
+    fn list_calls(&self) -> usize {
+        self.list_calls.load(Ordering::SeqCst)
+    }
+}
+
+impl ObjectStore for CyclingTokenStore {
+    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+        self.inner.head(key)
+    }
+
+    fn copy<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.copy(from, to)
+    }
+
+    fn read_verified<'a>(
+        &'a self,
+        key: &'a str,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+        self.inner.read_verified(key, max_bytes)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.delete(key)
+    }
+
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        ObjectStore::put(&*self.inner, key, bytes, content_type)
+    }
+
+    fn list_prefix<'a>(
+        &'a self,
+        _prefix: &'a str,
+        _continuation_token: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ListedPage, StoreError>> {
+        Box::pin(async move {
+            self.list_calls.fetch_add(1, Ordering::SeqCst);
+            let next = {
+                let mut queue = self.tokens.lock().unwrap();
+                let token = queue.pop_front().unwrap_or_default();
+                queue.push_back(token.clone());
+                token
+            };
+            Ok(ListedPage {
+                objects: Vec::new(),
+                next_continuation_token: Some(next),
+            })
         })
     }
 }
@@ -799,6 +864,203 @@ async fn egress_gc_loop_runs_and_shuts_down_promptly_and_tolerates_delete_error(
         .await
         .expect("egress gc loop should exit promptly on shutdown")
         .unwrap();
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn insert_server_object_in_tx_refuses_object_deleted_by_gc_between_verify_and_insert() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let now_ms = db_now_ms(&f.db.pool).await;
+    let old_ms = now_ms - 25 * 3_600 * 1_000;
+    let mp4 = mp4_sample();
+    let key = format!("egress/{org_id}/gc-raced.mp4");
+    f.store.put(&key, &mp4, "video/mp4", "raced.mp4");
+    f.store.set_last_modified_ms(&key, old_ms);
+
+    let verified = f
+        .service
+        .verify_server_object(&key, "video/mp4", 1024)
+        .await
+        .unwrap();
+
+    // GC runs between the verify and the insert: the >24h object has no blobs row and no active
+    // recording, so egress_gc deletes it from S3.
+    let deps = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+    let report = run_egress_gc_once(&deps).await.unwrap();
+    assert_eq!(report.objects_deleted, 1);
+    assert!(f.store.keys().is_empty());
+
+    // The insert must never create a dangling `ready` row pointing at the deleted object.
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let err = f
+        .service
+        .insert_server_object_in_tx(
+            &mut tx,
+            NewServerObject {
+                org_id,
+                storage_key: &key,
+                filename: "raced.mp4",
+                content_type: "video/mp4",
+                detected_type: "video/mp4",
+                size_bytes: verified.size_bytes,
+                sha256: verified.sha256,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BlobError::NotFound), "{err:?}");
+    tx.rollback().await.unwrap();
+
+    let row_count: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE org_id = $1")
+        .bind(org_id)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(row_count, 0);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn egress_gc_fails_promptly_on_cycling_continuation_tokens_and_releases_lock() {
+    let f = Fixture::new().await;
+    let cycling_store = Arc::new(CyclingTokenStore {
+        inner: f.store.clone(),
+        tokens: Mutex::new(VecDeque::from(["token-a".to_owned(), "token-b".to_owned()])),
+        list_calls: AtomicUsize::new(0),
+    });
+    let deps = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: cycling_store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+
+    // token-a -> token-b -> token-a: the repeated token must end the pass after two pages
+    // instead of paging forever under the global advisory lock.
+    let err = tokio::time::timeout(Duration::from_secs(5), run_egress_gc_once(&deps))
+        .await
+        .expect("cycling continuation tokens must fail promptly, not loop forever")
+        .unwrap_err();
+    assert!(matches!(err, BlobError::Upstream(_)), "{err:?}");
+    assert_eq!(cycling_store.list_calls(), 3);
+
+    // The failed pass released the global advisory lock: a following GC call runs, not skips.
+    let plain_deps = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+    let report = run_egress_gc_once(&plain_deps).await.unwrap();
+    assert!(!report.skipped_locked);
+    assert_eq!(report.objects_scanned, 0);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn egress_gc_loop_shutdown_interrupts_a_paused_pass_and_releases_the_lock() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let now_ms = db_now_ms(&f.db.pool).await;
+    let old_ms = now_ms - 25 * 3_600 * 1_000;
+    let key = format!("egress/{org_id}/shutdown-race.mp4");
+    f.store.put(&key, &mp4_sample(), "video/mp4", "race.mp4");
+    f.store.set_last_modified_ms(&key, old_ms);
+
+    let (entered, release) = f.store.arm_list_pause();
+    let deps = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let loop_deps = deps.clone();
+    let handle = tokio::spawn(run_egress_gc_loop(
+        loop_deps,
+        EGRESS_GC_INTERVAL,
+        shutdown_rx,
+    ));
+
+    // The loop's first pass pauses mid-list_prefix, after acquiring the global advisory lock.
+    entered.notified().await;
+    assert_eq!(f.store.list_calls(), 1);
+
+    shutdown_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("shutdown must interrupt the paused pass and stop the loop promptly")
+        .unwrap();
+    release.notify_one();
+
+    // Dropping the cancelled pass closed its detached lock connection, so PostgreSQL releases
+    // the global advisory lock; retry briefly while the socket EOF registers server-side.
+    let mut report = None;
+    for _ in 0..50 {
+        let attempt = run_egress_gc_once(&deps).await.unwrap();
+        if !attempt.skipped_locked {
+            report = Some(attempt);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let report = report.expect("a following GC call must reacquire the advisory lock");
+    assert_eq!(report.objects_deleted, 1);
+    assert!(f.store.keys().is_empty());
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn egress_gc_skips_only_the_key_whose_registration_lock_is_held() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let now_ms = db_now_ms(&f.db.pool).await;
+    let old_ms = now_ms - 25 * 3_600 * 1_000;
+    let mp4 = mp4_sample();
+
+    let key1 = format!("egress/{org_id}/held-by-register.mp4");
+    let key2 = format!("egress/{org_id}/free-to-delete.mp4");
+    f.store.put(&key1, &mp4, "video/mp4", "held.mp4");
+    f.store.put(&key2, &mp4, "video/mp4", "free.mp4");
+    f.store.set_last_modified_ms(&key1, old_ms);
+    f.store.set_last_modified_ms(&key2, old_ms);
+
+    // A concurrent registration transaction holds the per-key advisory lock for key1.
+    let mut holder = f.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("achilles_egress_key:{key1}"))
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let deps = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+    let started = Instant::now();
+    let report = run_egress_gc_once(&deps).await.unwrap();
+    // The try-lock skips key1 instantly instead of blocking for the 5 s lock_timeout.
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "gc pass must not block on the held key lock: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(report.objects_deleted, 1);
+    assert_eq!(f.store.keys(), vec![key1.clone()]);
+
+    holder.rollback().await.unwrap();
+
+    // With the registration lock released, the next pass deletes the skipped key.
+    let report = run_egress_gc_once(&deps).await.unwrap();
+    assert_eq!(report.objects_deleted, 1);
+    assert!(f.store.keys().is_empty());
 
     f.finish().await;
 }

@@ -569,28 +569,50 @@ async fn read_verified_enforces_per_frame_idle_timeout_while_allowing_trickle() 
             ),
             chunks: trickle_chunks,
         },
+        // 4. A 200ms pause: plain read_verified applies no per-frame idle timeout, so it must
+        //    succeed where a 150ms frame timeout (as used by read_verified_stream) would fail.
+        MockResponse::Trickle {
+            header_delay: Duration::ZERO,
+            headers: "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            chunks: vec![(Duration::from_millis(200), b"slowdown".to_vec())],
+        },
     ])
     .await;
 
-    let store = build_store(mock.endpoint(), "us-east-1")
-        .with_stream_idle_timeout(Duration::from_millis(150));
+    let store = build_store(mock.endpoint(), "us-east-1");
 
     assert_eq!(
-        store.read_verified("egress/stall-head.mp4", 1024).await,
+        store
+            .read_verified_stream("egress/stall-head.mp4", 1024, Duration::from_millis(150))
+            .await,
         Err(StoreError::Timeout)
     );
     assert_eq!(
-        store.read_verified("egress/stall-body.mp4", 1024).await,
+        store
+            .read_verified_stream("egress/stall-body.mp4", 1024, Duration::from_millis(150))
+            .await,
         Err(StoreError::Timeout)
     );
 
     let ok = store
-        .read_verified("egress/trickle.mp4", 1024)
+        .read_verified_stream("egress/trickle.mp4", 1024, Duration::from_millis(150))
         .await
         .unwrap();
     assert_eq!(ok.length, expected_trickle.len() as u64);
     assert_eq!(ok.sha256, expected_sha);
     assert_eq!(ok.content_type.as_deref(), Some("video/mp4"));
+
+    // BlobService::complete goes through read_verified, which must keep waiting past any
+    // server-object frame timeout instead of inheriting one.
+    let slow = store
+        .read_verified("egress/slow-pause.mp4", 1024)
+        .await
+        .unwrap();
+    let expected_slow_sha: [u8; 32] = Sha256::digest(b"slowdown").into();
+    assert_eq!(slow.length, 8);
+    assert_eq!(slow.sha256, expected_slow_sha);
+    assert_eq!(slow.content_type.as_deref(), Some("video/mp4"));
 }
 
 #[tokio::test]

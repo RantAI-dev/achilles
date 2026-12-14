@@ -40,7 +40,8 @@ async fn verify_and_register_server_object_streams_once_and_records_system_audit
         .register_server_object(org_id, &key, "  meeting.mp4  ", "video/mp4", 1024)
         .await
         .unwrap();
-    assert_eq!(f.store.s3_calls(), (0, 0, 2));
+    // One locked HEAD re-check inside insert_server_object_in_tx on top of the streamed GET.
+    assert_eq!(f.store.s3_calls(), (1, 0, 2));
     assert_eq!(blob.status, BlobStatus::Ready);
     assert_eq!(blob.filename, "meeting.mp4");
     assert_eq!(blob.content_type, "video/mp4");

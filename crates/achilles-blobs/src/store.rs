@@ -31,7 +31,6 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 const MAX_LIST_BODY_BYTES: usize = 8 * 1024 * 1024;
-const DEFAULT_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Errors returned by [`ObjectStore`] implementations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -72,6 +71,17 @@ pub trait ObjectStore: Send + Sync {
         key: &'a str,
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>>;
+
+    /// Streams `key` like [`ObjectStore::read_verified`] with an explicit per-frame (and
+    /// initial-response) idle timeout. Implementors that track no per-frame timeout may ignore it.
+    fn read_verified_stream<'a>(
+        &'a self,
+        key: &'a str,
+        max_bytes: u64,
+        _frame_idle_timeout: Duration,
+    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+        self.read_verified(key, max_bytes)
+    }
 
     /// Deletes `key`. S3 answers a missing key with success, so a 404 here (no such bucket) is an
     /// error, never "already deleted".
@@ -114,7 +124,6 @@ pub struct S3ObjectStore {
     endpoint: String,
     bucket: String,
     creds: Credentials,
-    stream_idle_timeout: Duration,
 }
 
 impl fmt::Debug for S3ObjectStore {
@@ -123,7 +132,6 @@ impl fmt::Debug for S3ObjectStore {
             .field("endpoint", &self.endpoint)
             .field("bucket", &self.bucket)
             .field("creds", &self.creds)
-            .field("stream_idle_timeout", &self.stream_idle_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -162,15 +170,7 @@ impl S3ObjectStore {
                 secret_access_key: config.secret_access_key.clone(),
                 region: config.region.clone(),
             },
-            stream_idle_timeout: DEFAULT_STREAM_IDLE_TIMEOUT,
         })
-    }
-
-    /// Overrides the per-frame idle timeout enforced by [`ObjectStore::read_verified`].
-    #[must_use]
-    pub fn with_stream_idle_timeout(mut self, timeout: Duration) -> Self {
-        self.stream_idle_timeout = timeout;
-        self
     }
 
     fn object_path(&self, key: &str) -> String {
@@ -180,6 +180,81 @@ impl S3ObjectStore {
 
     fn bucket_path(&self) -> String {
         format!("/{}", self.bucket.trim_start_matches('/'))
+    }
+
+    /// Shared streaming read behind [`ObjectStore::read_verified`] and
+    /// [`ObjectStore::read_verified_stream`]: `Some(idle)` caps each wait for the initial response
+    /// and each body frame, `None` waits unbounded like every other store method.
+    async fn read_verified_inner(
+        &self,
+        key: &str,
+        max_bytes: u64,
+        frame_idle_timeout: Option<Duration>,
+    ) -> Result<VerifiedObject, StoreError> {
+        let path = self.object_path(key);
+        let res = match frame_idle_timeout {
+            Some(idle) => {
+                match tokio::time::timeout(idle, self.send_signed(Method::GET, &path, &[])).await {
+                    Ok(res) => res?,
+                    Err(_elapsed) => return Err(StoreError::Timeout),
+                }
+            }
+            None => self.send_signed(Method::GET, &path, &[]).await?,
+        };
+        let status = res.status();
+        if status == StatusCode::NOT_FOUND {
+            return Err(StoreError::Missing);
+        }
+        if !status.is_success() {
+            return Err(StoreError::Upstream(format!("GET returned {status}")));
+        }
+        let content_type = header_string(res.headers(), "content-type");
+        let content_disposition = header_string(res.headers(), "content-disposition");
+
+        let mut body = res.into_body();
+        let mut hasher = Sha256::new();
+        let mut total: u64 = 0;
+        let stop_at = max_bytes.saturating_add(1);
+        let mut prefix = Vec::with_capacity(SNIFF_PREFIX_BYTES);
+
+        loop {
+            let frame_opt = match frame_idle_timeout {
+                Some(idle) => match tokio::time::timeout(idle, body.frame()).await {
+                    Ok(opt) => opt,
+                    Err(_elapsed) => return Err(StoreError::Timeout),
+                },
+                None => body.frame().await,
+            };
+            let Some(frame_res) = frame_opt else {
+                break;
+            };
+            let frame = frame_res
+                .map_err(|err| StoreError::Upstream(format!("GET stream error: {err}")))?;
+            if let Some(chunk) = frame.data_ref() {
+                let remaining = stop_at.saturating_sub(total);
+                let take = usize::try_from(remaining)
+                    .unwrap_or(usize::MAX)
+                    .min(chunk.len());
+                if let Some(slice) = chunk.get(..take) {
+                    hasher.update(slice);
+                    total = total.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
+                    let want = SNIFF_PREFIX_BYTES.saturating_sub(prefix.len());
+                    let take = want.min(slice.len());
+                    prefix.extend_from_slice(slice.get(..take).unwrap_or_default());
+                }
+                if total >= stop_at {
+                    break;
+                }
+            }
+        }
+
+        Ok(VerifiedObject {
+            length: total,
+            sha256: hasher.finalize().into(),
+            prefix,
+            content_type,
+            content_disposition,
+        })
     }
 
     async fn send_signed(
@@ -329,71 +404,16 @@ impl ObjectStore for S3ObjectStore {
         key: &'a str,
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
-        Box::pin(async move {
-            let path = self.object_path(key);
-            let res = match tokio::time::timeout(
-                self.stream_idle_timeout,
-                self.send_signed(Method::GET, &path, &[]),
-            )
-            .await
-            {
-                Ok(res) => res?,
-                Err(_elapsed) => return Err(StoreError::Timeout),
-            };
-            let status = res.status();
-            if status == StatusCode::NOT_FOUND {
-                return Err(StoreError::Missing);
-            }
-            if !status.is_success() {
-                return Err(StoreError::Upstream(format!("GET returned {status}")));
-            }
-            let content_type = header_string(res.headers(), "content-type");
-            let content_disposition = header_string(res.headers(), "content-disposition");
+        Box::pin(self.read_verified_inner(key, max_bytes, None))
+    }
 
-            let mut body = res.into_body();
-            let mut hasher = Sha256::new();
-            let mut total: u64 = 0;
-            let stop_at = max_bytes.saturating_add(1);
-            let mut prefix = Vec::with_capacity(SNIFF_PREFIX_BYTES);
-
-            loop {
-                let frame_opt =
-                    match tokio::time::timeout(self.stream_idle_timeout, body.frame()).await {
-                        Ok(opt) => opt,
-                        Err(_elapsed) => return Err(StoreError::Timeout),
-                    };
-                let Some(frame_res) = frame_opt else {
-                    break;
-                };
-                let frame = frame_res
-                    .map_err(|err| StoreError::Upstream(format!("GET stream error: {err}")))?;
-                if let Some(chunk) = frame.data_ref() {
-                    let remaining = stop_at.saturating_sub(total);
-                    let take = usize::try_from(remaining)
-                        .unwrap_or(usize::MAX)
-                        .min(chunk.len());
-                    if let Some(slice) = chunk.get(..take) {
-                        hasher.update(slice);
-                        total =
-                            total.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
-                        let want = SNIFF_PREFIX_BYTES.saturating_sub(prefix.len());
-                        let take = want.min(slice.len());
-                        prefix.extend_from_slice(slice.get(..take).unwrap_or_default());
-                    }
-                    if total >= stop_at {
-                        break;
-                    }
-                }
-            }
-
-            Ok(VerifiedObject {
-                length: total,
-                sha256: hasher.finalize().into(),
-                prefix,
-                content_type,
-                content_disposition,
-            })
-        })
+    fn read_verified_stream<'a>(
+        &'a self,
+        key: &'a str,
+        max_bytes: u64,
+        frame_idle_timeout: Duration,
+    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+        Box::pin(self.read_verified_inner(key, max_bytes, Some(frame_idle_timeout)))
     }
 
     fn put<'a>(
