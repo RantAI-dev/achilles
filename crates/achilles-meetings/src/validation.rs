@@ -239,9 +239,9 @@ fn decode_cursor(raw: &str) -> Option<MeetingCursor> {
 
 /// Validates `YYYY-MM-DDTHH:MM:SS.ffffffZ` emitted by PostgreSQL `to_char`.
 ///
-/// Mirrors what PostgreSQL accepts when casting the same string to `timestamptz`, so a cursor
-/// that passes here never fails that cast in SQL: digit fields only, a real Gregorian calendar
-/// date (year `0001`..=`9999`), hour `24` only at exactly midnight, seconds up to `60`.
+/// Accepts only hour `0`..=`23`, minute `0`..=`59` and second `0`..=`59`, plus a real
+/// Gregorian calendar date (year `0001`..=`9999`): the server never writes anything else,
+/// and stricter bounds keep a forged cursor from failing the `timestamptz` cast in SQL.
 fn is_cursor_ts(ts: &str) -> bool {
     let b = ts.as_bytes();
     if b.len() != 27
@@ -273,16 +273,16 @@ fn is_cursor_ts(ts: &str) -> bool {
     let Some(second) = digit_run(b, 17, 2) else {
         return false;
     };
-    let Some(micros) = digit_run(b, 20, 6) else {
+    let Some(_micros) = digit_run(b, 20, 6) else {
         return false;
     };
 
-    if !(1..=12).contains(&month) || day == 0 || minute > 59 || second > 60 {
+    if !(1..=12).contains(&month) || day == 0 || hour > 23 || minute > 59 || second > 59 {
         return false;
     }
-    // PostgreSQL refuses year `0000` in this format and accepts hour `24` only as exactly
-    // midnight. Server-emitted years are always `0001`..=`9999`, so neither case occurs there.
-    if year == 0 || hour > 24 || (hour == 24 && (minute != 0 || second != 0 || micros != 0)) {
+    // PostgreSQL refuses year `0000` in this format. Server-emitted years are always
+    // `0001`..=`9999`, so that case never occurs there.
+    if year == 0 {
         return false;
     }
     // Round-tripping through days-from-civil rejects days that do not exist in the month,
@@ -421,15 +421,13 @@ mod tests {
     }
 
     #[test]
-    fn cursor_ts_matches_postgresql_timestamptz_acceptance() {
+    fn cursor_ts_accepts_only_server_emitted_ranges() {
         let valid = [
             "2026-11-11T10:00:00.000000Z",
             "0001-01-01T00:00:00.000000Z",
             "9999-12-31T23:59:59.999999Z",
             "2024-02-29T12:30:15.123456Z",
             "2000-02-29T00:00:00.000000Z",
-            "2026-01-01T24:00:00.000000Z",
-            "2026-01-01T23:59:60.000000Z",
         ];
         for ts in valid {
             assert!(is_cursor_ts(ts), "expected valid: {ts}");
@@ -447,6 +445,9 @@ mod tests {
             "2026-02-30T00:00:00.000000Z",
             "2026-02-29T00:00:00.000000Z",
             "1900-02-29T00:00:00.000000Z",
+            "2026-01-01T24:00:00.000000Z",
+            "2026-01-01T23:59:60.000000Z",
+            "2026-01-01T23:59:60.000001Z",
             "2026-01-01T24:00:01.000000Z",
             "2026-01-01T24:01:00.000000Z",
             "2026-01-01T24:00:00.000001Z",
@@ -464,13 +465,14 @@ mod tests {
     }
 
     #[test]
-    fn page_rejects_cursor_whose_timestamp_postgresql_would_refuse() {
+    fn page_rejects_cursor_outside_server_emitted_ranges() {
         let id = Uuid::now_v7();
         for ca in [
             "aaaa-aa-aaTaa:aa:aa.aaaaaaZ",
             "2026-02-31T00:00:00.000000Z",
             "2026-13-01T00:00:00.000000Z",
             "2026-01-01T25:00:00.000000Z",
+            "2026-01-01T23:59:60.000001Z",
             "2026-01-01T23:59:61.000000Z",
         ] {
             let raw = encode_cursor(&MeetingCursor {
