@@ -16,6 +16,7 @@ import { AchillesProvider } from '../../../store/AchillesContext';
 import { useUiStore } from '../../../store/uiStore';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { ChatModule } from '../ChatModule';
+import { asPhone } from './asPhone';
 import { ChatSidebarSection } from '../ChatSidebarSection';
 import { ConversationHeader } from '../ConversationHeader';
 import { EmptyRoomPane } from '../EmptyRoomPane';
@@ -116,6 +117,9 @@ function makeRuntime(
   };
 }
 
+let restoreWidth = () => {};
+afterEach(() => restoreWidth());
+
 afterEach(async () => {
   cleanup();
   resetAllStores();
@@ -126,6 +130,7 @@ describe('Chat messenger UI behaviours', () => {
   it(
     'starts in the empty state without auto-selecting and closes a room on Back',
     async () => {
+      restoreWidth = asPhone();
       const user = userEvent.setup();
       mountDemoChat();
 

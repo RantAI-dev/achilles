@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Loader2, MessageSquare, X } from 'lucide-react';
+import { Loader2, MessageSquare, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
@@ -9,6 +9,8 @@ import { useChatQueryClient } from '../../api/queries/chatKeys';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { cn } from '../../lib/cn';
+import { useIsPhone } from '../../lib/phone';
 import type { UserProfile } from '../../types/achilles';
 import { buildMemberDisplayProfile, createConversationNameLookup } from './chatHelpers';
 import { DaySeparator } from './DaySeparator';
@@ -19,6 +21,8 @@ import { groupMessages, membersWhoCanSee, resolveIanaTimeZone } from './state/me
 import { threadQueryKey, type ThreadLog } from './state/threadLog';
 import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 import { useGroupHandleLookup } from './state/useMentionGroups';
+import { PHONE_BAR_CLEAR, PHONE_COMPOSER_CLEAR, PHONE_JUMP } from './phoneRoom';
+import { PhoneRoomBar, PhoneRoomTitle } from './PhoneRoomBar';
 import { JumpToLatestButton } from './JumpToLatestButton';
 import { useTimelineScroll } from './useTimelineScroll';
 
@@ -115,6 +119,9 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   );
 
   const replyCount = root ? Math.max(root.replyCount ?? 0, replies.length) : replies.length;
+
+  const repliesLabel = replyCount === 0 ? 'No replies yet' : replyCount === 1 ? '1 reply' : `${replyCount} replies`;
+  const isPhone = useIsPhone();
 
   // A quote click inside the thread stays here: the root header (when the root is quoted) or the
   // quoted reply, paging the thread's own list when needed. The root's own quote is a top-level
@@ -219,44 +226,45 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
       onKeyDown={handleKeyDown}
       className="flex h-full flex-col outline-none"
     >
-      <div className="h-14 pl-3 pr-2 md:pl-4 border-b border-border flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Back"
-            onClick={onClose}
-            className="lg:hidden shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <MessageSquare className="h-4 w-4 text-primary shrink-0 hidden lg:block" />
-          <h2 className="text-sm font-semibold text-foreground truncate">Thread</h2>
-          {replyCount > 0 && (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
-              {replyCount}
-            </span>
-          )}
-        </div>
+      {isPhone ? (
+        <PhoneRoomBar backLabel="Back" onBack={onClose}>
+          <PhoneRoomTitle title="Thread" status={repliesLabel} />
+        </PhoneRoomBar>
+      ) : (
+        <div className="h-14 pl-4 pr-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <MessageSquare className="h-4 w-4 text-primary shrink-0" />
+            <h2 className="text-sm font-semibold text-foreground truncate">Thread</h2>
+            {replyCount > 0 && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
+                {replyCount}
+              </span>
+            )}
+          </div>
 
-        <Tooltip content="Close thread">
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Close thread"
-            onClick={onClose}
-            className="hidden lg:inline-flex shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </Tooltip>
-      </div>
+          <Tooltip content="Close thread">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="Close thread"
+              onClick={onClose}
+              className="shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </Tooltip>
+        </div>
+      )}
 
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={listRef}
-        onScroll={threadScroll.onScroll}
-          className="flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-3 [overflow-anchor:none]"
+          onScroll={threadScroll.onScroll}
+          className={cn(
+            'flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-3 [overflow-anchor:none] max-md:overflow-x-hidden',
+            PHONE_BAR_CLEAR,
+            PHONE_COMPOSER_CLEAR
+          )}
         >
           {loading && !root ? (
             <AchillesLoader label="Loading thread…" className="py-12" />
@@ -310,11 +318,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
               <div className="flex items-center gap-2 py-1">
                 <div className="h-px flex-1 bg-border" />
                 <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
-                  {replyCount === 0
-                    ? 'No replies yet'
-                    : replyCount === 1
-                      ? '1 reply'
-                      : `${replyCount} replies`}
+                  {repliesLabel}
                 </span>
                 <div className="h-px flex-1 bg-border" />
               </div>
@@ -387,7 +391,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
         {/* The button's own row under the list. It appears only when the reader is scrolled away
             from the bottom, so shrinking the scroller from below never moves the content in view. */}
         {threadScroll.showJumpToLatest && (
-          <div className="flex h-10 shrink-0 items-center justify-center">
+          <div className={cn('flex h-10 shrink-0 items-center justify-center', PHONE_JUMP)}>
             <JumpToLatestButton onClick={threadScroll.jumpToLatest} />
           </div>
         )}

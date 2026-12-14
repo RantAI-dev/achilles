@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
+import { cn } from '../../lib/cn';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
 import { createConversationNameLookup } from './chatHelpers';
 import { ChatNotice } from './ChatNotice';
+import { PHONE_COMPOSER_CLEAR, PHONE_JUMP } from './phoneRoom';
 import { cardActionKey } from './CardMessage';
 import { DaySeparator, UnreadSeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
@@ -186,7 +188,12 @@ export const MessageList: React.FC<MessageListProps> = ({
       <div
         ref={scrollRef}
         onScroll={timelineScroll.onScroll}
-        className="flex flex-1 min-h-0 flex-col overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none] *:shrink-0"
+        className={cn(
+          'flex flex-1 min-h-0 flex-col overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none] *:shrink-0 max-md:overflow-x-hidden',
+          // A banner over the timeline already cleared the floating header.
+          'max-md:group-has-[[data-room-banners]:empty]/room:pt-[calc(env(safe-area-inset-top)+68px)]',
+          PHONE_COMPOSER_CLEAR
+        )}
       >
         {log?.hasOlder && (
           <div className="flex justify-center pb-3">
@@ -273,7 +280,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       {/* The button's own row under the list. It appears only when the reader is scrolled away
           from the bottom, so shrinking the scroller from below never moves the content in view. */}
       {timelineScroll.showJumpToLatest && (
-        <div className="flex h-10 shrink-0 items-center justify-center">
+        <div className={cn('flex h-10 shrink-0 items-center justify-center', PHONE_JUMP)}>
           <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />
         </div>
       )}
