@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { MeetingDetail, MeetingMessage } from '../../../api/clients/meetings';
+import { registerStoreReset } from '../../../store/resetRegistry';
 import { formatUnreadBadge } from '../../chat/chatHelpers';
 
 export interface MeetingChatSeenStorage {
@@ -9,9 +10,12 @@ export interface MeetingChatSeenStorage {
 
 type SeenMeeting = Pick<MeetingDetail, 'status' | 'startedAt' | 'hostId' | 'participants'>;
 
+const SEEN_KEY_PREFIX = 'achilles:meeting-chat-seen:';
+let resetGeneration = 0;
+
 /** The sessionStorage key of one person's read mark in one meeting. */
 export function meetingChatSeenStorageKey(currentUserId: string, meetingId: string): string {
-  return `achilles:meeting-chat-seen:${encodeURIComponent(currentUserId)}:${encodeURIComponent(meetingId)}`;
+  return `${SEEN_KEY_PREFIX}${encodeURIComponent(currentUserId)}:${encodeURIComponent(meetingId)}`;
 }
 
 /** Every storage access is guarded: blocked storage (private mode, sandboxed frames) reads as nothing seen. */
@@ -22,6 +26,18 @@ export function defaultMeetingChatSeenStorage(): MeetingChatSeenStorage | null {
     return null;
   }
 }
+
+// A demo reset starts `seq` at 1 again, and after a logout the marks are nobody's business.
+registerStoreReset(() => {
+  resetGeneration += 1;
+  try {
+    for (const key of Object.keys(globalThis.sessionStorage)) {
+      if (key.startsWith(SEEN_KEY_PREFIX)) globalThis.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Blocked storage holds no marks.
+  }
+});
 
 function resolveStorage(storage: MeetingChatSeenStorage | null | undefined): MeetingChatSeenStorage | null {
   return storage === undefined ? defaultMeetingChatSeenStorage() : storage;
@@ -160,7 +176,7 @@ export function useMeetingChatSeen({
 }: UseMeetingChatSeenInput): MeetingChatSeen {
   const meetingId = meeting?.id ?? '';
   const resolvedStorage = storage === undefined ? defaultMeetingChatSeenStorage() : storage;
-  const seenKey = `${currentUserId} ${meetingId}`;
+  const seenKey = `${resetGeneration}:${currentUserId}:${meetingId}`;
 
   const [seenState, setSeenState] = useState(() => ({
     key: seenKey,
