@@ -31,7 +31,11 @@ import {
   type MeetingMessageLog,
   type MeetingPendingMessage,
 } from './meetingChatSendQueue';
-import { createMeetingChatLogCache, EMPTY_MEETING_LOG } from './meetingChatLogCache';
+import {
+  createMeetingChatLogCache,
+  EMPTY_MEETING_LOG,
+  subscribeMeetingChatReset,
+} from './meetingChatLogCache';
 
 export { parseMeetingMessageCreatedFrame };
 export type { MeetingChatTimers, MeetingChatUnsent, MeetingMessageLog, MeetingPendingMessage };
@@ -103,7 +107,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     onRefreshDetail,
   } = deps;
 
-  const { getLog, updateLog, dropConfirmed, subscribeCacheEvents } = createMeetingChatLogCache({
+  const { isReset, getLog, updateLog, dropConfirmed, subscribeCacheEvents } = createMeetingChatLogCache({
     queryClient,
     epoch,
     meetingId,
@@ -111,6 +115,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
 
   let stopped = false;
   let started = false;
+  const isInactive = () => stopped || isReset();
   let generation = 0;
   let loadStatus: 'loading' | 'error' | 'ready' = 'loading';
   let isLoadingOlder = false;
@@ -122,6 +127,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   let unsubFrame: (() => void) | null = null;
   let unsubResync: (() => void) | null = null;
   let unsubCache: (() => void) | null = null;
+  let unsubReset: (() => void) | null = null;
 
   let loadLatestInFlight: { promise: Promise<void>; controller: AbortController; gen: number } | null =
     null;
@@ -190,7 +196,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function sleepCancellable(ms: number, genAtStart: number) {
-    return sleeps.sleep(ms, () => stopped || generation !== genAtStart);
+    return sleeps.sleep(ms, () => isInactive() || generation !== genAtStart);
   }
 
   function cancelSleeps(): void {
@@ -225,7 +231,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function ensureCatchUp(): Promise<void> {
-    if (stopped || blockedBy404) return Promise.resolve();
+    if (isInactive() || blockedBy404) return Promise.resolve();
     const current = getLog();
     if (!current || !current.loaded) {
       if (loadLatestInFlight !== null) latestDirty = true;
@@ -243,7 +249,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       meetingId,
       selfUserId,
       catchUpRetryDelaysMs,
-      isStale: () => stopped || gen !== generation,
+      isStale: () => isInactive() || gen !== generation,
       getLog,
       updateLog: (updater) => {
         const next = updateLog(updater);
@@ -264,7 +270,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function loadLatest(): Promise<void> {
-    if (stopped || blockedBy404) return Promise.resolve();
+    if (isInactive() || blockedBy404) return Promise.resolve();
     if (loadLatestInFlight && loadLatestInFlight.gen === generation) {
       return loadLatestInFlight.promise;
     }
@@ -291,7 +297,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
             { limit: PAGE_LIMIT },
             controller.signal
           );
-          if (stopped || gen !== generation) return;
+          if (isInactive() || gen !== generation) return;
 
           // Replace confirmed messages and loadedSeq so sessions lost while away are dropped.
           const deduped = mergeDedupeAndSort<MeetingMessage>([], page.data);
@@ -314,11 +320,11 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
           latestDirty = false;
           if (loadLatestInFlight === entry) loadLatestInFlight = null;
 
-          if (dirty && !stopped && gen === generation) {
+          if (dirty && !isInactive() && gen === generation) {
             await ensureCatchUp();
           }
         } catch (err) {
-          if (stopped || gen !== generation) return;
+          if (isInactive() || gen !== generation) return;
           if (isApiError(err) && err.status === 404) {
             handle404();
             return;
@@ -336,7 +342,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   async function loadOlder(): Promise<void> {
-    if (stopped || blockedBy404 || isLoadingOlder) return;
+    if (isInactive() || blockedBy404 || isLoadingOlder) return;
     const current = getLog();
     if (!current || !current.loaded || !current.hasOlder || !current.olderCursor) return;
 
@@ -357,13 +363,13 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
             { cursor, limit: PAGE_LIMIT },
             controller.signal
           );
-          if (stopped || gen !== generation) return;
+          if (isInactive() || gen !== generation) return;
           updateLog((prev) => mergeOlder(prev, page.data, page.nextCursor));
           isLoadingOlder = false;
           olderFailed = false;
           notifyListeners();
         } catch (err) {
-          if (stopped || gen !== generation) return;
+          if (isInactive() || gen !== generation) return;
           if (isApiError(err) && err.status === 404) {
             handle404();
             return;
@@ -379,7 +385,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function handleMessageCreated(msg: MeetingMessage): void {
-    if (stopped || blockedBy404 || msg.meetingId !== meetingId) return;
+    if (isInactive() || blockedBy404 || msg.meetingId !== meetingId) return;
     const current = getLog();
     if (!current || !current.loaded) {
       if (loadLatestInFlight !== null) latestDirty = true;
@@ -425,7 +431,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   // only by the catch-up never announces, and a newer direct frame keeps lastLive.
   function settleRememberedGapFrame(): void {
     const remembered = rememberedGapFrame;
-    if (!remembered || stopped) return;
+    if (!remembered || isInactive()) return;
     const current = getLog();
     if (!current || !current.messages.some((m) => m.id === remembered.id)) return;
     rememberedGapFrame = null;
@@ -438,7 +444,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   // `ready` and `resync` behave the same: catch up when the log is loaded, set the dirty flag while
   // a load runs, and restart a failed first load so the panel recovers when the connection is back.
   function handleSyncTrigger(): void {
-    if (stopped || blockedBy404) return;
+    if (isInactive() || blockedBy404) return;
     if (getLog()?.loaded) {
       void ensureCatchUp();
       return;
@@ -451,7 +457,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function handleFrame(frame: unknown): void {
-    if (stopped) return;
+    if (isInactive()) return;
     if (isReadyFrame(frame)) {
       handleSyncTrigger();
       return;
@@ -468,7 +474,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     meetingId,
     newKey,
     sendRetryDelaysMs,
-    isStopped: () => stopped,
+    isStopped: isInactive,
     getLog,
     updateLog,
     sleepMs: (ms) => sleepCancellable(ms, generation).promise,
@@ -500,19 +506,14 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function start(initialAdmissionState?: AdmissionState): void {
-    if (started && !stopped) return;
+    if (isReset() || (started && !stopped)) return;
     stopped = false;
     started = true;
 
-    if (unsubFrame === null) {
-      unsubFrame = ws.onFrame(handleFrame);
-    }
-    if (unsubResync === null) {
-      unsubResync = ws.onResync(handleSyncTrigger);
-    }
-    if (unsubCache === null) {
-      unsubCache = subscribeCacheEvents(notifyListeners);
-    }
+    if (unsubFrame === null) unsubFrame = ws.onFrame(handleFrame);
+    if (unsubResync === null) unsubResync = ws.onResync(handleSyncTrigger);
+    if (unsubCache === null) unsubCache = subscribeCacheEvents(notifyListeners);
+    if (unsubReset === null) unsubReset = subscribeMeetingChatReset(stop);
 
     if (initialAdmissionState !== undefined && !isReadableAdmission(initialAdmissionState)) {
       dropConfirmed();
@@ -535,23 +536,25 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     unsubResync = null;
     unsubCache?.();
     unsubCache = null;
+    unsubReset?.();
+    unsubReset = null;
 
     abortGetRequests();
     cancelSleeps();
     lastLive = null;
     rememberedGapFrame = null;
 
-    sendQueue.failWaitingOnStop();
+    if (!isReset()) sendQueue.failWaitingOnStop();
     notifyListeners();
   }
 
   function handleAdmissionChange(next: AdmissionState): void {
-    if (stopped) return;
+    if (isInactive()) return;
     resetForAdmissionChange(next);
   }
 
   function recoverFrom404(admissionState: AdmissionState): void {
-    if (stopped || !blockedBy404) return;
+    if (isInactive() || !blockedBy404) return;
     blockedBy404 = false;
     if (!isReadableAdmission(admissionState)) {
       dropConfirmed();
@@ -563,7 +566,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   }
 
   function reload(): void {
-    if (stopped) return;
+    if (isInactive()) return;
     blockedBy404 = false;
     void loadLatest();
   }
