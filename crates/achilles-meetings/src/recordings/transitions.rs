@@ -83,6 +83,13 @@ pub struct NewRecording {
     pub started_by: Option<Uuid>,
 }
 
+/// Attempt number and exact lease timestamp (`processing_lease_until` in microseconds since the
+/// Unix epoch) returned by [`claim_processing_attempt`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimedAttempt {
+    pub attempt: i32,
+    pub lease_until_us: i64,
+}
 /// Input to move a recording into `processing` once a finished MP4 file is observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProcessingInput {
@@ -520,7 +527,19 @@ pub(crate) async fn to_failed(
     reason: RecordingEndReason,
     rule: ReasonRule,
 ) -> Result<bool, MeetingError> {
+    to_failed_inner(conn, recording_id, reason, rule, None).await
+}
+
+async fn to_failed_inner(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    reason: RecordingEndReason,
+    rule: ReasonRule,
+    claim_fence: Option<(i32, i64)>,
+) -> Result<bool, MeetingError> {
     let allow_override = matches!(rule, ReasonRule::Override);
+    let claimed_attempt = claim_fence.map(|(attempt, _)| attempt);
+    let claimed_lease_until_us = claim_fence.map(|(_, lease_us)| lease_us);
     let res = sqlx::query(
         "UPDATE meeting_recordings \
          SET status = 'failed', \
@@ -537,11 +556,25 @@ pub(crate) async fn to_failed(
              processing_next_at = NULL, \
              updated_at = now() \
          WHERE id = $1 \
-           AND status IN ('starting', 'recording', 'stopping', 'processing')",
+           AND status IN ('starting', 'recording', 'stopping', 'processing') \
+           AND ( \
+               $4::integer IS NULL \
+               OR ( \
+                   status = 'processing' \
+                   AND processing_attempts = $4 \
+                   AND processing_lease_until = ( \
+                       '1970-01-01 00:00:00+00'::timestamptz \
+                       + (($5::bigint / 1000000) * interval '1 second') \
+                       + (($5::bigint % 1000000) * interval '1 microsecond') \
+                   ) \
+               ) \
+           )",
     )
     .bind(recording_id)
     .bind(reason.as_str())
     .bind(allow_override)
+    .bind(claimed_attempt)
+    .bind(claimed_lease_until_us)
     .execute(&mut *conn)
     .await?;
 
@@ -561,6 +594,46 @@ pub(crate) async fn to_ready(
     size_bytes: i64,
     claimed_attempt: i32,
 ) -> Result<bool, MeetingError> {
+    to_ready_inner(
+        conn,
+        recording_id,
+        blob_id,
+        size_bytes,
+        claimed_attempt,
+        None,
+    )
+    .await
+}
+
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE` and inserted `blob_id` in
+/// this transaction; fences on `status`, `processing_attempts`, and `processing_lease_until`.
+pub(crate) async fn to_ready_claimed(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    blob_id: Uuid,
+    size_bytes: i64,
+    claimed_attempt: i32,
+    claimed_lease_until_us: i64,
+) -> Result<bool, MeetingError> {
+    to_ready_inner(
+        conn,
+        recording_id,
+        blob_id,
+        size_bytes,
+        claimed_attempt,
+        Some(claimed_lease_until_us),
+    )
+    .await
+}
+
+async fn to_ready_inner(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    blob_id: Uuid,
+    size_bytes: i64,
+    claimed_attempt: i32,
+    claimed_lease_until_us: Option<i64>,
+) -> Result<bool, MeetingError> {
     if size_bytes <= 0 {
         return Err(MeetingError::Internal(
             "recording size_bytes must be positive".to_owned(),
@@ -577,12 +650,24 @@ pub(crate) async fn to_ready(
          WHERE id = $1 \
            AND status = 'processing' \
            AND processing_attempts = $4 \
+           AND ( \
+               ($5::bigint IS NULL AND processing_lease_until IS NULL) \
+               OR ( \
+                   $5::bigint IS NOT NULL \
+                   AND processing_lease_until = ( \
+                       '1970-01-01 00:00:00+00'::timestamptz \
+                       + (($5::bigint / 1000000) * interval '1 second') \
+                       + (($5::bigint % 1000000) * interval '1 microsecond') \
+                   ) \
+               ) \
+           ) \
          RETURNING org_id, meeting_id",
     )
     .bind(recording_id)
     .bind(blob_id)
     .bind(size_bytes)
     .bind(claimed_attempt)
+    .bind(claimed_lease_until_us)
     .fetch_optional(&mut *conn)
     .await?;
 
@@ -606,6 +691,37 @@ pub(crate) async fn stop_active_recording_in_tx(
     to_stopping(conn, row.id, RecordingEndReason::MeetingEnded).await
 }
 
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`.
+/// Verifies `status = 'processing'`, `processing_attempts = claimed_attempt`, and that
+/// `processing_lease_until` matches `claimed_lease_until_us` to the microsecond.
+pub(crate) async fn owns_claimed_attempt(
+    conn: &mut PgConnection,
+    row: &RecordingRow,
+    claimed_attempt: i32,
+    claimed_lease_until_us: i64,
+) -> Result<bool, MeetingError> {
+    if row.status != RecordingStatus::Processing || row.processing_attempts != claimed_attempt {
+        return Ok(false);
+    }
+    let matches_lease: bool = sqlx::query_scalar(
+        "SELECT COALESCE( \
+             processing_lease_until = ( \
+                 '1970-01-01 00:00:00+00'::timestamptz \
+                 + (($2::bigint / 1000000) * interval '1 second') \
+                 + (($2::bigint % 1000000) * interval '1 microsecond') \
+             ), \
+             false \
+         ) \
+         FROM meeting_recordings \
+         WHERE id = $1",
+    )
+    .bind(row.id)
+    .bind(claimed_lease_until_us)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(matches_lease)
+}
+
 /// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE` and the hash advisory lock.
 /// Does not write `status`.
 pub(crate) async fn claim_processing_attempt(
@@ -613,9 +729,9 @@ pub(crate) async fn claim_processing_attempt(
     recording_id: Uuid,
     expected_attempt: i32,
     lease_duration: Duration,
-) -> Result<Option<i32>, MeetingError> {
+) -> Result<Option<ClaimedAttempt>, MeetingError> {
     let lease_ms = i64::try_from(lease_duration.as_millis()).unwrap_or(i64::MAX);
-    let claimed_attempt: Option<i32> = sqlx::query_scalar(
+    let claimed: Option<(i32, i64)> = sqlx::query_as(
         "UPDATE meeting_recordings \
          SET processing_attempts = processing_attempts + 1, \
              processing_lease_until = now() + ($3 * interval '1 millisecond'), \
@@ -625,14 +741,19 @@ pub(crate) async fn claim_processing_attempt(
            AND processing_attempts = $2 \
            AND processing_next_at <= now() \
            AND (processing_lease_until IS NULL OR processing_lease_until <= now()) \
-         RETURNING processing_attempts",
+         RETURNING \
+             processing_attempts, \
+             (extract(epoch FROM processing_lease_until) * 1000000)::bigint",
     )
     .bind(recording_id)
     .bind(expected_attempt)
     .bind(lease_ms)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(claimed_attempt)
+    Ok(claimed.map(|(attempt, lease_until_us)| ClaimedAttempt {
+        attempt,
+        lease_until_us,
+    }))
 }
 
 /// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. Does not write `status`.
@@ -640,6 +761,7 @@ pub(crate) async fn schedule_processing_retry(
     conn: &mut PgConnection,
     recording_id: Uuid,
     claimed_attempt: i32,
+    claimed_lease_until_us: i64,
     retry_delay: Duration,
 ) -> Result<bool, MeetingError> {
     let delay_ms = i64::try_from(retry_delay.as_millis()).unwrap_or(i64::MAX);
@@ -650,11 +772,17 @@ pub(crate) async fn schedule_processing_retry(
              updated_at = now() \
          WHERE id = $1 \
            AND status = 'processing' \
-           AND processing_attempts = $2",
+           AND processing_attempts = $2 \
+           AND processing_lease_until = ( \
+               '1970-01-01 00:00:00+00'::timestamptz \
+               + (($4::bigint / 1000000) * interval '1 second') \
+               + (($4::bigint % 1000000) * interval '1 microsecond') \
+           )",
     )
     .bind(recording_id)
     .bind(claimed_attempt)
     .bind(delay_ms)
+    .bind(claimed_lease_until_us)
     .execute(&mut *conn)
     .await?;
     Ok(res.rows_affected() > 0)
@@ -666,6 +794,7 @@ pub(crate) async fn give_back_processing_attempt(
     conn: &mut PgConnection,
     recording_id: Uuid,
     claimed_attempt: i32,
+    claimed_lease_until_us: i64,
 ) -> Result<bool, MeetingError> {
     let res = sqlx::query(
         "UPDATE meeting_recordings \
@@ -676,43 +805,36 @@ pub(crate) async fn give_back_processing_attempt(
          WHERE id = $1 \
            AND status = 'processing' \
            AND processing_attempts = $2 \
-           AND processing_attempts > 0",
+           AND processing_attempts > 0 \
+           AND processing_lease_until = ( \
+               '1970-01-01 00:00:00+00'::timestamptz \
+               + (($3::bigint / 1000000) * interval '1 second') \
+               + (($3::bigint % 1000000) * interval '1 microsecond') \
+           )",
     )
     .bind(recording_id)
     .bind(claimed_attempt)
+    .bind(claimed_lease_until_us)
     .execute(&mut *conn)
     .await?;
     Ok(res.rows_affected() > 0)
 }
 
 /// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. Fences the final
-/// failure to `status = 'processing'` and `processing_attempts = claimed_attempt`, then delegates
-/// the status write to [`to_failed`].
+/// failure to `status = 'processing'`, `processing_attempts = claimed_attempt`, and
+/// `processing_lease_until = claimed_lease_until_us`, then delegates the status write.
 pub(crate) async fn fail_claimed_processing(
     conn: &mut PgConnection,
     recording_id: Uuid,
     claimed_attempt: i32,
+    claimed_lease_until_us: i64,
 ) -> Result<bool, MeetingError> {
-    let owns_attempt: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id \
-         FROM meeting_recordings \
-         WHERE id = $1 \
-           AND status = 'processing' \
-           AND processing_attempts = $2 \
-         FOR UPDATE",
-    )
-    .bind(recording_id)
-    .bind(claimed_attempt)
-    .fetch_optional(&mut *conn)
-    .await?;
-    if owns_attempt.is_none() {
-        return Ok(false);
-    }
-    to_failed(
+    to_failed_inner(
         conn,
         recording_id,
         RecordingEndReason::ProcessingFailed,
         ReasonRule::Override,
+        Some((claimed_attempt, claimed_lease_until_us)),
     )
     .await
 }

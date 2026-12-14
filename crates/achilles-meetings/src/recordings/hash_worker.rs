@@ -15,10 +15,11 @@ use super::store::{
     VerifiedRecording,
 };
 use super::transitions::{
-    claim_processing_attempt, fail_claimed_processing, give_back_processing_attempt,
-    lock_recording, schedule_processing_retry, to_ready,
+    LockedRecording, ReasonRule, claim_processing_attempt, fail_claimed_processing,
+    give_back_processing_attempt, lock_recording, owns_claimed_attempt, schedule_processing_retry,
+    to_failed, to_ready_claimed,
 };
-use super::types::RecordingStatus;
+use super::types::{RecordingEndReason, RecordingStatus};
 use crate::error::MeetingError;
 
 const HASH_ADVISORY_LOCK_KEY: &str = "meeting_recordings_hash";
@@ -99,6 +100,13 @@ struct ClaimedRecording {
     recording_id: Uuid,
     storage_key: String,
     claimed_attempt: i32,
+    claimed_lease_until_us: i64,
+}
+
+enum ClaimedRow {
+    Owned(LockedRecording),
+    Gone,
+    LeaseLost,
 }
 
 enum ClaimStep {
@@ -518,8 +526,13 @@ async fn claim_recording_for_hash(
     }
 
     if locked.row.processing_attempts >= MAX_PROCESSING_ATTEMPTS {
-        let failed =
-            fail_claimed_processing(&mut tx, locked.row.id, locked.row.processing_attempts).await?;
+        let failed = to_failed(
+            &mut tx,
+            locked.row.id,
+            RecordingEndReason::ProcessingFailed,
+            ReasonRule::Override,
+        )
+        .await?;
         tx.commit().await?;
         if failed {
             wake_outbox(deps);
@@ -533,7 +546,7 @@ async fn claim_recording_for_hash(
         return Ok(ClaimStep::Done(HashOutcome::Idle));
     }
 
-    let Some(claimed_attempt) = claim_processing_attempt(
+    let Some(claimed) = claim_processing_attempt(
         &mut tx,
         locked.row.id,
         locked.row.processing_attempts,
@@ -549,7 +562,8 @@ async fn claim_recording_for_hash(
     Ok(ClaimStep::Claimed(ClaimedRecording {
         recording_id: locked.row.id,
         storage_key: locked.row.storage_key,
-        claimed_attempt,
+        claimed_attempt: claimed.attempt,
+        claimed_lease_until_us: claimed.lease_until_us,
     }))
 }
 
@@ -606,6 +620,26 @@ async fn read_recording_with_limits(
     }
 }
 
+async fn lock_claimed_recording(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    claimed: &ClaimedRecording,
+) -> Result<ClaimedRow, MeetingError> {
+    let Some(locked) = lock_recording(tx, claimed.recording_id).await? else {
+        return Ok(ClaimedRow::Gone);
+    };
+    if !owns_claimed_attempt(
+        tx,
+        &locked.row,
+        claimed.claimed_attempt,
+        claimed.claimed_lease_until_us,
+    )
+    .await?
+    {
+        return Ok(ClaimedRow::LeaseLost);
+    }
+    Ok(ClaimedRow::Owned(locked))
+}
+
 async fn try_finish_recording(
     deps: &RecordingHashDeps,
     claimed: &ClaimedRecording,
@@ -615,22 +649,22 @@ async fn try_finish_recording(
         .await
         .map_err(|err| FinishError::Retryable(err.to_string()))?;
 
-    let Some(locked) = lock_recording(&mut tx, claimed.recording_id)
+    let locked = match lock_claimed_recording(&mut tx, claimed)
         .await
         .map_err(|err| FinishError::Retryable(err.to_string()))?
-    else {
-        let _ = tx.rollback().await;
-        return Ok(FinishResult::Gone);
-    };
-
-    if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed.claimed_attempt
     {
-        tx.commit()
-            .await
-            .map_err(|err| FinishError::Retryable(err.to_string()))?;
-        return Ok(FinishResult::LeaseLost);
-    }
+        ClaimedRow::Owned(locked) => locked,
+        ClaimedRow::Gone => {
+            let _ = tx.rollback().await;
+            return Ok(FinishResult::Gone);
+        }
+        ClaimedRow::LeaseLost => {
+            tx.commit()
+                .await
+                .map_err(|err| FinishError::Retryable(err.to_string()))?;
+            return Ok(FinishResult::LeaseLost);
+        }
+    };
 
     if verified.size_bytes <= 0 {
         let _ = tx.rollback().await;
@@ -660,12 +694,13 @@ async fn try_finish_recording(
         }
     };
 
-    let transitioned = to_ready(
+    let transitioned = to_ready_claimed(
         &mut tx,
         claimed.recording_id,
         blob_id,
         verified.size_bytes,
         claimed.claimed_attempt,
+        claimed.claimed_lease_until_us,
     )
     .await
     .map_err(|err| FinishError::Retryable(err.to_string()))?;
@@ -689,22 +724,27 @@ async fn fail_claimed_recording(
     shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
-        tx.rollback().await?;
-        insert_orphan_key(deps, &claimed.storage_key).await?;
-        drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
-        return Ok(HashOutcome::Deleted);
-    };
-
-    if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed.claimed_attempt
-    {
-        tx.commit().await?;
-        return Ok(HashOutcome::LeaseLost);
+    match lock_claimed_recording(&mut tx, claimed).await? {
+        ClaimedRow::Owned(_) => {}
+        ClaimedRow::Gone => {
+            tx.rollback().await?;
+            insert_orphan_key(deps, &claimed.storage_key).await?;
+            drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
+            return Ok(HashOutcome::Deleted);
+        }
+        ClaimedRow::LeaseLost => {
+            tx.commit().await?;
+            return Ok(HashOutcome::LeaseLost);
+        }
     }
 
-    let failed =
-        fail_claimed_processing(&mut tx, claimed.recording_id, claimed.claimed_attempt).await?;
+    let failed = fail_claimed_processing(
+        &mut tx,
+        claimed.recording_id,
+        claimed.claimed_attempt,
+        claimed.claimed_lease_until_us,
+    )
+    .await?;
     tx.commit().await?;
     if !failed {
         return Ok(HashOutcome::LeaseLost);
@@ -720,23 +760,28 @@ async fn retry_or_fail_claimed_recording(
     shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
-        tx.rollback().await?;
-        insert_orphan_key(deps, &claimed.storage_key).await?;
-        drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
-        return Ok(HashOutcome::Deleted);
-    };
-
-    if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed.claimed_attempt
-    {
-        tx.commit().await?;
-        return Ok(HashOutcome::LeaseLost);
+    match lock_claimed_recording(&mut tx, claimed).await? {
+        ClaimedRow::Owned(_) => {}
+        ClaimedRow::Gone => {
+            tx.rollback().await?;
+            insert_orphan_key(deps, &claimed.storage_key).await?;
+            drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
+            return Ok(HashOutcome::Deleted);
+        }
+        ClaimedRow::LeaseLost => {
+            tx.commit().await?;
+            return Ok(HashOutcome::LeaseLost);
+        }
     }
 
     if claimed.claimed_attempt >= MAX_PROCESSING_ATTEMPTS {
-        let failed =
-            fail_claimed_processing(&mut tx, claimed.recording_id, claimed.claimed_attempt).await?;
+        let failed = fail_claimed_processing(
+            &mut tx,
+            claimed.recording_id,
+            claimed.claimed_attempt,
+            claimed.claimed_lease_until_us,
+        )
+        .await?;
         tx.commit().await?;
         if !failed {
             return Ok(HashOutcome::LeaseLost);
@@ -750,6 +795,7 @@ async fn retry_or_fail_claimed_recording(
         &mut tx,
         claimed.recording_id,
         claimed.claimed_attempt,
+        claimed.claimed_lease_until_us,
         delay,
     )
     .await?;
@@ -765,22 +811,27 @@ async fn give_back_claimed_recording(
     claimed: &ClaimedRecording,
 ) -> Result<(), MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
-        tx.rollback().await?;
-        // Shutdown drains nothing: the next worker turn empties the orphan table.
-        insert_orphan_key(deps, &claimed.storage_key).await?;
-        return Ok(());
-    };
-
-    if locked.row.status != RecordingStatus::Processing
-        || locked.row.processing_attempts != claimed.claimed_attempt
-    {
-        tx.commit().await?;
-        return Ok(());
+    match lock_claimed_recording(&mut tx, claimed).await? {
+        ClaimedRow::Owned(_) => {}
+        ClaimedRow::Gone => {
+            tx.rollback().await?;
+            // Shutdown drains nothing: the next worker turn empties the orphan table.
+            insert_orphan_key(deps, &claimed.storage_key).await?;
+            return Ok(());
+        }
+        ClaimedRow::LeaseLost => {
+            tx.commit().await?;
+            return Ok(());
+        }
     }
 
-    let _ = give_back_processing_attempt(&mut tx, claimed.recording_id, claimed.claimed_attempt)
-        .await?;
+    let _ = give_back_processing_attempt(
+        &mut tx,
+        claimed.recording_id,
+        claimed.claimed_attempt,
+        claimed.claimed_lease_until_us,
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
