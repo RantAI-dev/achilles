@@ -118,6 +118,41 @@ describe('createSimulatedAdapter', () => {
     await session.leave();
   });
 
+  it('reflects a recording that starts while getUserMedia is still pending', async () => {
+    const roster = createFixtureRosterSource();
+    let resolveVideo: (stream: MediaStream | null) => void = () => {};
+    const pendingVideo = new Promise<MediaStream | null>((resolve) => {
+      resolveVideo = resolve;
+    });
+    const originalNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: () => pendingVideo } },
+    });
+    try {
+      const adapter = createSimulatedAdapter(roster);
+      const connectPromise = adapter.connect({
+        serverUrl: 'demo://stage',
+        token: 'demo-token',
+        identity: ALEX_ID,
+        userId: ALEX_ID,
+        meetingId: MEETING_ID,
+        micOn: true,
+        cameraOn: true,
+      });
+      roster.setRecording(MEETING_ID, true);
+      resolveVideo(null);
+      const session = await connectPromise;
+      expect(session.getSnapshot().isRecording).toBe(true);
+
+      roster.setRecording(MEETING_ID, false);
+      expect(session.getSnapshot().isRecording).toBe(false);
+      await session.leave();
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
+    }
+  });
+
   it('reads the stage from the demo store and marks presence there, as LiveKit webhooks do', async () => {
     const store = new DemoStore();
     const adapter = createSimulatedAdapter(createStoreRosterSource(store));

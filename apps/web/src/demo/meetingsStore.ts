@@ -10,7 +10,11 @@ import {
 } from './meetingStatusEvents';
 import type { DemoStore } from './store';
 import { randomUuid } from '../lib/randomUuid';
-import { attachSampleRecordingBlob, seedSampleRecording } from './handlers/meetingRecordings';
+import {
+  attachSampleRecordingBlob,
+  SAMPLE_RECORDING_SIZE_BYTES,
+  seedSampleRecording,
+} from './handlers/meetingRecordings';
 
 export type MeetingKind = components['schemas']['MeetingKindResponse'];
 export type MeetingStatus = components['schemas']['MeetingStatusResponse'];
@@ -428,6 +432,7 @@ export class MeetingsStore {
       activeRecording.status = 'processing';
       activeRecording.endReason = 'meeting_ended';
       activeRecording.endedAt = nowIso;
+      activeRecording.sizeBytes = SAMPLE_RECORDING_SIZE_BYTES;
       activeRecording.durationSeconds = Number.isFinite(startedMs)
         ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
         : 0;

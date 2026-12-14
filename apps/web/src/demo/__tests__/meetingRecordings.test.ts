@@ -163,6 +163,12 @@ describe('sample recording fixture and seed', () => {
     const blob = store.chat.blobs.get(seeded.blobId!)!;
     expect(blob).toMatchObject({ status: 'ready', contentType: 'video/mp4', sizeBytes: SAMPLE_RECORDING_SIZE_BYTES });
     expect(blob.sourceUrl?.startsWith('file://')).toBe(true);
+    // Server-owned blob: even the host who started the recording cannot use the general blob routes.
+    expect(blob.ownerUserId).toBe('');
+    fetchFn.setActingUser(ALEX_ID);
+    const direct = await fetchFn(`/v1/blobs/${blob.id}`);
+    expect(direct.status).toBe(403);
+    expect(((await direct.json()) as { error: { code: string } }).error.code).toBe('permission_denied');
 
     fetchFn.setActingUser(MAYA_ID);
     expect((await fetchFn(`/v1/meetings/${SEED_MEETING_ID}/recordings`)).status).toBe(404);
@@ -206,6 +212,40 @@ describe('POST recordings guard order', () => {
     });
     expect(oversized.status).toBe(413);
     expect(((await oversized.json()) as { error: { code: string } }).error.code).toBe('payload_too_large');
+  });
+
+  it('orders recording body checks: content type first, then the 64 KiB cap, then JSON shape', async () => {
+    const t = setup();
+    const host = await t.person();
+    const peer = await t.person();
+    const id = await t.liveMeeting(host, [peer.userId]);
+
+    // Over the shared 16 KiB cap but under this route's 64 KiB cap: shape errors win over size.
+    const padBody = JSON.stringify({ pad: 'x'.repeat(20 * 1024) });
+    expect(new TextEncoder().encode(padBody).length).toBeGreaterThan(16 * 1024);
+    const unknown20k = await t.fetchFn(`/v1/meetings/${id}/recordings`, {
+      method: 'POST',
+      headers: { cookie: host.cookie, 'content-type': 'application/json' },
+      body: padBody,
+    });
+    expect(unknown20k.status).toBe(400);
+    expect(((await unknown20k.json()) as { error: { code: string } }).error.code).toBe('invalid_request');
+
+    const wrongType70k = await t.fetchFn(`/v1/meetings/${id}/recordings`, {
+      method: 'POST',
+      headers: { cookie: host.cookie, 'content-type': 'text/plain' },
+      body: 'x'.repeat(70 * 1024),
+    });
+    expect(wrongType70k.status).toBe(415);
+    expect(((await wrongType70k.json()) as { error: { code: string } }).error.code).toBe('unsupported_media_type');
+
+    const json70k = await t.fetchFn(`/v1/meetings/${id}/recordings`, {
+      method: 'POST',
+      headers: { cookie: host.cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ pad: 'x'.repeat(70 * 1024) }),
+    });
+    expect(json70k.status).toBe(413);
+    expect(((await json70k.json()) as { error: { code: string } }).error.code).toBe('payload_too_large');
   });
 
   it('answers 404 for a non-participant and 403 for a non-host participant', async () => {
@@ -317,6 +357,8 @@ describe('stop and finalize', () => {
     expect(finalized?.sizeBytes).toBe(SAMPLE_RECORDING_SIZE_BYTES);
     expect(finalized?.blobId).toBeTruthy();
     expect(t.store.chat.blobs.get(finalized!.blobId!)?.status).toBe('ready');
+    expect(t.store.chat.blobs.get(finalized!.blobId!)?.ownerUserId).toBe('');
+    expect((await t.call(host, 'GET', `/v1/blobs/${finalized!.blobId}`)).status).toBe(403);
 
     const listRes = await t.call(host, 'GET', `/v1/meetings/${id}/recordings`);
     expect(((await listRes.json()) as { data: RecordingBody[] }).data[0].status).toBe('ready');
@@ -333,6 +375,19 @@ describe('stop and finalize', () => {
 
     const malformed = await t.call(host, 'POST', `/v1/meetings/${id}/recordings/nope/stop`, {});
     expect(malformed.status).toBe(400);
+
+    for (const bothBad of [
+      await t.call(host, 'POST', '/v1/meetings/nope/recordings/alsono/stop', {}),
+      await t.call(host, 'GET', '/v1/meetings/nope/recordings/alsono/download'),
+      await t.call(host, 'DELETE', '/v1/meetings/nope/recordings/alsono'),
+    ]) {
+      expect(bothBad.status).toBe(400);
+      const bothBadBody = (await bothBad.json()) as {
+        error: { code: string; errors?: Array<{ field: string }> };
+      };
+      expect(bothBadBody.error.code).toBe('invalid_request');
+      expect(bothBadBody.error.errors?.map((e) => e.field)).toEqual(['id', 'recordingId']);
+    }
 
     const missing = await t.call(host, 'POST', `/v1/meetings/${id}/recordings/${crypto.randomUUID()}/stop`, {});
     expect(missing.status).toBe(404);
@@ -406,11 +461,17 @@ describe('GET recordings list', () => {
     expect(page2.data.map((r) => r.id)).toEqual([ids[0]]);
     expect(page2.nextCursor).toBeNull();
 
-    for (const bad of ['limit=0', 'limit=101', 'limit=abc', 'cursor=garbage']) {
+    for (const bad of ['limit=0', 'limit=-1', 'limit=abc', 'cursor=garbage']) {
       const res = await t.call(host, 'GET', `/v1/meetings/${id}/recordings?${bad}`);
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe('invalid_request');
     }
+
+    const clampedRes = await t.call(host, 'GET', `/v1/meetings/${id}/recordings?limit=101`);
+    expect(clampedRes.status).toBe(200);
+    const clamped = (await clampedRes.json()) as { data: RecordingBody[]; nextCursor: string | null };
+    expect(clamped.data.map((r) => r.id)).toEqual([ids[2], ids[1], ids[0]]);
+    expect(clamped.nextCursor).toBeNull();
     expect((await t.call(host, 'GET', '/v1/meetings/not-a-uuid/recordings')).status).toBe(400);
   });
 
@@ -721,9 +782,13 @@ describe('meeting close stops the active recording', () => {
     const started = await t.startOk(host, id);
     const hostFrames = t.listen(host);
 
+    const usedBefore = t.store.meetings.orgUsedRecordingBytes(host.orgId);
     expect((await t.call(host, 'POST', `/v1/meetings/${id}/end`, {})).status).toBe(200);
     const record = t.store.meetings.findRecording(id, started.id)!;
     expect(record).toMatchObject({ status: 'processing', endReason: 'meeting_ended' });
+    // A processing recording from closeMeeting already counts against the org quota.
+    expect(record.sizeBytes).toBe(SAMPLE_RECORDING_SIZE_BYTES);
+    expect(t.store.meetings.orgUsedRecordingBytes(host.orgId)).toBe(usedBefore + SAMPLE_RECORDING_SIZE_BYTES);
     expect(record.endedAt).not.toBeNull();
     expect(t.store.meetings.activeRecordingForMeeting(id)).toBeNull();
     const changed = t.framesOf(hostFrames, 'meeting.recording_changed');
