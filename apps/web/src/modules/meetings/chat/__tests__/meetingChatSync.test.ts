@@ -6,6 +6,11 @@ import type { Transport, TransportRequest } from '../../../../api/http';
 import type { WsState, WsTransport } from '../../../../api/ws';
 import { meetingChatKey } from '../meetingChatLogCache';
 import {
+  markOwnPendingAddedByCatchUp,
+  type MeetingMessageLog,
+  type MeetingPendingMessage,
+} from '../meetingChatSendQueue';
+import {
   createMeetingChatSync,
   type MeetingChatTimers,
 } from '../meetingChatSync';
@@ -908,5 +913,119 @@ describe('meetingChatSync', () => {
     });
     expect(syncNextEpoch.getSnapshot().unsent).toEqual([]);
     syncNextEpoch.stop();
+  });
+
+  it('marks an own message added by a catch-up as matching its unanswered POST', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let keySeq = 0;
+    const post = deferred<MeetingMessage>();
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        return { data: [makeMsg(1)], nextCursor: null };
+      }
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=1&limit=100`) {
+        return {
+          data: [makeMsg(2, { senderId: SELF, body: 'in flight' }), makeMsg(3)],
+          nextCursor: null,
+        };
+      }
+      if (req.method === 'POST') {
+        return post.promise;
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+      newKey: () => `k-${++keySeq}`,
+      sendRetryDelaysMs: [],
+    });
+    sync.start();
+    await sync.idle();
+
+    sync.send('in flight');
+    await Promise.resolve();
+    expect(sync.getSnapshot().unsent).toEqual([
+      {
+        key: 'k-1',
+        body: 'in flight',
+        status: 'sending',
+        reason: null,
+        canRetry: true,
+        hasStarted: true,
+      },
+    ]);
+
+    // A gap frame (seq 3 > 1 + 1) starts the catch-up; its page carries the own message.
+    ws.emitFrame(frameOf(makeMsg(3)));
+    // idle() would wait for the unanswered POST, so flush the catch-up by polling instead.
+    for (let i = 0; i < 50 && sync.getSnapshot().unsent.length > 0; i += 1) {
+      await Promise.resolve();
+    }
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2, 3]);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+
+    post.resolve(makeMsg(2, { senderId: SELF, body: 'in flight' }));
+    await sync.idle();
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2, 3]);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+    sync.stop();
+  });
+});
+
+describe('markOwnPendingAddedByCatchUp', () => {
+  const pendingRow = (overrides: Partial<MeetingPendingMessage> = {}): MeetingPendingMessage => ({
+    key: 'k-1',
+    body: 'hello',
+    status: 'sending',
+    retryable: true,
+    reason: null,
+    hasStarted: true,
+    ...overrides,
+  });
+
+  const logWith = (
+    messages: MeetingMessage[],
+    pending: MeetingPendingMessage[]
+  ): MeetingMessageLog => ({
+    messages,
+    loadedSeq: 0,
+    olderCursor: null,
+    hasOlder: false,
+    pending,
+    loaded: true,
+  });
+
+  it('marks the oldest started sending row per added own message, once per message', () => {
+    const log = logWith([], [
+      pendingRow({ key: 'k-1' }),
+      pendingRow({ key: 'k-2', hasStarted: false }),
+      pendingRow({ key: 'k-3', body: 'other' }),
+    ]);
+    const page = [
+      makeMsg(2, { senderId: SELF, body: 'hello' }),
+      makeMsg(3, { senderId: SELF, body: 'hello' }),
+    ];
+    const next = markOwnPendingAddedByCatchUp(log, page, SELF);
+    expect(next.pending.map((p) => [p.key, p.confirmedByFrame])).toEqual([
+      ['k-1', true],
+      ['k-2', undefined],
+      ['k-3', undefined],
+    ]);
+    expect(next.messages).toBe(log.messages);
+  });
+
+  it('skips messages already in the log and messages from others, returning the same log then', () => {
+    const inLog = makeMsg(2, { senderId: SELF, body: 'hello' });
+    const log = logWith([inLog], [pendingRow()]);
+    const page = [inLog, makeMsg(3, { senderId: OTHER, body: 'hello' })];
+    expect(markOwnPendingAddedByCatchUp(log, page, SELF)).toBe(log);
   });
 });

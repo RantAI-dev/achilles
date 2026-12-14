@@ -88,6 +88,25 @@ export function markMatchingOwnPending(
   return pending.map((p, idx) => (idx === matchIdx ? { ...p, confirmedByFrame: true } : p));
 }
 
+/**
+ * Marks the pending row of an own message that a catch-up just added, so the row is not shown
+ * twice while its POST is still unanswered. Only messages that were not in the log before are
+ * matched, so overlapping cursor pages and reloads never mark a second time.
+ */
+export function markOwnPendingAddedByCatchUp(
+  log: MeetingMessageLog,
+  page: readonly MeetingMessage[],
+  selfUserId: string
+): MeetingMessageLog {
+  const knownIds = new Set(log.messages.map((m) => m.id));
+  let pending = log.pending;
+  for (const m of page) {
+    if (knownIds.has(m.id) || m.senderId !== selfUserId) continue;
+    pending = markMatchingOwnPending(pending, m.body);
+  }
+  return pending === log.pending ? log : { ...log, pending };
+}
+
 export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): MeetingChatSendQueue {
   const {
     transport,
