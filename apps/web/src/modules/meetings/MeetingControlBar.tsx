@@ -319,7 +319,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             {chatBadge && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold tabular-nums text-primary-foreground ring-2 ring-zinc-950"
+                className="pointer-events-none absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-badge px-1 text-[11px] font-semibold tabular-nums text-badge-foreground ring-2 ring-zinc-950"
               >
                 {chatBadge}
               </span>
