@@ -56,11 +56,12 @@ describe('phone shell', () => {
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
     const tabs = within(tabBar() as HTMLElement).getAllByRole('button');
     expect(tabs[0].getAttribute('aria-label')).toBe('Home');
-    expect(tabs.at(-2)?.getAttribute('aria-label')).toBe('Search');
-    expect(tabs.at(-1)?.getAttribute('aria-label')).toBe('More apps');
-    expect(tabs).toHaveLength(6);
+    // Every app fits a bar of five, and Search sits at the top right, not on the bar.
+    expect(tabs).toHaveLength(5);
+    expect(within(tabBar() as HTMLElement).queryByRole('button', { name: 'Search' }) === null).toBe(true);
     expect(screen.getByRole('heading', { level: 1, name: 'Calendar' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open Copilot' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open Copilot' }) === null).toBe(true);
   });
 
   it('keeps the desktop rail and breadcrumb, with no tab bar, above the phone width', () => {
@@ -112,6 +113,7 @@ describe('phone shell', () => {
 
   it('More lists only the apps that do not fit on the bar', async () => {
     setPhone(true);
+    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: [], hidden: [], barSize: 4 }));
     mountShell('/home');
     await userEvent.click(screen.getByLabelText('More apps'));
     const sheet = await screen.findByRole('dialog');
@@ -133,18 +135,6 @@ describe('phone shell', () => {
     const sheet = within(await screen.findByRole('dialog'));
     expect(sheet.queryByRole('button', { name: /^Tasks/ }) !== null).toBe(true);
     expect(sheet.queryByRole('button', { name: /^Mail/ }) !== null).toBe(false);
-  });
-
-  it('puts focus in the mail search when Search is picked in More', async () => {
-    setPhone(true);
-    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: [], hidden: [], barSize: 3 }));
-    mountShell('/mail');
-    await screen.findByRole('button', { name: 'Compose' }, { timeout: 4000 });
-    fireEvent.click(screen.getByLabelText(/^More apps/));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Search mail' }));
-    await waitFor(() => expect(document.activeElement?.getAttribute('placeholder')).toBe('Search mail...'), { timeout: 3000 });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }));
-    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')?.startsWith('More apps')).toBe(true));
   });
 
   it('a desktop Reset keeps the bar size and the hidden Home of the phone', async () => {
@@ -232,6 +222,7 @@ describe('phone shell', () => {
 
   it('closes the More sheet when the page changes under it, as browser back does', async () => {
     setPhone(true);
+    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify({ order: [], hidden: [], barSize: 4 }));
     mountShell('/tasks');
     fireEvent.click(screen.getByLabelText(/^More apps/));
     expect((await screen.findByRole('dialog')) !== null).toBe(true);
@@ -249,11 +240,11 @@ describe('phone shell', () => {
     await screen.findByText(/David: /, {}, { timeout: 4000 });
     act(() => setActiveConversationId('conv-not-mine'));
     expect(tabBar() !== null).toBe(true);
-    expect(screen.queryByPlaceholderText(/Search conversations/) !== null).toBe(true);
+    expect(screen.queryByRole('group', { name: 'Filter conversations' }) !== null).toBe(true);
     act(() => setActiveConversationId(null));
   });
 
-  it('the Search tab searches mail in Mail and opens the global search elsewhere', async () => {
+  it('the Search button at the top searches mail in Mail and opens the global search elsewhere', async () => {
     setPhone(true);
     const { unmount } = mountShell('/mail');
     // Compose steps aside while the search pill is open; the field itself is only hidden with CSS.
@@ -268,7 +259,7 @@ describe('phone shell', () => {
     expect(document.activeElement === field).toBe(true);
     unmount();
     mountShell('/tasks');
-    fireEvent.click(within(tabBar() as HTMLElement).getByRole('button', { name: 'Search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
@@ -294,7 +285,7 @@ describe('phone shell', () => {
   it('holds the chat list open on a phone, since the list is the page', () => {
     setPhone(true);
     mountShell('/chat');
-    expect(screen.getByPlaceholderText(/Search conversations/)).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Filter conversations' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

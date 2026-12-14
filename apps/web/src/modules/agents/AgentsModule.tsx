@@ -39,6 +39,7 @@ import {
   isOrgAdmin,
   isTeamLead,
 } from '../../lib/permissions';
+import { CopilotCard } from './CopilotCard';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
 import { SearchInput } from '../../components/ui/SearchInput';
@@ -1576,6 +1577,7 @@ export const AgentsModule: React.FC = () => {
       {/* Body */}
       <div className="flex-1 overflow-y-auto px-6 py-6 pb-24">
         <div className="max-w-6xl mx-auto">
+          <CopilotCard />
           {filteredAgents.length === 0 ? (
             <div className="rounded-lg border border-border bg-card py-14 px-6 text-center space-y-2.5">
               <Bot className="h-7 w-7 mx-auto text-muted-foreground/70" />

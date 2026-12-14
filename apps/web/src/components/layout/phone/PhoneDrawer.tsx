@@ -2,13 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Drawer } from 'vaul';
 import { useAccess } from '../../../api/AccessProvider';
-import { focusMailSearch } from '../../../modules/mail/mailSearchState';
 import { useAchilles } from '../../../store/AchillesContext';
 import { PortalContainerContext } from '../../ui/portalContainer';
 import { ContextSidebar } from '../ContextSidebar';
 import { STATUS_LABELS, UserAvatar } from '../../ui/UserAvatar';
 import { SidebarCreateSpaceDialog } from '../SidebarCreateSpaceDialog';
-import type { BarItem } from '../railPrefs';
+import type { ModuleId } from '../../../types/achilles';
 import { TopBarNotificationCenter } from '../TopBarNotificationCenter';
 import { opensMenuAsSheet } from './phoneModuleMenu';
 import { UnreadCount } from './PhoneBarPill';
@@ -49,9 +48,7 @@ export const PhoneDrawer: React.FC<{
     if (!open) setProfileOpen(false);
   }, [open]);
   const nameRowRef = useRef<HTMLButtonElement>(null);
-  const searching = useRef(false);
-  const openEntry = (id: BarItem) => {
-    searching.current = id === 'search';
+  const openEntry = (id: ModuleId) => {
     setProfileOpen(false);
     onOpenChange(false);
     openItem(id);
@@ -76,8 +73,6 @@ export const PhoneDrawer: React.FC<{
             onPointerDownOutside={ignoreTapsAbove}
             onCloseAutoFocus={(e) => {
               e.preventDefault();
-              if (searching.current) focusMailSearch();
-              searching.current = false;
               if (document.activeElement !== document.body) return;
               // A dialog the menu opened (New Space, New project) could not take focus from the modal drawer.
               const dialog = document.querySelector<HTMLElement>('[role="dialog"]');

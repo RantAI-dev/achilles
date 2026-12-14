@@ -91,14 +91,14 @@ describe('the Bottom bar page', () => {
     const bar = () =>
       [...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].map((b) => b.getAttribute('aria-label'));
     expect(bar()).toEqual(['Home', expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/), 'More apps']);
-    for (const name of ['Calendar', 'Search', 'Tasks']) {
+    for (const name of ['Calendar', 'Tasks']) {
       fireEvent.click(within(page).getByRole('switch', { name: `Show ${name} on the bar` }));
     }
     expect(bar()).toEqual(['Home', expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/)]);
     fireEvent.click(within(page).getByRole('switch', { name: 'Show Home on the bar' }));
     expect(bar()).toEqual([expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/)]);
     fireEvent.click(within(page).getByRole('button', { name: /Reset to default/ }));
-    expect(bar()).toHaveLength(6);
+    expect(bar()).toHaveLength(5);
   });
 
   it('takes focus, and gives it back to its row on Esc', async () => {
@@ -152,7 +152,7 @@ describe('the Bottom bar page', () => {
     try {
       mountShell('/tasks');
       const page = await openPage();
-      fireEvent.click(page.getAllByRole('button', { name: /^Search/ }).at(-1)!);
+      fireEvent.click(page.getAllByRole('button', { name: /^Tasks/ }).at(-1)!);
       await waitFor(() => expect(go.mock.calls).toEqual([[-2]]));
     } finally {
       go.mockRestore();
@@ -168,6 +168,14 @@ describe('the Bottom bar page', () => {
     expect(page.getAllByRole('switch')[1].getAttribute('aria-label')).toBe('Show Home on the bar');
     expect(document.activeElement === grip()).toBe(true);
     expect(page.queryByText(/^Home moved to position 2 of \d+$/) !== null).toBe(true);
+  });
+
+  it('ignores the Search entry an older arrangement saved', () => {
+    const prefs = { order: ['search', 'mail', 'home'], hidden: ['search'], barSize: 3 };
+    window.localStorage.setItem(`achilles.rail.v1.${CURRENT_USER_ID}`, JSON.stringify(prefs));
+    mountShell('/tasks');
+    const bar = within(screen.getByRole('navigation', { name: 'Primary navigation' })).getAllByRole('button');
+    expect(bar.map((b) => b.getAttribute('data-bar-item'))).toEqual(['mail', 'home', 'chat', 'more']);
   });
 
   it('shows the unread count of a hidden app on its row and on the way there', async () => {

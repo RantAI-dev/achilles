@@ -1,21 +1,21 @@
 import { useSyncExternalStore } from 'react';
 import type { ModuleId } from '../../types/achilles';
 
-/** An entry of the phone's bottom bar: an app, or Search, which is a tab only there. */
-export type BarItem = ModuleId | 'search';
-
 /**
  * One user's arrangement, shared by the desktop rail and the phone bar. The desktop rail keeps Home
- * and Admin fixed and has no Search, so it reads only the apps; the phone bar also places Home,
- * Search and Admin, and keeps how many entries fit before More.
+ * and Admin fixed, so it reads only the apps; the phone bar also places Home and Admin, and keeps
+ * how many entries fit before More.
  */
 export interface RailPrefs {
-  order: BarItem[];
-  hidden: BarItem[];
+  order: ModuleId[];
+  hidden: ModuleId[];
   barSize?: number;
 }
 
 const storageKey = (userId: string) => `achilles.rail.v1.${userId}`;
+
+/** Search was an entry of the phone bar once, so older arrangements may still list it. */
+const withoutSearch = (ids: string[]) => ids.filter((id) => id !== 'search') as ModuleId[];
 
 function readPrefs(userId: string): RailPrefs | null {
   try {
@@ -23,7 +23,7 @@ function readPrefs(userId: string): RailPrefs | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RailPrefs>;
     if (!Array.isArray(parsed.order) || !Array.isArray(parsed.hidden)) return null;
-    return { order: parsed.order, hidden: parsed.hidden, barSize: parsed.barSize };
+    return { order: withoutSearch(parsed.order), hidden: withoutSearch(parsed.hidden), barSize: parsed.barSize };
   } catch {
     return null;
   }
@@ -80,7 +80,7 @@ export function useSavedPrefs(userId: string) {
   return [prefs, (next: RailPrefs | null) => writePrefs(userId, next)] as const;
 }
 
-const isApp = (apps: ModuleId[]) => (id: BarItem): id is ModuleId => id !== 'search' && apps.includes(id);
+const isApp = (apps: ModuleId[]) => (id: ModuleId) => apps.includes(id);
 
 const isFixed = (id: ModuleId) => id === 'home' || id === 'admin';
 
@@ -98,14 +98,14 @@ export function arrangeRail(available: ModuleId[], prefs: RailPrefs | null) {
 
 /**
  * Saves a new order and hidden set while keeping the saved entries that order does not list: on the
- * rail, where Home, Search and Admin sit on the phone bar; on both, apps the user cannot open right
+ * rail, where Home and Admin sit on the phone bar; on both, apps the user cannot open right
  * now. The bar size stays too.
  */
-export function keepUnlisted(prev: RailPrefs | null, order: BarItem[], hidden: Set<BarItem>): RailPrefs {
-  const next: BarItem[] = [...order];
-  const hiddenNext: BarItem[] = [...hidden];
+export function keepUnlisted(prev: RailPrefs | null, order: ModuleId[], hidden: Set<ModuleId>): RailPrefs {
+  const next: ModuleId[] = [...order];
+  const hiddenNext: ModuleId[] = [...hidden];
   if (prev) {
-    const unlisted = (id: BarItem) => !order.includes(id);
+    const unlisted = (id: ModuleId) => !order.includes(id);
     prev.order.forEach((id, i) => {
       if (unlisted(id)) next.splice(Math.min(i, next.length), 0, id);
     });
@@ -114,17 +114,15 @@ export function keepUnlisted(prev: RailPrefs | null, order: BarItem[], hidden: S
   return { order: next, hidden: hiddenNext, ...(prev?.barSize ? { barSize: prev.barSize } : {}) };
 }
 
-const isPhoneOnly = (id: BarItem) => id === 'search' || isFixed(id);
-
 /** The rail's defaults again, keeping the phone's own choices; null when the phone has none. */
 export function resetRail(prev: RailPrefs | null, apps: ModuleId[]): RailPrefs | null {
   if (!prev) return null;
-  const hidden = prev.hidden.filter(isPhoneOnly);
-  const placed = prev.order.some(isPhoneOnly);
+  const hidden = prev.hidden.filter(isFixed);
+  const placed = prev.order.some(isFixed);
   if (!placed && hidden.length === 0 && !prev.barSize) return null;
-  const order: BarItem[] = placed ? [...apps] : [];
+  const order: ModuleId[] = placed ? [...apps] : [];
   prev.order.forEach((id, i) => {
-    if (isPhoneOnly(id)) order.splice(Math.min(i, order.length), 0, id);
+    if (isFixed(id)) order.splice(Math.min(i, order.length), 0, id);
   });
   return { order, hidden, ...(prev.barSize ? { barSize: prev.barSize } : {}) };
 }
