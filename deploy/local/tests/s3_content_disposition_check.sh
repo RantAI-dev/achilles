@@ -31,7 +31,7 @@ sw_image="$(sed -n 's/^    image: \(chrislusf\/seaweedfs:[^ ]*\)$/\1/p' "$compos
 caddy_image="$(sed -n 's/^FROM \(caddy:[^ ]*\) AS runtime$/\1/p' "$web_dockerfile" | head -n 1)"
 sw_args=(server -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -dir=/data)
 
-prefix="achilles-w39api-slice3-check"
+prefix="achilles-w39api-deployfix-check"
 sw_name="$prefix-swfs"
 caddy_name="$prefix-caddy"
 network_name="$prefix-net"
@@ -330,9 +330,30 @@ status="$(curl -sk --head -D "$hdr_file" -o /dev/null -w '%{http_code}' "$url")"
 hdr_value "Content-Disposition"
 expect_eq "status" "200" "$status"
 expect_eq "Content-Disposition" "$fancy_attachment" "$hdr_first"
+hdr_value "ETag"
+obj_etag="$hdr_first"
 hdr_value "Content-Length"
 expect_eq "Content-Length" "30" "$hdr_first"
 finish_check "HEAD carries the disposition and length"
+
+url="$(presign GET "$obj_path" "response-content-disposition=$simple_attachment")"
+status="$(curl -sk -D "$hdr_file" -o "$body_file" -w '%{http_code}' -H "If-None-Match: $obj_etag" "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "304" "$status"
+expect_eq "Content-Disposition count" "0" "$hdr_count"
+finish_check "304 carries no disposition from the query value"
+
+status="$(curl -sk -D "$hdr_file" -o "$body_file" -w '%{http_code}' -H 'If-Match: "achilles-no-such-etag"' "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "412" "$status"
+expect_eq "Content-Disposition count" "0" "$hdr_count"
+finish_check "412 carries no disposition from the query value"
+
+status="$(curl -sk -D "$hdr_file" -o "$body_file" -w '%{http_code}' -H 'Range: bytes=9999-10000' "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "416" "$status"
+expect_eq "Content-Disposition count" "0" "$hdr_count"
+finish_check "416 carries no disposition from the query value"
 
 url="$(presign GET "$obj_path" "response-content-disposition=$simple_attachment")"
 case "${url: -1}" in
@@ -363,11 +384,14 @@ evil=$'attachment; filename="a\r\nInjected: x.mp4"; filename*=UTF-8\'\'a.mp4'
 url="$(presign GET "$obj_path" "response-content-disposition=$evil")"
 status="$(fetch_url "$url")"
 hdr_value "Content-Disposition"
+expect_eq "status" "500" "$status"
 expect_eq "Content-Disposition count" "0" "$hdr_count"
+grep -q '<Code>InternalError</Code>' "$body_file" \
+  || problems="${problems:+$problems; }body is not SeaweedFS's own error answer"
 if grep -qi '^Injected:' "$hdr_file"; then
   problems="${problems:+$problems; }injected header present"
 fi
-finish_check "CR LF value is ignored (status $status, no added header)"
+finish_check "CR LF value is ignored (SeaweedFS itself answers 500, no added header)"
 
 url="$(presign GET "$obj_path" "response-content-disposition=$simple_attachment" "response-content-disposition=$simple_attachment")"
 status="$(fetch_url "$url")"
@@ -406,6 +430,41 @@ for exposed in ETag Accept-Ranges Content-Range Content-Length; do
     || problems="${problems:+$problems; }Access-Control-Expose-Headers lacks $exposed"
 done
 finish_check "CORS preflight allows range and exposes range headers"
+
+# Error log case: with SeaweedFS stopped, Caddy answers 502 and http.log.error writes the
+# request URI. The signature and credential query values must not reach the log, while the
+# rest of the error line (path and other query values) stays.
+docker stop "$sw_name" >/dev/null 2>&1 || die "could not stop SeaweedFS for the log case"
+log_sigs=()
+for method in GET HEAD PUT; do
+  url="$(presign "$method" "$obj_path" "response-content-disposition=$simple_attachment")"
+  log_sigs+=("${url##*X-Amz-Signature=}")
+  if [ "$method" = "HEAD" ]; then
+    status="$(curl -sk --head -D "$hdr_file" -o /dev/null -w '%{http_code}' "$url")"
+  elif [ "$method" = "PUT" ]; then
+    status="$(curl -sk -X PUT --data-binary @"$payload_file" -D "$hdr_file" -o "$body_file" -w '%{http_code}' "$url")"
+  else
+    status="$(fetch_url "$url")"
+  fi
+  expect_eq "$method status with SeaweedFS stopped" "502" "$status"
+done
+sleep 2
+docker logs "$caddy_name" >"$tmpdir/caddy-log.txt" 2>&1
+for sig in "${log_sigs[@]}"; do
+  grep -qF -- "$sig" "$tmpdir/caddy-log.txt" \
+    && problems="${problems:+$problems; }error log holds a signature value"
+done
+grep -q 'X-Amz-Credential=' "$tmpdir/caddy-log.txt" \
+  && problems="${problems:+$problems; }error log holds the credential parameter"
+grep -qF -- "$access_key" "$tmpdir/caddy-log.txt" \
+  && problems="${problems:+$problems; }error log holds the credential value"
+grep -q 'http\.log\.error' "$tmpdir/caddy-log.txt" \
+  || problems="${problems:+$problems; }error log line is missing"
+grep -qF -- '/check/obj.mp4' "$tmpdir/caddy-log.txt" \
+  || problems="${problems:+$problems; }error log lost the request path"
+grep -q 'X-Amz-Algorithm=AWS4-HMAC-SHA256' "$tmpdir/caddy-log.txt" \
+  || problems="${problems:+$problems; }error log lost the other query values"
+finish_check "error log keeps the URI without signature or credential"
 
 if [ "$failures" -gt 0 ]; then
   printf 's3_content_disposition_check: %d check(s) failed\n' "$failures" >&2
