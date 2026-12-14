@@ -575,6 +575,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   media type in a dedicated worker outside the job sweeper (which runs one job at a time inside an open
   transaction), then inserts the blob and sets `ready` in one short transaction. No viewer tuples are
   written on the blob so general blob routes refuse it; only the recording route issues a signed link.
+  The worker claims one `processing` row with a 15-minute lease and reads for at most 12 minutes. It
+  tries five times, then the row moves to `failed`; a missing or invalid file fails at once. A row
+  deleted while `processing` leaves its key in `meeting_recording_orphan_keys`, and the worker deletes
+  that file once no recording and no blob uses the key.
   The player requests a fresh signed link when one expires and resumes at the same second. Deleting a
   recording, meeting, or organization schedules object deletion; a daily job removes `egress/` files
   older than 24 hours that belong to no blob and no running recording, as well as unreferenced recording
