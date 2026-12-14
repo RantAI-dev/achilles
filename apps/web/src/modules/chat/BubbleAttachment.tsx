@@ -4,6 +4,8 @@ import type { Attachment } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { formatFileSize, isImageContentType } from './chatHelpers';
 import { useAttachmentDownload } from './state/useChat';
+import { voiceSeconds } from '../../lib/voiceMessage';
+import { VoiceMessage } from './VoiceMessage';
 
 interface BubbleAttachmentProps {
   conversationId: string;
@@ -117,10 +119,13 @@ const FileAttachmentRow: React.FC<BubbleAttachmentProps> = ({ conversationId, at
   );
 };
 
-export const BubbleAttachment: React.FC<BubbleAttachmentProps> = ({
-  conversationId,
-  attachment,
-}) => {
+export const BubbleAttachment: React.FC<
+  BubbleAttachmentProps & { senderId: string; sentAt: string; isSelf: boolean; userId: string }
+> = ({ conversationId, attachment, ...sent }) => {
+  const seconds = voiceSeconds(attachment);
+  if (seconds !== null) {
+    return <VoiceMessage conversationId={conversationId} attachment={attachment} seconds={seconds} {...sent} />;
+  }
   if (isImageContentType(attachment.contentType)) {
     return <ImageAttachmentThumbnail conversationId={conversationId} attachment={attachment} />;
   }

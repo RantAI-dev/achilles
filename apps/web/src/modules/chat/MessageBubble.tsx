@@ -295,6 +295,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               key={att.blobId}
               conversationId={conversationId}
               attachment={att}
+              senderId={message.senderId}
+              sentAt={message.createdAt}
+              isSelf={isSelf}
+              userId={selfUserId}
             />
           ))}
         </div>
