@@ -88,13 +88,22 @@ async fn meeting_deliveries(
     conn: &mut PgConnection,
     row: &ClaimedOutboxRow,
 ) -> Result<Vec<Delivery>, OutboxError> {
-    if row.event_type != "meeting.message_created" {
-        return Err(OutboxError::Handler(format!(
+    match row.event_type.as_str() {
+        "meeting.message_created" => message_created_deliveries(conn, row).await,
+        "meeting.recording_ready" => {
+            crate::recordings::events::deliver_recording_ready(conn, row).await
+        }
+        _ => Err(OutboxError::Handler(format!(
             "unsupported event type: {}",
             row.event_type
-        )));
+        ))),
     }
+}
 
+async fn message_created_deliveries(
+    conn: &mut PgConnection,
+    row: &ClaimedOutboxRow,
+) -> Result<Vec<Delivery>, OutboxError> {
     let Some(message_id) = row
         .payload
         .get("messageId")

@@ -1,0 +1,145 @@
+//! Meeting recording domain types, state transitions, outbox events, and session access.
+
+mod access;
+pub(crate) mod events;
+mod transitions;
+mod types;
+
+pub use types::{MeetingRecording, RecordingEndReason, RecordingStatus};
+
+/// Test-only wrappers exposing `pub(crate)` transition and access functions to integration tests
+/// until slices 3 and 4 wire the service, webhook, reconcile, and hash worker callers.
+#[doc(hidden)]
+pub mod for_test {
+    use sqlx::PgConnection;
+    use uuid::Uuid;
+
+    use crate::error::MeetingError;
+
+    pub use super::access::ReadableRecording;
+    pub use super::transitions::{
+        LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow,
+    };
+
+    pub async fn resolve_recording(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+    ) -> Result<Option<(Uuid, Uuid)>, MeetingError> {
+        super::transitions::resolve_recording(conn, recording_id).await
+    }
+
+    pub async fn lock_recording(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+    ) -> Result<Option<LockedRecording>, MeetingError> {
+        super::transitions::lock_recording(conn, recording_id).await
+    }
+
+    pub async fn lock_active_recording_of_meeting(
+        conn: &mut PgConnection,
+        meeting_id: Uuid,
+    ) -> Result<Option<RecordingRow>, MeetingError> {
+        super::transitions::lock_active_recording_of_meeting(conn, meeting_id).await
+    }
+
+    pub async fn insert_starting(
+        conn: &mut PgConnection,
+        new: &NewRecording,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::insert_starting(conn, new).await
+    }
+
+    pub async fn bind_egress_id(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        egress_id: &str,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::bind_egress_id(conn, recording_id, egress_id).await
+    }
+
+    pub async fn set_recorder_left(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::set_recorder_left(conn, recording_id).await
+    }
+
+    pub async fn clear_recorder_left(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::clear_recorder_left(conn, recording_id).await
+    }
+
+    pub async fn to_recording(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::to_recording(conn, recording_id).await
+    }
+
+    pub async fn to_stopping(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        reason: super::RecordingEndReason,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::to_stopping(conn, recording_id, reason).await
+    }
+
+    pub async fn to_processing(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        input: ProcessingInput,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::to_processing(conn, recording_id, input).await
+    }
+
+    pub async fn to_failed(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        reason: super::RecordingEndReason,
+        rule: ReasonRule,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::to_failed(conn, recording_id, reason, rule).await
+    }
+
+    pub async fn to_ready(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        blob_id: Uuid,
+        size_bytes: i64,
+        claimed_attempt: i32,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::to_ready(conn, recording_id, blob_id, size_bytes, claimed_attempt).await
+    }
+
+    pub async fn stop_active_recording_in_tx(
+        conn: &mut PgConnection,
+        meeting_id: Uuid,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::stop_active_recording_in_tx(conn, meeting_id).await
+    }
+
+    pub async fn list_readable_recordings(
+        conn: &mut PgConnection,
+        org_id: Uuid,
+        user_id: Uuid,
+        meeting_id: Uuid,
+        cursor: Option<(&str, Uuid)>,
+        limit: i64,
+    ) -> Result<Vec<ReadableRecording>, MeetingError> {
+        super::access::list_readable_recordings(conn, org_id, user_id, meeting_id, cursor, limit)
+            .await
+    }
+
+    pub async fn find_readable_recording(
+        conn: &mut PgConnection,
+        org_id: Uuid,
+        user_id: Uuid,
+        meeting_id: Uuid,
+        recording_id: Uuid,
+    ) -> Result<Option<ReadableRecording>, MeetingError> {
+        super::access::find_readable_recording(conn, org_id, user_id, meeting_id, recording_id)
+            .await
+    }
+}
