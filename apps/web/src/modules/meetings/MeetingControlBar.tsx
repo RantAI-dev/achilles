@@ -12,6 +12,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
 import { MeetingBarMore } from './MeetingBarMore';
 import { MeetingBarTitle } from './MeetingBarTitle';
+import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/meetingChatSeen';
 import type { MeetingPanel } from './MeetingSidePanel';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { ControlButton, controlButtonClass } from './stage/controls/ControlButton';
@@ -36,6 +37,8 @@ export interface MeetingControlBarProps {
   /** The open side panel. The Participants and Notes buttons show only when onPanelChange is given. */
   panel?: MeetingPanel | null;
   onPanelChange?: (panel: MeetingPanel | null) => void;
+  /** Unread meeting chat messages; the Chat button carries the count while there are any. */
+  unreadCount?: number;
   notesAvailable?: boolean;
   fullscreen?: FullscreenControl;
   /** False hides the bar (idle in fullscreen). Hidden controls stay in the tab order. */
@@ -61,6 +64,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   host,
   panel = null,
   onPanelChange,
+  unreadCount = 0,
   notesAvailable = false,
   fullscreen,
   controlsVisible = true,
@@ -102,6 +106,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const participantCount = isConnected
     ? (snapshot?.participants.length ?? 0)
     : meeting.participants.filter((p) => p.admissionState !== 'rejected').length;
+  const chatBadge = formatMeetingChatUnreadBadge(unreadCount);
 
   const handleToggleMic = async () => {
     if (isConnected && session) {
@@ -302,14 +307,24 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
           </button>
         )}
         {onPanelChange && meeting.kind !== 'call' && (
-          <ControlButton
-            icon={MessageSquare}
-            aria-label="Chat"
-            aria-pressed={panel === 'chat'}
-            active={panel === 'chat'}
-            data-meeting-panel-button="chat"
-            onClick={() => togglePanel('chat')}
-          />
+          <span className="relative inline-flex">
+            <ControlButton
+              icon={MessageSquare}
+              aria-label={meetingChatButtonLabel(unreadCount)}
+              aria-pressed={panel === 'chat'}
+              active={panel === 'chat'}
+              data-meeting-panel-button="chat"
+              onClick={() => togglePanel('chat')}
+            />
+            {chatBadge && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold tabular-nums text-primary-foreground ring-2 ring-zinc-950"
+              >
+                {chatBadge}
+              </span>
+            )}
+          </span>
         )}
         {onPanelChange && notesAvailable && (
           <ControlButton

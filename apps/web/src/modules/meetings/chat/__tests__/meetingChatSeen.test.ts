@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { MeetingMessage } from '../../../../api/clients/meetings';
 import {
+  canAdvanceMeetingChatSeen,
   countMeetingChatUnread,
   formatMeetingChatUnreadBadge,
   meetingChatButtonLabel,
@@ -128,6 +129,18 @@ describe('countMeetingChatUnread', () => {
   it('counts past ninety-nine in full; only the badge caps it', () => {
     const messages = Array.from({ length: 105 }, (_, i) => msg(i + 1));
     expect(count(messages)).toBe(105);
+  });
+});
+
+describe('canAdvanceMeetingChatSeen', () => {
+  it('depends on admission only, not on the meeting status the detail happens to show', () => {
+    expect(canAdvanceMeetingChatSeen(meeting(), SELF)).toBe(true);
+    expect(canAdvanceMeetingChatSeen(meeting({ status: 'idle', startedAt: null }), SELF)).toBe(true);
+    expect(canAdvanceMeetingChatSeen(meeting({ status: 'ended' }), SELF)).toBe(true);
+    expect(canAdvanceMeetingChatSeen(meeting({ admission: 'waiting' }), SELF)).toBe(false);
+    expect(canAdvanceMeetingChatSeen(meeting({ admission: 'pending' }), SELF)).toBe(false);
+    expect(canAdvanceMeetingChatSeen(meeting({ admission: 'rejected' }), SELF)).toBe(false);
+    expect(canAdvanceMeetingChatSeen(meeting({ admission: null }), SELF)).toBe(false);
   });
 });
 

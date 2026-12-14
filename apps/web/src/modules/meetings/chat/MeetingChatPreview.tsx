@@ -22,7 +22,7 @@ export interface MeetingChatPreviewProps {
   currentUserId: string;
   /** While the Chat panel is open its own region announces and this one stays silent. */
   panelOpen: boolean;
-  /** The meeting is live and this person may read it; false (a kick, a switch, the end) removes the preview at once. */
+  /** This person may read the chat; false (a kick) removes the preview at once. */
   canPreview: boolean;
   /** The person is connected to the meeting. */
   connected: boolean;
