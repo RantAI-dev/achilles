@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import NumberFlow from '@number-flow/react';
-import { ChevronUp, Hand, LogIn, Maximize2, Minimize2, MonitorUp, NotebookText, PhoneOff, Users } from 'lucide-react';
+import { ChevronUp, Hand, LogIn, Maximize2, MessageSquare, Minimize2, MonitorUp, NotebookText, PhoneOff, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MeetingReaction } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
@@ -293,6 +293,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             type="button"
             aria-label="Participants"
             aria-pressed={panel === 'participants'}
+            data-meeting-panel-button="participants"
             onClick={() => togglePanel('participants')}
             className={controlButtonClass({ label: true, active: panel === 'participants' })}
           >
@@ -300,12 +301,23 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             <NumberFlow value={participantCount} className="tabular-nums" />
           </button>
         )}
+        {onPanelChange && meeting.kind !== 'call' && (
+          <ControlButton
+            icon={MessageSquare}
+            aria-label="Chat"
+            aria-pressed={panel === 'chat'}
+            active={panel === 'chat'}
+            data-meeting-panel-button="chat"
+            onClick={() => togglePanel('chat')}
+          />
+        )}
         {onPanelChange && notesAvailable && (
           <ControlButton
             icon={NotebookText}
             aria-label="Notes"
             aria-pressed={panel === 'notes'}
             active={panel === 'notes'}
+            data-meeting-panel-button="notes"
             onClick={() => togglePanel('notes')}
           />
         )}
