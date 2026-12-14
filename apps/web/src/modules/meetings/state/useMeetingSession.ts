@@ -152,16 +152,18 @@ export function useMeetingSession(
       if (fresh) {
         queryClient.setQueryData(meetingKeys.detail(requestEpoch, targetMeetingId), fresh);
         const freshExpiresAt = fresh.expiresAt ?? null;
-        if (fresh.status === 'live') {
+        // Only an answer that is open again (moved forward to upcoming or grace, or live) clears
+        // the refusal. A null state after a cancel or delete is still a refusal.
+        const movedForward =
+          freshExpiresAt !== beforeExpiresAt &&
+          fresh.status === 'idle' &&
+          (fresh.scheduleState === 'upcoming' || fresh.scheduleState === 'grace');
+        if (fresh.status === 'live' || movedForward) {
           setRefused(null);
           setPhase('idle');
-        } else if (freshExpiresAt === beforeExpiresAt) {
+        } else {
           setRefused({ meetingId: fresh.id, expiresAt: freshExpiresAt });
           setPhase('ended');
-        } else {
-          // The event moved (or was cancelled): the refreshed detail decides, nothing is refused.
-          setRefused(null);
-          setPhase('idle');
         }
         return;
       }
