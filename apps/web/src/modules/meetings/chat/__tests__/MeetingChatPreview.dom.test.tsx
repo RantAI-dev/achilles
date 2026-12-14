@@ -124,6 +124,32 @@ afterEach(() => {
 });
 
 describe('MeetingChatPreview', () => {
+  it('a card that went away under the pointer does not hold the next one', async () => {
+    const harness = makeHarness();
+    const view = renderPreview(harness, { liveMessage: msg({ seq: 1 }) });
+    await userEvent.hover(card(view.container));
+    expect(harness.timers.delays).toEqual([]);
+    rerenderPreview(view, harness, { liveMessage: msg({ seq: 1 }), panelOpen: true });
+    rerenderPreview(view, harness, { liveMessage: msg({ seq: 1 }) });
+    rerenderPreview(view, harness, { liveMessage: msg({ seq: 2 }) });
+    expect(card(view.container).textContent).toContain('live message 2');
+    expect(harness.timers.delays).toEqual([MEETING_CHAT_PREVIEW_DISMISS_MS]);
+  });
+
+  it('a card dismissed under the pointer gives the focus to the Chat button', async () => {
+    const harness = makeHarness();
+    const view = render(
+      <div>
+        <button data-meeting-panel-button="chat">Chat</button>
+        <MeetingChatPreview {...harness.props({ liveMessage: msg({ seq: 1 }) })} />
+      </div>
+    );
+    expect(card(view.container)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss message preview' }));
+    expect(view.container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat' }));
+  });
+
   it('shows a live message from someone else without taking focus, and announces it once', () => {
     const harness = makeHarness();
     const { container } = renderPreview(harness, { liveMessage: msg({ seq: 1, body: 'hello there' }) });
