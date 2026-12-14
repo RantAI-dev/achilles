@@ -279,7 +279,7 @@ impl RecordingService {
             .clone();
 
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
-        require_host(self.perm.as_ref(), caller, meeting_id).await?;
+        let host_check = require_host(self.perm.as_ref(), caller, meeting_id).await;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
 
@@ -300,6 +300,7 @@ impl RecordingService {
         let pre_org_id: Option<Uuid> = pre_row.try_get("org_id")?;
         let pre_kind: String = pre_row.try_get("kind")?;
         if pre_kind == MeetingKind::Call.as_str() {
+            host_check?;
             return Err(MeetingError::call_meeting_conflict());
         }
         let Some(org_id) = pre_org_id else {
@@ -330,6 +331,7 @@ impl RecordingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == MeetingKind::Call.as_str() {
+            host_check?;
             return Err(MeetingError::call_meeting_conflict());
         }
 
@@ -338,6 +340,7 @@ impl RecordingService {
         else {
             return Err(MeetingError::NotFound);
         };
+        host_check?;
 
         let (final_row, transitioned) = match row.status {
             RecordingStatus::Starting | RecordingStatus::Recording => {

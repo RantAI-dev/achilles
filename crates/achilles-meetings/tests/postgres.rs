@@ -68,6 +68,8 @@ mod recordings_hash_lease;
 mod recordings_hash_orphans;
 #[path = "postgres/recordings_hash_support.rs"]
 mod recordings_hash_support;
+#[path = "postgres/recordings_library.rs"]
+mod recordings_library;
 #[path = "postgres/recordings_races.rs"]
 mod recordings_races;
 #[path = "postgres/recordings_reconcile.rs"]
