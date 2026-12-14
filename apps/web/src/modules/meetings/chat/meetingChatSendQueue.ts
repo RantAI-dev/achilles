@@ -157,21 +157,27 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
     updateLog((prev) => {
       const idx = prev.pending.findIndex((p) => p.key === key);
       if (idx === -1) return prev;
+      const target = prev.pending[idx];
       return {
         ...prev,
-        pending: prev.pending.map((p, i) => {
+        pending: prev.pending.flatMap((p, i) => {
           if (i === idx) {
-            return { ...p, status: 'failed' as const, retryable: canRetry, reason };
+            // Its message is already in the log: a hidden failed row would be resent first on retry.
+            return target.confirmedByFrame
+              ? []
+              : [{ ...p, status: 'failed' as const, retryable: canRetry, reason }];
           }
           if (i > idx && p.status === 'sending') {
-            return {
-              ...p,
-              status: 'failed' as const,
-              retryable: true,
-              reason: canRetry ? reason : 'Not sent.',
-            };
+            return [
+              {
+                ...p,
+                status: 'failed' as const,
+                retryable: true,
+                reason: canRetry ? reason : 'Not sent.',
+              },
+            ];
           }
-          return p;
+          return [p];
         }),
       };
     });
