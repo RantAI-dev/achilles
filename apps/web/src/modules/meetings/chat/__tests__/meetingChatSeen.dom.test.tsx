@@ -9,6 +9,7 @@ import {
   type UseMeetingChatSeenInput,
 } from '../meetingChatSeen';
 import { MeetingChatList } from '../MeetingChatList';
+import { resetAllStores } from '../../../../store/resetRegistry';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { UserProfile } from '../../../../types/achilles';
 import usersFixture from '../../../../demo/fixtures/users.json';
@@ -153,6 +154,24 @@ describe('useMeetingChatSeen', () => {
     });
     expect(second.result.current.unreadCount).toBe(0);
     expect(second.result.current.lastSeenSeq).toBe(3);
+  });
+
+  it('a store reset forgets every mark, also the one in memory, and leaves other keys alone', () => {
+    globalThis.sessionStorage.setItem('achilles:other', 'kept');
+    const { result, rerender } = renderHook((props: UseMeetingChatSeenInput) => useMeetingChatSeen(props), {
+      initialProps: input({ storage: undefined, panelOpen: true, atBottom: true }),
+    });
+    expect(result.current.unreadCount).toBe(0);
+    expect(readMeetingChatSeenSeq(undefined, SELF, 'm-seen-hook')).toBe(3);
+
+    act(() => resetAllStores());
+    expect(readMeetingChatSeenSeq(undefined, SELF, 'm-seen-hook')).toBe(0);
+    expect(globalThis.sessionStorage.getItem('achilles:other')).toBe('kept');
+
+    // The demo starts again: the same meeting, its numbers from 1.
+    rerender(input({ storage: undefined, messages: [] }));
+    rerender(input({ storage: undefined, messages: [msg(1)] }));
+    expect(result.current.unreadCount).toBe(1);
   });
 
   it('another person on the same browser has their own value', () => {
