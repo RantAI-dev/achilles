@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
+import { getMeeting, joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type {
@@ -31,6 +31,8 @@ export interface MeetingSessionState {
   session: MediaSession | null;
   snapshot: MediaSessionSnapshot | null;
   errorMessage: string | null;
+  /** True after the server refused a join to a closed meeting, until the detail moves on. */
+  joinRefused?: boolean;
   join: (opts?: { micOn?: boolean; cameraOn?: boolean }) => Promise<void>;
   leave: () => Promise<void>;
   resetPhase: () => void;
@@ -66,6 +68,7 @@ export function useMeetingSession(
   const [session, setSession] = useState<MediaSession | null>(null);
   const [snapshot, setSnapshot] = useState<MediaSessionSnapshot | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ meetingId: string; expiresAt: string | null } | null>(null);
 
   const sessionRef = useRef<MediaSession | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
@@ -79,6 +82,16 @@ export function useMeetingSession(
   activeIdRef.current = meeting?.id;
   meetingRef.current = meeting;
   epochRef.current = sessionEpoch;
+
+  // Derived, never timed: the refusal holds only while the detail still shows the same meeting
+  // and expiry as the refreshed answer, and the meeting is not live.
+  const joinRefused = Boolean(
+    refused &&
+      meeting &&
+      meeting.id === refused.meetingId &&
+      (meeting.expiresAt ?? null) === refused.expiresAt &&
+      meeting.status !== 'live'
+  );
 
   const cleanupSession = useCallback(async () => {
     unsubRef.current?.();
@@ -110,9 +123,53 @@ export function useMeetingSession(
   useEffect(() => {
     autoJoiningRef.current = false;
     setErrorMessage(null);
+    setRefused(null);
     setPhase('idle');
     void cleanupSession();
   }, [meeting?.id, sessionEpoch, cleanupSession]);
+
+  // A refused join (409 meeting_ended) refreshes the detail before leaving `joining`, so a
+  // cancelled event shows its own ended reason and never flashes Expired. A failed refresh ends
+  // the wait at the first failure; it must not throw or retry.
+  const handleMeetingEnded = useCallback(
+    async (targetMeetingId: string, beforeExpiresAt: string | null, requestEpoch: number) => {
+      let fresh: MeetingDetail | null = null;
+      try {
+        fresh = await getMeeting(transport, targetMeetingId);
+      } catch {
+        fresh = null;
+      }
+      if (
+        !mountedRef.current ||
+        activeIdRef.current !== targetMeetingId ||
+        epochRef.current !== requestEpoch
+      ) {
+        return;
+      }
+      void queryClient
+        .invalidateQueries({ queryKey: meetingKeys.list(requestEpoch) })
+        .catch(() => {});
+      if (fresh) {
+        queryClient.setQueryData(meetingKeys.detail(requestEpoch, targetMeetingId), fresh);
+        const freshExpiresAt = fresh.expiresAt ?? null;
+        if (fresh.status === 'live') {
+          setRefused(null);
+          setPhase('idle');
+        } else if (freshExpiresAt === beforeExpiresAt) {
+          setRefused({ meetingId: fresh.id, expiresAt: freshExpiresAt });
+          setPhase('ended');
+        } else {
+          // The event moved (or was cancelled): the refreshed detail decides, nothing is refused.
+          setRefused(null);
+          setPhase('idle');
+        }
+        return;
+      }
+      setRefused({ meetingId: targetMeetingId, expiresAt: meetingRef.current?.expiresAt ?? null });
+      setPhase('ended');
+    },
+    [transport, queryClient]
+  );
 
   const connectWithJoin = useCallback(
     async (targetMeetingId: string, opts: { micOn: boolean; cameraOn: boolean }) => {
@@ -179,6 +236,8 @@ export function useMeetingSession(
   const join = useCallback(
     async (opts?: { micOn?: boolean; cameraOn?: boolean }) => {
       if (!meeting) return;
+      const beforeExpiresAt = meeting.expiresAt ?? null;
+      const requestEpoch = epochRef.current;
       const prefs = {
         micOn: opts?.micOn ?? joinPrefsRef.current.micOn,
         cameraOn: opts?.cameraOn ?? joinPrefsRef.current.cameraOn,
@@ -190,6 +249,12 @@ export function useMeetingSession(
         await connectWithJoin(meeting.id, prefs);
       } catch (err) {
         if (!mountedRef.current) return;
+        if (isApiError(err) && err.code === 'meeting_ended') {
+          if (activeIdRef.current === meeting.id && epochRef.current === requestEpoch) {
+            await handleMeetingEnded(meeting.id, beforeExpiresAt, requestEpoch);
+          }
+          return;
+        }
         if (isApiError(err)) {
           const mapped = mapJoinErrorToPhase(err.code);
           if (mapped) {
@@ -201,7 +266,7 @@ export function useMeetingSession(
         setErrorMessage(formatUserFacingError(err, 'Could not join the meeting. Please try again.'));
       }
     },
-    [meeting, connectWithJoin]
+    [meeting, connectWithJoin, handleMeetingEnded]
   );
 
   const leave = useCallback(async () => {
@@ -235,9 +300,17 @@ export function useMeetingSession(
     if (me?.admissionState === 'admitted' && !autoJoiningRef.current) {
       autoJoiningRef.current = true;
       const targetId = meeting.id;
+      const beforeExpiresAt = meeting.expiresAt ?? null;
+      const requestEpoch = epochRef.current;
       void connectWithJoin(targetId, joinPrefsRef.current)
-        .catch((err) => {
+        .catch(async (err) => {
           if (!mountedRef.current || activeIdRef.current !== targetId) return;
+          if (isApiError(err) && err.code === 'meeting_ended') {
+            if (epochRef.current === requestEpoch) {
+              await handleMeetingEnded(targetId, beforeExpiresAt, requestEpoch);
+            }
+            return;
+          }
           if (isApiError(err)) {
             const mapped = mapJoinErrorToPhase(err.code);
             if (mapped) {
@@ -252,13 +325,14 @@ export function useMeetingSession(
           autoJoiningRef.current = false;
         });
     }
-  }, [phase, meeting, currentUserId, connectWithJoin]);
+  }, [phase, meeting, currentUserId, connectWithJoin, handleMeetingEnded]);
 
   return {
     phase,
     session,
     snapshot,
     errorMessage,
+    joinRefused,
     join,
     leave,
     resetPhase,
