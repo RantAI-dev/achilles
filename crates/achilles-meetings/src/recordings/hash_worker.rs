@@ -597,7 +597,9 @@ async fn claim_recording_for_hash(
 
 /// Stores a claimed storage key as an orphan before draining: the delete trigger records only
 /// rows deleted while `processing`, so a row another run failed and that was then deleted would
-/// otherwise leave its file behind. `ON CONFLICT` keeps a trigger-recorded key intact.
+/// otherwise leave its file behind. `ON CONFLICT` keeps a trigger-recorded key intact. A key may
+/// go in only when its recording row is gone, because the drain deletes the file after its
+/// "in use" check has committed.
 async fn insert_orphan_key(
     deps: &RecordingHashDeps,
     storage_key: &str,
