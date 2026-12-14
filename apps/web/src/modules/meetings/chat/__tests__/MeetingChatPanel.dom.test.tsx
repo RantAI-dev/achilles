@@ -320,6 +320,23 @@ describe('MeetingChatList rendering', () => {
     expect(mocks.reload).toHaveBeenCalledTimes(1);
   });
 
+  it('offers a reload beside unsent rows and stored messages when loading failed', async () => {
+    const user = userEvent.setup();
+    const mocks = makeMocks();
+    const unsent: MeetingChatUnsent[] = [
+      { key: 'k1', body: 'did not send', status: 'failed', reason: 'Not sent.', canRetry: true, hasStarted: true },
+    ];
+    const first = renderPanel({ mocks, chatOverrides: { status: 'error', unsent } });
+    expect(screen.getByText('did not send')).toBeTruthy();
+    expect(screen.getByText('Could not load messages.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Reload messages' }));
+    expect(mocks.reload).toHaveBeenCalledTimes(1);
+    first.view.unmount();
+
+    renderPanel({ chatOverrides: { status: 'error', messages: [makeMsg({ seq: 1 })] } });
+    expect(screen.getByRole('button', { name: 'Reload messages' })).toBeTruthy();
+  });
+
   it('shows No messages yet when ready and empty', () => {
     renderPanel({});
     expect(screen.getByText('No messages yet.')).toBeTruthy();

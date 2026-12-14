@@ -175,6 +175,20 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
     olderFailed = false;
   }
 
+  /** An unchecked log must not stay readable, announced or previewed; the unsent rows stay. */
+  function dropUnchecked(): void {
+    pruneLastLive(
+      updateLog((prev) => ({
+        ...prev,
+        messages: [],
+        loadedSeq: 0,
+        olderCursor: null,
+        hasOlder: false,
+        loaded: false,
+      }))
+    );
+  }
+
   function loadLatest(): Promise<void> {
     const gen = getGeneration();
     if (isStale(gen) || isBlocked()) return Promise.resolve();
@@ -185,6 +199,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
       abandoned.cancelled = true;
       abandoned.controller.abort();
       abandoned.wakeRetry?.();
+      dropUnchecked();
     }
     if (loadLatestInFlight && loadLatestInFlight.gen === gen) {
       return loadLatestInFlight.promise;
@@ -320,17 +335,7 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
                 return;
               }
               if (!isRetryableSendError(err)) {
-                // An unchecked log must not stay readable: drop confirmed rows, keep unsent ones.
-                const emptied = updateLog((prev) => ({
-                  ...prev,
-                  messages: [],
-                  loadedSeq: 0,
-                  olderCursor: null,
-                  hasOlder: false,
-                  loaded: false,
-                }));
-                // The last live message is still announced and previewed, so it goes as well.
-                pruneLastLive(emptied);
+                dropUnchecked();
                 clearNeedsVerify();
                 setLoadStatus('error');
                 notify();
