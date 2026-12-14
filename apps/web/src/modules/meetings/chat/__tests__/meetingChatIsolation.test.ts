@@ -688,4 +688,35 @@ describe('meetingChatSync isolation', () => {
     expect(sync.getSnapshot().unsent).toEqual([]);
     sync.stop();
   });
+
+  it('a 404 for a send from before a kick does not close the chat of a person let in again', async () => {
+    resetAllStores();
+    const post = deferred<MeetingMessage>();
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'POST') return post.promise as T;
+        return { data: [makeMsg(1)], nextCursor: null } as T;
+      },
+    };
+    const sync = createMeetingChatSync({
+      transport,
+      ws: createFakeWs(),
+      queryClient: new QueryClient(),
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+      sendRetryDelaysMs: [],
+    });
+    sync.start('admitted');
+    await Promise.resolve();
+    sync.send('before the kick');
+    sync.handleAdmissionChange('rejected');
+    sync.handleAdmissionChange('admitted');
+    post.reject(new ApiError({ status: 404, code: 'not_found', message: 'gone' }));
+    await sync.idle();
+    expect(sync.getSnapshot().status).toBe('ready');
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1]);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+    sync.stop();
+  });
 });

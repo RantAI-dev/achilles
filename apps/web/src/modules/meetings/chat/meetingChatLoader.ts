@@ -43,9 +43,12 @@ export function mergeSoftVerifiedLog(
   }
 
   const keepsSessionN = dedupedPage.some((m) => m.sessionNumber === maxSession);
-  if (keepsSessionN && dedupedPage.length > 0) {
-    const minPageSeq = dedupedPage[0].seq;
-    const olderKept = prev.messages.filter((m) => m.seq < minPageSeq);
+  const minPageSeq = dedupedPage.length > 0 ? dedupedPage[0].seq : 0;
+  const olderKept = prev.messages.filter((m) => m.seq < minPageSeq);
+  // A page that is the whole history needs nothing from the old log, and one that starts beyond it
+  // leaves messages in between that nobody would load.
+  const joins = page.nextCursor !== null && minPageSeq <= prev.loadedSeq + 1;
+  if (keepsSessionN && joins && olderKept.length > 0) {
     return {
       ...marked,
       messages: mergeDedupeAndSort(olderKept, dedupedPage),
