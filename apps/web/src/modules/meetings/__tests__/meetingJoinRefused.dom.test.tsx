@@ -273,6 +273,61 @@ describe('joinRefused derivation (hook)', () => {
     void nowMs;
   });
 
+  it('the auto-join after lobby admission is refused at once and never sent twice', async () => {
+    const user = userEvent.setup();
+    const store = new DemoStore();
+    let nowMs = GRACE_NOW;
+    store.meetings.nowMs = () => nowMs;
+    const demo = createDemoRuntime(store);
+    const { meetingId } = await arrangeEvent(store, demo, 'Admitted after expiry');
+    const meeting = store.meetings.meetings.get(meetingId)!;
+    meeting.isLobbyEnabled = true;
+    const jordanSeat = meeting.participants.find((p) => p.userId === JORDAN_ID)!;
+    jordanSeat.admissionState = 'waiting';
+
+    const realFetch = demo.fetch;
+    let joins = 0;
+    const wrapped = (async (path: string, init?: RequestInit) => {
+      if (path === `/v1/meetings/${meetingId}/join` && init?.method === 'POST') joins += 1;
+      return realFetch(path, init);
+    }) as Demo['fetch'];
+    wrapped.setActingUser = realFetch.setActingUser;
+    demo.fetch = wrapped;
+    demo.fetch.setActingUser(JORDAN_ID);
+
+    const probe = mountProbe(demo, meetingId, JORDAN_ID);
+    await waitFor(() => {
+      expect(screen.getByTestId('state').textContent).toBe('idle:grace');
+    });
+
+    // Setup only: one manual join parks Jordan in the waiting phase (409 meeting_not_admitted).
+    await user.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('phase').textContent).toBe('waiting');
+    });
+    const joinsAtWaiting = joins;
+    expect(joinsAtWaiting).toBe(1);
+
+    // The host admits Jordan on the server, and the 30 days run out before Jordan's page
+    // refreshes. The invalidation is the poll tick: no Join button is clicked again.
+    jordanSeat.admissionState = 'admitted';
+    nowMs = EXPIRES_MS + 1_000;
+    await probe.qc.invalidateQueries({ queryKey: ['meetings'] });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('state').textContent).toBe('idle:expired');
+      expect(screen.getByTestId('refused').textContent).toBe('true');
+      expect(screen.getByTestId('phase').textContent).toBe('idle');
+    });
+
+    // The waiting effect sent exactly one join for the admission, and the refusal ends it:
+    // no second automatic join follows.
+    expect(joins).toBe(joinsAtWaiting + 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(joins).toBe(joinsAtWaiting + 1);
+    expect(screen.getByTestId('phase').textContent).toBe('idle');
+  });
+
   it('a successful event patch through usePatchEvent refreshes the meetings list', async () => {
     const store = new DemoStore();
     store.meetings.nowMs = () => EXPIRES_MS + 1_000;
