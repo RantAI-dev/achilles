@@ -4,6 +4,21 @@
 	skip_install_trust
 	local_certs
 	default_sni {$ACHILLES_STAGING_HOST}
+
+	# http.log.error uses this default logger and writes the request URI, for example when
+	# SeaweedFS is down or a client aborts. Presigned URLs carry the signature and credential
+	# in that URI, so the filter drops those two query values and keeps the rest of the line.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete X-Amz-Signature
+					delete X-Amz-Credential
+				}
+			}
+		}
+	}
 }
 
 # App origin: reverse-proxies API and WebSocket traffic to the server, LiveKit signalling to
@@ -50,8 +65,9 @@ https://{$ACHILLES_STAGING_HOST}:8443 {
 # (content_disposition_for in achilles-blobs) never signs it. No quote, semicolon or control
 # character can pass the pattern, and a 200 still needs the server's signature. The upstream
 # header is deleted in header_down so the copied answer carries one disposition; other answers
-# keep the upstream header (restored from rp.header) or none. Access logs stay off because
-# presigned URLs carry credentials in query strings.
+# keep the upstream header (restored from rp.header) or none. Access logs stay off here because
+# presigned URLs carry credentials in query strings; the error log writes the request URI
+# through the filtered default logger (global log block), without the signature or credential.
 https://{$ACHILLES_STAGING_HOST}:8444 {
 	tls internal
 
