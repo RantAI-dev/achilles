@@ -126,6 +126,29 @@ impl BlobService {
         conn: &mut PgConnection,
         input: NewServerObject<'_>,
     ) -> Result<Blob, BlobError> {
+        self.insert_server_object_inner(conn, input, true).await
+    }
+
+    /// Inserts a pre-verified `ready` server object row inside `conn` without a HEAD call, still
+    /// taking the advisory lock for an `egress/` key.
+    ///
+    /// Safe only when the caller holds a database row that makes the `egress/` clean-up keep
+    /// this key from before the verify until the commit (here the `processing` recording row),
+    /// so the object cannot disappear between the verify and this insert.
+    pub async fn insert_verified_object_in_tx(
+        &self,
+        conn: &mut PgConnection,
+        input: NewServerObject<'_>,
+    ) -> Result<Blob, BlobError> {
+        self.insert_server_object_inner(conn, input, false).await
+    }
+
+    async fn insert_server_object_inner(
+        &self,
+        conn: &mut PgConnection,
+        input: NewServerObject<'_>,
+        recheck_head: bool,
+    ) -> Result<Blob, BlobError> {
         let mut errors = Vec::new();
         if input.org_id == Uuid::nil() {
             errors.push(validation::field_error(
@@ -187,21 +210,23 @@ impl BlobService {
                 .execute(&mut *conn)
                 .await?;
 
-            // The verify streamed this object before this lock was held, so egress_gc may have
-            // deleted it in between. Re-check under the lock so a dangling `ready` row is never
-            // inserted for an object that no longer exists or has changed.
-            let expected_len = u64::try_from(input.size_bytes).unwrap_or(0);
-            let head = tokio::time::timeout(
-                self.config.timeout.min(Duration::from_secs(5)),
-                self.store.head(input.storage_key),
-            )
-            .await;
-            match head {
-                Ok(Ok(Some(len))) if len == expected_len => {}
-                Ok(Ok(Some(_))) => return Err(BlobError::Conflict),
-                Ok(Ok(None)) | Ok(Err(StoreError::Missing)) => return Err(BlobError::NotFound),
-                Ok(Err(StoreError::Timeout)) | Err(_) => return Err(BlobError::Timeout),
-                Ok(Err(StoreError::Upstream(cause))) => return Err(BlobError::Upstream(cause)),
+            if recheck_head {
+                // The verify streamed this object before this lock was held, so egress_gc may have
+                // deleted it in between. Re-check under the lock so a dangling `ready` row is never
+                // inserted for an object that no longer exists or has changed.
+                let expected_len = u64::try_from(input.size_bytes).unwrap_or(0);
+                let head = tokio::time::timeout(
+                    self.config.timeout.min(Duration::from_secs(5)),
+                    self.store.head(input.storage_key),
+                )
+                .await;
+                match head {
+                    Ok(Ok(Some(len))) if len == expected_len => {}
+                    Ok(Ok(Some(_))) => return Err(BlobError::Conflict),
+                    Ok(Ok(None)) | Ok(Err(StoreError::Missing)) => return Err(BlobError::NotFound),
+                    Ok(Err(StoreError::Timeout)) | Err(_) => return Err(BlobError::Timeout),
+                    Ok(Err(StoreError::Upstream(cause))) => return Err(BlobError::Upstream(cause)),
+                }
             }
         }
 
