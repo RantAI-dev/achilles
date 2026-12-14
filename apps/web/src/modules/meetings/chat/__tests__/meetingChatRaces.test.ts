@@ -184,4 +184,108 @@ describe('meetingChatRaces', () => {
     expect(sync.getSnapshot().lastLive?.message.seq).toBe(8);
     sync.stop();
   });
+
+  it('mergeSoftVerifiedLog keeps only messages below the page whose session occurs in the page', () => {
+    const logOf = (rows: Array<[number, number]>, olderCursor: string | null) => ({
+      messages: rows.map(([seq, sessionNumber]) => makeMsg(seq, { sessionNumber })),
+      loadedSeq: rows[rows.length - 1][0],
+      olderCursor,
+      hasOlder: olderCursor !== null,
+      pending: [],
+      loaded: true,
+    });
+
+    // Session 1 is absent from the page: its messages below the page go, cursor follows the page.
+    const partial = mergeSoftVerifiedLog(
+      logOf(
+        [
+          [1, 1],
+          [2, 2],
+          [3, 2],
+          [4, 3],
+        ],
+        'old-cur'
+      ),
+      {
+        data: [makeMsg(3, { sessionNumber: 2 }), makeMsg(4, { sessionNumber: 3 }), makeMsg(5, { sessionNumber: 3 })],
+        nextCursor: 'page-cur',
+      },
+      SELF
+    );
+    expect(partial.messages.map((m) => m.seq)).toEqual([2, 3, 4, 5]);
+    expect(partial.olderCursor).toBe('page-cur');
+    expect(partial.hasOlder).toBe(true);
+
+    // Nothing had to go: the old cursor stays.
+    const kept = mergeSoftVerifiedLog(
+      logOf(
+        [
+          [1, 2],
+          [2, 2],
+          [3, 2],
+        ],
+        'old-cur'
+      ),
+      {
+        data: [makeMsg(2, { sessionNumber: 2 }), makeMsg(3, { sessionNumber: 2 }), makeMsg(4, { sessionNumber: 3 })],
+        nextCursor: 'page-cur',
+      },
+      SELF
+    );
+    expect(kept.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(kept.olderCursor).toBe('old-cur');
+    expect(kept.hasOlder).toBe(true);
+  });
+
+  it('after a partial soft-verify merge, loading older gives every readable message once in order', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let latestCalls = 0;
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.path.includes('cursor=cur-3')) {
+          return {
+            data: [makeMsg(2, { sessionNumber: 2 }), makeMsg(3, { sessionNumber: 2 })],
+            nextCursor: null,
+          } as T;
+        }
+        if (isLatestGet(req)) {
+          latestCalls += 1;
+          if (latestCalls === 1) {
+            return {
+              data: [
+                makeMsg(1, { sessionNumber: 1 }),
+                makeMsg(2, { sessionNumber: 2 }),
+                makeMsg(3, { sessionNumber: 2 }),
+                makeMsg(4, { sessionNumber: 3 }),
+              ],
+              nextCursor: null,
+            } as T;
+          }
+          return {
+            data: [
+              makeMsg(3, { sessionNumber: 2 }),
+              makeMsg(4, { sessionNumber: 3 }),
+              makeMsg(5, { sessionNumber: 3 }),
+            ],
+            nextCursor: 'cur-3',
+          } as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    const sync = makeSync(transport, ws, qc);
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    await sync.idle();
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([2, 3, 4, 5]);
+    expect(sync.getSnapshot().log.olderCursor).toBe('cur-3');
+
+    await sync.loadOlder();
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([2, 3, 4, 5]);
+    sync.stop();
+  });
 });
