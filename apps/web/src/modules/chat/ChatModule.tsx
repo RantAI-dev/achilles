@@ -401,6 +401,7 @@ export const ChatModule: React.FC = () => {
               pinsOpen={pinsOpen}
               groupInfoOpen={groupInfoOpen}
               onAddMembers={() => chatNav.openMembersDialog()}
+              roomActions={roomActionsFor(activeConversation)}
               members={members}
               usersById={usersById}
               currentUser={currentUser}
