@@ -9,6 +9,7 @@ use thiserror::Error;
 use crate::media::MediaError;
 
 const MEDIA_UNAVAILABLE_RETRY_AFTER_SECS: u64 = 60;
+const RECORDING_BUSY_RETRY_AFTER_SECS: u64 = 60;
 
 /// Every failure returned by [`crate::MeetingService`], webhook handling, or seeding.
 #[derive(Debug, Error)]
@@ -64,6 +65,18 @@ pub enum MeetingError {
     /// Adding these people would take the meeting past its 100-row roster cap.
     #[error("meeting participant limit reached")]
     ParticipantLimitReached,
+    /// This meeting already has an active recording.
+    #[error("recording already active")]
+    RecordingAlreadyActive,
+    /// Another meeting on this server is currently being recorded.
+    #[error("recording busy")]
+    RecordingBusy,
+    /// The organization has reached its recording storage limit.
+    #[error("recording storage limit reached")]
+    RecordingStorageLimitReached,
+    /// The recording is no longer active.
+    #[error("recording not active")]
+    RecordingNotActive,
     /// LiveKit returned an error or could not be reached.
     #[error("upstream failed: {0}")]
     UpstreamFailed(String),
@@ -117,6 +130,13 @@ impl From<MeetingError> for ApiError {
             MeetingError::ParticipantLimitReached => {
                 Self::new(ErrorCode::MeetingParticipantLimitReached)
             }
+            MeetingError::RecordingAlreadyActive => Self::new(ErrorCode::RecordingAlreadyActive),
+            MeetingError::RecordingBusy => Self::new(ErrorCode::RecordingBusy)
+                .with_retry_after(RECORDING_BUSY_RETRY_AFTER_SECS),
+            MeetingError::RecordingStorageLimitReached => {
+                Self::new(ErrorCode::RecordingStorageLimitReached)
+            }
+            MeetingError::RecordingNotActive => Self::new(ErrorCode::RecordingNotActive),
             MeetingError::Conflict(msg) => Self::new(ErrorCode::Conflict).with_message(msg),
             MeetingError::UpstreamFailed(cause) => {
                 Self::new(ErrorCode::UpstreamFailed).with_cause(cause)
@@ -279,5 +299,30 @@ mod tests {
         assert_eq!(internal.code(), ErrorCode::Internal);
         assert_eq!(internal.status(), 500);
         assert!(!internal.public_message().contains("secret sql"));
+
+        for (err, code) in [
+            (
+                MeetingError::RecordingAlreadyActive,
+                ErrorCode::RecordingAlreadyActive,
+            ),
+            (
+                MeetingError::RecordingStorageLimitReached,
+                ErrorCode::RecordingStorageLimitReached,
+            ),
+            (
+                MeetingError::RecordingNotActive,
+                ErrorCode::RecordingNotActive,
+            ),
+        ] {
+            let api = ApiError::from(err);
+            assert_eq!(api.code(), code);
+            assert_eq!(api.status(), 409);
+            assert_eq!(api.retry_after(), None);
+        }
+
+        let busy = ApiError::from(MeetingError::RecordingBusy);
+        assert_eq!(busy.code(), ErrorCode::RecordingBusy);
+        assert_eq!(busy.status(), 503);
+        assert_eq!(busy.retry_after(), Some(60));
     }
 }

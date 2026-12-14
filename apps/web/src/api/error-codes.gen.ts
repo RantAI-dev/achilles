@@ -34,6 +34,10 @@ export const ERROR_CODES = {
   call_not_ringing: { status: 409, message: "This call is no longer ringing." },
   call_ended: { status: 409, message: "This call has ended. Start a new call to talk again." },
   call_cross_org_unsupported: { status: 409, message: "Calls with people from other organizations are not available yet." },
+  recording_already_active: { status: 409, message: "This meeting is already being recorded." },
+  recording_busy: { status: 503, message: "Another meeting is being recorded right now. Try again in a few minutes." },
+  recording_storage_limit_reached: { status: 409, message: "Your organization has reached its recording storage limit. Delete older recordings before starting a new one." },
+  recording_not_active: { status: 409, message: "This recording is no longer running." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

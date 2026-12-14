@@ -36,6 +36,10 @@ pub enum ErrorCode {
     CallNotRinging,
     CallEnded,
     CallCrossOrgUnsupported,
+    RecordingAlreadyActive,
+    RecordingBusy,
+    RecordingStorageLimitReached,
+    RecordingNotActive,
 }
 
 #[rustfmt::skip]
@@ -73,6 +77,10 @@ impl ErrorCode {
         ErrorCode::CallNotRinging,
         ErrorCode::CallEnded,
         ErrorCode::CallCrossOrgUnsupported,
+        ErrorCode::RecordingAlreadyActive,
+        ErrorCode::RecordingBusy,
+        ErrorCode::RecordingStorageLimitReached,
+        ErrorCode::RecordingNotActive,
     ];
 
     /// The string sent to clients.
@@ -110,6 +118,10 @@ impl ErrorCode {
             Self::CallNotRinging => "call_not_ringing",
             Self::CallEnded => "call_ended",
             Self::CallCrossOrgUnsupported => "call_cross_org_unsupported",
+            Self::RecordingAlreadyActive => "recording_already_active",
+            Self::RecordingBusy => "recording_busy",
+            Self::RecordingStorageLimitReached => "recording_storage_limit_reached",
+            Self::RecordingNotActive => "recording_not_active",
         }
     }
 
@@ -149,6 +161,10 @@ impl ErrorCode {
             Self::CallNotRinging => 409,
             Self::CallEnded => 409,
             Self::CallCrossOrgUnsupported => 409,
+            Self::RecordingAlreadyActive => 409,
+            Self::RecordingBusy => 503,
+            Self::RecordingStorageLimitReached => 409,
+            Self::RecordingNotActive => 409,
         }
     }
 
@@ -188,6 +204,10 @@ impl ErrorCode {
             Self::CallNotRinging => "This call is no longer ringing.",
             Self::CallEnded => "This call has ended. Start a new call to talk again.",
             Self::CallCrossOrgUnsupported => "Calls with people from other organizations are not available yet.",
+            Self::RecordingAlreadyActive => "This meeting is already being recorded.",
+            Self::RecordingBusy => "Another meeting is being recorded right now. Try again in a few minutes.",
+            Self::RecordingStorageLimitReached => "Your organization has reached its recording storage limit. Delete older recordings before starting a new one.",
+            Self::RecordingNotActive => "This recording is no longer running.",
         }
     }
 }

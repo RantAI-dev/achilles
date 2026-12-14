@@ -46,3 +46,7 @@ call_already_answered	409	This call was already answered on another device.
 call_not_ringing	409	This call is no longer ringing.
 call_ended	409	This call has ended. Start a new call to talk again.
 call_cross_org_unsupported	409	Calls with people from other organizations are not available yet.
+recording_already_active	409	This meeting is already being recorded.
+recording_busy	503	Another meeting is being recorded right now. Try again in a few minutes.
+recording_storage_limit_reached	409	Your organization has reached its recording storage limit. Delete older recordings before starting a new one.
+recording_not_active	409	This recording is no longer running.

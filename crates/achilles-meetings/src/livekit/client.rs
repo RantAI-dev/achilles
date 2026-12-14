@@ -24,6 +24,7 @@ use crate::{BoxFuture, JoinGrant, JoinToken, MediaError, MediaPlane, RoomConfig}
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
 const MUTE_ALL_DEADLINE: Duration = Duration::from_secs(15);
+const ROOM_SERVICE: &str = "livekit.RoomService";
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 
@@ -34,45 +35,15 @@ struct TwirpErrorBody {
     code: Option<String>,
 }
 
-/// Real LiveKit media plane speaking Twirp JSON over HTTP/HTTPS.
-pub struct LiveKitMediaPlane {
+/// Shared Twirp JSON HTTP/TLS transport for LiveKit services.
+pub(super) struct TwirpClient {
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     url: String,
     keys: LiveKitKeys,
-    rpc_timeout: Duration,
-    mute_all_deadline: Duration,
 }
 
-impl fmt::Debug for LiveKitMediaPlane {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LiveKitMediaPlane")
-            .field("url", &self.url)
-            .field("keys", &self.keys)
-            .finish_non_exhaustive()
-    }
-}
-
-impl LiveKitMediaPlane {
-    /// Builds a LiveKit client targeting `url` with an explicit ring TLS provider.
-    pub fn new(url: &str, keys: LiveKitKeys) -> Result<Self, MediaError> {
-        Self::with_timeouts(url, keys, RPC_TIMEOUT, MUTE_ALL_DEADLINE)
-    }
-
-    #[cfg(test)]
-    pub(super) fn with_timeout(
-        url: &str,
-        keys: LiveKitKeys,
-        rpc_timeout: Duration,
-    ) -> Result<Self, MediaError> {
-        Self::with_timeouts(url, keys, rpc_timeout, rpc_timeout)
-    }
-
-    pub(super) fn with_timeouts(
-        url: &str,
-        keys: LiveKitKeys,
-        rpc_timeout: Duration,
-        mute_all_deadline: Duration,
-    ) -> Result<Self, MediaError> {
+impl TwirpClient {
+    pub(super) fn new(url: &str, keys: LiveKitKeys) -> Result<Self, MediaError> {
         let trimmed = url.trim_end_matches('/').to_owned();
         let uri: Uri = trimmed
             .parse()
@@ -104,37 +75,45 @@ impl LiveKitMediaPlane {
             client,
             url: trimmed,
             keys,
-            rpc_timeout,
-            mute_all_deadline,
         })
     }
 
-    pub(super) fn mute_all_deadline(&self) -> Duration {
-        self.mute_all_deadline
+    pub(super) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(super) fn keys(&self) -> &LiveKitKeys {
+        &self.keys
     }
 
     pub(super) async fn post_twirp(
         &self,
+        service: &str,
         method_name: &str,
         body_json: serde_json::Value,
         video_grant: serde_json::Value,
+        timeout: Duration,
     ) -> Result<(), MediaError> {
-        self.post_twirp_raw(method_name, body_json, video_grant, None)
+        self.post_twirp_raw(service, method_name, body_json, video_grant, timeout, None)
             .await
             .map(|_| ())
     }
 
     pub(super) async fn post_twirp_json<T: DeserializeOwned>(
         &self,
+        service: &str,
         method_name: &str,
         body_json: serde_json::Value,
         video_grant: serde_json::Value,
+        timeout: Duration,
     ) -> Result<T, MediaError> {
         let bytes = self
             .post_twirp_raw(
+                service,
                 method_name,
                 body_json,
                 video_grant,
+                timeout,
                 Some(MAX_RESPONSE_BODY_BYTES),
             )
             .await?;
@@ -144,9 +123,11 @@ impl LiveKitMediaPlane {
 
     async fn post_twirp_raw(
         &self,
+        service: &str,
         method_name: &str,
         body_json: serde_json::Value,
         video_grant: serde_json::Value,
+        timeout: Duration,
         max_success_bytes: Option<usize>,
     ) -> Result<Vec<u8>, MediaError> {
         let now_secs = SystemTime::now()
@@ -155,7 +136,7 @@ impl LiveKitMediaPlane {
             .unwrap_or(0);
         let token = jwt::issue_server_token(&self.keys, &video_grant, now_secs)?;
 
-        let full_uri: Uri = format!("{}/twirp/livekit.RoomService/{method_name}", self.url)
+        let full_uri: Uri = format!("{}/twirp/{service}/{method_name}", self.url)
             .parse()
             .map_err(|err| MediaError::Transport(format!("invalid request uri: {err}")))?;
         let body_bytes = serde_json::to_vec(&body_json)
@@ -171,7 +152,7 @@ impl LiveKitMediaPlane {
             .body(Full::new(Bytes::from(body_bytes)))
             .map_err(|err| MediaError::Transport(format!("build request: {err}")))?;
 
-        tokio::time::timeout(self.rpc_timeout, self.send_and_read(req, max_success_bytes))
+        tokio::time::timeout(timeout, self.send_and_read(req, max_success_bytes))
             .await
             .map_err(|_| MediaError::Timeout)?
     }
@@ -233,6 +214,89 @@ impl LiveKitMediaPlane {
         }
 
         Err(MediaError::Upstream(status.as_u16()))
+    }
+}
+
+/// Real LiveKit media plane speaking Twirp JSON over HTTP/HTTPS.
+pub struct LiveKitMediaPlane {
+    twirp: TwirpClient,
+    rpc_timeout: Duration,
+    mute_all_deadline: Duration,
+}
+
+impl fmt::Debug for LiveKitMediaPlane {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LiveKitMediaPlane")
+            .field("url", &self.twirp.url())
+            .field("keys", &self.twirp.keys())
+            .finish_non_exhaustive()
+    }
+}
+
+impl LiveKitMediaPlane {
+    /// Builds a LiveKit client targeting `url` with an explicit ring TLS provider.
+    pub fn new(url: &str, keys: LiveKitKeys) -> Result<Self, MediaError> {
+        Self::with_timeouts(url, keys, RPC_TIMEOUT, MUTE_ALL_DEADLINE)
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_timeout(
+        url: &str,
+        keys: LiveKitKeys,
+        rpc_timeout: Duration,
+    ) -> Result<Self, MediaError> {
+        Self::with_timeouts(url, keys, rpc_timeout, rpc_timeout)
+    }
+
+    pub(super) fn with_timeouts(
+        url: &str,
+        keys: LiveKitKeys,
+        rpc_timeout: Duration,
+        mute_all_deadline: Duration,
+    ) -> Result<Self, MediaError> {
+        Ok(Self {
+            twirp: TwirpClient::new(url, keys)?,
+            rpc_timeout,
+            mute_all_deadline,
+        })
+    }
+
+    pub(super) fn mute_all_deadline(&self) -> Duration {
+        self.mute_all_deadline
+    }
+
+    pub(super) async fn post_twirp(
+        &self,
+        method_name: &str,
+        body_json: serde_json::Value,
+        video_grant: serde_json::Value,
+    ) -> Result<(), MediaError> {
+        self.twirp
+            .post_twirp(
+                ROOM_SERVICE,
+                method_name,
+                body_json,
+                video_grant,
+                self.rpc_timeout,
+            )
+            .await
+    }
+
+    pub(super) async fn post_twirp_json<T: DeserializeOwned>(
+        &self,
+        method_name: &str,
+        body_json: serde_json::Value,
+        video_grant: serde_json::Value,
+    ) -> Result<T, MediaError> {
+        self.twirp
+            .post_twirp_json(
+                ROOM_SERVICE,
+                method_name,
+                body_json,
+                video_grant,
+                self.rpc_timeout,
+            )
+            .await
     }
 }
 
@@ -302,7 +366,7 @@ impl MediaPlane for LiveKitMediaPlane {
         grant: &JoinGrant,
         now_secs: i64,
     ) -> Result<JoinToken, MediaError> {
-        jwt::issue_join_token(&self.keys, room, grant, now_secs)
+        jwt::issue_join_token(self.twirp.keys(), room, grant, now_secs)
     }
 }
 

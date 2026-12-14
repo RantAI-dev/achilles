@@ -8,6 +8,7 @@ mod calendar_notice;
 mod caller;
 pub mod calls;
 mod conference;
+mod egress;
 mod error;
 mod host_controls;
 mod invite;
@@ -38,6 +39,7 @@ pub use calendar_notice::{
 };
 pub use caller::Caller;
 pub use conference::{MeetingsConferenceProvisioner, PgLiveMeetingAvailability};
+pub use egress::{EgressFile, EgressJob, EgressPlane, EgressStatus};
 pub use error::MeetingError;
 pub use invite::AddParticipantsInput;
 pub use jobs::{
