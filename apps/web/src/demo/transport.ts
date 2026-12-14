@@ -140,6 +140,7 @@ import {
 } from './handlers/userGroups';
 import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
+import { createRecordingContractHook } from './recordingContractHook';
 import { createContractSocketClass } from './socket';
 import { type ContractFixturesApi, DemoStore } from './store';
 
@@ -583,3 +584,5 @@ export const contractSocket = createContractSocketClass(contractStore);
  * bound to the same store as `contractFetch`.
  */
 export const contractFixtures: ContractFixturesApi = contractStore.contractFixtures();
+
+export const contractRecordings = createRecordingContractHook(contractStore);

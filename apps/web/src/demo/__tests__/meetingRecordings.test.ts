@@ -7,6 +7,7 @@ import orgFixture from '../fixtures/org.json';
 import { finalizeRecordingToReady, SAMPLE_RECORDING_SIZE_BYTES } from '../handlers/meetingRecordings';
 import { createFixtureRosterSource, createStoreRosterSource } from '../media/rosterSource';
 import { createSimulatedAdapter } from '../media/simulatedSession';
+import { createRecordingContractHook } from '../recordingContractHook';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
@@ -1025,6 +1026,104 @@ describe('simulated media session recording flag', () => {
     expect(roster.isRecording?.(id)).toBe(false);
     expect(seen).toEqual([true, true, false]);
     unsubscribe?.();
+  });
+});
+
+describe('contract recording hook', () => {
+  function mp4(size = 256): Uint8Array {
+    const bytes = new Uint8Array(size);
+    bytes.set(new TextEncoder().encode('ftyp'), 4);
+    bytes.set(new TextEncoder().encode('isom'), 8);
+    return bytes;
+  }
+
+  it('moves stopping to processing synchronously, then to ready with the exact bytes', async () => {
+    const t = setup();
+    const hook = createRecordingContractHook(t.store);
+    const host = await t.person();
+    const peer = await t.person();
+    const id = await t.liveMeeting(host, [peer.userId]);
+    const hostFrames = t.listen(host);
+    const started = await t.startOk(host, id);
+    await t.stopOk(host, id, started.id);
+
+    const bytes = mp4();
+    await hook.finishRecording({ orgId: host.orgId, recordingId: started.id, roomName: 'room', bytes });
+    const processing = t.store.meetings.findRecording(id, started.id)!;
+    expect(processing).toMatchObject({ status: 'processing', endReason: 'host_stopped' });
+    expect(processing.endedAt).not.toBeNull();
+    // Delete is refused while processing.
+    expect((await t.call(host, 'DELETE', `/v1/meetings/${id}/recordings/${started.id}`)).status).toBe(409);
+
+    await sleep(150);
+    const ready = t.store.meetings.findRecording(id, started.id)!;
+    expect(ready).toMatchObject({ status: 'ready', sizeBytes: bytes.byteLength, durationSeconds: 5 });
+    expect(ready.blobId).toBeTruthy();
+    expect(hook.recordingBlobId(started.id)).toBe(ready.blobId);
+    const blob = t.store.chat.blobs.get(ready.blobId!)!;
+    expect(blob.ownerUserId).toBe('');
+    expect(blob.finalBytes).toEqual(bytes);
+
+    const readyFrames = t.framesOf(hostFrames, 'meeting.recording_ready');
+    expect(readyFrames).toHaveLength(1);
+    expect(Object.keys(readyFrames[0].data).sort()).toEqual(['meetingId', 'recording']);
+
+    // The issued download serves the exact bytes, full and ranged; the general blob routes refuse.
+    const downloadRes = await t.call(host, 'GET', `/v1/meetings/${id}/recordings/${started.id}/download`);
+    expect(downloadRes.status).toBe(200);
+    const { download } = (await downloadRes.json()) as { download: { url: string } };
+    const whole = await t.fetchFn(download.url);
+    expect(whole.status).toBe(200);
+    expect(new Uint8Array(await whole.arrayBuffer())).toEqual(bytes);
+    const ranged = await t.fetchFn(download.url, { headers: { range: 'bytes=4-11' } });
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get('Content-Range')).toBe(`bytes 4-11/${bytes.byteLength}`);
+    expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(bytes.subarray(4, 12));
+    expect((await t.call(host, 'GET', `/v1/blobs/${ready.blobId}`)).status).toBe(403);
+    expect((await t.call(host, 'GET', `/v1/blobs/${ready.blobId}/download`)).status).toBe(403);
+  });
+
+  it('fails a recording whose finished bytes are not an MP4, and the failed row deletes', async () => {
+    const t = setup();
+    const hook = createRecordingContractHook(t.store);
+    const host = await t.person();
+    const peer = await t.person();
+    const id = await t.liveMeeting(host, [peer.userId]);
+    const started = await t.startOk(host, id);
+    await t.stopOk(host, id, started.id);
+
+    await hook.finishRecording({
+      orgId: host.orgId,
+      recordingId: started.id,
+      roomName: 'room',
+      bytes: new TextEncoder().encode('x'.repeat(128)),
+    });
+    await sleep(150);
+    const failed = t.store.meetings.findRecording(id, started.id)!;
+    expect(failed).toMatchObject({ status: 'failed', endReason: 'processing_failed' });
+    expect(hook.recordingBlobId(started.id)).toBeNull();
+
+    expect((await t.call(host, 'DELETE', `/v1/meetings/${id}/recordings/${started.id}`)).status).toBe(204);
+    const list = (await (await t.call(host, 'GET', `/v1/meetings/${id}/recordings`)).json()) as { data: unknown[] };
+    expect(list.data).toEqual([]);
+  });
+
+  it('ignores unknown and already-ready recordings', async () => {
+    const t = setup();
+    const hook = createRecordingContractHook(t.store);
+    const host = await t.person();
+    const peer = await t.person();
+    const id = await t.liveMeeting(host, [peer.userId]);
+    const ready = await t.readyRecording(host, id);
+    const blobIdBefore = t.store.meetings.findRecording(id, ready.id)?.blobId;
+
+    await hook.finishRecording({ orgId: host.orgId, recordingId: crypto.randomUUID(), roomName: 'room', bytes: mp4() });
+    await hook.finishRecording({ orgId: host.orgId, recordingId: ready.id, roomName: 'room', bytes: mp4(64) });
+    await sleep(80);
+    const after = t.store.meetings.findRecording(id, ready.id)!;
+    expect(after.status).toBe('ready');
+    expect(after.blobId).toBe(blobIdBefore);
+    expect(hook.recordingBlobId(crypto.randomUUID())).toBeNull();
   });
 });
 
