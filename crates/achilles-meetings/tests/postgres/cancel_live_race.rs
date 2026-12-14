@@ -3,11 +3,14 @@
 //! lock, observed with `pg_blocking_pids`, plus the create-room failure and deleted
 //! event row cases. Shared fixtures live in `cancel_live`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_calendar::PgConferenceSeries;
-use achilles_core::meetings::{AvailabilityError, BoxFuture as CoreBoxFuture, ConferenceSeries};
+use achilles_core::meetings::{
+    AvailabilityError, BoxFuture as CoreBoxFuture, ConferenceSchedule, ConferenceSeries,
+};
 use achilles_meetings::{
     BoxFuture, Caller, EndReason, JoinGrant, JoinToken, KIND_DELETE_ROOM, MediaError, MediaPlane,
     MeetingError, RoomConfig,
@@ -155,6 +158,14 @@ impl ConferenceSeries for PausingSeriesPort {
             self.release.notified().await;
             Ok(ended)
         })
+    }
+
+    fn schedules<'a>(
+        &'a self,
+        org_id: Uuid,
+        calendar_event_ids: &'a [Uuid],
+    ) -> CoreBoxFuture<'a, Result<HashMap<Uuid, ConferenceSchedule>, AvailabilityError>> {
+        self.inner.schedules(org_id, calendar_event_ids)
     }
 }
 

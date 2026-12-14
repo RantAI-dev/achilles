@@ -11,7 +11,7 @@ use achilles_calendar::{
 };
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use achilles_core::meetings::{ConferenceProvisioner, ConferenceSeries};
+use achilles_core::meetings::{ConferenceProvisioner, ConferenceSeries, MEETING_GRACE_MS};
 use achilles_meetings::{
     MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner, PgMeetingOpenCheck,
 };
@@ -401,7 +401,24 @@ async fn a_join_is_allowed_when_a_moved_occurrence_overlaps_a_cancelled_slot() {
 #[tokio::test]
 async fn cancel_this_and_following_answers_meeting_ended_in_the_old_slot() {
     let db = TestDb::new().await;
-    let fx = fixture(&db.pool, -1_460, 5, 60).await;
+    // When the remaining cut series ended < 30 days ago, it stays open inside the 30-day grace window.
+    let inside = fixture(&db.pool, -1_460, 5, 60).await;
+    inside.cancel_following(1).await;
+    assert!(!inside.ended_at(0).await);
+    let cut_end_ms: i64 = sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM recurrence_end_at) * 1000)::bigint \
+         FROM calendar_events WHERE id = $1",
+    )
+    .bind(inside.master_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert!(!inside.ended_at_ms(cut_end_ms + MEETING_GRACE_MS - 1).await);
+    assert!(inside.ended_at_ms(cut_end_ms + MEETING_GRACE_MS).await);
+    inside.join_ok(inside.attendee).await;
+
+    // When the cut series's last remaining occurrence ended > 30 days ago, an idle join is refused.
+    let fx = fixture(&db.pool, -44_700, 33, 60).await;
     fx.cancel_following(1).await;
     assert!(fx.ended_at(0).await);
     let err = fx.join_err(fx.attendee).await;

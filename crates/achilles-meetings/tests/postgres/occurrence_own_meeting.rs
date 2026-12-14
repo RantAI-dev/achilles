@@ -14,7 +14,7 @@ use achilles_calendar::{
 };
 use achilles_core::meetings::{
     BoxFuture, CalendarNotice, ConferenceError, ConferenceLink, ConferenceProvisioner,
-    ConferenceSeries, ProvisionConferenceRequest,
+    ConferenceSeries, MEETING_GRACE_MS, ProvisionConferenceRequest,
 };
 use achilles_meetings::{
     MediaPlane, MeetingError, MeetingService, MeetingsConferenceProvisioner, PgMeetingOpenCheck,
@@ -1371,9 +1371,28 @@ async fn series_ended_for_an_exception_answers_for_that_row() {
     let fx = fixture(&db.pool).await;
     let port = PgConferenceSeries::new(fx.pool.clone());
     let on = fx.turn_on(1).await;
+    let own_end_ms: i64 = sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM end_at) * 1000)::bigint FROM calendar_events WHERE id = $1",
+    )
+    .bind(on.id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let grace_edge = own_end_ms + MEETING_GRACE_MS;
     assert!(
         !port.series_ended(fx.org, on.id, 0).await.unwrap(),
         "a standing occurrence with its own link has not ended"
+    );
+    assert!(
+        !port
+            .series_ended(fx.org, on.id, grace_edge - 1)
+            .await
+            .unwrap(),
+        "one ms before 30 days past its own end the occurrence is still open"
+    );
+    assert!(
+        port.series_ended(fx.org, on.id, grace_edge).await.unwrap(),
+        "at 30 days past its own end the occurrence has expired"
     );
     fx.patch_this(
         1,
