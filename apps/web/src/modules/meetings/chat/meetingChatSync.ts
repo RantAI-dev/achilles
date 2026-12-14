@@ -1,20 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
-import {
-  listMeetingMessages,
-  type MeetingDetail,
-  type MeetingMessage,
-} from '../../../api/clients/meetings';
-import { isApiError } from '../../../api/errors';
+import type { MeetingMessage } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
 import type { WsTransport } from '../../../api/ws';
-import {
-  advanceLoadedSeq,
-  mergeDedupeAndSort,
-  mergeOlder,
-} from '../../chat/state/messageLog';
+import { clearDraft } from '../../chat/state/composerDrafts';
+import { advanceLoadedSeq, mergeDedupeAndSort } from '../../chat/state/messageLog';
+import type { AdmissionState } from './meetingChatAccess';
 import {
   DEFAULT_MEETING_CHAT_TIMERS,
-  PAGE_LIMIT,
   createCancellableSleeps,
   isReadyFrame,
   parseMeetingMessageCreatedFrame,
@@ -22,25 +14,30 @@ import {
   type CatchUpState,
   type MeetingChatTimers,
 } from './meetingChatCatchUp';
-import {
-  createMeetingChatSendQueue,
-  markMatchingOwnPending,
-  markOwnPendingAddedByCatchUp,
-  toUnsentList,
-  type MeetingChatUnsent,
-  type MeetingMessageLog,
-  type MeetingPendingMessage,
-} from './meetingChatSendQueue';
+import { createMeetingChatLoader } from './meetingChatLoader';
 import {
   createMeetingChatLogCache,
   EMPTY_MEETING_LOG,
   subscribeMeetingChatReset,
 } from './meetingChatLogCache';
+import { meetingDraftKey } from './meetingChatRows';
+import {
+  createMeetingChatSendQueue,
+  markMatchingOwnPending,
+  toUnsentList,
+  type MeetingChatUnsent,
+  type MeetingMessageLog,
+  type MeetingPendingMessage,
+} from './meetingChatSendQueue';
 
 export { parseMeetingMessageCreatedFrame };
-export type { MeetingChatTimers, MeetingChatUnsent, MeetingMessageLog, MeetingPendingMessage };
-
-export type AdmissionState = MeetingDetail['participants'][number]['admissionState'] | null;
+export type {
+  AdmissionState,
+  MeetingChatTimers,
+  MeetingChatUnsent,
+  MeetingMessageLog,
+  MeetingPendingMessage,
+};
 
 export interface MeetingChatLiveMessage {
   message: MeetingMessage;
@@ -107,7 +104,21 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     onRefreshDetail,
   } = deps;
 
-  const { isReset, getLog, updateLog, dropConfirmed, subscribeCacheEvents } = createMeetingChatLogCache({
+  const {
+    isReset,
+    getLog,
+    updateLog,
+    dropConfirmed,
+    dropAll,
+    getAccessGen,
+    bumpAccessGen,
+    getRecordedMeta,
+    recordMeta,
+    registerActiveEngine,
+    requestActiveCatchUp,
+    notifyActiveNotFound,
+    subscribeCacheEvents,
+  } = createMeetingChatLogCache({
     queryClient,
     epoch,
     meetingId,
@@ -118,8 +129,6 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   const isInactive = () => stopped || isReset();
   let generation = 0;
   let loadStatus: 'loading' | 'error' | 'ready' = 'loading';
-  let isLoadingOlder = false;
-  let olderFailed = false;
   let lastLive: MeetingChatLiveMessage | null = null;
   let rememberedGapFrame: MeetingMessage | null = null;
   let blockedBy404 = false;
@@ -128,13 +137,9 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   let unsubResync: (() => void) | null = null;
   let unsubCache: (() => void) | null = null;
   let unsubReset: (() => void) | null = null;
+  let unsubActive: (() => void) | null = null;
 
-  let loadLatestInFlight: { promise: Promise<void>; controller: AbortController; gen: number } | null =
-    null;
-  let latestDirty = false;
-  let loadOlderInFlight: AbortController | null = null;
   let catchUpLock: CatchUpState | null = null;
-
   let inFlightCount = 0;
   const idleWaiters: Array<() => void> = [];
   const sleeps = createCancellableSleeps(timers);
@@ -165,8 +170,46 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     }
   }
 
+  function sleepCancellable(ms: number, genAtStart: number) {
+    return sleeps.sleep(ms, () => isInactive() || generation !== genAtStart);
+  }
+
+  function cancelSleeps(): void {
+    sleeps.cancelAll();
+  }
+
+  function dropAllAndDraft(): void {
+    dropAll();
+    if (!isReset()) {
+      clearDraft(meetingDraftKey(selfUserId, meetingId));
+    }
+  }
+
+  const loader = createMeetingChatLoader({
+    transport,
+    meetingId,
+    selfUserId,
+    getGeneration: () => generation,
+    isStale: (gen) => isInactive() || gen !== generation,
+    isBlocked: () => blockedBy404,
+    getLog,
+    updateLog: (updater) => {
+      const next = updateLog(updater);
+      notifyListeners();
+      return next;
+    },
+    setLoadStatus: (status) => {
+      loadStatus = status;
+    },
+    onNotFound: handle404,
+    ensureCatchUp: () => ensureCatchUp(),
+    notify: notifyListeners,
+    track,
+  });
+
   function getSnapshot(): MeetingChatSnapshot {
     const currentLog = getLog() ?? EMPTY_MEETING_LOG;
+    const { isLoadingOlder, olderFailed } = loader.getOlderState();
     if (
       cachedSnapshot &&
       cachedSnapshot.log === currentLog &&
@@ -195,37 +238,26 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     };
   }
 
-  function sleepCancellable(ms: number, genAtStart: number) {
-    return sleeps.sleep(ms, () => isInactive() || generation !== genAtStart);
-  }
-
-  function cancelSleeps(): void {
-    sleeps.cancelAll();
-  }
-
   function abortGetRequests(): void {
-    loadLatestInFlight?.controller.abort();
-    loadLatestInFlight = null;
-    latestDirty = false;
-    loadOlderInFlight?.abort();
-    loadOlderInFlight = null;
+    loader.abort();
     if (catchUpLock) {
       catchUpLock.controller.abort();
       catchUpLock = null;
     }
-    isLoadingOlder = false;
   }
 
   function handle404(): void {
+    if (isReset()) return;
     blockedBy404 = true;
     generation += 1;
+    bumpAccessGen();
     abortGetRequests();
     cancelSleeps();
-    olderFailed = false;
+    loader.resetOlderFailed();
     lastLive = null;
     rememberedGapFrame = null;
     loadStatus = 'error';
-    dropConfirmed();
+    dropAllAndDraft();
     notifyListeners();
     onRefreshDetail?.();
   }
@@ -234,7 +266,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     if (isInactive() || blockedBy404) return Promise.resolve();
     const current = getLog();
     if (!current || !current.loaded) {
-      if (loadLatestInFlight !== null) latestDirty = true;
+      if (loader.isLoadingLatest()) loader.markLatestDirty();
       return Promise.resolve();
     }
     if (catchUpLock) {
@@ -269,126 +301,11 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     return state.promise;
   }
 
-  function loadLatest(): Promise<void> {
-    if (isInactive() || blockedBy404) return Promise.resolve();
-    if (loadLatestInFlight && loadLatestInFlight.gen === generation) {
-      return loadLatestInFlight.promise;
-    }
-
-    const gen = generation;
-    const controller = new AbortController();
-    latestDirty = false;
-    olderFailed = false;
-    loadStatus = 'loading';
-    notifyListeners();
-
-    const entry = {
-      gen,
-      controller,
-      promise: undefined as unknown as Promise<void>,
-    };
-
-    entry.promise = track(
-      (async () => {
-        try {
-          const page = await listMeetingMessages(
-            transport,
-            meetingId,
-            { limit: PAGE_LIMIT },
-            controller.signal
-          );
-          if (isInactive() || gen !== generation) return;
-
-          // Replace confirmed messages and loadedSeq so sessions lost while away are dropped.
-          const deduped = mergeDedupeAndSort<MeetingMessage>([], page.data);
-          const maxSeq = deduped.length > 0 ? deduped[deduped.length - 1].seq : 0;
-          updateLog((prev) => ({
-            // Coming back: an own message stored while away ends its unsent row, as in a catch-up.
-            ...(prev.loaded
-              ? markOwnPendingAddedByCatchUp(prev, deduped.filter((m) => m.seq > prev.loadedSeq), selfUserId)
-              : prev),
-            messages: deduped,
-            loadedSeq: maxSeq,
-            olderCursor: page.nextCursor,
-            hasOlder: page.nextCursor !== null,
-            loaded: true,
-          }));
-          loadStatus = 'ready';
-          notifyListeners();
-
-          const dirty = latestDirty;
-          latestDirty = false;
-          if (loadLatestInFlight === entry) loadLatestInFlight = null;
-
-          if (dirty && !isInactive() && gen === generation) {
-            await ensureCatchUp();
-          }
-        } catch (err) {
-          if (isInactive() || gen !== generation) return;
-          if (isApiError(err) && err.status === 404) {
-            handle404();
-            return;
-          }
-          loadStatus = 'error';
-          notifyListeners();
-        } finally {
-          if (loadLatestInFlight === entry) loadLatestInFlight = null;
-        }
-      })()
-    );
-
-    loadLatestInFlight = entry;
-    return entry.promise;
-  }
-
-  async function loadOlder(): Promise<void> {
-    if (isInactive() || blockedBy404 || isLoadingOlder) return;
-    const current = getLog();
-    if (!current || !current.loaded || !current.hasOlder || !current.olderCursor) return;
-
-    const gen = generation;
-    const cursor = current.olderCursor;
-    const controller = new AbortController();
-    loadOlderInFlight = controller;
-    isLoadingOlder = true;
-    olderFailed = false;
-    notifyListeners();
-
-    await track(
-      (async () => {
-        try {
-          const page = await listMeetingMessages(
-            transport,
-            meetingId,
-            { cursor, limit: PAGE_LIMIT },
-            controller.signal
-          );
-          if (isInactive() || gen !== generation) return;
-          updateLog((prev) => mergeOlder(prev, page.data, page.nextCursor));
-          isLoadingOlder = false;
-          olderFailed = false;
-          notifyListeners();
-        } catch (err) {
-          if (isInactive() || gen !== generation) return;
-          if (isApiError(err) && err.status === 404) {
-            handle404();
-            return;
-          }
-          isLoadingOlder = false;
-          olderFailed = true;
-          notifyListeners();
-        } finally {
-          if (loadOlderInFlight === controller) loadOlderInFlight = null;
-        }
-      })()
-    );
-  }
-
   function handleMessageCreated(msg: MeetingMessage): void {
     if (isInactive() || blockedBy404 || msg.meetingId !== meetingId) return;
     const current = getLog();
     if (!current || !current.loaded) {
-      if (loadLatestInFlight !== null) latestDirty = true;
+      if (loader.isLoadingLatest()) loader.markLatestDirty();
       return;
     }
 
@@ -449,11 +366,11 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       void ensureCatchUp();
       return;
     }
-    if (loadLatestInFlight !== null) {
-      latestDirty = true;
+    if (loader.isLoadingLatest()) {
+      loader.markLatestDirty();
       return;
     }
-    if (loadStatus === 'error') void loadLatest();
+    if (loadStatus === 'error') void loader.loadLatest();
   }
 
   function handleFrame(frame: unknown): void {
@@ -477,32 +394,49 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     isStopped: isInactive,
     getLog,
     updateLog,
-    sleepMs: (ms) => sleepCancellable(ms, generation).promise,
+    getAccessGen,
+    sleepMs: (ms) => sleepCancellable(ms, generation),
     track,
     notify: notifyListeners,
     ensureCatchUp,
+    requestCatchUp: requestActiveCatchUp,
+    onNotFound: () => {
+      if (isReset()) return;
+      if (!stopped) {
+        handle404();
+        return;
+      }
+      if (!notifyActiveNotFound()) {
+        bumpAccessGen();
+        dropAllAndDraft();
+        onRefreshDetail?.();
+      }
+    },
     onRefreshDetail,
   });
 
   function resetForAdmissionChange(next: AdmissionState): void {
     generation += 1;
+    bumpAccessGen();
+    recordMeta(next, '');
     blockedBy404 = false;
     abortGetRequests();
     cancelSleeps();
-    olderFailed = false;
+    loader.resetOlderFailed();
     lastLive = null;
     rememberedGapFrame = null;
-    dropConfirmed();
 
     if (!isReadableAdmission(next)) {
+      dropAllAndDraft();
       loadStatus = 'ready';
       notifyListeners();
       return;
     }
 
+    dropConfirmed();
     loadStatus = 'loading';
     notifyListeners();
-    void loadLatest();
+    void loader.loadLatest();
   }
 
   function start(initialAdmissionState?: AdmissionState): void {
@@ -514,15 +448,24 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     if (unsubResync === null) unsubResync = ws.onResync(handleSyncTrigger);
     if (unsubCache === null) unsubCache = subscribeCacheEvents(notifyListeners);
     if (unsubReset === null) unsubReset = subscribeMeetingChatReset(stop);
+    if (unsubActive === null) {
+      unsubActive = registerActiveEngine({ ensureCatchUp, onNotFound: handle404 });
+    }
+
+    const recorded = getRecordedMeta();
+    if (recorded.hasRecorded && recorded.admission !== initialAdmissionState) {
+      bumpAccessGen();
+    }
+    recordMeta(initialAdmissionState, '');
 
     if (initialAdmissionState !== undefined && !isReadableAdmission(initialAdmissionState)) {
-      dropConfirmed();
+      dropAllAndDraft();
       loadStatus = 'ready';
       notifyListeners();
       return;
     }
 
-    void loadLatest();
+    void loader.loadLatest();
   }
 
   function stop(): void {
@@ -538,6 +481,8 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     unsubCache = null;
     unsubReset?.();
     unsubReset = null;
+    unsubActive?.();
+    unsubActive = null;
 
     abortGetRequests();
     cancelSleeps();
@@ -557,25 +502,25 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     if (isInactive() || !blockedBy404) return;
     blockedBy404 = false;
     if (!isReadableAdmission(admissionState)) {
-      dropConfirmed();
+      dropAllAndDraft();
       loadStatus = 'ready';
       notifyListeners();
       return;
     }
-    void loadLatest();
+    void loader.loadLatest();
   }
 
   function reload(): void {
     if (isInactive()) return;
     blockedBy404 = false;
-    void loadLatest();
+    void loader.loadLatest();
   }
 
   return {
     start,
     stop,
-    loadLatest,
-    loadOlder,
+    loadLatest: loader.loadLatest,
+    loadOlder: loader.loadOlder,
     reload,
     send: sendQueue.send,
     retry: sendQueue.retry,

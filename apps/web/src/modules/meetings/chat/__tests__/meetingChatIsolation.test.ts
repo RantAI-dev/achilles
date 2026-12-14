@@ -5,7 +5,9 @@ import { ApiError } from '../../../../api/errors';
 import type { Transport, TransportRequest } from '../../../../api/http';
 import type { WsState, WsTransport } from '../../../../api/ws';
 import { resetAllStores } from '../../../../store/resetRegistry';
+import { getDraftSnapshot, setDraftText } from '../../../chat/state/composerDrafts';
 import { createMeetingChatLogCache, meetingChatKey } from '../meetingChatLogCache';
+import { meetingDraftKey } from '../meetingChatRows';
 import { createMeetingChatSync, type MeetingChatTimers } from '../meetingChatSync';
 
 const EPOCH = 1;
@@ -287,5 +289,402 @@ describe('meetingChatSync isolation', () => {
       sync1.stop();
       sync2.stop();
     }
+  });
+
+  it('drops confirmed, unsent, and draft on kick or deny while POST is running (success or failure), and sends again after re-admit', async () => {
+    for (const target of ['rejected', null] as const) {
+      for (const outcome of ['success', 'failure'] as const) {
+        resetAllStores();
+        const qc = new QueryClient();
+        const ws = createFakeWs();
+        const post1 = deferred<MeetingMessage>();
+        const postCalls: Array<{ key: string; body: string }> = [];
+        const getCalls: string[] = [];
+        let keySeq = 0;
+
+        const transport: Transport = {
+          async request<T>(req: TransportRequest): Promise<T> {
+            if (req.method === 'GET') {
+              getCalls.push(req.path);
+              return { data: [makeMsg(1)], nextCursor: null } as T;
+            }
+            if (req.method === 'POST') {
+              const key = req.headers?.['Idempotency-Key'] ?? '';
+              const body = (req.body as { body: string }).body;
+              postCalls.push({ key, body });
+              if (postCalls.length === 1) return post1.promise as T;
+              return makeMsg(3, { senderId: SELF, body }) as T;
+            }
+            throw new Error(`unexpected ${req.method} ${req.path}`);
+          },
+        };
+
+        const sync = createMeetingChatSync({
+          transport,
+          ws,
+          queryClient: qc,
+          epoch: EPOCH,
+          meetingId: MEETING_ID,
+          selfUserId: SELF,
+          newKey: () => `k-${++keySeq}`,
+          sendRetryDelaysMs: [],
+        });
+        sync.start('admitted');
+        await sync.idle();
+
+        const draftKey = meetingDraftKey(SELF, MEETING_ID);
+        setDraftText(draftKey, 'unsent draft');
+        sync.send('in-flight');
+        const getsBefore = getCalls.length;
+
+        sync.handleAdmissionChange(target);
+        expect(sync.getSnapshot().log.messages).toEqual([]);
+        expect(sync.getSnapshot().unsent).toEqual([]);
+        expect(getDraftSnapshot(draftKey).text).toBe('');
+
+        if (outcome === 'success') {
+          post1.resolve(makeMsg(2, { senderId: SELF, body: 'in-flight' }));
+        } else {
+          post1.reject(new ApiError({ status: 409, code: 'meeting_rejected', message: 'out' }));
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // No message put in log, no unsent row marked/re-added, and no catch-up GET while unreadable.
+        expect(sync.getSnapshot().log.messages).toEqual([]);
+        expect(sync.getSnapshot().unsent).toEqual([]);
+        expect(getCalls).toHaveLength(getsBefore);
+
+        // Let in again -> new message goes out.
+        sync.handleAdmissionChange('admitted');
+        await sync.idle();
+        sync.send('after re-admit');
+        await sync.idle();
+        expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['msg-1', 'after re-admit']);
+        sync.stop();
+      }
+    }
+  });
+
+  it('drops confirmed, unsent, and draft when opening in rejected or null admission state', async () => {
+    for (const initial of ['rejected', null] as const) {
+      resetAllStores();
+      const qc = new QueryClient();
+      const ws = createFakeWs();
+      const cache = createMeetingChatLogCache({ queryClient: qc, epoch: EPOCH, meetingId: MEETING_ID });
+      cache.updateLog((prev) => ({
+        ...prev,
+        messages: [makeMsg(1)],
+        loadedSeq: 1,
+        loaded: true,
+        pending: [{ key: 'k-old', body: 'old unsent', status: 'failed', retryable: true, reason: 'x', hasStarted: true }],
+      }));
+      const draftKey = meetingDraftKey(SELF, MEETING_ID);
+      setDraftText(draftKey, 'old draft');
+
+      const sync = createMeetingChatSync({
+        transport: {
+          async request() {
+            throw new Error('should not request');
+          },
+        },
+        ws,
+        queryClient: qc,
+        epoch: EPOCH,
+        meetingId: MEETING_ID,
+        selfUserId: SELF,
+      });
+      sync.start(initial);
+      await sync.idle();
+
+      expect(sync.getSnapshot().log.messages).toEqual([]);
+      expect(sync.getSnapshot().unsent).toEqual([]);
+      expect(getDraftSnapshot(draftKey).text).toBe('');
+      sync.stop();
+    }
+  });
+
+  it('lobby turned on keeps unsent rows and draft, catches up POST success if readable, and marks failure', async () => {
+    for (const outcome of ['success', 'failure'] as const) {
+      resetAllStores();
+      const qc = new QueryClient();
+      const ws = createFakeWs();
+      const post1 = deferred<MeetingMessage>();
+      let keySeq = 0;
+      let catchUpReturnsMsg = false;
+      let postCalls = 0;
+
+      const transport: Transport = {
+        async request<T>(req: TransportRequest): Promise<T> {
+          if (isLatestMessagesGet(req)) {
+            return { data: [makeMsg(1)], nextCursor: null } as T;
+          }
+          if (req.path.includes('afterSeq=')) {
+            return {
+              data: catchUpReturnsMsg ? [makeMsg(2, { senderId: SELF, body: 'sent-before-lobby' })] : [],
+              nextCursor: null,
+            } as T;
+          }
+          if (req.method === 'POST') {
+            postCalls += 1;
+            if (postCalls === 1) return post1.promise as T;
+            return makeMsg(3, { senderId: SELF, body: 'after-admit' }) as T;
+          }
+          throw new Error(`unexpected ${req.method} ${req.path}`);
+        },
+      };
+
+      const sync = createMeetingChatSync({
+        transport,
+        ws,
+        queryClient: qc,
+        epoch: EPOCH,
+        meetingId: MEETING_ID,
+        selfUserId: SELF,
+        newKey: () => `k-${++keySeq}`,
+        sendRetryDelaysMs: [],
+      });
+      sync.start('admitted');
+      await sync.idle();
+
+      const draftKey = meetingDraftKey(SELF, MEETING_ID);
+      setDraftText(draftKey, 'keep draft in lobby');
+      sync.send('sent-before-lobby');
+
+      sync.handleAdmissionChange('waiting');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(getDraftSnapshot(draftKey).text).toBe('keep draft in lobby');
+      expect(sync.getSnapshot().unsent).toHaveLength(1);
+
+      if (outcome === 'success') {
+        // Suppose the user had connected, so catch-up finds the message; if hidden, catch-up returns [].
+        catchUpReturnsMsg = true;
+        post1.resolve(makeMsg(2, { senderId: SELF, body: 'sent-before-lobby' }));
+        await sync.idle();
+        expect(sync.getSnapshot().unsent).toEqual([]);
+        expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['msg-1', 'sent-before-lobby']);
+      } else {
+        post1.reject(new ApiError({ status: 409, code: 'meeting_not_admitted', message: 'lobby' }));
+        await sync.idle();
+        expect(sync.getSnapshot().unsent[0]).toMatchObject({
+          key: 'k-1',
+          status: 'failed',
+          canRetry: true,
+        });
+      }
+
+      // After being let back in, a new message goes out.
+      sync.handleAdmissionChange('admitted');
+      await sync.idle();
+      sync.send('after-admit');
+      await sync.idle();
+      expect(sync.getSnapshot().log.messages.some((m) => m.body === 'after-admit')).toBe(true);
+      sync.stop();
+    }
+  });
+
+  it('404 on list or POST drops confirmed, unsent, and draft while setting status error', async () => {
+    for (const source of ['list', 'post-404'] as const) {
+      for (const postOutcome of source === 'list' ? (['success', 'failure'] as const) : (['post-404'] as const)) {
+        resetAllStores();
+        const qc = new QueryClient();
+        const ws = createFakeWs();
+        const post1 = deferred<MeetingMessage>();
+        let failListWith404 = false;
+        let refreshCalls = 0;
+
+        const transport: Transport = {
+          async request<T>(req: TransportRequest): Promise<T> {
+            if (req.method === 'GET') {
+              if (failListWith404) throw new ApiError({ status: 404, code: 'not_found', message: 'gone' });
+              return { data: [makeMsg(1)], nextCursor: null } as T;
+            }
+            if (req.method === 'POST') return post1.promise as T;
+            throw new Error(`unexpected ${req.method} ${req.path}`);
+          },
+        };
+
+        const sync = createMeetingChatSync({
+          transport,
+          ws,
+          queryClient: qc,
+          epoch: EPOCH,
+          meetingId: MEETING_ID,
+          selfUserId: SELF,
+          newKey: () => 'k-1',
+          sendRetryDelaysMs: [],
+          onRefreshDetail: () => {
+            refreshCalls += 1;
+          },
+        });
+        sync.start('admitted');
+        await sync.idle();
+
+        const draftKey = meetingDraftKey(SELF, MEETING_ID);
+        setDraftText(draftKey, 'draft before 404');
+        sync.send('sending before 404');
+
+        if (source === 'list') {
+          failListWith404 = true;
+          ws.emitResync();
+          await Promise.resolve();
+          await Promise.resolve();
+          expect(sync.getSnapshot().status).toBe('error');
+          expect(sync.getSnapshot().log.messages).toEqual([]);
+          expect(sync.getSnapshot().unsent).toEqual([]);
+          expect(getDraftSnapshot(draftKey).text).toBe('');
+
+          if (postOutcome === 'success') {
+            post1.resolve(makeMsg(2, { senderId: SELF, body: 'sending before 404' }));
+          } else {
+            post1.reject(new ApiError({ status: 500, code: 'internal', message: 'err' }));
+          }
+          await sync.idle();
+        } else {
+          post1.reject(new ApiError({ status: 404, code: 'not_found', message: 'gone' }));
+          await sync.idle();
+        }
+
+        expect(sync.getSnapshot().status).toBe('error');
+        expect(sync.getSnapshot().log.messages).toEqual([]);
+        expect(sync.getSnapshot().unsent).toEqual([]);
+        expect(getDraftSnapshot(draftKey).text).toBe('');
+        expect(refreshCalls).toBeGreaterThan(0);
+        sync.stop();
+      }
+    }
+  });
+
+  it('new engine kick is seen by stopped old engine whose POST is still running', async () => {
+    for (const outcome of ['success', 'failure'] as const) {
+      resetAllStores();
+      const qc = new QueryClient();
+      const ws = createFakeWs();
+      const post1 = deferred<MeetingMessage>();
+      const getCalls: string[] = [];
+
+      const transport: Transport = {
+        async request<T>(req: TransportRequest): Promise<T> {
+          if (req.method === 'GET') {
+            getCalls.push(req.path);
+            return { data: [makeMsg(1)], nextCursor: null } as T;
+          }
+          if (req.method === 'POST') return post1.promise as T;
+          throw new Error(`unexpected ${req.method} ${req.path}`);
+        },
+      };
+
+      const sync1 = createMeetingChatSync({
+        transport,
+        ws,
+        queryClient: qc,
+        epoch: EPOCH,
+        meetingId: MEETING_ID,
+        selfUserId: SELF,
+        newKey: () => 'k-1',
+        sendRetryDelaysMs: [],
+      });
+      sync1.start('admitted');
+      await sync1.idle();
+
+      sync1.send('from-sync1');
+      sync1.stop();
+
+      const sync2 = createMeetingChatSync({
+        transport,
+        ws,
+        queryClient: qc,
+        epoch: EPOCH,
+        meetingId: MEETING_ID,
+        selfUserId: SELF,
+      });
+      sync2.start('admitted');
+      await sync2.idle();
+      sync2.handleAdmissionChange('rejected');
+      const getsAtKick = getCalls.length;
+
+      if (outcome === 'success') {
+        post1.resolve(makeMsg(2, { senderId: SELF, body: 'from-sync1' }));
+      } else {
+        post1.reject(new ApiError({ status: 500, code: 'internal', message: 'err' }));
+      }
+      await sync1.idle();
+      await sync2.idle();
+
+      expect(sync2.getSnapshot().log.messages).toEqual([]);
+      expect(sync2.getSnapshot().unsent).toEqual([]);
+      expect(getCalls).toHaveLength(getsAtKick);
+      sync2.stop();
+    }
+  });
+
+  it('does not leave later queued rows stuck on sending when an earlier row is removed in backoff or in flight', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const manual = createManualTimers();
+    let keySeq = 0;
+    const postInFlight = deferred<MeetingMessage>();
+    const postCalls: Array<{ key: string; body: string }> = [];
+
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestMessagesGet(req)) return { data: [], nextCursor: null } as T;
+        if (req.method === 'POST') {
+          const key = req.headers?.['Idempotency-Key'] ?? '';
+          const body = (req.body as { body: string }).body;
+          postCalls.push({ key, body });
+          if (body === 'fail-then-remove') {
+            throw new ApiError({ status: 500, code: 'internal', message: 'retryable' });
+          }
+          if (body === 'inflight-then-remove') {
+            return postInFlight.promise as T;
+          }
+          return makeMsg(postCalls.length, { senderId: SELF, body }) as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+      newKey: () => `k-${++keySeq}`,
+      sendRetryDelaysMs: [500],
+      timers: manual.timers,
+    });
+    sync.start('admitted');
+    await sync.idle();
+
+    // Case 1: removed during backoff sleep -> follower sends and succeeds.
+    sync.send('fail-then-remove');
+    sync.send('follower-1');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manual.pending.some((t) => !t.cancelled && t.ms === 500)).toBe(true);
+
+    sync.remove('k-1');
+    await manual.fireAll();
+    await sync.idle();
+    expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['follower-1']);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+
+    // Case 2: removed while POST is in flight and that POST rejects -> follower sends and succeeds.
+    sync.send('inflight-then-remove');
+    sync.send('follower-2');
+    await Promise.resolve();
+    sync.remove('k-3');
+    postInFlight.reject(new ApiError({ status: 400, code: 'invalid_request', message: 'bad' }));
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['follower-1', 'follower-2']);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+    sync.stop();
   });
 });
