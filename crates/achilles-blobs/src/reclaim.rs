@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::BlobError;
 use crate::store::ObjectStore;
 
 /// The scheduled job kind that deletes an unreferenced blob.
@@ -143,9 +144,17 @@ impl ScheduledJobHandler for BlobReclaimHandler {
 
             // Read the tuples first: the writer deletes only named tuples. Guests upload too, so
             // the uploader's user tuples alone would miss some.
-            let tuples = blob_tuples(&mut *conn, org_id, blob_id).await?;
+            let tuples = load_blob_tuples(&mut *conn, org_id, blob_id)
+                .await
+                .map_err(|err| match err {
+                    BlobTuplesError::Db(db_err) => retry(db_err),
+                    BlobTuplesError::Permanent(msg) => JobError::Permanent(msg),
+                })?;
 
-            if !delete_row_unless_referenced(&mut *conn, org_id, blob_id).await? {
+            if !delete_row_unless_referenced(&mut *conn, org_id, blob_id)
+                .await
+                .map_err(retry)?
+            {
                 return Ok(());
             }
 
@@ -199,15 +208,14 @@ impl ScheduledJobHandler for BlobReclaimHandler {
 
 /// Deletes the blob row inside a savepoint. Returns `false` when a foreign key still names the
 /// blob, after rolling the savepoint back.
-async fn delete_row_unless_referenced(
+pub(crate) async fn delete_row_unless_referenced(
     conn: &mut PgConnection,
     org_id: Uuid,
     blob_id: Uuid,
-) -> Result<bool, JobError> {
+) -> Result<bool, sqlx::Error> {
     sqlx::raw_sql("SAVEPOINT blob_reclaim_delete")
         .execute(&mut *conn)
-        .await
-        .map_err(retry)?;
+        .await?;
     let deleted = sqlx::query("DELETE FROM blobs WHERE org_id = $1 AND id = $2")
         .bind(org_id)
         .bind(blob_id)
@@ -217,36 +225,51 @@ async fn delete_row_unless_referenced(
         Ok(_) => {
             sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
                 .execute(&mut *conn)
-                .await
-                .map_err(retry)?;
+                .await?;
             Ok(true)
         }
         Err(err) if is_foreign_key_violation(&err) => {
             sqlx::raw_sql("ROLLBACK TO SAVEPOINT blob_reclaim_delete")
                 .execute(&mut *conn)
-                .await
-                .map_err(retry)?;
+                .await?;
             sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
                 .execute(&mut *conn)
-                .await
-                .map_err(retry)?;
+                .await?;
             Ok(false)
         }
-        Err(err) => Err(retry(err)),
+        Err(err) => Err(err),
     }
 }
 
+enum BlobTuplesError {
+    Db(sqlx::Error),
+    Permanent(String),
+}
+
 /// Every permission tuple whose object is the blob, read before the blob row goes.
-async fn blob_tuples(
+pub(crate) async fn blob_tuples(
     conn: &mut PgConnection,
     org_id: Uuid,
     blob_id: Uuid,
-) -> Result<Vec<Tuple>, JobError> {
+) -> Result<Vec<Tuple>, BlobError> {
+    load_blob_tuples(conn, org_id, blob_id)
+        .await
+        .map_err(|err| match err {
+            BlobTuplesError::Db(db_err) => BlobError::from(db_err),
+            BlobTuplesError::Permanent(msg) => BlobError::Internal(msg),
+        })
+}
+
+async fn load_blob_tuples(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<Vec<Tuple>, BlobTuplesError> {
     let object = ObjectRef::new(
-        ObjectType::new("blob").map_err(|err| JobError::Permanent(err.to_string()))?,
+        ObjectType::new("blob").map_err(|err| BlobTuplesError::Permanent(err.to_string()))?,
         blob_id,
     )
-    .map_err(|err| JobError::Permanent(err.to_string()))?;
+    .map_err(|err| BlobTuplesError::Permanent(err.to_string()))?;
     let rows: Vec<(String, String, Uuid, Option<String>)> = sqlx::query_as(
         "SELECT relation, subject_type, subject_id, subject_relation FROM permission_tuples \
          WHERE org_id = $1 AND object_type = 'blob' AND object_id = $2",
@@ -255,24 +278,24 @@ async fn blob_tuples(
     .bind(blob_id)
     .fetch_all(&mut *conn)
     .await
-    .map_err(retry)?;
+    .map_err(BlobTuplesError::Db)?;
 
     rows.into_iter()
         .map(|(relation, subject_type, subject_id, subject_relation)| {
             if subject_relation.is_some() {
-                return Err(JobError::Permanent(
+                return Err(BlobTuplesError::Permanent(
                     "a blob has a userset tuple, which this job does not expect".to_owned(),
                 ));
             }
             let kind = SubjectType::parse(&subject_type).ok_or_else(|| {
-                JobError::Permanent("a blob tuple has an unknown subject type".to_owned())
+                BlobTuplesError::Permanent("a blob tuple has an unknown subject type".to_owned())
             })?;
             let subject = Subject::new(kind, subject_id)
-                .map_err(|err| JobError::Permanent(err.to_string()))?;
+                .map_err(|err| BlobTuplesError::Permanent(err.to_string()))?;
             Ok(Tuple {
                 object: object.clone(),
                 relation: Relation::new(&relation)
-                    .map_err(|err| JobError::Permanent(err.to_string()))?,
+                    .map_err(|err| BlobTuplesError::Permanent(err.to_string()))?,
                 subject: TupleSubject::Subject(subject),
             })
         })
