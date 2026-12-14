@@ -31,7 +31,8 @@ mod trusted_write;
 
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
-    MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_STREAM_TIMEOUT, VerifiedServerObject,
+    MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
+    SERVER_OBJECT_STREAM_TIMEOUT, VerifiedServerObject,
 };
 
 const BEST_EFFORT_DELETE_CAP: Duration = Duration::from_secs(2);
@@ -169,6 +170,7 @@ pub struct BlobService {
     config: S3Config,
     creds: Credentials,
     server_object_timeout: Duration,
+    server_object_frame_idle_timeout: Duration,
 }
 
 impl std::fmt::Debug for BlobService {
@@ -176,6 +178,10 @@ impl std::fmt::Debug for BlobService {
         f.debug_struct("BlobService")
             .field("config", &self.config)
             .field("server_object_timeout", &self.server_object_timeout)
+            .field(
+                "server_object_frame_idle_timeout",
+                &self.server_object_frame_idle_timeout,
+            )
             .finish_non_exhaustive()
     }
 }
@@ -201,6 +207,7 @@ impl BlobService {
             config,
             creds,
             server_object_timeout: SERVER_OBJECT_STREAM_TIMEOUT,
+            server_object_frame_idle_timeout: SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
         }
     }
 
@@ -208,6 +215,13 @@ impl BlobService {
     #[must_use]
     pub fn with_server_object_timeout(mut self, timeout: Duration) -> Self {
         self.server_object_timeout = timeout;
+        self
+    }
+
+    /// Overrides the per-frame idle timeout used by [`BlobService::verify_server_object`].
+    #[must_use]
+    pub fn with_server_object_frame_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.server_object_frame_idle_timeout = timeout;
         self
     }
 

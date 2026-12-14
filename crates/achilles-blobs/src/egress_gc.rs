@@ -157,19 +157,34 @@ pub async fn run_egress_gc_loop(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     loop {
+        // Racing the shutdown against the pass lets a mid-pass signal cancel it: cancelling drops
+        // the pass's detached lock connection, closing its TCP session, so PostgreSQL releases the
+        // global advisory lock immediately instead of waiting for the whole pass.
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            res = run_egress_gc_once(&deps) => {
+                if let Err(err) = res {
+                    tracing::warn!(error = %err, "egress gc pass failed");
+                }
+            }
+        }
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            () = tokio::time::sleep(interval) => {}
+        }
+    }
+}
+
+/// Resolves when `shutdown` flips to `true` or its sender is dropped.
+async fn wait_for_shutdown(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
         if *shutdown.borrow() {
             return;
         }
-        if let Err(err) = run_egress_gc_once(&deps).await {
-            tracing::warn!(error = %err, "egress gc pass failed");
-        }
-        tokio::select! {
-            () = tokio::time::sleep(interval) => {}
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    return;
-                }
-            }
+        if shutdown.changed().await.is_err() {
+            return;
         }
     }
 }
@@ -310,6 +325,9 @@ async fn sweep_orphan_objects(
     report: &mut EgressGcReport,
 ) -> Result<(), BlobError> {
     let mut continuation_token: Option<String> = None;
+    // A store that cycles its continuation token (A -> B -> A) must fail the pass instead of
+    // paging forever while holding the global advisory lock.
+    let mut seen_tokens: HashSet<String> = HashSet::new();
 
     loop {
         let page = match tokio::time::timeout(
@@ -330,7 +348,7 @@ async fn sweep_orphan_objects(
         };
 
         if let Some(next) = page.next_continuation_token.as_deref()
-            && (next.is_empty() || continuation_token.as_deref() == Some(next))
+            && (next.is_empty() || !seen_tokens.insert(next.to_owned()))
         {
             return Err(BlobError::Upstream(
                 "list_prefix repeated continuation token".to_owned(),
@@ -402,10 +420,18 @@ async fn delete_orphan_object_locked(
 
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
     let lock_name = egress_key_lock_name(key);
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(lock_name)
-        .execute(&mut *tx)
-        .await?;
+    // A plain pg_advisory_xact_lock waits under begin_request's 5 s lock_timeout, so one held
+    // registration would abort the whole pass and skip every other key until the next day. A
+    // false try-lock means that key is being registered right now: skip only it and keep sweeping.
+    let locked: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lock_name)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !locked {
+        tx.commit().await?;
+        return Ok(());
+    }
 
     let exists_in_blobs: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM blobs WHERE storage_key = $1)")

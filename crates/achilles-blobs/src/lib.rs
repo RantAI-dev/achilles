@@ -22,8 +22,8 @@ pub use reclaim::{
 };
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadTarget,
-    MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject, OwnedBlob, SERVER_OBJECT_STREAM_TIMEOUT,
-    UploadTarget, VerifiedServerObject, final_key, staging_key,
+    MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject, OwnedBlob, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
+    SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget, VerifiedServerObject, final_key, staging_key,
 };
 pub use store::{
     BoxFuture, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError, VerifiedObject,

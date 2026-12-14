@@ -204,7 +204,12 @@ impl ObjectStore for FakeStore {
             if let Some(err) = g.fail_head.clone() {
                 return Err(err);
             }
-            Ok(g.objects.get(key).map(|obj| obj.bytes.len() as u64))
+            Ok(g.objects.get(key).map(|obj| {
+                g.simulated_lengths
+                    .get(key)
+                    .copied()
+                    .unwrap_or(obj.bytes.len() as u64)
+            }))
         })
     }
 

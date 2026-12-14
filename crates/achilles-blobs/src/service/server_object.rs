@@ -12,6 +12,9 @@ pub const MAX_SERVER_OBJECT_BYTES: u64 = 4_294_967_296;
 /// Default total streaming timeout for [`BlobService::verify_server_object`] (10 minutes).
 pub const SERVER_OBJECT_STREAM_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Default per-frame (and initial-response) idle timeout for the streamed verify (30 seconds).
+pub const SERVER_OBJECT_FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
 const UNIQUE_VIOLATION: &str = "23505";
 
 /// Verified object digest, size, and media type returned by [`BlobService::verify_server_object`].
@@ -75,7 +78,11 @@ impl BlobService {
 
         let verified = match tokio::time::timeout(
             self.server_object_timeout,
-            self.store.read_verified(storage_key, max_bytes),
+            self.store.read_verified_stream(
+                storage_key,
+                max_bytes,
+                self.server_object_frame_idle_timeout,
+            ),
         )
         .await
         {
@@ -179,6 +186,23 @@ impl BlobService {
                 .bind(lock_name)
                 .execute(&mut *conn)
                 .await?;
+
+            // The verify streamed this object before this lock was held, so egress_gc may have
+            // deleted it in between. Re-check under the lock so a dangling `ready` row is never
+            // inserted for an object that no longer exists or has changed.
+            let expected_len = u64::try_from(input.size_bytes).unwrap_or(0);
+            let head = tokio::time::timeout(
+                self.config.timeout.min(Duration::from_secs(5)),
+                self.store.head(input.storage_key),
+            )
+            .await;
+            match head {
+                Ok(Ok(Some(len))) if len == expected_len => {}
+                Ok(Ok(Some(_))) => return Err(BlobError::Conflict),
+                Ok(Ok(None)) | Ok(Err(StoreError::Missing)) => return Err(BlobError::NotFound),
+                Ok(Err(StoreError::Timeout)) | Err(_) => return Err(BlobError::Timeout),
+                Ok(Err(StoreError::Upstream(cause))) => return Err(BlobError::Upstream(cause)),
+            }
         }
 
         let blob_id = Uuid::now_v7();
