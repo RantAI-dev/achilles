@@ -4,9 +4,11 @@ import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
 import { useExternalContacts } from '../../api/queries/useContacts';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { SheetDialog, SheetDialogContent } from '../../components/ui/sheet-dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAchilles } from '../../store/AchillesContext';
+import { useIsPhone } from '../../lib/phone';
+import { PHONE_AVATAR } from './phoneRoom';
 import { buildExternalPicker, pickerItemProfile } from './state/externalPicker';
 import { chatNav } from './state/chatNav';
 import { useCreateChannel } from './state/useChat';
@@ -27,6 +29,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   const { currentUser, users, getUserById } = useAchilles();
   const { canAccess } = useAccess();
   const createChannel = useCreateChannel();
+  const isPhone = useIsPhone();
   const { data: acceptedExternals } = useExternalContacts(
     { status: 'accepted' },
     { enabled: open && canAccess('contacts') }
@@ -120,14 +123,15 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   };
 
   return (
-    <Dialog open={open && !isGuest} onOpenChange={onOpenChange}>
-      <DialogContent
-        title="New Group Chat"
+    <SheetDialog open={open && !isGuest} onOpenChange={onOpenChange}>
+      <SheetDialogContent
+        title={isPhone ? 'New group' : 'New Group Chat'}
+        action={{ label: createChannel.isPending ? 'Creating…' : 'Create', disabled: !name.trim() || createChannel.isPending, form: 'new-channel-form' }}
         description={isExternal ? 'Create a group with colleagues and accepted contacts from other organizations.' : 'Create a group conversation with members of your organization.'}
         className="max-w-lg p-0 overflow-hidden h-[min(82vh,640px)] max-h-[82vh] flex flex-col"
       >
-        <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
-          <div className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto">
+        <form id="new-channel-form" onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+          <div className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto max-md:px-4 max-md:pt-2">
             {errorMsg && (
               <p
                 role="alert"
@@ -140,7 +144,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
             <div>
               <label
                 htmlFor="new-channel-name"
-                className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5"
+                className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground max-md:text-[13px] max-md:font-medium max-md:normal-case max-md:tracking-normal max-md:text-foreground mb-1.5"
               >
                 Group Name
               </label>
@@ -151,14 +155,14 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. q4-launch or design-reviews"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary max-md:h-[46px] max-md:rounded-[14px] max-md:border-transparent max-md:bg-muted max-md:text-base"
               />
             </div>
 
             <div>
               <label
                 htmlFor="new-channel-desc"
-                className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5"
+                className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground max-md:text-[13px] max-md:font-medium max-md:normal-case max-md:tracking-normal max-md:text-foreground mb-1.5"
               >
                 Description (Optional)
               </label>
@@ -168,7 +172,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Purpose of this group..."
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary max-md:h-[46px] max-md:rounded-[14px] max-md:border-transparent max-md:bg-muted max-md:text-base"
               />
             </div>
 
@@ -195,7 +199,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground max-md:text-[13px] max-md:font-medium max-md:normal-case max-md:tracking-normal max-md:text-foreground tabular-nums">
                   Add Members ({selectedIds.length} selected)
                 </label>
               </div>
@@ -227,12 +231,12 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                   type="text"
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Search Contacts by name, role, or department..."
-                  className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                  placeholder={isPhone ? 'Search people' : 'Search Contacts by name, role, or department...'}
+                  className="w-full h-9 rounded-md border border-input bg-background max-md:pl-11 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary max-md:h-[46px] max-md:rounded-[14px] max-md:border-transparent max-md:bg-muted max-md:text-base"
                 />
               </div>
 
-              <div className="max-h-44 overflow-y-auto rounded-md border border-border divide-y divide-border">
+              <div className="max-h-44 overflow-y-auto rounded-md border border-border divide-y divide-border max-md:-mx-4 max-md:max-h-none max-md:overflow-visible max-md:border-0 max-md:divide-y-0">
                 {candidates.map((u) => {
                   const selected = selectedIds.includes(u.id);
                   return (
@@ -241,14 +245,14 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                       type="button"
                       onClick={() => toggleMember(u.id)}
                       aria-pressed={selected}
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
-                        selected ? 'bg-primary/8' : 'hover:bg-accent/60'
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer max-md:px-4 ${
+                        selected ? 'bg-primary/8 max-md:bg-transparent' : 'hover:bg-accent/60 max-md:hover:bg-transparent'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <UserAvatar user={u} size="sm" showPresence />
+                      <div className="flex items-center gap-2.5 min-w-0 max-md:gap-3">
+                        <UserAvatar user={u} size="sm" showPresence className={PHONE_AVATAR} />
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">
+                          <p className="text-sm font-medium text-foreground truncate max-md:text-base">
                             {u.name}
                             {u.isExternal && (
                               <span className="ml-1.5 rounded border border-amber-500/25 bg-amber-500/10 px-1 py-px text-[10px] font-medium text-amber-700 dark:text-amber-300">
@@ -256,13 +260,13 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                               </span>
                             )}
                           </p>
-                          <p className="text-xs text-muted-foreground truncate">
+                          <p className="text-xs text-muted-foreground truncate max-md:text-sm">
                             {[u.role, u.departmentName].filter(Boolean).join(' · ') || u.email}
                           </p>
                         </div>
                       </div>
                       <span
-                        className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                        className={`h-4 w-4 max-md:h-6 max-md:w-6 max-md:rounded-full rounded border flex items-center justify-center shrink-0 ${
                           selected
                             ? 'bg-primary border-primary text-primary-foreground'
                             : 'border-input'
@@ -277,7 +281,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
             </div>
           </div>
 
-          <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0">
+          <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0 max-md:hidden">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
@@ -292,7 +296,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
             </Button>
           </div>
         </form>
-      </DialogContent>
-    </Dialog>
+      </SheetDialogContent>
+    </SheetDialog>
   );
 };
