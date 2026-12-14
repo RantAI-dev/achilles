@@ -187,7 +187,7 @@ export async function handleAddParticipants(ctx: RequestContext): Promise<Respon
 
   const changed = seatInvitees(meeting, caller, parsed.invitees);
   if (changed.length === 0) {
-    return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+    return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
   }
 
   syncRunningSession(meeting);
@@ -198,5 +198,5 @@ export async function handleAddParticipants(ctx: RequestContext): Promise<Respon
   }
   publishRosterChanged(ctx.store, meeting, caller.userId);
 
-  return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+  return jsonResponse(toMeetingDetailResponse(meeting, ctx.store), 200, ctx.requestId);
 }

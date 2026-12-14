@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
+import { MEETING_GRACE_MS } from '../seriesEnded';
 import { createDemoFetchWithStore } from '../transport';
 
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
@@ -251,12 +252,20 @@ describe('occurrence join gate on the demo transport', () => {
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('case 8: cancelling this and following refuses a join in the old slot as meeting_ended', async () => {
+  test('case 8: cancelling this and following stays open inside 30 days and refuses at 30 days as meeting_ended', async () => {
     const s = await setup();
     const { master, meetingId } = await dailySeries(s, 5);
     await cancelFollowing(s, master.id, 2);
 
+    // Last standing occurrence is index 1 (ends at at(1, 60)). Inside 30 days it stays joinable.
+    const graceEnd = at(1, 60) + MEETING_GRACE_MS;
     s.setNow(at(2, 30));
+    await expectJoin(s, s.jordan, meetingId, 200);
+    resetIdle(s, meetingId);
+    s.setNow(graceEnd - 1);
+    await expectJoin(s, s.jordan, meetingId, 200);
+    resetIdle(s, meetingId);
+    s.setNow(graceEnd);
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
   });
 
