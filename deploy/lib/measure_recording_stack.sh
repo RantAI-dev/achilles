@@ -318,7 +318,7 @@ run_screen_sharer() {
         --cpuset-cpus="$LOAD_CPUSET" --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
         --env-file "$WORKDIR/lk-cli.env" -v "$WORKDIR/media:/media" "${CA_DOCKER_ARGS[@]}" \
         "$IMG_LK_CLI" room join --identity screen-sharer \
-        --publish h264:///media/screen.sock --fps 15 --publish /media/tone.ogg "$room" >/dev/null 2>&1 || sharer_rc=$?
+        --publish h264:///media/screen.sock --fps "$FPS" --publish /media/tone.ogg "$room" >/dev/null 2>&1 || sharer_rc=$?
       if [ "$sharer_rc" -ne 0 ] && [ ! -f "$STOP_FILE" ]; then
         prev_errors="$(cat "$WORKDIR/screen_sharer_errors" 2>/dev/null || echo 0)"
         case "$prev_errors" in ''|*[!0-9]*) prev_errors=0 ;; esac
@@ -336,14 +336,14 @@ generate_media() {
   mkdir -p "$media_dir"; chmod 755 "$media_dir"
   log "generating synthetic 1080p scrolling screen-share and continuous Opus tone..."
   if ! ffmpeg -nostdin -hide_banner -loglevel error -y \
-    -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
+    -f lavfi -i "testsrc2=size=1920x1080:rate=${FPS}:duration=20" \
     -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01,drawtext=text='FRAME %{frame_num}':x=40:y=40:fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6" \
-    -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
+    -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g "$((FPS * 2))" -keyint_min "$((FPS * 2))" -sc_threshold 0 \
     -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264" 2>/dev/null; then
     ffmpeg -nostdin -hide_banner -loglevel error -y \
-      -f lavfi -i "testsrc2=size=1920x1080:rate=15:duration=20" \
+      -f lavfi -i "testsrc2=size=1920x1080:rate=${FPS}:duration=20" \
       -vf "drawgrid=w=120:h=120:t=2:c=white@0.4,scroll=v=0.01" \
-      -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g 30 -keyint_min 30 -sc_threshold 0 \
+      -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -g "$((FPS * 2))" -keyint_min "$((FPS * 2))" -sc_threshold 0 \
       -bsf:v h264_mp4toannexb -f h264 "$media_dir/screen.h264"
   fi
   local tone_dur=$((DURATION_SEC + 60))
