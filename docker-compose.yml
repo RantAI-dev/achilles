@@ -139,6 +139,11 @@ services:
       ACHILLES_BLOB_UPLOAD_TTL_SECONDS: ${ACHILLES_BLOB_UPLOAD_TTL_SECONDS:-}
       ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS: ${ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS:-}
       ACHILLES_BLOB_MAX_SIZE_BYTES: ${ACHILLES_BLOB_MAX_SIZE_BYTES:-}
+      # "true" also needs a complete media plane (ACHILLES_LIVEKIT_URL, ACHILLES_LIVEKIT_API_KEY
+      # and ACHILLES_LIVEKIT_API_SECRET; see docs/cutover.md) plus the S3 settings above, or the
+      # server refuses to start. An empty quota value means the default.
+      ACHILLES_LIVEKIT_EGRESS_ENABLED: ${ACHILLES_LIVEKIT_EGRESS_ENABLED:-false}
+      ACHILLES_RECORDING_ORG_QUOTA_BYTES: ${ACHILLES_RECORDING_ORG_QUOTA_BYTES:-}
     ports:
       - "${ACHILLES_PUBLISH_PORT:-8080}:8080"
     healthcheck:
