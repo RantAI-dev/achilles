@@ -9,7 +9,9 @@ pub(crate) mod webhook;
 
 use std::sync::Arc;
 
+use achilles_blobs::BlobService;
 use achilles_calendar::{PgConferenceSeries, PgLinkedMeetingReader};
+use achilles_core::config::RecordingConfig;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::meetings::{
@@ -20,8 +22,8 @@ use achilles_core::meetings::{
 use achilles_core::request_id::RequestId;
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_meetings::{
-    Caller, MediaPlane, MeetingService, MeetingsConferenceProvisioner, PgLiveMeetingAvailability,
-    PgMeetingOpenCheck,
+    Caller, EgressPlane, MediaPlane, MeetingService, MeetingsConferenceProvisioner,
+    PgLiveMeetingAvailability, PgMeetingOpenCheck, RecordingService, RecordingWakes,
 };
 use achilles_perm::PermissionService;
 use axum::Router;
@@ -38,6 +40,31 @@ pub use webhook::LiveKitWebhookState;
 const MAX_MEETINGS_BODY_BYTES: usize = 64 * 1024;
 const MEDIA_UNAVAILABLE_RETRY_AFTER_SECS: u64 = 60;
 
+/// What the recording routes need beyond the database. Without one, starting answers 503 while the
+/// routes for existing recordings keep working.
+#[derive(Clone)]
+pub struct RecordingSetup {
+    pub egress: Option<Arc<dyn EgressPlane>>,
+    pub config: RecordingConfig,
+    pub wakes: RecordingWakes,
+    /// Signs playback links. `None` without object storage.
+    pub blobs: Option<Arc<BlobService>>,
+}
+
+impl Default for RecordingSetup {
+    fn default() -> Self {
+        Self {
+            egress: None,
+            config: RecordingConfig {
+                egress_enabled: false,
+                org_quota_bytes: 0,
+            },
+            wakes: RecordingWakes::default(),
+            blobs: None,
+        }
+    }
+}
+
 /// Shared state for `/v1/meetings*` handlers.
 #[derive(Clone)]
 pub struct MeetingsState {
@@ -48,6 +75,7 @@ pub struct MeetingsState {
     public_url: String,
     web_origin: String,
     outbox_wake: Option<Arc<Notify>>,
+    recording: RecordingSetup,
 }
 
 impl MeetingsState {
@@ -68,6 +96,7 @@ impl MeetingsState {
             public_url: public_url.into(),
             web_origin: String::new(),
             outbox_wake: None,
+            recording: RecordingSetup::default(),
         }
     }
 
@@ -83,6 +112,25 @@ impl MeetingsState {
     pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
         self.outbox_wake = Some(wake);
         self
+    }
+
+    /// Attaches Egress, the recording settings, the worker wakes and the blob service.
+    #[must_use]
+    pub fn with_recording(mut self, recording: RecordingSetup) -> Self {
+        self.recording = recording;
+        self
+    }
+
+    /// The recording service behind `/v1/meetings/{id}/recordings*`.
+    #[must_use]
+    pub fn recording_service(&self) -> RecordingService {
+        RecordingService::new(
+            self.pool.clone(),
+            Arc::clone(&self.perm),
+            self.recording.egress.clone(),
+            &self.recording.config,
+            self.recording.wakes.clone(),
+        )
     }
 
     /// Binds the calendar conference provisioner: real when a media plane is configured, else no-op.
