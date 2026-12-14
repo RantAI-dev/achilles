@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager } from '@tanstack/query-core';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
@@ -63,7 +64,7 @@ describe('refused join on a stale grace page (full page)', () => {
     let nowMs = GRACE_NOW;
     store.meetings.nowMs = () => nowMs;
     const demo = createDemoRuntime(store);
-    await arrangeEvent(store, demo, 'Stale grace page');
+    const { eventId } = await arrangeEvent(store, demo, 'Stale grace page');
     mountMeetingsPage(demo, ALEX_ID);
     expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
 
@@ -73,6 +74,19 @@ describe('refused join on a stale grace page (full page)', () => {
 
     expect(await screen.findByRole('heading', { name: 'This meeting link has expired' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
+    expect(screen.queryByText('This meeting has ended')).toBeNull();
+
+    // The event moves forward and the page refreshes on focus: the same page is joinable again.
+    const moved = await demo.fetch(`/v1/calendar/events/${eventId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ startLocal: '2036-06-01T09:00:00' }),
+    });
+    expect(moved.status).toBe(200);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'This meeting link has expired' })).toBeNull();
     expect(screen.queryByText('This meeting has ended')).toBeNull();
   });
 
@@ -215,7 +229,7 @@ describe('joinRefused derivation (hook)', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Join now' }));
     await waitFor(() => {
-      expect(screen.getByTestId('phase').textContent).toBe('ended');
+      expect(screen.getByTestId('phase').textContent).toBe('idle');
       expect(screen.getByTestId('refused').textContent).toBe('true');
     });
 

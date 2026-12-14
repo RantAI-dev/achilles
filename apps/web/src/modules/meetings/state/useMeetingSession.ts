@@ -130,7 +130,8 @@ export function useMeetingSession(
 
   // A refused join (409 meeting_ended) refreshes the detail before leaving `joining`, so a
   // cancelled event shows its own ended reason and never flashes Expired. A failed refresh ends
-  // the wait at the first failure; it must not throw or retry.
+  // the wait at the first failure; it must not throw or retry. The phase goes back to idle: `joinRefused`
+  // alone closes the page, so a moved event opens it again with nothing left to reset.
   const handleMeetingEnded = useCallback(
     async (targetMeetingId: string, beforeExpiresAt: string | null, requestEpoch: number) => {
       let fresh: MeetingDetail | null = null;
@@ -163,12 +164,12 @@ export function useMeetingSession(
           setPhase('idle');
         } else {
           setRefused({ meetingId: fresh.id, expiresAt: freshExpiresAt });
-          setPhase('ended');
+          setPhase('idle');
         }
         return;
       }
       setRefused({ meetingId: targetMeetingId, expiresAt: meetingRef.current?.expiresAt ?? null });
-      setPhase('ended');
+      setPhase('idle');
     },
     [transport, queryClient]
   );
