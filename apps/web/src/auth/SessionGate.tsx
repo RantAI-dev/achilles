@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { AchillesLoader } from '../components/ui/AchillesLoader';
 import { AccessProvider } from '../api/AccessProvider';
 import { isApiError } from '../api/errors';
 import { RuntimeProvider } from '../api/RuntimeProvider';
@@ -81,14 +82,7 @@ export function SessionGate({
 
   if (meQuery.isPending) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-background text-muted-foreground select-none">
-        <div role="status" aria-live="polite" className="flex flex-col items-center gap-3">
-          <div className="h-5 w-5 rounded-full border-2 border-border border-t-foreground/75 animate-spin [animation-duration:650ms]" />
-          <span className="text-xs font-medium tracking-tight text-muted-foreground">
-            Checking your session…
-          </span>
-        </div>
-      </div>
+      <AchillesLoader label="Checking your session…" className="min-h-screen w-full bg-background" />
     );
   }
 
