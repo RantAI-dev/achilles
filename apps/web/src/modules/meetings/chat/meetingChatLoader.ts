@@ -300,6 +300,18 @@ export function createMeetingChatLoader(deps: MeetingChatLoaderDeps): MeetingCha
                 return;
               }
               if (!isRetryableSendError(err)) {
+                // An unchecked log must not stay readable: drop confirmed rows, keep unsent ones.
+                updateLog((prev) => ({
+                  ...prev,
+                  messages: [],
+                  loadedSeq: 0,
+                  olderCursor: null,
+                  hasOlder: false,
+                  loaded: false,
+                }));
+                clearNeedsVerify();
+                setLoadStatus('error');
+                notify();
                 return;
               }
 
