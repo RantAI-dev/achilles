@@ -44,8 +44,11 @@ https://{$ACHILLES_STAGING_HOST}:8443 {
 # S3 public origin: the request goes to SeaweedFS unchanged (path, query and Host), so SigV4
 # presigned URLs verify there. SeaweedFS 3.97 ignores the signed response-content-disposition
 # query value and answers with its own Content-Disposition, so for a GET or HEAD whose decoded
-# value has the exact form the server signs (content_disposition_for in achilles-blobs), the
-# answer's header is set from that value, but only on a 200 or 206 object answer. The upstream
+# value matches the shape below, the answer's header is set from that value, but only on a 200
+# or 206 object answer. The pattern checks the shape only: the ASCII name and the encoded name
+# are separate groups, so a value whose names differ passes here although the server
+# (content_disposition_for in achilles-blobs) never signs it. No quote, semicolon or control
+# character can pass the pattern, and a 200 still needs the server's signature. The upstream
 # header is deleted in header_down so the copied answer carries one disposition; other answers
 # keep the upstream header (restored from rp.header) or none. Access logs stay off because
 # presigned URLs carry credentials in query strings.
