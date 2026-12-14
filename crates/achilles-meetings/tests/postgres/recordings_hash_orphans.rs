@@ -8,9 +8,10 @@ use std::time::Duration;
 use achilles_auth::OrgRole;
 use achilles_meetings::recordings_for_test::{HashWorkerTimings, drain_orphan_recording_keys_with};
 use achilles_meetings::{
-    HashOutcome, RecordingStatus, RecordingStoreError, drain_orphan_recording_keys, hash_once,
-    run_recording_hash_worker,
+    HashOutcome, RecordingStatus, RecordingStoreError, WebhookApplied, WebhookOutcome,
+    apply_livekit_webhook_event, drain_orphan_recording_keys, hash_once, run_recording_hash_worker,
 };
+use serde_json::json;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::sync::{Notify, watch};
@@ -529,6 +530,111 @@ async fn late_success_after_ready_and_deleted_recording_keeps_file_blob_stays() 
         .execute(&db.pool)
         .await
         .unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn late_egress_ended_after_delete_drains_file_for_all_three_targets() {
+    let db = TestDb::new().await;
+
+    for (idx, target) in [
+        DeleteTarget::Recording,
+        DeleteTarget::Meeting,
+        DeleteTarget::Organization,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fix = setup_live_meeting(&db.pool, false).await;
+        let rec_id = create_recording_in_status(
+            &db.pool,
+            fix.org_id,
+            fix.meeting_id,
+            fix.session_number,
+            &fix.room_name,
+            Some(fix.host_id),
+            RecordingStatus::Recording,
+        )
+        .await;
+        let key = storage_key_of(&db.pool, rec_id).await;
+
+        match target {
+            DeleteTarget::Recording => {
+                sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+                    .bind(rec_id)
+                    .execute(&db.pool)
+                    .await
+                    .unwrap();
+            }
+            DeleteTarget::Meeting => {
+                sqlx::query("DELETE FROM meetings WHERE id = $1")
+                    .bind(fix.meeting_id)
+                    .execute(&db.pool)
+                    .await
+                    .unwrap();
+            }
+            DeleteTarget::Organization => {
+                sqlx::query("DELETE FROM organizations WHERE id = $1")
+                    .bind(fix.org_id)
+                    .execute(&db.pool)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        // The recorder ends after the rows are gone: the strict key has no recording
+        // row, so the webhook stores it as an orphan key.
+        let evt = serde_json::to_vec(&json!({
+            "id": format!("evt_deleted_recording_{idx}"),
+            "event": "egress_ended",
+            "egressInfo": {
+                "egressId": format!("EG_deleted_recording_{idx}"),
+                "roomName": fix.room_name,
+                "status": "EGRESS_COMPLETE",
+                "fileResults": [{
+                    "filename": key,
+                    "location": "https://s3.local/late.mp4",
+                    "size": 2048
+                }]
+            }
+        }))
+        .unwrap();
+        let applied = apply_livekit_webhook_event(&db.pool, &evt).await.unwrap();
+        assert_eq!(
+            applied,
+            WebhookApplied {
+                outcome: WebhookOutcome::Handled,
+                wake_reconcile: false,
+                wake_hash: true,
+            },
+            "case {idx}"
+        );
+
+        // One worker turn deletes the late file and empties the orphan table.
+        let store = FakeRecordingBlobStore::new();
+        let deps = make_deps(db.pool.clone(), store.clone());
+        let removed = drain_orphan_recording_keys(&deps).await.unwrap();
+        assert_eq!(removed, 1, "case {idx}");
+        assert_eq!(store.delete_calls(), vec![key.clone()], "case {idx}");
+        let orphans: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recording_orphan_keys")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(orphans, 0, "case {idx}");
+        let blob_rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM blobs WHERE storage_key = $1")
+                .bind(&key)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(blob_rows, 0, "case {idx}");
+
+        sqlx::query("DELETE FROM organizations WHERE id = $1")
+            .bind(fix.org_id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
     db.finish().await;
 }
 
