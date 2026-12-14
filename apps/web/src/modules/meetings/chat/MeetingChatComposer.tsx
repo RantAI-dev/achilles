@@ -6,6 +6,7 @@ import {
   MEETING_CHAT_MAX_CHARS,
   countCodePoints,
   formatMeetingChatCounter,
+  meetingDraftKey,
   sanitizeMeetingMessageBody,
 } from './meetingChatRows';
 
@@ -13,6 +14,7 @@ import {
 const MAX_TEXTAREA_HEIGHT_PX = 116;
 
 interface MeetingChatComposerProps {
+  currentUserId: string;
   meetingId: string;
   /** Read-only keeps the draft and focus (host switched chat off); it only blocks sending. */
   readOnly?: boolean;
@@ -22,12 +24,13 @@ interface MeetingChatComposerProps {
 
 /** The meeting chat box: a growing textarea whose draft outlives the panel. Enter sends. */
 export const MeetingChatComposer: React.FC<MeetingChatComposerProps> = ({
+  currentUserId,
   meetingId,
   readOnly = false,
   onSend,
   textareaRef,
 }) => {
-  const draftKey = `meeting:${meetingId}`;
+  const draftKey = meetingDraftKey(currentUserId, meetingId);
   const { text: draft } = useConversationDraft(draftKey);
   const ownRef = useRef<HTMLTextAreaElement | null>(null);
 

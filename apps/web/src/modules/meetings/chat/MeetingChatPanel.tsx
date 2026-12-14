@@ -131,6 +131,7 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
           )}
           {showComposer && (
             <MeetingChatComposer
+              currentUserId={currentUserId}
               meetingId={meeting.id}
               readOnly={access.composer === 'readonly'}
               onSend={chat.send}
