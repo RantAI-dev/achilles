@@ -459,7 +459,15 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
   }
 
   const total = blob.finalBytes.byteLength;
-  const disposition = contentDisposition(blob.filename, tokenRec.disposition ?? 'attachment');
+  // The issued URL carries the disposition as a query parameter (as a presigned URL would);
+  // the token is the fallback for URLs minted without one.
+  const urlDisposition = parseRawQuery(ctx.rawQuery).values.get('response-content-disposition') ?? '';
+  const kind = urlDisposition.startsWith('inline')
+    ? 'inline'
+    : urlDisposition.startsWith('attachment')
+      ? 'attachment'
+      : (tokenRec.disposition ?? 'attachment');
+  const disposition = contentDisposition(blob.filename, kind);
   const rangeHeader = new Headers(ctx.init.headers).get('range');
   const range = rangeHeader ? parseByteRange(rangeHeader, total) : null;
   if (range === 'unsatisfiable') {

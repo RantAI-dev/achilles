@@ -26,6 +26,7 @@ import type { MeetingRecord, MeetingRecordingRecord } from '../meetingsStore';
 import type { DemoStore } from '../store';
 import { randomUuid } from '../../lib/randomUuid';
 import { type RequestContext, resolveCaller } from './auth';
+import { contentDisposition } from './blobs';
 import { requireMeetingForParticipant } from './meetings';
 
 /** The bundled playable sample every demo-produced ready recording points at (39,874 bytes, 6 s). */
@@ -37,7 +38,7 @@ export const SAMPLE_RECORDING_SOURCE_URL = new URL('../fixtures/sample-recording
 
 const MAX_RECORDING_BODY_BYTES = 64 * 1024;
 const DOWNLOAD_TTL_MS = 300_000;
-const BLOB_TTL_MS = 365 * 24 * 3_600 * 1_000;
+export const BLOB_TTL_MS = 365 * 24 * 3_600 * 1_000;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 
 const EMPTY_BODY_KEYS = new Set<string>();
@@ -269,7 +270,9 @@ export async function handleStartRecording(ctx: RequestContext): Promise<Respons
     orgId,
     meetingId: meeting.id,
     sessionNumber: meeting.sessionNumber,
-    status: 'starting',
+    // Browser sessions watch the brief `starting` phase; the contract door is already connected
+    // to LiveKit by webhook, so its egress is recording from the first answer.
+    status: ctx.browserSession.enabled ? 'starting' : 'recording',
     startedBy: auth.caller.userId,
     startedAt: now,
     endedAt: null,
@@ -284,7 +287,7 @@ export async function handleStartRecording(ctx: RequestContext): Promise<Respons
     browserOrigin: ctx.browserSession.enabled,
   };
   ctx.store.meetings.addRecording(recording);
-  ctx.store.audit(orgId, 'meeting.recording_started', 'meeting', meeting.id);
+  ctx.store.audit(orgId, 'meeting.recording_started', 'meeting_recording', recording.id);
   publishMeetingRecordingChanged(ctx.store, meeting, recording);
   ctx.store.meetings.emitRecordingChange(meeting.id);
   if (ctx.browserSession.enabled) scheduleBrowserStart(ctx.store, recording);
@@ -305,11 +308,13 @@ export async function handleStopRecording(ctx: RequestContext): Promise<Response
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
+  // Host and call guards precede the recording lookup, as on the server: a non-host on a call
+  // gets 403 and the host a 409, never a 404 for a recording id that cannot exist there.
+  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   const recordingId = parseUuid(ctx.params.recordingId ?? '')!;
   const recording = ctx.store.meetings.findRecording(meeting.id, recordingId);
   if (!recording) return errorResponse('not_found', ctx.requestId);
-  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
-  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (recording.status === 'processing' || recording.status === 'ready' || recording.status === 'failed') {
     return errorResponse('recording_not_active', ctx.requestId);
   }
@@ -319,7 +324,7 @@ export async function handleStopRecording(ctx: RequestContext): Promise<Response
   recording.status = 'stopping';
   recording.endReason = 'host_stopped';
   recording.updatedAt = ctx.store.meetings.nowIso();
-  ctx.store.audit(meeting.orgId ?? auth.caller.orgId, 'meeting.recording_stopped', 'meeting', meeting.id);
+  ctx.store.audit(meeting.orgId ?? auth.caller.orgId, 'meeting.recording_stopped', 'meeting_recording', recording.id);
   publishMeetingRecordingChanged(ctx.store, meeting, recording);
   ctx.store.meetings.emitRecordingChange(meeting.id);
   if (ctx.browserSession.enabled) scheduleBrowserStop(ctx.store, recording);
@@ -422,7 +427,7 @@ export function handleDownloadRecording(ctx: RequestContext): Response {
     recording: toMeetingRecordingResponse(recording),
     download: {
       method: 'GET',
-      url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}`,
+      url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}&response-content-disposition=${encodeURIComponent(contentDisposition(blob.filename, disposition))}`,
       expiresAt: new Date(nowMs + DOWNLOAD_TTL_MS).toISOString(),
     },
   };
@@ -441,11 +446,11 @@ export function handleDeleteRecording(ctx: RequestContext): Response {
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
+  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   const recordingId = parseUuid(ctx.params.recordingId ?? '')!;
   const recording = ctx.store.meetings.findRecording(meeting.id, recordingId);
   if (!recording) return errorResponse('not_found', ctx.requestId);
-  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
-  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (
     recording.status === 'starting' ||
     recording.status === 'recording' ||
@@ -461,6 +466,6 @@ export function handleDeleteRecording(ctx: RequestContext): Response {
       if (tokenRec.blobId === recording.blobId) ctx.store.chat.downloadTokens.delete(token);
     }
   }
-  ctx.store.audit(meeting.orgId ?? auth.caller.orgId, 'meeting.recording_deleted', 'meeting', meeting.id);
+  ctx.store.audit(meeting.orgId ?? auth.caller.orgId, 'meeting.recording_deleted', 'meeting_recording', recording.id);
   return noContentResponse(ctx.requestId);
 }
