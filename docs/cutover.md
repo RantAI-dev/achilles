@@ -86,6 +86,8 @@ Subcommands log to stderr.
 | `ACHILLES_LIVEKIT_API_KEY` | server | LiveKit API key for signing join and Twirp JWTs and verifying webhooks. |
 | `ACHILLES_LIVEKIT_API_SECRET` | server | LiveKit API secret (at least 32 bytes) paired with `ACHILLES_LIVEKIT_API_KEY`. |
 | `ACHILLES_LIVEKIT_PUBLIC_URL` | server | WebSocket origin (`ws` or `wss`) returned to browsers for LiveKit. Defaults to `ACHILLES_WEB_ORIGIN` with `ws`/`wss`. |
+| `ACHILLES_LIVEKIT_EGRESS_ENABLED` | server | `true` or `false`. Default `false`. `true` needs a complete media plane (`ACHILLES_LIVEKIT_URL`, `ACHILLES_LIVEKIT_API_KEY`, `ACHILLES_LIVEKIT_API_SECRET`) and S3, or the server refuses to start. It gates only starting a recording and the `meetings.recording` capability. |
+| `ACHILLES_RECORDING_ORG_QUOTA_BYTES` | server | Per-organization recording quota in bytes. Range 1 to 10995116277760. Default 53687091200 (50 GiB). Recordings in `processing` and `ready` count toward it. Empty means the default. |
 | `ACHILLES_S3_PUBLISH_PORT` | compose | Host port published on `127.0.0.1` for local SeaweedFS S3 port 8333. Default 8333. |
 
 ## Local trial

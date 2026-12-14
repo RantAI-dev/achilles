@@ -309,6 +309,7 @@ LiveKit Egress (`livekit/egress`) and Valkey (`valkey/valkey`) are gated behind
 or `false`). Neither service publishes any port. Always set the flag inside `/etc/achilles-staging/staging.env`,
 never as a shell environment variable passed to `install.sh` (on a fresh host, run `install.sh` once
 first to create `staging.env`, then set the flag in `staging.env` and re-run `install.sh`).
+Egress stays off on staging until the web part is deployed.
 
 - **Enable:**
   1. Set `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` in `/etc/achilles-staging/staging.env`.
@@ -341,6 +342,22 @@ first to create `staging.env`, then set the flag in `staging.env` and re-run `in
 - **Rollback guard:** `rollback.sh` refuses to roll back to a commit prior to Egress support while
   `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`. Disable Egress with the steps above first, then run
   `rollback.sh`.
+
+The flag also reaches the server: `compose.yaml` passes `ACHILLES_LIVEKIT_EGRESS_ENABLED` (default
+`false` when unset) to the `server` service, so the server refuses to start when it is `true` without
+a complete media plane and S3. Turning it off stops new recordings from starting and removes the
+`meetings.recording` capability. Recordings that already exist stay listable, playable, downloadable
+and deletable.
+
+`ACHILLES_RECORDING_ORG_QUOTA_BYTES` in `staging.env` sets the per-organization recording quota
+(range 1 to 10995116277760 bytes, default 53687091200). Empty means the default. Recordings in
+`processing` and `ready` count toward the quota.
+
+Download names on the S3 origin (`:8444`): SeaweedFS 3.97 ignores the signed
+`response-content-disposition` query value, so Caddy sets the answer's `Content-Disposition` from
+that value for GET and HEAD requests whose value has the exact form the server signs, only when
+SeaweedFS answers 200 or 206. The request reaches SeaweedFS unchanged, so presigned URLs still
+verify. Other answers keep SeaweedFS's own header or none.
 
 Check it end to end with:
 
