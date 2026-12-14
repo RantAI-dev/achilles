@@ -291,7 +291,11 @@ const ACTIVE_RECORDING_COLS: &str = "\
     ar.started_at AS active_recording_started_at, \
     ar.updated_at AS active_recording_updated_at";
 
-fn active_recording_lateral_join(meeting_alias: &str) -> String {
+fn active_recording_lateral_join(
+    meeting_alias: &str,
+    caller_org_param: &str,
+    caller_user_param: &str,
+) -> String {
     format!(
         "LEFT JOIN LATERAL ( \
              SELECT r.id, r.session_number, r.status, r.started_by, \
@@ -304,6 +308,13 @@ fn active_recording_lateral_join(meeting_alias: &str) -> String {
                AND r.meeting_id = {meeting_alias}id \
                AND r.livekit_room_name = {meeting_alias}livekit_room_name \
                AND r.status IN ('starting', 'recording', 'stopping') \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM meeting_participants mp \
+                   WHERE mp.meeting_id = {meeting_alias}id \
+                     AND mp.participant_org_id = {caller_org_param} \
+                     AND mp.user_id = {caller_user_param} \
+                     AND mp.admission_state = 'rejected' \
+               ) \
              ORDER BY r.created_at DESC, r.id DESC \
              LIMIT 1 \
          ) ar ON true"
@@ -344,16 +355,20 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
 pub(crate) async fn fetch_active_recording_for_meeting(
     pool: &PgPool,
     meeting_id: Uuid,
+    caller_org_id: Uuid,
+    caller_user_id: Uuid,
 ) -> Result<Option<ActiveRecording>, MeetingError> {
     let sql = format!(
         "SELECT {ACTIVE_RECORDING_COLS} \
          FROM meetings m \
          {} \
          WHERE m.id = $1",
-        active_recording_lateral_join("m.")
+        active_recording_lateral_join("m.", "$2", "$3")
     );
     let maybe_row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(meeting_id)
+        .bind(caller_org_id)
+        .bind(caller_user_id)
         .fetch_optional(pool)
         .await?;
     let Some(row) = maybe_row else {
@@ -396,7 +411,7 @@ pub(crate) async fn fetch_meeting_detail(
                ) \
            )",
         derived_end_reason_expr("m."),
-        active_recording_lateral_join("m.")
+        active_recording_lateral_join("m.", "$2", "$3")
     )))
     .bind(meeting_id)
     .bind(caller_org_id)
@@ -491,7 +506,7 @@ pub(crate) async fn list_meetings_page(
          ORDER BY m.created_at DESC, m.id DESC \
          LIMIT $6",
         derived_end_reason_expr("m."),
-        active_recording_lateral_join("m."),
+        active_recording_lateral_join("m.", "$2", "$3"),
         conversation_membership_from("m.conversation_id", Some("$2"), Some("$3"))
     )))
     .bind(perm_ids)
