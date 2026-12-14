@@ -14,6 +14,7 @@ export const WEBHOOK_PATH = "/internal/webhooks/livekit";
 export interface Participant { participantId: string; userId: string; role: string; admissionState: string; isConnected: boolean }
 export interface MeetingDetail {
   id: string; kind: string; status: string; title: string; hostId: string; endReason: string | null;
+  scheduleState?: string | null; expiresAt?: string | null;
   isLocked: boolean; isLobbyEnabled: boolean; isChatEnabled: boolean; participants: Participant[];
 }
 export interface Join { token: string; serverUrl: string; roomName: string; identity: string; expiresAt: string }
