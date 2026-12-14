@@ -1,7 +1,7 @@
 import React from 'react';
-import { LayoutGrid, Search } from 'lucide-react';
+import { LayoutGrid } from 'lucide-react';
 import { RAIL_ITEMS } from '../railItems';
-import type { BarItem } from '../railPrefs';
+import type { ModuleId } from '../../../types/achilles';
 
 const numberFormat = new Intl.NumberFormat('en-US');
 
@@ -26,15 +26,12 @@ export const UnreadCount: React.FC<{ count: number; label: string }> = ({ count,
 
 export const unreadLabel = (label: string, n: number) => (n > 0 ? `${label}, ${numberFormat.format(n)} unread` : label);
 
-export const barItemMeta = (id: BarItem) => (id === 'search' ? { label: 'Search', Icon: Search } : RAIL_ITEMS[id]);
-
 interface PhoneBarPillProps {
-  tabs: BarItem[];
+  tabs: ModuleId[];
   /** The entry lit by the sliding highlight; 'more' when the open app sits in More. */
-  current: BarItem | 'more' | null;
-  getUnread: (id: BarItem) => number;
-  onPick?: (id: BarItem) => void;
-  searchLabel?: string;
+  current: ModuleId | 'more' | null;
+  getUnread: (id: ModuleId) => number;
+  onPick?: (id: ModuleId) => void;
   /** The More button, when some entries do not fit; the caller wraps it in its sheet trigger. */
   more?: (button: React.ReactElement) => React.ReactNode;
   moreUnread?: boolean;
@@ -50,7 +47,7 @@ const pill = (on: boolean) =>
  * The glass pill of the phone's bottom bar. The tab bar and the Bottom bar settings preview draw
  * the same one, so the preview is exactly what the user will get.
  */
-export const PhoneBarPill: React.FC<PhoneBarPillProps> = ({ tabs, current, getUnread, onPick, searchLabel, more, moreUnread }) => {
+export const PhoneBarPill: React.FC<PhoneBarPillProps> = ({ tabs, current, getUnread, onPick, more, moreUnread }) => {
   // One highlight slides between tabs instead of each tab lighting up on its own.
   const slots = tabs.length + (more ? 1 : 0);
   const activeIndex = current === 'more' ? (more ? slots - 1 : -1) : current ? tabs.indexOf(current) : -1;
@@ -75,7 +72,7 @@ export const PhoneBarPill: React.FC<PhoneBarPillProps> = ({ tabs, current, getUn
         />
       )}
       {tabs.map((id) => {
-        const { label, Icon } = barItemMeta(id);
+        const { label, Icon } = RAIL_ITEMS[id];
         const on = current === id;
         const unread = getUnread(id);
         return (
@@ -84,7 +81,7 @@ export const PhoneBarPill: React.FC<PhoneBarPillProps> = ({ tabs, current, getUn
             type="button"
             data-bar-item={id}
             onClick={() => onPick?.(id)}
-            aria-label={id === 'search' ? (searchLabel ?? label) : unreadLabel(label, unread)}
+            aria-label={unreadLabel(label, unread)}
             aria-current={on ? 'page' : undefined}
             className={TAB}
           >

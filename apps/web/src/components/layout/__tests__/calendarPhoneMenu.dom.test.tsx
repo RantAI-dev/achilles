@@ -68,6 +68,6 @@ describe('calendar module menu on a phone', () => {
     mountShell('/calendar');
     const tabs = screen.getByRole('navigation', { name: 'Primary navigation' });
     await userEvent.click(within(tabs).getByRole('button', { name: /^Chat/ }));
-    expect(screen.getByPlaceholderText(/Search conversations/)).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Filter conversations' })).toBeTruthy();
   });
 });

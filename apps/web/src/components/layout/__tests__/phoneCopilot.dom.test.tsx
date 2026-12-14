@@ -10,7 +10,7 @@ import { isTextEntry, usePhoneComposing } from '../phone/usePhoneComposing';
 import { setActiveConversationId } from '../../../modules/chat/state/chatNav';
 
 const originalMatchMedia = window.matchMedia;
-const MODULES = ['home', 'calendar', 'chat', 'mail', 'tasks', 'copilot', 'search'];
+const MODULES = ['home', 'calendar', 'chat', 'mail', 'tasks', 'agents', 'copilot', 'search'];
 
 function setPhone(phone: boolean) {
   window.matchMedia = ((query: string) =>
@@ -46,7 +46,7 @@ function mountShell(path: string, modules = MODULES) {
   );
 }
 
-/** The phone's Copilot button, at the top right of the title bar. */
+/** The Copilot card on top of the Agents page, its entry on a phone besides Home's composer. */
 const phoneCopilot = () => screen.queryByRole('button', { name: 'Open Copilot' });
 
 afterEach(() => {
@@ -68,19 +68,41 @@ function ComposingProbe({ field }: { field: boolean }) {
 const sheet = () => screen.findByRole('region', { name: 'Copilot' });
 
 describe('phone Copilot and Search', () => {
-  it('sits at the top right on every app page on a phone, Home included', () => {
+  it('is on the Agents page on a phone, and not in the top bar of the others', async () => {
     setPhone(true);
-    const { unmount } = mountShell('/home');
-    expect(phoneCopilot()).not.toBeNull();
+    const { unmount } = mountShell('/tasks');
+    expect(phoneCopilot() === null).toBe(true);
     unmount();
-    mountShell('/tasks');
-    expect(phoneCopilot()).not.toBeNull();
+    mountShell('/agents');
+    expect((await screen.findByRole('button', { name: 'Open Copilot' })) !== null).toBe(true);
   });
 
-  it('is not there above the phone width', () => {
+  it('can be asked from Home', async () => {
+    setPhone(true);
+    mountShell('/home');
+    expect((await screen.findByRole('textbox', { name: /ask|prompt/i })) !== null).toBe(true);
+  });
+
+  it('has no card above the phone width, where the top bar carries Copilot', async () => {
     setPhone(false);
-    mountShell('/tasks');
-    expect(phoneCopilot()).toBeNull();
+    mountShell('/agents');
+    await screen.findByRole('textbox', { name: /Search agents/i }, { timeout: 4000 });
+    expect(screen.queryByText('Ask about your work, or have it done') === null).toBe(true);
+  });
+
+  it('leaves no Search button at the top of an open conversation or of compose', async () => {
+    setPhone(true);
+    const topSearch = () => screen.queryByRole('button', { name: /^Search( mail| chats)?$/ });
+    const { unmount } = mountShell('/chat');
+    expect(topSearch() !== null).toBe(true);
+    fireEvent.click((await screen.findAllByText(/David: /, {}, { timeout: 4000 }))[0]);
+    await waitFor(() => expect(topSearch() === null).toBe(true));
+    unmount();
+    act(() => setActiveConversationId(null));
+    mountShell('/mail');
+    await waitFor(() => expect(topSearch() !== null).toBe(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compose' }, { timeout: 4000 }));
+    await waitFor(() => expect(topSearch() === null).toBe(true));
   });
 
   it('stops counting as typing when the focused field is removed, which fires no focusout in WebKit', async () => {
@@ -96,50 +118,27 @@ describe('phone Copilot and Search', () => {
     await waitFor(() => expect(screen.getByRole('status', { name: 'composing' }).textContent).toBe('false'));
   });
 
-  it('opens the sheet on Home itself', async () => {
-    setPhone(true);
-    mountShell('/home');
-    fireEvent.click(phoneCopilot()!);
-    expect((await sheet()) !== null).toBe(true);
-  });
-
   it('closes on browser back, and stays on the page', async () => {
     setPhone(true);
-    mountShell('/tasks');
-    fireEvent.click(phoneCopilot()!);
+    mountShell('/agents');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Copilot' }));
     await sheet();
     // happy-dom has no real history traversal: put the previous entry back and announce it.
     await act(async () => {
-      window.history.replaceState(null, '', '/tasks');
+      window.history.replaceState(null, '', '/agents');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(app.copilotOpen).toBe(false);
-    expect(app.activeModule).toBe('tasks');
+    expect(app.activeModule).toBe('agents');
   });
 
-  it('is out of the way in an open conversation and in compose', async () => {
-    setPhone(true);
-    const { unmount } = mountShell('/chat');
-    expect(phoneCopilot() !== null).toBe(true);
-    const conversation = (await screen.findAllByText(/David: /, {}, { timeout: 4000 }))[0];
-    fireEvent.click(conversation);
-    await waitFor(() => expect(phoneCopilot() === null).toBe(true));
-    unmount();
-    act(() => setActiveConversationId(null));
-    mountShell('/mail');
-    await waitFor(() => expect(phoneCopilot() !== null).toBe(true));
-    fireEvent.click(await screen.findByRole('button', { name: 'Compose' }, { timeout: 4000 }));
-    await waitFor(() => expect(phoneCopilot() === null).toBe(true));
-  });
-
-  it('gives focus back to the Search tab when a search closes', async () => {
+  it('gives focus back to the Search button when a search closes', async () => {
     setPhone(true);
     mountShell('/mail');
     await screen.findByRole('button', { name: 'Compose' }, { timeout: 4000 });
     const search = screen.getByRole('button', { name: 'Search mail' });
     fireEvent.click(search);
     const cancel = await screen.findByRole('button', { name: 'Cancel' });
-    await waitFor(() => expect(search.closest('nav')!.hidden).toBe(true));
     fireEvent.click(cancel);
     await waitFor(() => expect(document.activeElement === search).toBe(true));
   });
@@ -156,8 +155,8 @@ describe('phone Copilot and Search', () => {
 
   it('moves focus into the sheet', async () => {
     setPhone(true);
-    mountShell('/tasks');
-    const button = phoneCopilot()!;
+    mountShell('/agents');
+    const button = await screen.findByRole('button', { name: 'Open Copilot' });
     expect(button.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(button);
     const panel = await sheet();

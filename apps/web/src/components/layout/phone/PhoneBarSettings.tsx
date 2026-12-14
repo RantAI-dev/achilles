@@ -3,15 +3,16 @@ import { GripVertical, LayoutGrid, RotateCcw } from 'lucide-react';
 import { MotionConfig, Reorder, useDragControls } from 'motion/react';
 import { useAchilles } from '../../../store/AchillesContext';
 import { Switch } from '../../ui/switch';
-import type { BarItem } from '../railPrefs';
+import type { ModuleId } from '../../../types/achilles';
+import { RAIL_ITEMS } from '../railItems';
 import { useAppUnread } from '../useAppUnread';
-import { barItemMeta, PhoneBarPill, UnreadCount } from './PhoneBarPill';
+import { PhoneBarPill, UnreadCount } from './PhoneBarPill';
 import { BAR_SIZES } from './phoneBarPrefs';
 import { PhonePage } from './PhonePage';
 import { useMyPhoneBar } from './useMyPhoneBar';
 
 const Row: React.FC<{
-  id: BarItem;
+  id: ModuleId;
   shown: boolean;
   /** The only entry still shown: switching it off would leave an empty bar. */
   last: boolean;
@@ -25,7 +26,7 @@ const Row: React.FC<{
   onMove: (delta: number) => void;
 }> = ({ id, shown, last, lastOnBar, unread, hintId, onShow, onOpen, onMove }) => {
   const controls = useDragControls();
-  const { label, Icon } = barItemMeta(id);
+  const { label, Icon } = RAIL_ITEMS[id];
   return (
     <Reorder.Item
       value={id}
@@ -58,7 +59,6 @@ const Row: React.FC<{
       >
         <Icon className={`h-5 w-5 shrink-0 ${shown ? 'text-fg-2' : 'text-fg-3'}`} />
         <span className={`truncate ${shown ? '' : 'text-fg-2'}`}>{label}</span>
-        {id === 'search' && <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[12px] font-normal text-fg-2">Phone only</span>}
         {!shown && <UnreadCount count={unread} label="unread" />}
       </button>
       <Switch
@@ -87,13 +87,12 @@ export const PhoneBarSettings: React.FC<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** A tap on an entry's name opens it, so a hidden app stays one tap away. */
-  onOpenEntry: (id: BarItem) => void;
+  onOpenEntry: (id: ModuleId) => void;
   openerRef: React.RefObject<HTMLElement | null>;
 }> = ({ open, onOpenChange, onOpenEntry, openerRef }) => {
   const { appMode, activeModule } = useAchilles();
   const bar = useMyPhoneBar();
-  const getAppUnread = useAppUnread();
-  const getUnread = (id: BarItem) => (id === 'search' ? 0 : getAppUnread(id));
+  const getUnread = useAppUnread();
   const current = appMode === 'prototype' ? activeModule : null;
   const lastOnBar = bar.overflow.length > 0 ? bar.tabs.at(-1) : undefined;
   const sizeIndex = (BAR_SIZES as readonly number[]).indexOf(bar.barSize);
@@ -102,13 +101,13 @@ export const PhoneBarSettings: React.FC<{
   const listRef = useRef<HTMLUListElement>(null);
   const [announcement, setAnnouncement] = useState('');
   // Moving a row re-inserts it, which drops focus from its grip.
-  const movedRef = useRef<BarItem | null>(null);
+  const movedRef = useRef<ModuleId | null>(null);
   useLayoutEffect(() => {
     const id = movedRef.current;
     movedRef.current = null;
     if (id) listRef.current?.querySelector<HTMLElement>(`[data-bar-grip="${id}"]`)?.focus();
   });
-  const move = (id: BarItem, delta: number) => {
+  const move = (id: ModuleId, delta: number) => {
     const from = bar.order.indexOf(id);
     const to = from + delta;
     if (to < 0 || to >= bar.order.length) return;
@@ -117,7 +116,7 @@ export const PhoneBarSettings: React.FC<{
     next.splice(to, 0, id);
     movedRef.current = id;
     bar.setOrder(next);
-    setAnnouncement(`${barItemMeta(id).label} moved to position ${to + 1} of ${next.length}`);
+    setAnnouncement(`${RAIL_ITEMS[id].label} moved to position ${to + 1} of ${next.length}`);
   };
 
   return (
