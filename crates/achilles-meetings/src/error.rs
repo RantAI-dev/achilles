@@ -10,6 +10,8 @@ use crate::media::MediaError;
 
 const MEDIA_UNAVAILABLE_RETRY_AFTER_SECS: u64 = 60;
 const RECORDING_BUSY_RETRY_AFTER_SECS: u64 = 60;
+const RECORDING_MEETING_NOT_LIVE_MESSAGE: &str =
+    "This meeting is not running. Join it before you record.";
 
 /// Every failure returned by [`crate::MeetingService`], webhook handling, or seeding.
 #[derive(Debug, Error)]
@@ -38,6 +40,9 @@ pub enum MeetingError {
     /// The meeting is idle and not currently running.
     #[error("meeting not live")]
     MeetingNotLive,
+    /// A recording was requested on a meeting that is not running.
+    #[error("meeting not live for recording")]
+    MeetingNotLiveForRecording,
     /// The host disabled chat in this meeting.
     #[error("meeting chat disabled")]
     MeetingChatDisabled,
@@ -120,6 +125,8 @@ impl From<MeetingError> for ApiError {
             MeetingError::MeetingNotAdmitted => Self::new(ErrorCode::MeetingNotAdmitted),
             MeetingError::MeetingRejected => Self::new(ErrorCode::MeetingRejected),
             MeetingError::MeetingNotLive => Self::new(ErrorCode::MeetingNotLive),
+            MeetingError::MeetingNotLiveForRecording => Self::new(ErrorCode::MeetingNotLive)
+                .with_message(RECORDING_MEETING_NOT_LIVE_MESSAGE),
             MeetingError::MeetingChatDisabled => Self::new(ErrorCode::MeetingChatDisabled),
             MeetingError::CallAlreadyAnswered => Self::new(ErrorCode::CallAlreadyAnswered),
             MeetingError::CallNotRinging => Self::new(ErrorCode::CallNotRinging),
@@ -324,5 +331,24 @@ mod tests {
         assert_eq!(busy.code(), ErrorCode::RecordingBusy);
         assert_eq!(busy.status(), 503);
         assert_eq!(busy.retry_after(), Some(60));
+    }
+
+    #[test]
+    fn recording_not_live_overrides_message_but_chat_keeps_default() {
+        let recording = ApiError::from(MeetingError::MeetingNotLiveForRecording);
+        assert_eq!(recording.code(), ErrorCode::MeetingNotLive);
+        assert_eq!(recording.status(), 409);
+        assert_eq!(
+            recording.public_message(),
+            "This meeting is not running. Join it before you record."
+        );
+
+        let chat = ApiError::from(MeetingError::MeetingNotLive);
+        assert_eq!(chat.code(), ErrorCode::MeetingNotLive);
+        assert_eq!(chat.status(), 409);
+        assert_eq!(
+            chat.public_message(),
+            "This meeting is not running. Join it to start the chat."
+        );
     }
 }
