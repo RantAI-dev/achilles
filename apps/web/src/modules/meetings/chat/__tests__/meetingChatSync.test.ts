@@ -4,9 +4,9 @@ import type { MeetingMessage, MeetingMessagePage } from '../../../../api/clients
 import { ApiError } from '../../../../api/errors';
 import type { Transport, TransportRequest } from '../../../../api/http';
 import type { WsState, WsTransport } from '../../../../api/ws';
+import { meetingChatKey } from '../meetingChatLogCache';
 import {
   createMeetingChatSync,
-  meetingChatKey,
   type MeetingChatTimers,
 } from '../meetingChatSync';
 

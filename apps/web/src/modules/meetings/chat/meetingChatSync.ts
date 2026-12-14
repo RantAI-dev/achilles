@@ -6,12 +6,9 @@ import {
 } from '../../../api/clients/meetings';
 import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
-import { meetingQueryClient } from '../../../api/queries/meetingKeys';
 import type { WsTransport } from '../../../api/ws';
-import { registerStoreReset } from '../../../store/resetRegistry';
 import {
   advanceLoadedSeq,
-  emptyMessageLog,
   mergeDedupeAndSort,
   mergeOlder,
 } from '../../chat/state/messageLog';
@@ -33,6 +30,7 @@ import {
   type MeetingMessageLog,
   type MeetingPendingMessage,
 } from './meetingChatSendQueue';
+import { createMeetingChatLogCache, EMPTY_MEETING_LOG } from './meetingChatLogCache';
 
 export { parseMeetingMessageCreatedFrame };
 export type { MeetingChatTimers, MeetingChatUnsent, MeetingMessageLog, MeetingPendingMessage };
@@ -84,15 +82,6 @@ export interface MeetingChatSync {
   idle(): Promise<void>;
 }
 
-const EMPTY_MEETING_LOG: MeetingMessageLog = emptyMessageLog<MeetingMessage, MeetingPendingMessage>();
-
-export const meetingChatKey = (epoch: number, meetingId: string) =>
-  ['meeting-chat', epoch, meetingId] as const;
-
-registerStoreReset(() => {
-  meetingQueryClient.removeQueries({ predicate: (q) => q.queryKey[0] === 'meeting-chat' });
-});
-
 function isReadableAdmission(admissionState: AdmissionState | undefined): boolean {
   return admissionState !== 'rejected' && admissionState !== null;
 }
@@ -113,11 +102,11 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     onRefreshDetail,
   } = deps;
 
-  const queryKey = meetingChatKey(epoch, meetingId);
-
-  // The log is written with setQueryData and has no query observer; the default gcTime would
-  // collect it five minutes after the last write while the meeting is still open.
-  queryClient.setQueryDefaults(['meeting-chat'], { gcTime: Infinity });
+  const { getLog, updateLog, dropConfirmed, subscribeCacheEvents } = createMeetingChatLogCache({
+    queryClient,
+    epoch,
+    meetingId,
+  });
 
   let stopped = false;
   let started = false;
@@ -160,17 +149,6 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     return new Promise((resolve) => {
       idleWaiters.push(resolve);
     });
-  }
-
-  function getLog(): MeetingMessageLog | undefined {
-    return queryClient.getQueryData<MeetingMessageLog>(queryKey);
-  }
-
-  function updateLog(updater: (prev: MeetingMessageLog) => MeetingMessageLog): MeetingMessageLog {
-    const current = getLog() ?? EMPTY_MEETING_LOG;
-    const next = updater(current);
-    queryClient.setQueryData<MeetingMessageLog>(queryKey, next);
-    return next;
   }
 
   function notifyListeners(): void {
@@ -230,17 +208,6 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     isLoadingOlder = false;
   }
 
-  function dropConfirmedLog(): void {
-    updateLog((prev) => ({
-      ...prev,
-      messages: [],
-      loadedSeq: 0,
-      olderCursor: null,
-      hasOlder: false,
-      loaded: false,
-    }));
-  }
-
   function handle404(): void {
     blockedBy404 = true;
     generation += 1;
@@ -249,7 +216,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     olderFailed = false;
     lastLive = null;
     loadStatus = 'error';
-    dropConfirmedLog();
+    dropConfirmed();
     notifyListeners();
     onRefreshDetail?.();
   }
@@ -491,7 +458,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     cancelSleeps();
     olderFailed = false;
     lastLive = null;
-    dropConfirmedLog();
+    dropConfirmed();
 
     if (!isReadableAdmission(next)) {
       loadStatus = 'ready';
@@ -516,19 +483,11 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       unsubResync = ws.onResync(handleResync);
     }
     if (unsubCache === null) {
-      unsubCache = queryClient.getQueryCache().subscribe((event) => {
-        if (
-          event.query.queryKey[0] === 'meeting-chat' &&
-          event.query.queryKey[1] === epoch &&
-          event.query.queryKey[2] === meetingId
-        ) {
-          notifyListeners();
-        }
-      });
+      unsubCache = subscribeCacheEvents(notifyListeners);
     }
 
     if (initialAdmissionState !== undefined && !isReadableAdmission(initialAdmissionState)) {
-      dropConfirmedLog();
+      dropConfirmed();
       loadStatus = 'ready';
       notifyListeners();
       return;
@@ -566,7 +525,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     if (stopped || !blockedBy404) return;
     blockedBy404 = false;
     if (!isReadableAdmission(admissionState)) {
-      dropConfirmedLog();
+      dropConfirmed();
       loadStatus = 'ready';
       notifyListeners();
       return;
