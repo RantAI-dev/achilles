@@ -1,6 +1,7 @@
 //! Shared blob storage (docs/ARCHITECTURE.md §4.3, §6.3): the `blobs` table, AWS SigV4 signing and
 //! the S3 client. Chat attachments use it in W1; Track E reuses it for raw `.eml` files.
 
+mod egress_gc;
 mod error;
 mod reclaim;
 mod service;
@@ -9,6 +10,11 @@ pub mod sniff;
 mod store;
 mod validation;
 
+pub use egress_gc::{
+    ActiveEgressKeys, EGRESS_GC_INTERVAL, EGRESS_GC_MIN_AGE, EGRESS_PREFIX, EgressGcConfig,
+    EgressGcDeps, EgressGcReport, NoActiveEgressKeys, run_egress_gc_loop, run_egress_gc_once,
+    run_egress_gc_once_with_config,
+};
 pub use error::BlobError;
 pub use reclaim::{
     BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, register_job_handlers,

@@ -29,6 +29,7 @@ mod server_object;
 #[path = "service/trusted_write.rs"]
 mod trusted_write;
 
+pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
     MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_STREAM_TIMEOUT, VerifiedServerObject,
 };
