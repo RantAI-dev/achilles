@@ -109,6 +109,36 @@ describe('CallFullView', () => {
     expect(props.onMinimize.calls.length).toBe(1);
   });
 
+  it('shows no Open chat button when there is no chat to open', () => {
+    mountFull();
+    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+  });
+
+  it('opens the chat from its header, minimizing the call first', () => {
+    const order: string[] = [];
+    mountFull({
+      onMinimize: () => order.push('minimize'),
+      onOpenChat: () => order.push('open'),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open chat' }));
+    expect(order).toEqual(['minimize', 'open']);
+    expect(exited).toBe(0);
+  });
+
+  it('leaves browser fullscreen when it opens the chat from the expanded view', async () => {
+    const order: string[] = [];
+    mountFull({
+      onMinimize: () => order.push('minimize'),
+      onOpenChat: () => order.push('open'),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Enter full screen' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open chat' }));
+    await waitFor(() => expect(exited).toBe(1));
+    expect(order).toEqual(['minimize', 'open']);
+  });
+
   it('hides the fullscreen button where the browser cannot do fullscreen', () => {
     Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true });
     mountFull();

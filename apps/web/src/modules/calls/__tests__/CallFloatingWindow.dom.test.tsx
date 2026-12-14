@@ -51,6 +51,17 @@ describe('CallFloatingWindow', () => {
     expect(props.onExpand.calls.length).toBe(1);
   });
 
+  it('opens the chat from its header, next to Expand', () => {
+    const { props } = mountWindow({ onOpenChat: recorder() });
+    fireEvent.click(screen.getByRole('button', { name: 'Open chat' }));
+    expect(props.onOpenChat?.calls.length).toBe(1);
+  });
+
+  it('shows no Open chat button when there is no chat to open', () => {
+    mountWindow();
+    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+  });
+
   it('moves to the neighbouring corner with the arrow keys on the move handle', () => {
     const { props } = mountWindow({ corner: 'br' });
     const handle = screen.getByRole('button', { name: 'Move call window' });
