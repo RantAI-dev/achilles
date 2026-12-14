@@ -78,8 +78,9 @@ export function useMeetingSession(
   const meetingRef = useRef(meeting);
   const epochRef = useRef(sessionEpoch);
   const joinPrefsRef = useRef({ micOn: true, cameraOn: true });
-  // True once a fresh detail (or a refused join) has shown this person as rejected. Guards the
-  // readmission offer below against a stale pre-kick detail that still says admitted.
+  // True once the detail has shown this person as rejected on the current turned-away page.
+  // Guards the readmission offer below against a stale detail that still says admitted. A refused
+  // join does not set it: the cached detail can be older than that answer.
   const sawRejectedRef = useRef(false);
 
   activeIdRef.current = meeting?.id;
@@ -265,9 +266,6 @@ export function useMeetingSession(
         if (isApiError(err)) {
           const mapped = mapJoinErrorToPhase(err.code);
           if (mapped) {
-            // A meeting_rejected answer proves the server holds this person as rejected,
-            // even if the cached detail has not caught up yet.
-            if (mapped === 'not_admitted') sawRejectedRef.current = true;
             setPhase(mapped);
             return;
           }
@@ -299,6 +297,7 @@ export function useMeetingSession(
       phase !== 'not_admitted' &&
       phase !== 'removed'
     ) {
+      sawRejectedRef.current = false;
       return;
     }
     if (!meeting) return;
@@ -348,7 +347,6 @@ export function useMeetingSession(
           if (isApiError(err)) {
             const mapped = mapJoinErrorToPhase(err.code);
             if (mapped) {
-              if (mapped === 'not_admitted') sawRejectedRef.current = true;
               setPhase(mapped);
               return;
             }

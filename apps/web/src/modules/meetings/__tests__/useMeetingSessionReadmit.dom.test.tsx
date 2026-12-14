@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
@@ -24,6 +24,9 @@ function Probe({ meeting }: { meeting: MeetingDetail }) {
       <span data-testid="phase">{state.phase}</span>
       <button type="button" onClick={() => void state.join()}>
         Join now
+      </button>
+      <button type="button" onClick={state.resetPhase}>
+        Back
       </button>
     </div>
   );
@@ -165,6 +168,17 @@ function phaseIs(expected: string) {
   return () => expect(screen.getByTestId('phase').textContent).toBe(expected);
 }
 
+/** Drives the snapshot change a real session reports on a kick. */
+function endAsRemoved(session: FakeSession | null): void {
+  expect(session).not.toBeNull();
+  const inner = session as unknown as {
+    snapshot: MediaSessionSnapshot;
+    listeners: Set<() => void>;
+  };
+  inner.snapshot = { ...inner.snapshot, connection: 'disconnected', disconnectReason: 'removed' };
+  for (const listener of [...inner.listeners]) listener();
+}
+
 afterEach(cleanup);
 
 describe('useMeetingSession letting a turned-away person back in', () => {
@@ -232,24 +246,62 @@ describe('useMeetingSession letting a turned-away person back in', () => {
     // ends as removed (the order the roster frame and the disconnect arrive in).
     const kicked = await hostActionAndDetail(demo, h.runtime, h.meetingId, 'kick');
     h.rerenderWith(kicked);
-    const session = h.session();
-    expect(session).not.toBeNull();
-    // Drive the same snapshot change a real session reports on a kick.
-    (session as unknown as { snapshot: MediaSessionSnapshot }).snapshot = {
-      ...(session as unknown as { snapshot: MediaSessionSnapshot }).snapshot,
-      connection: 'disconnected',
-      disconnectReason: 'removed',
-    };
-    const listeners = (
-      session as unknown as { listeners: Set<() => void> }
-    ).listeners;
-    for (const listener of [...listeners]) listener();
+    endAsRemoved(h.session());
     await waitFor(phaseIs('removed'));
 
     const admitted = await hostActionAndDetail(demo, h.runtime, h.meetingId, 'admit');
     h.rerenderWith(admitted);
     await waitFor(phaseIs('idle'));
     expect(h.connectCalls()).toBe(1);
+  }, 15000);
+
+  it('a refused join keeps the not-admitted view while the detail is still the old one', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const h = await mountJordan(demo, {
+      title: 'Stale refusal',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+      isLobbyEnabled: true,
+    });
+    // The host denies Jordan, but his page still holds the detail from before.
+    const denied = await hostActionAndDetail(demo, h.runtime, h.meetingId, 'deny');
+    await user.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(phaseIs('not_admitted'));
+    h.rerenderWith(denied);
+    phaseIs('not_admitted')();
+
+    h.rerenderWith(await hostActionAndDetail(demo, h.runtime, h.meetingId, 'admit'));
+    await waitFor(phaseIs('idle'));
+  }, 15000);
+
+  it('a second removal still shows the removed view while the detail says admitted', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const h = await mountJordan(demo, {
+      title: 'Removed twice',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+      isLobbyEnabled: false,
+    });
+    await user.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(phaseIs('connected'));
+    h.rerenderWith(await hostActionAndDetail(demo, h.runtime, h.meetingId, 'kick'));
+    endAsRemoved(h.session());
+    await waitFor(phaseIs('removed'));
+
+    // Jordan leaves the removed view himself, and only then does the host let him in.
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(phaseIs('idle'));
+    h.rerenderWith(await hostActionAndDetail(demo, h.runtime, h.meetingId, 'admit'));
+    await user.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(phaseIs('connected'));
+
+    // Settle the effects first: a wrong offer replaces the removed view right after it shows.
+    await act(async () => {
+      endAsRemoved(h.session());
+    });
+    phaseIs('removed')();
   }, 15000);
 });
 
