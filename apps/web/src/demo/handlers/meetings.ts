@@ -63,6 +63,7 @@ export function toMeetingResponse(m: MeetingRecord, store: DemoStore): MeetingRe
     endReason: derivedEndReason(m),
     scheduleState,
     expiresAt,
+    activeRecording: null,
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };
@@ -524,6 +525,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     roomName: meeting.livekitRoomName,
     identity: participant.id,
     expiresAt: new Date(signed.expiresAtSecs * 1000).toISOString(),
+    activeRecording: null,
   };
   return jsonResponse(response, 200, ctx.requestId);
 }

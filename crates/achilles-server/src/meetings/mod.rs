@@ -4,6 +4,7 @@ mod handlers;
 mod invite;
 mod leftover;
 mod messages;
+mod recordings;
 mod types;
 pub(crate) mod webhook;
 
@@ -201,6 +202,18 @@ impl MeetingsState {
         self.media.is_some()
     }
 
+    pub(crate) fn recording_egress_enabled(&self) -> bool {
+        self.recording.config.egress_enabled
+    }
+
+    pub(crate) fn has_recording_egress(&self) -> bool {
+        self.recording.egress.is_some()
+    }
+
+    pub(crate) fn recording_blobs(&self) -> Option<&Arc<BlobService>> {
+        self.recording.blobs.as_ref()
+    }
+
     pub(crate) fn service(&self) -> MeetingService {
         let service = MeetingService::new(
             self.pool.clone(),
@@ -238,10 +251,14 @@ impl FromRequestParts<MeetingsState> for MeetingsCaller {
     }
 }
 
-pub(crate) fn media_unavailable_error() -> ApiError {
+pub(crate) fn unavailable_error(cause: &'static str) -> ApiError {
     ApiError::new(ErrorCode::Unavailable)
         .with_retry_after(MEDIA_UNAVAILABLE_RETRY_AFTER_SECS)
-        .with_cause("media plane is not configured")
+        .with_cause(cause)
+}
+
+pub(crate) fn media_unavailable_error() -> ApiError {
+    unavailable_error("media plane is not configured")
 }
 
 /// All `/v1/meetings*` routes with a 64 KiB body limit.
@@ -252,7 +269,9 @@ pub(crate) fn router() -> Router<MeetingsState> {
 /// OpenAPI paths and schemas for meetings endpoints.
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
-    handlers::MeetingsDoc::openapi()
+    let mut doc = handlers::MeetingsDoc::openapi();
+    doc.merge(recordings::RecordingsDoc::openapi());
+    doc
 }
 
 #[cfg(test)]
