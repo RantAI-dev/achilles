@@ -358,7 +358,7 @@ Recordings that already exist stay listable, playable, downloadable and deletabl
 
 Download names on the S3 origin (`:8444`): SeaweedFS 3.97 ignores the signed
 `response-content-disposition` query value, so Caddy sets the answer's `Content-Disposition` from
-that value for GET and HEAD requests whose value has the exact form the server signs, only when
+that value for GET and HEAD requests whose value has the shape the server signs, only when
 SeaweedFS answers 200 or 206. The request reaches SeaweedFS unchanged, so presigned URLs still
 verify. Other answers keep SeaweedFS's own header or none.
 
