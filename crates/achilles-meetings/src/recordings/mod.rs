@@ -17,8 +17,7 @@ pub use service::{RecordingService, RecordingWakes};
 pub(crate) use transitions::stop_active_recording_in_tx;
 pub use types::{MeetingRecording, RecordingEndReason, RecordingStatus};
 
-/// Test-only wrappers exposing `pub(crate)` transition and access functions to integration tests
-/// until slices 3 and 4 wire the service, webhook, reconcile, and hash worker callers.
+/// Test-only wrappers exposing `pub(crate)` transition and access functions to integration tests.
 #[doc(hidden)]
 pub mod for_test {
     use sqlx::PgConnection;

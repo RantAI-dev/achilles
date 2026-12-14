@@ -1,4 +1,4 @@
-//! The `MediaPlane` port (docs/ARCHITECTURE.md §4.7). Recording joins it in W3-9.
+//! The `MediaPlane` port (docs/ARCHITECTURE.md §4.7). Recording has its own port, `egress.rs`.
 
 use std::future::Future;
 use std::pin::Pin;
