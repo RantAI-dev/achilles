@@ -17,6 +17,11 @@ export function detailPollMs(
 ): number | false {
   if (phase === 'waiting') return detailPollConfig.fastMs;
   if (!detail || detail.status === 'ended') return false;
+  // A turned-away or removed page polls so a later admission offers Join without a reload,
+  // even when no roster frame arrives.
+  if (phase === 'declined' || phase === 'not_admitted' || phase === 'removed') {
+    return detailPollConfig.fastMs;
+  }
   if (isHost && detail.isLobbyEnabled) return detailPollConfig.fastMs;
   if (isHost && detail.status === 'live') return detailPollConfig.slowMs;
   if (phase === 'connected') return detailPollConfig.slowMs;
