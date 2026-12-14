@@ -44,7 +44,11 @@ export function mergeSoftVerifiedLog(
 
   const keepsSessionN = dedupedPage.some((m) => m.sessionNumber === maxSession);
   const minPageSeq = dedupedPage.length > 0 ? dedupedPage[0].seq : 0;
-  const olderKept = prev.messages.filter((m) => m.seq < minPageSeq);
+  // The page only proves the sessions it holds, so older messages of other sessions are dropped.
+  const pageSessions = new Set(dedupedPage.map((m) => m.sessionNumber));
+  const belowPage = prev.messages.filter((m) => m.seq < minPageSeq);
+  const olderKept = belowPage.filter((m) => pageSessions.has(m.sessionNumber));
+  const droppedOlder = olderKept.length !== belowPage.length;
   // A page that is the whole history needs nothing from the old log, and one that starts beyond it
   // leaves messages in between that nobody would load.
   const joins = page.nextCursor !== null && minPageSeq <= prev.loadedSeq + 1;
@@ -53,8 +57,9 @@ export function mergeSoftVerifiedLog(
       ...marked,
       messages: mergeDedupeAndSort(olderKept, dedupedPage),
       loadedSeq: maxPageSeq,
-      olderCursor: prev.olderCursor,
-      hasOlder: prev.hasOlder,
+      // Dropped older messages may leave a gap only the page cursor can walk back over.
+      olderCursor: droppedOlder ? page.nextCursor : prev.olderCursor,
+      hasOlder: droppedOlder ? true : prev.hasOlder,
       loaded: true,
     };
   }
