@@ -579,3 +579,280 @@ async fn server_object_maps_store_timeouts_and_honors_total_budget() {
 
     f.finish().await;
 }
+
+fn response_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+fn decode_chunked_body(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    loop {
+        let line_end = rest
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .expect("chunk size line");
+        let size_str = std::str::from_utf8(&rest[..line_end]).expect("chunk size is ASCII");
+        let size = usize::from_str_radix(size_str.trim(), 16).expect("chunk size parses");
+        rest = &rest[line_end + 2..];
+        if size == 0 {
+            break;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+    out
+}
+
+fn parse_http_response(raw: &[u8]) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("HTTP response headers");
+    let head = std::str::from_utf8(&raw[..header_end]).expect("HTTP response head is ASCII");
+    let mut lines = head.split("\r\n");
+    let status: u16 = lines
+        .next()
+        .expect("status line")
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("status code parses");
+    let mut headers = Vec::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.trim().to_owned(), value.trim().to_owned()));
+        }
+    }
+    let body = &raw[header_end + 4..];
+    if response_header(&headers, "transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    {
+        return (status, headers, decode_chunked_body(body));
+    }
+    (status, headers, body.to_vec())
+}
+
+/// Real HTTP/1.1 GET with a `Range` header against a presigned URL. The test endpoint is
+/// plain HTTP, so a raw socket is enough and proves SeaweedFS serves the presigned range.
+async fn http_get_with_range(url: &str, range: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let rest = url
+        .strip_prefix("http://")
+        .expect("presigned URL must use http in this test");
+    let (host, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    let mut stream = TcpStream::connect(host)
+        .await
+        .expect("connect to SeaweedFS");
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nRange: {range}\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut raw = Vec::new();
+    tokio::time::timeout(Duration::from_secs(30), stream.read_to_end(&mut raw))
+        .await
+        .expect("SeaweedFS response must complete")
+        .unwrap();
+    parse_http_response(&raw)
+}
+
+#[tokio::test]
+async fn server_object_round_trips_through_real_seaweedfs_s3() {
+    // Same TEST_S3_* gate as the room-photo test in seed_dev_chat_pg.rs: skip locally
+    // when unset, but never skip silently in CI.
+    let missing: Vec<&str> = [
+        "TEST_S3_ENDPOINT",
+        "TEST_S3_BUCKET",
+        "TEST_S3_ACCESS_KEY_ID",
+        "TEST_S3_SECRET_ACCESS_KEY",
+    ]
+    .iter()
+    .copied()
+    .filter(|name| std::env::var(name).map_or(true, |v| v.is_empty()))
+    .collect();
+    if !missing.is_empty() {
+        let ci = std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "false");
+        if ci {
+            panic!(
+                "{} must be set for the SeaweedFS server-object test; run scripts/check.sh --part contract",
+                missing.join(", ")
+            );
+        }
+        eprintln!(
+            "skipping server_object_round_trips_through_real_seaweedfs_s3: missing {}",
+            missing.join(", ")
+        );
+        return;
+    }
+    let env_var = |name: &str| std::env::var(name).expect("checked present above");
+    let endpoint = env_var("TEST_S3_ENDPOINT");
+    let cfg = S3Config {
+        endpoint: endpoint.clone(),
+        public_endpoint: endpoint,
+        bucket: env_var("TEST_S3_BUCKET"),
+        region: "us-east-1".to_owned(),
+        access_key_id: env_var("TEST_S3_ACCESS_KEY_ID"),
+        secret_access_key: env_var("TEST_S3_SECRET_ACCESS_KEY"),
+        timeout: Duration::from_secs(30),
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    };
+
+    let db = TestDb::new().await;
+    let org_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(org_id)
+        .bind("Seaweed Org")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let viewer_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, 'Viewer', '$argon2id$v=19$m=19456,t=2,p=1$fake$fake', 'active')",
+    )
+    .bind(viewer_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)")
+        .bind(Uuid::now_v7())
+        .bind(org_id)
+        .bind(viewer_id)
+        .bind("member")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let viewer = caller(org_id, viewer_id, false);
+
+    let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
+    let store: Arc<dyn ObjectStore> = Arc::new(S3ObjectStore::new(&cfg).unwrap());
+    let service = BlobService::new(db.pool.clone(), perm, Arc::clone(&store), cfg);
+
+    // 4 KiB with a valid ftypisom header and distinct non-zero bytes after it, so the
+    // 64-byte range body below cannot match by accident.
+    let mut payload = vec![0u8; 4096];
+    for (i, byte) in payload.iter_mut().enumerate() {
+        *byte = ((i % 251) + 1) as u8;
+    }
+    payload[0..4].copy_from_slice(&[0, 0, 0, 0x18]);
+    payload[4..8].copy_from_slice(b"ftyp");
+    payload[8..12].copy_from_slice(b"isom");
+    payload[12..16].copy_from_slice(&[0, 0, 0, 0]);
+
+    let rec_id = Uuid::now_v7();
+    let key = format!("egress/{org_id}/{rec_id}.mp4");
+    store
+        .put(&key, bytes::Bytes::from(payload.clone()), "video/mp4")
+        .await
+        .unwrap();
+
+    // 1. A key SeaweedFS has never seen is NotFound, never Upstream.
+    let missing_key = format!("egress/{org_id}/missing-{}.mp4", Uuid::now_v7());
+    let missing_err = service
+        .verify_server_object(&missing_key, "video/mp4", MAX_SERVER_OBJECT_BYTES)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(missing_err, BlobError::NotFound),
+        "{missing_err:?}"
+    );
+
+    // 2. Registration records the exact size and digest with no permission tuples.
+    let blob = service
+        .register_server_object(
+            org_id,
+            &key,
+            "Q4 \"Board\" résumé (1).mp4",
+            "video/mp4",
+            MAX_SERVER_OBJECT_BYTES,
+        )
+        .await
+        .unwrap();
+    assert_eq!(blob.size_bytes, payload.len() as i64);
+    assert_eq!(blob.sha256, hex::encode(Sha256::digest(&payload)));
+    assert_eq!(blob.status, BlobStatus::Ready);
+    let tuple_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM permission_tuples WHERE object_type = 'blob' AND object_id = $1",
+    )
+    .bind(blob.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(tuple_count, 0);
+
+    // 3 and 4. Real range GETs against both presigned dispositions. BlobService mints the
+    // exact response-content-disposition override, but SeaweedFS ignores that query
+    // parameter and serves `inline; filename="<key basename>"` for both modes.
+    let expected_served = format!("inline; filename=\"{rec_id}.mp4\"");
+    for (disposition, expected_override) in [
+        (
+            ContentDisposition::Inline,
+            "inline; filename=\"Q4 _Board_ r_sum_ _1_.mp4\"; filename*=UTF-8''Q4%20%22Board%22%20r%C3%A9sum%C3%A9%20%281%29.mp4",
+        ),
+        (
+            ContentDisposition::Attachment,
+            "attachment; filename=\"Q4 _Board_ r_sum_ _1_.mp4\"; filename*=UTF-8''Q4%20%22Board%22%20r%C3%A9sum%C3%A9%20%281%29.mp4",
+        ),
+    ] {
+        let issued = service
+            .download_with_disposition(&viewer, org_id, blob.id, disposition)
+            .await
+            .unwrap();
+        let (_, query) = parse_query_params(&issued.download.url);
+        assert_eq!(
+            query
+                .get("response-content-disposition")
+                .map(String::as_str),
+            Some(expected_override)
+        );
+        let (status, headers, body) = http_get_with_range(&issued.download.url, "bytes=0-63").await;
+        assert_eq!(status, 206, "range GET must be Partial Content");
+        let content_type = response_header(&headers, "content-type").unwrap_or_default();
+        assert!(
+            content_type.starts_with("video/mp4"),
+            "Content-Type: {content_type}"
+        );
+        let content_range = response_header(&headers, "content-range").unwrap_or_default();
+        assert!(
+            content_range.starts_with("bytes 0-63/"),
+            "Content-Range: {content_range}"
+        );
+        assert_eq!(
+            response_header(&headers, "content-disposition"),
+            Some(expected_served.as_str())
+        );
+        assert_eq!(body.as_slice(), &payload[..64]);
+    }
+
+    // 5. Listing the prefix finds the object with its real size and timestamp.
+    let page = store
+        .list_prefix(&format!("egress/{org_id}/"), None)
+        .await
+        .unwrap();
+    let listed = page
+        .objects
+        .iter()
+        .find(|object| object.key == key)
+        .expect("SeaweedFS list must contain the uploaded key");
+    assert_eq!(listed.size, payload.len() as u64);
+    assert!(
+        listed.last_modified_ms > 0,
+        "last_modified_ms must be positive, got {}",
+        listed.last_modified_ms
+    );
+
+    // 6. Cleanup from SeaweedFS, and deleting again is still Ok.
+    service.delete_server_object(&key).await.unwrap();
+    service.delete_server_object(&key).await.unwrap();
+
+    // 7. Release the per-test database.
+    db.finish().await;
+}
