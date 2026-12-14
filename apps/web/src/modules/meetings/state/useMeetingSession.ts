@@ -17,6 +17,7 @@ import {
   disableLocalSessionTracks, evaluateConnectedRecording, findUnconsentedPreConnectPrompt,
   handleConnectedSnapshotConsent, isRoomRecordingConsented, resetLiveSessionConsent,
   resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp, restoreSessionTracks,
+  wrapSessionMediaControls,
   type RecordingConsentPrompt, type RecordingConsentReason,
 } from './recordingConsentFlow';
 import {
@@ -283,6 +284,8 @@ export function useMeetingSession(
         return;
       }
 
+      const isConnectStale = () =>
+        !mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch;
       const racePrompt = await applyInitialConnectRecordingGate({
         session: nextSession,
         meeting: meetingRef.current,
@@ -291,15 +294,22 @@ export function useMeetingSession(
         prefs: opts,
         consent: consentRef.current,
         detailFetched: getDetailFetched(meetingRef.current, requestEpoch),
+        isStale: isConnectStale,
       });
-      if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
+      if (isConnectStale()) {
         await nextSession.leave().catch(() => {});
         return;
       }
 
       sessionRef.current = nextSession;
       const readySnap = nextSession.getSnapshot();
-      setSession(nextSession);
+      setSession(
+        wrapSessionMediaControls(
+          nextSession,
+          consentRef.current,
+          () => sessionRef.current === nextSession && !isConnectStale()
+        )
+      );
       setSnapshot(readySnap);
 
       unsubRef.current = nextSession.subscribe(() => {

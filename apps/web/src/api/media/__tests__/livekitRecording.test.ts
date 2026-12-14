@@ -647,4 +647,58 @@ describe('livekitSession recording support', () => {
     });
     await session.leave();
   });
+
+  it('suppresses setCamera(true) pre-capture and post-capture into unconsented recording until Stay', async () => {
+    let consented = false;
+    FakeRoom.nextIsRecording = true;
+    const session = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      micOn: false,
+      cameraOn: false,
+      suppressAutoPublishIfRecording: true,
+      isRecordingConsented: () => consented,
+    });
+    const room = FakeRoom.lastInstance!;
+
+    // 1. Pre-capture suppression: setCamera(true) while already unconsented never calls setCameraEnabled(true).
+    await session.setCamera(true);
+    expect(room.localParticipant.camCalls).toEqual([]);
+    expect(session.getSnapshot().participants[0]?.cameraOn).toBe(false);
+
+    // 2. Post-capture suppression: setCamera(true) starts while consented, recording flips unconsented while capture awaits.
+    consented = true;
+    room.isRecording = false;
+    room.emit(RoomEvent.RecordingStatusChanged, false);
+    let releaseCam!: () => void;
+    let holdCam = true;
+    const origCam = room.localParticipant.setCameraEnabled.bind(room.localParticipant);
+    room.localParticipant.setCameraEnabled = async (enabled: boolean) => {
+      if (enabled && holdCam) {
+        await new Promise<void>((r) => { releaseCam = r; });
+      }
+      return origCam(enabled);
+    };
+
+    const pendingCam = session.setCamera(true);
+    consented = false;
+    room.isRecording = true;
+    room.emit(RoomEvent.Reconnected);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+
+    holdCam = false;
+    room.localParticipant.camCalls.length = 0;
+    releaseCam();
+    await pendingCam;
+
+    expect(room.localParticipant.camCalls).toEqual([true, false]);
+    expect(room.localParticipant.isCameraEnabled).toBe(false);
+    expect(session.getSnapshot().participants[0]?.cameraOn).toBe(false);
+
+    // 3. After Stay (consented = true), setCamera(true) publishes normally.
+    consented = true;
+    await session.setCamera(true);
+    expect(session.getSnapshot().participants[0]?.cameraOn).toBe(true);
+    await session.leave();
+  });
 });

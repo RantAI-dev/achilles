@@ -271,4 +271,52 @@ describe('createSimulatedAdapter', () => {
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
     }
   });
+
+  it('suppresses mic and camera and stops captured stream when unconsented recording starts while tryGetUserVideo is pending', async () => {
+    const roster = createFixtureRosterSource();
+    let resolveVideo: (stream: MediaStream | null) => void = () => {};
+    const pendingVideo = new Promise<MediaStream | null>((resolve) => {
+      resolveVideo = resolve;
+    });
+    let stoppedCount = 0;
+    const fakeStream = {
+      getTracks: () => [{ stop: () => { stoppedCount += 1; } }],
+    } as unknown as MediaStream;
+    const originalNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: () => pendingVideo } },
+    });
+    try {
+      const adapter = createSimulatedAdapter(roster);
+      let consented = true;
+      const connectPromise = adapter.connect({
+        serverUrl: 'demo://stage',
+        token: 'demo-token',
+        identity: ALEX_ID,
+        userId: ALEX_ID,
+        meetingId: MEETING_ID,
+        micOn: true,
+        cameraOn: true,
+        suppressAutoPublishIfRecording: true,
+        isRecordingConsented: () => consented,
+      });
+
+      // Recording begins unconsented mid-connect while tryGetUserVideo() is still awaiting.
+      consented = false;
+      roster.setRecording(MEETING_ID, true);
+      resolveVideo(fakeStream);
+
+      const session = await connectPromise;
+      expect(stoppedCount).toBe(1);
+      expect(session.getSnapshot().isRecording).toBe(true);
+      expect(session.getSnapshot().participants.find((p) => p.isLocal)).toMatchObject({
+        micOn: false,
+        cameraOn: false,
+      });
+      await session.leave();
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
+    }
+  });
 });
