@@ -80,13 +80,15 @@ export function ChatSyncProvider({
   const effectiveUserId = selfUserId ?? me?.user.id ?? '';
   const ws = runtime.ws ?? noopWs;
 
-  const { activeConversationId, openThreadRootId, pinsOpen } = useChatNav();
+  const { activeConversationId, openThreadRootId, pinsOpen, groupInfoOpen } = useChatNav();
   const activeIdRef = useRef<string | null>(activeConversationId);
   activeIdRef.current = activeConversationId;
   const openThreadRootIdRef = useRef<string | null>(openThreadRootId);
   openThreadRootIdRef.current = openThreadRootId;
-  const pinsOpenRef = useRef<boolean>(pinsOpen);
-  pinsOpenRef.current = pinsOpen;
+  // The details panel lists the pins too, so a resync refetches them for either panel.
+  const pinsShown = pinsOpen || groupInfoOpen;
+  const pinsOpenRef = useRef<boolean>(pinsShown);
+  pinsOpenRef.current = pinsShown;
 
   // A conversation counts as open only while the Chat module is the active module and the document is
   // visible; chatNav keeps the last-opened id after the user leaves Chat, and without this gate a
