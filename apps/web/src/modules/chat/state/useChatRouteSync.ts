@@ -101,14 +101,10 @@ export function useChatRouteSync({ appMode, activeModule }: ChatRouteSyncArgs): 
     const tryApply = () => {
       const id = pending.current;
       if (id === null || id === undefined || !inChat) return;
-      const state = queryClient.getQueryState<Conversation[]>(key);
-      // A failed list cannot confirm membership, so the id is rejected rather than held forever.
-      if (state?.status === 'error') {
-        rejectPending();
-        return;
-      }
-      if (state?.status !== 'success') return;
-      const list = queryClient.getQueryData<Conversation[]>(key) ?? [];
+      // A failed list says nothing about membership, so the id stays pending: the pane offers "Try again",
+      // and the room opens once the list loads.
+      const list = queryClient.getQueryData<Conversation[]>(key);
+      if (!list) return;
       if (list.some((conversation) => conversation.id === id)) {
         pending.current = null;
         setSystemConversation(id);

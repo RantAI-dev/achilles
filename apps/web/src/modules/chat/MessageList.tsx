@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
 import { createConversationNameLookup } from './chatHelpers';
+import { ChatNotice } from './ChatNotice';
 import { cardActionKey } from './CardMessage';
 import { DaySeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
@@ -25,6 +27,8 @@ interface MessageListProps {
   log: MessageLog | undefined;
   isLoading: boolean;
   isError: boolean;
+  /** Loads the messages again after a failure. */
+  onReload?: () => void;
   members: Member[];
   usersById: Map<string, UserProfile>;
   currentUser: UserProfile;
@@ -57,6 +61,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   log,
   isLoading,
   isError,
+  onReload,
   members,
   usersById,
   currentUser,
@@ -153,21 +158,19 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   if (isLoading && !log) {
     return (
-      <div className="flex-1 flex items-center justify-center p-6 text-muted-foreground">
-        <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Loading messages…</span>
-        </div>
-      </div>
+      <AchillesLoader label="Loading messages…" className="flex-1" />
     );
   }
 
   if (isError && !log) {
     return (
       <div className="flex-1 flex items-center justify-center p-6">
-        <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
-          Could not load messages for this conversation.
-        </p>
+        <ChatNotice
+          mood="sad"
+          title="Couldn't load these messages"
+          description="Check your connection, then try again."
+          onRetry={onReload}
+        />
       </div>
     );
   }
@@ -207,8 +210,8 @@ export const MessageList: React.FC<MessageListProps> = ({
         )}
 
         {messages.length === 0 && pending.length === 0 ? (
-          <div className="h-full min-h-[180px] flex items-center justify-center text-center text-sm text-muted-foreground">
-            No messages yet. Say hello to start the conversation.
+          <div className="flex h-full min-h-[180px] items-center justify-center">
+            <ChatNotice mood="happy" title="No messages yet" description="Say hello to start the conversation." />
           </div>
         ) : (
           <div className="space-y-3">

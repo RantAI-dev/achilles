@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { useAccess } from '../../api/AccessProvider';
 import { isApiError, formatMutationError } from '../../api/errors';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
@@ -8,6 +8,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
 import { ArchivedComposerNotice, ArchivedRoomBanner, RoomArchivedProvider } from './ArchivedRoom';
+import { ChatNotice } from './ChatNotice';
 import { Composer } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
@@ -301,11 +302,15 @@ export const ChatModule: React.FC = () => {
     >
       {!activeConversation ? (
         conversationsQuery.isLoading ? (
-          <div className="h-full flex items-center justify-center p-8 text-muted-foreground">
-            <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Loading conversations…</span>
-            </div>
+          <AchillesLoader label="Loading conversations…" className="h-full" />
+        ) : conversationsQuery.isError && !conversationsQuery.data ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <ChatNotice
+              mood="sad"
+              title="Couldn't load your chats"
+              description="Check your connection, then try again."
+              onRetry={() => void conversationsQuery.refetch()}
+            />
           </div>
         ) : (
           <EmptyRoomPane
@@ -363,6 +368,7 @@ export const ChatModule: React.FC = () => {
                 log={messageLogQuery.data}
                 isLoading={messageLogQuery.isLoading}
                 isError={messageLogQuery.isError}
+                onReload={() => void messageLogQuery.refetch()}
                 members={members}
                 usersById={usersById}
                 currentUser={currentUser}

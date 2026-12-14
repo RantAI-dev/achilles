@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, MessageSquare, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
@@ -258,12 +259,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
           className="flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-3 [overflow-anchor:none]"
         >
           {loading && !root ? (
-            <div className="py-12 flex items-center justify-center text-muted-foreground">
-              <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Loading thread…</span>
-              </div>
-            </div>
+            <AchillesLoader label="Loading thread…" className="py-12" />
           ) : !root ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
               Thread message could not be loaded.
@@ -345,12 +341,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
               )}
 
               {loading && replies.length === 0 ? (
-                <div className="py-6 flex items-center justify-center text-muted-foreground">
-                  <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Loading replies…</span>
-                  </div>
-                </div>
+                <AchillesLoader label="Loading replies…" className="py-6" />
               ) : replies.length === 0 ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">
                   Start the discussion by replying below.
