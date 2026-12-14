@@ -1,10 +1,8 @@
-import {
-  RECORDING_ERROR_CODES,
-  type DownloadRecordingResponse,
-  type MeetingRecordingPageResponse,
-  type RecordingDisposition,
-  type RecordingErrorCode,
-} from '../../api/recordingContractStandIn';
+import type {
+  DownloadRecordingResponse,
+  MeetingRecordingPageResponse,
+  RecordingDisposition,
+} from '../../api/clients/meetingRecordings';
 import {
   collectUnknownFields,
   errorResponse,
@@ -41,22 +39,6 @@ const MAX_RECORDING_BODY_BYTES = 64 * 1024;
 const DOWNLOAD_TTL_MS = 300_000;
 const BLOB_TTL_MS = 365 * 24 * 3_600 * 1_000;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
-
-export function recordingErrorResponse(
-  code: RecordingErrorCode,
-  requestId: string,
-  options?: { retryAfter?: number; message?: string }
-): Response {
-  const spec = RECORDING_ERROR_CODES[code];
-  const headers: Record<string, string> = {};
-  if (options?.retryAfter !== undefined) headers['Retry-After'] = String(options.retryAfter);
-  return jsonResponse(
-    { error: { code, message: options?.message ?? spec.message, requestId } },
-    spec.status,
-    requestId,
-    headers
-  );
-}
 
 const EMPTY_BODY_KEYS = new Set<string>();
 
@@ -272,14 +254,14 @@ export async function handleStartRecording(ctx: RequestContext): Promise<Respons
   }
   syncRunningSession(meeting);
   if (ctx.store.meetings.activeRecordingRecord(meeting.id)) {
-    return recordingErrorResponse('recording_already_active', ctx.requestId);
+    return errorResponse('recording_already_active', ctx.requestId);
   }
   if (ctx.store.meetings.anyActiveRecording()) {
-    return recordingErrorResponse('recording_busy', ctx.requestId, { retryAfter: 60 });
+    return errorResponse('recording_busy', ctx.requestId, { retryAfter: 60 });
   }
   const orgId = meeting.orgId ?? auth.caller.orgId;
   if (ctx.store.meetings.orgUsedRecordingBytes(orgId) >= ctx.store.meetings.orgRecordingQuotaBytes) {
-    return recordingErrorResponse('recording_storage_limit_reached', ctx.requestId);
+    return errorResponse('recording_storage_limit_reached', ctx.requestId);
   }
   const now = ctx.store.meetings.nowIso();
   const recording: MeetingRecordingRecord = {
@@ -329,7 +311,7 @@ export async function handleStopRecording(ctx: RequestContext): Promise<Response
   if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
   if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (recording.status === 'processing' || recording.status === 'ready' || recording.status === 'failed') {
-    return recordingErrorResponse('recording_not_active', ctx.requestId);
+    return errorResponse('recording_not_active', ctx.requestId);
   }
   if (recording.status === 'stopping') {
     return jsonResponse(toMeetingRecordingResponse(recording), 200, ctx.requestId);

@@ -4,7 +4,7 @@ import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetin
 import {
   getActiveRecording,
   type WithActiveRecording,
-} from '../../../api/recordingContractStandIn';
+} from '../../../api/clients/meetingRecordings';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';

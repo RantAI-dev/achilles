@@ -4,7 +4,7 @@ import {
   type RecordingEndReason,
   type RecordingStatus,
   type WithActiveRecording,
-} from '../../../api/recordingContractStandIn';
+} from '../../../api/clients/meetingRecordings';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { MeetingRecordingChangedFrame } from './recordingFrame';
 

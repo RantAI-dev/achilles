@@ -10,7 +10,7 @@ import type { Transport, TransportRequest } from '../../../api/http';
 import type { MediaConnectOptions, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { useMeetingDetail } from '../../../api/queries/useMeetings';
-import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/recordingContractStandIn';
+import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/clients/meetingRecordings';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
 import { resetRecordingConsent } from '../state/recordingState';

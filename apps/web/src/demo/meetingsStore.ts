@@ -1,4 +1,3 @@
-import type { ActiveRecordingResponse, RecordingEndReason, RecordingStatus } from '../api/recordingContractStandIn';
 import type { components } from '../api/schema.gen';
 import meetingsFixture from './fixtures/meetings.json';
 import { syncRunningSession } from './meetingSessions';
@@ -24,6 +23,9 @@ export type AdmissionState = components['schemas']['AdmissionStateResponse'];
 export type MeetingResponse = components['schemas']['MeetingResponse'];
 export type MeetingParticipantResponse = components['schemas']['MeetingParticipantResponse'];
 export type MeetingDetailResponse = components['schemas']['MeetingDetailResponse'];
+export type ActiveRecordingResponse = components['schemas']['ActiveRecordingResponse'];
+export type RecordingStatus = components['schemas']['RecordingStatus'];
+export type RecordingEndReason = components['schemas']['RecordingEndReason'];
 
 export const EMPTY_REAP_MS = 60_000;
 export const MAX_DURATION_MS = 12 * 3_600 * 1_000;

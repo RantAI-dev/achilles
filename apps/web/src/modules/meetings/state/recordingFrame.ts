@@ -2,7 +2,7 @@ import type {
   MeetingRecordingResponse,
   RecordingEndReason,
   RecordingStatus,
-} from '../../../api/recordingContractStandIn';
+} from '../../../api/clients/meetingRecordings';
 import { asRecord } from '../../../lib/frameRecord';
 
 export interface MeetingRecordingChangedFrame {
