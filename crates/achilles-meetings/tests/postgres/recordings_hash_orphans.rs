@@ -711,6 +711,35 @@ async fn drain_delete_timeout_ends_turn_after_moving_key_to_back() {
 }
 
 #[tokio::test]
+async fn drain_out_of_budget_tries_one_key_and_goes_on_with_the_others_next_turn() {
+    let db = TestDb::new().await;
+    let keys = ["a", "b", "c"].map(|k| format!("egress/budget/{k}.mp4"));
+    for key in &keys {
+        sqlx::query("INSERT INTO meeting_recording_orphan_keys (storage_key) VALUES ($1)")
+            .bind(key)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let store = FakeRecordingBlobStore::new();
+    let [a, b, _] = &keys;
+    store.push_delete_result(a, Err(RecordingStoreError::Unavailable("slow".to_owned())));
+    let deps = make_deps(db.pool.clone(), store.clone());
+    // A budget of zero is used up after the first key, without any waiting.
+    let timings = HashWorkerTimings {
+        drain_budget: Duration::ZERO,
+        ..HashWorkerTimings::DEFAULT
+    };
+
+    for (removed, calls) in [(0, vec![a.clone()]), (1, vec![a.clone(), b.clone()])] {
+        let turn = drain_orphan_recording_keys_with(&deps, timings, None).await;
+        assert_eq!(turn.unwrap(), removed);
+        assert_eq!(store.delete_calls(), calls);
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn drain_shutdown_ends_promptly_during_hung_delete() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;

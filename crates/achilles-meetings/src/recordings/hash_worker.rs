@@ -3,7 +3,7 @@
 //! `ready`, retries transient errors with backoff, and empties `meeting_recording_orphan_keys`.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use achilles_core::time::civil_from_days;
 use sqlx::Row;
@@ -30,6 +30,7 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_LEASE_DURATION: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(12 * 60);
 const DEFAULT_DELETE_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_DRAIN_BUDGET: Duration = Duration::from_secs(30);
 const DEFAULT_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_secs(30),
     Duration::from_secs(120),
@@ -73,6 +74,7 @@ pub struct HashWorkerTimings {
     pub lease_duration: Duration,
     pub read_timeout: Duration,
     pub delete_timeout: Duration,
+    pub drain_budget: Duration,
     pub retry_delays: [Duration; 4],
 }
 
@@ -82,6 +84,7 @@ impl HashWorkerTimings {
         lease_duration: DEFAULT_LEASE_DURATION,
         read_timeout: DEFAULT_READ_TIMEOUT,
         delete_timeout: DEFAULT_DELETE_TIMEOUT,
+        drain_budget: DEFAULT_DRAIN_BUDGET,
         retry_delays: DEFAULT_RETRY_DELAYS,
     };
 
@@ -218,7 +221,8 @@ pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usi
 
 /// Same as [`drain_orphan_recording_keys`] with an injectable delete timeout and a shutdown
 /// watch that ends the drain between keys and mid-delete. A delete that times out moves its
-/// key to the back and ends the turn; an ordinary delete error moves on to the next key.
+/// key to the back and ends the turn; an ordinary delete error moves on to the next key. No
+/// further key is started once the turn has used up `drain_budget`.
 #[doc(hidden)]
 pub async fn drain_orphan_recording_keys_with(
     deps: &RecordingHashDeps,
@@ -235,8 +239,14 @@ pub async fn drain_orphan_recording_keys_with(
     .fetch_all(&deps.pool)
     .await?;
 
+    let started = Instant::now();
     let mut removed = 0usize;
-    for key in keys {
+    for (index, key) in keys.into_iter().enumerate() {
+        // A store with its own time limit answers a hanging delete with an ordinary error, so the
+        // delete timeout alone would let 20 slow keys hold up the next recording for minutes.
+        if index > 0 && started.elapsed() >= timings.drain_budget {
+            return Ok(removed);
+        }
         if shutdown.as_ref().is_some_and(|s| *s.borrow()) {
             return Ok(removed);
         }
