@@ -332,4 +332,52 @@ describe('meetingChatRaces', () => {
     expect(afterSeqCalls).toHaveLength(1);
     sync.stop();
   });
+
+  it('row removed in the same tick its backoff is cancelled does not strand later sending rows', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const manual = createManualTimers();
+    const postBodies: string[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req)) {
+          return { data: [makeMsg(1)], nextCursor: null } as T;
+        }
+        if (req.method === 'POST') {
+          const body = (req.body as { body: string }).body;
+          postBodies.push(body);
+          if (postBodies.length === 1) {
+            throw new ApiError({ status: 503, code: 'unavailable', message: 'busy' });
+          }
+          return makeMsg(2, { senderId: SELF, body }) as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    let keySeq = 0;
+    const sync = makeSync(transport, ws, qc, {
+      newKey: () => `k-${++keySeq}`,
+      sendRetryDelaysMs: [500],
+      timers: manual.timers,
+    });
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+
+    sync.send('row-a');
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    expect(manual.pending.some((t) => !t.cancelled && t.ms === 500)).toBe(true);
+    sync.send('row-b');
+
+    // Same tick: the session change cancels the backoff sleep, then row-a is removed.
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    sync.remove('k-1');
+    await sync.idle();
+
+    expect(postBodies).toEqual(['row-a', 'row-b']);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(sync.getSnapshot().log.pending.every((p) => p.status !== 'sending')).toBe(true);
+    sync.stop();
+  });
 });
