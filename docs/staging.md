@@ -324,8 +324,8 @@ received").
      secrets to `staging.env` (`ACHILLES_VALKEY_PASSWORD`, `ACHILLES_VALKEY_UID`,
      `ACHILLES_EGRESS_S3_ACCESS_KEY_ID`, `ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY`, `ACHILLES_EGRESS_UID`),
      adds the scoped `achilles-staging-egress` identity (`Write:<bucket>/egress/*`) to
-     `/etc/achilles-staging/seaweedfs-s3.json`, adds `redis` (`valkey:6379`) to
-     `/etc/achilles-staging/livekit.yaml`, and renders `/etc/achilles-staging/valkey.conf` (mode `600`,
+     `/etc/achilles-staging/seaweedfs-s3.json`, adds `redis` (`valkey:6379`) and
+     `rtc.advertise_internal_ip` to `/etc/achilles-staging/livekit.yaml`, and renders `/etc/achilles-staging/valkey.conf` (mode `600`,
      owner `10004:10004`) and `/etc/achilles-staging/egress.yaml` (mode `600`, owner `1001:0`).
   3. Start `valkey` and `egress` (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_lock && stg_up -d --wait'`,
      or wait for the next deploy; `stg_lock` keeps the manual start from racing the
@@ -339,7 +339,7 @@ received").
   1. Set `ACHILLES_LIVEKIT_EGRESS_ENABLED=false` in `/etc/achilles-staging/staging.env`.
   2. Run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`: removes any stale
      `/etc/achilles-staging/valkey.conf` and `/etc/achilles-staging/egress.yaml`, and re-renders
-     `livekit.yaml` without `redis` and `seaweedfs-s3.json` without `achilles-staging-egress`.
+     `livekit.yaml` without `redis` and `rtc.advertise_internal_ip`, and `seaweedfs-s3.json` without `achilles-staging-egress`.
   3. Restart `achilles-staging-livekit-1` and `achilles-staging-seaweedfs-1`
      (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`).
   4. Remove the `egress` and `valkey` containers
