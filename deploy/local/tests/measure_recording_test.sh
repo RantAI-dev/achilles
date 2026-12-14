@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031 # stub PATH entries are set inside subshells on purpose, so they never leak to other cases
 # Offline unit & CLI tests for deploy/measure-recording.sh and deploy/lib/measure_recording*.py.
 # Needs no Docker daemon; runs automatically under `scripts/check.sh --part deploy`.
 set -uo pipefail
