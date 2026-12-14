@@ -4,16 +4,26 @@ mod access;
 mod decide;
 pub(crate) mod events;
 pub(crate) mod finish;
+mod hash_worker;
 mod reconcile;
 mod service;
+mod store;
 mod transitions;
 mod types;
 pub(crate) mod webhook;
 
+pub use hash_worker::{
+    HashOutcome, RecordingHashDeps, drain_orphan_recording_keys, hash_once,
+    run_recording_hash_worker,
+};
 pub use reconcile::{
     ReconcileReport, RecordingReconcileDeps, reconcile_once, run_recording_reconcile,
 };
 pub use service::{RecordingService, RecordingWakes};
+pub use store::{
+    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingStoreError,
+    VerifiedRecording,
+};
 pub(crate) use transitions::stop_active_recording_in_tx;
 pub use types::{MeetingRecording, RecordingEndReason, RecordingStatus};
 
@@ -26,6 +36,9 @@ pub mod for_test {
     use crate::error::MeetingError;
 
     pub use super::access::ReadableRecording;
+    pub use super::hash_worker::{
+        HashWorkerTimings, hash_once_with_timings, run_recording_hash_worker_with_timings,
+    };
     pub use super::reconcile::{ReconcileTimings, run_recording_reconcile_with_timings};
     pub use super::transitions::{
         LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow,

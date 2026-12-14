@@ -1,0 +1,743 @@
+//! Background hash worker: claims due `processing` recordings one at a time, streams and
+//! verifies their MP4 outside any database connection, inserts the blob and transitions to
+//! `ready`, retries transient errors with backoff, and empties `meeting_recording_orphan_keys`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_core::time::civil_from_days;
+use sqlx::Row;
+use tokio::sync::{Notify, watch};
+use uuid::Uuid;
+
+use super::store::{
+    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingStoreError,
+    VerifiedRecording,
+};
+use super::transitions::{
+    claim_processing_attempt, fail_claimed_processing, give_back_processing_attempt,
+    lock_recording, schedule_processing_retry, to_ready,
+};
+use super::types::RecordingStatus;
+use crate::error::MeetingError;
+
+const HASH_ADVISORY_LOCK_KEY: &str = "meeting_recordings_hash";
+const ORPHAN_BATCH_LIMIT: i64 = 20;
+const MAX_PROCESSING_ATTEMPTS: i32 = 5;
+
+const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(30);
+const DEFAULT_LEASE_DURATION: Duration = Duration::from_secs(15 * 60);
+const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(12 * 60);
+const DEFAULT_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+    Duration::from_secs(480),
+    Duration::from_secs(1800),
+];
+
+/// Dependencies required by the recording hash worker.
+#[derive(Clone)]
+pub struct RecordingHashDeps {
+    pub pool: sqlx::PgPool,
+    pub store: Arc<dyn RecordingBlobStore>,
+    pub wake: Arc<Notify>,
+    pub outbox_wake: Option<Arc<Notify>>,
+}
+
+/// Outcome of a single [`hash_once`] pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashOutcome {
+    /// No due recording was eligible (none due, or another worker holds a live lease).
+    Idle,
+    /// A recording was verified, stored as a blob, and moved to `ready`.
+    Ready,
+    /// A recording was moved to `failed` (`Missing`, `Invalid`, or exhausted attempts).
+    Failed,
+    /// A transient error occurred; the recording remains `processing` and was scheduled for retry.
+    Retried,
+    /// The recording (or its meeting or organization) was deleted; orphan keys were drained.
+    Deleted,
+    /// Another worker took the lease or moved the recording before this pass finished.
+    LeaseLost,
+    /// Shutdown was requested during the read; the claimed attempt was given back.
+    Shutdown,
+}
+
+/// Injectable intervals for tests so they do not wait 12-30 minutes.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct HashWorkerTimings {
+    pub poll_interval: Duration,
+    pub lease_duration: Duration,
+    pub read_timeout: Duration,
+    pub retry_delays: [Duration; 4],
+}
+
+impl HashWorkerTimings {
+    pub const DEFAULT: Self = Self {
+        poll_interval: DEFAULT_POLL_INTERVAL,
+        lease_duration: DEFAULT_LEASE_DURATION,
+        read_timeout: DEFAULT_READ_TIMEOUT,
+        retry_delays: DEFAULT_RETRY_DELAYS,
+    };
+
+    const fn retry_delay_for_attempt(self, claimed_attempt: i32) -> Duration {
+        let [d1, d2, d3, d4] = self.retry_delays;
+        match claimed_attempt {
+            1 => d1,
+            2 => d2,
+            3 => d3,
+            _ => d4,
+        }
+    }
+}
+
+struct ClaimedRecording {
+    recording_id: Uuid,
+    storage_key: String,
+    claimed_attempt: i32,
+}
+
+enum ClaimStep {
+    Claimed(ClaimedRecording),
+    Done(HashOutcome),
+}
+
+enum ReadStep {
+    Completed(Result<VerifiedRecording, RecordingStoreError>),
+    TimedOut,
+    Shutdown,
+}
+
+enum FinishResult {
+    Ready,
+    Gone,
+    LeaseLost,
+}
+
+enum FinishError {
+    Retryable(String),
+    Fatal(MeetingError),
+}
+
+/// Runs the background recording hash worker until `shutdown` becomes `true`.
+///
+/// Empties up to 20 keys from `meeting_recording_orphan_keys` at the start of every loop turn,
+/// then claims and hashes at most one due `processing` recording at a time across all servers.
+/// Loops immediately after a successful hash, permanent failure, deleted recording, or full orphan
+/// batch; waits on `deps.wake` or every 30 s when idle, lease-contended, or when the store or
+/// database fails.
+pub async fn run_recording_hash_worker(deps: RecordingHashDeps, shutdown: watch::Receiver<bool>) {
+    run_recording_hash_worker_with_timings(deps, HashWorkerTimings::DEFAULT, shutdown).await;
+}
+
+/// Same as [`run_recording_hash_worker`] with injectable intervals for tests.
+#[doc(hidden)]
+pub async fn run_recording_hash_worker_with_timings(
+    deps: RecordingHashDeps,
+    timings: HashWorkerTimings,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+
+        let (orphan_removed, orphan_failed) = match drain_orphan_recording_keys(&deps).await {
+            Ok(removed) => (removed, false),
+            Err(err) => {
+                tracing::warn!(error = %err, "orphan recording key cleanup failed");
+                (0, true)
+            }
+        };
+
+        if *shutdown.borrow() {
+            return;
+        }
+
+        let run_next_at_once = if orphan_failed {
+            false
+        } else {
+            match hash_once_inner(&deps, timings, Some(&mut shutdown)).await {
+                Ok(HashOutcome::Shutdown) => return,
+                Ok(HashOutcome::Ready | HashOutcome::Failed | HashOutcome::Deleted) => true,
+                Ok(HashOutcome::Idle) => {
+                    orphan_removed >= usize::try_from(ORPHAN_BATCH_LIMIT).unwrap_or(20)
+                }
+                Ok(HashOutcome::Retried | HashOutcome::LeaseLost) => false,
+                Err(err) => {
+                    tracing::warn!(error = %err, "recording hash worker pass failed");
+                    false
+                }
+            }
+        };
+
+        if run_next_at_once {
+            continue;
+        }
+
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => {
+                return;
+            }
+            () = deps.wake.notified() => {}
+            () = tokio::time::sleep(timings.poll_interval) => {}
+        }
+    }
+}
+
+/// Runs one claim-verify-finish pass on the oldest due `processing` recording.
+pub async fn hash_once(deps: &RecordingHashDeps) -> Result<HashOutcome, MeetingError> {
+    hash_once_inner(deps, HashWorkerTimings::DEFAULT, None).await
+}
+
+/// Same as [`hash_once`] with injectable intervals for tests.
+#[doc(hidden)]
+pub async fn hash_once_with_timings(
+    deps: &RecordingHashDeps,
+    timings: HashWorkerTimings,
+) -> Result<HashOutcome, MeetingError> {
+    hash_once_inner(deps, timings, None).await
+}
+
+/// Runs one turn of emptying `meeting_recording_orphan_keys` (up to 20 keys, least recently updated
+/// first) and returns how many keys were removed from the table.
+pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usize, MeetingError> {
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT storage_key \
+         FROM meeting_recording_orphan_keys \
+         ORDER BY updated_at ASC, storage_key ASC \
+         LIMIT $1",
+    )
+    .bind(ORPHAN_BATCH_LIMIT)
+    .fetch_all(&deps.pool)
+    .await?;
+
+    let mut removed = 0usize;
+    for key in keys {
+        // Atomically drop an orphan entry when a live recording or blob row still owns its key,
+        // without touching object storage.
+        let (removed_in_use, present) = {
+            let mut tx = achilles_db::begin_request(&deps.pool).await?;
+            let check = sqlx::query(
+                "WITH deleted_in_use AS ( \
+                     DELETE FROM meeting_recording_orphan_keys \
+                     WHERE storage_key = $1 \
+                       AND ( \
+                           EXISTS (SELECT 1 FROM meeting_recordings WHERE storage_key = $1) \
+                           OR EXISTS (SELECT 1 FROM blobs WHERE storage_key = $1) \
+                       ) \
+                     RETURNING 1 \
+                 ) \
+                 SELECT \
+                     EXISTS (SELECT 1 FROM deleted_in_use) AS removed_in_use, \
+                     EXISTS (SELECT 1 FROM meeting_recording_orphan_keys WHERE storage_key = $1) AS present",
+            )
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+            let removed_in_use: bool = check.try_get("removed_in_use")?;
+            let present: bool = check.try_get("present")?;
+            tx.commit().await?;
+            (removed_in_use, present)
+        };
+
+        if removed_in_use {
+            removed += 1;
+            continue;
+        }
+        if !present {
+            continue;
+        }
+
+        // Delete from object storage outside any database connection or transaction.
+        match deps.store.delete_object(&key).await {
+            Ok(()) => {
+                let mut tx = achilles_db::begin_request(&deps.pool).await?;
+                let res =
+                    sqlx::query("DELETE FROM meeting_recording_orphan_keys WHERE storage_key = $1")
+                        .bind(&key)
+                        .execute(&mut *tx)
+                        .await?;
+                tx.commit().await?;
+                if res.rows_affected() > 0 {
+                    removed += 1;
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    storage_key = %key,
+                    error = %err,
+                    "orphan recording object delete failed"
+                );
+                // Move the failing key behind older entries so one bad key does not starve others.
+                let mut tx = achilles_db::begin_request(&deps.pool).await?;
+                sqlx::query(
+                    "UPDATE meeting_recording_orphan_keys \
+                     SET updated_at = GREATEST( \
+                         now(), \
+                         COALESCE( \
+                             (SELECT max(updated_at) + interval '1 microsecond' FROM meeting_recording_orphan_keys), \
+                             now() \
+                         ) \
+                     ) \
+                     WHERE storage_key = $1",
+                )
+                .bind(&key)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+            }
+        }
+    }
+
+    Ok(removed)
+}
+
+async fn hash_once_inner(
+    deps: &RecordingHashDeps,
+    timings: HashWorkerTimings,
+    shutdown: Option<&mut watch::Receiver<bool>>,
+) -> Result<HashOutcome, MeetingError> {
+    let claimed = match claim_recording_for_hash(deps, timings.lease_duration).await? {
+        ClaimStep::Claimed(claimed) => claimed,
+        ClaimStep::Done(outcome) => return Ok(outcome),
+    };
+
+    let read_step =
+        read_recording_with_limits(deps, &claimed.storage_key, timings.read_timeout, shutdown)
+            .await;
+
+    match read_step {
+        ReadStep::Shutdown => {
+            if let Err(err) =
+                give_back_claimed_recording(deps, claimed.recording_id, claimed.claimed_attempt)
+                    .await
+            {
+                tracing::warn!(
+                    recording_id = %claimed.recording_id,
+                    attempt = claimed.claimed_attempt,
+                    error = %err,
+                    "failed to return recording hash attempt on shutdown"
+                );
+            }
+            Ok(HashOutcome::Shutdown)
+        }
+        ReadStep::Completed(Ok(verified)) => {
+            match try_finish_recording(deps, &claimed, &verified).await {
+                Ok(FinishResult::Ready) => {
+                    wake_outbox(deps);
+                    Ok(HashOutcome::Ready)
+                }
+                Ok(FinishResult::Gone) => {
+                    drain_orphan_recording_keys(deps).await?;
+                    Ok(HashOutcome::Deleted)
+                }
+                Ok(FinishResult::LeaseLost) => Ok(HashOutcome::LeaseLost),
+                Err(FinishError::Fatal(err)) => Err(err),
+                Err(FinishError::Retryable(err)) => {
+                    tracing::warn!(
+                        recording_id = %claimed.recording_id,
+                        attempt = claimed.claimed_attempt,
+                        error = %err,
+                        "recording hash finish failed; retrying or failing"
+                    );
+                    retry_or_fail_claimed_recording(
+                        deps,
+                        claimed.recording_id,
+                        claimed.claimed_attempt,
+                        timings,
+                    )
+                    .await
+                }
+            }
+        }
+        ReadStep::Completed(Err(RecordingStoreError::Missing)) => {
+            tracing::warn!(
+                recording_id = %claimed.recording_id,
+                attempt = claimed.claimed_attempt,
+                "recording object missing during verification"
+            );
+            fail_claimed_recording(deps, claimed.recording_id, claimed.claimed_attempt).await
+        }
+        ReadStep::Completed(Err(RecordingStoreError::Invalid(reason))) => {
+            tracing::warn!(
+                recording_id = %claimed.recording_id,
+                attempt = claimed.claimed_attempt,
+                error = %reason,
+                "recording object invalid during verification"
+            );
+            fail_claimed_recording(deps, claimed.recording_id, claimed.claimed_attempt).await
+        }
+        ReadStep::Completed(Err(RecordingStoreError::Unavailable(reason))) => {
+            tracing::warn!(
+                recording_id = %claimed.recording_id,
+                attempt = claimed.claimed_attempt,
+                error = %reason,
+                "recording store unavailable during verification"
+            );
+            retry_or_fail_claimed_recording(
+                deps,
+                claimed.recording_id,
+                claimed.claimed_attempt,
+                timings,
+            )
+            .await
+        }
+        ReadStep::TimedOut => {
+            tracing::warn!(
+                recording_id = %claimed.recording_id,
+                attempt = claimed.claimed_attempt,
+                "recording verification timed out"
+            );
+            retry_or_fail_claimed_recording(
+                deps,
+                claimed.recording_id,
+                claimed.claimed_attempt,
+                timings,
+            )
+            .await
+        }
+    }
+}
+
+async fn claim_recording_for_hash(
+    deps: &RecordingHashDeps,
+    lease_duration: Duration,
+) -> Result<ClaimStep, MeetingError> {
+    let mut tx = achilles_db::begin_request(&deps.pool).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(HASH_ADVISORY_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+
+    let has_live_lease: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 \
+             FROM meeting_recordings \
+             WHERE status = 'processing' \
+               AND processing_lease_until > now() \
+         )",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if has_live_lease {
+        tx.commit().await?;
+        return Ok(ClaimStep::Done(HashOutcome::Idle));
+    }
+
+    let candidate_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id \
+         FROM meeting_recordings \
+         WHERE status = 'processing' \
+           AND processing_next_at <= now() \
+           AND (processing_lease_until IS NULL OR processing_lease_until <= now()) \
+         ORDER BY processing_next_at ASC, id ASC \
+         LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(candidate_id) = candidate_id else {
+        tx.commit().await?;
+        return Ok(ClaimStep::Done(HashOutcome::Idle));
+    };
+
+    let Some(locked) = lock_recording(&mut tx, candidate_id).await? else {
+        tx.rollback().await?;
+        drain_orphan_recording_keys(deps).await?;
+        return Ok(ClaimStep::Done(HashOutcome::Deleted));
+    };
+
+    if locked.row.status != RecordingStatus::Processing {
+        tx.commit().await?;
+        return Ok(ClaimStep::Done(HashOutcome::Idle));
+    }
+
+    if locked.row.processing_attempts >= MAX_PROCESSING_ATTEMPTS {
+        let failed =
+            fail_claimed_processing(&mut tx, locked.row.id, locked.row.processing_attempts).await?;
+        tx.commit().await?;
+        if failed {
+            wake_outbox(deps);
+            tracing::warn!(
+                recording_id = %locked.row.id,
+                attempts = locked.row.processing_attempts,
+                "recording fifth processing attempt crashed; marked failed"
+            );
+            return Ok(ClaimStep::Done(HashOutcome::Failed));
+        }
+        return Ok(ClaimStep::Done(HashOutcome::Idle));
+    }
+
+    let Some(claimed_attempt) = claim_processing_attempt(
+        &mut tx,
+        locked.row.id,
+        locked.row.processing_attempts,
+        lease_duration,
+    )
+    .await?
+    else {
+        tx.commit().await?;
+        return Ok(ClaimStep::Done(HashOutcome::Idle));
+    };
+
+    tx.commit().await?;
+    Ok(ClaimStep::Claimed(ClaimedRecording {
+        recording_id: locked.row.id,
+        storage_key: locked.row.storage_key,
+        claimed_attempt,
+    }))
+}
+
+async fn read_recording_with_limits(
+    deps: &RecordingHashDeps,
+    storage_key: &str,
+    read_timeout: Duration,
+    shutdown: Option<&mut watch::Receiver<bool>>,
+) -> ReadStep {
+    let Some(shutdown) = shutdown else {
+        return match tokio::time::timeout(
+            read_timeout,
+            deps.store.verify(storage_key, MAX_RECORDING_BYTES),
+        )
+        .await
+        {
+            Ok(res) => ReadStep::Completed(res),
+            Err(_elapsed) => ReadStep::TimedOut,
+        };
+    };
+
+    if *shutdown.borrow() {
+        return ReadStep::Shutdown;
+    }
+
+    tokio::select! {
+        biased;
+        () = wait_for_shutdown(shutdown) => ReadStep::Shutdown,
+        res = tokio::time::timeout(read_timeout, deps.store.verify(storage_key, MAX_RECORDING_BYTES)) => {
+            match res {
+                Ok(store_res) => ReadStep::Completed(store_res),
+                Err(_elapsed) => ReadStep::TimedOut,
+            }
+        }
+    }
+}
+
+async fn try_finish_recording(
+    deps: &RecordingHashDeps,
+    claimed: &ClaimedRecording,
+    verified: &VerifiedRecording,
+) -> Result<FinishResult, FinishError> {
+    let mut tx = achilles_db::begin_request(&deps.pool)
+        .await
+        .map_err(|err| FinishError::Retryable(err.to_string()))?;
+
+    let Some(locked) = lock_recording(&mut tx, claimed.recording_id)
+        .await
+        .map_err(|err| FinishError::Retryable(err.to_string()))?
+    else {
+        let _ = tx.rollback().await;
+        return Ok(FinishResult::Gone);
+    };
+
+    if locked.row.status != RecordingStatus::Processing
+        || locked.row.processing_attempts != claimed.claimed_attempt
+    {
+        tx.commit()
+            .await
+            .map_err(|err| FinishError::Retryable(err.to_string()))?;
+        return Ok(FinishResult::LeaseLost);
+    }
+
+    if verified.size_bytes <= 0 {
+        let _ = tx.rollback().await;
+        return Err(FinishError::Fatal(MeetingError::Internal(
+            "verified recording size_bytes must be positive".to_owned(),
+        )));
+    }
+
+    let filename = recording_blob_filename(locked.row.started_at_ms);
+    let blob_id = match deps
+        .store
+        .insert_blob(
+            &mut tx,
+            NewRecordingBlob {
+                org_id: locked.row.org_id,
+                storage_key: &locked.row.storage_key,
+                filename: &filename,
+                verified,
+            },
+        )
+        .await
+    {
+        Ok(id) => id,
+        Err(err) => {
+            let _ = tx.rollback().await;
+            return Err(FinishError::Retryable(err.to_string()));
+        }
+    };
+
+    let transitioned = to_ready(
+        &mut tx,
+        claimed.recording_id,
+        blob_id,
+        verified.size_bytes,
+        claimed.claimed_attempt,
+    )
+    .await
+    .map_err(|err| FinishError::Retryable(err.to_string()))?;
+
+    if !transitioned {
+        let _ = tx.rollback().await;
+        return Ok(FinishResult::LeaseLost);
+    }
+
+    tx.commit()
+        .await
+        .map_err(|err| FinishError::Retryable(err.to_string()))?;
+
+    Ok(FinishResult::Ready)
+}
+
+async fn fail_claimed_recording(
+    deps: &RecordingHashDeps,
+    recording_id: Uuid,
+    claimed_attempt: i32,
+) -> Result<HashOutcome, MeetingError> {
+    let mut tx = achilles_db::begin_request(&deps.pool).await?;
+    let Some(locked) = lock_recording(&mut tx, recording_id).await? else {
+        tx.rollback().await?;
+        drain_orphan_recording_keys(deps).await?;
+        return Ok(HashOutcome::Deleted);
+    };
+
+    if locked.row.status != RecordingStatus::Processing
+        || locked.row.processing_attempts != claimed_attempt
+    {
+        tx.commit().await?;
+        return Ok(HashOutcome::LeaseLost);
+    }
+
+    let failed = fail_claimed_processing(&mut tx, recording_id, claimed_attempt).await?;
+    tx.commit().await?;
+    if !failed {
+        return Ok(HashOutcome::LeaseLost);
+    }
+    wake_outbox(deps);
+    Ok(HashOutcome::Failed)
+}
+
+async fn retry_or_fail_claimed_recording(
+    deps: &RecordingHashDeps,
+    recording_id: Uuid,
+    claimed_attempt: i32,
+    timings: HashWorkerTimings,
+) -> Result<HashOutcome, MeetingError> {
+    let mut tx = achilles_db::begin_request(&deps.pool).await?;
+    let Some(locked) = lock_recording(&mut tx, recording_id).await? else {
+        tx.rollback().await?;
+        drain_orphan_recording_keys(deps).await?;
+        return Ok(HashOutcome::Deleted);
+    };
+
+    if locked.row.status != RecordingStatus::Processing
+        || locked.row.processing_attempts != claimed_attempt
+    {
+        tx.commit().await?;
+        return Ok(HashOutcome::LeaseLost);
+    }
+
+    if claimed_attempt >= MAX_PROCESSING_ATTEMPTS {
+        let failed = fail_claimed_processing(&mut tx, recording_id, claimed_attempt).await?;
+        tx.commit().await?;
+        if !failed {
+            return Ok(HashOutcome::LeaseLost);
+        }
+        wake_outbox(deps);
+        return Ok(HashOutcome::Failed);
+    }
+
+    let delay = timings.retry_delay_for_attempt(claimed_attempt);
+    let scheduled =
+        schedule_processing_retry(&mut tx, recording_id, claimed_attempt, delay).await?;
+    tx.commit().await?;
+    if !scheduled {
+        return Ok(HashOutcome::LeaseLost);
+    }
+    Ok(HashOutcome::Retried)
+}
+
+async fn give_back_claimed_recording(
+    deps: &RecordingHashDeps,
+    recording_id: Uuid,
+    claimed_attempt: i32,
+) -> Result<(), MeetingError> {
+    let mut tx = achilles_db::begin_request(&deps.pool).await?;
+    let Some(locked) = lock_recording(&mut tx, recording_id).await? else {
+        tx.rollback().await?;
+        return Ok(());
+    };
+
+    if locked.row.status != RecordingStatus::Processing
+        || locked.row.processing_attempts != claimed_attempt
+    {
+        tx.commit().await?;
+        return Ok(());
+    }
+
+    let _ = give_back_processing_attempt(&mut tx, recording_id, claimed_attempt).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    if *shutdown.borrow() {
+        return;
+    }
+    while shutdown.changed().await.is_ok() {
+        if *shutdown.borrow() {
+            return;
+        }
+    }
+}
+
+fn wake_outbox(deps: &RecordingHashDeps) {
+    if let Some(wake) = &deps.outbox_wake {
+        wake.notify_one();
+    }
+}
+
+pub(crate) fn recording_blob_filename(started_at_ms: i64) -> String {
+    let total_secs = u64::try_from(started_at_ms).unwrap_or(0) / 1000;
+    let days = i64::try_from(total_secs / 86_400).unwrap_or(i64::MAX);
+    let secs_of_day = total_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let (year, month, day) = civil_from_days(days);
+    format!("recording-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}.mp4")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blob_filename_formats_utc_minute() {
+        // 2026-11-11T08:30:45.123Z -> 2026-11-11-0830
+        let days = achilles_core::time::days_from_civil(2026, 11, 11);
+        let ms = (days * 86_400 + 8 * 3_600 + 30 * 60 + 45) * 1000 + 123;
+        assert_eq!(recording_blob_filename(ms), "recording-2026-11-11-0830.mp4");
+    }
+
+    #[test]
+    fn retry_delays_match_schedule() {
+        let t = HashWorkerTimings::DEFAULT;
+        assert_eq!(t.retry_delay_for_attempt(1), Duration::from_secs(30));
+        assert_eq!(t.retry_delay_for_attempt(2), Duration::from_secs(120));
+        assert_eq!(t.retry_delay_for_attempt(3), Duration::from_secs(480));
+        assert_eq!(t.retry_delay_for_attempt(4), Duration::from_secs(1800));
+    }
+}

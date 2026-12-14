@@ -60,6 +60,8 @@ mod past_expiry;
 mod pg;
 #[path = "postgres/recordings_access.rs"]
 mod recordings_access;
+#[path = "postgres/recordings_hash.rs"]
+mod recordings_hash;
 #[path = "postgres/recordings_races.rs"]
 mod recordings_races;
 #[path = "postgres/recordings_reconcile.rs"]
