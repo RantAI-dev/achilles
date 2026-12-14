@@ -951,6 +951,10 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
     )
     .await;
     assert_eq!(idle_err["error"]["code"], "meeting_not_live");
+    assert_eq!(
+        idle_err["error"]["message"],
+        "This meeting is not running. Join it before you record."
+    );
 
     // 5. Join both meetings so `meeting_id` becomes live; check `activeRecording` is null before start.
     let (_, _, j1) = req(
