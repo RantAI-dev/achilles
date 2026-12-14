@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
+use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
 use achilles_meetings::{
     CreateMeetingInput, KIND_REAP, MediaError, MediaPlane, MeetingError, MeetingKind,
@@ -450,6 +452,29 @@ async fn participant_identity_survives_a_reap() {
         .find(|p| p.user_id == guest)
         .unwrap();
     assert_eq!(guest_after.participant_id, guest_before);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn meetings_list_rejects_cursor_timestamp_postgresql_would_refuse() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let member = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let media = FakeMediaPlane::new();
+    let svc = make_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice = caller(org, member, OrgRole::Member);
+
+    // Cursor `ca` is `aaaa-aa-aaTaa:aa:aa.aaaaaaZ`: PostgreSQL refuses the `timestamptz` cast,
+    // so the list must answer 400 `invalid_request`, never 500.
+    let bad_cursor = "eyJ2IjoxLCJjYSI6ImFhYWEtYWEtYWFUYWE6YWE6YWEuYWFhYWFhWiIsImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIn0";
+    let api = ApiError::from(
+        svc.list_meetings(&alice, None, Some(bad_cursor))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(api.code(), ErrorCode::InvalidRequest);
+    assert_eq!(api.status(), 400);
 
     db.finish().await;
 }
