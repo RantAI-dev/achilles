@@ -24,7 +24,7 @@ export function mobilePaneClasses(
   if (module === 'chat') {
     return chatConversationOpen
       ? { sidebar: 'max-md:hidden', main: '' }
-      : { sidebar: 'max-md:flex-1 max-md:w-auto', main: 'max-md:hidden' };
+      : { sidebar: 'max-md:flex-1 max-md:w-auto max-md:[&>aside]:bg-background', main: 'max-md:hidden' };
   }
   if (module === 'meetings') {
     return meetingOpen

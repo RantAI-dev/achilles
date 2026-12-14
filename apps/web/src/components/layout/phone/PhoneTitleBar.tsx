@@ -95,7 +95,7 @@ export const PhoneTitleBar: React.FC<{
             <ProjectScopeMenu />
           </div>
         )}
-        {/* Mail searches itself, so it needs no access to the app-wide search. */}
+        {/* Mail and Chat search themselves, so they need no access to the app-wide search. */}
         {(pageSearch || canAccess('search')) && (
           <button
             ref={searchRef}

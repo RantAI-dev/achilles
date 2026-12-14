@@ -1,11 +1,15 @@
+import { openChatSearch, useChatSearchOpen } from '../../../modules/chat/state/chatSearchState';
 import { openMailSearch, useMailSearchOpen } from '../../../modules/mail/mailSearchState';
 import type { ModuleId } from '../../../types/achilles';
 
-/** Pages the Search button at the top searches itself, as in Gmail. Elsewhere it opens the app-wide search. */
+/** Pages the Search button at the top searches itself, as in Gmail and WhatsApp. Elsewhere it opens the app-wide search. */
 export const PAGE_SEARCH: Partial<Record<ModuleId, { label: string; open: () => void }>> = {
   mail: { label: 'Search mail', open: openMailSearch },
+  chat: { label: 'Search chats', open: openChatSearch },
 };
 
 export function usePageSearchOpen(): boolean {
-  return useMailSearchOpen();
+  const mail = useMailSearchOpen();
+  const chat = useChatSearchOpen();
+  return mail || chat;
 }

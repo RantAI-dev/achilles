@@ -135,7 +135,8 @@ describe('Chat messenger UI behaviours', () => {
       mountDemoChat();
 
       expect(await screen.findByText('Select a conversation')).toBeTruthy();
-      expect(screen.getByRole('button', { name: /New chat/ })).toBeTruthy();
+      // The list's own button and the empty pane's.
+      expect(screen.getAllByRole('button', { name: /New chat/ })).toHaveLength(2);
       expect(screen.getByRole('button', { name: /Send document/ })).toBeTruthy();
       expect(screen.getByRole('button', { name: /Add contact/ })).toBeTruthy();
 

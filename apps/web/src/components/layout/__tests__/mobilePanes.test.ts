@@ -6,7 +6,7 @@ const NONE = { chatConversationOpen: false, meetingOpen: false };
 describe('mobilePaneClasses', () => {
   it('chat shows the conversation list full width when no conversation is open', () => {
     expect(mobilePaneClasses('chat', NONE)).toEqual({
-      sidebar: 'max-md:flex-1 max-md:w-auto',
+      sidebar: 'max-md:flex-1 max-md:w-auto max-md:[&>aside]:bg-background',
       main: 'max-md:hidden',
     });
   });
