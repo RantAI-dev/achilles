@@ -396,6 +396,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         "actual_frames": mp4["actual_frames"],
         "audio_gap_count": mp4["audio_gap_count"],
         "audio_max_gap_ms": mp4["audio_max_gap_ms"],
+        "audio_error": mp4.get("audio_error"),
         "api_p50_ms": percentile(latencies, 50.0),
         "api_p95_ms": percentile(latencies, 95.0),
         "api_p99_ms": percentile(latencies, 99.0),

@@ -88,13 +88,17 @@ case_dry_run_target_egress_s3() {
   envf="$TMPDIR_TEST/egress-scoped.env"
   printf 'ACHILLES_EGRESS_S3_ACCESS_KEY_ID=egress-ak\nACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=egress-sk\n' >"$envf"
   local target=(--mode target --livekit-url https://lk.example:8443 --s3-endpoint https://s3.example:8444 --s3-bucket achilles-stg)
-  # No scoped key and no egress endpoint: the S3 override is omitted, so LiveKit's storage.s3 writes.
+  # No egress endpoint: the S3 override is omitted, so LiveKit's egress.yaml storage.s3 writes.
   out="$(dry_run "${target[@]}")"
-  assert_contains "$out" "Egress S3:         omitted (LiveKit uses its own storage.s3)"
-  # A scoped key from the env file keeps the override, with the scoped key.
+  assert_contains "$out" "Egress S3:         omitted (LiveKit uses egress.yaml storage.s3 via --omit-s3-override)"
+  # A scoped key alone must not turn on the override against the public --s3-endpoint.
   out="$(dry_run "${target[@]}" --env-file "$envf")"
-  assert_contains "$out" "Egress S3:         https://s3.example:8444 (scoped key)"
-  # An explicit egress endpoint keeps the override too, with the admin key.
+  assert_contains "$out" "Egress S3:         omitted (LiveKit uses egress.yaml storage.s3 via --omit-s3-override)"
+  if grep -Fq -- "https://s3.example:8444 (scoped key)" <<<"$out"; then fail "scoped key alone enabled the public S3 override"; fi
+  # An explicit egress endpoint enables the override, with the scoped key when one is given.
+  out="$(dry_run "${target[@]}" --env-file "$envf" --egress-s3-endpoint http://seaweedfs:8333)"
+  assert_contains "$out" "Egress S3:         http://seaweedfs:8333 (scoped key)"
+  # An explicit egress endpoint without a scoped key uses the admin key.
   out="$(dry_run "${target[@]}" --egress-s3-endpoint https://egress-s3.example:8444)"
   assert_contains "$out" "Egress S3:         https://egress-s3.example:8444 (admin key)"
   # Keep-S3-object and the CA certificate are shown as resolved.
@@ -280,8 +284,13 @@ PY
 
 case_swap_criterion() {
   local rc=0
-  PYTHONPATH="$LIB_DIR" python3 -B - <<'PY' || rc=$?
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import sys
+from pathlib import Path
+
 import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
 
 # Every other required criterion passes, so only the swap criterion decides each verdict.
 def passing(**overrides):
@@ -309,6 +318,25 @@ assert "| FAIL |" not in ok[0], ok[0]
 bad = m.render_report(passing(stack_swap_peak_mb=4.5, swap_pages_delta=0, swap_used_delta_mb=0.0))
 assert bad[1] == "FAIL", bad[0]
 assert bad[0].count("| FAIL |") == 1, bad[0]
+
+# Empty samples (target mode): swap is not measured, never a 0.0 MiB PASS.
+empty_file = tmp / "empty-samples.jsonl"
+empty_file.write_text("", encoding="utf-8")
+for summary in (
+    m.summarize_samples(str(empty_file), {"swap_pages": 10, "swap_used_kb": 0}, {}),
+    m.summarize_samples(str(tmp / "no-samples.jsonl"), {"swap_pages": 10, "swap_used_kb": 0}, {}),
+    m.summarize_samples("", {"swap_pages": 10, "swap_used_kb": 0}, {}),
+):
+    assert summary["swap_used_delta_mb"] is None, summary
+    assert summary["swap_pages_delta"] is None, summary
+    assert summary["stack_swap_peak_mb"] is None, summary
+
+md_empty, verdict_empty = m.render_report(passing(
+    swap_pages_delta=None, swap_used_delta_mb=None, stack_swap_peak_mb=None))
+assert verdict_empty == "INCOMPLETE", md_empty
+assert "| Swap delta | N/A | 0 | N/A |" in md_empty, md_empty
+assert "swap_delta" in m.missing_criteria(passing(
+    swap_pages_delta=None, swap_used_delta_mb=None, stack_swap_peak_mb=None))
 PY
   assert_eq "$rc" "0" "swap criterion unit test"
 }
@@ -468,8 +496,9 @@ assert lines[-1] == "Recommendation: FAIL (thresholds exceeded; evaluate 8 CPU)"
 assert any("(errors: 2)" in line for line in lines), lines
 
 lines = run("incomplete", prom=False, containers=False, api_errors=0)
-assert lines[-1] == ("Recommendation: INCOMPLETE (missing metrics: p95_jitter, peak_stack_memory; "
+assert lines[-1] == ("Recommendation: INCOMPLETE (missing metrics: p95_jitter, peak_stack_memory, swap_delta; "
                      "cannot claim PASS)"), lines[-1]
+assert any("| Swap delta | N/A | 0 | N/A |" in line for line in lines), lines
 PY
   assert_eq "$rc" "0" "report recommendation line"
 }
@@ -674,6 +703,164 @@ PY
   wait "$srv_pid" 2>/dev/null || true
 }
 
+case_audio_stream_absence() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+mp4 = tmp / "audio-test.mp4"
+
+def write_box(fh, name, payload_len):
+    fh.write(struct.pack(">I4s", 8 + payload_len, name) + b"\x00" * payload_len)
+
+with mp4.open("wb") as fh:
+    write_box(fh, b"ftyp", 4)
+    write_box(fh, b"moov", 8)
+    write_box(fh, b"mdat", 16)
+
+state = {"audio": "", "audio_rc": 0, "sil_rc": 0, "sil_err": ""}
+
+def fake_run(cmd, capture_output=True, text=True, check=False, **kwargs):
+    joined = " ".join(cmd)
+    if cmd[0] == "ffmpeg":
+        return subprocess.CompletedProcess(cmd, state["sil_rc"], stdout="", stderr=state["sil_err"])
+    if "stream=codec_type" in joined:
+        return subprocess.CompletedProcess(cmd, state["audio_rc"], stdout=state["audio"], stderr="")
+    if "format=duration" in joined:
+        fmt = {"duration": "2.0", "size": str(mp4.stat().st_size), "bit_rate": "1000000"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"format": fmt}), stderr="")
+    if "best_effort_timestamp_time" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="0.0\n0.05\n0.1\n", stderr="")
+    raise AssertionError(f"unexpected command: {cmd}")
+
+def passing(**overrides):
+    data = {
+        "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "dropped_frames": 0,
+        "actual_frames": 1200, "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "range_206": True, "backup_ok": True,
+    }
+    data.update(overrides)
+    return data
+
+orig_run = m.subprocess.run
+m.subprocess.run = fake_run
+try:
+    # No audio stream: silencedetect succeeding with no gaps must not score 0/PASS.
+    state.update(audio="", audio_rc=0, sil_rc=0, sil_err="")
+    res = m.analyze_mp4_file(str(mp4), 20.0)
+    assert res["audio_gap_count"] is None and res["audio_max_gap_ms"] is None, res
+    assert res["audio_error"] == "no audio stream", res
+    md, verdict = m.render_report(passing(
+        audio_gap_count=res["audio_gap_count"], audio_max_gap_ms=res["audio_max_gap_ms"],
+        audio_error=res["audio_error"]))
+    assert verdict == "FAIL", md
+    assert "| Audio gaps (>=100ms) | error: no audio stream | 0 | FAIL |" in md, md
+
+    # Audio present but silencedetect fails: also FAIL, never 0 gaps.
+    state.update(audio="audio\n", audio_rc=0, sil_rc=1, sil_err="")
+    res = m.analyze_mp4_file(str(mp4), 20.0)
+    assert res["audio_gap_count"] is None and res["audio_error"] == "silencedetect failed", res
+    md, verdict = m.render_report(passing(
+        audio_gap_count=res["audio_gap_count"], audio_max_gap_ms=res["audio_max_gap_ms"],
+        audio_error=res["audio_error"]))
+    assert verdict == "FAIL", md
+    assert "error: silencedetect failed" in md and "| FAIL |" in md, md
+
+    # Positive control: audio present, silencedetect ok, no gaps -> PASS.
+    state.update(audio="audio\n", audio_rc=0, sil_rc=0, sil_err="")
+    res = m.analyze_mp4_file(str(mp4), 20.0)
+    assert res["audio_gap_count"] == 0 and res["audio_error"] is None, res
+    md, verdict = m.render_report(passing(audio_gap_count=res["audio_gap_count"],
+                                          audio_max_gap_ms=res["audio_max_gap_ms"],
+                                          audio_error=res["audio_error"]))
+    assert verdict == "PASS", md
+finally:
+    m.subprocess.run = orig_run
+
+# No audio_error and no measurement: INCOMPLETE, not FAIL and not PASS.
+md, verdict = m.render_report(passing(audio_gap_count=None, audio_max_gap_ms=None))
+assert verdict == "INCOMPLETE", md
+assert "audio_gaps" in m.missing_criteria(passing(audio_gap_count=None, audio_max_gap_ms=None))
+PY
+  assert_eq "$rc" "0" "audio absence / silencedetect failure fails"
+}
+
+case_cleanup_waits_before_s3_delete() {
+  local dir="$TMPDIR_TEST/cleanup" fakebin="$TMPDIR_TEST/cleanup-bin" order="$TMPDIR_TEST/cleanup-order.log"
+  local out="" rc=0 stop_line wait_line curl_line
+  mkdir -p "$dir" "$fakebin"
+  cat >"$fakebin/curl" <<'FAKECURL'
+#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >>"$CLEANUP_LOG"
+cat >/dev/null
+printf '%s' "${CURL_CODE:-204}"
+FAKECURL
+  cat >"$fakebin/docker" <<'FAKEDOCKER2'
+#!/usr/bin/env bash
+exit 0
+FAKEDOCKER2
+  cat >"$dir/helper.py" <<'PYHELPER'
+import os
+import sys
+
+with open(os.environ["CLEANUP_LOG"], "a", encoding="utf-8") as fh:
+    fh.write("helper " + " ".join(sys.argv[1:]) + "\n")
+PYHELPER
+  chmod +x "$fakebin/curl" "$fakebin/docker"
+
+  # shellcheck disable=SC2034 # the globals below are read by cleanup, which the eval defines
+  run_cleanup() {
+    local code="$1"
+    : >"$order"
+    out="$(
+      (
+        export PATH="$fakebin:$PATH"
+        export CLEANUP_LOG="$order" CURL_CODE="$code"
+        HELPER_PY="$dir/helper.py"
+        STOP_FILE="$dir/stop"; WORKDIR="$dir/work"; mkdir -p "$WORKDIR"
+        BG_PIDS=(); CONTAINERS_CREATED=(); SAMPLER_PID=""
+        EGRESS_ID="EG_test"; EGRESS_STOPPED=0; LIVEKIT_URL="https://lk.example:8443"
+        MODE="target"; KEEP_S3_OBJECT=0; S3_REGION="us-east-1"
+        S3_ENDPOINT="https://s3.example:8444"; S3_BUCKET="bkt"; MP4_KEY="egress/measure/run.mp4"
+        PREFIX="achilles-w3119-meas"; NET_NAME="net"; CA_ARGS=()
+        # shellcheck disable=SC2329 # invoked indirectly by the eval-defined cleanup
+        curl_s3_auth() { printf 'user = "a:b"\n'; }
+        # shellcheck disable=SC2329 # invoked indirectly by the eval-defined cleanup
+        log() { printf '[test] %s\n' "$*" >&2; }
+        eval "$(sed -n '/^cleanup() {/,/^}/p' "$SCRIPT")"
+        cleanup
+      ) 2>&1
+    )" || rc=$?
+  }
+
+  # A failed DELETE (403) warns on stderr, and the order is stop -> wait -> delete.
+  run_cleanup 403
+  assert_eq "$rc" "0" "cleanup subshell exit with 403 delete"
+  stop_line="$(grep -n 'stop-egress' "$order" | head -n1 | cut -d: -f1)"
+  wait_line="$(grep -n 'wait-egress.*EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED' "$order" | head -n1 | cut -d: -f1)"
+  curl_line="$(grep -n 'curl .*DELETE' "$order" | head -n1 | cut -d: -f1)"
+  [ -n "$stop_line" ] && [ -n "$wait_line" ] && [ -n "$curl_line" ] || fail "cleanup order log incomplete: $(cat "$order")"
+  if [ -n "$stop_line" ] && [ -n "$wait_line" ] && [ -n "$curl_line" ]; then
+    [ "$stop_line" -lt "$wait_line" ] && [ "$wait_line" -lt "$curl_line" ] || fail "wait-egress must run before S3 DELETE: $(cat "$order")"
+  fi
+  assert_contains "$out" "warning: S3 DELETE https://s3.example:8444/bkt/egress/measure/run.mp4 returned HTTP 403"
+
+  # A 2xx DELETE is silent.
+  rc=0
+  run_cleanup 204
+  assert_eq "$rc" "0" "cleanup subshell exit with 204 delete"
+  case "$out" in *"warning: S3 DELETE"*) fail "2xx S3 DELETE must not warn: $out" ;; esac
+}
+
 run_case "help flag" case_help
 run_case "dry-run local" case_dry_run_local
 run_case "dry-run target" case_dry_run_target
@@ -689,6 +876,8 @@ run_case "report recommendation line" case_report_recommendation
 run_case "start-egress s3 override" case_start_egress_s3_override
 run_case "stream h264 loop over unix socket" case_stream_h264_loop
 run_case "api probe status and curl exit" case_api_probe_status
+run_case "audio absence fails" case_audio_stream_absence
+run_case "cleanup waits before s3 delete" case_cleanup_waits_before_s3_delete
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]

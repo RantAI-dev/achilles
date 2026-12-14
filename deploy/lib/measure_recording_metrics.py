@@ -212,11 +212,28 @@ def analyze_mp4_file(mp4: str, fps: float) -> dict[str, Any]:
                 pass
     drop_stats = compute_dropped_frames(pts_list, fps)
 
+    audio_probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", mp4],
+        capture_output=True, text=True, check=False,
+    )
+    has_audio = audio_probe.returncode == 0 and any(line.strip() for line in audio_probe.stdout.splitlines())
+
     sil_proc = subprocess.run(
         ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", mp4, "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
         capture_output=True, text=True, check=False,
     )
-    silence = parse_silencedetect(sil_proc.stderr + "\n" + sil_proc.stdout)
+    # No audio stream, or a failed silencedetect, is not "0 gaps": it must fail, never pass.
+    audio_error: str | None = None
+    audio_gap_count: int | None = None
+    audio_max_gap_ms: float | None = None
+    if not has_audio:
+        audio_error = "no audio stream"
+    elif sil_proc.returncode != 0:
+        audio_error = "silencedetect failed"
+    else:
+        silence = parse_silencedetect(sil_proc.stderr + "\n" + sil_proc.stdout)
+        audio_gap_count = silence["gap_count"]
+        audio_max_gap_ms = silence["max_gap_ms"]
     atoms = check_mp4_faststart(mp4)
 
     return {
@@ -226,8 +243,9 @@ def analyze_mp4_file(mp4: str, fps: float) -> dict[str, Any]:
         "actual_frames": drop_stats["actual_frames"],
         "dropped_frames": drop_stats["dropped_frames"],
         "dropped_pct": drop_stats["dropped_pct"],
-        "audio_gap_count": silence["gap_count"],
-        "audio_max_gap_ms": silence["max_gap_ms"],
+        "audio_gap_count": audio_gap_count,
+        "audio_max_gap_ms": audio_max_gap_ms,
+        "audio_error": audio_error,
         "faststart": atoms["faststart"],
         "boxes": atoms["boxes"],
     }
@@ -249,6 +267,15 @@ def summarize_samples(samples_path: str, swap_baseline: dict[str, int], limits_m
     """Aggregate 5-second container & host swap samples into peak memory, CPU %, throttling, and swap delta."""
     lines = Path(samples_path).read_text(encoding="utf-8").splitlines() if samples_path and os.path.exists(samples_path) else []
     samples = [json.loads(line) for line in lines if line.strip()]
+    if not samples:
+        # No samples were collected (e.g. target mode): swap was not measured, not zero.
+        return {
+            "peak_stack_gb": 0.0,
+            "stack_swap_peak_mb": None,
+            "swap_used_delta_mb": None,
+            "swap_pages_delta": None,
+            "containers": {},
+        }
     peak_stack_bytes = 0
     peak_stack_swap_bytes = 0
     has_cgroup_swap = False
@@ -329,6 +356,7 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
     jitter_ms = data.get("p95_jitter_ms")
     drop_pct = data.get("dropped_pct")
     audio_gaps = data.get("audio_gap_count")
+    audio_error = data.get("audio_error")
     api_p99 = data.get("api_p99_ms")
     api_errors = int(data.get("api_errors") or 0)
     peak_mem_gb = data.get("peak_stack_gb")
@@ -344,9 +372,14 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
     else:
         api_pass = api_p99 <= 250.0
 
+    # An audio error (no stream / silencedetect failed) fails; None without an error is unmeasured.
+    audio_pass: bool | None = False if audio_error else (None if audio_gaps is None else audio_gaps == 0)
+
     # With cgroup swap data the stack's own swap decides; host-wide page counters alone do not.
     swap_pass: bool | None
-    if swap_mb is None or (stack_swap_mb is None and swap_pages is None):
+    if stack_swap_mb is None and (swap_mb is None or swap_pages is None):
+        swap_pass = None
+    elif swap_mb is None:
         swap_pass = None
     elif stack_swap_mb is not None:
         swap_pass = stack_swap_mb == 0.0 and swap_mb <= 0.0
@@ -357,7 +390,7 @@ def evaluate_criteria(data: dict[str, Any]) -> dict[str, bool | None]:
         "packet_loss": None if pkt_loss is None else pkt_loss <= 1.0,
         "p95_jitter": None if jitter_ms is None else jitter_ms <= 30.0,
         "dropped_frames": None if drop_pct is None else drop_pct <= 2.0,
-        "audio_gaps": None if audio_gaps is None else audio_gaps == 0,
+        "audio_gaps": audio_pass,
         "api_p99": api_pass,
         "peak_stack_memory": None if peak_mem_gb is None else peak_mem_gb < 6.5,
         "swap_delta": swap_pass,
@@ -387,6 +420,7 @@ def render_report(data: dict[str, Any]) -> tuple[str, str]:
     jitter_ms = data.get("p95_jitter_ms")
     drop_pct = data.get("dropped_pct")
     audio_gaps = data.get("audio_gap_count")
+    audio_error = data.get("audio_error")
     api_p99 = data.get("api_p99_ms")
     api_errors = int(data.get("api_errors") or 0)
     peak_mem_gb = data.get("peak_stack_gb")
@@ -400,12 +434,19 @@ def render_report(data: dict[str, Any]) -> tuple[str, str]:
         return "N/A" if cond is None else ("PASS" if cond else "FAIL")
 
     pages_txt = "n/a" if swap_pages is None else str(swap_pages)
-    if swap_mb is None:
+    if swap_mb is None or (stack_swap_mb is None and swap_pages is None):
         swp_label = "N/A"
     elif stack_swap_mb is not None:
         swp_label = f"stack {stack_swap_mb:.1f} MiB (host +{swap_mb:.1f} MiB, {pages_txt} pages)"
     else:
         swp_label = f"{swap_mb:.1f} MiB ({pages_txt} pages)"
+
+    if audio_error:
+        audio_txt = f"error: {audio_error}"
+    elif audio_gaps is not None:
+        audio_txt = f"{audio_gaps} (max {(data.get('audio_max_gap_ms') or 0.0):.0f} ms)"
+    else:
+        audio_txt = "N/A"
 
     api_txt = (
         f"{api_p99:.1f} ms (p50 {data.get('api_p50_ms', 0.0):.1f} / p95 {data.get('api_p95_ms', 0.0):.1f})"
@@ -419,7 +460,7 @@ def render_report(data: dict[str, Any]) -> tuple[str, str]:
         ("Packet loss", f"{pkt_loss:.2f}% (sub: {data.get('sub_loss_str', 'n/a')}, srv: {data.get('srv_loss_str', 'n/a')})" if pkt_loss is not None else "N/A", "<= 1.0%", pf(crit["packet_loss"])),
         ("p95 jitter", f"{jitter_ms:.2f} ms" if jitter_ms is not None else "N/A", "<= 30 ms", pf(crit["p95_jitter"])),
         ("Dropped frames", f"{drop_pct:.2f}% ({data.get('dropped_frames', 0)}/{data.get('actual_frames', 0)})" if drop_pct is not None else "N/A", "<= 2.0%", pf(crit["dropped_frames"])),
-        ("Audio gaps (>=100ms)", f"{audio_gaps} (max {data.get('audio_max_gap_ms', 0.0):.0f} ms)" if audio_gaps is not None else "N/A", "0", pf(crit["audio_gaps"])),
+        ("Audio gaps (>=100ms)", audio_txt, "0", pf(crit["audio_gaps"])),
         ("API p99", api_txt, "<= 250 ms, 0 errors", pf(crit["api_p99"])),
         ("Peak stack memory", f"{peak_mem_gb:.2f} GB (cap {data.get('stack_mem_gb', 8)} GB)" if peak_mem_gb is not None else "N/A", "< 6.5 GB", pf(crit["peak_stack_memory"])),
         ("Swap delta", swp_label, "0", pf(crit["swap_delta"])),
