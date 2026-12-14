@@ -240,6 +240,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     const state = startCatchUpLoop({
       transport,
       meetingId,
+      selfUserId,
       catchUpRetryDelaysMs,
       isStale: () => stopped || gen !== generation,
       getLog,

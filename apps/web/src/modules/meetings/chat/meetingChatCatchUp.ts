@@ -4,7 +4,7 @@ import type { Transport } from '../../../api/http';
 import { asRecord } from '../../../lib/frameRecord';
 import { mergeDedupeAndSort } from '../../chat/state/messageLog';
 import { isRetryableSendError } from '../../chat/state/messagePatches';
-import type { MeetingMessageLog } from './meetingChatSendQueue';
+import { markOwnPendingAddedByCatchUp, type MeetingMessageLog } from './meetingChatSendQueue';
 
 export const PAGE_LIMIT = 50;
 const CATCH_UP_LIMIT = 100;
@@ -92,12 +92,13 @@ export function isReadyFrame(frame: unknown): boolean {
 export async function runMeetingChatCatchUpPass(opts: {
   transport: Transport;
   meetingId: string;
+  selfUserId: string;
   signal: AbortSignal;
   isStale: () => boolean;
   getLog: () => MeetingMessageLog | undefined;
   updateLog: (updater: (prev: MeetingMessageLog) => MeetingMessageLog) => MeetingMessageLog;
 }): Promise<void> {
-  const { transport, meetingId, signal, isStale, getLog, updateLog } = opts;
+  const { transport, meetingId, selfUserId, signal, isStale, getLog, updateLog } = opts;
   const current = getLog();
   if (!current || !current.loaded) return;
 
@@ -107,13 +108,16 @@ export async function runMeetingChatCatchUpPass(opts: {
     if (isStale()) return;
     const deduped = mergeDedupeAndSort<MeetingMessage>([], page.data);
     const maxSeq = deduped.length > 0 ? deduped[deduped.length - 1].seq : 0;
-    updateLog((prev) => ({
-      ...prev,
-      messages: mergeDedupeAndSort(prev.messages, deduped),
-      loadedSeq: Math.max(prev.loadedSeq, maxSeq),
-      olderCursor: page.nextCursor,
-      hasOlder: page.nextCursor !== null,
-    }));
+    updateLog((prev) => {
+      const marked = markOwnPendingAddedByCatchUp(prev, page.data, selfUserId);
+      return {
+        ...marked,
+        messages: mergeDedupeAndSort(marked.messages, deduped),
+        loadedSeq: Math.max(prev.loadedSeq, maxSeq),
+        olderCursor: page.nextCursor,
+        hasOlder: page.nextCursor !== null,
+      };
+    });
     return;
   }
 
@@ -134,10 +138,10 @@ export async function runMeetingChatCatchUpPass(opts: {
       for (const m of page.data) {
         if (m.seq > maxFetchedSeq) maxFetchedSeq = m.seq;
       }
-      updateLog((prev) => ({
-        ...prev,
-        messages: mergeDedupeAndSort(prev.messages, page.data),
-      }));
+      updateLog((prev) => {
+        const marked = markOwnPendingAddedByCatchUp(prev, page.data, selfUserId);
+        return { ...marked, messages: mergeDedupeAndSort(marked.messages, page.data) };
+      });
     }
     if (page.nextCursor === null) break;
     cursor = page.nextCursor;
@@ -159,6 +163,7 @@ export interface CatchUpState {
 export function startCatchUpLoop(opts: {
   transport: Transport;
   meetingId: string;
+  selfUserId: string;
   catchUpRetryDelaysMs?: readonly number[];
   isStale: () => boolean;
   getLog: () => MeetingMessageLog | undefined;
@@ -171,6 +176,7 @@ export function startCatchUpLoop(opts: {
   const {
     transport,
     meetingId,
+    selfUserId,
     catchUpRetryDelaysMs = DEFAULT_CATCH_UP_RETRY_DELAYS_MS,
     isStale,
     getLog,
@@ -199,6 +205,7 @@ export function startCatchUpLoop(opts: {
             await runMeetingChatCatchUpPass({
               transport,
               meetingId,
+              selfUserId,
               signal: controller.signal,
               isStale,
               getLog,
