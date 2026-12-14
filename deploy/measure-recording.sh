@@ -319,6 +319,7 @@ BG_PIDS=()
 CONTAINERS_CREATED=()
 EGRESS_ID=""
 EGRESS_STOPPED=0
+EGRESS_TERMINAL=0
 MP4_KEY=""
 SAMPLER_PID=""
 
@@ -330,10 +331,11 @@ cleanup() {
   # A run that ends before its normal StopEgress still stops its Egress, so nothing keeps recording.
   if [ -n "$EGRESS_ID" ] && [ "$EGRESS_STOPPED" -eq 0 ] && [ -n "$LIVEKIT_URL" ]; then
     timeout 10 python3 -B "$HELPER_PY" stop-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" >/dev/null 2>&1 || true
-    # Egress may still be finalising the upload; deleting the object now could race it.
-    if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ]; then
-      timeout 15 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" --states EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED --timeout 15 >/dev/null 2>&1 || true
-    fi
+  fi
+  # Egress may still be finalising the upload; deleting the object now could race it, so wait
+  # for a terminal state even when stop-egress ran but wait-egress was interrupted.
+  if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ] && [ -n "$EGRESS_ID" ] && [ "$EGRESS_TERMINAL" -eq 0 ] && [ -n "$LIVEKIT_URL" ]; then
+    timeout 15 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" --states EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED --timeout 15 >/dev/null 2>&1 || true
   fi
   if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ] && [ -n "$EGRESS_ID" ]; then
     local del_code
@@ -513,6 +515,7 @@ python3 -B "$HELPER_PY" stop-egress --livekit-url "$LIVEKIT_URL" --egress-id "$E
 EGRESS_STOPPED=1
 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" \
   --states EGRESS_COMPLETE --want-event egress_ended "${wh_args[@]}" --timeout 90 >/dev/null
+EGRESS_TERMINAL=1
 T_STOP1="$(python3 -B -c 'import time; print(time.monotonic())')"
 STOP_UPLOAD_S="$(python3 -B -c "print(f'{${T_STOP1} - ${T_STOP0}:.3f}')")"
 
