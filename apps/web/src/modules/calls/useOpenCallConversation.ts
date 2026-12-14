@@ -50,6 +50,12 @@ export function useOpenCallConversation(conversationId: string): OpenCallConvers
     chatNav.closeDialog();
     setAppMode('prototype');
     setActiveModule('chat');
+    // The pressed button unmounts as Chat opens; land focus in the composer, not the page body.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[aria-label="Message input"]')?.focus();
+      });
+    }
   }, [conversationId, setActiveModule, setAppMode]);
 
   return {
