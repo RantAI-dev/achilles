@@ -1668,6 +1668,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/meetings/{id}/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists recordings of `id` visible to the caller, newest first. */
+        get: operations["list_recordings"];
+        put?: never;
+        /** Starts recording a live meeting (host only). */
+        post: operations["start_recording"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/meetings/{id}/recordings/{recordingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes a `ready` or `failed` recording of a meeting (host only). */
+        delete: operations["delete_recording"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/meetings/{id}/recordings/{recordingId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issues a presigned download URL for a `ready` recording visible to the caller. */
+        get: operations["download_recording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/meetings/{id}/recordings/{recordingId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops an active recording on a meeting (host only; idempotent while `stopping`). */
+        post: operations["stop_recording"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notification-settings": {
         parameters: {
             query?: never;
@@ -1954,6 +2023,20 @@ export interface components {
             ringExpiresAt: string | null;
             scope: string;
             state: string;
+        };
+        /** @description Active recording summary embedded on meeting and join responses. */
+        ActiveRecordingResponse: {
+            id: string;
+            /** Format: int32 */
+            sessionNumber: number;
+            startedAt: string;
+            startedBy: string | null;
+            /**
+             * @description Active lifecycle status for [`ActiveRecordingResponse`].
+             * @enum {string}
+             */
+            status: "starting" | "recording" | "stopping";
+            updatedAt: string;
         };
         /** @description Request body for `POST /v1/conversations/{id}/members`. */
         AddMembersRequest: {
@@ -2424,6 +2507,11 @@ export interface components {
             blob: components["schemas"]["BlobResource"];
             download: components["schemas"]["DownloadTarget"];
         };
+        /** @description Response body for `GET /v1/meetings/{id}/recordings/{recordingId}/download`. */
+        DownloadRecordingResponse: {
+            download: components["schemas"]["DownloadTarget"];
+            recording: components["schemas"]["MeetingRecordingResponse"];
+        };
         /** @description Presigned GET download target returned by `GET /v1/blobs/{id}/download`. */
         DownloadTarget: {
             expiresAt: string;
@@ -2601,6 +2689,7 @@ export interface components {
         JoinMeetingRequest: Record<string, never>;
         /** @description Response returned by `POST /v1/meetings/{id}/join`. */
         JoinMeetingResponseSchema: {
+            activeRecording: null | components["schemas"]["ActiveRecordingResponse"];
             expiresAt: string;
             identity: string;
             roomName: string;
@@ -2653,6 +2742,7 @@ export interface components {
         };
         /** @description Full meeting representation including its participants (host first, then by `userId`). */
         MeetingDetailResponse: {
+            activeRecording: null | components["schemas"]["ActiveRecordingResponse"];
             calendarEventId: string | null;
             conversationId: string | null;
             createdAt: string;
@@ -2707,8 +2797,33 @@ export interface components {
             role: components["schemas"]["ParticipantRoleResponse"];
             userId: string;
         };
+        /** @description Keyset-paginated list of recordings for a meeting. */
+        MeetingRecordingPageResponse: {
+            data: components["schemas"]["MeetingRecordingResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Recording summary returned by recording lifecycle and library endpoints. */
+        MeetingRecordingResponse: {
+            contentType: string;
+            createdAt: string;
+            /** Format: int32 */
+            durationSeconds: number | null;
+            endReason: null | components["schemas"]["RecordingEndReason"];
+            endedAt: string | null;
+            id: string;
+            meetingId: string;
+            /** Format: int32 */
+            sessionNumber: number;
+            /** Format: int64 */
+            sizeBytes: number | null;
+            startedAt: string;
+            startedBy: string | null;
+            status: components["schemas"]["RecordingStatus"];
+            updatedAt: string;
+        };
         /** @description Summary of a meeting returned by list endpoints. */
         MeetingResponse: {
+            activeRecording: null | components["schemas"]["ActiveRecordingResponse"];
             calendarEventId: string | null;
             conversationId: string | null;
             createdAt: string;
@@ -3056,6 +3171,16 @@ export interface components {
         ReadyChecks: {
             postgres: string;
         };
+        /**
+         * @description Reason a meeting recording stopped or failed.
+         * @enum {string}
+         */
+        RecordingEndReason: "host_stopped" | "meeting_ended" | "max_duration" | "max_size" | "egress_interrupted" | "egress_lost" | "start_timeout" | "processing_failed";
+        /**
+         * @description Lifecycle status of a meeting recording.
+         * @enum {string}
+         */
+        RecordingStatus: "starting" | "recording" | "stopping" | "processing" | "ready" | "failed";
         /** @description Request body to reorder a room's media: every current id, in the new order. */
         ReorderMediaRequest: {
             mediaIds: string[];
@@ -10887,6 +11012,441 @@ export interface operations {
                 };
             };
             /** @description Media plane timeout */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_recordings: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=100, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of recordings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingRecordingPageResponse"];
+                };
+            };
+            /** @description Malformed id, limit, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call meetings have no recordings */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    start_recording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["JoinMeetingRequest"];
+            };
+        };
+        responses: {
+            /** @description Recording started */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingRecordingResponse"];
+                };
+            };
+            /** @description Malformed meeting id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not the meeting host or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call conflict, meeting ended, not live, already active, or quota reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description LiveKit Egress failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Recording unavailable or server busy */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description LiveKit Egress timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_recording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+                /** @description Recording id */
+                recordingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recording deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not the meeting host or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting or recording not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call conflict or recording cannot be deleted in its current status */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_recording: {
+        parameters: {
+            query?: {
+                /** @description Content disposition: inline (default) or attachment */
+                disposition?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+                /** @description Recording id */
+                recordingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadRecordingResponse"];
+                };
+            };
+            /** @description Malformed id or invalid disposition */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting, recording, or blob not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call conflict or recording not ready */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane or object storage not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stop_recording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+                /** @description Recording id */
+                recordingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["JoinMeetingRequest"];
+            };
+        };
+        responses: {
+            /** @description Recording stopping */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingRecordingResponse"];
+                };
+            };
+            /** @description Malformed id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not the meeting host or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting or recording not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call conflict or recording not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description LiveKit Egress failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description LiveKit Egress timed out */
             504: {
                 headers: {
                     [name: string]: unknown;

@@ -77,6 +77,10 @@ name = "meetings_messages_pg"
 required-features = ["pg-tests"]
 
 [[test]]
+name = "meetings_recordings_pg"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "calendar_cancelled_pg"
 required-features = ["pg-tests"]
 

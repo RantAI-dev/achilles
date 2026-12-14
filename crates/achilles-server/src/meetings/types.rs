@@ -10,6 +10,8 @@ use achilles_meetings::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::recordings::ActiveRecordingResponse;
+
 /// Request body for `POST /v1/meetings`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -270,6 +272,8 @@ pub(crate) struct MeetingResponse {
     pub end_reason: Option<EndReasonResponse>,
     pub schedule_state: Option<MeetingScheduleStateResponse>,
     pub expires_at: Option<String>,
+    #[schema(required = true)]
+    pub active_recording: Option<ActiveRecordingResponse>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -292,6 +296,7 @@ impl From<Meeting> for MeetingResponse {
             end_reason: m.end_reason.map(EndReasonResponse::from),
             schedule_state: m.schedule_state.map(MeetingScheduleStateResponse::from),
             expires_at: m.expires_at,
+            active_recording: m.active_recording.map(ActiveRecordingResponse::from),
             created_at: m.created_at,
             updated_at: m.updated_at,
         }
@@ -345,6 +350,8 @@ pub(crate) struct MeetingDetailResponse {
     pub end_reason: Option<EndReasonResponse>,
     pub schedule_state: Option<MeetingScheduleStateResponse>,
     pub expires_at: Option<String>,
+    #[schema(required = true)]
+    pub active_recording: Option<ActiveRecordingResponse>,
     pub created_at: String,
     pub updated_at: String,
     pub participants: Vec<MeetingParticipantResponse>,
@@ -369,6 +376,7 @@ impl From<MeetingDetail> for MeetingDetailResponse {
             end_reason: m.end_reason.map(EndReasonResponse::from),
             schedule_state: m.schedule_state.map(MeetingScheduleStateResponse::from),
             expires_at: m.expires_at,
+            active_recording: m.active_recording.map(ActiveRecordingResponse::from),
             created_at: m.created_at,
             updated_at: m.updated_at,
             participants: d
@@ -407,6 +415,8 @@ pub(crate) struct JoinMeetingResponseSchema {
     pub room_name: String,
     pub identity: String,
     pub expires_at: String,
+    #[schema(required = true)]
+    pub active_recording: Option<ActiveRecordingResponse>,
 }
 
 impl From<JoinMeetingResponse> for JoinMeetingResponseSchema {
@@ -417,6 +427,7 @@ impl From<JoinMeetingResponse> for JoinMeetingResponseSchema {
             room_name: res.room_name,
             identity: res.identity,
             expires_at: res.expires_at,
+            active_recording: res.active_recording.map(ActiveRecordingResponse::from),
         }
     }
 }

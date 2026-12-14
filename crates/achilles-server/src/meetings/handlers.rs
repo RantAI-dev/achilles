@@ -12,6 +12,7 @@ use axum::routing::{get, post};
 
 use super::invite;
 use super::messages;
+use super::recordings;
 use super::types::{
     AdmissionStateResponse, CreateMeetingRequest, EndReasonResponse, JoinMeetingRequest,
     JoinMeetingResponseSchema, MeetingDetailResponse, MeetingKindResponse, MeetingPageResponse,
@@ -98,6 +99,7 @@ pub(super) fn router() -> Router<MeetingsState> {
             "/v1/meetings/{id}/messages",
             get(messages::list_meeting_messages).post(messages::send_meeting_message),
         )
+        .merge(recordings::router())
 }
 
 /// Creates an instant or scheduled meeting in `idle` status.
@@ -264,7 +266,7 @@ pub(crate) async fn join_meeting(
     }
 }
 
-fn parse_empty_or_unit(headers: &HeaderMap, bytes: &Bytes) -> Result<(), ApiError> {
+pub(super) fn parse_empty_or_unit(headers: &HeaderMap, bytes: &Bytes) -> Result<(), ApiError> {
     if !bytes.is_empty() {
         let value = parse_json_value(headers, bytes)?;
         deserialize_value::<JoinMeetingRequest>(value)?;
