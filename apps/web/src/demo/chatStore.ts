@@ -124,6 +124,8 @@ export interface DownloadTokenRecord {
   token: string;
   blobId: string;
   expiresAtMs: number;
+  /** Defaults to `attachment` when omitted, so existing callers stay unchanged. */
+  disposition?: 'inline' | 'attachment';
 }
 
 export interface WsTicketRecord {
