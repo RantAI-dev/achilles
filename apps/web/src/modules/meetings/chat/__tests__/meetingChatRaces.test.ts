@@ -167,10 +167,14 @@ describe('meetingChatRaces', () => {
     await sync.idle();
     expect(sync.getSnapshot().unsent.map((u) => u.body)).toEqual(['mine-unsent']);
 
+    ws.emitFrame(frameOf(makeMsg(3)));
+    expect(sync.getSnapshot().lastLive?.message.seq).toBe(3);
+
     sync.handleAdmissionChange('admitted', LIVE_2);
     await sync.idle();
 
     expect(sync.getSnapshot().log.messages).toEqual([]);
+    expect(sync.getSnapshot().lastLive).toBeNull();
     expect(sync.getSnapshot().unsent.map((u) => u.body)).toEqual(['mine-unsent']);
     expect(sync.getSnapshot().status).toBe('error');
 
