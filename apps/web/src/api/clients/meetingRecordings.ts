@@ -1,28 +1,22 @@
 import { ApiError } from '../errors';
 import type { FetchLike, Transport } from '../http';
 import { createMediaObjectUrl, holdObjectUrl } from '../queries/objectUrls';
-import type {
-  ActiveRecordingResponse,
-  DownloadRecordingResponse,
-  MeetingRecordingPageResponse,
-  MeetingRecordingResponse,
-  RecordingDisposition,
-  RecordingEndReason,
-  RecordingStatus,
-  WithActiveRecording,
-} from '../recordingContractStandIn';
+import type { components } from '../schema.gen';
 
-export type {
-  ActiveRecordingResponse,
-  DownloadRecordingResponse,
-  MeetingRecordingPageResponse,
-  MeetingRecordingResponse,
-  RecordingDisposition,
-  RecordingEndReason,
-  RecordingStatus,
-  WithActiveRecording,
-};
-export { getActiveRecording } from '../recordingContractStandIn';
+export type ActiveRecordingResponse = components['schemas']['ActiveRecordingResponse'];
+export type DownloadRecordingResponse = components['schemas']['DownloadRecordingResponse'];
+export type MeetingRecordingPageResponse = components['schemas']['MeetingRecordingPageResponse'];
+export type MeetingRecordingResponse = components['schemas']['MeetingRecordingResponse'];
+export type RecordingEndReason = components['schemas']['RecordingEndReason'];
+export type RecordingStatus = components['schemas']['RecordingStatus'];
+export type RecordingDisposition = 'inline' | 'attachment';
+export type WithActiveRecording<T> = T & { activeRecording?: ActiveRecordingResponse | null };
+
+export function getActiveRecording(
+  m: { activeRecording?: ActiveRecordingResponse | null } | null | undefined
+): ActiveRecordingResponse | null {
+  return m?.activeRecording ?? null;
+}
 
 const DEMO_BLOB_PREFIX = 'https://blobs.demo.invalid/';
 

@@ -3,7 +3,7 @@ import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
-import type { WithActiveRecording } from '../../../api/recordingContractStandIn';
+import type { WithActiveRecording } from '../../../api/clients/meetingRecordings';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq, hasRecordingConsent,
   isHostRecordingStartPending, markRecordingConsented, nextRecordingClockSeq,

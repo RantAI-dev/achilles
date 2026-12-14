@@ -8,7 +8,12 @@ import { API_ONLY } from '../../../auth/__tests__/fakeServer';
 import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { JoinMeetingResponse, MeetingDetail, MeetingResponse } from '../../../api/clients/meetings';
-import { triggerRecordingDownload } from '../../../api/clients/meetingRecordings';
+import {
+  triggerRecordingDownload,
+  type ActiveRecordingResponse,
+  type MeetingRecordingResponse,
+  type WithActiveRecording,
+} from '../../../api/clients/meetingRecordings';
 import { ApiError } from '../../../api/errors';
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
 import type {
@@ -19,11 +24,6 @@ import type {
 } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { useMeetingRecordings } from '../../../api/queries/useMeetingRecordings';
-import type {
-  ActiveRecordingResponse,
-  MeetingRecordingResponse,
-  WithActiveRecording,
-} from '../../../api/recordingContractStandIn';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import { resetRecordingConsent } from '../state/recordingState';

@@ -1,7 +1,9 @@
 // `meeting.status_changed`, `meeting.roster_changed`, `meeting.settings_changed`, and
 // `meeting.message_created` frames of the demo door, with the same frame shape and audience rules
 // as the server.
-import type { MeetingRecordingResponse } from '../api/recordingContractStandIn';
+import type { components } from '../api/schema.gen';
+
+type MeetingRecordingResponse = components['schemas']['MeetingRecordingResponse'];
 import { randomUuid } from '../lib/randomUuid';
 import { publishTo } from './callsEvents';
 import { canReadMeetingSession } from './meetingSessions';

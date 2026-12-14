@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { getMeeting, joinMeeting, type JoinMeetingResponse, type MeetingDetail } from '../../../api/clients/meetings';
+import { getMeeting, joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import { formatUserFacingError, isApiError } from '../../../api/errors';
-import type { MediaDisconnectReason, MediaParticipantState, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
-import { getActiveRecording, type WithActiveRecording } from '../../../api/recordingContractStandIn';
+import { getActiveRecording } from '../../../api/clients/meetingRecordings';
 import { useFeatureTransport, useMediaAdapter, useSessionEpoch } from '../../../api/RuntimeProvider';
+import {
+  disconnectOutcome,
+  joinNotice,
+  mapJoinErrorToPhase,
+  type MeetingSessionPhase,
+} from './meetingSessionOutcomes';
 import { participantUserIdForIdentity } from './presenceRoster';
 import {
   applyInitialConnectRecordingGate, buildConsentPrompt, createSessionConsentState,
@@ -18,19 +24,8 @@ import {
   recordRecordingChange, subscribeRecordingState,
 } from './recordingState';
 
-export type { RecordingConsentPrompt, RecordingConsentReason };
-
-export type MeetingSessionPhase =
-  | 'idle'
-  | 'joining'
-  | 'waiting'
-  | 'consent'
-  | 'connected'
-  | 'declined'
-  | 'not_admitted'
-  | 'locked'
-  | 'removed'
-  | 'ended';
+export type { MeetingSessionPhase, RecordingConsentPrompt, RecordingConsentReason };
+export { disconnectOutcome, joinNotice, mapJoinErrorToPhase };
 
 export interface MeetingSessionState {
   phase: MeetingSessionPhase;
@@ -52,23 +47,6 @@ export type UseMeetingSessionResult = MeetingSessionState & {
   acceptConsent: () => Promise<void>;
   declineConsent: () => Promise<void>;
 };
-
-export function mapJoinErrorToPhase(code: string): MeetingSessionPhase | null {
-  switch (code) {
-    case 'meeting_not_admitted':
-      return 'waiting';
-    case 'meeting_rejected':
-      return 'not_admitted';
-    case 'meeting_locked':
-      return 'locked';
-    case 'meeting_ended':
-      return 'ended';
-    case 'not_found':
-      return 'idle';
-    default:
-      return null;
-  }
-}
 
 export function useMeetingSession(
   meeting: MeetingDetail | undefined,
@@ -236,7 +214,7 @@ export function useMeetingSession(
       }
 
       const isCall = meetingRef.current?.kind === 'call';
-      const joinedActive = getActiveRecording(joined as WithActiveRecording<JoinMeetingResponse>);
+      const joinedActive = getActiveRecording(joined);
       if (joinedActive) {
         recordRecordingChange(requestEpoch, {
           meetingId: targetMeetingId,
@@ -597,31 +575,4 @@ export function useMeetingSession(
     leave,
     resetPhase,
   };
-}
-
-/** Tells the user which requested device did not start, since the join goes ahead without it. */
-export function joinNotice(
-  requested: { micOn: boolean; cameraOn: boolean },
-  participants: MediaParticipantState[]
-): string | null {
-  const local = participants.find((p) => p.isLocal);
-  if (!local) return null;
-  const missing = [
-    requested.micOn && !local.micOn ? 'microphone' : null,
-    requested.cameraOn && !local.cameraOn ? 'camera' : null,
-  ].filter((d): d is string => d !== null);
-  if (missing.length === 0) return null;
-  const pronoun = missing.length === 1 ? 'it' : 'them';
-  return `Your ${missing.join(' and ')} could not start, so you joined with ${pronoun} off.`;
-}
-
-/** Where a session that ended on its own leaves the user; a dropped connection goes back to the join view. */
-export function disconnectOutcome(reason: MediaDisconnectReason): {
-  phase: MeetingSessionPhase;
-  message: string | null;
-} {
-  if (reason === 'removed') return { phase: 'removed', message: null };
-  if (reason === 'room_closed') return { phase: 'ended', message: null };
-  if (reason === 'left') return { phase: 'idle', message: null };
-  return { phase: 'idle', message: 'You lost the connection to the meeting. Join again to continue.' };
 }
