@@ -24,6 +24,8 @@ pub struct Config {
     pub media_incomplete: Vec<&'static str>,
     /// `ACHILLES_ENV`; production when unset.
     pub env: AppEnv,
+    /// Recording feature flag and per-org storage quota.
+    pub recording: RecordingConfig,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -97,6 +99,7 @@ pub struct WsConfig {
 /// Re-exported so `config` names the whole config surface in one place.
 pub use crate::ip_cidr::IpCidr;
 pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
+pub use crate::recording_config::RecordingConfig;
 pub use crate::s3_config::S3Config;
 
 /// Session lifetime bounds in seconds: 5 minutes to 90 days.
@@ -297,6 +300,8 @@ impl Config {
         let s3 = crate::s3_config::parse(&non_empty, &web)?;
         let env = AppEnv::parse(non_empty("ACHILLES_ENV").as_deref())?;
         let parsed_media = crate::media_config::parse(&non_empty, &web, env)?;
+        let recording =
+            crate::recording_config::parse(&non_empty, parsed_media.media.as_ref(), s3.as_ref())?;
 
         Ok(Self {
             host,
@@ -324,6 +329,7 @@ impl Config {
             media: parsed_media.media,
             media_incomplete: parsed_media.media_incomplete,
             env,
+            recording,
         })
     }
 }
