@@ -49,12 +49,15 @@ class ReconnectFakeSession implements MediaSession {
   private listeners = new Set<() => void>();
   private snap: MediaSessionSnapshot;
 
-  constructor(options: MediaConnectOptions) {
+  constructor(options: MediaConnectOptions, initialLocal?: Partial<{ screenSharing: boolean; screenShareAudioOn: boolean }>) {
     this.snap = {
       connection: 'connected',
       participants: [{
         identity: options.identity, userId: options.userId, isLocal: true,
-        micOn: options.micOn, cameraOn: options.cameraOn, screenSharing: false, isSpeaking: false, handRaised: false,
+        micOn: options.micOn, cameraOn: options.cameraOn,
+        screenSharing: initialLocal?.screenSharing ?? false,
+        screenShareAudioOn: initialLocal?.screenShareAudioOn ?? false,
+        isSpeaking: false, handRaised: false,
       }],
       reactions: [], mutedByHost: false, disconnectReason: null, isRecording: true, reconnectEpoch: 0,
     };
@@ -62,7 +65,14 @@ class ReconnectFakeSession implements MediaSession {
   getSnapshot = () => this.snap;
   subscribe = (l: () => void) => { this.listeners.add(l); return () => { this.listeners.delete(l); }; };
   private emit() { for (const l of [...this.listeners]) l(); }
-  emitPatch(patch: Partial<MediaSessionSnapshot>) { this.snap = { ...this.snap, ...patch }; this.emit(); }
+  emitPatch(patch: Partial<MediaSessionSnapshot>, localPatch?: Partial<MediaSessionSnapshot['participants'][0]>) {
+    this.snap = {
+      ...this.snap,
+      ...patch,
+      ...(localPatch ? { participants: this.snap.participants.map((p) => p.isLocal ? { ...p, ...localPatch } : p) } : {}),
+    };
+    this.emit();
+  }
   async setMicrophone(on: boolean) {
     if (!on && this.micDisableDelayMs > 0) await new Promise((r) => setTimeout(r, this.micDisableDelayMs));
     this.micCalls.push(on);
@@ -70,7 +80,11 @@ class ReconnectFakeSession implements MediaSession {
     this.emit();
   }
   async setCamera(on: boolean) { this.camCalls.push(on); this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, cameraOn: on } : p) }; this.emit(); }
-  async setScreenShare(on: boolean) { this.screenCalls.push(on); this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, screenSharing: on } : p) }; this.emit(); }
+  async setScreenShare(on: boolean) {
+    this.screenCalls.push(on);
+    this.snap = { ...this.snap, participants: this.snap.participants.map((p) => p.isLocal ? { ...p, screenSharing: on, screenShareAudioOn: on } : p) };
+    this.emit();
+  }
   async setHandRaised() {}
   async sendReaction() {}
   attach = () => () => {};
@@ -171,6 +185,74 @@ describe('query-cache-bound reconnect recording verification', () => {
     await waitFor(() => expect(screen.getByTestId('c-reason').textContent).toBe('none'));
     expect(s.micCalls).not.toContain(true);
     expect(s.camCalls).not.toContain(true);
+    fakeWs.ws.disconnect();
+  });
+
+  it('treats active screenShareAudioOn as screen share on reconnect: disables via setScreenShare(false) before Stay and reports screenShareStopped', async () => {
+    const user = userEvent.setup();
+    let detailRes = makeMeeting(makeRec('r1', T2), T2);
+    const fakeWs = createFakeBrowserWs();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
+    const sessions: ReconnectFakeSession[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/join`) {
+          return { serverUrl: 'wss://lk.local', token: 'tok-1', identity: 'p-user', activeRecording: detailRes.activeRecording } as T;
+        }
+        if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) return detailRes as T;
+        return { data: [], nextCursor: null } as T;
+      },
+    };
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: { auth: transport, forFeature: () => transport, external: () => Promise.resolve(new Response()) },
+      mediaAdapter: () => ({ async connect(o) { const s = new ReconnectFakeSession(o); sessions.push(s); return s; } }),
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    function ScreenAudioProbe() {
+      const { data } = useMeetingDetail(MEETING_ID);
+      const sess = useMeetingSession(data, USER_ID);
+      const local = sess.snapshot?.participants.find((p) => p.isLocal);
+      return (
+        <div>
+          <span data-testid="sa-phase">{sess.phase}</span>
+          <span data-testid="sa-reason">{sess.consentPrompt?.reason ?? 'none'}</span>
+          <span data-testid="sa-scr">{String(sess.consentPrompt?.screenShareStopped ?? false)}</span>
+          <span data-testid="sa-audio">{String(local?.screenShareAudioOn ?? false)}</span>
+          <button type="button" onClick={() => void sess.join({ micOn: true, cameraOn: false })}>Join</button>
+          <button type="button" onClick={() => void sess.acceptConsent()}>Stay</button>
+        </div>
+      );
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <AccessProvider config={API_ONLY} capabilities={['meetings', 'meetings.host', 'meetings.recording']}>
+          <RuntimeProvider runtime={runtime}><ScreenAudioProbe /></RuntimeProvider>
+        </AccessProvider>
+      </QueryClientProvider>
+    );
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('sa-reason').textContent).toBe('pre_join'));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('sa-phase').textContent).toBe('connected'));
+
+    const s = sessions[0]!;
+    await act(async () => { s.emitPatch({}, { screenSharing: false, screenShareAudioOn: true }); await tick(); });
+    s.screenCalls.length = 0;
+
+    // Reconnect into new unconsented r2: screenShareAudioOn must trigger setScreenShare(false) and screenShareStopped: true.
+    detailRes = makeMeeting(makeRec('r2', T3), T3);
+    await act(async () => { s.emitPatch({ reconnectEpoch: 1, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('sa-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('sa-scr').textContent).toBe('true');
+    await waitFor(() => expect(s.screenCalls).toEqual([false]));
+    expect(screen.getByTestId('sa-audio').textContent).toBe('false');
+
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('sa-reason').textContent).toBe('none'));
+    expect(s.screenCalls).toEqual([false]);
     fakeWs.ws.disconnect();
   });
 });
