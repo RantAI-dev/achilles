@@ -22,16 +22,16 @@ export type BubblePosition = 'single' | 'first' | 'middle' | 'last';
 
 const OWN_RADIUS: Record<BubblePosition, string> = {
   single: 'rounded-2xl',
-  first: 'rounded-2xl rounded-br-[4px]',
-  middle: 'rounded-2xl rounded-tr-[4px] rounded-br-[4px]',
-  last: 'rounded-2xl rounded-tr-[4px]',
+  first: 'rounded-2xl rounded-br-[5px]',
+  middle: 'rounded-2xl rounded-tr-[5px] rounded-br-[5px]',
+  last: 'rounded-2xl rounded-tr-[5px]',
 };
 
 const OTHER_RADIUS: Record<BubblePosition, string> = {
   single: 'rounded-2xl',
-  first: 'rounded-2xl rounded-bl-[4px]',
-  middle: 'rounded-2xl rounded-tl-[4px] rounded-bl-[4px]',
-  last: 'rounded-2xl rounded-tl-[4px]',
+  first: 'rounded-2xl rounded-bl-[5px]',
+  middle: 'rounded-2xl rounded-tl-[5px] rounded-bl-[5px]',
+  last: 'rounded-2xl rounded-tl-[5px]',
 };
 
 interface MessageBubbleProps {
@@ -42,7 +42,8 @@ interface MessageBubbleProps {
   position: BubblePosition;
   members: readonly Member[];
   timeZone: string;
-  showTimestamp?: boolean;
+  /** The time, and for an own message who read it, on a line under the bubble. */
+  showMeta?: boolean;
   selfUserId?: string;
   canReply?: boolean;
   canPin?: boolean;
@@ -84,7 +85,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   position,
   members,
   timeZone,
-  showTimestamp = false,
+  showMeta = false,
   selfUserId = '',
   canReply,
   canPin = true,
@@ -142,8 +143,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const radiusClass = isSelf ? OWN_RADIUS[position] : OTHER_RADIUS[position];
   const toneClass = isSelf
-    ? 'bg-primary/12 border border-primary/15 dark:bg-primary/20 dark:border-primary/25'
-    : 'bg-muted border border-border/60';
+    ? 'bg-bubble-own'
+    : 'bg-muted';
   const ringClass = isHighlighted
     ? 'ring-2 ring-primary/60'
     : isBuzzed
@@ -155,19 +156,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const receipt = isSelf
     ? readState({ seq: message.seq, senderId: message.senderId }, conversationKind, members)
     : null;
-  const showReceipt = Boolean(receipt && receipt.total > 0);
 
   const pinnedByName = message.pinnedBy
     ? (nameOf?.(message.pinnedBy)?.trim() || 'Former member')
     : 'Member';
 
-  const timestampNode = showTimestamp ? (
-    <span
-      title={formatFullDateTime(message.createdAt, timeZone)}
-      className="shrink-0 pb-0.5 text-[11px] font-mono text-muted-foreground tabular-nums select-none"
-    >
-      {formatMessageTime(message.createdAt, timeZone)}
-    </span>
+  const metaNode = showMeta ? (
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums select-none">
+      <span title={formatFullDateTime(message.createdAt, timeZone)}>
+        {formatMessageTime(message.createdAt, timeZone)}
+      </span>
+      {receipt && <ReadIndicator readers={receipt.readers} total={receipt.total} />}
+    </div>
   ) : null;
 
   const allowReply = canReply ?? (isTopLevel && Boolean(onOpenThread));
@@ -225,7 +225,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       data-buzzed={isBuzzed ? 'true' : 'false'}
       data-enter-animation={enters ? 'true' : 'false'}
       style={continuedEnterMs ? { animationDelay: `-${Math.round(continuedEnterMs)}ms` } : undefined}
-      className={`group/bubble relative max-w-[85%] md:max-w-[min(72%,36rem)] px-3.5 py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${enterClass}`}
+      className={`group/bubble relative ${isSelf ? 'max-w-[min(85%,520px)]' : 'max-w-[min(85%,560px)] md:max-w-[560px]'} px-[13px] py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${enterClass}`}
     >
       <MessageHoverToolbar
         isSelf={isSelf}
@@ -300,7 +300,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     showReactions || showThreadSummary ? (
       <div
         className={`flex flex-col gap-1 ${
-          isSelf ? `items-end ${showReceipt ? 'pr-[22px]' : ''}` : 'items-start'
+          isSelf ? 'items-end' : 'items-start'
         }`}
       >
         {showReactions && (
@@ -326,27 +326,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   if (isSelf) {
     return (
       <div data-message-id={message.id} className="flex w-full min-w-0 flex-col items-end gap-1">
-        <div className="flex w-full min-w-0 items-end justify-end gap-1.5">
-          {timestampNode}
-          {bubbleNode}
-          {showReceipt && receipt && (
-            <div className="w-4 shrink-0 flex items-end justify-center pb-0.5">
-              <ReadIndicator readers={receipt.readers} total={receipt.total} />
-            </div>
-          )}
-        </div>
+        <div className="flex w-full min-w-0 justify-end">{bubbleNode}</div>
         {belowBubble}
+        {metaNode}
       </div>
     );
   }
 
   return (
-    <div data-message-id={message.id} className="flex flex-1 min-w-0 flex-col items-start gap-1">
-      <div className="flex w-full min-w-0 items-end justify-start gap-1.5">
-        {bubbleNode}
-        {timestampNode}
-      </div>
+    <div data-message-id={message.id} className="flex w-full min-w-0 flex-col items-start gap-1">
+      <div className="flex w-full min-w-0 justify-start">{bubbleNode}</div>
       {belowBubble}
+      {metaNode}
     </div>
   );
 };

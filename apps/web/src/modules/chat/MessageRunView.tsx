@@ -2,10 +2,10 @@ import React from 'react';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
-import { buildMemberDisplayProfile } from './chatHelpers';
+import { buildMemberDisplayProfile, formatFullDateTime, formatMessageTime } from './chatHelpers';
 import { MessageBubble, type BubblePosition } from './MessageBubble';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
-import type { MessageRun } from './state/messageGroups';
+import { readState, type MessageRun } from './state/messageGroups';
 import { SystemMessageRow } from './SystemMessageRow';
 
 interface MessageRunViewProps {
@@ -103,6 +103,10 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   const member = membersById.get(run.senderId);
   const { displayName, profile } = buildMemberDisplayProfile(run.senderId, member, usersById);
 
+  // Readers differ inside a run when some people read the first messages only; both lines then show.
+  const readersOf = (msg: ChatMessage | undefined) =>
+    msg ? readState({ seq: msg.seq, senderId: msg.senderId }, conversationKind, members)?.readers : undefined;
+
   return (
     <div className="flex flex-col gap-3">
       {segments.map((segment) => {
@@ -121,7 +125,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
 
         if (run.isSelf) {
           return (
-            <div key={segment.messages[0]?.id} className="flex flex-col items-end gap-1">
+            <div key={segment.messages[0]?.id} className="flex flex-col items-end gap-[3px]">
               {segment.messages.map((msg, idx) => {
                 const receipts = getBuzzReceipts?.(msg.id);
                 return (
@@ -134,7 +138,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     position={positionFor(idx, count)}
                     members={members}
                     timeZone={timeZone}
-                    showTimestamp={idx === count - 1}
+                    showMeta={idx === count - 1 || readersOf(msg) !== readersOf(segment.messages[idx + 1])}
                     selfUserId={selfUserId}
                     canReply={allowReply}
                     canPin={canPin}
@@ -162,11 +166,17 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
           );
         }
 
+        const firstAt = segment.messages[0]?.createdAt;
         return (
-          <div key={segment.messages[0]?.id} className="flex flex-col gap-1">
-            {conversationKind === 'channel' && (
-              <div className="pl-10 flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-medium text-muted-foreground">{displayName}</span>
+          <div key={segment.messages[0]?.id} className="flex items-start gap-3">
+            <UserAvatar
+              user={profile}
+              size="sm"
+              className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs"
+            />
+            <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-[13px] font-semibold text-foreground">{displayName}</span>
                 {member?.isExternal && (
                   <span className="text-[11px] text-amber-700 dark:text-amber-300">
                     External Contact
@@ -177,52 +187,44 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     External Guest
                   </span>
                 )}
+                {firstAt && (
+                  <time
+                    dateTime={firstAt}
+                    title={formatFullDateTime(firstAt, timeZone)}
+                    className="text-xs text-muted-foreground tabular-nums"
+                  >
+                    {formatMessageTime(firstAt, timeZone)}
+                  </time>
+                )}
               </div>
-            )}
-
-            {segment.messages.map((msg, idx) => {
-              const isLast = idx === count - 1;
-              return (
-                <div key={msg.id} className="flex items-end gap-2">
-                  {isLast ? (
-                    <UserAvatar
-                      user={profile}
-                      size="sm"
-                      showPresence
-                      className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs"
-                    />
-                  ) : (
-                    <div className="w-8 shrink-0" aria-hidden="true" />
-                  )}
-
-                  <MessageBubble
-                    conversationId={conversationId}
-                    conversationKind={conversationKind}
-                    message={msg}
-                    isSelf={false}
-                    position={positionFor(idx, count)}
-                    members={members}
-                    timeZone={timeZone}
-                    showTimestamp={isLast}
-                    selfUserId={selfUserId}
-                    canReply={allowReply}
-                    canPin={canPin}
-                    canBuzz={canBuzz}
-                    nameOf={nameOf}
-                    groupHandleOf={groupHandleOf}
-                    isHighlighted={highlightedMessageId === msg.id}
-                    onOpenThread={onOpenThread}
-                    onQuoteReply={onQuoteReply}
-                    onQuotedClick={onQuotedClick}
-                    onToggleReaction={onToggleReaction}
-                    onTogglePin={onTogglePin}
-                    animateEnter={liveMessageIds?.has(msg.id) ?? false}
-                    busyActionKeys={busyActionKeys}
-                    onCardAction={onCardAction}
-                  />
-                </div>
-              );
-            })}
+              {segment.messages.map((msg, idx) => (
+                <MessageBubble
+                  key={msg.id}
+                  conversationId={conversationId}
+                  conversationKind={conversationKind}
+                  message={msg}
+                  isSelf={false}
+                  position={positionFor(idx, count)}
+                  members={members}
+                  timeZone={timeZone}
+                  selfUserId={selfUserId}
+                  canReply={allowReply}
+                  canPin={canPin}
+                  canBuzz={canBuzz}
+                  nameOf={nameOf}
+                  groupHandleOf={groupHandleOf}
+                  isHighlighted={highlightedMessageId === msg.id}
+                  onOpenThread={onOpenThread}
+                  onQuoteReply={onQuoteReply}
+                  onQuotedClick={onQuotedClick}
+                  onToggleReaction={onToggleReaction}
+                  onTogglePin={onTogglePin}
+                  animateEnter={liveMessageIds?.has(msg.id) ?? false}
+                  busyActionKeys={busyActionKeys}
+                  onCardAction={onCardAction}
+                />
+              ))}
+            </div>
           </div>
         );
       })}

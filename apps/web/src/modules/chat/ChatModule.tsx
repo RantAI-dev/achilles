@@ -34,6 +34,7 @@ import {
   useMembers,
   useMessageLog,
 } from './state/useChat';
+import { useUnreadSpan } from './state/unreadStart';
 import { useDocumentVisible } from './state/useDocumentVisible';
 import { useFillTimeline } from './state/fillTimeline';
 import { useArchiveConversation } from './state/useArchiveConversation';
@@ -76,6 +77,7 @@ export const ChatModule: React.FC = () => {
   const { archive, unarchive } = useArchiveConversation();
   const dissolve = useDissolveConversation();
 
+  const unreadSpan = useUnreadSpan(activeConversation);
   const messageLogQuery = useMessageLog(activeId);
   const membersQuery = useMembers(activeId);
   const members = membersQuery.data ?? [];
@@ -380,6 +382,7 @@ export const ChatModule: React.FC = () => {
                 onOpenThread={handleOpenThread}
                 onToggleReaction={handleToggleReaction}
                 onTogglePin={handleTogglePin}
+                unreadSpan={unreadSpan}
                 historyHiddenBeforeJoin={activeConversation.hiddenThroughSeq !== null}
                 onQuoteReply={isArchived ? undefined : handleQuoteReply}
                 onQuotedClick={handleJumpToQuoted}

@@ -49,10 +49,10 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
       <div
         data-testid="pending-message-bubble"
         data-enter-animation={animateEnter ? 'true' : 'false'}
-        className={`${animateEnter ? BUBBLE_ENTER_SELF_CLASS : ''} max-w-[min(72%,36rem)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+        className={`${animateEnter ? BUBBLE_ENTER_SELF_CLASS : ''} max-w-[85%] md:max-w-[min(72%,36rem)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
           isFailed
             ? 'border border-rose-500/35 bg-rose-500/10 text-foreground'
-            : 'border border-primary/15 bg-primary/10 text-foreground opacity-75'
+            : 'bg-bubble-own text-foreground opacity-75'
         }`}
       >
         {quoted && <QuoteBlock quoted={quoted} senderName={quotedSenderName} onJump={quotedJump} />}

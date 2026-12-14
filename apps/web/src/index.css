@@ -68,6 +68,10 @@
   /* The AI (Copilot, agents) is the one coloured voice in the chrome. */
   --ai: #7a5af8;
   --ai-soft: color-mix(in oklab, #7a5af8 12%, #ffffff);
+  /* Chat: the viewer's own messages, and links and thread counts in a message. */
+  --bubble-own: #e9eefb;
+  --link: #1b629c;
+  --mention: #e1f0fb;
   /* The shell: rail and top bar sit on a neutral canvas; work sits on inset panels. */
   --canvas: #f3f3f2;
   --canvas-hover: rgb(17 17 17 / 0.06);
@@ -145,6 +149,9 @@
   --badge-foreground: #ffffff;
   --ai: #a48cff;
   --ai-soft: color-mix(in oklab, #a48cff 16%, transparent);
+  --bubble-own: #1f2a45;
+  --link: #9bccf2;
+  --mention: #173247;
   --canvas: #0a0a0a;
   --canvas-hover: rgb(255 255 255 / 0.07);
   --rail-on: rgb(255 255 255 / 0.1);
@@ -190,6 +197,9 @@
   --color-canvas: var(--canvas);
   --color-ai: var(--ai);
   --color-ai-soft: var(--ai-soft);
+  --color-bubble-own: var(--bubble-own);
+  --color-link: var(--link);
+  --color-mention: var(--mention);
   --color-canvas-hover: var(--canvas-hover);
   --color-rail-on: var(--rail-on);
   --color-hover: var(--hover);
