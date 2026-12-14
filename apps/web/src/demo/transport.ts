@@ -569,6 +569,8 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'meetings',
     // W3-6: lobby and host controls, listed with meetings.
     'meetings.host',
+    // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
+    'meetings.recording',
     'notifications',
   ],
   browserSession: false,
