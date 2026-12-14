@@ -1,4 +1,5 @@
 import { sendMeetingMessage, type MeetingMessage } from '../../../api/clients/meetings';
+import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import { addPending, resolvePending, type LogPending, type MessageLog } from '../../chat/state/messageLog';
@@ -33,10 +34,13 @@ export interface MeetingChatSendQueueDeps {
   isStopped: () => boolean;
   getLog: () => MeetingMessageLog | undefined;
   updateLog: (updater: (prev: MeetingMessageLog) => MeetingMessageLog) => MeetingMessageLog;
-  sleepMs: (ms: number) => Promise<'elapsed' | 'woken' | 'stopped'>;
+  getAccessGen: () => number;
+  sleepMs: (ms: number) => { promise: Promise<'elapsed' | 'woken' | 'stopped'>; wake: () => void };
   track: <T>(p: Promise<T>) => Promise<T>;
   notify: () => void;
   ensureCatchUp: () => Promise<void>;
+  requestCatchUp: () => Promise<void>;
+  onNotFound: () => void;
   onRefreshDetail?: () => void;
 }
 
@@ -126,16 +130,20 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
     isStopped,
     getLog,
     updateLog,
+    getAccessGen,
     sleepMs,
     track,
     notify,
     ensureCatchUp,
+    requestCatchUp,
+    onNotFound,
     onRefreshDetail,
   } = deps;
 
   const inFlightKey = `${epoch}:${meetingId}`;
   let sendLoopRunning = false;
   let activePostKey: string | null = null;
+  let activeBackoff: { key: string; wake: () => void } | null = null;
 
   function markPendingStarted(key: string): void {
     updateLog((prev) => ({
@@ -173,6 +181,10 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
   async function sendOneWithRetries(item: MeetingPendingMessage): Promise<boolean> {
     const totalAttempts = 1 + sendRetryDelaysMs.length;
     for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
+      const currentRow = getLog()?.pending.find((p) => p.key === item.key);
+      if (!currentRow || currentRow.status !== 'sending') {
+        return true;
+      }
       if (isStopped()) {
         failSendingItemAndFollowers(item.key, true, 'Not sent.');
         return false;
@@ -180,15 +192,29 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
 
       markPendingStarted(item.key);
       activePostKey = item.key;
+      const accessGenAtStart = getAccessGen();
 
       let settledPromise!: Promise<void>;
       const postPromise = sendMeetingMessage(transport, meetingId, item.key, item.body);
       let succeeded = false;
+      let shouldContinueQueue = false;
       let shouldStopAfterAttempt = false;
 
       settledPromise = (async () => {
         try {
           const msg = await postPromise;
+          if (getAccessGen() !== accessGenAtStart) {
+            updateLog((prev) => {
+              const nextPending = prev.pending.filter((p) => p.key !== item.key);
+              return nextPending.length === prev.pending.length
+                ? prev
+                : { ...prev, pending: nextPending };
+            });
+            notify();
+            void requestCatchUp();
+            succeeded = true;
+            return;
+          }
           // Even after stop(), a running request updates the same log when it answers.
           const before = getLog();
           const hadLoadedLog = before?.loaded === true;
@@ -202,11 +228,21 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
           }
           succeeded = true;
         } catch (err) {
+          if (isApiError(err) && err.status === 404) {
+            onNotFound();
+            shouldStopAfterAttempt = true;
+            return;
+          }
           const mapped = mapMeetingChatSendError(err);
           if (mapped.shouldRefreshDetail) {
             onRefreshDetail?.();
           }
-          if (isStopped()) {
+          const stillThere = getLog()?.pending.some((p) => p.key === item.key) ?? false;
+          if (!stillThere) {
+            shouldContinueQueue = true;
+            return;
+          }
+          if (getAccessGen() !== accessGenAtStart || isStopped()) {
             failSendingItemAndFollowers(item.key, mapped.canRetry, mapped.reason);
             shouldStopAfterAttempt = true;
             return;
@@ -227,12 +263,18 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
       inFlightSendsByMeeting.set(inFlightKey, settledPromise);
       await settledPromise;
 
-      if (succeeded) return true;
+      if (succeeded || shouldContinueQueue) return true;
       if (shouldStopAfterAttempt || isStopped()) return false;
 
-      const reason = await sleepMs(sendRetryDelaysMs[attempt]);
+      const sleep = sleepMs(sendRetryDelaysMs[attempt]);
+      activeBackoff = { key: item.key, wake: sleep.wake };
+      const reason = await sleep.promise;
+      if (activeBackoff?.key === item.key) activeBackoff = null;
       if (reason === 'stopped' || isStopped()) {
-        failSendingItemAndFollowers(item.key, true, 'Not sent.');
+        const stillThere = getLog()?.pending.some((p) => p.key === item.key) ?? false;
+        if (stillThere) {
+          failSendingItemAndFollowers(item.key, true, 'Not sent.');
+        }
         return false;
       }
     }
@@ -311,6 +353,9 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
       const nextPending = prev.pending.filter((p) => p.key !== key);
       return nextPending.length === prev.pending.length ? prev : { ...prev, pending: nextPending };
     });
+    if (activeBackoff?.key === key) {
+      activeBackoff.wake();
+    }
     notify();
   }
 

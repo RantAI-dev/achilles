@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { API_ONLY } from '../../../../auth/__tests__/fakeServer';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import type {
@@ -17,6 +17,10 @@ import {
   type RuntimeHandle,
 } from '../../../../api/RuntimeProvider';
 import type { WsState, WsTransport } from '../../../../api/ws';
+import type { UserProfile } from '../../../../types/achilles';
+import { getDraftSnapshot, setDraftText } from '../../../chat/state/composerDrafts';
+import { MeetingChatPanel } from '../MeetingChatPanel';
+import { meetingDraftKey } from '../meetingChatRows';
 import { useMeetingChat, type MeetingChat } from '../useMeetingChat';
 
 afterEach(cleanup);
@@ -490,5 +494,81 @@ describe('useMeetingChat', () => {
       await Promise.resolve();
     });
     expect(requests).toHaveLength(1);
+  });
+
+  it('drops unsent rows and draft on 404 so the panel list shows its error state', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const post = deferred<MeetingMessage>();
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'GET') {
+          return { data: [makeMsg(1)], nextCursor: null } as T;
+        }
+        if (req.method === 'POST') return post.promise as T;
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    const runtime = {
+      ws,
+      router: { auth: transport, forFeature: () => transport, external: async () => new Response() },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    } as unknown as RuntimeHandle;
+
+    const getUserById = (id: string): UserProfile =>
+      ({
+        id,
+        name: id,
+        initials: 'U',
+        role: 'Member',
+        avatarColor: '#888888',
+        status: 'available',
+      }) as unknown as UserProfile;
+
+    let latest!: MeetingChat;
+    function PanelProbe({ meeting }: { meeting: MeetingDetail }) {
+      latest = useMeetingChat(meeting, SELF_ID);
+      return (
+        <MeetingChatPanel
+          meeting={meeting}
+          chat={latest}
+          currentUserId={SELF_ID}
+          getUserById={getUserById}
+          showToast={() => {}}
+        />
+      );
+    }
+
+    const meeting = makeMeeting('admitted');
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <PanelProbe meeting={meeting} />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(latest.status).toBe('ready'));
+    const draftKey = meetingDraftKey(SELF_ID, MEETING_ID);
+
+    act(() => {
+      setDraftText(draftKey, 'draft before post 404');
+      latest.send('unsent before 404');
+    });
+    expect(screen.getByText('unsent before 404')).toBeTruthy();
+
+    await act(async () => {
+      post.reject(new ApiError({ status: 404, code: 'not_found', message: 'gone' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByText('Could not load messages.')).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.queryByText('unsent before 404')).toBeNull();
+    expect(getDraftSnapshot(draftKey).text).toBe('');
   });
 });

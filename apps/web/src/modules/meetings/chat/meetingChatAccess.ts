@@ -1,5 +1,7 @@
 import type { MeetingDetail } from '../../../api/clients/meetings';
 
+export type AdmissionState = MeetingDetail['participants'][number]['admissionState'] | null;
+
 export type MeetingChatComposerMode = 'hidden' | 'readonly' | 'open';
 
 export interface MeetingChatAccess {
