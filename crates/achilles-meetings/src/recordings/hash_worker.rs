@@ -28,6 +28,7 @@ const MAX_PROCESSING_ATTEMPTS: i32 = 5;
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_LEASE_DURATION: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(12 * 60);
+const DEFAULT_DELETE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_secs(30),
     Duration::from_secs(120),
@@ -70,6 +71,7 @@ pub struct HashWorkerTimings {
     pub poll_interval: Duration,
     pub lease_duration: Duration,
     pub read_timeout: Duration,
+    pub delete_timeout: Duration,
     pub retry_delays: [Duration; 4],
 }
 
@@ -78,6 +80,7 @@ impl HashWorkerTimings {
         poll_interval: DEFAULT_POLL_INTERVAL,
         lease_duration: DEFAULT_LEASE_DURATION,
         read_timeout: DEFAULT_READ_TIMEOUT,
+        delete_timeout: DEFAULT_DELETE_TIMEOUT,
         retry_delays: DEFAULT_RETRY_DELAYS,
     };
 
@@ -143,13 +146,14 @@ pub async fn run_recording_hash_worker_with_timings(
             return;
         }
 
-        let (orphan_removed, orphan_failed) = match drain_orphan_recording_keys(&deps).await {
-            Ok(removed) => (removed, false),
-            Err(err) => {
-                tracing::warn!(error = %err, "orphan recording key cleanup failed");
-                (0, true)
-            }
-        };
+        let (orphan_removed, orphan_failed) =
+            match drain_orphan_recording_keys_with(&deps, timings, Some(&mut shutdown)).await {
+                Ok(removed) => (removed, false),
+                Err(err) => {
+                    tracing::warn!(error = %err, "orphan recording key cleanup failed");
+                    (0, true)
+                }
+            };
 
         if *shutdown.borrow() {
             return;
@@ -204,6 +208,17 @@ pub async fn hash_once_with_timings(
 /// Runs one turn of emptying `meeting_recording_orphan_keys` (up to 20 keys, least recently updated
 /// first) and returns how many keys were removed from the table.
 pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usize, MeetingError> {
+    drain_orphan_recording_keys_with(deps, HashWorkerTimings::DEFAULT, None).await
+}
+
+/// Same as [`drain_orphan_recording_keys`] with an injectable delete timeout and a shutdown
+/// watch that ends the drain between keys and mid-delete.
+#[doc(hidden)]
+pub async fn drain_orphan_recording_keys_with(
+    deps: &RecordingHashDeps,
+    timings: HashWorkerTimings,
+    mut shutdown: Option<&mut watch::Receiver<bool>>,
+) -> Result<usize, MeetingError> {
     let keys: Vec<String> = sqlx::query_scalar(
         "SELECT storage_key \
          FROM meeting_recording_orphan_keys \
@@ -216,6 +231,10 @@ pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usi
 
     let mut removed = 0usize;
     for key in keys {
+        if shutdown.as_ref().is_some_and(|s| *s.borrow()) {
+            return Ok(removed);
+        }
+
         // Atomically drop an orphan entry when a live recording or blob row still owns its key,
         // without touching object storage.
         let (removed_in_use, present) = {
@@ -252,8 +271,15 @@ pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usi
         }
 
         // Delete from object storage outside any database connection or transaction.
-        match deps.store.delete_object(&key).await {
-            Ok(()) => {
+        match delete_orphan_object(
+            &deps.store,
+            &key,
+            timings.delete_timeout,
+            shutdown.as_deref_mut(),
+        )
+        .await
+        {
+            DeleteStep::Done(Ok(())) => {
                 let mut tx = achilles_db::begin_request(&deps.pool).await?;
                 let res =
                     sqlx::query("DELETE FROM meeting_recording_orphan_keys WHERE storage_key = $1")
@@ -265,49 +291,96 @@ pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usi
                     removed += 1;
                 }
             }
-            Err(err) => {
+            DeleteStep::Done(Err(err)) => {
                 tracing::warn!(
                     storage_key = %key,
                     error = %err,
                     "orphan recording object delete failed"
                 );
-                // Move the failing key behind older entries so one bad key does not starve others.
-                let mut tx = achilles_db::begin_request(&deps.pool).await?;
-                sqlx::query(
-                    "UPDATE meeting_recording_orphan_keys \
-                     SET updated_at = GREATEST( \
-                         now(), \
-                         COALESCE( \
-                             (SELECT max(updated_at) + interval '1 microsecond' FROM meeting_recording_orphan_keys), \
-                             now() \
-                         ) \
-                     ) \
-                     WHERE storage_key = $1",
-                )
-                .bind(&key)
-                .execute(&mut *tx)
-                .await?;
-                tx.commit().await?;
+                bump_orphan_key_to_back(deps, &key).await?;
             }
+            DeleteStep::TimedOut => {
+                tracing::warn!(storage_key = %key, "orphan recording object delete timed out");
+                bump_orphan_key_to_back(deps, &key).await?;
+            }
+            // Shutdown mid-delete: the object may or may not be gone, so leave the key for the
+            // next turn and stop the drain.
+            DeleteStep::Shutdown => return Ok(removed),
         }
     }
 
     Ok(removed)
 }
 
+enum DeleteStep {
+    Done(Result<(), RecordingStoreError>),
+    TimedOut,
+    Shutdown,
+}
+
+async fn delete_orphan_object(
+    store: &Arc<dyn RecordingBlobStore>,
+    key: &str,
+    delete_timeout: Duration,
+    shutdown: Option<&mut watch::Receiver<bool>>,
+) -> DeleteStep {
+    let delete = tokio::time::timeout(delete_timeout, store.delete_object(key));
+    match shutdown {
+        None => match delete.await {
+            Ok(res) => DeleteStep::Done(res),
+            Err(_elapsed) => DeleteStep::TimedOut,
+        },
+        Some(shutdown) => {
+            tokio::select! {
+                biased;
+                () = wait_for_shutdown(shutdown) => DeleteStep::Shutdown,
+                res = delete => match res {
+                    Ok(res) => DeleteStep::Done(res),
+                    Err(_elapsed) => DeleteStep::TimedOut,
+                },
+            }
+        }
+    }
+}
+
+async fn bump_orphan_key_to_back(deps: &RecordingHashDeps, key: &str) -> Result<(), MeetingError> {
+    // Move the failing key behind older entries so one bad key does not starve others.
+    let mut tx = achilles_db::begin_request(&deps.pool).await?;
+    sqlx::query(
+        "UPDATE meeting_recording_orphan_keys \
+         SET updated_at = GREATEST( \
+             now(), \
+             COALESCE( \
+                 (SELECT max(updated_at) + interval '1 microsecond' FROM meeting_recording_orphan_keys), \
+                 now() \
+             ) \
+         ) \
+         WHERE storage_key = $1",
+    )
+    .bind(key)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn hash_once_inner(
     deps: &RecordingHashDeps,
     timings: HashWorkerTimings,
-    shutdown: Option<&mut watch::Receiver<bool>>,
+    mut shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
-    let claimed = match claim_recording_for_hash(deps, timings.lease_duration).await? {
+    let claimed = match claim_recording_for_hash(deps, timings, shutdown.as_deref_mut()).await? {
         ClaimStep::Claimed(claimed) => claimed,
         ClaimStep::Done(outcome) => return Ok(outcome),
     };
 
-    let read_step =
-        read_recording_with_limits(deps, &claimed.storage_key, timings.read_timeout, shutdown)
-            .await;
+    let read_step = read_recording_with_limits(
+        deps,
+        &claimed.storage_key,
+        timings.read_timeout,
+        shutdown.as_deref_mut(),
+    )
+    .await;
 
     match read_step {
         ReadStep::Shutdown => {
@@ -329,7 +402,8 @@ async fn hash_once_inner(
                 }
                 Ok(FinishResult::Gone) => {
                     insert_orphan_key(deps, &claimed.storage_key).await?;
-                    drain_orphan_recording_keys(deps).await?;
+                    drain_orphan_recording_keys_with(deps, timings, shutdown.as_deref_mut())
+                        .await?;
                     Ok(HashOutcome::Deleted)
                 }
                 Ok(FinishResult::LeaseLost) => Ok(HashOutcome::LeaseLost),
@@ -341,7 +415,13 @@ async fn hash_once_inner(
                         error = %err,
                         "recording hash finish failed; retrying or failing"
                     );
-                    retry_or_fail_claimed_recording(deps, &claimed, timings).await
+                    retry_or_fail_claimed_recording(
+                        deps,
+                        &claimed,
+                        timings,
+                        shutdown.as_deref_mut(),
+                    )
+                    .await
                 }
             }
         }
@@ -351,7 +431,7 @@ async fn hash_once_inner(
                 attempt = claimed.claimed_attempt,
                 "recording object missing during verification"
             );
-            fail_claimed_recording(deps, &claimed).await
+            fail_claimed_recording(deps, &claimed, timings, shutdown.as_deref_mut()).await
         }
         ReadStep::Completed(Err(RecordingStoreError::Invalid(reason))) => {
             tracing::warn!(
@@ -360,7 +440,7 @@ async fn hash_once_inner(
                 error = %reason,
                 "recording object invalid during verification"
             );
-            fail_claimed_recording(deps, &claimed).await
+            fail_claimed_recording(deps, &claimed, timings, shutdown.as_deref_mut()).await
         }
         ReadStep::Completed(Err(RecordingStoreError::Unavailable(reason))) => {
             tracing::warn!(
@@ -369,7 +449,7 @@ async fn hash_once_inner(
                 error = %reason,
                 "recording store unavailable during verification"
             );
-            retry_or_fail_claimed_recording(deps, &claimed, timings).await
+            retry_or_fail_claimed_recording(deps, &claimed, timings, shutdown.as_deref_mut()).await
         }
         ReadStep::TimedOut => {
             tracing::warn!(
@@ -377,14 +457,15 @@ async fn hash_once_inner(
                 attempt = claimed.claimed_attempt,
                 "recording verification timed out"
             );
-            retry_or_fail_claimed_recording(deps, &claimed, timings).await
+            retry_or_fail_claimed_recording(deps, &claimed, timings, shutdown).await
         }
     }
 }
 
 async fn claim_recording_for_hash(
     deps: &RecordingHashDeps,
-    lease_duration: Duration,
+    timings: HashWorkerTimings,
+    shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<ClaimStep, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -427,7 +508,7 @@ async fn claim_recording_for_hash(
 
     let Some(locked) = lock_recording(&mut tx, candidate_id).await? else {
         tx.rollback().await?;
-        drain_orphan_recording_keys(deps).await?;
+        drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
         return Ok(ClaimStep::Done(HashOutcome::Deleted));
     };
 
@@ -456,7 +537,7 @@ async fn claim_recording_for_hash(
         &mut tx,
         locked.row.id,
         locked.row.processing_attempts,
-        lease_duration,
+        timings.lease_duration,
     )
     .await?
     else {
@@ -604,12 +685,14 @@ async fn try_finish_recording(
 async fn fail_claimed_recording(
     deps: &RecordingHashDeps,
     claimed: &ClaimedRecording,
+    timings: HashWorkerTimings,
+    shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
     let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
         tx.rollback().await?;
         insert_orphan_key(deps, &claimed.storage_key).await?;
-        drain_orphan_recording_keys(deps).await?;
+        drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
         return Ok(HashOutcome::Deleted);
     };
 
@@ -634,12 +717,13 @@ async fn retry_or_fail_claimed_recording(
     deps: &RecordingHashDeps,
     claimed: &ClaimedRecording,
     timings: HashWorkerTimings,
+    shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
     let Some(locked) = lock_recording(&mut tx, claimed.recording_id).await? else {
         tx.rollback().await?;
         insert_orphan_key(deps, &claimed.storage_key).await?;
-        drain_orphan_recording_keys(deps).await?;
+        drain_orphan_recording_keys_with(deps, timings, shutdown).await?;
         return Ok(HashOutcome::Deleted);
     };
 

@@ -37,7 +37,8 @@ pub mod for_test {
 
     pub use super::access::ReadableRecording;
     pub use super::hash_worker::{
-        HashWorkerTimings, hash_once_with_timings, run_recording_hash_worker_with_timings,
+        HashWorkerTimings, drain_orphan_recording_keys_with, hash_once_with_timings,
+        run_recording_hash_worker_with_timings,
     };
     pub use super::reconcile::{ReconcileTimings, run_recording_reconcile_with_timings};
     pub use super::transitions::{

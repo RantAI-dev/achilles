@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_meetings::recordings_for_test::{
-    HashWorkerTimings, hash_once_with_timings, run_recording_hash_worker_with_timings,
+    HashWorkerTimings, drain_orphan_recording_keys_with, hash_once_with_timings,
+    run_recording_hash_worker_with_timings,
 };
 use achilles_meetings::{
     BoxFuture, HashOutcome, MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore,
@@ -45,6 +46,11 @@ enum VerifyBehavior {
     },
 }
 
+enum DeleteBehavior {
+    Result(Result<(), RecordingStoreError>),
+    HangForever { entered: Arc<Notify> },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RecordedBlobInsert {
     org_id: Uuid,
@@ -58,7 +64,7 @@ struct RecordedBlobInsert {
 struct FakeStoreState {
     verify_scripts: HashMap<String, VecDeque<VerifyBehavior>>,
     insert_scripts: HashMap<String, VecDeque<Result<(), RecordingStoreError>>>,
-    delete_scripts: HashMap<String, VecDeque<Result<(), RecordingStoreError>>>,
+    delete_scripts: HashMap<String, VecDeque<DeleteBehavior>>,
     verify_calls: Vec<(String, u64)>,
     insert_calls: Vec<RecordedBlobInsert>,
     delete_calls: Vec<String>,
@@ -113,7 +119,17 @@ impl FakeRecordingBlobStore {
             .delete_scripts
             .entry(key.to_owned())
             .or_default()
-            .push_back(res);
+            .push_back(DeleteBehavior::Result(res));
+    }
+
+    fn push_delete_hang(&self, key: &str, entered: Arc<Notify>) {
+        self.state
+            .lock()
+            .unwrap()
+            .delete_scripts
+            .entry(key.to_owned())
+            .or_default()
+            .push_back(DeleteBehavior::HangForever { entered });
     }
 
     fn verify_calls(&self) -> Vec<(String, u64)> {
@@ -250,12 +266,21 @@ impl RecordingBlobStore for FakeRecordingBlobStore {
                 assert_eq!(one, 1);
             }
 
-            let mut st = self.state.lock().unwrap();
-            st.delete_calls.push(storage_key.to_owned());
-            st.delete_scripts
-                .get_mut(storage_key)
-                .and_then(VecDeque::pop_front)
-                .unwrap_or(Ok(()))
+            let step = {
+                let mut st = self.state.lock().unwrap();
+                st.delete_calls.push(storage_key.to_owned());
+                st.delete_scripts
+                    .get_mut(storage_key)
+                    .and_then(VecDeque::pop_front)
+                    .unwrap_or(DeleteBehavior::Result(Ok(())))
+            };
+            match step {
+                DeleteBehavior::Result(res) => res,
+                DeleteBehavior::HangForever { entered } => {
+                    entered.notify_one();
+                    std::future::pending().await
+                }
+            }
         })
     }
 }
@@ -713,15 +738,8 @@ async fn read_timeout_counts_as_retry_using_injectable_timings() {
     );
     let deps = make_deps(db.pool.clone(), store.clone());
     let timings = HashWorkerTimings {
-        poll_interval: Duration::from_secs(60),
-        lease_duration: Duration::from_secs(60),
         read_timeout: Duration::from_millis(25),
-        retry_delays: [
-            Duration::from_secs(30),
-            Duration::from_secs(120),
-            Duration::from_secs(480),
-            Duration::from_secs(1800),
-        ],
+        ..HashWorkerTimings::DEFAULT
     };
 
     assert_eq!(
@@ -1209,14 +1227,7 @@ async fn wake_during_read_is_not_lost_and_failing_store_does_not_spin() {
     // Long 60s poll interval: if wake were lost, this test would time out; if it spun, k1 would be read >1 time.
     let timings = HashWorkerTimings {
         poll_interval: Duration::from_secs(60),
-        lease_duration: Duration::from_secs(60),
-        read_timeout: Duration::from_secs(60),
-        retry_delays: [
-            Duration::from_secs(30),
-            Duration::from_secs(120),
-            Duration::from_secs(480),
-            Duration::from_secs(1800),
-        ],
+        ..HashWorkerTimings::DEFAULT
     };
     let worker = tokio::spawn(run_recording_hash_worker_with_timings(
         deps, timings, rx_shut,
@@ -1825,6 +1836,112 @@ async fn late_success_after_ready_and_deleted_recording_keeps_file_blob_stays() 
         .await
         .unwrap();
     assert_eq!(blob_rows, 1);
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(fix.org_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn drain_delete_timeout_keeps_key_and_tries_next_keys() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let k_slow = format!("egress/{}/drain-slow.mp4", fix.org_id.hyphenated());
+    let k_next = format!("egress/{}/drain-next.mp4", fix.org_id.hyphenated());
+    for (i, key) in [&k_slow, &k_next].iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO meeting_recording_orphan_keys (storage_key, updated_at) \
+             VALUES ($1, '2026-01-01T00:00:00Z'::timestamptz + ($2 * interval '1 second'))",
+        )
+        .bind(key)
+        .bind(i as i32)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+
+    let store = FakeRecordingBlobStore::new();
+    store.push_delete_hang(&k_slow, Arc::new(Notify::new()));
+    let deps = make_deps(db.pool.clone(), store.clone());
+    let timings = HashWorkerTimings {
+        delete_timeout: Duration::from_millis(50),
+        ..HashWorkerTimings::DEFAULT
+    };
+
+    // The delete that never answers counts as failed: its key stays for a later turn
+    // and the remaining keys are still tried.
+    let removed = drain_orphan_recording_keys_with(&deps, timings, None)
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert_eq!(store.delete_calls(), vec![k_slow.clone(), k_next.clone()]);
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT storage_key FROM meeting_recording_orphan_keys")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, vec![k_slow]);
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(fix.org_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn drain_shutdown_ends_promptly_during_hung_delete() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let k_slow = format!("egress/{}/drain-shut-slow.mp4", fix.org_id.hyphenated());
+    let k_next = format!("egress/{}/drain-shut-next.mp4", fix.org_id.hyphenated());
+    for (i, key) in [&k_slow, &k_next].iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO meeting_recording_orphan_keys (storage_key, updated_at) \
+             VALUES ($1, '2026-01-01T00:00:00Z'::timestamptz + ($2 * interval '1 second'))",
+        )
+        .bind(key)
+        .bind(i as i32)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+
+    let store = FakeRecordingBlobStore::new();
+    let entered = Arc::new(Notify::new());
+    store.push_delete_hang(&k_slow, entered.clone());
+    let deps = make_deps(db.pool.clone(), store.clone());
+    // A delete timeout an order of magnitude longer than the test: only shutdown may end it.
+    let timings = HashWorkerTimings {
+        delete_timeout: Duration::from_secs(60),
+        ..HashWorkerTimings::DEFAULT
+    };
+    let (tx_shut, mut rx_shut) = watch::channel(false);
+    let drain_deps = deps.clone();
+    let drain = tokio::spawn(async move {
+        drain_orphan_recording_keys_with(&drain_deps, timings, Some(&mut rx_shut)).await
+    });
+
+    entered.notified().await;
+    tx_shut.send(true).unwrap();
+    let removed = tokio::time::timeout(Duration::from_secs(2), drain)
+        .await
+        .expect("drain must end promptly when shutdown is set")
+        .unwrap()
+        .unwrap();
+    assert_eq!(removed, 0);
+    // The hung key was being deleted; it stays, and the next key was never tried.
+    assert_eq!(store.delete_calls(), vec![k_slow.clone()]);
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT storage_key FROM meeting_recording_orphan_keys")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left.len(), 2);
 
     sqlx::query("DELETE FROM organizations WHERE id = $1")
         .bind(fix.org_id)
