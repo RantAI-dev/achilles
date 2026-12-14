@@ -67,7 +67,7 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
 
   const visibilityClass = pickerOpen
     ? 'opacity-100 pointer-events-auto'
-    : 'opacity-0 pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/bubble:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-hover/bubble:pointer-events-auto group-focus-within/bubble:opacity-100 group-focus-within/bubble:pointer-events-auto';
+    : 'opacity-0 pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/bubble:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-hover/bubble:pointer-events-auto group-has-focus-visible/bubble:opacity-100 group-has-focus-visible/bubble:pointer-events-auto';
 
   return (
     // The gap beside the bubble is padding, not margin, so the pointer stays inside the bubble's
