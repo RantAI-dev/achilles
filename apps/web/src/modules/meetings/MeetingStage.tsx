@@ -105,32 +105,10 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
     );
   }
 
-  if (phase === 'waiting' || phase === 'locked') {
+  if (phase === 'waiting' || phase === 'locked' || phase === 'ended') {
     return (
       <div className="h-full min-h-0 overflow-y-auto p-4">
         <MeetingWaitingView phase={phase} onBack={resetPhase} />
-      </div>
-    );
-  }
-
-  if (phase === 'ended') {
-    if (joinRefused && presentation.closed === 'expired') {
-      return (
-        <div className="h-full min-h-0 overflow-y-auto p-4">
-          <MeetingWaitingView phase="expired" onBack={resetPhase} />
-        </div>
-      );
-    }
-    // A null-state refusal shows the ended view with no Back button, so nothing leads back to a Join.
-    const hideBack = joinRefused && presentation.closed === 'ended' && meeting.status === 'idle';
-    return (
-      <div className="h-full min-h-0 overflow-y-auto p-4">
-        <MeetingWaitingView
-          phase="ended"
-          onBack={resetPhase}
-          hideBack={hideBack}
-          endReasonLabel={meeting.status === 'ended' ? formatMeetingStatusLabel(meeting) : undefined}
-        />
       </div>
     );
   }
