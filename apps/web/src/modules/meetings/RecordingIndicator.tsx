@@ -43,6 +43,7 @@ export const RecordingIndicator: React.FC<RecordingIndicatorProps> = ({ recordin
 
   return (
     <span
+      role="img"
       aria-label={stopping ? 'Recording stopping' : 'Recording in progress'}
       className="inline-flex items-center gap-1.5 rounded-md bg-zinc-950/80 px-2.5 py-1 text-xs font-medium text-zinc-100 ring-1 ring-white/20"
     >

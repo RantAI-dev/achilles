@@ -376,6 +376,7 @@ describe('REC indicator', () => {
     const badge = screen.getByLabelText('Recording in progress');
     expect(badge.textContent).toContain('REC');
     expect(badge.textContent).toContain('01:30');
+    expect(badge.getAttribute('role')).toBe('img');
     expect(badge.getAttribute('aria-live')).toBeNull();
     expect(badge.querySelector('.animate-pulse')).toBeTruthy();
     rec.unmount();
