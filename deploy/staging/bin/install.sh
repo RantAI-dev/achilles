@@ -355,7 +355,7 @@ else
   (
     umask 077
     # Credentials reach jq through its environment, never its argv (visible in ps).
-    # advertise_internal_ip lets the egress container reach media on the bridge address, which Docker does not DNAT from the host address.
+    # advertise_internal_ip lets the egress container reach media on the bridge address,.
     if [ "$egress_enabled" = "true" ]; then
       LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" VK_PASS="$vk_pass" jq -n '{
         port: 7880,

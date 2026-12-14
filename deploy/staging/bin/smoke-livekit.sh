@@ -80,10 +80,9 @@ if ! [[ "$pkts" =~ ^[0-9]+$ ]] || [ "$pkts" -eq 0 ]; then
 fi
 
 # Both clients' selected ICE pair must use an address LiveKit advertises on the media ports,
-# which shows livekit.yaml and the published ports agree. With Egress on, advertise_internal_ip
-# makes LiveKit also advertise its compose address, and a client on this host selects that one
-# instead, so either advertised address passes. Each client must still have been offered the
-# host address on a media port, because LAN clients need that one.
+# which shows livekit.yaml and the published ports agree. With Egress on, LiveKit also advertises
+# its compose address and a client on this host may select it, so either one passes. Each client
+# must then have been offered both: LAN clients need the host address, the recorder the other.
 host_re="${host//./\\.}"
 active="$(stg_compose logs --no-log-prefix --since "$since" livekit 2>/dev/null \
   | grep -F 'participant active' | grep -F "\"room\": \"$room\"" || true)"
@@ -106,19 +105,21 @@ if stg_egress_enabled; then
 fi
 on_selected="$(printf '%s\n' "$active" | grep -cE "\[local\]\[selected:1\][^\"]* host ${selected_re} " || true)"
 if [ "$on_selected" -ne 2 ]; then
-  printf '%s\n' "$active" | grep -oE '"(publisher|subscriber)Candidates": \[[^]]*\]' >&2 || true
+  printf '%s\n' "$active" | grep -oE '"\[local\][^"]*"' >&2 || true
   if [ "$egress_on" -eq 1 ]; then
     stg_die "a client in $room did not select an advertised address (${host} or ${lk_ip}):7881 or :7882"
   fi
   stg_die "a client in $room did not select LiveKit's advertised address ${host}:7881 or :7882"
 fi
 if [ "$egress_on" -eq 1 ]; then
-  offered_host="$(printf '%s\n' "$active" \
-    | grep -cE "\"(publisher|subscriber)Candidates\": \[[^]]*${host_re}[: ](7881|7882)([^0-9]|$)" || true)"
-  if [ "$offered_host" -ne 2 ]; then
-    printf '%s\n' "$active" | grep -oE '"(publisher|subscriber)Candidates": \[[^]]*\]' >&2 || true
-    stg_die "a client in $room was not offered LiveKit's host address ${host}:7881 or :7882"
-  fi
+  for ip in "$host" "$lk_ip"; do
+    offered="$(printf '%s\n' "$active" \
+      | grep -cE "\"\[local\][^\"]* host ${ip//./\\.}:(7881|7882) " || true)"
+    if [ "$offered" -ne 2 ]; then
+      printf '%s\n' "$active" | grep -oE '"\[local\][^"]*"' >&2 || true
+      stg_die "a client in $room was not offered LiveKit's address ${ip}:7881 or :7882"
+    fi
+  done
 fi
 
 stg_log "livekit smoke ok: 2 clients in $room, $pkts video packets received over https://${host}:${app_port}/rtc"
