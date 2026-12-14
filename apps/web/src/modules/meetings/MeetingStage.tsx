@@ -4,6 +4,7 @@ import type { MeetingDetail } from '../../api/clients/meetings';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile, WorkspaceAsset } from '../../types/achilles';
 import { MeetingWaitingView } from './MeetingWaitingView';
+import { describeMeeting } from './state/meetingPresentation';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { StageView } from './stage/StageView';
@@ -50,22 +51,10 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
 }) => {
   const { phase, session, snapshot, resetPhase } = sessionState;
   const coViewAsset = canViewLinkedAsset && linkedAsset ? linkedAsset : null;
+  const joinRefused = sessionState.joinRefused ?? false;
+  const presentation = describeMeeting(meeting, { joinRefused });
 
-  if (
-    phase === 'waiting' ||
-    phase === 'declined' ||
-    phase === 'not_admitted' ||
-    phase === 'locked' ||
-    phase === 'removed' ||
-    phase === 'ended'
-  ) {
-    return (
-      <div className="h-full min-h-0 overflow-y-auto p-4">
-        <MeetingWaitingView phase={phase} onBack={resetPhase} />
-      </div>
-    );
-  }
-
+  // A connected person keeps the stage whatever the cached status says, even past the limit.
   if (phase === 'connected' && snapshot) {
     const local = snapshot.participants.find((p) => p.isLocal);
     return (
@@ -94,6 +83,63 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
         {coViewAsset && (
           <CoViewButton asset={coViewAsset} onOpen={onOpenAsset} className="absolute right-3 top-3 z-10 max-w-xs" />
         )}
+      </div>
+    );
+  }
+
+  if (phase === 'removed' || phase === 'declined' || phase === 'not_admitted') {
+    return (
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView phase={phase} onBack={resetPhase} />
+      </div>
+    );
+  }
+
+  // Expired wins over idle, joining, waiting and locked; a refused join lands here too. The ended
+  // phase from a closed room keeps its own view first, and its Back button leads here.
+  if (presentation.closed === 'expired' && phase !== 'ended') {
+    return (
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView phase="expired" onBack={resetPhase} />
+      </div>
+    );
+  }
+
+  if (phase === 'waiting' || phase === 'locked') {
+    return (
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView phase={phase} onBack={resetPhase} />
+      </div>
+    );
+  }
+
+  if (phase === 'ended') {
+    if (joinRefused && presentation.closed === 'expired') {
+      return (
+        <div className="h-full min-h-0 overflow-y-auto p-4">
+          <MeetingWaitingView phase="expired" onBack={resetPhase} />
+        </div>
+      );
+    }
+    // A null-state refusal shows the ended view with no Back button, so nothing leads back to a Join.
+    const hideBack = joinRefused && presentation.closed === 'ended' && meeting.status === 'idle';
+    return (
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView
+          phase="ended"
+          onBack={resetPhase}
+          hideBack={hideBack}
+          endReasonLabel={meeting.status === 'ended' ? formatMeetingStatusLabel(meeting) : undefined}
+        />
+      </div>
+    );
+  }
+
+  // A refused join on a meeting with no schedule state: the ended view, and no way back to a Join.
+  if (joinRefused && presentation.closed === 'ended' && meeting.status === 'idle') {
+    return (
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView phase="ended" onBack={resetPhase} hideBack />
       </div>
     );
   }

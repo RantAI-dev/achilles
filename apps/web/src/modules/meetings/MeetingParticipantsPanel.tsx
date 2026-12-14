@@ -4,6 +4,7 @@ import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { describeMeeting } from './state/meetingPresentation';
 import type { UserProfile } from '../../types/achilles';
 
 interface MeetingParticipantsPanelProps {
@@ -20,6 +21,8 @@ interface MeetingParticipantsPanelProps {
   onAddPeople?: () => void;
   /** Opens the linked calendar event, for a calendar-linked meeting. */
   onOpenCalendarEvent?: () => void;
+  /** A join the server refused on a stale page; closes the meeting like an ended one. */
+  joinRefused?: boolean;
 }
 
 export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> = ({
@@ -34,9 +37,13 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   onRemove,
   onAddPeople,
   onOpenCalendarEvent,
+  joinRefused = false,
 }) => {
+  // A connected host keeps managing people whatever the cached schedule state says.
+  const connectedHere = snapshot?.connection === 'connected';
+  const closed = !connectedHere && describeMeeting(meeting, { joinRefused }).closed !== null;
   // A calendar-linked meeting takes its roster from the event, so a direct add would be lost on the next save.
-  const canAddHere = isHost && meeting.status !== 'ended' && meeting.kind !== 'call';
+  const canAddHere = isHost && !closed && meeting.kind !== 'call';
   const showAddButton = canAddHere && meeting.calendarEventId === null && Boolean(onAddPeople);
   const showCalendarHint = canAddHere && meeting.calendarEventId !== null;
   const waitingParticipants = meeting.participants.filter(
@@ -57,7 +64,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
 
   return (
     <div className="space-y-4">
-      {isHost && waitingParticipants.length > 0 && (
+      {isHost && !closed && waitingParticipants.length > 0 && (
         <div className="space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Lobby ({waitingParticipants.length})
@@ -164,7 +171,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                         <MicOff className="h-3.5 w-3.5 text-rose-500" />
                       </span>
                     ))}
-                  {isHost && !isParticipantHost && meeting.status !== 'ended' && (
+                  {isHost && !isParticipantHost && !closed && (
                     <>
                       {meeting.status === 'live' && micOn === true && (
                         <Button

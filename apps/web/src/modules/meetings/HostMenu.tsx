@@ -2,6 +2,7 @@ import React from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from '../../components/ui/menu';
+import { describeMeeting } from './state/meetingPresentation';
 import { controlButtonClass } from './stage/controls/ControlButton';
 
 export interface MeetingHostActions {
@@ -14,11 +15,18 @@ export interface MeetingHostActions {
 }
 
 /**
- * The host menu shows for the host of a room that is not ended. A call (kind `call`) has no host
- * menu: its record is the system message in the conversation.
+ * The host menu shows for the host of a room that is not closed. A call (kind `call`) has no host
+ * menu: its record is the system message in the conversation. A connected host keeps it whatever
+ * the cached schedule state says.
  */
-export function showsHostMenu(meeting: Pick<MeetingDetail, 'status' | 'kind'>, isHost: boolean): boolean {
-  return isHost && meeting.status !== 'ended' && meeting.kind !== 'call';
+export function showsHostMenu(
+  meeting: Pick<MeetingDetail, 'status' | 'kind' | 'scheduleState' | 'expiresAt'>,
+  isHost: boolean,
+  opts?: { joinRefused?: boolean; connected?: boolean }
+): boolean {
+  if (!isHost || meeting.kind === 'call') return false;
+  if (opts?.connected) return true;
+  return describeMeeting(meeting, { joinRefused: opts?.joinRefused }).closed === null;
 }
 
 /** Lock, lobby, mute everyone and end, in one menu (Zoom's Security menu, Lark's host panel). */
