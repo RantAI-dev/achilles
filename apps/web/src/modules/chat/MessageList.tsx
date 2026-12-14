@@ -21,6 +21,8 @@ import { forgetSettledPending } from './state/pendingEnter';
 import { mainTimeline } from './state/messagePatches';
 import { useMessageActions } from './state/useMessageActions';
 import { useGroupHandleLookup } from './state/useMentionGroups';
+import { OutgoingVoices } from './OutgoingVoiceBubble';
+import { useVoiceOutbox } from './state/voiceOutbox';
 import { JumpToLatestButton } from './JumpToLatestButton';
 import { useTimelineScroll } from './useTimelineScroll';
 
@@ -131,6 +133,12 @@ export const MessageList: React.FC<MessageListProps> = ({
   const pending = log?.pending ?? [];
   const pendingKeys = useMemo(() => (log?.pending ?? []).map((p) => p.key), [log?.pending]);
 
+  const sentBlobs = useMemo(() => new Set(messages.flatMap((m) => m.attachments.map((a) => a.blobId))), [messages]);
+  const outgoing = useVoiceOutbox(
+    conversationId,
+    (blobId) => sentBlobs.has(blobId) || pending.some((p) => p.attachmentIds.includes(blobId))
+  );
+
   // A send that left the pending list has settled; its enter animation state is no longer needed.
   useEffect(() => {
     forgetSettledPending(conversationId, pendingKeys);
@@ -147,7 +155,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     scrollRef,
     firstId: messages[0]?.id ?? null,
     lastId: messages[messages.length - 1]?.id ?? null,
-    pendingCount: pending.length,
+    pendingCount: pending.length + outgoing.length,
     // Only a highlight whose target is in this timeline counts; a stale one from another scope does not.
     highlightActive: highlightedMessageId != null && messages.some((m) => m.id === highlightedMessageId),
     lastSenderId: messages[messages.length - 1]?.senderId ?? null,
@@ -222,7 +230,7 @@ export const MessageList: React.FC<MessageListProps> = ({
           </p>
         )}
 
-        {messages.length === 0 && pending.length === 0 ? (
+        {messages.length === 0 && pending.length === 0 && outgoing.length === 0 ? (
           <div className="flex h-full min-h-[180px] items-center justify-center">
             <ChatNotice mood="chat" title="No messages yet" description="Say hello to start the conversation." />
           </div>
@@ -264,7 +272,8 @@ export const MessageList: React.FC<MessageListProps> = ({
                 ))}
               </div>
             ))}
-            {pending.map((p) => (
+            {/* The message can arrive before the answer to its own send; a file is never shown twice. */}
+            {pending.filter((p) => !p.attachmentIds.some((id) => sentBlobs.has(id))).map((p) => (
               <PendingMessageBubble
                 key={p.key}
                 conversationId={conversationId}
@@ -274,6 +283,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onQuotedClick={onQuotedClick}
               />
             ))}
+            <OutgoingVoices items={outgoing} />
           </div>
         )}
       </div>
