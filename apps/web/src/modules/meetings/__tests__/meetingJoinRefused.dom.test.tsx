@@ -90,8 +90,8 @@ describe('refused join on a stale grace page (full page)', () => {
     expect(cancelRes.status).toBe(204);
 
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
-    // The demo door ends a cancelled idle meeting with its own ended reason on the detail.
-    expect(await screen.findByText(/Ended · Ended by host/)).toBeTruthy();
+    // The cancelled meeting's own ended reason shows (header pill and stage label).
+    expect((await screen.findAllByText(/Event cancelled/)).length).toBeGreaterThan(0);
     expect(screen.queryByRole('heading', { name: 'This meeting link has expired' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
   });
