@@ -214,4 +214,87 @@ describeContract("meetings.recording", (target) => {
       await cleanupRecording(target(), host, m1.id, room1, org.orgId);
     }
   });
+
+  test("list: newest first, limit and cursor over several recordings, 400 for bad limit and cursor, all keys present", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Library", participantIds: [],
+    });
+    try {
+      const r1 = await readyRecording(target(), host, m1.id, room1, org.orgId);
+      const r2 = await readyRecording(target(), host, m1.id, room1, org.orgId);
+      const r3 = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+
+      const all = await recPage(target(), host, m1.id);
+      expect(Object.keys(all).sort()).toEqual(["data", "nextCursor"]);
+      expect(all.data.map((row) => row.id)).toEqual([r3.id, r2.id, r1.id]);
+      for (const row of all.data) expectRecordingKeys(row);
+      const active = all.data[0];
+      expect(active.status).toBe("recording");
+      expect(active).toMatchObject({ endedAt: null, endReason: null, durationSeconds: null, sizeBytes: null });
+      expect(all.data[1]).toMatchObject({ status: "ready", sizeBytes: 128, durationSeconds: 5, endedAt: expect.any(String), endReason: "host_stopped" });
+
+      const page1 = await recPage(target(), host, m1.id, "limit=2");
+      expect(page1.data.map((row) => row.id)).toEqual([r3.id, r2.id]);
+      expect(page1.nextCursor).not.toBeNull();
+      const page2 = await recPage(target(), host, m1.id, `limit=2&cursor=${encodeURIComponent(page1.nextCursor ?? "")}`);
+      expect(page2.data.map((row) => row.id)).toEqual([r1.id]);
+      expect(page2.nextCursor).toBeNull();
+
+      for (const query of ["limit=0", "limit=-1", "limit=abc", "cursor=not-valid"]) {
+        await expectErrorEnvelope(await listRecs(target(), host, m1.id, query), "invalid_request");
+      }
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
+  test("download: inline and attachment, 400 disposition, 409 before ready, no-store, real bytes and range, audit, general blob routes refuse", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Watchable", participantIds: [org.admin.userId],
+    });
+    const bytes = mp4Bytes(256);
+    try {
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      await expectErrorEnvelope(await downloadRec(target(), host, m1.id, rec.id), "conflict");
+      await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec.id, roomName: room1, bytes });
+      await waitReady(target(), host, m1.id, rec.id);
+
+      const auditsBefore = await auditCount(target(), org.orgId, "blob.download_issued");
+      const res = await downloadRec(target(), host, m1.id, rec.id);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      const body = await json<{ recording: RecordingRec; download: { method: string; url: string; expiresAt: string } }>(res, 200);
+      expect(Object.keys(body).sort()).toEqual(["download", "recording"]);
+      expectRecordingKeys(body.recording);
+      expect(body.recording).toMatchObject({ id: rec.id, status: "ready", sizeBytes: bytes.length });
+      expect(Object.keys(body.download).sort()).toEqual(["expiresAt", "method", "url"]);
+      expect(body.download.method).toBe("GET");
+      expect(body.download.expiresAt).toMatch(INSTANT_AT);
+      expect(new URL(body.download.url).searchParams.get("response-content-disposition") ?? "").toMatch(/^inline/);
+
+      const whole = await target().external(body.download.url);
+      expect(whole.status).toBe(200);
+      expect(Buffer.from(await whole.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
+      const ranged = await target().external(body.download.url, { headers: { range: "bytes=4-11" } });
+      expect(ranged.status).toBe(206);
+      expect(ranged.headers.get("content-range")).toBe(`bytes 4-11/${bytes.length}`);
+      expect(Buffer.from(await ranged.arrayBuffer()).equals(Buffer.from(bytes.subarray(4, 12)))).toBe(true);
+
+      const attached = await json<{ download: { url: string } }>(await downloadRec(target(), host, m1.id, rec.id, "disposition=attachment"), 200);
+      expect(new URL(attached.download.url).searchParams.get("response-content-disposition") ?? "").toMatch(/^attachment/);
+      await expectErrorEnvelope(await downloadRec(target(), host, m1.id, rec.id, "disposition=bogus"), "invalid_request");
+      expect(await auditCount(target(), org.orgId, "blob.download_issued")).toBe(auditsBefore + 2);
+
+      const blobId = await recordingBlobId(target(), rec.id);
+      expect(blobId).not.toBeNull();
+      await expectErrorEnvelope(await api(target(), "GET", `/v1/blobs/${blobId}`, { cookie: host.cookie }), "permission_denied");
+      await expectErrorEnvelope(await api(target(), "GET", `/v1/blobs/${blobId}/download`, { cookie: host.cookie }), "permission_denied");
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
 });
