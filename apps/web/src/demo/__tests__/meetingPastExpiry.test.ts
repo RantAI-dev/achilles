@@ -203,6 +203,7 @@ describe('past-meeting 30-day expiry on the demo transport', () => {
     const meetingId = await attachConf(s, master.id);
     const ruleEnd = Date.parse('2027-02-05T00:00:00.000Z');
     await expectLabels(s, meetingId, 'upcoming', new Date(ruleEnd + MEETING_GRACE_MS).toISOString());
+    await assertExactBoundaries(s, master.id, meetingId, ruleEnd);
 
     const patch = await call(s.fetch, s.alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
       editScope: 'this',
