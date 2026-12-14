@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, Loader2, Pin, PinOff, X } from 'lucide-react';
+import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import type { Member, Message } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -114,12 +115,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {loading && pins.length === 0 ? (
-          <div className="py-12 flex items-center justify-center text-muted-foreground">
-            <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Loading pinned messages…</span>
-            </div>
-          </div>
+          <AchillesLoader label="Loading pinned messages…" className="py-12" />
         ) : pins.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-2">
             <div className="mx-auto h-10 w-10 rounded-xl border border-border bg-muted/50 text-muted-foreground flex items-center justify-center">

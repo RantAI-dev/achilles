@@ -146,10 +146,11 @@ describe('chat room in the URL (W2-22)', () => {
     expect(hasChatNavigated()).toBe(true);
   });
 
-  it('a failed conversations query ends at /chat with the toast, not a pending URL', async () => {
+  it('a failed conversations query keeps the room in the URL and offers a retry', async () => {
     await mountApp(`/chat/${ROOM_A}`, LIST, { listError: true });
-    await screen.findByText(UNAVAILABLE);
-    expect(pathname()).toBe('/chat');
+    await screen.findAllByRole('button', { name: 'Try again' });
+    expect(screen.queryByText(UNAVAILABLE) === null).toBe(true);
+    expect(pathname()).toBe(`/chat/${ROOM_A}`);
     expect(chatNav.getSnapshot().activeConversationId).toBeNull();
   });
 

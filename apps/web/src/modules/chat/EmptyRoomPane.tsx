@@ -2,12 +2,12 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   FileUp,
   Globe,
-  MessageSquare,
   MessageSquarePlus,
   Search,
   UserPlus,
 } from 'lucide-react';
 import type { Conversation } from '../../api/clients/chat';
+import { AchillesCharacter } from '../../components/ui/AchillesCharacter';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -72,6 +72,7 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
       ? `Choose where to send ${pickedFiles[0].name}`
       : `Choose where to send ${pickedFiles.length} files`;
 
+  const hasConversations = conversations.length > 0;
   const actionCardClass =
     'group w-full flex items-center gap-3.5 rounded-xl border border-border bg-card px-4 py-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] [@media(hover:hover)_and_(pointer:fine)]:hover:border-primary/35 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
 
@@ -79,14 +80,16 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
     <div className="h-full flex items-center justify-center bg-background p-6 md:p-8">
       <div className="w-full max-w-md space-y-6">
         <div className="space-y-2 text-center">
-          <div className="mx-auto h-11 w-11 rounded-2xl border border-primary/20 bg-primary/10 text-primary flex items-center justify-center">
-            <MessageSquare className="h-5 w-5" />
-          </div>
+          <AchillesCharacter mood={hasConversations ? 'idle' : 'happy'} className="mx-auto mb-4 w-24" />
           <h2 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
-            Select a conversation
+            {hasConversations ? 'Select a conversation' : 'No chats yet'}
           </h2>
           <p className="text-sm text-muted-foreground">
-            {isGuest
+            {!hasConversations
+              ? isGuest
+                ? 'A conversation shows up here as soon as someone adds you.'
+                : 'Start one with a colleague and it will show up here.'
+              : isGuest
               ? 'Choose a conversation from the sidebar, or send a document into an existing room.'
               : 'Pick a thread from the sidebar, or jump straight into an action below.'}
           </p>
@@ -116,6 +119,7 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
             </button>
           )}
 
+          {hasConversations && (
           <button type="button" onClick={handleSendDocumentClick} className={actionCardClass}>
             <span className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <FileUp className="h-4 w-4" />
@@ -127,6 +131,7 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
               </span>
             </span>
           </button>
+          )}
 
           {!isGuest && canAccessContacts && (
             <button type="button" onClick={onAddContact} className={actionCardClass}>
