@@ -47,6 +47,11 @@ describe('CallOverlay incoming ring', () => {
     expect(a.decline).toHaveBeenCalledWith(video.id);
   });
 
+  it('shows no Open chat button on the ringing card', () => {
+    render(<CallOverlay view={incoming()} userOf={userOf} actions={actions()} />);
+    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+  });
+
   it('offers no audio-only answer on an audio call', () => {
     const audio = callOf({ mediaKind: 'audio' });
     render(<CallOverlay view={incoming({ call: snapshotOf(audio) as never })} userOf={userOf} actions={actions()} />);
