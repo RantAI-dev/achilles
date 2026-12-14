@@ -1,0 +1,162 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check } from 'lucide-react';
+import { toast } from 'sonner';
+import type { Conversation } from '../../api/clients/chat';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { GroupAvatar } from '../../components/ui/GroupAvatar';
+import { SearchInput } from '../../components/ui/SearchInput';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { cn } from '../../lib/cn';
+import { randomUuid } from '../../lib/randomUuid';
+import type { UserProfile } from '../../types/achilles';
+import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
+import { FOLDER_NAME_MAX, removeFolder, saveFolder, type ChatFolder } from './state/chatFolders';
+
+interface ChatFolderDialogProps {
+  open: boolean;
+  /** The folder to edit; null makes a new one. */
+  folder: ChatFolder | null;
+  userId: string;
+  conversations: readonly Conversation[];
+  usersById: Map<string, UserProfile>;
+  onSaved: (folderId: string) => void;
+  onOpenChange: (open: boolean) => void;
+}
+
+/** Names a folder and picks the conversations in it. */
+export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
+  open,
+  folder,
+  userId,
+  conversations,
+  usersById,
+  onSaved,
+  onOpenChange,
+}) => {
+  const [name, setName] = useState('');
+  const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    if (!open) return;
+    setName(folder?.name ?? '');
+    setSearch('');
+    setPicked(new Set(folder?.conversationIds ?? []));
+  }, [open, folder]);
+
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? conversations.filter((c) => conversationDisplayName(c).toLowerCase().includes(q)) : conversations;
+  }, [conversations, search]);
+
+  const toggle = (id: string) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
+
+  // A conversation the user has since left has no row to untick, so it drops out on save.
+  const pickedIds = conversations.filter((c) => picked.has(c.id)).map((c) => c.id);
+  const canSave = name.trim() !== '' && pickedIds.length > 0;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSave) return;
+    const id = folder?.id ?? randomUuid();
+    saveFolder(userId, { id, name: name.trim(), conversationIds: pickedIds });
+    onSaved(id);
+    onOpenChange(false);
+  };
+
+  const handleDelete = () => {
+    if (!folder) return;
+    const at = removeFolder(userId, folder.id);
+    onOpenChange(false);
+    toast.success(`Folder "${folder.name}" deleted`, {
+      action: { label: 'Undo', onClick: () => saveFolder(userId, folder, at) },
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        title={folder ? 'Edit folder' : 'New folder'}
+        description="Only you see your folders."
+        className="flex h-[min(82dvh,600px)] max-w-md flex-col overflow-hidden p-0"
+      >
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 space-y-4 px-5 pb-2 pt-4">
+            <div>
+              <label htmlFor="chat-folder-name" className="mb-1.5 block text-[13px] font-medium text-foreground">
+                Name
+              </label>
+              <input
+                id="chat-folder-name"
+                type="text"
+                value={name}
+                maxLength={FOLDER_NAME_MAX}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Launch"
+                autoComplete="off"
+                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none max-md:h-11 max-md:text-base"
+              />
+            </div>
+            <div>
+              <p className="mb-1.5 text-[13px] font-medium text-foreground tabular-nums">
+                Conversations
+                {pickedIds.length > 0 && <span className="text-muted-foreground"> · {pickedIds.length} selected</span>}
+              </p>
+              <SearchInput value={search} onChange={setSearch} placeholder="Search conversations" />
+            </div>
+          </div>
+
+          <div role="group" aria-label="Conversations" className="min-h-0 flex-1 overflow-y-auto scroll-fade-y px-3 pb-2">
+            {shown.length === 0 && (
+              <p className="py-8 text-center text-sm text-muted-foreground">No conversations found.</p>
+            )}
+            {shown.map((c) => {
+              const title = conversationDisplayName(c);
+              const peer = c.kind === 'channel' ? null : buildPeerUserProfile(c, usersById);
+              const on = picked.has(c.id);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={on}
+                  onClick={() => toggle(c.id)}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors duration-150 max-md:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted/60"
+                >
+                  {peer ? <UserAvatar user={peer} size="sm" /> : <GroupAvatar name={title} id={c.id} size="sm" />}
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{title}</span>
+                  <span
+                    className={cn(
+                      'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors duration-150',
+                      on ? 'border-primary bg-primary text-primary-foreground' : 'border-input'
+                    )}
+                  >
+                    {on && <Check className="h-3 w-3" strokeWidth={3} />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+            {folder && (
+              <Button type="button" variant="ghost" size="sm" onClick={handleDelete} className="-ml-2 text-destructive hover:text-destructive">
+                Delete folder
+              </Button>
+            )}
+            <Button type="submit" size="sm" disabled={!canSave} className="ml-auto">
+              {folder ? 'Save' : 'Create folder'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};
