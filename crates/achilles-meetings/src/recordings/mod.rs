@@ -2,9 +2,14 @@
 
 mod access;
 pub(crate) mod events;
+pub(crate) mod finish;
+mod service;
 mod transitions;
 mod types;
+pub(crate) mod webhook;
 
+pub use service::{RecordingService, RecordingWakes};
+pub(crate) use transitions::stop_active_recording_in_tx;
 pub use types::{MeetingRecording, RecordingEndReason, RecordingStatus};
 
 /// Test-only wrappers exposing `pub(crate)` transition and access functions to integration tests

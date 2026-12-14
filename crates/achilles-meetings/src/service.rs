@@ -663,22 +663,7 @@ impl MeetingService {
         caller: &Caller,
         meeting_id: Uuid,
     ) -> Result<(), MeetingError> {
-        let meeting_type = ObjectType::new("meeting")?;
-        let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
-        let participant_rel = Relation::new("participant")?;
-        let allowed = self
-            .perm
-            .check(
-                caller.org()?,
-                &caller.subject()?,
-                &participant_rel,
-                &meeting_obj,
-            )
-            .await?;
-        if !allowed {
-            return Err(MeetingError::NotFound);
-        }
-        Ok(())
+        require_participant(self.perm.as_ref(), caller, meeting_id).await
     }
 
     pub(crate) async fn require_host(
@@ -686,18 +671,47 @@ impl MeetingService {
         caller: &Caller,
         meeting_id: Uuid,
     ) -> Result<(), MeetingError> {
-        let meeting_type = ObjectType::new("meeting")?;
-        let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
-        let host_rel = Relation::new("host")?;
-        let allowed = self
-            .perm
-            .check(caller.org()?, &caller.subject()?, &host_rel, &meeting_obj)
-            .await?;
-        if !allowed {
-            return Err(MeetingError::PermissionDenied);
-        }
-        Ok(())
+        require_host(self.perm.as_ref(), caller, meeting_id).await
     }
+}
+
+pub(crate) async fn require_participant(
+    perm: &dyn PermissionService,
+    caller: &Caller,
+    meeting_id: Uuid,
+) -> Result<(), MeetingError> {
+    let meeting_type = ObjectType::new("meeting")?;
+    let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
+    let participant_rel = Relation::new("participant")?;
+    let allowed = perm
+        .check(
+            caller.org()?,
+            &caller.subject()?,
+            &participant_rel,
+            &meeting_obj,
+        )
+        .await?;
+    if !allowed {
+        return Err(MeetingError::NotFound);
+    }
+    Ok(())
+}
+
+pub(crate) async fn require_host(
+    perm: &dyn PermissionService,
+    caller: &Caller,
+    meeting_id: Uuid,
+) -> Result<(), MeetingError> {
+    let meeting_type = ObjectType::new("meeting")?;
+    let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
+    let host_rel = Relation::new("host")?;
+    let allowed = perm
+        .check(caller.org()?, &caller.subject()?, &host_rel, &meeting_obj)
+        .await?;
+    if !allowed {
+        return Err(MeetingError::PermissionDenied);
+    }
+    Ok(())
 }
 
 async fn revert_idle_after_create_failure(
