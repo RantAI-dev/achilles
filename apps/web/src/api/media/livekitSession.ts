@@ -519,6 +519,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           try {
             await room.disconnect();
           } finally {
+            stopPageLeave();
             leaving = false;
           }
           if (disconnectReason === null) {
