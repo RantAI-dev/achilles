@@ -209,37 +209,17 @@ export function evaluateReconnectConsent(params: {
     };
   }
 
-  if (local && (snapshot.connection === 'connected' || snapshot.connection === 'reconnecting')) {
-    const localScreen = Boolean(local.screenSharing || local.screenShareAudioOn);
-    if (!hasOpenPrompt && !unconsented) {
-      return {
-        prompt: null,
-        restore: null,
-        nextPreReconnect: {
-          micOn: local.micOn,
-          cameraOn: local.cameraOn,
-          screenSharing: localScreen,
-        },
-        shouldDisableLocal: null,
-      };
-    }
-    // Preserve explicit local mutes/stops while reconnecting (even if a recording frame or live_start prompt arrived first).
-    if (
-      snapshot.connection === 'reconnecting' &&
-      prevMedia &&
-      (!hasOpenPrompt || promptReason === 'live_start')
-    ) {
-      return {
-        prompt: null,
-        restore: null,
-        nextPreReconnect: {
-          micOn: prevMedia.micOn && local.micOn,
-          cameraOn: prevMedia.cameraOn && local.cameraOn,
-          screenSharing: prevMedia.screenSharing && localScreen,
-        },
-        shouldDisableLocal: null,
-      };
-    }
+  if (snapshot.connection === 'connected' && !hasOpenPrompt && !unconsented && local) {
+    return {
+      prompt: null,
+      restore: null,
+      nextPreReconnect: {
+        micOn: local.micOn,
+        cameraOn: local.cameraOn,
+        screenSharing: Boolean(local.screenSharing || local.screenShareAudioOn),
+      },
+      shouldDisableLocal: null,
+    };
   }
   return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
 }
@@ -407,6 +387,50 @@ export function resolveConsentAcceptance(params: {
   return { kind: 'accepted', nextLivekitToken: null };
 }
 
+export function wrapSessionMediaControls(
+  rawSession: MediaSession,
+  consent: SessionConsentState,
+  isSessionActive: () => boolean
+): MediaSession {
+  const recordIntent = (track: 'mic' | 'camera' | 'screenShare', on: boolean): void => {
+    if (!isSessionActive()) return;
+    const snap = rawSession.getSnapshot();
+    if (snap.connection !== 'connected' && snap.connection !== 'reconnecting') return;
+    const local = snap.participants.find((p) => p.isLocal);
+    const base = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, local);
+    consent.preReconnectMedia = {
+      ...base,
+      ...(track === 'mic' ? { micOn: on } : track === 'camera' ? { cameraOn: on } : { screenSharing: on }),
+    };
+  };
+  const toggle = (
+    track: 'mic' | 'camera' | 'screenShare',
+    invoke: (on: boolean) => Promise<void>,
+    isOn: (p: MediaSessionSnapshot['participants'][0]) => boolean
+  ) => async (on: boolean): Promise<void> => {
+    if (!on) recordIntent(track, false);
+    await invoke(on);
+    if (on && isSessionActive() && consent.prompt?.reason !== 'reconnect' && consent.prompt?.reason !== 'connect_race') {
+      const local = rawSession.getSnapshot().participants.find((p) => p.isLocal);
+      if (local && isOn(local)) recordIntent(track, true);
+    }
+  };
+  return {
+    getSnapshot: () => rawSession.getSnapshot(),
+    subscribe: (listener) => rawSession.subscribe(listener),
+    setMicrophone: toggle('mic', (on) => rawSession.setMicrophone(on), (p) => p.micOn),
+    setCamera: toggle('camera', (on) => rawSession.setCamera(on), (p) => p.cameraOn),
+    setScreenShare: toggle('screenShare', (on) => rawSession.setScreenShare(on), (p) => Boolean(p.screenSharing || p.screenShareAudioOn)),
+    setHandRaised: (raised) => rawSession.setHandRaised(raised),
+    sendReaction: (reaction) => rawSession.sendReaction(reaction),
+    attach: (identity, source, element) => rawSession.attach(identity, source, element),
+    ...(rawSession.listDevices ? { listDevices: (kind) => rawSession.listDevices!(kind) } : {}),
+    ...(rawSession.getActiveDevice ? { getActiveDevice: (kind) => rawSession.getActiveDevice!(kind) } : {}),
+    ...(rawSession.switchDevice ? { switchDevice: (kind, id) => rawSession.switchDevice!(kind, id) } : {}),
+    leave: () => rawSession.leave(),
+  };
+}
+
 export async function applyInitialConnectRecordingGate(params: {
   session: MediaSession;
   meeting: MeetingDetail | undefined;
@@ -415,8 +439,9 @@ export async function applyInitialConnectRecordingGate(params: {
   prefs: { micOn: boolean; cameraOn: boolean };
   consent: SessionConsentState;
   detailFetched: { atMs: number | null; seq: number | null } | null;
+  isStale?: () => boolean;
 }): Promise<RecordingConsentPrompt | null> {
-  const { session, meeting, meetingId, epoch, prefs, consent, detailFetched } = params;
+  const { session, meeting, meetingId, epoch, prefs, consent, detailFetched, isStale } = params;
   const initialSnap = session.getSnapshot();
   const initialRunId = advanceLivekitRun(consent.runTracker, initialSnap);
   consent.lastReconnectEpoch = initialSnap.reconnectEpoch ?? 0;
@@ -435,6 +460,7 @@ export async function applyInitialConnectRecordingGate(params: {
     const snapLocal = initialSnap.participants.find((p) => p.isLocal);
     const screenShareStopped = Boolean(snapLocal?.screenSharing || snapLocal?.screenShareAudioOn);
     await disableLocalSessionTracks(session);
+    if (isStale?.()) return null;
     consent.pendingConnectRestore = { micOn: prefs.micOn, cameraOn: prefs.cameraOn };
     return buildConsentPrompt(connectEffective.recordingId, 'connect_race', {
       willEnableMic: prefs.micOn,
@@ -443,6 +469,7 @@ export async function applyInitialConnectRecordingGate(params: {
       openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meetingId),
     });
   }
+  if (isStale?.()) return null;
   const local = session.getSnapshot().participants.find((p) => p.isLocal);
   if (local) {
     consent.preReconnectMedia = {
@@ -547,8 +574,9 @@ export function handleConnectedSnapshotConsent(params: {
         return;
       }
       bindConsentedRecordingToRun(consent.runTracker, runId, freshEff.recordingId);
-      const curLocal = session.getSnapshot().participants.find((p) => p.isLocal);
-      if (consent.prompt === null && curLocal) {
+      const curSnap = session.getSnapshot();
+      const curLocal = curSnap.participants.find((p) => p.isLocal);
+      if (consent.prompt === null && curSnap.connection === 'connected' && curLocal) {
         consent.preReconnectMedia = {
           micOn: curLocal.micOn,
           cameraOn: curLocal.cameraOn,

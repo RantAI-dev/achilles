@@ -13,7 +13,7 @@ import { useMeetingDetail } from '../../../api/queries/useMeetings';
 import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/clients/meetingRecordings';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
-import { evaluateReconnectConsent } from '../state/recordingConsentFlow';
+import { applyInitialConnectRecordingGate, createSessionConsentState, evaluateReconnectConsent } from '../state/recordingConsentFlow';
 import { resetRecordingConsent } from '../state/recordingState';
 import { useMeetingSession } from '../state/useMeetingSession';
 
@@ -297,6 +297,7 @@ describe('query-cache-bound reconnect recording verification', () => {
           <span data-testid="rm-mic">{String(sess.consentPrompt?.willEnableMic ?? false)}</span>
           <span data-testid="rm-cam">{String(sess.consentPrompt?.willEnableCamera ?? false)}</span>
           <button type="button" onClick={() => void sess.join({ micOn: true, cameraOn: true })}>Join</button>
+          <button type="button" onClick={() => void sess.session?.setMicrophone(false)}>MuteMic</button>
           <button type="button" onClick={() => void sess.acceptConsent()}>Stay</button>
         </div>
       );
@@ -315,9 +316,10 @@ describe('query-cache-bound reconnect recording verification', () => {
     s.micCalls.length = 0;
     s.camCalls.length = 0;
 
-    // 1. LiveKit enters reconnecting, user mutes mic, then recording starts -> Reconnected.
+    // 1. LiveKit enters reconnecting, user mutes mic via exposed session control, then recording starts -> Reconnected.
     await act(async () => { s.emitPatch({ connection: 'reconnecting' }); await tick(); });
-    await act(async () => { await s.setMicrophone(false); await tick(); });
+    await user.click(screen.getByRole('button', { name: 'MuteMic' }));
+    await tick();
     detailRes = makeMeeting(makeRec('r-rec-mute', T2), T2);
     qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
     await act(async () => {
@@ -514,6 +516,324 @@ describe('query-cache-bound reconnect recording verification', () => {
     v2.unmount();
     await new Promise((r) => setTimeout(r, 60));
     expect(leaveCount).toBe(1);
+
+    // Direct staleness check: applyInitialConnectRecordingGate must not write pendingConnectRestore when isStale() becomes true after await.
+    const staleConsent = createSessionConsentState();
+    const staleSession = new ReconnectFakeSession({
+      serverUrl: 'wss://lk.local', token: 'tok', identity: 'p-user', userId: USER_ID,
+      meetingId: MEETING_ID, micOn: true, cameraOn: true,
+    });
+    staleSession.micDisableDelayMs = 20;
+    let staleFlag = false;
+    const gatePromise = applyInitialConnectRecordingGate({
+      session: staleSession,
+      meeting: makeMeeting(makeRec('r-stale', T2), T2),
+      meetingId: MEETING_ID,
+      epoch: 0,
+      prefs: { micOn: true, cameraOn: true },
+      consent: staleConsent,
+      detailFetched: null,
+      isStale: () => staleFlag,
+    });
+    staleFlag = true;
+    expect(await gatePromise).toBeNull();
+    expect(staleConsent.pendingConnectRestore).toBeNull();
+    fakeWs.ws.disconnect();
+  });
+
+  it('restores mic and camera after LiveKit republishAllTracks transient false during reconnecting (with/without live_start and mid-republish recording)', async () => {
+    const user = userEvent.setup();
+    let detailRes = makeMeeting(null, T1);
+    const fakeWs = createFakeBrowserWs();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
+    const sessions: ReconnectFakeSession[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/join`) {
+          return { serverUrl: 'wss://lk.local', token: 'tok-1', identity: 'p-user', activeRecording: detailRes.activeRecording } as T;
+        }
+        if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) return detailRes as T;
+        return { data: [], nextCursor: null } as T;
+      },
+    };
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: { auth: transport, forFeature: () => transport, external: () => Promise.resolve(new Response()) },
+      mediaAdapter: () => ({
+        async connect(o) {
+          const s = new ReconnectFakeSession(o);
+          s.emitPatch({ isRecording: false });
+          sessions.push(s);
+          return s;
+        },
+      }),
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    function RepublishProbe() {
+      const { data } = useMeetingDetail(MEETING_ID);
+      const sess = useMeetingSession(data, USER_ID);
+      return (
+        <div>
+          <span data-testid="rp-phase">{sess.phase}</span>
+          <span data-testid="rp-reason">{sess.consentPrompt?.reason ?? 'none'}</span>
+          <span data-testid="rp-mic">{String(sess.consentPrompt?.willEnableMic ?? false)}</span>
+          <span data-testid="rp-cam">{String(sess.consentPrompt?.willEnableCamera ?? false)}</span>
+          <button type="button" onClick={() => void sess.join({ micOn: true, cameraOn: true })}>Join</button>
+          <button type="button" onClick={() => void sess.acceptConsent()}>Stay</button>
+          <button type="button" onClick={() => void sess.leave()}>Leave</button>
+        </div>
+      );
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+          <RuntimeProvider runtime={runtime}><RepublishProbe /></RuntimeProvider>
+        </AccessProvider>
+      </QueryClientProvider>
+    );
+
+    // Case A1: republishAllTracks unpublishes while reconnecting with NO prompt open and NO recording yet -> Reconnected into recording restores mic & camera.
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('connected'));
+    const s0 = sessions[0]!;
+    await act(async () => { s0.emitPatch({ connection: 'reconnecting' }); await tick(); });
+    await act(async () => { s0.emitPatch({ connection: 'reconnecting' }, { micOn: false, cameraOn: false }); await tick(); });
+    expect(screen.getByTestId('rp-reason').textContent).toBe('none');
+    detailRes = makeMeeting(makeRec('r-repub-0', T2), T2);
+    await act(async () => { s0.emitPatch({ connection: 'connected', reconnectEpoch: 1, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('rp-mic').textContent).toBe('true');
+    expect(screen.getByTestId('rp-cam').textContent).toBe('true');
+    s0.micCalls.length = 0; s0.camCalls.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('none'));
+    expect(s0.micCalls).toContain(true);
+    expect(s0.camCalls).toContain(true);
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('idle'));
+
+    // Case A2: republishAllTracks unpublishes while reconnecting with NO prompt open, recording arrives between unpublish and republish.
+    detailRes = makeMeeting(null, T1);
+    await act(async () => { qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes); await tick(); });
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('connected'));
+    const s1 = sessions[1]!;
+    await act(async () => { s1.emitPatch({ connection: 'reconnecting' }); await tick(); });
+    // Transient LocalTrackUnpublished sets micOn: false, cameraOn: false while connection is still reconnecting.
+    await act(async () => { s1.emitPatch({ connection: 'reconnecting' }, { micOn: false, cameraOn: false }); await tick(); });
+    // Recording arrives between unpublish and republish.
+    detailRes = makeMeeting(makeRec('r-repub-1', T2), T2);
+    await act(async () => { qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('live_start'));
+    // Reconnected fires while tracks are still unpublished / suppressed -> reconnect prompt MUST still show mic & camera restore!
+    await act(async () => { s1.emitPatch({ connection: 'connected', reconnectEpoch: 1, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('rp-mic').textContent).toBe('true');
+    expect(screen.getByTestId('rp-cam').textContent).toBe('true');
+    s1.micCalls.length = 0; s1.camCalls.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('none'));
+    expect(s1.micCalls).toContain(true);
+    expect(s1.camCalls).toContain(true);
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('idle'));
+
+    // Case B: live_start is ALREADY open when reconnecting + republishAllTracks transient false fires (and republishes before Reconnected).
+    detailRes = makeMeeting(null, T1);
+    await act(async () => { qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes); await tick(); });
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('connected'));
+    const s2 = sessions[2]!;
+    detailRes = makeMeeting(makeRec('r-repub-2', T3), T3);
+    await act(async () => { qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('live_start'));
+    await act(async () => { s2.emitPatch({ connection: 'reconnecting' }, { micOn: false, cameraOn: false }); await tick(); });
+    await act(async () => { s2.emitPatch({ connection: 'connected', reconnectEpoch: 1, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('rp-mic').textContent).toBe('true');
+    expect(screen.getByTestId('rp-cam').textContent).toBe('true');
+    s2.micCalls.length = 0; s2.camCalls.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('rp-reason').textContent).toBe('none'));
+    expect(s2.micCalls).toContain(true);
+    expect(s2.camCalls).toContain(true);
+    fakeWs.ws.disconnect();
+  });
+
+  it('keeps mic OFF on Stay after explicit session.setMicrophone(false) during reconnecting when recording is already known via WS, while restoring camera', async () => {
+    const user = userEvent.setup();
+    let detailRes = makeMeeting(null, T1);
+    const fakeWs = createFakeBrowserWs();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
+    const sessions: ReconnectFakeSession[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/join`) {
+          return { serverUrl: 'wss://lk.local', token: 'tok-1', identity: 'p-user', activeRecording: null } as T;
+        }
+        if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) return detailRes as T;
+        return { data: [], nextCursor: null } as T;
+      },
+    };
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: { auth: transport, forFeature: () => transport, external: () => Promise.resolve(new Response()) },
+      mediaAdapter: () => ({
+        async connect(o) {
+          const s = new ReconnectFakeSession(o);
+          s.emitPatch({ isRecording: false });
+          sessions.push(s);
+          return s;
+        },
+      }),
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    function ExplicitMuteWithWsProbe() {
+      const { data } = useMeetingDetail(MEETING_ID);
+      const sess = useMeetingSession(data, USER_ID);
+      return (
+        <div>
+          <span data-testid="em-phase">{sess.phase}</span>
+          <span data-testid="em-reason">{sess.consentPrompt?.reason ?? 'none'}</span>
+          <span data-testid="em-mic">{String(sess.consentPrompt?.willEnableMic ?? false)}</span>
+          <span data-testid="em-cam">{String(sess.consentPrompt?.willEnableCamera ?? false)}</span>
+          <button type="button" onClick={() => void sess.join({ micOn: true, cameraOn: true })}>Join</button>
+          <button type="button" onClick={() => void sess.session?.setMicrophone(false)}>MuteMic</button>
+          <button type="button" onClick={() => void sess.acceptConsent()}>Stay</button>
+        </div>
+      );
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+          <RuntimeProvider runtime={runtime}><ExplicitMuteWithWsProbe /></RuntimeProvider>
+        </AccessProvider>
+      </QueryClientProvider>
+    );
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('em-phase').textContent).toBe('connected'));
+
+    const s = sessions[0]!;
+    // Reconnecting begins, WS recording arrives (live_start opens), then user explicitly mutes mic via session.setMicrophone(false).
+    await act(async () => { s.emitPatch({ connection: 'reconnecting' }); await tick(); });
+    detailRes = makeMeeting(makeRec('r-ws-mute', T2), T2);
+    qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
+    await waitFor(() => expect(screen.getByTestId('em-reason').textContent).toBe('live_start'));
+    await user.click(screen.getByRole('button', { name: 'MuteMic' }));
+    await tick();
+
+    await act(async () => { s.emitPatch({ connection: 'connected', reconnectEpoch: 1, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('em-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('em-mic').textContent).toBe('false');
+    expect(screen.getByTestId('em-cam').textContent).toBe('true');
+
+    s.micCalls.length = 0; s.camCalls.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('em-reason').textContent).toBe('none'));
+    expect(s.micCalls).not.toContain(true);
+    expect(s.camCalls).toContain(true);
+    fakeWs.ws.disconnect();
+  });
+
+  it('isRecordingConsented returns false and suppresses setMicrophone/setCamera while connect_race or reconnect prompt is open until Stay', async () => {
+    const user = userEvent.setup();
+    let detailRes = makeMeeting(null, T1);
+    const fakeWs = createFakeBrowserWs();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
+    const connectOpts: MediaConnectOptions[] = [];
+    const sessions: ReconnectFakeSession[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/join`) {
+          return { serverUrl: 'wss://lk.local', token: 'tok-1', identity: 'p-user', activeRecording: null } as T;
+        }
+        if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) return detailRes as T;
+        return { data: [], nextCursor: null } as T;
+      },
+    };
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: { auth: transport, forFeature: () => transport, external: () => Promise.resolve(new Response()) },
+      mediaAdapter: () => ({
+        async connect(o) {
+          connectOpts.push(o);
+          const s = new ReconnectFakeSession(o);
+          const origMic = s.setMicrophone.bind(s);
+          const origCam = s.setCamera.bind(s);
+          s.setMicrophone = async (on) => {
+            if (on && o.isRecordingConsented && !o.isRecordingConsented(s.getSnapshot().isRecording)) return;
+            return origMic(on);
+          };
+          s.setCamera = async (on) => {
+            if (on && o.isRecordingConsented && !o.isRecordingConsented(s.getSnapshot().isRecording)) return;
+            return origCam(on);
+          };
+          sessions.push(s);
+          return s;
+        },
+      }),
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    function PromptGateProbe() {
+      const { data } = useMeetingDetail(MEETING_ID);
+      const sess = useMeetingSession(data, USER_ID);
+      const local = sess.snapshot?.participants.find((p) => p.isLocal);
+      return (
+        <div>
+          <span data-testid="pg-reason">{sess.consentPrompt?.reason ?? 'none'}</span>
+          <span data-testid="pg-tracks">{`${Boolean(local?.micOn)}:${Boolean(local?.cameraOn)}`}</span>
+          <button type="button" onClick={() => void sess.join({ micOn: true, cameraOn: true })}>Join</button>
+          <button type="button" onClick={() => void sess.session?.setMicrophone(true)}>UnmuteMic</button>
+          <button type="button" onClick={() => void sess.session?.setCamera(true)}>EnableCam</button>
+          <button type="button" onClick={() => void sess.acceptConsent()}>Stay</button>
+        </div>
+      );
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+          <RuntimeProvider runtime={runtime}><PromptGateProbe /></RuntimeProvider>
+        </AccessProvider>
+      </QueryClientProvider>
+    );
+
+    // 1. connect_race prompt open: isRecordingConsented must return false even with roomIsRecording=false (and meeting detail null).
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('pg-reason').textContent).toBe('connect_race'));
+    const checkConsent = connectOpts[0]!.isRecordingConsented!;
+    expect(checkConsent(false)).toBe(false);
+    expect(checkConsent(true)).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'UnmuteMic' }));
+    await user.click(screen.getByRole('button', { name: 'EnableCam' }));
+    expect(screen.getByTestId('pg-tracks').textContent).toBe('false:false');
+
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('pg-reason').textContent).toBe('none'));
+    expect(checkConsent(true)).toBe(true);
+    expect(screen.getByTestId('pg-tracks').textContent).toBe('true:true');
+
+    // 2. reconnect prompt open: isRecordingConsented must return false even if roomIsRecording=false or detail updates before Stay.
+    const s = sessions[0]!;
+    detailRes = makeMeeting(makeRec('r-gate-2', T3), T3);
+    qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes);
+    await act(async () => { s.emitPatch({ reconnectEpoch: 1, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('pg-reason').textContent).toBe('reconnect'));
+    expect(checkConsent(false)).toBe(false);
+    expect(checkConsent(true)).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'UnmuteMic' }));
+    await user.click(screen.getByRole('button', { name: 'EnableCam' }));
+    expect(screen.getByTestId('pg-tracks').textContent).toBe('false:false');
+
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('pg-reason').textContent).toBe('none'));
+    expect(checkConsent(true)).toBe(true);
+    expect(screen.getByTestId('pg-tracks').textContent).toBe('true:true');
     fakeWs.ws.disconnect();
   });
 });
