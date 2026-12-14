@@ -286,8 +286,26 @@ export function useMeetingSession(
 
   // React to lobby admission, rejection, or meeting end while in the waiting view.
   useEffect(() => {
-    if (phase !== 'waiting' || !meeting) return;
+    if (
+      phase !== 'waiting' &&
+      phase !== 'declined' &&
+      phase !== 'not_admitted' &&
+      phase !== 'removed'
+    ) {
+      return;
+    }
+    if (!meeting) return;
     const me = meeting.participants.find((p) => p.userId === currentUserId);
+    // Turned away or removed earlier: once the host lets this person in again (admitted, or
+    // pending again after a lobby re-invite), offer Join on this page without a reload. Never
+    // connect by itself: they did not ask at this moment, unlike a lobby admission they await.
+    if (phase !== 'waiting') {
+      if (meeting.status === 'ended') setPhase('ended');
+      else if (me?.admissionState === 'admitted' || me?.admissionState === 'pending') {
+        setPhase('idle');
+      }
+      return;
+    }
     if (meeting.status === 'ended') {
       setPhase('ended');
       return;
