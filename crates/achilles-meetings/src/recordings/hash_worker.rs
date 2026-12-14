@@ -104,7 +104,7 @@ struct ClaimedRecording {
 }
 
 enum ClaimedRow {
-    Owned(LockedRecording),
+    Owned(Box<LockedRecording>),
     Gone,
     LeaseLost,
 }
@@ -655,7 +655,7 @@ async fn lock_claimed_recording(
     {
         return Ok(ClaimedRow::LeaseLost);
     }
-    Ok(ClaimedRow::Owned(locked))
+    Ok(ClaimedRow::Owned(Box::new(locked)))
 }
 
 fn is_valid_verified_size(size_bytes: i64) -> bool {
