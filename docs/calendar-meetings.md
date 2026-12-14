@@ -305,17 +305,37 @@ Rules:
   in their org (ignoring any with a pending `not_stored` notice) and settles each as `event_cancelled`:
   an idle meeting ends at once and a live one records `cancelled_at` and ends for good at its close. A
   second start or a meeting whose event still exists changes nothing.
+- A scheduled, calendar-backed meeting stays joinable for 30 days (720 hours) after its single
+  event, own occurrence, or bounded series ends, and then closes for idle joins (`at_ms >= end_ms
+  + 720h`) without storing `ended`:
+  - Timed events and occurrences end at `end_at`; bounded timed series end at `recurrence_end_at`
+    (or the latest open moved occurrence still carrying the series link, if later).
+  - All-day events, all-day own-meeting exceptions, bounded all-day series, and moved all-day
+    exceptions end at `(end_on + 2 days) 00:00:00.000Z` everywhere so every time zone has finished.
+  - A moved occurrence carrying the series link extends a bounded series's end (and `expiresAt`)
+    immediately, even before `recurrence_end_at`; dropping or replacing its link reverts it.
+  - Cancelled or deleted events, an exception whose master is gone or cancelled or that no longer
+    stores its own link, and a series cut by "this and following" past its new end + 720h close at
+    once (`Closed` closes immediately even within 30 days). One cancelled occurrence never ends a
+    series; an unbounded series never expires.
+  - Moving an expired event forward or extending an expired series reopens the same meeting ID;
+    changing only title, description, or attendees does not.
+  - Meeting list and detail responses expose `scheduleState` (`upcoming` before end, `grace` from
+    end until `end + 720h`, `expired` at or after `end + 720h`, or `null`) and `expiresAt`
+    (`end + 720h` in UTC ISO-8601 ms, or `null`), computed on the database clock in one batched
+    `ConferenceSeries::schedules` lookup per page outside any transaction. Ended, cancelled,
+    instant, call, and unbounded meetings emit `null` for both, and a calendar lookup error on
+    list or detail logs a warning and returns `null` rather than failing the read.
 - A join to a scheduled, calendar-backed meeting asks the calendar (`ConferenceSeries`) once,
-  before its transaction, whether the series has ended: the event is cancelled, its bounded series
-  is finished (a moved last occurrence counts, as its end can extend the stored series end)
-  or was cut by "this and following", or its row no longer exists. For an exception id the answer is about
-  that row: gone or cancelled, a gone or cancelled master, or a row that no longer stores its own link counts
-  as ended, and anything else counts as not ended. The answer is used only under
-  the meeting row lock, and only when the locked meeting is idle: then an ended series answers
-  409 `meeting_ended` and a lookup failure answers 500, in the order ended, series ended, locked,
-  admission. A live meeting is never refused for calendar reasons, error included; the host gets
-  no exemption from the idle refusal. An idle meeting left with `cancelled_at` stamped (by an
-  older server) also counts as ended for a join.
+  before its transaction, whether the event or series has closed or expired. The answer is used
+  only under the meeting row lock, and only when the locked meeting is idle: then a closed or
+  expired schedule answers 409 `meeting_ended` and a lookup failure answers 500, in the strict
+  order ended, series ended/expired, locked, admission (so a refused pending participant stays
+  `pending` and is not moved to `waiting`). A live meeting is never refused for calendar reasons,
+  expiry or error included, and when a live session later closes (without event cancel) it still
+  returns to `idle` before the next idle join is refused; the host gets no exemption from the
+  idle refusal. An idle meeting left with `cancelled_at` stamped (by an older server) also counts
+  as ended for a join.
 - Who a series meeting lets in is the union of the invitations to the master and to every standing occurrence
   that carries the meeting. A person invited to one occurrence may join, sees the meeting in their list, and
   stays admitted while any standing occurrence still invites them. RSVP does not change this. Past occurrences

@@ -15,8 +15,9 @@ use super::messages;
 use super::types::{
     AdmissionStateResponse, CreateMeetingRequest, EndReasonResponse, JoinMeetingRequest,
     JoinMeetingResponseSchema, MeetingDetailResponse, MeetingKindResponse, MeetingPageResponse,
-    MeetingParticipantResponse, MeetingResponse, MeetingStatusResponse, ParticipantRoleResponse,
-    PatchMeetingRequest, parse_patch_meeting_request,
+    MeetingParticipantResponse, MeetingResponse, MeetingScheduleStateResponse,
+    MeetingStatusResponse, ParticipantRoleResponse, PatchMeetingRequest,
+    parse_patch_meeting_request,
 };
 use super::{MeetingsCaller, MeetingsState, media_unavailable_error};
 use crate::chat::{deserialize_value, parse_json_value, parse_path_uuid, query_param};
@@ -50,6 +51,7 @@ use crate::middleware::ErrorEnvelope;
         JoinMeetingRequest,
         MeetingKindResponse,
         MeetingStatusResponse,
+        MeetingScheduleStateResponse,
         EndReasonResponse,
         ParticipantRoleResponse,
         AdmissionStateResponse,

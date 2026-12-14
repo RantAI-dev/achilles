@@ -118,12 +118,19 @@ impl MeetingService {
             }
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
+        let mut fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 
     /// Ends a meeting session (host only). A scheduled meeting returns to `idle` unless its
@@ -194,12 +201,19 @@ impl MeetingService {
             MeetingStatus::Idle | MeetingStatus::Ended => {}
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
+        let mut fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
         self.wake_outbox();
-        Ok(detail)
+        self.enrich_meeting_detail(
+            caller.org_id,
+            &mut fetched.detail,
+            fetched.is_cancelled,
+            fetched.now_ms,
+        )
+        .await;
+        Ok(fetched.detail)
     }
 
     /// Mutes one participant's published microphone tracks in a live meeting (host only).

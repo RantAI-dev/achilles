@@ -4,7 +4,8 @@ use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::{
     AdmissionState, EndReason, JoinMeetingResponse, Meeting, MeetingDetail, MeetingKind,
-    MeetingParticipant, MeetingStatus, Page, ParticipantRole, UpdateMeetingSettingsInput,
+    MeetingParticipant, MeetingScheduleState, MeetingStatus, Page, ParticipantRole,
+    UpdateMeetingSettingsInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -226,6 +227,25 @@ impl From<AdmissionState> for AdmissionStateResponse {
     }
 }
 
+/// Schedule-derived lifecycle state for a scheduled, calendar-backed meeting.
+#[derive(Clone, Copy, Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MeetingScheduleStateResponse {
+    Upcoming,
+    Grace,
+    Expired,
+}
+
+impl From<MeetingScheduleState> for MeetingScheduleStateResponse {
+    fn from(state: MeetingScheduleState) -> Self {
+        match state {
+            MeetingScheduleState::Upcoming => Self::Upcoming,
+            MeetingScheduleState::Grace => Self::Grace,
+            MeetingScheduleState::Expired => Self::Expired,
+        }
+    }
+}
+
 /// Summary of a meeting returned by list endpoints.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -248,6 +268,8 @@ pub(crate) struct MeetingResponse {
     pub ended_at: Option<String>,
     #[schema(required = true)]
     pub end_reason: Option<EndReasonResponse>,
+    pub schedule_state: Option<MeetingScheduleStateResponse>,
+    pub expires_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -268,6 +290,8 @@ impl From<Meeting> for MeetingResponse {
             started_at: m.started_at,
             ended_at: m.ended_at,
             end_reason: m.end_reason.map(EndReasonResponse::from),
+            schedule_state: m.schedule_state.map(MeetingScheduleStateResponse::from),
+            expires_at: m.expires_at,
             created_at: m.created_at,
             updated_at: m.updated_at,
         }
@@ -319,6 +343,8 @@ pub(crate) struct MeetingDetailResponse {
     pub ended_at: Option<String>,
     #[schema(required = true)]
     pub end_reason: Option<EndReasonResponse>,
+    pub schedule_state: Option<MeetingScheduleStateResponse>,
+    pub expires_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub participants: Vec<MeetingParticipantResponse>,
@@ -341,6 +367,8 @@ impl From<MeetingDetail> for MeetingDetailResponse {
             started_at: m.started_at,
             ended_at: m.ended_at,
             end_reason: m.end_reason.map(EndReasonResponse::from),
+            schedule_state: m.schedule_state.map(MeetingScheduleStateResponse::from),
+            expires_at: m.expires_at,
             created_at: m.created_at,
             updated_at: m.updated_at,
             participants: d
@@ -390,5 +418,158 @@ impl From<JoinMeetingResponse> for JoinMeetingResponseSchema {
             identity: res.identity,
             expires_at: res.expires_at,
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OlderClientMeeting {
+        id: String,
+        title: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OlderClientMeetingDetail {
+        id: String,
+        title: String,
+        participants: Vec<Value>,
+    }
+
+    fn assert_schema_has_optional_nullable_schedule_fields(schema: &Value, name: &str) {
+        let required = schema
+            .get("required")
+            .and_then(Value::as_array)
+            .expect("required array present");
+        let req_names: Vec<&str> = required.iter().filter_map(Value::as_str).collect();
+        assert!(
+            !req_names.contains(&"scheduleState"),
+            "{name} must not require scheduleState for rolling-deploy compatibility"
+        );
+        assert!(
+            !req_names.contains(&"expiresAt"),
+            "{name} must not require expiresAt for rolling-deploy compatibility"
+        );
+
+        let props = schema.get("properties").expect("properties present");
+        let state_prop = props.get("scheduleState").expect("scheduleState present");
+        let one_of = state_prop
+            .get("oneOf")
+            .and_then(Value::as_array)
+            .expect("scheduleState should allow null or enum ref");
+        assert!(
+            one_of
+                .iter()
+                .any(|v| v.get("type").and_then(Value::as_str) == Some("null")),
+            "{name}.scheduleState must be nullable: {state_prop}"
+        );
+        assert!(
+            one_of.iter().any(|v| v
+                .get("$ref")
+                .and_then(Value::as_str)
+                .is_some_and(|r| r.ends_with("/MeetingScheduleStateResponse"))),
+            "{name}.scheduleState must reference MeetingScheduleStateResponse: {state_prop}"
+        );
+
+        let exp_prop = props.get("expiresAt").expect("expiresAt present");
+        let exp_types = exp_prop
+            .get("type")
+            .and_then(Value::as_array)
+            .expect("expiresAt should be nullable string");
+        assert!(
+            exp_types.contains(&Value::String("string".to_owned()))
+                && exp_types.contains(&Value::String("null".to_owned())),
+            "{name}.expiresAt must be nullable string: {exp_prop}"
+        );
+    }
+
+    #[test]
+    fn openapi_schemas_mark_schedule_fields_optional_and_nullable() {
+        let doc = serde_json::to_value(super::super::openapi()).unwrap();
+        let schemas = doc
+            .get("components")
+            .and_then(|c| c.get("schemas"))
+            .expect("schemas present");
+        assert_schema_has_optional_nullable_schedule_fields(
+            schemas.get("MeetingResponse").expect("MeetingResponse"),
+            "MeetingResponse",
+        );
+        assert_schema_has_optional_nullable_schedule_fields(
+            schemas
+                .get("MeetingDetailResponse")
+                .expect("MeetingDetailResponse"),
+            "MeetingDetailResponse",
+        );
+        let enum_vals = schemas
+            .get("MeetingScheduleStateResponse")
+            .and_then(|s| s.get("enum"))
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(
+            enum_vals,
+            &vec![
+                Value::String("upcoming".to_owned()),
+                Value::String("grace".to_owned()),
+                Value::String("expired".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn older_clients_deserialize_meeting_responses_ignoring_schedule_fields() {
+        let meeting = Meeting {
+            id: Uuid::nil(),
+            kind: MeetingKind::Scheduled,
+            status: MeetingStatus::Idle,
+            title: "Standup".to_owned(),
+            host_id: Uuid::nil(),
+            calendar_event_id: Some(Uuid::nil()),
+            conversation_id: None,
+            is_lobby_enabled: false,
+            is_locked: false,
+            is_chat_enabled: true,
+            started_at: None,
+            ended_at: None,
+            end_reason: None,
+            schedule_state: Some(MeetingScheduleState::Grace),
+            expires_at: Some("2026-02-01T00:00:00.000Z".to_owned()),
+            created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        };
+        let list_json = serde_json::to_value(MeetingResponse::from(meeting.clone())).unwrap();
+        assert_eq!(
+            list_json.get("scheduleState").and_then(Value::as_str),
+            Some("grace")
+        );
+        assert_eq!(
+            list_json.get("expiresAt").and_then(Value::as_str),
+            Some("2026-02-01T00:00:00.000Z")
+        );
+        let parsed_list: OlderClientMeeting = serde_json::from_value(list_json).unwrap();
+        assert_eq!(parsed_list.id, Uuid::nil().to_string());
+        assert_eq!(parsed_list.title, "Standup");
+
+        let detail_json = serde_json::to_value(MeetingDetailResponse::from(MeetingDetail {
+            meeting: Meeting {
+                schedule_state: None,
+                expires_at: None,
+                ..meeting
+            },
+            participants: Vec::new(),
+        }))
+        .unwrap();
+        assert!(detail_json.get("scheduleState").is_some_and(Value::is_null));
+        assert!(detail_json.get("expiresAt").is_some_and(Value::is_null));
+        let parsed_detail: OlderClientMeetingDetail = serde_json::from_value(detail_json).unwrap();
+        assert_eq!(parsed_detail.id, Uuid::nil().to_string());
+        assert_eq!(parsed_detail.title, "Standup");
+        assert!(parsed_detail.participants.is_empty());
     }
 }

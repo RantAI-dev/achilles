@@ -2658,6 +2658,7 @@ export interface components {
             createdAt: string;
             endReason: null | components["schemas"]["EndReasonResponse"];
             endedAt: string | null;
+            expiresAt?: string | null;
             hostId: string;
             id: string;
             isChatEnabled: boolean;
@@ -2665,6 +2666,7 @@ export interface components {
             isLocked: boolean;
             kind: components["schemas"]["MeetingKindResponse"];
             participants: components["schemas"]["MeetingParticipantResponse"][];
+            scheduleState?: null | components["schemas"]["MeetingScheduleStateResponse"];
             startedAt: string | null;
             status: components["schemas"]["MeetingStatusResponse"];
             title: string;
@@ -2712,17 +2714,24 @@ export interface components {
             createdAt: string;
             endReason: null | components["schemas"]["EndReasonResponse"];
             endedAt: string | null;
+            expiresAt?: string | null;
             hostId: string;
             id: string;
             isChatEnabled: boolean;
             isLobbyEnabled: boolean;
             isLocked: boolean;
             kind: components["schemas"]["MeetingKindResponse"];
+            scheduleState?: null | components["schemas"]["MeetingScheduleStateResponse"];
             startedAt: string | null;
             status: components["schemas"]["MeetingStatusResponse"];
             title: string;
             updatedAt: string;
         };
+        /**
+         * @description Schedule-derived lifecycle state for a scheduled, calendar-backed meeting.
+         * @enum {string}
+         */
+        MeetingScheduleStateResponse: "upcoming" | "grace" | "expired";
         /**
          * @description Lifecycle status of a meeting.
          * @enum {string}

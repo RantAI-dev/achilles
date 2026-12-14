@@ -1,6 +1,7 @@
 //! Ports that calendar and profile code call for meetings (W3-0a). `achilles-server` binds the real
 //! implementations once a media plane exists; until then the no-op defaults answer.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -257,20 +258,63 @@ pub trait LiveMeetingAvailability: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<Uuid>, AvailabilityError>>;
 }
 
+/// Post-event grace window (30 days = 720 hours in milliseconds) during which a past
+/// scheduled, calendar-backed meeting remains joinable before closing for idle joins.
+pub const MEETING_GRACE_MS: i64 = 30 * 24 * 3_600 * 1_000;
+
+/// Schedule boundary for a scheduled, calendar-backed meeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConferenceSchedule {
+    /// Event or master is cancelled, deleted, or an exception no longer holds its own link.
+    Closed,
+    /// Unbounded recurring series; never expires.
+    Unbounded,
+    /// Event, own occurrence, or bounded series whose schedule ends at `end_ms` (epoch ms).
+    EndsAt { end_ms: i64 },
+}
+
+impl ConferenceSchedule {
+    /// Whether an idle join at `at_ms` (epoch ms) is refused.
+    #[must_use]
+    pub fn is_join_refused(self, at_ms: i64) -> bool {
+        match self {
+            Self::Closed => true,
+            Self::Unbounded => false,
+            Self::EndsAt { end_ms } => at_ms >= end_ms.saturating_add(MEETING_GRACE_MS),
+        }
+    }
+
+    /// Epoch millisecond timestamp when the 30-day post-end grace window closes, if bounded.
+    #[must_use]
+    pub fn expires_at_ms(self) -> Option<i64> {
+        match self {
+            Self::Closed | Self::Unbounded => None,
+            Self::EndsAt { end_ms } => Some(end_ms.saturating_add(MEETING_GRACE_MS)),
+        }
+    }
+}
+
 /// Tells the meetings join path whether the series behind a scheduled, calendar-backed meeting
-/// has ended, so an idle meeting of a finished series is refused while a live one runs on.
-/// One cancelled occurrence never ends the series. Times are epoch milliseconds from the
-/// database clock.
+/// has ended, so an idle meeting of a finished series or past its 30-day grace window is refused
+/// while a live one runs on. One cancelled occurrence never ends the series. Times are epoch
+/// milliseconds from the database clock.
 pub trait ConferenceSeries: Send + Sync {
     /// Whether `calendar_event_id` in `org_id` has ended at `at_ms`: the event is cancelled,
-    /// its bounded series is finished or was cut, or its row no longer exists. A single event
-    /// that is not cancelled has not ended.
+    /// its bounded series is finished or its event/series is past the 30-day grace window, or its
+    /// row no longer exists.
     fn series_ended<'a>(
         &'a self,
         org_id: Uuid,
         calendar_event_id: Uuid,
         at_ms: i64,
     ) -> BoxFuture<'a, Result<bool, AvailabilityError>>;
+
+    /// Resolves the [`ConferenceSchedule`] for each `calendar_event_id` in `org_id` in one batch.
+    fn schedules<'a>(
+        &'a self,
+        org_id: Uuid,
+        calendar_event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, ConferenceSchedule>, AvailabilityError>>;
 }
 
 /// The default without a calendar bound: no series ever ends a join.
@@ -285,6 +329,19 @@ impl ConferenceSeries for NoopConferenceSeries {
         _at_ms: i64,
     ) -> BoxFuture<'a, Result<bool, AvailabilityError>> {
         Box::pin(async { Ok(false) })
+    }
+
+    fn schedules<'a>(
+        &'a self,
+        _org_id: Uuid,
+        calendar_event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, ConferenceSchedule>, AvailabilityError>> {
+        Box::pin(async move {
+            Ok(calendar_event_ids
+                .iter()
+                .map(|&id| (id, ConferenceSchedule::Unbounded))
+                .collect())
+        })
     }
 }
 
@@ -360,6 +417,30 @@ mod tests {
             ready(port.series_ended(Uuid::nil(), Uuid::nil(), 0)),
             Ok(false)
         );
+        let id = Uuid::nil();
+        assert_eq!(
+            ready(port.schedules(Uuid::nil(), &[id])),
+            Ok(HashMap::from([(id, ConferenceSchedule::Unbounded)]))
+        );
+    }
+
+    #[test]
+    fn conference_schedule_grace_edges_match_720_hours() {
+        assert_eq!(MEETING_GRACE_MS, 2_592_000_000);
+        assert!(ConferenceSchedule::Closed.is_join_refused(0));
+        assert_eq!(ConferenceSchedule::Closed.expires_at_ms(), None);
+
+        assert!(!ConferenceSchedule::Unbounded.is_join_refused(i64::MAX));
+        assert_eq!(ConferenceSchedule::Unbounded.expires_at_ms(), None);
+
+        let end_ms = 1_700_000_000_000;
+        let sched = ConferenceSchedule::EndsAt { end_ms };
+        let exp = end_ms + MEETING_GRACE_MS;
+        assert_eq!(sched.expires_at_ms(), Some(exp));
+        assert!(!sched.is_join_refused(end_ms));
+        assert!(!sched.is_join_refused(exp - 1));
+        assert!(sched.is_join_refused(exp));
+        assert!(sched.is_join_refused(exp + 1));
     }
 
     #[derive(Default)]

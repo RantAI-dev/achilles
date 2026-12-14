@@ -60,7 +60,7 @@ pub use session_access::{ReadableSessions, session_readers_for_test};
 pub use session_repair::{repair_live_sessions_once, run_session_repair};
 pub use types::{
     AdmissionState, CreateMeetingInput, EndReason, JoinMeetingResponse, Meeting, MeetingDetail,
-    MeetingKind, MeetingParticipant, MeetingStatus, Page, ParticipantRole, SeedMeetingInput,
-    SeedMeetingParticipant, UpdateMeetingSettingsInput,
+    MeetingKind, MeetingParticipant, MeetingScheduleState, MeetingStatus, Page, ParticipantRole,
+    SeedMeetingInput, SeedMeetingParticipant, UpdateMeetingSettingsInput,
 };
 pub use webhook::{WebhookOutcome, apply_livekit_webhook};
