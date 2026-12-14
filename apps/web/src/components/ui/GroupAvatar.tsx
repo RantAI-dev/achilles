@@ -1,27 +1,11 @@
 import React from 'react';
 import { Lock } from 'lucide-react';
+import { toneClass, toneForSeed } from '../../lib/calendarTone';
 import { cn } from '../../lib/cn';
 import { groupInitials } from '../../lib/initials';
 
-const GROUP_TONES = [
-  'bg-sky-600/15 text-sky-800 border-sky-600/20 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/25',
-  'bg-emerald-600/15 text-emerald-800 border-emerald-600/20 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-400/25',
-  'bg-amber-600/15 text-amber-800 border-amber-600/20 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-400/25',
-  'bg-teal-600/15 text-teal-800 border-teal-600/20 dark:bg-teal-500/20 dark:text-teal-300 dark:border-teal-400/25',
-  'bg-rose-600/15 text-rose-800 border-rose-600/20 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-400/25',
-  'bg-slate-600/15 text-slate-800 border-slate-600/20 dark:bg-slate-500/20 dark:text-slate-300 dark:border-slate-400/25',
-];
-
 function getGroupInitials(name: string): string {
   return groupInitials(name);
-}
-
-function getToneClass(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return GROUP_TONES[hash % GROUP_TONES.length];
 }
 
 interface GroupAvatarProps {
@@ -29,7 +13,6 @@ interface GroupAvatarProps {
   id?: string;
   isPrivate?: boolean;
   size?: 'xs' | 'sm' | 'md';
-  active?: boolean;
   className?: string;
 }
 
@@ -38,28 +21,24 @@ export const GroupAvatar: React.FC<GroupAvatarProps> = ({
   id,
   isPrivate = false,
   size = 'sm',
-  active = false,
   className,
 }) => {
   const dims =
     size === 'xs'
       ? 'h-6 w-6 text-[10px] rounded-md'
       : size === 'sm'
-        ? 'h-7 w-7 text-[11px] rounded-lg'
-        : 'h-9 w-9 text-xs rounded-lg';
+        ? 'h-7 w-7 text-[11px] rounded-[9px]'
+        : 'h-9 w-9 text-xs rounded-[11px]';
 
   const initials = getGroupInitials(name);
-  const tone = active
-    ? 'bg-primary/15 text-primary border-primary/30'
-    : getToneClass(id ?? name);
 
   return (
     <div className={cn('relative inline-flex shrink-0', className)}>
       <div
         className={cn(
           dims,
-          tone,
-          'inline-flex items-center justify-center border font-semibold tracking-tight select-none'
+          toneClass(toneForSeed(id ?? name)),
+          'user-avatar inline-flex items-center justify-center bg-[var(--av-fill,var(--ce-bg))] text-[var(--av-text,var(--ce-text))] font-semibold tracking-tight select-none'
         )}
         title={isPrivate ? `${name} (Private Group)` : name}
       >
