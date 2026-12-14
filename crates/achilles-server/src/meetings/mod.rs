@@ -2,6 +2,7 @@
 
 mod handlers;
 mod invite;
+mod leftover;
 mod messages;
 mod types;
 pub(crate) mod webhook;
@@ -12,8 +13,9 @@ use achilles_calendar::{PgConferenceSeries, PgLinkedMeetingReader};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::meetings::{
-    ConferenceProvisioner, ConferenceSeries, LinkedMeetingReader, LiveMeetingAvailability,
-    MeetingOpenCheck, NoopConferenceProvisioner, NoopConferenceSeries, NoopLiveMeetingAvailability,
+    ConferenceProvisioner, ConferenceSeries, LeftoverMeetingFinder, LinkedMeetingReader,
+    LiveMeetingAvailability, MeetingOpenCheck, NoopConferenceProvisioner, NoopConferenceSeries,
+    NoopLiveMeetingAvailability,
 };
 use achilles_core::request_id::RequestId;
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
@@ -30,6 +32,7 @@ use tokio::sync::Notify;
 
 use crate::auth::{AuthState, Session};
 
+pub use leftover::PgLeftoverMeetingFinder;
 pub use webhook::LiveKitWebhookState;
 
 const MAX_MEETINGS_BODY_BYTES: usize = 64 * 1024;
@@ -106,6 +109,13 @@ impl MeetingsState {
     #[must_use]
     pub fn calendar_notice_reader(&self) -> Arc<dyn LinkedMeetingReader<PgConnection>> {
         Arc::new(PgLinkedMeetingReader::new())
+    }
+
+    /// The finder the startup repair pass uses to locate meetings whose calendar event
+    /// no longer exists.
+    #[must_use]
+    pub fn leftover_meeting_finder(&self) -> Arc<dyn LeftoverMeetingFinder> {
+        Arc::new(PgLeftoverMeetingFinder::new(self.pool.clone()))
     }
 
     /// Registers the calendar notice handler on `registry`. `serve` calls this

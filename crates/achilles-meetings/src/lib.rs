@@ -14,6 +14,7 @@ mod invite;
 mod invite_events;
 mod jobs;
 mod join_eligible;
+mod leftover_repair;
 pub mod livekit;
 mod lobby;
 mod media;
@@ -42,6 +43,10 @@ pub use invite::AddParticipantsInput;
 pub use jobs::{
     MeetingsDeleteRoomHandler, MeetingsReapHandler, MeetingsRemoveParticipantHandler,
     register_job_handlers,
+};
+pub use leftover_repair::{
+    LeftoverRepairReport, repair_leftover_meetings_once, repair_leftover_meetings_with_batch,
+    run_leftover_repair, run_leftover_repair_every,
 };
 pub use media::{BoxFuture, JoinGrant, JoinToken, MediaError, MediaPlane, RoomConfig};
 pub use membership::MeetingsMembershipHook;
