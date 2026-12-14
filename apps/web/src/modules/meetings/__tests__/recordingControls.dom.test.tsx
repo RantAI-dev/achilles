@@ -21,7 +21,11 @@ import { MeetingStage } from '../MeetingStage';
 import { RecordingIndicator } from '../RecordingIndicator';
 import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import { setActiveMeetingId } from '../state/meetingsNav';
-import { resetRecordingConsent, type EffectiveActiveRecording } from '../state/recordingState';
+import {
+  formatRecordingStartError,
+  resetRecordingConsent,
+  type EffectiveActiveRecording,
+} from '../state/recordingState';
 import type { MeetingPanel } from '../MeetingSidePanel';
 import type { MeetingSessionState } from '../state/useMeetingSession';
 import { useMeetingRecording } from '../state/useMeetingRecording';
@@ -471,6 +475,66 @@ describe('refused start and unexpected end toasts', () => {
     expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+  }, 30000);
+
+  it('503 recording_busy with Retry-After: 60 toasts a plain message and leaves meeting state unchanged', async () => {
+    const store = new DemoStore();
+    const demo = createDemoRuntime(store);
+    const otherMeeting = await createMeetingViaApi(demo, ALEX_ID, {
+      title: 'Other Active Recording',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    demo.fetch.setActingUser(ALEX_ID);
+    await demo.fetch(`/v1/meetings/${otherMeeting.id}/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const otherStart = await demo.fetch(`/v1/meetings/${otherMeeting.id}/recordings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(otherStart.status).toBe(201);
+
+    const created = await createMeetingViaApi(demo, ALEX_ID, {
+      title: 'Busy Start',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    setActiveMeetingId(created.id);
+    render(<Toaster />);
+    mountMeetingsPage(demo, ALEX_ID);
+    expect(await screen.findByRole('heading', { name: 'Busy Start' })).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+    const start = await screen.findByRole('button', { name: 'Start recording' }, { timeout: 15000 });
+    await user.click(start);
+
+    expect(await screen.findByText('Could not start recording')).toBeTruthy();
+    expect(
+      screen.getByText('Another meeting is being recorded right now. Try again in about a minute.')
+    ).toBeTruthy();
+    // Meeting state stays unchanged: still connected, Record still offered, Stop absent.
+    expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+
+    // Also verify retryAfter formatting variants and fallback.
+    expect(
+      formatRecordingStartError(
+        new ApiError({ status: 503, code: 'recording_busy', message: 'Busy.', retryAfterSeconds: 20 })
+      )
+    ).toBe('Another meeting is being recorded right now. Try again in 20 seconds.');
+    expect(
+      formatRecordingStartError(
+        new ApiError({ status: 503, code: 'recording_busy', message: 'Busy.', retryAfterSeconds: 180 })
+      )
+    ).toBe('Another meeting is being recorded right now. Try again in about 3 minutes.');
+    expect(
+      formatRecordingStartError(
+        new ApiError({ status: 503, code: 'recording_busy', message: 'Fallback server message.' })
+      )
+    ).toBe('Fallback server message.');
   }, 30000);
 
   it('the host hears plain-word unexpected ends (egress_lost, then max_duration) exactly once each', async () => {
