@@ -37,8 +37,9 @@ describeContract("meetings", (target) => {
     const m = await json<MeetingDetail & Record<string, unknown>>(res, 201);
     expectCamelCaseKeys(m);
     expect(Object.keys(m).sort()).toEqual([
-      "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "hostId", "id", "isChatEnabled",
-      "isLobbyEnabled", "isLocked", "kind", "participants", "startedAt", "status", "title", "updatedAt",
+      "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "hostId", "id",
+      "isChatEnabled", "isLobbyEnabled", "isLocked", "kind", "participants", "scheduleState", "startedAt", "status",
+      "title", "updatedAt",
     ]);
     expect(m).toMatchObject({ kind: "scheduled", status: "idle", title: "Quarterly roadmap review", hostId: org.member.userId, isLocked: false, isLobbyEnabled: false, endReason: null, startedAt: null });
     expect(m.createdAt as string).toMatch(INSTANT_AT);
