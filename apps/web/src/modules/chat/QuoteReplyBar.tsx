@@ -1,6 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import type { QuoteReplyTarget } from './state/quoteReply';
+import { VoicePreview } from './VoicePreview';
 
 interface QuoteReplyBarProps {
   target: QuoteReplyTarget;
@@ -19,7 +20,7 @@ export const QuoteReplyBar: React.FC<QuoteReplyBarProps> = ({ target, onCancel }
       </span>
       {target.snippet && (
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {target.snippet}
+          <VoicePreview text={target.snippet} />
         </span>
       )}
       <button

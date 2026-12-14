@@ -1,6 +1,8 @@
 import React from 'react';
 import type { Message } from '../../api/clients/chat';
 import { formatConversationListTime } from './chatHelpers';
+import { attachmentSnippet } from './state/quoteReply';
+import { VoicePreview } from './VoicePreview';
 
 const SHOWN = 3;
 
@@ -63,7 +65,7 @@ export const DetailsPins: React.FC<DetailsPinsProps> = ({
                 {nameOf(pin.senderId)} · {formatConversationListTime(pin.createdAt, timeZone)}
               </span>
               <span className="mt-0.5 line-clamp-3 text-[13.5px] break-words text-foreground">
-                {pin.body.trim() || 'Attachment'}
+                {pin.body.trim() || <VoicePreview text={attachmentSnippet(pin.attachments) || 'Attachment'} />}
               </span>
             </button>
           </li>

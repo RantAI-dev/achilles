@@ -26,6 +26,7 @@ import { CHAT_SEARCH_ID, setChatSearchOpen, useChatSearchOpen } from './state/ch
 import { chatNav, useChatNav } from './state/chatNav';
 import { resolveIanaTimeZone } from './state/messageGroups';
 import { useConversations } from './state/useChat';
+import { VoicePreview } from './VoicePreview';
 
 export const ChatSidebarSection: React.FC = () => {
   const { currentUser, users } = useAchilles();
@@ -278,7 +279,7 @@ export const ChatSidebarSection: React.FC = () => {
                     <p
                       className="truncate text-[13px] leading-5 max-md:text-[15px] max-md:leading-[22px] text-muted-foreground"
                     >
-                      {preview}
+                      <VoicePreview text={preview} />
                     </p>
                     {c.unreadCount > 0 && (
                       <span className="shrink-0 min-w-[18px] h-[18px] px-[5px] rounded-full bg-badge text-[11px] font-semibold text-badge-foreground tabular-nums inline-flex items-center justify-center">

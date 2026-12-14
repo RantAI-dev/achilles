@@ -1,4 +1,5 @@
 import type { ActorView, NotificationView } from '../../components/notifications/types';
+import { readablePreview } from '../voiceMessage';
 
 export interface NotificationDescription {
   title: string;
@@ -65,6 +66,6 @@ export function describeNotification(
 
   return {
     title,
-    body: n.preview,
+    body: n.preview && readablePreview(n.preview),
   };
 }
