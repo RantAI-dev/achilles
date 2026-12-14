@@ -451,4 +451,59 @@ describe('meetingChatRaces', () => {
     expect(sync.getSnapshot().status).toBe('ready');
     sync.stop();
   });
+
+  it('frame-confirmed row whose POST finally fails is removed; followers fail visibly and retry first', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const postA = deferred<MeetingMessage>();
+    const postBodies: string[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req)) {
+          return { data: [makeMsg(1)], nextCursor: null } as T;
+        }
+        if (req.method === 'POST') {
+          const body = (req.body as { body: string }).body;
+          postBodies.push(body);
+          if (postBodies.length === 1) return postA.promise as T;
+          return makeMsg(3, { senderId: SELF, body }) as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    let keySeq = 0;
+    const sync = makeSync(transport, ws, qc, {
+      newKey: () => `k-${++keySeq}`,
+      sendRetryDelaysMs: [],
+    });
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+
+    sync.send('mine');
+    sync.send('behind');
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    ws.emitFrame(frameOf(makeMsg(2, { senderId: SELF, body: 'mine' })));
+    expect(
+      sync.getSnapshot().log.pending.map((p) => [p.key, p.confirmedByFrame])
+    ).toEqual([
+      ['k-1', true],
+      ['k-2', undefined],
+    ]);
+
+    postA.reject(new ApiError({ status: 400, code: 'invalid_request', message: 'bad' }));
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(sync.getSnapshot().log.pending.map((p) => p.key)).toEqual(['k-2']);
+    expect(sync.getSnapshot().unsent).toEqual([
+      expect.objectContaining({ key: 'k-2', status: 'failed', reason: 'Not sent.', canRetry: true }),
+    ]);
+
+    sync.retry();
+    await sync.idle();
+    expect(postBodies).toEqual(['mine', 'behind']);
+    expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['msg-1', 'mine', 'behind']);
+    sync.stop();
+  });
 });
