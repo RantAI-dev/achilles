@@ -29,7 +29,7 @@ const PRESS =
 export type TileRenderer = (
   participant: MediaParticipantState,
   variant: StageTileVariant,
-  options?: { labelReserveRight?: number; tileHeight?: number }
+  options?: { labelReserveRight?: number; tileHeight?: number; tileWidth?: number }
 ) => React.ReactNode;
 
 function clamp(value: number, lo: number, hi: number): number {
@@ -84,7 +84,7 @@ export const GalleryLayout: React.FC<{
       >
         {shown.map((p, index) => (
           <div key={p.identity} className="min-h-0 min-w-0" style={cellStyle(index)}>
-            {renderTile(p, 'grid')}
+            {renderTile(p, 'grid', exact ? { tileWidth: fit.tileWidth, tileHeight: fit.tileHeight } : undefined)}
           </div>
         ))}
         {shape.more > 0 && (
@@ -151,7 +151,7 @@ export const Filmstrip: React.FC<{
       >
         {shown.map((p) => (
           <div key={p.identity} className="shrink-0" style={{ width: tileWidth, height: tileHeight }}>
-            {renderTile(p, 'strip', { tileHeight })}
+            {renderTile(p, 'strip', { tileWidth, tileHeight })}
           </div>
         ))}
         {more > 0 && (
@@ -256,14 +256,18 @@ export const SpeakerLayout: React.FC<{
     <div className={cn('flex h-full w-full', stage.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
       <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center">
         <div className="relative shrink-0" style={{ width: mainFit.width, height: mainFit.height }}>
-          {renderTile(main, 'main', floatingSelf ? { labelReserveRight: selfWidth + 8 } : undefined)}
+          {renderTile(main, 'main', {
+            labelReserveRight: floatingSelf ? selfWidth + 8 : undefined,
+            tileWidth: mainFit.width,
+            tileHeight: mainFit.height,
+          })}
           {/* Over the main tile's corner (Google Meet), so it never drifts into the bar below. */}
           {floatingSelf && (
             <div
               className="group/self absolute right-2 bottom-2 z-20 overflow-hidden rounded-xl shadow-lg"
               style={{ width: selfWidth, height: (selfWidth * 9) / 16 }}
             >
-              {renderTile(floatingSelf, 'self')}
+              {renderTile(floatingSelf, 'self', { tileWidth: selfWidth, tileHeight: (selfWidth * 9) / 16 })}
               {onMinimizeSelf && (
                 <button
                   type="button"

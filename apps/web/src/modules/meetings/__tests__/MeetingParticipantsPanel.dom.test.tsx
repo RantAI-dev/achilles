@@ -193,9 +193,9 @@ describe('MeetingParticipantsPanel connection quality', () => {
       isHost: true,
       snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID], { [JORDAN_ID]: 'poor' }),
     });
-    const badge = screen.getByLabelText('Poor connection');
+    const badge = screen.getByText('Poor connection').parentElement;
     expect(badge).toBeTruthy();
-    expect(badge.getAttribute('aria-live')).toBeNull();
+    expect(badge?.getAttribute('aria-live')).toBeNull();
   });
 
   it('shows your own lost connection in your row, announced politely', () => {
@@ -203,14 +203,14 @@ describe('MeetingParticipantsPanel connection quality', () => {
       isHost: true,
       snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID], { [ALEX_ID]: 'lost' }),
     });
-    const badge = screen.getByLabelText('Connection lost');
-    expect(badge.getAttribute('aria-live')).toBe('polite');
+    const badge = screen.getByText('Connection lost').parentElement;
+    expect(badge?.getAttribute('aria-live')).toBe('polite');
   });
 
   it('shows no mark when no connection quality is reported', () => {
     panel(meeting(), { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]) });
-    expect(screen.queryByLabelText('Poor connection')).toBeNull();
-    expect(screen.queryByLabelText('Your connection is poor')).toBeNull();
+    expect(screen.queryByText('Poor connection')).toBeNull();
+    expect(screen.queryByText('Your connection is poor')).toBeNull();
     expect(screen.queryByText(jordan, { exact: false })).toBeTruthy();
   });
 });
