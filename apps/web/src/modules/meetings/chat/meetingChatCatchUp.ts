@@ -412,7 +412,7 @@ export function createMeetingChatLiveCoordinator(
         : current.loadedSeq;
 
     const nextPending =
-      msg.senderId === selfUserId
+      msg.senderId === selfUserId && msg.seq > current.loadedSeq
         ? markMatchingOwnPending(current.pending, msg.body)
         : current.pending;
     if (msg.senderId !== selfUserId && msg.seq > current.loadedSeq) {
@@ -470,6 +470,7 @@ export function createMeetingChatLiveCoordinator(
       rememberedGapFrame = null;
     },
     pruneLastLive: (log: MeetingMessageLog) => {
+      if (!log.loaded) rememberedGapFrame = null;
       if (lastLive !== null && !log.messages.some((m) => m.id === lastLive!.message.id)) {
         lastLive = null;
       }

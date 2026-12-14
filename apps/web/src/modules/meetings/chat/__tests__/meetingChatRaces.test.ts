@@ -567,4 +567,84 @@ describe('meetingChatRaces', () => {
     expect(postBodies).toEqual(['mine']);
     sync.stop();
   });
+
+  it('a frame remembered during a failed check is never announced after a reload', async () => {
+    resetAllStores();
+    const ws = createFakeWs();
+    const check = deferred<MeetingMessagePage>();
+    let latestCalls = 0;
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req)) {
+          latestCalls += 1;
+          if (latestCalls === 1) return { data: [makeMsg(1)], nextCursor: null } as T;
+          if (latestCalls === 2) return (await check.promise) as T;
+          return { data: [1, 2, 3, 4].map((n) => makeMsg(n)), nextCursor: null } as T;
+        }
+        return { data: [], nextCursor: null } as T;
+      },
+    };
+    const sync = makeSync(transport, ws, new QueryClient());
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    ws.emitFrame(frameOf(makeMsg(3)));
+    check.reject(new ApiError({ status: 403, code: 'forbidden', message: 'no' }));
+    await sync.idle();
+    sync.reload();
+    await sync.idle();
+    ws.emitResync();
+    await sync.idle();
+    expect(sync.getSnapshot().log.loadedSeq).toBe(4);
+    expect(sync.getSnapshot().lastLive).toBeNull();
+    sync.stop();
+  });
+
+  it('loadLatest that replaces a check and fails shows no unchecked message', async () => {
+    resetAllStores();
+    const ws = createFakeWs();
+    const manual = createManualTimers();
+    let latestCalls = 0;
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req) && ++latestCalls === 1) {
+          return { data: [makeMsg(1)], nextCursor: null } as T;
+        }
+        throw new ApiError({ status: 503, code: 'unavailable', message: 'busy' });
+      },
+    };
+    const sync = makeSync(transport, ws, new QueryClient(), { timers: manual.timers });
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+    ws.emitFrame(frameOf(makeMsg(2)));
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    await sync.loadLatest();
+    expect(sync.getSnapshot().status).toBe('error');
+    expect(sync.getSnapshot().log.messages).toEqual([]);
+    expect(sync.getSnapshot().lastLive).toBeNull();
+    sync.stop();
+  });
+
+  it('a late own frame from before the loaded page leaves an unsent row with the same text', async () => {
+    resetAllStores();
+    const ws = createFakeWs();
+    const post = deferred<MeetingMessage>();
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.method === 'POST') return (await post.promise) as T;
+        return { data: [makeMsg(60), makeMsg(61)], nextCursor: 'older' } as T;
+      },
+    };
+    const sync = makeSync(transport, ws, new QueryClient());
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+    sync.send('ok');
+    ws.emitFrame(frameOf(makeMsg(5, { senderId: SELF, body: 'ok' })));
+    expect(sync.getSnapshot().unsent.map((u) => u.body)).toEqual(['ok']);
+    post.resolve(makeMsg(62, { senderId: SELF, body: 'ok' }));
+    await sync.idle();
+    expect(sync.getSnapshot().unsent).toEqual([]);
+    sync.stop();
+  });
 });

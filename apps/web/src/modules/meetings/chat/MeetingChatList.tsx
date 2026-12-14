@@ -144,6 +144,16 @@ export const MeetingChatList: React.FC<MeetingChatListProps> = ({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {status === 'error' && (
+        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
+          <p role="alert" className="text-xs text-muted-foreground">
+            Could not load messages.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={onReload}>
+            Reload messages
+          </Button>
+        </div>
+      )}
       <div
         ref={scrollRef}
         data-vaul-no-drag
