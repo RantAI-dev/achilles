@@ -5,7 +5,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_auth::OrgRole;
 use achilles_meetings::recordings_for_test::{HashWorkerTimings, drain_orphan_recording_keys_with};
 use achilles_meetings::{
     HashOutcome, RecordingStatus, RecordingStoreError, WebhookApplied, WebhookOutcome,
@@ -17,14 +16,13 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::sync::{Notify, watch};
 
 use crate::pg::TestDb;
-use crate::recordings_hash::{
+use crate::recordings_hash_support::{
     FakeRecordingBlobStore, VerifyBehavior, VerifyGate, make_deps, storage_key_of,
     wait_for_blocked_lock_on_current_db,
 };
 use crate::recordings_support::{
     create_recording_in_status, insert_ready_blob, recording_status_and_reason, setup_live_meeting,
 };
-use crate::support::insert_member;
 
 #[derive(Clone, Copy)]
 enum DeleteTarget {
@@ -145,7 +143,9 @@ async fn run_uncommitted_delete_during_read_race(pool: &PgPool, target: DeleteTa
 
     let deps = make_deps(pool.clone(), store.clone());
     let worker = tokio::spawn(async move { hash_once(&deps).await.unwrap() });
-    gate.entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+        .await
+        .expect("timed out waiting for the gated store call to start");
 
     // Hold a real uncommitted delete open across the finish lock acquisition.
     let mut del_tx = pool.begin().await.unwrap();
@@ -174,7 +174,7 @@ async fn run_uncommitted_delete_during_read_race(pool: &PgPool, target: DeleteTa
     }
 
     gate.release.notify_one();
-    wait_for_blocked_lock_on_current_db(pool).await;
+    wait_for_blocked_lock_on_current_db(pool, false).await;
 
     del_tx.commit().await.unwrap();
 
@@ -346,9 +346,6 @@ async fn orphan_table_skips_used_keys_moves_failed_to_back_and_takes_two_turns_f
     assert_eq!(drain_orphan_recording_keys(&deps).await.unwrap(), 5);
     assert_eq!(drain_orphan_recording_keys(&deps).await.unwrap(), 0);
 
-    // Keep unused helper compiler-clean:
-    let _member = insert_member(&db.pool, fix.org_id, "Unused", OrgRole::Member).await;
-
     single_pool.close().await;
     db.finish().await;
 }
@@ -390,7 +387,9 @@ async fn late_success_after_failed_and_deleted_recording_deletes_the_file() {
     let deps = make_deps(db.pool.clone(), store.clone());
     let worker_deps = deps.clone();
     let worker = tokio::spawn(async move { hash_once(&worker_deps).await.unwrap() });
-    gate.entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+        .await
+        .expect("timed out waiting for the gated store call to start");
 
     // A second run takes the row (expired lease), fails it, and the row is then deleted.
     sqlx::query(
@@ -479,7 +478,9 @@ async fn late_success_after_ready_and_deleted_recording_keeps_file_blob_stays() 
     let deps = make_deps(db.pool.clone(), store.clone());
     let worker_deps = deps.clone();
     let worker = tokio::spawn(async move { hash_once(&worker_deps).await.unwrap() });
-    gate.entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+        .await
+        .expect("timed out waiting for the gated store call to start");
 
     // A second run takes the row (expired lease) and makes it `ready` with a blob row.
     sqlx::query(
@@ -772,7 +773,9 @@ async fn drain_shutdown_ends_promptly_during_hung_delete() {
         drain_orphan_recording_keys_with(&drain_deps, timings, Some(&mut rx_shut)).await
     });
 
-    entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), entered.notified())
+        .await
+        .expect("timed out waiting for the gated store call to start");
     tx_shut.send(true).unwrap();
     let removed = tokio::time::timeout(Duration::from_secs(2), drain)
         .await
