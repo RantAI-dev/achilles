@@ -66,7 +66,7 @@ export const MeetingsSidebarSection: React.FC = () => {
                       m.status === 'live'
                         ? 'bg-rose-500/15 text-rose-800 dark:text-rose-300'
                         : m.status === 'idle'
-                          ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                          ? 'bg-sky-500/15 text-sky-800 dark:text-sky-300'
                           : 'bg-muted text-muted-foreground'
                     }`}
                   >
