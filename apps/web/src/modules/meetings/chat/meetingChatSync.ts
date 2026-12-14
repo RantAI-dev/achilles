@@ -115,6 +115,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
   let isLoadingOlder = false;
   let olderFailed = false;
   let lastLive: MeetingChatLiveMessage | null = null;
+  let rememberedGapFrame: MeetingMessage | null = null;
   let blockedBy404 = false;
 
   let unsubFrame: (() => void) | null = null;
@@ -215,6 +216,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     cancelSleeps();
     olderFailed = false;
     lastLive = null;
+    rememberedGapFrame = null;
     loadStatus = 'error';
     dropConfirmed();
     notifyListeners();
@@ -250,6 +252,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       onNotFound: handle404,
       onFinish: (finished) => {
         if (catchUpLock === finished) catchUpLock = null;
+        settleRememberedGapFrame();
       },
       track,
     });
@@ -379,6 +382,9 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     }
 
     if (msg.seq > current.loadedSeq + 1) {
+      if (msg.senderId !== selfUserId && (!rememberedGapFrame || msg.seq > rememberedGapFrame.seq)) {
+        rememberedGapFrame = msg;
+      }
       void ensureCatchUp();
       return;
     }
@@ -408,6 +414,20 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
       pending: nextPending,
     }));
     notifyListeners();
+  }
+
+  // A gap frame is not live until a catch-up actually lands it in the log; a message that came
+  // only by the catch-up never announces, and a newer direct frame keeps lastLive.
+  function settleRememberedGapFrame(): void {
+    const remembered = rememberedGapFrame;
+    if (!remembered || stopped) return;
+    const current = getLog();
+    if (!current || !current.messages.some((m) => m.id === remembered.id)) return;
+    rememberedGapFrame = null;
+    if (lastLive === null || remembered.seq > lastLive.message.seq) {
+      lastLive = { message: remembered, at: now() };
+      notifyListeners();
+    }
   }
 
   function handleFrame(frame: unknown): void {
@@ -458,6 +478,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     cancelSleeps();
     olderFailed = false;
     lastLive = null;
+    rememberedGapFrame = null;
     dropConfirmed();
 
     if (!isReadableAdmission(next)) {
@@ -511,6 +532,7 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
     abortGetRequests();
     cancelSleeps();
     lastLive = null;
+    rememberedGapFrame = null;
 
     sendQueue.failWaitingOnStop();
     notifyListeners();

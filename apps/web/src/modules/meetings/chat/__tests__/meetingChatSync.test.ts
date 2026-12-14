@@ -168,7 +168,8 @@ describe('meetingChatSync', () => {
 
     expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2, 5]);
     expect(sync.getSnapshot().log.loadedSeq).toBe(5);
-    expect(sync.getSnapshot().lastLive).toBeNull(); // came by catch-up, not direct live frame
+    // The gap frame is remembered and becomes live once the catch-up lands it.
+    expect(sync.getSnapshot().lastLive?.message.seq).toBe(5);
 
     // Next message (seq 6) appends directly with NO extra afterSeq request.
     ws.emitFrame(frameOf(makeMsg(6, { sessionNumber: 4 })));
@@ -269,6 +270,109 @@ describe('meetingChatSync', () => {
     await new Promise((resolve) => setTimeout(resolve, gcTimeMs * 4 + 20));
     expect(qc.getQueryData(meetingChatKey(EPOCH, MEETING_ID))).toMatchObject({ loaded: true });
     expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2]);
+    sync.stop();
+  });
+
+  it('reports a gap frame as live once the catch-up lands it, but not a message that came only by the catch-up', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        return { data: [makeMsg(1), makeMsg(2)], nextCursor: null };
+      }
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=2&limit=100`) {
+        // Seq 5 was framed (gap); seq 9 arrives only through this catch-up page.
+        return {
+          data: [makeMsg(5, { sessionNumber: 4 }), makeMsg(9, { sessionNumber: 4 })],
+          nextCursor: null,
+        };
+      }
+      throw new Error(`unexpected ${req.path}`);
+    });
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync.start();
+    await sync.idle();
+
+    ws.emitFrame(frameOf(makeMsg(5, { sessionNumber: 4 })));
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2, 5, 9]);
+    expect(sync.getSnapshot().lastLive?.message.seq).toBe(5);
+
+    // The next direct frame announces normally and supersedes it.
+    ws.emitFrame(frameOf(makeMsg(10, { sessionNumber: 4 })));
+    expect(sync.getSnapshot().lastLive?.message.seq).toBe(10);
+    sync.stop();
+  });
+
+  it('reports the newest remembered gap frame as live after its catch-up, and forgets it on admission change', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let pageCalls = 0;
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?limit=50`) {
+        pageCalls += 1;
+        const page =
+          pageCalls === 1
+            ? [makeMsg(1), makeMsg(2)]
+            : [
+                makeMsg(1),
+                makeMsg(2),
+                makeMsg(5, { sessionNumber: 4 }),
+                makeMsg(6, { sessionNumber: 4 }),
+                makeMsg(7, { sessionNumber: 4 }),
+              ];
+        return { data: page, nextCursor: null };
+      }
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=2&limit=100`) {
+        return {
+          data: [
+            makeMsg(5, { sessionNumber: 4 }),
+            makeMsg(6, { sessionNumber: 4 }),
+            makeMsg(7, { sessionNumber: 4 }),
+          ],
+          nextCursor: null,
+        };
+      }
+      // The second gap frame marks the running catch-up dirty, so one more pass runs.
+      if (req.path === `/v1/meetings/${MEETING_ID}/messages?afterSeq=7&limit=100`) {
+        return { data: [], nextCursor: null };
+      }
+      throw new Error(`unexpected ${req.path}`);
+    });
+
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+    });
+    sync.start();
+    await sync.idle();
+
+    // Two gap frames arrive before the catch-up runs; the newest one is remembered.
+    ws.emitFrame(frameOf(makeMsg(5, { sessionNumber: 4 })));
+    ws.emitFrame(frameOf(makeMsg(7, { sessionNumber: 4 }), 'ev-7'));
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2, 5, 6, 7]);
+    expect(sync.getSnapshot().lastLive?.message.seq).toBe(7);
+
+    // An admission change forgets the remembered frame; the reload never announces.
+    sync.handleAdmissionChange('admitted');
+    await sync.idle();
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([1, 2, 5, 6, 7]);
+    expect(sync.getSnapshot().lastLive).toBeNull();
     sync.stop();
   });
 
