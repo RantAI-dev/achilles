@@ -1,4 +1,3 @@
-import type { MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import {
   getActiveRecording,
   type ActiveRecordingResponse,
@@ -18,17 +17,27 @@ export interface MonotonicRecordingEntry {
   endedAt: string | null;
   endReason: RecordingEndReason | null;
   updatedAt: string;
+  receivedAtMs?: number;
+  receivedSeq?: number;
 }
 
 export interface RecordingOrderingCandidate {
   id: string;
   status: RecordingStatus;
   updatedAt: string;
+  startedAt?: string;
+}
+
+export interface DetailFetchStamp {
+  atMs: number;
+  seq: number;
 }
 
 export interface ReconcileActiveRecordingInput {
   detailActive: ActiveRecordingResponse | null | undefined;
   detailUpdatedAt?: string | null;
+  detailFetchedAtMs?: number | null;
+  detailFetchedSeq?: number | null;
   wsEntry: MonotonicRecordingEntry | null | undefined;
   livekitRecording?: boolean;
   livekitStartedAt?: string | null;
@@ -51,7 +60,7 @@ const STATUS_RANK: Record<RecordingStatus, number> = {
   failed: 5,
 };
 
-function isActiveStatus(
+export function isActiveRecordingStatus(
   status: RecordingStatus
 ): status is 'starting' | 'recording' | 'stopping' {
   return status === 'starting' || status === 'recording' || status === 'stopping';
@@ -71,8 +80,19 @@ function compareIsoTimes(a: string, b: string): number {
 const consentedRecordingIds = new Set<string>();
 const pendingHostStarts = new Map<string, number>();
 const monotonicRecordings = new Map<string, MonotonicRecordingEntry>();
+const latestUnexpectedEnds = new Map<string, MonotonicRecordingEntry>();
+const terminalEventSeqs = new Map<string, number>();
+const inFlightDetailFetches = new Map<string, DetailFetchStamp>();
+const lastDetailFetches = new Map<string, DetailFetchStamp>();
 const listeners = new Set<() => void>();
 let stateVersion = 0;
+let hostStartGeneration = 0;
+let clockSeq = 0;
+
+export function nextRecordingClockSeq(): number {
+  clockSeq += 1;
+  return clockSeq;
+}
 
 function notify(): void {
   stateVersion += 1;
@@ -103,17 +123,23 @@ export function markRecordingConsented(recordingId: string): void {
 }
 
 export function resetRecordingConsent(): void {
+  hostStartGeneration += 1;
   consentedRecordingIds.clear();
   pendingHostStarts.clear();
   monotonicRecordings.clear();
+  latestUnexpectedEnds.clear();
+  terminalEventSeqs.clear();
+  inFlightDetailFetches.clear();
+  lastDetailFetches.clear();
   notify();
 }
 
 registerStoreReset(resetRecordingConsent);
 
-export function beginHostRecordingStart(meetingId: string): void {
+export function beginHostRecordingStart(meetingId: string): number {
   pendingHostStarts.set(meetingId, (pendingHostStarts.get(meetingId) ?? 0) + 1);
   notify();
+  return hostStartGeneration;
 }
 
 function releaseHostRecordingStart(meetingId: string): void {
@@ -125,7 +151,12 @@ function releaseHostRecordingStart(meetingId: string): void {
   }
 }
 
-export function completeHostRecordingStart(meetingId: string, recordingId: string): void {
+export function completeHostRecordingStart(
+  meetingId: string,
+  recordingId: string,
+  generation?: number
+): void {
+  if (generation !== undefined && generation !== hostStartGeneration) return;
   releaseHostRecordingStart(meetingId);
   if (recordingId) {
     consentedRecordingIds.add(recordingId);
@@ -133,7 +164,8 @@ export function completeHostRecordingStart(meetingId: string, recordingId: strin
   notify();
 }
 
-export function cancelHostRecordingStart(meetingId: string): void {
+export function cancelHostRecordingStart(meetingId: string, generation?: number): void {
+  if (generation !== undefined && generation !== hostStartGeneration) return;
   releaseHostRecordingStart(meetingId);
   notify();
 }
@@ -146,18 +178,24 @@ export function isRecordingUpdateAtLeastAsNew(
   candidate: RecordingOrderingCandidate,
   current: RecordingOrderingCandidate
 ): boolean {
-  const cmp = compareIsoTimes(candidate.updatedAt, current.updatedAt);
+  const cmpUpdated = compareIsoTimes(candidate.updatedAt, current.updatedAt);
   if (candidate.id !== current.id) {
-    // Never let a terminal event for an older recording hide a newer active recording.
-    if (isActiveStatus(current.status) && !isActiveStatus(candidate.status)) {
-      return cmp > 0;
+    const candidateActive = isActiveRecordingStatus(candidate.status);
+    const currentActive = isActiveRecordingStatus(current.status);
+    // A terminal update for an older recording must never overwrite or hide an active recording.
+    if (currentActive && !candidateActive) return false;
+    if (!currentActive && candidateActive) return true;
+    if (currentActive && candidateActive) {
+      const cmpStarted = compareIsoTimes(
+        candidate.startedAt ?? candidate.updatedAt,
+        current.startedAt ?? current.updatedAt
+      );
+      if (cmpStarted !== 0) return cmpStarted > 0;
+      return cmpUpdated >= 0;
     }
-    if (!isActiveStatus(current.status) && isActiveStatus(candidate.status) && cmp === 0) {
-      return true;
-    }
-    return cmp >= 0;
+    return cmpUpdated >= 0;
   }
-  if (cmp !== 0) return cmp > 0;
+  if (cmpUpdated !== 0) return cmpUpdated > 0;
   return STATUS_RANK[candidate.status] >= STATUS_RANK[current.status];
 }
 
@@ -186,7 +224,7 @@ export function toActiveRecordingResponse(
     'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt'
   >
 ): ActiveRecordingResponse | null {
-  if (!isActiveStatus(entry.status)) return null;
+  if (!isActiveRecordingStatus(entry.status)) return null;
   return {
     id: entry.id,
     sessionNumber: entry.sessionNumber,
@@ -202,9 +240,29 @@ export function recordRecordingChange(
   frame: MeetingRecordingChangedFrame
 ): boolean {
   const key = trackerKey(epoch, frame.meetingId);
-  const candidate = frameToMonotonicEntry(frame);
+  const candidate: MonotonicRecordingEntry = {
+    ...frameToMonotonicEntry(frame),
+    receivedAtMs: Date.now(),
+    receivedSeq: nextRecordingClockSeq(),
+  };
   const existing = monotonicRecordings.get(key);
+  let unexpectedRecorded = false;
+
+  if (!isActiveRecordingStatus(candidate.status)) {
+    if (!existing || !isActiveRecordingStatus(existing.status) || existing.id === candidate.id) {
+      terminalEventSeqs.set(key, (terminalEventSeqs.get(key) ?? 0) + 1);
+    }
+    if (formatUnexpectedRecordingEnd(candidate.status, candidate.endReason) !== null) {
+      const prevUnexpected = latestUnexpectedEnds.get(key);
+      if (!prevUnexpected || isRecordingUpdateAtLeastAsNew(candidate, prevUnexpected)) {
+        latestUnexpectedEnds.set(key, candidate);
+        unexpectedRecorded = true;
+      }
+    }
+  }
+
   if (existing && !isRecordingUpdateAtLeastAsNew(candidate, existing)) {
+    if (unexpectedRecorded) notify();
     return false;
   }
   monotonicRecordings.set(key, candidate);
@@ -219,9 +277,47 @@ export function getMonotonicRecording(
   return monotonicRecordings.get(trackerKey(epoch, meetingId)) ?? null;
 }
 
+export function getLatestUnexpectedRecordingEnd(
+  epoch: number,
+  meetingId: string
+): MonotonicRecordingEntry | null {
+  return latestUnexpectedEnds.get(trackerKey(epoch, meetingId)) ?? null;
+}
+
+export function getTerminalRecordingSeq(epoch: number, meetingId: string): number {
+  return terminalEventSeqs.get(trackerKey(epoch, meetingId)) ?? 0;
+}
+
+export function markDetailFetchStarted(epoch: number, meetingId: string): void {
+  inFlightDetailFetches.set(trackerKey(epoch, meetingId), {
+    atMs: Date.now(),
+    seq: nextRecordingClockSeq(),
+  });
+}
+
+export function markDetailFetchSucceeded(epoch: number, meetingId: string): void {
+  const key = trackerKey(epoch, meetingId);
+  const started = inFlightDetailFetches.get(key);
+  inFlightDetailFetches.delete(key);
+  lastDetailFetches.set(key, started ?? { atMs: Date.now(), seq: nextRecordingClockSeq() });
+}
+
+export function markDetailSetData(epoch: number, meetingId: string): void {
+  lastDetailFetches.set(trackerKey(epoch, meetingId), {
+    atMs: Date.now(),
+    seq: nextRecordingClockSeq(),
+  });
+}
+
+export function getDetailFetchedStamp(epoch: number, meetingId: string): DetailFetchStamp | null {
+  return lastDetailFetches.get(trackerKey(epoch, meetingId)) ?? null;
+}
+
 export function reconcileActiveRecording({
   detailActive,
   detailUpdatedAt,
+  detailFetchedAtMs,
+  detailFetchedSeq,
   wsEntry,
   livekitRecording = false,
   livekitStartedAt = null,
@@ -236,12 +332,18 @@ export function reconcileActiveRecording({
     }
   } else if (detailActive) {
     mergedActive = detailActive;
-  } else if (wsEntry && isActiveStatus(wsEntry.status)) {
-    const detailNewerThanWs =
+  } else if (wsEntry && isActiveRecordingStatus(wsEntry.status)) {
+    const updatedNewer =
       typeof detailUpdatedAt === 'string' &&
       detailUpdatedAt.length > 0 &&
       compareIsoTimes(detailUpdatedAt, wsEntry.updatedAt) > 0;
-    mergedActive = detailNewerThanWs ? null : toActiveRecordingResponse(wsEntry);
+    const fetchedAfterWs =
+      detailFetchedSeq != null && wsEntry.receivedSeq != null
+        ? detailFetchedSeq > wsEntry.receivedSeq
+        : detailFetchedAtMs != null && wsEntry.receivedAtMs != null
+          ? detailFetchedAtMs > wsEntry.receivedAtMs
+          : false;
+    mergedActive = updatedNewer || fetchedAfterWs ? null : toActiveRecordingResponse(wsEntry);
   }
 
   if (mergedActive) {
@@ -277,7 +379,8 @@ export function getEffectiveActiveRecording(
   meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }> | null | undefined,
   epoch: number,
   livekitRecording = false,
-  livekitStartedAt: string | null = null
+  livekitStartedAt: string | null = null,
+  detailFetched?: { atMs?: number | null; seq?: number | null } | null
 ): EffectiveActiveRecording {
   if (!meeting || meeting.kind === 'call') {
     return {
@@ -291,203 +394,19 @@ export function getEffectiveActiveRecording(
   return reconcileActiveRecording({
     detailActive: getActiveRecording(meeting),
     detailUpdatedAt: meeting.updatedAt ?? null,
+    detailFetchedAtMs: detailFetched?.atMs ?? null,
+    detailFetchedSeq: detailFetched?.seq ?? null,
     wsEntry: getMonotonicRecording(epoch, meeting.id),
     livekitRecording,
     livekitStartedAt,
   });
 }
 
-export type RecordingConsentReason =
-  | 'pre_join'
-  | 'lobby'
-  | 'post_join'
-  | 'connect_race'
-  | 'live_start'
-  | 'reconnect';
-
-export interface RecordingConsentPrompt {
-  recordingId: string | null;
-  reason: RecordingConsentReason;
-  willEnableMic: boolean;
-  willEnableCamera: boolean;
-  screenShareStopped: boolean;
-}
-
-export interface LivekitConsentToken {
-  meetingId: string;
-  epoch: number;
-}
-
-export function isLivekitTokenActive(
-  token: LivekitConsentToken | null,
-  meetingId: string,
-  epoch: number
-): boolean {
-  return Boolean(token && token.meetingId === meetingId && token.epoch === epoch);
-}
-
-export function isUnconsentedRecording(
-  effective: EffectiveActiveRecording,
-  livekitToken: LivekitConsentToken | null,
-  meetingId: string,
-  epoch: number
-): boolean {
-  if (!effective.isActive) return false;
-  return effective.recordingId
-    ? !hasRecordingConsent(effective.recordingId)
-    : !isLivekitTokenActive(livekitToken, meetingId, epoch);
-}
-
-export function bindLivekitConsentIfReady(
-  effective: EffectiveActiveRecording,
-  livekitToken: LivekitConsentToken | null,
-  meetingId: string,
-  epoch: number
-): LivekitConsentToken | null {
-  if (!isLivekitTokenActive(livekitToken, meetingId, epoch)) return livekitToken;
-  if (effective.isActive && effective.recordingId) {
-    markRecordingConsented(effective.recordingId);
-    return null;
-  }
-  return effective.isActive ? livekitToken : null;
-}
-
-export function isRoomRecordingConsented(
-  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }> | null | undefined,
-  meetingId: string,
-  epoch: number,
-  livekitToken: LivekitConsentToken | null
-): boolean {
-  if (meeting?.kind === 'call') return true;
-  const effective = reconcileActiveRecording({
-    detailActive: getActiveRecording(meeting),
-    detailUpdatedAt: meeting?.updatedAt ?? null,
-    wsEntry: getMonotonicRecording(epoch, meetingId),
-  });
-  if (effective.recordingId) {
-    return hasRecordingConsent(effective.recordingId);
-  }
-  return isLivekitTokenActive(livekitToken, meetingId, epoch);
-}
-
-export function buildConsentPrompt(
-  recordingId: string | null,
-  reason: RecordingConsentReason,
-  opts?: { willEnableMic?: boolean; willEnableCamera?: boolean; screenShareStopped?: boolean }
-): RecordingConsentPrompt {
-  return {
-    recordingId,
-    reason,
-    willEnableMic: opts?.willEnableMic ?? false,
-    willEnableCamera: opts?.willEnableCamera ?? false,
-    screenShareStopped: opts?.screenShareStopped ?? false,
-  };
-}
-
-export interface LocalMediaFlags {
-  micOn: boolean;
-  cameraOn: boolean;
-  screenSharing: boolean;
-}
-
-export interface ReconnectConsentDecision {
-  prompt: RecordingConsentPrompt | null;
-  restore: { micOn: boolean; cameraOn: boolean } | null;
-  nextPreReconnect: LocalMediaFlags | null;
-  shouldDisableLocal: { mic: boolean; camera: boolean; screenShare: boolean } | null;
-}
-
-export function evaluateReconnectConsent(params: {
-  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }>;
-  epoch: number;
-  snapshot: MediaSessionSnapshot;
-  livekitToken: LivekitConsentToken | null;
-  reconnectIncremented: boolean;
-  hasOpenPrompt: boolean;
-  prevMedia: LocalMediaFlags | null;
-}): ReconnectConsentDecision {
-  const { meeting, epoch, snapshot, livekitToken, reconnectIncremented, hasOpenPrompt, prevMedia } =
-    params;
-  const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording));
-  const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch);
-  const local = snapshot.participants.find((p) => p.isLocal);
-
-  if (reconnectIncremented) {
-    if (unconsented && !isHostRecordingStartPending(meeting.id)) {
-      const prev = prevMedia ?? { micOn: false, cameraOn: false, screenSharing: false };
-      const willEnableMic = prev.micOn && !snapshot.mutedByHost;
-      const willEnableCamera = prev.cameraOn;
-      return {
-        prompt: buildConsentPrompt(effective.recordingId, 'reconnect', {
-          willEnableMic,
-          willEnableCamera,
-          screenShareStopped: prev.screenSharing,
-        }),
-        restore: { micOn: willEnableMic, cameraOn: willEnableCamera },
-        nextPreReconnect: prevMedia,
-        shouldDisableLocal: {
-          mic: Boolean(local?.micOn),
-          camera: Boolean(local?.cameraOn),
-          screenShare: Boolean(local?.screenSharing),
-        },
-      };
-    }
-    return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
-  }
-
-  if (snapshot.connection === 'connected' && !hasOpenPrompt && !unconsented && local) {
-    return {
-      prompt: null,
-      restore: null,
-      nextPreReconnect: {
-        micOn: local.micOn,
-        cameraOn: local.cameraOn,
-        screenSharing: local.screenSharing,
-      },
-      shouldDisableLocal: null,
-    };
-  }
-  return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
-}
-
-export function evaluateConnectedRecording(params: {
-  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }>;
-  epoch: number;
-  livekitRecording: boolean;
-  livekitToken: LivekitConsentToken | null;
-  openPrompt: RecordingConsentPrompt | null;
-}): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
-  const { meeting, epoch, livekitRecording, livekitToken, openPrompt } = params;
-  const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording);
-  const nextLivekitToken = bindLivekitConsentIfReady(effective, livekitToken, meeting.id, epoch);
-
-  if (!effective.isActive) {
-    return { nextLivekitToken, nextPrompt: openPrompt };
-  }
-  if (openPrompt !== null) {
-    const nextPrompt =
-      openPrompt.recordingId === null && effective.recordingId !== null
-        ? { ...openPrompt, recordingId: effective.recordingId }
-        : openPrompt;
-    return { nextLivekitToken, nextPrompt };
-  }
-  if (
-    isHostRecordingStartPending(meeting.id) ||
-    !isUnconsentedRecording(effective, nextLivekitToken, meeting.id, epoch)
-  ) {
-    return { nextLivekitToken, nextPrompt: null };
-  }
-  return {
-    nextLivekitToken,
-    nextPrompt: buildConsentPrompt(effective.recordingId, 'live_start'),
-  };
-}
-
 export function formatUnexpectedRecordingEnd(
   status: RecordingStatus,
   endReason: RecordingEndReason | null
 ): string | null {
-  if (isActiveStatus(status) || endReason === null) return null;
+  if (isActiveRecordingStatus(status) || endReason === null) return null;
   switch (endReason) {
     case 'max_duration':
       return 'Recording stopped after reaching the maximum recording duration.';

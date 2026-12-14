@@ -17,6 +17,9 @@ import {
 import {
   frameToMonotonicEntry,
   isRecordingUpdateAtLeastAsNew,
+  markDetailFetchStarted,
+  markDetailFetchSucceeded,
+  markDetailSetData,
   recordRecordingChange,
   toActiveRecordingResponse,
 } from './recordingState';
@@ -52,6 +55,39 @@ export function MeetingRosterSync(): null {
 
   useEffect(() => {
     if (!allowed) return;
+    let patchingRecordingDetail = false;
+
+    const offCache = queryClient.getQueryCache().subscribe((event) => {
+      const key = event.query.queryKey;
+      if (
+        !Array.isArray(key) ||
+        key.length !== 4 ||
+        key[0] !== 'meetings' ||
+        key[1] !== epoch ||
+        key[2] !== 'detail' ||
+        typeof key[3] !== 'string' ||
+        !key[3]
+      ) {
+        return;
+      }
+      const meetingId = key[3];
+      if (event.type === 'added') {
+        if (event.query.state.status === 'success' && !patchingRecordingDetail) {
+          markDetailSetData(epoch, meetingId);
+        }
+        return;
+      }
+      if (event.type !== 'updated') return;
+      if (event.action.type === 'fetch') {
+        markDetailFetchStarted(epoch, meetingId);
+      } else if (event.action.type === 'success') {
+        if (event.action.manual) {
+          if (!patchingRecordingDetail) markDetailSetData(epoch, meetingId);
+        } else {
+          markDetailFetchSucceeded(epoch, meetingId);
+        }
+      }
+    });
 
     const applyStatusFrame = (frame: MeetingStatusFrame): void => {
       const listKey = meetingKeys.list(epoch);
@@ -127,12 +163,17 @@ export function MeetingRosterSync(): null {
           next[index] = { ...next[index], activeRecording: nextActive };
           return next;
         });
-        queryClient.setQueryData<WithActiveRecording<MeetingDetail>>(detailKey, (prev) => {
-          if (!prev) return prev;
-          const existing = getActiveRecording(prev);
-          if (existing && !isRecordingUpdateAtLeastAsNew(entry, existing)) return prev;
-          return { ...prev, activeRecording: nextActive };
-        });
+        patchingRecordingDetail = true;
+        try {
+          queryClient.setQueryData<WithActiveRecording<MeetingDetail>>(detailKey, (prev) => {
+            if (!prev) return prev;
+            const existing = getActiveRecording(prev);
+            if (existing && !isRecordingUpdateAtLeastAsNew(entry, existing)) return prev;
+            return { ...prev, activeRecording: nextActive };
+          });
+        } finally {
+          patchingRecordingDetail = false;
+        }
       }
 
       void queryClient.invalidateQueries({ queryKey: recordingsKey });
@@ -178,6 +219,7 @@ export function MeetingRosterSync(): null {
       void queryClient.invalidateQueries({ queryKey: meetingKeys.all(epoch) });
     });
     return () => {
+      offCache();
       offFrame();
       offResync();
     };

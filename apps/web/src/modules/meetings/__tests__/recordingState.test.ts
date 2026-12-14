@@ -15,6 +15,9 @@ import {
   parseMeetingRecordingReadyFrame,
 } from '../state/recordingFrame';
 import {
+  isRoomRecordingConsented,
+} from '../state/recordingConsentFlow';
+import {
   beginHostRecordingStart,
   cancelHostRecordingStart,
   completeHostRecordingStart,
@@ -324,5 +327,104 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     expect(formatUnexpectedRecordingEnd('processing', 'meeting_ended')).toBeNull();
     expect(formatUnexpectedRecordingEnd('recording', 'max_duration')).toBeNull();
     expect(formatUnexpectedRecordingEnd('failed', null)).toBeNull();
+  });
+
+  it('never lets a late terminal event for r1 overwrite newer active r2 regardless of updatedAt, and clears missed terminal WS via fresh detail fetch', () => {
+    const t1 = '2026-12-14T10:00:00.000Z';
+    const t2 = '2026-12-14T10:01:00.000Z';
+    const t3 = '2026-12-14T10:05:00.000Z';
+
+    // r1 finishes processing (updatedAt = t3 > t2) while r2 is already active (startedAt = t2).
+    expect(
+      isRecordingUpdateAtLeastAsNew(
+        { id: 'rec-1', status: 'ready', updatedAt: t3 },
+        { id: 'rec-2', status: 'recording', updatedAt: t2 }
+      )
+    ).toBe(false);
+
+    // Between two different active recordings, newer startedAt wins.
+    expect(
+      isRecordingUpdateAtLeastAsNew(
+        { id: 'rec-2', status: 'starting', startedAt: t2, updatedAt: t2 } as never,
+        { id: 'rec-1', status: 'recording', startedAt: t1, updatedAt: t3 } as never
+      )
+    ).toBe(true);
+
+    // recordRecordingChange keeps r2 active when r1 fails processing later.
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-late',
+        recordingId: 'rec-2',
+        sessionNumber: 2,
+        status: 'recording',
+        startedBy: 'u-1',
+        startedAt: t2,
+        endedAt: null,
+        endReason: null,
+        updatedAt: t2,
+      })
+    ).toBe(true);
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-late',
+        recordingId: 'rec-1',
+        sessionNumber: 1,
+        status: 'failed',
+        startedBy: 'u-1',
+        startedAt: t1,
+        endedAt: t3,
+        endReason: 'processing_failed',
+        updatedAt: t3,
+      })
+    ).toBe(false);
+    expect(getMonotonicRecording(0, 'm-late')?.id).toBe('rec-2');
+
+    // Fresh detail fetch with activeRecording: null clears stale WS even when meeting.updatedAt <= wsEntry.updatedAt,
+    // while stale in-flight detail fetch started before wsEntry does not.
+    const wsActive = {
+      id: 'rec-stale',
+      sessionNumber: 1,
+      status: 'recording' as const,
+      startedBy: 'u-1',
+      startedAt: t2,
+      endedAt: null,
+      endReason: null,
+      updatedAt: t2,
+      receivedAtMs: 1000,
+    };
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailUpdatedAt: t1,
+        detailFetchedAtMs: 900,
+        wsEntry: wsActive,
+      } as never).isActive
+    ).toBe(true);
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailUpdatedAt: t1,
+        detailFetchedAtMs: 1500,
+        wsEntry: wsActive,
+      } as never).isActive
+    ).toBe(false);
+  });
+
+  it('ignores stale host recording start generations after reset and treats pending host start as consented', () => {
+    const gen1 = beginHostRecordingStart('m-gen');
+    expect(isRoomRecordingConsented({ meeting: null, meetingId: 'm-gen', epoch: 0, roomIsRecording: true })).toBe(true);
+
+    resetRecordingConsent();
+    const gen2 = beginHostRecordingStart('m-gen');
+    expect(gen2).not.toBe(gen1);
+
+    // Stale completion from before persona switch/reset must neither grant consent nor decrement gen2's hold.
+    completeHostRecordingStart('m-gen', 'rec-stale-host', gen1);
+    expect(hasRecordingConsent('rec-stale-host')).toBe(false);
+    expect(isHostRecordingStartPending('m-gen')).toBe(true);
+
+    completeHostRecordingStart('m-gen', 'rec-new-host', gen2);
+    expect(hasRecordingConsent('rec-new-host')).toBe(true);
+    expect(isHostRecordingStartPending('m-gen')).toBe(false);
   });
 });

@@ -57,6 +57,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let leftByUser = false;
       let isRecording = Boolean(room.isRecording);
       let reconnectEpoch = 0;
+      let sawReconnecting = false;
 
       function buildSnapshot(): MediaSessionSnapshot {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
@@ -178,8 +179,59 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       }
 
+      const disableLocalMediaTracks = async (): Promise<void> => {
+        localMicMuted = true;
+        localMicToggleDepth += 1;
+        try {
+          await room.localParticipant.setMicrophoneEnabled(false);
+        } catch { /* ignore */ } finally {
+          localMicToggleDepth -= 1;
+        }
+        try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
+        try { await room.localParticipant.setScreenShareEnabled(false); } catch { /* ignore */ }
+      };
+
+      const handleReconnected = (): void => {
+        sawReconnecting = false;
+        qualityTracker.clearAll();
+        if (handRaisedByIdentity.has(options.identity)) {
+          const payload = encoder.encode(JSON.stringify({ raised: true }));
+          void room.localParticipant
+            .publishData(payload, {
+              reliable: true,
+              topic: MEDIA_TOPICS.hand,
+            })
+            .catch(() => {});
+        }
+        isRecording = Boolean(room.isRecording);
+        const consentedOnReconnect = options.isRecordingConsented
+          ? options.isRecordingConsented(isRecording)
+          : !options.suppressAutoPublishIfRecording;
+        if (isRecording && !consentedOnReconnect) {
+          void (async () => {
+            await disableLocalMediaTracks();
+            reconnectEpoch += 1;
+            emit();
+          })();
+          return;
+        }
+        reconnectEpoch += 1;
+        emit();
+      };
+
       room.on(lk.RoomEvent.ConnectionStateChanged, (state) => {
         connection = mapConnectionState(lk, state);
+        if (
+          state === lk.ConnectionState.Reconnecting ||
+          state === lk.ConnectionState.SignalReconnecting
+        ) {
+          sawReconnecting = true;
+        } else if (state === lk.ConnectionState.Connected && sawReconnecting) {
+          // Fallback if a full restart emits ConnectionStateChanged(Connected) without Reconnected.
+          queueMicrotask(() => {
+            if (sawReconnecting && !leaving && !leftByUser) handleReconnected();
+          });
+        }
         emit();
       });
 
@@ -188,6 +240,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.Disconnected, (reason) => {
+        sawReconnecting = false;
         // Disconnected state first (clear, not dispose: the room may connect again), so clearing emits no still-connected snapshot.
         connection = 'disconnected';
         disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
@@ -227,39 +280,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       });
 
-      const disableUnconsentedTracksOnReconnect = async (): Promise<void> => {
-        localMicMuted = true;
-        localMicToggleDepth += 1;
-        try {
-          await room.localParticipant.setMicrophoneEnabled(false);
-        } catch { /* ignore */ } finally {
-          localMicToggleDepth -= 1;
-        }
-        try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
-        try { await room.localParticipant.setScreenShareEnabled(false); } catch { /* ignore */ }
-        reconnectEpoch += 1;
-        emit();
-      };
-
-      room.on(lk.RoomEvent.Reconnected, () => {
-        qualityTracker.clearAll();
-        if (handRaisedByIdentity.has(options.identity)) {
-          const payload = encoder.encode(JSON.stringify({ raised: true }));
-          void room.localParticipant
-            .publishData(payload, {
-              reliable: true,
-              topic: MEDIA_TOPICS.hand,
-            })
-            .catch(() => {});
-        }
-        isRecording = Boolean(room.isRecording);
-        if (isRecording && options.isRecordingConsented && !options.isRecordingConsented()) {
-          void disableUnconsentedTracksOnReconnect();
-          return;
-        }
-        reconnectEpoch += 1;
-        emit();
-      });
+      room.on(lk.RoomEvent.Reconnected, handleReconnected);
 
       room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
         if (isRecorderParticipant(lk, participant)) return;
@@ -437,12 +458,27 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       // A refused or missing device must not cost the join: the user stays in with it off, and the
       // snapshot shows it off, which the UI turns into a notice.
-      if (options.suppressAutoPublishIfRecording && isRecording) {
+      const shouldSuppress = (): boolean =>
+        Boolean(
+          options.suppressAutoPublishIfRecording &&
+            !(options.isRecordingConsented
+              ? options.isRecordingConsented(isRecording)
+              : !isRecording)
+        );
+
+      if (shouldSuppress()) {
         localMicMuted = true;
         emit();
       } else {
         await room.localParticipant.setMicrophoneEnabled(options.micOn).catch(() => undefined);
-        await room.localParticipant.setCameraEnabled(options.cameraOn).catch(() => undefined);
+        if (shouldSuppress()) {
+          await disableLocalMediaTracks();
+        } else {
+          await room.localParticipant.setCameraEnabled(options.cameraOn).catch(() => undefined);
+          if (shouldSuppress()) {
+            await disableLocalMediaTracks();
+          }
+        }
         emit();
       }
 
