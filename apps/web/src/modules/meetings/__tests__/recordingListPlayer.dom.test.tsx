@@ -535,6 +535,25 @@ describe('recordings on ended, past and expired stage views', () => {
     view.unmount();
   }, 15000);
 
+  it('shows a stopping recording cleanly on the ended view while the recorder winds down', async () => {
+    const server = createFakeServer([
+      makeRecording({
+        id: 'rec-stopping',
+        status: 'stopping',
+        endReason: 'meeting_ended',
+        durationSeconds: null,
+        sizeBytes: null,
+      }),
+    ]);
+    const view = await renderStage(server, makeStageMeeting({ status: 'ended' }), 'idle');
+    expect(await screen.findByText('This meeting has ended')).toBeTruthy();
+    expect(await screen.findByText('Stopping...')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    view.unmount();
+  }, 15000);
+
   it('shows the Recordings card on the expired view', async () => {
     const server = createFakeServer([makeRecording({ id: 'rec-expired' })]);
     const view = await renderStage(

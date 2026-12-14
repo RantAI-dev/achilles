@@ -40,6 +40,7 @@ import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
 import { useMeetingRecording } from './state/useMeetingRecording';
+import { formatRecordingStartError } from './state/recordingState';
 import { useMeetingSession } from './state/useMeetingSession';
 import { getTimezoneIana } from '../../lib/schedule';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
@@ -97,11 +98,7 @@ export const MeetingsModule: React.FC = () => {
     try {
       await recording.startRecording();
     } catch (err) {
-      showToast(
-        'Could not start recording',
-        formatUserFacingError(err, 'Could not start recording. Please try again.'),
-        'info'
-      );
+      showToast('Could not start recording', formatRecordingStartError(err), 'info');
     }
   };
   const handleStopRecording = async () => {
