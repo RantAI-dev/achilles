@@ -80,7 +80,7 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
     <div className="h-full flex items-center justify-center bg-background p-6 md:p-8">
       <div className="w-full max-w-md space-y-6">
         <div className="space-y-2 text-center">
-          <AchillesCharacter mood={hasConversations ? 'idle' : 'happy'} className="mx-auto mb-4 w-24" />
+          <AchillesCharacter mood={hasConversations ? 'idle' : 'chat'} className="mx-auto mb-2 w-28" />
           <h2 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
             {hasConversations ? 'Select a conversation' : 'No chats yet'}
           </h2>
