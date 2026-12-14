@@ -5,8 +5,12 @@ import type { Member, Message } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { cn } from '../../lib/cn';
+import { useIsPhone } from '../../lib/phone';
 import type { UserProfile } from '../../types/achilles';
 import { useRoomArchived } from './ArchivedRoom';
+import { PHONE_BAR_CLEAR } from './phoneRoom';
+import { PhoneRoomBar, PhoneRoomTitle } from './PhoneRoomBar';
 import {
   buildMemberDisplayProfile,
   createConversationNameLookup,
@@ -64,6 +68,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
   timeZone,
 }) => {
   const archived = useRoomArchived();
+  const isPhone = useIsPhone();
   const membersById = useMemo(() => {
     const map = new Map<string, Member>();
     for (const m of members) map.set(m.userId, m);
@@ -88,41 +93,47 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
       onKeyDown={handleKeyDown}
       className="flex h-full flex-col outline-none"
     >
-      <div className="h-14 px-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {onBack && (
+      {isPhone ? (
+        <PhoneRoomBar backLabel={onBack ? 'Back to details' : 'Back'} onBack={onBack ?? onClose}>
+          <PhoneRoomTitle title="Pinned messages" status={pins.length > 0 ? `${pins.length} pinned` : undefined} />
+        </PhoneRoomBar>
+      ) : (
+        <div className="h-14 px-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {onBack && (
+              <Button
+                variant="ghost"
+                size="iconSm"
+                aria-label="Back to details"
+                onClick={onBack}
+                className="shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+            )}
+            <h2 className="text-sm font-semibold text-foreground truncate">Pinned messages</h2>
+            {pins.length > 0 && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
+                {pins.length}
+              </span>
+            )}
+          </div>
+
+          <Tooltip content="Close pinned messages">
             <Button
               variant="ghost"
               size="iconSm"
-              aria-label="Back to details"
-              onClick={onBack}
+              aria-label="Close pinned messages"
+              onClick={onClose}
               className="shrink-0"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <X className="h-4 w-4" />
             </Button>
-          )}
-          <h2 className="text-sm font-semibold text-foreground truncate">Pinned messages</h2>
-          {pins.length > 0 && (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
-              {pins.length}
-            </span>
-          )}
+          </Tooltip>
         </div>
+      )}
 
-        <Tooltip content="Close pinned messages">
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Close pinned messages"
-            onClick={onClose}
-            className="hidden lg:inline-flex shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </Tooltip>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div className={cn('flex-1 overflow-y-auto p-3 space-y-2', PHONE_BAR_CLEAR)}>
         {loading && pins.length === 0 ? (
           <AchillesLoader label="Loading pinned messages…" className="py-12" />
         ) : failed && pins.length === 0 ? (
@@ -200,7 +211,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
                         type="button"
                         aria-label="Unpin message"
                         onClick={() => onUnpin(msg.id)}
-                        className="absolute top-2.5 right-2.5 h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/pin:opacity-100 focus-visible:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        className="absolute top-2.5 right-2.5 h-6 w-6 max-md:top-0 max-md:right-0 max-md:h-11 max-md:w-11 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 max-md:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-hover/pin:opacity-100 focus-visible:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       >
                         <PinOff className="h-3.5 w-3.5" />
                       </button>

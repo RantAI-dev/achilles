@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowLeft, UserPlus, X } from 'lucide-react';
+import { UserPlus, X } from 'lucide-react';
 import type { Conversation, Member, Message } from '../../api/clients/chat';
 import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
@@ -9,7 +9,13 @@ import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { HistoryVisibilitySetting } from './HistoryVisibilitySetting';
+import { cn } from '../../lib/cn';
+import { useIsPhone } from '../../lib/phone';
 import type { UserProfile } from '../../types/achilles';
+import { PhoneDetailsHero } from './PhoneDetailsHero';
+import { PHONE_BAR_CLEAR } from './phoneRoom';
+import { PhoneRoomBar } from './PhoneRoomBar';
+import { RoomActionRows, type RoomActionsProps } from './RoomActions';
 import { useRoomArchived } from './ArchivedRoom';
 import {
   buildMemberDisplayProfile,
@@ -41,6 +47,8 @@ export interface GroupInfoPanelProps {
   currentOrgRole?: string;
   isGuest: boolean;
   onAddMembers: () => void;
+  /** Shown as rows at the end on a phone; a desktop has them in the header's menu. */
+  roomActions?: RoomActionsProps;
   onClose: () => void;
   pins?: readonly Message[];
   timeZone?: string;
@@ -63,6 +71,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   currentOrgRole = 'member',
   isGuest,
   onAddMembers,
+  roomActions,
   onClose,
   pins = [],
   timeZone = 'UTC',
@@ -90,6 +99,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
     return guestOrgActionsFor(conversation.isExternal, conversation.createdBy, currentOrgRole, members, caller, member);
   };
 
+  const isPhone = useIsPhone();
   const [confirm, setConfirm] = useState<MemberConfirmRequest | null>(null);
   const [confirmPending, setConfirmPending] = useState(false);
   const removeMember = useRemoveMember(conversation.id);
@@ -148,43 +158,55 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
       onKeyDown={handleKeyDown}
       className="flex h-full flex-col outline-none"
     >
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border pl-3 pr-2 md:pl-4">
-        <Button variant="ghost" size="iconSm" aria-label="Back" onClick={onClose} className="shrink-0 lg:hidden">
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Details</h2>
-        <Tooltip content="Close details">
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Close details"
-            onClick={onClose}
-            className="hidden shrink-0 lg:inline-flex"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </Tooltip>
-      </div>
-
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
-        <div>
-          <div className="flex items-center gap-3">
-            {peer ? (
-              <UserAvatar user={peer} size="md" showPresence={showPresence} />
-            ) : (
-              <GroupAvatar name={groupName} id={conversation.id} size="md" />
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-foreground">{groupName}</p>
-              <p className="truncate text-[13px] text-muted-foreground tabular-nums">
-                {peer ? peer.role : `${members.length} ${members.length === 1 ? 'member' : 'members'}`}
-              </p>
-            </div>
-          </div>
-          {conversation.description && (
-            <p className="mt-2 text-sm text-muted-foreground">{conversation.description}</p>
-          )}
+      {isPhone ? (
+        <PhoneRoomBar backLabel="Back" onBack={onClose} />
+      ) : (
+        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Details</h2>
+          <Tooltip content="Close details">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="Close details"
+              onClick={onClose}
+              className="shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </Tooltip>
         </div>
+      )}
+
+      <div className={cn('min-h-0 flex-1 space-y-5 overflow-y-auto p-4 max-md:space-y-6 max-md:pb-[max(env(safe-area-inset-bottom),28px)]', PHONE_BAR_CLEAR)}>
+        {isPhone ? (
+          <PhoneDetailsHero
+            conversation={conversation}
+            name={groupName}
+            peer={peer}
+            memberCount={members.length}
+            showPresence={showPresence}
+            onAddMembers={isGroup && !callerIsGuest && !archived ? onAddMembers : undefined}
+          />
+        ) : (
+          <div>
+            <div className="flex items-center gap-3">
+              {peer ? (
+                <UserAvatar user={peer} size="md" showPresence={showPresence} />
+              ) : (
+                <GroupAvatar name={groupName} id={conversation.id} size="md" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-foreground">{groupName}</p>
+                <p className="truncate text-[13px] text-muted-foreground tabular-nums">
+                  {peer ? peer.role : `${members.length} ${members.length === 1 ? 'member' : 'members'}`}
+                </p>
+              </div>
+            </div>
+            {conversation.description && (
+              <p className="mt-2 text-sm text-muted-foreground">{conversation.description}</p>
+            )}
+          </div>
+        )}
 
         <DetailsPins
           pins={pins}
@@ -217,7 +239,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                 );
               })}
             </ul>
-            {!callerIsGuest && !archived && (
+            {!isPhone && !callerIsGuest && !archived && (
               <button
                 type="button"
                 onClick={onAddMembers}
@@ -233,6 +255,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
         )}
 
         {isGroup && <HistoryVisibilitySetting conversation={conversation} canEdit={canEditHistory} />}
+
+        {isPhone && roomActions && <RoomActionRows {...roomActions} />}
       </div>
 
       <MemberConfirmDialog
