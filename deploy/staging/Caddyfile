@@ -41,11 +41,45 @@ https://{$ACHILLES_STAGING_HOST}:8443 {
 	}
 }
 
-# S3 public origin: keeps the incoming Host header intact without encoding or header rewriting so
-# SigV4 presigned URLs verify against SeaweedFS. Access logs are omitted because presigned URLs
-# carry credentials in query strings.
+# S3 public origin: the request goes to SeaweedFS unchanged (path, query and Host), so SigV4
+# presigned URLs verify there. SeaweedFS 3.97 ignores the signed response-content-disposition
+# query value and answers with its own Content-Disposition, so for a GET or HEAD whose decoded
+# value has the exact form the server signs (content_disposition_for in achilles-blobs), the
+# answer's header is set from that value, but only on a 200 or 206 object answer. The upstream
+# header is deleted in header_down so the copied answer carries one disposition; other answers
+# keep the upstream header (restored from rp.header) or none. Access logs stay off because
+# presigned URLs carry credentials in query strings.
 https://{$ACHILLES_STAGING_HOST}:8444 {
 	tls internal
 
-	reverse_proxy seaweedfs:8333
+	@s3_disposition {
+		method GET HEAD
+		vars_regexp {http.request.uri.query.response-content-disposition} "^(inline|attachment); filename=\"[A-Za-z0-9._ -]+\"; filename[*]=UTF-8''(([A-Za-z0-9!#$&+.^_`|~-])|(%[0-9A-F][0-9A-F]))+$"
+	}
+
+	handle @s3_disposition {
+		reverse_proxy seaweedfs:8333 {
+			header_down -Content-Disposition
+
+			@s3_disposition_ok status 200 206
+			handle_response @s3_disposition_ok {
+				header Content-Disposition "{http.regexp.s3_disposition.0}"
+				copy_response
+			}
+
+			@s3_disposition_has header Content-Disposition *
+			handle_response @s3_disposition_has {
+				header Content-Disposition "{rp.header.Content-Disposition}"
+				copy_response
+			}
+
+			handle_response {
+				copy_response
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy seaweedfs:8333
+	}
 }
