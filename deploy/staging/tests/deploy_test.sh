@@ -1140,6 +1140,7 @@ expect_rc 0
 [ ! -e "$T/etc/egress.yaml" ] || fail "stale egress.yaml remained after disable"
 [ "$(jq '.identities | length' "$T/etc/seaweedfs-s3.json")" = 1 ] || fail "seaweedfs-s3.json kept egress identity after disable"
 [ "$(lk_yaml '.redis // "absent"')" = "absent" ] || fail "livekit.yaml kept redis after disable"
+[ "$(lk_yaml '.rtc | has("advertise_internal_ip")')" = "false" ] || fail "livekit.yaml kept rtc.advertise_internal_ip after disable"
 run install.sh --dry-run
 expect_rc 0
 grep -qE "valkey\.conf|egress\.yaml" "$T/out" && fail "clean flag-off dry-run mentioned valkey/egress: $(cat "$T/out")"
@@ -1156,9 +1157,7 @@ smoke_setup() {
   : >"$FAKE_DIR/server-running"
   printf '{"services":{"livekit":{"networks":{"achilles":{"ipv4_address":"10.203.71.11"}}}}}' >"$FAKE_DIR/compose-config.json"
 }
-# Two participant-active lines (publisher and subscriber) for the room the fake load test
-# records: $1 is the selected pair's address, $2 is "host" when the offered candidates include
-# the host address on 7882 (and the internal one), or "none" when they offer only the internal.
+
 # lk_active_lines SELECTED OFFERED1 [OFFERED2]: one "participant active" line per client, in the
 # shape LiveKit v1.13.11 logs. OFFERED lists the local addresses that client was offered.
 lk_active_lines() {

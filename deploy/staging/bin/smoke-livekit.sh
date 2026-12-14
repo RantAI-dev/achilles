@@ -54,8 +54,9 @@ room="achilles-smoke-$(date -u +%Y%m%dT%H%M%SZ)"
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 stg_log "joining room $room through https://${host}:${app_port}/rtc with 1 publisher and 1 subscriber"
 
-# Host networking: the clients reach LiveKit at an advertised address, as a LAN client
-# would. A container on Docker's default bridge is dropped by the ACHILLES-STAGING chain.
+# Host networking: the clients reach LiveKit at the host address, as a LAN client would, or with
+# Egress on possibly straight over the compose bridge. A container on Docker's default bridge is
+# dropped by the ACHILLES-STAGING chain.
 # The CLI needs no privilege: it runs as nobody with no capability.
 if ! timeout -k 5 "$((LK_SMOKE_SECONDS + 60))" docker run --rm --name "$cli_name" --network host \
   --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
@@ -80,7 +81,7 @@ if ! [[ "$pkts" =~ ^[0-9]+$ ]] || [ "$pkts" -eq 0 ]; then
 fi
 
 # Both clients' selected ICE pair must use an address LiveKit advertises on the media ports,
-# which shows livekit.yaml and the published ports agree. With Egress on, LiveKit also advertises
+# which with Egress off shows livekit.yaml and the published ports agree. With Egress on, LiveKit also advertises
 # its compose address and a client on this host may select it, so either one passes. Each client
 # must then have been offered both: LAN clients need the host address, the recorder the other.
 host_re="${host//./\\.}"
@@ -103,7 +104,7 @@ if stg_egress_enabled; then
   lk_ip_re="${lk_ip//./\\.}"
   selected_re="(${host_re}|${lk_ip_re}):(7881|7882)"
 fi
-on_selected="$(printf '%s\n' "$active" | grep -cE "\[local\]\[selected:1\][^\"]* host ${selected_re} " || true)"
+on_selected="$(printf '%s\n' "$active" | grep -cE "\[local\]\[selected:1\][^\"]* host ${selected_re}[ \"]" || true)"
 if [ "$on_selected" -ne 2 ]; then
   printf '%s\n' "$active" | grep -oE '"\[local\][^"]*"' >&2 || true
   if [ "$egress_on" -eq 1 ]; then
@@ -114,7 +115,7 @@ fi
 if [ "$egress_on" -eq 1 ]; then
   for ip in "$host" "$lk_ip"; do
     offered="$(printf '%s\n' "$active" \
-      | grep -cE "\"\[local\][^\"]* host ${ip//./\\.}:(7881|7882) " || true)"
+      | grep -cE "\"\[local\][^\"]* host ${ip//./\\.}:(7881|7882)[ \"]" || true)"
     if [ "$offered" -ne 2 ]; then
       printf '%s\n' "$active" | grep -oE '"\[local\][^"]*"' >&2 || true
       stg_die "a client in $room was not offered LiveKit's address ${ip}:7881 or :7882"
