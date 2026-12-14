@@ -509,7 +509,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           emit();
         },
         async setScreenShare(on) {
-          await setScreenShareWithAudio(room.localParticipant, lk, on);
+          await setScreenShareWithAudio(room.localParticipant, lk.AudioPresets.musicStereo, on);
           emit();
         },
         async setHandRaised(raised) {

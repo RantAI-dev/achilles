@@ -7,10 +7,6 @@ import {
 
 const MUSIC_STEREO = { maxBitrate: 64000 } as const;
 
-function fakeLk() {
-  return { AudioPresets: { musicStereo: MUSIC_STEREO } } as never;
-}
-
 describe('screenShareCaptureOptions', () => {
   it('captures the system sound in stereo, without processing, and never our own tab', () => {
     expect(screenShareCaptureOptions()).toEqual({
@@ -33,7 +29,7 @@ describe('screenShareCaptureOptions', () => {
 
 describe('screenSharePublishOptions', () => {
   it('publishes with the stereo music preset and no DTX or RED', () => {
-    expect(screenSharePublishOptions(fakeLk())).toEqual({
+    expect(screenSharePublishOptions(MUSIC_STEREO)).toEqual({
       audioPreset: MUSIC_STEREO,
       dtx: false,
       red: false,
@@ -50,8 +46,8 @@ describe('setScreenShareWithAudio', () => {
         return undefined;
       },
     };
-    await setScreenShareWithAudio(participant as never, fakeLk(), true);
-    expect(calls).toEqual([[true, screenShareCaptureOptions(), screenSharePublishOptions(fakeLk())]]);
+    await setScreenShareWithAudio(participant, MUSIC_STEREO, true);
+    expect(calls).toEqual([[true, screenShareCaptureOptions(), screenSharePublishOptions(MUSIC_STEREO)]]);
   });
 
   it('stops the share with a bare false, which unpublishes video and sound together', async () => {
@@ -62,7 +58,7 @@ describe('setScreenShareWithAudio', () => {
         return undefined;
       },
     };
-    await setScreenShareWithAudio(participant as never, fakeLk(), false);
+    await setScreenShareWithAudio(participant, MUSIC_STEREO, false);
     expect(calls).toEqual([[false]]);
   });
 
@@ -71,6 +67,6 @@ describe('setScreenShareWithAudio', () => {
     const participant = {
       setScreenShareEnabled: async () => undefined,
     };
-    await expect(setScreenShareWithAudio(participant as never, fakeLk(), true)).resolves.toBeUndefined();
+    await expect(setScreenShareWithAudio(participant, MUSIC_STEREO, true)).resolves.toBeUndefined();
   });
 });
