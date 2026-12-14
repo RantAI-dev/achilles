@@ -319,8 +319,9 @@ first to create `staging.env`, then set the flag in `staging.env` and re-run `in
      `/etc/achilles-staging/seaweedfs-s3.json`, adds `redis` (`valkey:6379`) to
      `/etc/achilles-staging/livekit.yaml`, and renders `/etc/achilles-staging/valkey.conf` (mode `600`,
      owner `10004:10004`) and `/etc/achilles-staging/egress.yaml` (mode `600`, owner `1001:0`).
-  3. Start `valkey` and `egress` (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_up -d --wait'`,
-     or wait for the next deploy) and restart both `achilles-staging-livekit-1` and
+  3. Start `valkey` and `egress` (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_lock && stg_up -d --wait'`,
+     or wait for the next deploy; `stg_lock` keeps the manual start from racing the
+     `achilles-staging-deploy.timer`, matching `deploy.sh`) and restart both `achilles-staging-livekit-1` and
      `achilles-staging-seaweedfs-1` (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`)
      so they reload the updated bind-mounted `livekit.yaml` and `seaweedfs-s3.json`.
   When enabled, `stg_compose` passes `--profile egress` to `docker compose`, starting `valkey` (uid
