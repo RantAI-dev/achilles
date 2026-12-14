@@ -1,0 +1,187 @@
+import { describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
+import type { MeetingMessage, MeetingMessagePage } from '../../../../api/clients/meetings';
+import { ApiError } from '../../../../api/errors';
+import type { Transport, TransportRequest } from '../../../../api/http';
+import type { WsState, WsTransport } from '../../../../api/ws';
+import { resetAllStores } from '../../../../store/resetRegistry';
+import { mergeSoftVerifiedLog } from '../meetingChatLoader';
+import { createMeetingChatSync, type MeetingChatTimers } from '../meetingChatSync';
+
+const EPOCH = 1;
+const MEETING_ID = 'm-races-1';
+const SELF = 'u-self';
+const OTHER = 'u-other';
+const LIVE_1 = 'live:2036-06-15T10:00:00.000Z';
+const LIVE_2 = 'live:2036-06-15T11:00:00.000Z';
+const NOT_LIVE = 'not-live';
+
+function makeMsg(seq: number, overrides: Partial<MeetingMessage> = {}): MeetingMessage {
+  return {
+    id: `mr-${seq}`,
+    meetingId: MEETING_ID,
+    sessionNumber: 1,
+    seq,
+    senderId: OTHER,
+    body: `msg-${seq}`,
+    createdAt: `2036-06-15T10:00:${String(seq % 60).padStart(2, '0')}.000Z`,
+    ...overrides,
+  };
+}
+
+function frameOf(msg: MeetingMessage, eventId = `ev-${msg.id}`): unknown {
+  return {
+    type: 'event',
+    event: {
+      id: eventId,
+      type: 'meeting.message_created',
+      occurredAt: msg.createdAt,
+      tenantId: 'org-1',
+      data: { meetingId: msg.meetingId, message: msg },
+    },
+  };
+}
+
+function createFakeWs(): WsTransport & { emitFrame(frame: unknown): void; emitResync(): void } {
+  let state: WsState = 'open';
+  const frameHandlers = new Set<(frame: unknown) => void>();
+  const resyncHandlers = new Set<() => void>();
+  return {
+    connect() {
+      state = 'open';
+    },
+    disconnect() {
+      state = 'closed';
+    },
+    send() {},
+    onFrame(h) {
+      frameHandlers.add(h);
+      return () => frameHandlers.delete(h);
+    },
+    onResync(h) {
+      resyncHandlers.add(h);
+      return () => resyncHandlers.delete(h);
+    },
+    state: () => state,
+    emitFrame(frame) {
+      for (const h of [...frameHandlers]) h(frame);
+    },
+    emitResync() {
+      for (const h of [...resyncHandlers]) h();
+    },
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function createManualTimers(): {
+  timers: MeetingChatTimers;
+  pending: Array<{ ms: number; fn: () => void; cancelled: boolean }>;
+  fireNext(): Promise<void>;
+} {
+  const pending: Array<{ ms: number; fn: () => void; cancelled: boolean }> = [];
+  return {
+    pending,
+    timers: {
+      schedule(fn, ms) {
+        const entry = { ms, fn, cancelled: false };
+        pending.push(entry);
+        return entry;
+      },
+      cancel(handle) {
+        (handle as { cancelled: boolean }).cancelled = true;
+      },
+    },
+    async fireNext() {
+      const next = pending.find((p) => !p.cancelled);
+      if (!next) throw new Error('No pending timer');
+      next.cancelled = true;
+      next.fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    },
+  };
+}
+
+function isLatestGet(req: TransportRequest): boolean {
+  return (
+    req.method === 'GET' &&
+    req.path.startsWith(`/v1/meetings/${MEETING_ID}/messages?`) &&
+    !req.path.includes('cursor=') &&
+    !req.path.includes('afterSeq=')
+  );
+}
+
+function makeSync(transport: Transport, ws: WsTransport, qc: QueryClient, extra = {}) {
+  return createMeetingChatSync({
+    transport,
+    ws,
+    queryClient: qc,
+    epoch: EPOCH,
+    meetingId: MEETING_ID,
+    selfUserId: SELF,
+    ...extra,
+  });
+}
+
+describe('meetingChatRaces', () => {
+  it('soft check failing with a non-retryable error drops confirmed messages, keeps unsent rows, and reload recovers', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let latestCalls = 0;
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req)) {
+          latestCalls += 1;
+          if (latestCalls === 1) {
+            return { data: [makeMsg(1), makeMsg(2)], nextCursor: null } as T;
+          }
+          if (latestCalls === 2) {
+            throw new ApiError({ status: 400, code: 'invalid_request', message: 'bad' });
+          }
+          return { data: [makeMsg(7, { sessionNumber: 2 })], nextCursor: null } as T;
+        }
+        if (req.method === 'POST') {
+          throw new ApiError({ status: 503, code: 'unavailable', message: 'net' });
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    let keySeq = 0;
+    const sync = makeSync(transport, ws, qc, {
+      newKey: () => `k-${++keySeq}`,
+      sendRetryDelaysMs: [],
+    });
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+    sync.send('mine-unsent');
+    await sync.idle();
+    expect(sync.getSnapshot().unsent.map((u) => u.body)).toEqual(['mine-unsent']);
+
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages).toEqual([]);
+    expect(sync.getSnapshot().unsent.map((u) => u.body)).toEqual(['mine-unsent']);
+    expect(sync.getSnapshot().status).toBe('error');
+
+    sync.reload();
+    await sync.idle();
+    expect(sync.getSnapshot().status).toBe('ready');
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([7]);
+
+    ws.emitFrame(frameOf(makeMsg(8, { sessionNumber: 2 })));
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([7, 8]);
+    expect(sync.getSnapshot().lastLive?.message.seq).toBe(8);
+    sync.stop();
+  });
+});
