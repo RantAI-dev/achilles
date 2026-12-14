@@ -257,7 +257,7 @@ export function evaluateReconnectConsent(params: {
 }): ReconnectConsentDecision {
   const {
     meeting, epoch, snapshot, livekitToken, tracker, reconnectIncremented,
-    hasOpenPrompt, prevMedia, pendingConnectRestore, reconnectVerifying, detailFetched,
+    hasOpenPrompt, prevMedia, pendingConnectRestore, detailFetched,
   } = params;
   const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording), null, detailFetched);
   const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun);
@@ -287,7 +287,7 @@ export function evaluateReconnectConsent(params: {
     return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
   }
 
-  if (snapshot.connection === 'connected' && !hasOpenPrompt && !reconnectVerifying && !unconsented && local) {
+  if (snapshot.connection === 'connected' && !hasOpenPrompt && !unconsented && local) {
     return {
       prompt: null,
       restore: null,
@@ -570,7 +570,7 @@ export function handleConnectedSnapshotConsent(params: {
         const willEnableMic = base.micOn && !session.getSnapshot().mutedByHost;
         const willEnableCamera = base.cameraOn;
         consent.pendingReconnectRestore = { micOn: willEnableMic, cameraOn: willEnableCamera };
-        if (!consent.prompt || consent.prompt.recordingId !== freshEff.recordingId) {
+        if (!consent.prompt || consent.prompt.reason !== 'reconnect' || consent.prompt.recordingId !== freshEff.recordingId) {
           setPrompt(
             buildConsentPrompt(freshEff.recordingId, 'reconnect', {
               willEnableMic,
