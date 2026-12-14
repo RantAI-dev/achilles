@@ -1,5 +1,5 @@
-import React from 'react';
-import { Menu, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { Menu, Search } from 'lucide-react';
 import { useAccess } from '../../../api/AccessProvider';
 import { useUnreadNotificationCount } from '../../../api/queries/useNotifications';
 import { MAIL_FOLDER_LABEL } from '../../../modules/mail/mailFolders';
@@ -8,6 +8,7 @@ import type { ModuleId } from '../../../types/achilles';
 import { MODULE_TITLES, ProjectScopeMenu } from '../ProjectScopeMenu';
 import { useAppUnread } from '../useAppUnread';
 import { useShellModules } from '../useShellModules';
+import { PAGE_SEARCH, usePageSearchOpen } from './pageSearch';
 import { useMyPhoneBar } from './useMyPhoneBar';
 
 /** Pages that follow the project scope; elsewhere the picker would only crowd the bar. */
@@ -19,8 +20,8 @@ const FLOAT_BUTTON =
 
 /**
  * The phone's top controls, with no bar behind them: the menu button (side drawer: profile,
- * notifications, the app's menu) on the left, Copilot on the right, and the page title between.
- * Search lives in the tab bar.
+ * notifications, the app's menu) on the left, Search on the right, and the page title between.
+ * Copilot is reached from Home and Agents, not from here.
  * They float over the page; Home's greeting is its heading, so Home shows no title here.
  */
 export const PhoneTitleBar: React.FC<{
@@ -34,7 +35,7 @@ export const PhoneTitleBar: React.FC<{
   onOpenDrawer,
   openerRef,
 }) => {
-  const { appMode, copilotOpen, mailFolder, setCopilotOpen } = useAchilles();
+  const { appMode, mailFolder, setSearchOpen } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const canNotify = canAccess('notifications');
@@ -47,7 +48,18 @@ export const PhoneTitleBar: React.FC<{
   const bar = useMyPhoneBar();
   const getUnread = useAppUnread();
   // An app the user took off the bar has nowhere else to show its unread count, so ☰ carries it.
-  const hiddenUnread = [...bar.hidden].some((id) => id !== 'search' && getUnread(id) > 0);
+  const hiddenUnread = [...bar.hidden].some((id) => getUnread(id) > 0);
+  const pageSearch = onPage ? PAGE_SEARCH[module] : undefined;
+  const pageSearching = usePageSearchOpen() && pageSearch !== undefined;
+  const searchRef = useRef<HTMLButtonElement>(null);
+  // A page's own search goes away with the Cancel that closed it, so focus would fall to the page.
+  const wasSearching = useRef(false);
+  useEffect(() => {
+    if (wasSearching.current && !pageSearching && document.activeElement === document.body) {
+      searchRef.current?.focus({ preventScroll: true });
+    }
+    wasSearching.current = pageSearching;
+  }, [pageSearching]);
   const dot = (canNotify && unread > 0) || hiddenUnread;
 
   return (
@@ -83,15 +95,16 @@ export const PhoneTitleBar: React.FC<{
             <ProjectScopeMenu />
           </div>
         )}
-        {canAccess('copilot') && (
+        {/* Mail searches itself, so it needs no access to the app-wide search. */}
+        {(pageSearch || canAccess('search')) && (
           <button
+            ref={searchRef}
             type="button"
-            onClick={() => setCopilotOpen(true)}
-            aria-label="Open Copilot"
-            aria-expanded={copilotOpen}
-            className={`${FLOAT_BUTTON} text-ai`}
+            onClick={() => (pageSearch ? pageSearch.open() : setSearchOpen(true))}
+            aria-label={pageSearch?.label ?? 'Search'}
+            className={`${FLOAT_BUTTON} text-foreground ${pageSearching ? 'invisible' : ''}`}
           >
-            <Sparkles aria-hidden="true" className="h-5 w-5" />
+            <Search aria-hidden="true" className="h-5 w-5" />
           </button>
         )}
       </div>

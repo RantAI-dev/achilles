@@ -6,10 +6,9 @@ import { toneClass, type CalendarTone } from '../../../lib/calendarTone';
 import { cn } from '../../../lib/cn';
 import { useAchilles } from '../../../store/AchillesContext';
 import { setThemePreference, useThemePreference, type ThemePreference } from '../../../store/themePreference';
-import type { PresenceStatus } from '../../../types/achilles';
+import type { ModuleId, PresenceStatus } from '../../../types/achilles';
 import { STATUS_DOT, STATUS_LABELS, UserAvatar } from '../../ui/UserAvatar';
 import { getPersonaPresetMeta } from '../ProfileMenuItems';
-import type { BarItem } from '../railPrefs';
 import { PhoneBarSettings } from './PhoneBarSettings';
 import { PhonePage } from './PhonePage';
 import { UnreadCount } from './PhoneBarPill';
@@ -73,7 +72,7 @@ export const PhoneProfilePage: React.FC<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone: () => void;
-  onOpenEntry: (id: BarItem) => void;
+  onOpenEntry: (id: ModuleId) => void;
   openerRef: React.RefObject<HTMLElement | null>;
 }> = ({ open, onOpenChange, onDone, onOpenEntry, openerRef }) => {
   const { currentUser, users, teams, switchCurrentUser, resetDemoData, setCurrentUserStatus, darkMode, appMode, setAppMode } =
@@ -81,7 +80,7 @@ export const PhoneProfilePage: React.FC<{
   const { canSwitchPersona, canResetDemo, canSignOut, canAccess } = useAccess();
   const { signOut } = useSession();
   const themePref = useThemePreference(darkMode);
-  const barApps = useMyPhoneBar().tabs.filter((id) => id !== 'search').length;
+  const barApps = useMyPhoneBar().tabs.length;
   const hiddenUnread = useHiddenUnread();
   const barRowRef = useRef<HTMLButtonElement>(null);
   const [barPageOpen, setBarPageOpen] = useState(false);
