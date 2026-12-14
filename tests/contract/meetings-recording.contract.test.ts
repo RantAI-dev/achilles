@@ -13,7 +13,7 @@ import { start, type Call } from "./calls-fixtures.ts";
 import { EVIL_ORIGIN, freshIp } from "./fixtures.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope, type ContractTarget } from "./harness.ts";
 import { nextMeetingEvent, patchMeeting, postHostAction } from "./meetings-chat-helpers.ts";
-import { create as createMeeting, event, join, participant, read, send, type MeetingDetail } from "./meetings-fixtures.ts";
+import { create as createMeeting, event, join, read, send, type MeetingDetail } from "./meetings-fixtures.ts";
 import {
   ACTIVE_KEYS, auditCount, CHANGED_KEYS, cleanupRecording, connectLive, deleteRec, downloadRec,
   finishRecording, listRecs, liveMeeting, mp4Bytes, readyRecording, recPage, recordingBlobId,
@@ -26,8 +26,6 @@ setDefaultTimeout(60_000);
 
 const INSTANT_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const path = (meetingId: string) => `/v1/meetings/${meetingId}/recordings`;
-const stopPath = (meetingId: string, recordingId: string) => `${path(meetingId)}/${recordingId}/stop`;
-const dlPath = (meetingId: string, recordingId: string) => `${path(meetingId)}/${recordingId}/download`;
 
 function expectRecordingKeys(rec: RecordingRec): void {
   expectCamelCaseKeys(rec);
@@ -378,6 +376,8 @@ describeContract("meetings.recording", (target) => {
       await expectErrorEnvelope(await listRecs(target(), org.admin, callId), "conflict");
       await expectErrorEnvelope(await downloadRec(target(), host, callId, Bun.randomUUIDv7()), "conflict");
       await expectErrorEnvelope(await listRecs(target(), org.guest, callId), "not_found");
+      await expectErrorEnvelope(await deleteRec(target(), host, callId, Bun.randomUUIDv7()), "conflict");
+      await expectErrorEnvelope(await deleteRec(target(), org.admin, callId, Bun.randomUUIDv7()), "permission_denied");
 
       lobby = await liveMeeting(target(), host, {
         kind: "scheduled", title: "Lobby audience", participantIds: [lobbyPerson.userId], isLobbyEnabled: true,
@@ -441,6 +441,79 @@ describeContract("meetings.recording", (target) => {
       await expectErrorEnvelope(await downloadRec(target(), org.admin, calMeetingId, calRec.id), "not_found");
     } finally {
       await cleanupRecording(target(), host, calMeetingId, joinedCal.roomName, org.orgId);
+    }
+  });
+
+  test("frames: recording_changed reaches host, admitted and lobby, not rejected; recording_ready reaches only session readers", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const toKick = await person(target(), "member", org.orgId);
+    const sockets: Socket[] = [];
+    const open = async (who: Person) => {
+      const socket = await connect(target(), who);
+      sockets.push(socket);
+      return socket;
+    };
+    const framesOf = (socket: Socket, type: string, recordingId: string) =>
+      socket.frames.filter((frame) => {
+        if (frame.type !== "event") return false;
+        const ev = frame.event as { type: string; data: { recordingId?: string; recording?: { id?: string } } };
+        return ev.type === type && (ev.data.recordingId === recordingId || ev.data.recording?.id === recordingId);
+      });
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Frames",
+      participantIds: [org.admin.userId, org.owner.userId, org.guest.userId, toKick.userId],
+      isLobbyEnabled: true,
+    });
+    try {
+      const hostSock = await open(host);
+      const adminSock = await open(org.admin);
+      const ownerSock = await open(org.owner);
+      const guestSock = await open(org.guest);
+      const kickedSock = await open(toKick);
+
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${org.admin.userId}/admit`);
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${toKick.userId}/admit`);
+      await expectErrorEnvelope(await api(target(), "POST", `/v1/meetings/${m1.id}/join`, { cookie: org.owner.cookie, body: {} }), "meeting_not_admitted");
+      await expectErrorEnvelope(await api(target(), "POST", `/v1/meetings/${m1.id}/join`, { cookie: org.guest.cookie, body: {} }), "meeting_not_admitted");
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${org.guest.userId}/deny`);
+
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      for (const socket of [hostSock, adminSock, ownerSock]) {
+        const changed = await nextMeetingEvent<{ recordingId: string; status: string }>(socket, "meeting.recording_changed", m1.id);
+        expect(Object.keys(changed).sort()).toEqual(CHANGED_KEYS);
+        expect(changed.recordingId).toBe(rec.id);
+      }
+
+      // Kick before the recording becomes ready: he got `changed` while admitted, never `ready`.
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${toKick.userId}/kick`);
+
+      // The rejected guest proves `changed` absence with a later settings frame on the same socket.
+      await patchMeeting(target(), host, m1.id, { isChatEnabled: false });
+      await nextMeetingEvent(guestSock, "meeting.settings_changed", m1.id);
+      expect(framesOf(guestSock, "meeting.recording_changed", rec.id)).toHaveLength(0);
+
+      await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec.id, roomName: room1 });
+      await waitReady(target(), host, m1.id, rec.id);
+
+      for (const socket of [hostSock, adminSock]) {
+        const ready = await nextMeetingEvent<{ meetingId: string; recording: RecordingRec }>(socket, "meeting.recording_ready", m1.id);
+        expect(Object.keys(ready).sort()).toEqual(["meetingId", "recording"]);
+        expectRecordingKeys(ready.recording);
+        expect(ready.recording).toMatchObject({ id: rec.id, meetingId: m1.id, status: "ready" });
+      }
+
+      // Lobby, rejected and kicked-before-ready prove `ready` absence with a later settings frame.
+      await patchMeeting(target(), host, m1.id, { isChatEnabled: true });
+      for (const socket of [ownerSock, guestSock, kickedSock]) {
+        await nextMeetingEvent(socket, "meeting.settings_changed", m1.id);
+        expect(framesOf(socket, "meeting.recording_ready", rec.id)).toHaveLength(0);
+      }
+      expect(framesOf(guestSock, "meeting.recording_changed", rec.id)).toHaveLength(0);
+    } finally {
+      for (const socket of sockets) socket.close();
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
     }
   });
 });
