@@ -683,7 +683,9 @@ export const CommandPalette: React.FC = () => {
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Video className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <Video
+                        className={`h-4 w-4 shrink-0 ${describeMeeting(m).tone === 'live' ? 'text-rose-600 dark:text-rose-400' : describeMeeting(m).tone === 'muted' ? 'text-muted-foreground' : 'text-emerald-600 dark:text-emerald-400'}`}
+                      />
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-foreground truncate">{m.title}</p>
                         <p className="text-xs text-muted-foreground truncate">
