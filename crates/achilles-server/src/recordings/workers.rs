@@ -78,15 +78,86 @@ impl RecordingWorkers {
     /// Awaits all spawned workers during server shutdown.
     pub(crate) async fn join(self) {
         tokio::join!(
-            join_opt(self.reconcile),
-            join_opt(self.hash_worker),
-            join_opt(self.egress_gc),
+            join_opt("recording reconcile", self.reconcile),
+            join_opt("recording hash worker", self.hash_worker),
+            join_opt("egress gc", self.egress_gc),
         );
     }
 }
 
-async fn join_opt(handle: Option<JoinHandle<()>>) {
-    if let Some(handle) = handle {
-        let _ = handle.await;
+/// Waits for one worker. A panic is logged by name, because nothing else reports a worker that
+/// died before shutdown.
+async fn join_opt(worker: &'static str, handle: Option<JoinHandle<()>>) {
+    if let Some(handle) = handle
+        && let Err(err) = handle.await
+        && err.is_panic()
+    {
+        tracing::error!(worker, error = %err, "recording worker panicked");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+mod tests {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    use tracing::level_filters::LevelFilter;
+
+    use super::join_opt;
+    use crate::logging;
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn logged(sink: &Sink) -> String {
+        String::from_utf8(sink.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[test]
+    fn join_opt_logs_a_panicked_worker_by_name_and_a_finished_one_not_at_all() {
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = logging::subscriber(LevelFilter::ERROR, move || writer.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tracing::subscriber::with_default(subscriber, || {
+            runtime.block_on(async {
+                join_opt("egress gc", Some(tokio::spawn(async {}))).await;
+            });
+            assert_eq!(logged(&sink), "", "a finished worker logs nothing");
+
+            runtime.block_on(async {
+                let panicked = tokio::spawn(async { panic!("worker exploded") });
+                join_opt("recording hash worker", Some(panicked)).await;
+            });
+        });
+
+        let text = logged(&sink);
+        assert_eq!(text.lines().count(), 1, "one line for one panic: {text}");
+        let parsed: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(parsed["level"], "error");
+        assert_eq!(parsed["msg"], "recording worker panicked");
+        assert_eq!(parsed["worker"], "recording hash worker");
+        assert!(
+            parsed["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("worker exploded")),
+            "{text}"
+        );
     }
 }
