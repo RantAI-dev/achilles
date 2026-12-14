@@ -58,6 +58,7 @@ const POST_COMMIT_AWAIT_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-contacts/src/admin.rs", 2, "issue_password_reset and resend_invite deliver mail after commit; mail is non-transactional"),
     ("achilles-calendar/src/events/recurrence/edit.rs", 1, "run_post_commit_conference logs failures and returns Ok(ev); no error is propagated"),
     ("achilles-server/src/seed_dev/apply.rs", 1, "seed-dev command only; activates and logs out each seeded org owner after commit"),
+    ("achilles-meetings/src/service.rs", 1, "join_meeting reads activeRecording on the pool after commit, as late as possible; a read error fails the request"),
 ];
 
 /// Helpers whose last argument says whether they lock the rows they read.

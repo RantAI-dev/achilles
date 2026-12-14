@@ -61,11 +61,11 @@ pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 #[doc(hidden)]
 pub use recordings::for_test as recordings_for_test;
 pub use recordings::{
-    HashOutcome, MAX_RECORDING_BYTES, MeetingRecording, NewRecordingBlob, ReconcileReport,
-    RecordingBlobStore, RecordingEndReason, RecordingHashDeps, RecordingReconcileDeps,
-    RecordingService, RecordingStatus, RecordingStoreError, RecordingWakes, VerifiedRecording,
-    drain_orphan_recording_keys, hash_once, reconcile_once, run_recording_hash_worker,
-    run_recording_reconcile,
+    ActiveRecording, HashOutcome, MAX_RECORDING_BYTES, MeetingRecording, NewRecordingBlob,
+    ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingHashDeps,
+    RecordingReconcileDeps, RecordingService, RecordingStatus, RecordingStoreError, RecordingWakes,
+    VerifiedRecording, drain_orphan_recording_keys, hash_once, reconcile_once,
+    run_recording_hash_worker, run_recording_reconcile,
 };
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};

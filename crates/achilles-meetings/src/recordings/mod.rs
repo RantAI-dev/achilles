@@ -5,6 +5,7 @@ mod decide;
 pub(crate) mod events;
 pub(crate) mod finish;
 mod hash_worker;
+mod library;
 mod reconcile;
 mod service;
 mod store;
@@ -25,7 +26,7 @@ pub use store::{
     VerifiedRecording,
 };
 pub(crate) use transitions::stop_active_recording_in_tx;
-pub use types::{MeetingRecording, RecordingEndReason, RecordingStatus};
+pub use types::{ActiveRecording, MeetingRecording, RecordingEndReason, RecordingStatus};
 
 /// Test-only wrappers exposing `pub(crate)` transition and access functions to integration tests.
 #[doc(hidden)]

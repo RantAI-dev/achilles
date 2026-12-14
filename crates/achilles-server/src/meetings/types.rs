@@ -540,6 +540,7 @@ mod tests {
             end_reason: None,
             schedule_state: Some(MeetingScheduleState::Grace),
             expires_at: Some("2026-02-01T00:00:00.000Z".to_owned()),
+            active_recording: None,
             created_at: "2026-01-01T00:00:00.000Z".to_owned(),
             updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
         };

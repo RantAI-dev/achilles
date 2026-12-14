@@ -47,6 +47,10 @@ impl RecordingWakes {
         self.reconcile.notify_one();
     }
 
+    pub(crate) fn wake_hash(&self) {
+        self.hash.notify_one();
+    }
+
     pub(crate) fn wake_outbox(&self) {
         if let Some(wake) = &self.outbox {
             wake.notify_one();
@@ -57,11 +61,11 @@ impl RecordingWakes {
 /// Service starting and stopping LiveKit Egress recordings on live meetings.
 #[derive(Clone)]
 pub struct RecordingService {
-    pool: PgPool,
-    perm: Arc<dyn PermissionService>,
+    pub(super) pool: PgPool,
+    pub(super) perm: Arc<dyn PermissionService>,
     egress: Option<Arc<dyn EgressPlane>>,
     config: RecordingConfig,
-    wakes: RecordingWakes,
+    pub(super) wakes: RecordingWakes,
 }
 
 impl fmt::Debug for RecordingService {

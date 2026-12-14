@@ -617,6 +617,8 @@ impl MeetingService {
         };
         let token = media.issue_join_token(&room_name, &grant, now_secs)?;
         let expires_at = format_epoch_ms(token.expires_at_secs.saturating_mul(1_000));
+        let active_recording =
+            crate::queries::fetch_active_recording_for_meeting(&self.pool, meeting_id).await?;
 
         Ok(JoinMeetingResponse {
             token: token.token,
@@ -624,6 +626,7 @@ impl MeetingService {
             room_name,
             identity,
             expires_at,
+            active_recording,
         })
     }
 
