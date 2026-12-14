@@ -576,18 +576,81 @@ describe('MeetingChatPanel announcements', () => {
   });
 
   it('drops the last announcement when the host removes the reader', async () => {
+    const meeting = makeMeeting();
     const mocks = makeMocks();
-    const { view } = renderPanel({ meeting: makeMeeting(), mocks });
+    const { view } = renderPanel({ meeting, mocks });
     const region = view.container.querySelector('[aria-live="polite"]');
     const message = makeMsg({ seq: 1, body: 'private plan' });
     rerenderPanel(view, {
-      meeting: makeMeeting(),
+      meeting,
       mocks,
       chatOverrides: { messages: [message], lastLive: { message, at: 1001 } },
     });
     await waitFor(() => expect(region?.textContent).toBe(`${HOST.name}: private plan`));
-    rerenderPanel(view, { meeting: makeMeeting({ participants: participantWith('rejected') }), mocks });
+    rerenderPanel(view, { meeting: { ...meeting, participants: participantWith('rejected') }, mocks });
     await waitFor(() => expect(region?.textContent).toBe(''));
+  });
+
+  it('clears the announcement when lastLive becomes null and resets per user and meeting without moving focus', async () => {
+    const mocks = makeMocks();
+    const meetingA = makeMeeting();
+    const { view } = renderPanel({ meeting: meetingA, mocks });
+    const regionText = () => view.container.querySelector('[aria-live="polite"]')?.textContent;
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    box.focus();
+    expect(document.activeElement).toBe(box);
+
+    const msg1 = makeMsg({ seq: 1, body: 'meeting a news' });
+    rerenderPanel(view, {
+      meeting: meetingA,
+      mocks,
+      chatOverrides: { messages: [msg1], lastLive: { message: msg1, at: 1001 } },
+    });
+    await waitFor(() => expect(regionText()).toBe(`${HOST.name}: meeting a news`));
+
+    // lastLive becoming null while still readable clears the live region.
+    rerenderPanel(view, {
+      meeting: meetingA,
+      mocks,
+      chatOverrides: { messages: [msg1], lastLive: null },
+    });
+    await waitFor(() => expect(regionText()).toBe(''));
+
+    // Announce again, then switch meeting with an already-present lastLive: clears, does not read backlog, keeps focus.
+    const msg2 = makeMsg({ seq: 2, body: 'before switch' });
+    rerenderPanel(view, {
+      meeting: meetingA,
+      mocks,
+      chatOverrides: { messages: [msg2], lastLive: { message: msg2, at: 1002 } },
+    });
+    await waitFor(() => expect(regionText()).toBe(`${HOST.name}: before switch`));
+
+    const meetingB = makeMeeting();
+    const alreadyThere = makeMsg({ seq: 1, meetingId: meetingB.id, body: 'already in B' });
+    rerenderPanel(view, {
+      meeting: meetingB,
+      mocks,
+      chatOverrides: { messages: [alreadyThere], lastLive: { message: alreadyThere, at: 2001 } },
+    });
+    await waitFor(() => expect(regionText()).toBe(''));
+    expect(document.activeElement).toBe(screen.getByLabelText('Message'));
+
+    // Switching currentUserId on the same meeting also resets without reading an already-present lastLive.
+    const msg3 = makeMsg({ seq: 2, meetingId: meetingB.id, body: 'live in B' });
+    rerenderPanel(view, {
+      meeting: meetingB,
+      mocks,
+      chatOverrides: { messages: [msg3], lastLive: { message: msg3, at: 2002 } },
+    });
+    await waitFor(() => expect(regionText()).toBe(`${HOST.name}: live in B`));
+
+    rerenderPanel(view, {
+      meeting: meetingB,
+      currentUserId: HOST.id,
+      mocks,
+      chatOverrides: { messages: [msg3], lastLive: { message: msg3, at: 2002 } },
+    });
+    await waitFor(() => expect(regionText()).toBe(''));
   });
 });
 
