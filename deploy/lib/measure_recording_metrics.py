@@ -187,6 +187,40 @@ def parse_silencedetect(output: str) -> dict[str, Any]:
     return {"gap_count": len(durs), "max_gap_ms": max(durs) * 1000.0 if durs else 0.0}
 
 
+def compute_audio_timestamp_gaps(
+    audio_packets: list[tuple[float, float]],
+    video_start_s: float,
+    video_end_s: float,
+    min_gap_s: float = 0.1,
+) -> dict[str, Any]:
+    """Count leading, internal, and trailing audio PTS gaps of at least min_gap_s.
+
+    silencedetect only sees silent samples, so missing audio packets (audio that
+    starts late, ends early, or has a hole) must be counted from packet timestamps.
+    An empty packet list returns no gaps here; the caller reports it as an error.
+    """
+    if not audio_packets:
+        return {"gap_count": 0, "max_gap_ms": 0.0, "gaps_s": []}
+    packets = sorted((float(pts), float(dur)) for pts, dur in audio_packets)
+    gaps_s: list[float] = []
+    leading = packets[0][0] - video_start_s
+    if leading >= min_gap_s:
+        gaps_s.append(leading)
+    for (prev_pts, prev_dur), (next_pts, _next_dur) in zip(packets, packets[1:]):
+        gap = next_pts - (prev_pts + prev_dur)
+        if gap >= min_gap_s:
+            gaps_s.append(gap)
+    last_pts, last_dur = packets[-1]
+    trailing = video_end_s - (last_pts + last_dur)
+    if trailing >= min_gap_s:
+        gaps_s.append(trailing)
+    return {
+        "gap_count": len(gaps_s),
+        "max_gap_ms": max(gaps_s) * 1000.0 if gaps_s else 0.0,
+        "gaps_s": gaps_s,
+    }
+
+
 def analyze_mp4_file(mp4: str, fps: float) -> dict[str, Any]:
     """Run ffprobe + ffmpeg silencedetect + atom order check on a recorded MP4."""
     probe_fmt = subprocess.run(
@@ -218,22 +252,46 @@ def analyze_mp4_file(mp4: str, fps: float) -> dict[str, Any]:
     )
     has_audio = audio_probe.returncode == 0 and any(line.strip() for line in audio_probe.stdout.splitlines())
 
+    audio_pkt_proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", mp4],
+        capture_output=True, text=True, check=False,
+    )
+    audio_packets: list[tuple[float, float]] = []
+    if audio_pkt_proc.returncode == 0:
+        for line in audio_pkt_proc.stdout.splitlines():
+            fields = [f.strip() for f in line.strip().split(",") if f.strip()]
+            if len(fields) < 2 or fields[0] == "N/A" or fields[1] == "N/A":
+                continue
+            try:
+                audio_packets.append((float(fields[0]), float(fields[1])))
+            except ValueError:
+                continue
+    if pts_list:
+        video_start_s = min(pts_list)
+        video_end_s = max(pts_list)
+    else:
+        video_start_s = 0.0
+        video_end_s = duration_s
+
     sil_proc = subprocess.run(
         ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", mp4, "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
         capture_output=True, text=True, check=False,
     )
-    # No audio stream, or a failed silencedetect, is not "0 gaps": it must fail, never pass.
+    # No audio stream/packets, or a failed silencedetect, is not "0 gaps": it must fail, never pass.
     audio_error: str | None = None
     audio_gap_count: int | None = None
     audio_max_gap_ms: float | None = None
     if not has_audio:
         audio_error = "no audio stream"
+    elif not audio_packets:
+        audio_error = "no audio packets"
     elif sil_proc.returncode != 0:
         audio_error = "silencedetect failed"
     else:
         silence = parse_silencedetect(sil_proc.stderr + "\n" + sil_proc.stdout)
-        audio_gap_count = silence["gap_count"]
-        audio_max_gap_ms = silence["max_gap_ms"]
+        ts_gaps = compute_audio_timestamp_gaps(audio_packets, video_start_s, video_end_s)
+        audio_gap_count = silence["gap_count"] + ts_gaps["gap_count"]
+        audio_max_gap_ms = max(silence["max_gap_ms"], ts_gaps["max_gap_ms"])
     atoms = check_mp4_faststart(mp4)
 
     return {

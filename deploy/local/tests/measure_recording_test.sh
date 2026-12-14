@@ -725,12 +725,14 @@ with mp4.open("wb") as fh:
     write_box(fh, b"moov", 8)
     write_box(fh, b"mdat", 16)
 
-state = {"audio": "", "audio_rc": 0, "sil_rc": 0, "sil_err": ""}
+state = {"audio": "", "audio_rc": 0, "sil_rc": 0, "sil_err": "", "packets": ""}
 
 def fake_run(cmd, capture_output=True, text=True, check=False, **kwargs):
     joined = " ".join(cmd)
     if cmd[0] == "ffmpeg":
         return subprocess.CompletedProcess(cmd, state["sil_rc"], stdout="", stderr=state["sil_err"])
+    if "packet=pts_time" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout=state["packets"], stderr="")
     if "stream=codec_type" in joined:
         return subprocess.CompletedProcess(cmd, state["audio_rc"], stdout=state["audio"], stderr="")
     if "format=duration" in joined:
@@ -766,7 +768,7 @@ try:
     assert "| Audio gaps (>=100ms) | error: no audio stream | 0 | FAIL |" in md, md
 
     # Audio present but silencedetect fails: also FAIL, never 0 gaps.
-    state.update(audio="audio\n", audio_rc=0, sil_rc=1, sil_err="")
+    state.update(audio="audio\n", audio_rc=0, sil_rc=1, sil_err="", packets="0.0,0.05\n0.05,0.05\n")
     res = m.analyze_mp4_file(str(mp4), 20.0)
     assert res["audio_gap_count"] is None and res["audio_error"] == "silencedetect failed", res
     md, verdict = m.render_report(passing(
@@ -776,7 +778,7 @@ try:
     assert "error: silencedetect failed" in md and "| FAIL |" in md, md
 
     # Positive control: audio present, silencedetect ok, no gaps -> PASS.
-    state.update(audio="audio\n", audio_rc=0, sil_rc=0, sil_err="")
+    state.update(audio="audio\n", audio_rc=0, sil_rc=0, sil_err="", packets="0.0,0.05\n0.05,0.05\n")
     res = m.analyze_mp4_file(str(mp4), 20.0)
     assert res["audio_gap_count"] == 0 and res["audio_error"] is None, res
     md, verdict = m.render_report(passing(audio_gap_count=res["audio_gap_count"],
@@ -819,7 +821,7 @@ PYHELPER
 
   # shellcheck disable=SC2034 # the globals below are read by cleanup, which the eval defines
   run_cleanup() {
-    local code="$1"
+    local code="$1" stopped="${2:-0}" terminal="${3:-0}"
     : >"$order"
     out="$(
       (
@@ -828,7 +830,7 @@ PYHELPER
         HELPER_PY="$dir/helper.py"
         STOP_FILE="$dir/stop"; WORKDIR="$dir/work"; mkdir -p "$WORKDIR"
         BG_PIDS=(); CONTAINERS_CREATED=(); SAMPLER_PID=""
-        EGRESS_ID="EG_test"; EGRESS_STOPPED=0; LIVEKIT_URL="https://lk.example:8443"
+        EGRESS_ID="EG_test"; EGRESS_STOPPED="$stopped"; EGRESS_TERMINAL="$terminal"; LIVEKIT_URL="https://lk.example:8443"
         MODE="target"; KEEP_S3_OBJECT=0; S3_REGION="us-east-1"
         S3_ENDPOINT="https://s3.example:8444"; S3_BUCKET="bkt"; MP4_KEY="egress/measure/run.mp4"
         PREFIX="achilles-w3119-meas"; NET_NAME="net"; CA_ARGS=()
@@ -859,6 +861,128 @@ PYHELPER
   run_cleanup 204
   assert_eq "$rc" "0" "cleanup subshell exit with 204 delete"
   case "$out" in *"warning: S3 DELETE"*) fail "2xx S3 DELETE must not warn: $out" ;; esac
+
+  # Interrupted between stop-egress and wait-egress (STOPPED=1, TERMINAL=0): cleanup must
+  # still wait for a terminal state before the S3 DELETE, without stopping again.
+  rc=0
+  run_cleanup 204 1 0
+  assert_eq "$rc" "0" "cleanup subshell exit when interrupted during wait-egress"
+  stop_line="$(grep -n 'stop-egress' "$order" | head -n1 | cut -d: -f1)"
+  wait_line="$(grep -n 'wait-egress.*EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED' "$order" | head -n1 | cut -d: -f1)"
+  curl_line="$(grep -n 'curl .*DELETE' "$order" | head -n1 | cut -d: -f1)"
+  [ -z "$stop_line" ] || fail "cleanup must not stop again when EGRESS_STOPPED=1: $(cat "$order")"
+  [ -n "$wait_line" ] && [ -n "$curl_line" ] || fail "cleanup during wait-egress must still call wait-egress: $(cat "$order")"
+  if [ -n "$wait_line" ] && [ -n "$curl_line" ]; then
+    [ "$wait_line" -lt "$curl_line" ] || fail "wait-egress must run before S3 DELETE when TERMINAL=0: $(cat "$order")"
+  fi
+
+  # Egress already terminal (TERMINAL=1): no second wait is needed before the DELETE.
+  rc=0
+  run_cleanup 204 1 1
+  assert_eq "$rc" "0" "cleanup subshell exit when egress already terminal"
+  wait_line="$(grep -n 'wait-egress' "$order" | head -n1 | cut -d: -f1)"
+  curl_line="$(grep -n 'curl .*DELETE' "$order" | head -n1 | cut -d: -f1)"
+  [ -z "$wait_line" ] || fail "cleanup must not wait again when EGRESS_TERMINAL=1: $(cat "$order")"
+  [ -n "$curl_line" ] || fail "cleanup must still delete the S3 object when terminal: $(cat "$order")"
+}
+
+case_audio_timestamp_gaps() {
+  local rc=0
+  PYTHONPATH="$LIB_DIR" python3 -B - "$TMPDIR_TEST" <<'PY' || rc=$?
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import measure_recording_metrics as m
+
+tmp = Path(sys.argv[1])
+
+# Pure helper: truncated audio (ends at 4s in a 10s video) is one trailing gap.
+early_end = m.compute_audio_timestamp_gaps([(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (3.0, 1.0)], 0.0, 10.0)
+assert early_end["gap_count"] == 1, early_end
+assert abs(early_end["max_gap_ms"] - 6000.0) < 1e-6, early_end
+
+# Late-starting audio (first packet at 5s) is one leading gap.
+late_start = m.compute_audio_timestamp_gaps([(5.0, 1.0), (6.0, 1.0), (7.0, 1.0), (8.0, 1.0), (9.0, 1.0)], 0.0, 10.0)
+assert late_start["gap_count"] == 1, late_start
+assert abs(late_start["max_gap_ms"] - 5000.0) < 1e-6, late_start
+
+# A 2s hole between consecutive audio packets is one internal gap.
+hole = m.compute_audio_timestamp_gaps([(0.0, 1.0), (1.0, 1.0), (4.0, 1.0), (5.0, 1.0)], 0.0, 6.0)
+assert hole["gap_count"] == 1, hole
+assert abs(hole["max_gap_ms"] - 2000.0) < 1e-6, hole
+
+# Continuous audio covering the video span has no gaps.
+continuous = m.compute_audio_timestamp_gaps([(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (3.0, 1.0)], 0.0, 4.0)
+assert continuous == {"gap_count": 0, "max_gap_ms": 0.0, "gaps_s": []}, continuous
+
+# Sub-threshold holes (<100ms) do not count.
+tiny = m.compute_audio_timestamp_gaps([(0.0, 1.0), (1.05, 1.0)], 0.0, 2.05)
+assert tiny["gap_count"] == 0, tiny
+
+# analyze_mp4_file combines packet gaps with silencedetect: truncated audio fails
+# even when silencedetect reports no silent samples.
+mp4 = tmp / "ts-gaps.mp4"
+
+def write_box(fh, name, payload_len):
+    fh.write(struct.pack(">I4s", 8 + payload_len, name) + b"\x00" * payload_len)
+
+with mp4.open("wb") as fh:
+    write_box(fh, b"ftyp", 4)
+    write_box(fh, b"moov", 8)
+    write_box(fh, b"mdat", 16)
+
+state = {"packets": "0.0,1.0\n1.0,1.0\n2.0,1.0\n3.0,1.0\n"}
+
+def fake_run(cmd, capture_output=True, text=True, check=False, **kwargs):
+    joined = " ".join(cmd)
+    if cmd[0] == "ffmpeg":
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    if "packet=pts_time" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout=state["packets"], stderr="")
+    if "stream=codec_type" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="audio\n", stderr="")
+    if "format=duration" in joined:
+        fmt = {"duration": "10.0", "size": str(mp4.stat().st_size), "bit_rate": "1000000"}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"format": fmt}), stderr="")
+    if "best_effort_timestamp_time" in joined:
+        return subprocess.CompletedProcess(cmd, 0, stdout="0.0\n9.95\n", stderr="")
+    raise AssertionError(f"unexpected command: {cmd}")
+
+def passing(**overrides):
+    data = {
+        "packet_loss_pct": 0.1, "p95_jitter_ms": 12.0, "dropped_pct": 0.0, "dropped_frames": 0,
+        "actual_frames": 1200, "audio_gap_count": 0, "audio_max_gap_ms": 0.0,
+        "api_p50_ms": 5.0, "api_p95_ms": 15.0, "api_p99_ms": 42.0,
+        "peak_stack_gb": 2.8, "stack_mem_gb": 8, "swap_pages_delta": 0, "swap_used_delta_mb": 0.0,
+        "range_206": True, "backup_ok": True,
+    }
+    data.update(overrides)
+    return data
+
+orig_run = m.subprocess.run
+m.subprocess.run = fake_run
+try:
+    res = m.analyze_mp4_file(str(mp4), 20.0)
+    assert res["audio_error"] is None, res
+    assert res["audio_gap_count"] == 1, res
+    assert abs(res["audio_max_gap_ms"] - 5950.0) < 1e-6, res
+    md, verdict = m.render_report(passing(
+        audio_gap_count=res["audio_gap_count"], audio_max_gap_ms=res["audio_max_gap_ms"],
+        audio_error=res["audio_error"]))
+    assert verdict == "FAIL", md
+
+    # No audio packets at all: an error, never 0 gaps.
+    state["packets"] = ""
+    res = m.analyze_mp4_file(str(mp4), 20.0)
+    assert res["audio_gap_count"] is None and res["audio_max_gap_ms"] is None, res
+    assert res["audio_error"] == "no audio packets", res
+finally:
+    m.subprocess.run = orig_run
+PY
+  assert_eq "$rc" "0" "audio timestamp gaps counted"
 }
 
 run_case "help flag" case_help
@@ -878,6 +1002,7 @@ run_case "stream h264 loop over unix socket" case_stream_h264_loop
 run_case "api probe status and curl exit" case_api_probe_status
 run_case "audio absence fails" case_audio_stream_absence
 run_case "cleanup waits before s3 delete" case_cleanup_waits_before_s3_delete
+run_case "audio timestamp gaps" case_audio_timestamp_gaps
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]
