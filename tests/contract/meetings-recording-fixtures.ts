@@ -88,10 +88,12 @@ export interface FinishArgs {
  * Only this helper branches on the door: the rest of the suite must not know which one it runs on.
  */
 export async function finishRecording(target: ContractTarget, args: FinishArgs): Promise<void> {
-  if (target.name === "demo") {
-    throw new Error("finishRecording: the demo door has no Egress plane yet; the web lead fills this branch in");
-  }
   const bytes = args.bytes ?? mp4Bytes();
+  if (target.name === "demo") {
+    const { contractRecordings } = await import("../../apps/web/src/demo/transport.ts");
+    await contractRecordings.finishRecording({ ...args, bytes });
+    return;
+  }
   const key = recordingKey(args.orgId, args.recordingId);
   const rows = (await sql().unsafe("SELECT egress_id FROM meeting_recordings WHERE id = $1", [args.recordingId])) as { egress_id: string | null }[];
   const egressId = rows[0]?.egress_id;
@@ -116,9 +118,12 @@ export async function finishRecording(target: ContractTarget, args: FinishArgs):
   await send(target, body);
 }
 
-/** The blob id behind a ready recording, when the door lets the test know it (server only). */
+/** The blob id behind a ready recording, so tests can assert the general blob routes refuse it. */
 export async function recordingBlobId(target: ContractTarget, recordingId: string): Promise<string | null> {
-  if (target.name === "demo") return null;
+  if (target.name === "demo") {
+    const { contractRecordings } = await import("../../apps/web/src/demo/transport.ts");
+    return contractRecordings.recordingBlobId(recordingId);
+  }
   const rows = (await sql().unsafe("SELECT blob_id::text AS blob_id FROM meeting_recordings WHERE id = $1", [recordingId])) as { blob_id: string | null }[];
   return rows[0]?.blob_id ?? null;
 }
