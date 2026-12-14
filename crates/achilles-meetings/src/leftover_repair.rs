@@ -12,7 +12,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
-use crate::calendar_notice::{has_unfinished_notice, settle_on};
+use crate::calendar_notice::{SettleOutcome, has_unfinished_notice, settle_on};
 use crate::error::MeetingError;
 
 const REPAIR_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -240,26 +240,10 @@ async fn repair_one_leftover_meeting(
             last_attendee_ids: None,
         }),
     };
-    settle_on(&mut tx, reader, entry.org_id, &notice, false)
+    let outcome = settle_on(&mut tx, reader, entry.org_id, &notice, false)
         .await
         .map_err(|err| MeetingError::Internal(err.to_string()))?;
-
-    let post_row = sqlx::query(
-        "SELECT status, (cancelled_at IS NOT NULL) AS cancelled_stamp \
-         FROM meetings WHERE id = $1",
-    )
-    .bind(entry.meeting_id)
-    .fetch_optional(&mut *tx)
-    .await?;
     tx.commit().await?;
 
-    let changed = match post_row {
-        Some(row) => {
-            let post_status: String = row.try_get("status")?;
-            let post_stamp: bool = row.try_get("cancelled_stamp")?;
-            post_status != pre_status || post_stamp != pre_stamp
-        }
-        None => false,
-    };
-    Ok(changed)
+    Ok(outcome == SettleOutcome::EndedOrStamped)
 }
