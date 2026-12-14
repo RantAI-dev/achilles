@@ -5,6 +5,7 @@ import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meeting
 import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';
 import { NO_MEETING_CHAT_ACCESS, getMeetingChatAccess, type MeetingChatAccess } from './meetingChatAccess';
+import { getMeetingChatResetGen, subscribeMeetingChatReset } from './meetingChatLogCache';
 import {
   createMeetingChatSync,
   type AdmissionState,
@@ -106,6 +107,13 @@ export function useMeetingChat(
     [activeMeeting, currentUserId]
   );
 
+  // A store reset kills engines made before it, so a new generation must build a fresh engine.
+  const resetGen = useSyncExternalStore(
+    subscribeMeetingChatReset,
+    getMeetingChatResetGen,
+    getMeetingChatResetGen
+  );
+
   const sync = useMemo<MeetingChatSync | null>(() => {
     if (!meetingId) return null;
     return createMeetingChatSync({
@@ -119,7 +127,7 @@ export function useMeetingChat(
         void queryClient.invalidateQueries({ queryKey: meetingKeys.detail(epoch, meetingId) });
       },
     });
-  }, [ws, queryClient, epoch, meetingId, currentUserId]);
+  }, [ws, queryClient, epoch, meetingId, currentUserId, resetGen]);
 
   const latestMetaRef = useRef({ admissionState, sessionKey, detailSignature });
   latestMetaRef.current = { admissionState, sessionKey, detailSignature };
