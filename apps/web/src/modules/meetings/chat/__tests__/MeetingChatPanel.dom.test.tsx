@@ -226,6 +226,26 @@ describe('MeetingChatComposer', () => {
     renderPanel({ meeting });
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('keep this draft');
   });
+
+  it('two people in one tab have separate drafts', async () => {
+    const user = userEvent.setup();
+    const mocks = makeMocks();
+    const meeting = makeMeeting();
+    const { view } = renderPanel({ meeting, currentUserId: SELF.id, mocks });
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    await user.click(box);
+    await user.type(box, 'draft from self');
+    expect(box.value).toBe('draft from self');
+
+    rerenderPanel(view, { meeting, currentUserId: HOST.id, mocks });
+    const hostBox = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    expect(hostBox.value).toBe('');
+    await user.click(hostBox);
+    await user.type(hostBox, 'draft from host');
+
+    rerenderPanel(view, { meeting, currentUserId: SELF.id, mocks });
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('draft from self');
+  });
 });
 
 describe('MeetingChatList rendering', () => {

@@ -9,6 +9,11 @@ import {
 export const MEETING_CHAT_MAX_CHARS = 4000;
 export const MEETING_CHAT_COUNTER_FROM = 3800;
 
+/** Builds the per-user, per-meeting composer draft key shared by the composer and chat sync. */
+export function meetingDraftKey(userId: string, meetingId: string): string {
+  return `meeting:${userId}:${meetingId}`;
+}
+
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 // Strip C0/C1 control characters except tab (\u0009) and newline (\u000A).
 const DISALLOWED_CONTROL_CHARS_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
