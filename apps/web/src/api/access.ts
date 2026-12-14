@@ -21,6 +21,8 @@ export type FeatureKey =
   | 'calendar.settings'
   // Host controls for Meetings (W3-6w).
   | 'meetings.host'
+  // Meeting recording capture (W3-9w).
+  | 'meetings.recording'
   // Recurring events and their edit scopes (W3-3w), on the same door as `calendar`.
   | 'calendar.recurrence'
   // In-org calls from Chat: buttons, ring overlay and call dock.
