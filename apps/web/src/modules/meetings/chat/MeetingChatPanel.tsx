@@ -19,6 +19,8 @@ interface MeetingChatPanelProps {
   showToast: MeetingChatToast;
   /** Host only, while chat is off for everyone else. Turns chat back on. */
   onTurnOnChat?: () => void;
+  /** Reports whether the list sits at the bottom, for the read mark. */
+  onAtBottomChange?: (atBottom: boolean) => void;
 }
 
 /** The meeting Chat panel body: timeline, access notice, composer, and screen-reader announcements. */
@@ -30,6 +32,7 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
   getUserById,
   showToast,
   onTurnOnChat,
+  onAtBottomChange,
 }) => {
   const { access } = chat;
   const tz = resolveIanaTimeZone(timeZone);
@@ -113,6 +116,7 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
             getUserById={getUserById}
             showToast={showToast}
             lobbyEmpty={lobbyEmpty}
+            onAtBottomChange={onAtBottomChange}
           />
           {access.notice && (
             <div
