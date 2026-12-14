@@ -3,6 +3,7 @@ import { GripVertical, Maximize2, MessageSquare } from 'lucide-react';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import type { UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
+import { ConnectionQualityBadge } from '../meetings/stage/ConnectionQualityBadge';
 import { StageView } from '../meetings/stage/StageView';
 import { ControlButton } from '../meetings/stage/controls/ControlButton';
 import type { StageViewState } from '../meetings/stage/stageLayout';
@@ -120,6 +121,8 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
     },
   };
 
+  const ownQuality = snapshot.participants.find((p) => p.isLocal)?.connectionQuality;
+
   return (
     <section
       ref={cardRef}
@@ -163,6 +166,12 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
           />
         </div>
       </div>
+      {/* Your own tile is too short for its mark in here, so the window says it. */}
+      {ownQuality && (
+        <div className="px-3 pt-2">
+          <ConnectionQualityBadge quality={ownQuality} isLocal />
+        </div>
+      )}
       {bar.notice && (
         <p role="status" className="px-3 pt-2 text-xs text-zinc-300">
           {bar.notice}
