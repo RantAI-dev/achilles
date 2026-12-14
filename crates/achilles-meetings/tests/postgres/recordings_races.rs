@@ -485,8 +485,8 @@ async fn race_row_rebound_while_start_blocked_stops_answered_job_and_owner_row_k
         .unwrap();
 
     // 2. The answered id belongs to ANOTHER recording row (already finished, but still owning its
-    //    `egress_id`): that row owns the job, so nothing is stopped and the starting row keeps its
-    //    null id. The row is not active, so a second `start` is allowed.
+    //    `egress_id`): that row owns the job, so nothing is stopped and the starting row keeps
+    //    its own id, null or not. The row is not active, so a second `start` is allowed.
     let other_fix = setup_live_meeting(&db.pool, false).await;
     let owner_rec = create_recording_in_status(
         &db.pool,
@@ -504,41 +504,56 @@ async fn race_row_rebound_while_start_blocked_stops_answered_job_and_owner_row_k
         .await
         .unwrap();
 
-    let mut gate = fake.push_start_gate();
-    fake.push_start_answer(Ok(EgressJob {
-        egress_id: "EG_answered_2".to_owned(),
-        room_name: fix.room_name.clone(),
-        requested_key: None,
-        status: EgressStatus::Active,
-        file: None,
-    }));
-    let svc2 = rec_svc.clone();
-    let h2 = host_c.clone();
-    let start_task = tokio::spawn(async move { svc2.start(&h2, fix.meeting_id).await });
-    tokio::time::timeout(Duration::from_secs(10), gate.wait_entered())
-        .await
-        .expect("egress.start must reach the gate");
+    for own_id in [None, Some("EG_own_2")] {
+        let mut gate = fake.push_start_gate();
+        fake.push_start_answer(Ok(EgressJob {
+            egress_id: "EG_answered_2".to_owned(),
+            room_name: fix.room_name.clone(),
+            requested_key: None,
+            status: EgressStatus::Active,
+            file: None,
+        }));
+        let svc2 = rec_svc.clone();
+        let h2 = host_c.clone();
+        let start_task = tokio::spawn(async move { svc2.start(&h2, fix.meeting_id).await });
+        tokio::time::timeout(Duration::from_secs(10), gate.wait_entered())
+            .await
+            .expect("egress.start must reach the gate");
 
-    gate.release();
-    let started2 = start_task.await.unwrap().unwrap();
-    assert_eq!(started2.status, RecordingStatus::Starting);
-    assert_eq!(
-        egress_id_of(&db.pool, started2.id).await,
-        None,
-        "the row must not steal the other row's id"
-    );
-    assert_eq!(
-        egress_id_of(&db.pool, owner_rec).await.as_deref(),
-        Some("EG_answered_2")
-    );
-    assert_eq!(
-        fake.take_calls(),
-        vec![EgressCall::Start {
-            room: fix.room_name.clone(),
-            storage_key: storage_key_of(fix.org_id, started2.id),
-        }],
-        "a job owned by another row must not be stopped"
-    );
+        let rec2 = latest_recording_id(&db.pool, fix.meeting_id).await;
+        sqlx::query("UPDATE meeting_recordings SET egress_id = $2 WHERE id = $1")
+            .bind(rec2)
+            .bind(own_id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+
+        gate.release();
+        let started2 = start_task.await.unwrap().unwrap();
+        assert_eq!(started2.status, RecordingStatus::Starting);
+        assert_eq!(
+            egress_id_of(&db.pool, started2.id).await.as_deref(),
+            own_id,
+            "the row must not steal the other row's id"
+        );
+        assert_eq!(
+            egress_id_of(&db.pool, owner_rec).await.as_deref(),
+            Some("EG_answered_2")
+        );
+        assert_eq!(
+            fake.take_calls(),
+            vec![EgressCall::Start {
+                room: fix.room_name.clone(),
+                storage_key: storage_key_of(fix.org_id, started2.id),
+            }],
+            "a job owned by another row must not be stopped"
+        );
+        sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+            .bind(rec2)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
 
     db.finish().await;
 }

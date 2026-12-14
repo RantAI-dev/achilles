@@ -655,6 +655,13 @@ async fn reconcile_advisory_lock_skips_concurrent_pass_and_loop_wake_tick_shutdo
         .await
         .expect("loop must cancel hanging LiveKit call on shutdown")
         .unwrap();
+    let pass_lock_free: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('meeting_recordings_reconcile', 0))",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert!(pass_lock_free, "the pass lock is free once the loop ended");
     drop(lr_hang);
 
     db.finish().await;
