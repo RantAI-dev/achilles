@@ -506,4 +506,61 @@ describe('meetingChatRaces', () => {
     expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['msg-1', 'mine', 'behind']);
     sync.stop();
   });
+
+  it('retryable POST failure from before an access change fails its row without retrying by itself', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const manual = createManualTimers();
+    const post = deferred<MeetingMessage>();
+    const postBodies: string[] = [];
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req)) {
+          return { data: [makeMsg(1)], nextCursor: null } as T;
+        }
+        if (req.method === 'POST') {
+          const body = (req.body as { body: string }).body;
+          postBodies.push(body);
+          if (postBodies.length === 1) return post.promise as T;
+          return makeMsg(2, { senderId: SELF, body }) as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    let keySeq = 0;
+    const sync = makeSync(transport, ws, qc, {
+      newKey: () => `k-${++keySeq}`,
+      sendRetryDelaysMs: [500],
+      timers: manual.timers,
+    });
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+
+    sync.send('mine');
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    expect(postBodies).toEqual(['mine']);
+
+    // Access change bumps the generation the in-flight POST started under; its row stays.
+    sync.handleAdmissionChange('waiting');
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    post.reject(new ApiError({ status: 503, code: 'unavailable', message: 'busy' }));
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    await sync.idle();
+
+    expect(sync.getSnapshot().unsent).toEqual([
+      expect.objectContaining({
+        key: 'k-1',
+        status: 'failed',
+        canRetry: true,
+        reason: 'Meetings are not available right now.',
+      }),
+    ]);
+
+    if (manual.pending.some((t) => !t.cancelled)) await manual.fireNext();
+    await sync.idle();
+    expect(postBodies).toEqual(['mine']);
+    sync.stop();
+  });
 });
