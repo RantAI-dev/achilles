@@ -9,7 +9,7 @@ import { connected, create, event, join, type MeetingDetail, participant, read, 
 import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 
 const DETAIL_KEYS = [
-  "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "hostId", "id",
+  "activeRecording", "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "hostId", "id",
   "isChatEnabled", "isLobbyEnabled", "isLocked", "kind", "participants", "scheduleState", "startedAt", "status",
   "title", "updatedAt",
 ];
