@@ -1,13 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
 import type { UserProfile } from '../../../types/achilles';
 import { resolveIanaTimeZone } from '../../chat/state/messageGroups';
+import { MeetingChatAnnouncer } from './MeetingChatAnnouncer';
 import { MeetingChatComposer } from './MeetingChatComposer';
 import { MeetingChatList, type MeetingChatToast } from './MeetingChatList';
-import type { MeetingChatLiveMessage } from './meetingChatSync';
 import type { MeetingChat } from './useMeetingChat';
 
 interface MeetingChatPanelProps {
@@ -37,25 +37,6 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const focusedOnOpenRef = useRef(false);
-  const [announcement, setAnnouncement] = useState({ id: '', text: '' });
-  const lastLiveRef = useRef<MeetingChatLiveMessage | null>(chat.lastLive);
-
-  // Announce each new message from someone else once. Opening the panel seeds the ref with the
-  // latest live message, so the backlog is not read; older pages never touch lastLive.
-  useEffect(() => {
-    const live = chat.lastLive;
-    const prev = lastLiveRef.current;
-    lastLiveRef.current = live;
-    if (!live || live.message.id === prev?.message.id) return;
-    if (live.message.senderId === currentUserId) return;
-    const name = getUserById(live.message.senderId).name;
-    setAnnouncement({ id: live.message.id, text: `${name}: ${live.message.body}` });
-  }, [chat.lastLive, currentUserId, getUserById]);
-
-  // A removed person may not read the chat, so the last announcement goes with the list.
-  useEffect(() => {
-    if (!access.canRead) setAnnouncement({ id: '', text: '' });
-  }, [access.canRead]);
 
   // Opening by the bar button: keyboard-sized pointers go straight to the box, others to the panel.
   // Mount only, so a meeting switch with the panel open never steals focus either.
@@ -101,10 +82,13 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col overflow-hidden focus:outline-none"
     >
-      <div aria-live="polite" className="sr-only">
-        {/* Keyed by message, so the same text twice is a new node and is read again. */}
-        <span key={announcement.id}>{announcement.text}</span>
-      </div>
+      <MeetingChatAnnouncer
+        key={`${currentUserId}:${meeting.id}`}
+        lastLive={chat.lastLive}
+        canRead={access.canRead}
+        currentUserId={currentUserId}
+        getUserById={getUserById}
+      />
 
       {!access.canRead ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
