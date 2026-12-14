@@ -1094,6 +1094,346 @@ async fn active_recording_tracks_live_room_statuses_and_resets_across_sessions()
     db.finish().await;
 }
 
+/// Waits until some backend in this database blocks on `holder_pid`, polling
+/// `pg_stat_activity` until a deadline instead of sleeping a fixed time.
+async fn wait_for_blocked_on(pool: &PgPool, holder_pid: i32) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 \
+                 FROM pg_stat_activity \
+                 WHERE datname = current_database() \
+                   AND $1 = ANY(pg_blocking_pids(pid)) \
+             )",
+        )
+        .bind(holder_pid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for a backend to block on pid {holder_pid}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// Waits until some backend blocks on a backend that itself blocks on `holder_pid`.
+async fn wait_for_blocked_on_blocked(pool: &PgPool, holder_pid: i32) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 \
+                 FROM pg_stat_activity blocked \
+                 JOIN pg_stat_activity middle \
+                   ON middle.pid = ANY(pg_blocking_pids(blocked.pid)) \
+                 WHERE blocked.datname = current_database() \
+                   AND $1 = ANY(pg_blocking_pids(middle.pid)) \
+                   AND blocked.pid <> middle.pid \
+                   AND middle.pid <> $1 \
+             )",
+        )
+        .bind(holder_pid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for a backend to block on a backend blocked on pid {holder_pid}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// Store whose `insert_blob` runs the real insert inside the worker's finish transaction, then
+/// signals and waits, so a test can hold the finish transaction open after its blob exists.
+struct FinishGatedStore {
+    insert_gate: Mutex<Option<(oneshot::Sender<i32>, oneshot::Receiver<()>)>>,
+}
+
+impl RecordingBlobStore for FinishGatedStore {
+    fn verify<'a>(
+        &'a self,
+        _storage_key: &'a str,
+        _max_bytes: u64,
+    ) -> BoxFuture<'a, Result<VerifiedRecording, RecordingStoreError>> {
+        Box::pin(async move {
+            Ok(VerifiedRecording {
+                size_bytes: 2048,
+                sha256: [7_u8; 32],
+            })
+        })
+    }
+
+    fn insert_blob<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        blob: NewRecordingBlob<'a>,
+    ) -> BoxFuture<'a, Result<Uuid, RecordingStoreError>> {
+        Box::pin(async move {
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO blobs \
+                     (id, org_id, sha256, size, content_type, filename, status, storage_key, expires_at, uploaded_at) \
+                 VALUES ($1, $2, $3, $4, 'video/mp4', $5, 'ready', $6, now() + interval '1 day', now())",
+            )
+            .bind(id)
+            .bind(blob.org_id)
+            .bind(blob.verified.sha256.as_slice())
+            .bind(blob.verified.size_bytes)
+            .bind(blob.filename)
+            .bind(blob.storage_key)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| RecordingStoreError::Unavailable(e.to_string()))?;
+            // The blob row exists in this transaction but nothing is committed yet: the caller
+            // still holds the organizations, meetings and recording locks until commit.
+            let gate = self.insert_gate.lock().await.take();
+            if let Some((entered_tx, release_rx)) = gate {
+                let worker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .map_err(|e| RecordingStoreError::Unavailable(e.to_string()))?;
+                let _ = entered_tx.send(worker_pid);
+                let _ = release_rx.await;
+            }
+            Ok(id)
+        })
+    }
+
+    fn delete_object<'a>(
+        &'a self,
+        _storage_key: &'a str,
+    ) -> BoxFuture<'a, Result<(), RecordingStoreError>> {
+        Box::pin(async move { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn delete_waits_for_uncommitted_hash_finish_then_reclaims_exactly_its_blob() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
+
+    let proc_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    let storage_key: String =
+        sqlx::query_scalar("SELECT storage_key FROM meeting_recordings WHERE id = $1")
+            .bind(proc_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+
+    let (entered_tx, entered_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let deps = RecordingHashDeps {
+        pool: db.pool.clone(),
+        store: Arc::new(FinishGatedStore {
+            insert_gate: Mutex::new(Some((entered_tx, release_rx))),
+        }),
+        wake: Arc::new(Notify::new()),
+        outbox_wake: None,
+    };
+    let worker = tokio::spawn(async move { hash_once(&deps).await.unwrap() });
+    let worker_pid = entered_rx.await.unwrap();
+
+    // The finish transaction has inserted the blob but not committed: from here the row still
+    // reads `processing`.
+    let visible_status: String =
+        sqlx::query_scalar("SELECT status FROM meeting_recordings WHERE id = $1")
+            .bind(proc_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(visible_status, "processing");
+
+    let svc = make_recording_service(
+        db.pool.clone(),
+        None,
+        &default_recording_config(),
+        RecordingWakes::new(None),
+    );
+    let delete_svc = svc.clone();
+    let delete_caller = host_c.clone();
+    let meeting_id = fix.meeting_id;
+    let delete_handle =
+        tokio::spawn(async move { delete_svc.delete(&delete_caller, meeting_id, proc_id).await });
+    // Delete takes its locks in request order and waits on the meetings row lock the finish
+    // transaction already holds, before it can read (or lock) the recording row.
+    wait_for_blocked_on(&db.pool, worker_pid).await;
+
+    let _ = release_tx.send(());
+    assert_eq!(worker.await.unwrap(), HashOutcome::Ready);
+    delete_handle.await.unwrap().unwrap();
+
+    // The delete landed after the commit: row gone, reclaim scheduled for exactly the blob the
+    // finish inserted, and no orphan key left for its storage key.
+    let rows_left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM meeting_recordings WHERE id = $1")
+            .bind(proc_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows_left, 0);
+    let blob_id: Uuid = sqlx::query_scalar("SELECT id FROM blobs WHERE storage_key = $1")
+        .bind(&storage_key)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let reclaim_cnt: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2",
+    )
+    .bind(fix.org_id)
+    .bind(blob_id.hyphenated().to_string())
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(reclaim_cnt, 1);
+    let orphan_cnt: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM meeting_recording_orphan_keys WHERE storage_key = $1",
+    )
+    .bind(&storage_key)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(orphan_cnt, 0);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn delete_holding_its_locks_makes_hash_finish_wait_then_worker_completes() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
+
+    let proc_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    let storage_key: String =
+        sqlx::query_scalar("SELECT storage_key FROM meeting_recordings WHERE id = $1")
+            .bind(proc_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+
+    // Claim first: the worker holds its lease and waits inside the gated read, holding no locks.
+    let (entered_tx, entered_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let deps = RecordingHashDeps {
+        pool: db.pool.clone(),
+        store: Arc::new(GatedRecordingStore {
+            verify_gate: Mutex::new(Some((entered_tx, release_rx))),
+        }),
+        wake: Arc::new(Notify::new()),
+        outbox_wake: None,
+    };
+    let worker = tokio::spawn(async move { hash_once(&deps).await.unwrap() });
+    entered_rx.await.unwrap();
+
+    // Hold only the recording row lock, so the real delete takes its organizations and meetings
+    // locks and then waits for the recording lock held here.
+    let mut hold_tx = db.pool.begin().await.unwrap();
+    let hold_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *hold_tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM meeting_recordings WHERE id = $1 FOR UPDATE")
+        .bind(proc_id)
+        .execute(&mut *hold_tx)
+        .await
+        .unwrap();
+
+    let svc = make_recording_service(
+        db.pool.clone(),
+        None,
+        &default_recording_config(),
+        RecordingWakes::new(None),
+    );
+    let delete_svc = svc.clone();
+    let delete_caller = host_c.clone();
+    let meeting_id = fix.meeting_id;
+    let delete_handle =
+        tokio::spawn(async move { delete_svc.delete(&delete_caller, meeting_id, proc_id).await });
+    wait_for_blocked_on(&db.pool, hold_pid).await;
+
+    // Release the read: the worker's finish transaction now waits on the meetings lock the
+    // delete is holding, so it blocks on the delete backend, itself blocked on `hold_pid`.
+    let _ = release_tx.send(());
+    wait_for_blocked_on_blocked(&db.pool, hold_pid).await;
+
+    hold_tx.rollback().await.unwrap();
+
+    // The delete unblocks, still sees `processing`, answers 409 and releases its locks; only
+    // then can the finish commit.
+    assert_err_code(
+        delete_handle.await.unwrap().unwrap_err(),
+        ErrorCode::Conflict,
+        409,
+    );
+    assert_eq!(worker.await.unwrap(), HashOutcome::Ready);
+
+    // The row is `ready` with its blob linked, and nothing was scheduled or orphaned for it.
+    let (status, blob_id): (String, Option<Uuid>) =
+        sqlx::query_as("SELECT status, blob_id FROM meeting_recordings WHERE id = $1")
+            .bind(proc_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "ready");
+    let blob_id = blob_id.unwrap();
+    let linked_blobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM blobs WHERE id = $1 AND storage_key = $2")
+            .bind(blob_id)
+            .bind(&storage_key)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(linked_blobs, 1);
+    let reclaim_cnt: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2",
+    )
+    .bind(fix.org_id)
+    .bind(blob_id.hyphenated().to_string())
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(reclaim_cnt, 0);
+    let orphan_cnt: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM meeting_recording_orphan_keys WHERE storage_key = $1",
+    )
+    .bind(&storage_key)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(orphan_cnt, 0);
+
+    db.finish().await;
+}
+
 /// Cursor whose `ca` is `aaaa-aa-aaTaa:aa:aa.aaaaaaZ`: right shape, but PostgreSQL refuses the
 /// `timestamptz` cast, so both lists must answer 400 `invalid_request`, never 500.
 const BAD_CURSOR_TS: &str = "eyJ2IjoxLCJjYSI6ImFhYWEtYWEtYWFUYWE6YWE6YWEuYWFhYWFhWiIsImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIn0";
