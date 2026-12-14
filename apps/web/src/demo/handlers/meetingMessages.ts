@@ -6,7 +6,7 @@ import type { MeetingMessageRecord } from '../meetingsStore';
 import { type RequestContext, resolveCaller } from './auth';
 import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
 import { paginateMessagesBySeq, parseMessageListQuery, validateMessageBodyField } from './chatMessages';
-import { isPlainObject, parseChatJsonBody } from './chatShared';
+import { checkBodyLimit, isPlainObject, MAX_CHAT_BODY_BYTES, parseChatJsonBody } from './chatShared';
 import { requireMeetingForParticipant } from './meetings';
 
 const MEETING_MESSAGE_KEYS = new Set(['body']);
@@ -16,6 +16,9 @@ export async function handleSendMeetingMessage(ctx: RequestContext): Promise<Res
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
   const { caller } = auth;
+
+  const tooLarge = checkBodyLimit(ctx.init, MAX_CHAT_BODY_BYTES, ctx.requestId);
+  if (tooLarge) return tooLarge;
 
   const found = requireMeetingForParticipant(ctx, caller, ctx.params.id);
   if (!found.ok) return found.response;
