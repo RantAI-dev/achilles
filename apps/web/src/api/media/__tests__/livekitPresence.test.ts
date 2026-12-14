@@ -9,6 +9,7 @@ const RoomEvent = {
   Reconnected: 'reconnected',
   Disconnected: 'disconnected',
   ConnectionStateChanged: 'connectionStateChanged',
+  ConnectionQualityChanged: 'connectionQualityChanged',
   ParticipantConnected: 'participantConnected',
   ParticipantDisconnected: 'participantDisconnected',
   TrackPublished: 'trackPublished',
@@ -33,7 +34,16 @@ const ConnectionState = {
 
 const DisconnectReason = { CLIENT_INITIATED: 1, PARTICIPANT_REMOVED: 4, ROOM_DELETED: 5, SIGNAL_CLOSE: 9 } as const;
 
-const Track = { Source: { Camera: 'camera', Microphone: 'microphone', ScreenShare: 'screen_share' } } as const;
+const Track = {
+  Source: {
+    Camera: 'camera',
+    Microphone: 'microphone',
+    ScreenShare: 'screen_share',
+    ScreenShareAudio: 'screen_share_audio',
+  },
+} as const;
+
+const ParticipantKind = { STANDARD: 0, INGRESS: 1, EGRESS: 2, SIP: 3, AGENT: 4 } as const;
 
 class FakeParticipant {
   identity: string;
@@ -122,7 +132,15 @@ class FakeRoom {
   }
 }
 
-mock.module('livekit-client', () => ({ Room: FakeRoom, RoomEvent, Track, DisconnectReason, ConnectionState }));
+mock.module('livekit-client', () => ({
+  Room: FakeRoom,
+  RoomEvent,
+  Track,
+  DisconnectReason,
+  ConnectionState,
+  ParticipantKind,
+  AudioPresets: { musicStereo: { preset: 'musicStereo' } },
+}));
 
 const { createLiveKitAdapter } = await import('../livekitSession');
 
