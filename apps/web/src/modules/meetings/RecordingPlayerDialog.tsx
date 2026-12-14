@@ -226,8 +226,10 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         );
       }
     } finally {
-      if (renewAbortRef.current === controller) renewAbortRef.current = null;
-      renewingRef.current = false;
+      if (renewAbortRef.current === controller) {
+        renewAbortRef.current = null;
+        renewingRef.current = false;
+      }
     }
   }, []);
 
