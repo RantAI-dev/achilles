@@ -50,6 +50,7 @@ import {
   type UserAvailabilityResponse,
 } from '../clients/calendar';
 import { calKeys, useCalendarQueryClient } from './calendarKeys';
+import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
 
 // Reads. `calendar` backs events, free/busy, the room timeline and availability; `calendar.settings`
 // backs settings, holidays and rooms (apps/web/src/api/migratedModules.ts).
@@ -245,9 +246,20 @@ export function useCreateEvent() {
   );
 }
 
+// A moved or cancelled event changes a meeting's scheduleState, so its reads refresh too.
+function useInvalidateEventsAndMeetings() {
+  const invalidate = useInvalidate(EVENT_READS);
+  const meetingClient = useMeetingQueryClient();
+  const epoch = useSessionEpoch();
+  return async () => {
+    await invalidate();
+    await meetingClient.invalidateQueries({ queryKey: meetingKeys.all(epoch) });
+  };
+}
+
 export function usePatchEvent() {
   const transport = useFeatureTransport('calendar');
-  const invalidate = useInvalidate(EVENT_READS);
+  const invalidate = useInvalidateEventsAndMeetings();
   return useMutation(
     {
       mutationFn: ({ id, body }: { id: string; body: PatchEventRequest }) => patchEvent(transport, id, body),
@@ -320,7 +332,7 @@ export function useRemoveEventConference() {
 /** Cancels one event; `scope` (for a recurring series) picks the occurrences, see `CancelScope`. */
 export function useCancelEvent() {
   const transport = useFeatureTransport('calendar');
-  const invalidate = useInvalidate(EVENT_READS);
+  const invalidate = useInvalidateEventsAndMeetings();
   return useMutation(
     {
       mutationFn: ({ id, scope }: { id: string; scope?: CancelScope }) => cancelEvent(transport, id, scope),
