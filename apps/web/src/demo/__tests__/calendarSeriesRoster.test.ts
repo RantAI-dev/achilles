@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
-import { seriesEnded } from '../seriesEnded';
+import { MEETING_GRACE_MS, seriesEnded } from '../seriesEnded';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
@@ -468,8 +468,11 @@ describe('a meeting of one occurrence on the demo transport', () => {
     const res = await addOccurrence(s, s.alex, masterId, 1);
     expect(res.status).toBe(200);
     const ownRow = exceptionAt(s, masterId, 1)!;
-    // Standing with its own link: not ended, whatever the series bound says.
+    // Standing with its own link: open through 30 days after its own end, then closed.
+    const ownGraceEnd = at(1, 60) + MEETING_GRACE_MS;
     expect(ended(ownRow.id, at(30, 0))).toBe(false);
+    expect(ended(ownRow.id, ownGraceEnd - 1)).toBe(false);
+    expect(ended(ownRow.id, ownGraceEnd)).toBe(true);
 
     // No longer storing its own link: ended.
     const ownLink = { ...ownRow.conference! };

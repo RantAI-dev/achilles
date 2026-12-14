@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
-import { seriesEnded } from '../seriesEnded';
+import { MEETING_GRACE_MS, seriesEnded } from '../seriesEnded';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
@@ -108,10 +108,13 @@ describe('seriesEnded exact edges on the demo transport', () => {
     const master = await dailySeries(s, 'FREQ=DAILY;COUNT=3');
     await cancelThis(s, master.id, 2);
 
-    // The last occurrence ran 09:00-10:00 UTC on 2027-01-06.
+    // The last occurrence ran 09:00-10:00 UTC on 2027-01-06; it closes 30 days (720h) later.
     const lastEnd = at(2, 60);
+    const graceEnd = lastEnd + MEETING_GRACE_MS;
     expect(ended(s, master.id, lastEnd - 1)).toBe(false);
-    expect(ended(s, master.id, lastEnd)).toBe(true);
+    expect(ended(s, master.id, lastEnd)).toBe(false);
+    expect(ended(s, master.id, graceEnd - 1)).toBe(false);
+    expect(ended(s, master.id, graceEnd)).toBe(true);
   });
 
   test('case 2: an unbounded daily series has not ended ten years later', async () => {
@@ -127,21 +130,23 @@ describe('seriesEnded exact edges on the demo transport', () => {
     await moveThis(s, master.id, 2, '2027-01-08T12:00:00');
 
     // The rule's last end is 10:00 UTC on 2027-01-06; the moved occurrence ends
-    // 13:00 UTC on 2027-01-08.
-    const ruleEnd = at(2, 60);
-    const movedEnd = Date.parse('2027-01-08T13:00:00.000Z');
-    expect(ended(s, master.id, ruleEnd)).toBe(false);
-    expect(ended(s, master.id, movedEnd - 1)).toBe(false);
-    expect(ended(s, master.id, movedEnd)).toBe(true);
+    // 13:00 UTC on 2027-01-08. Grace closes 30 days after whichever end is later.
+    const ruleGraceEnd = at(2, 60) + MEETING_GRACE_MS;
+    const movedGraceEnd = Date.parse('2027-01-08T13:00:00.000Z') + MEETING_GRACE_MS;
+    expect(ended(s, master.id, ruleGraceEnd)).toBe(false);
+    expect(ended(s, master.id, movedGraceEnd - 1)).toBe(false);
+    expect(ended(s, master.id, movedGraceEnd)).toBe(true);
 
     const moved = [...s.store.calendar.events.values()].find(
       (e) => e.seriesId === master.id && e.cancelledAt === null,
     )!;
     moved.conference = { provider: 'zoom', url: 'https://zoom.example.test/j/123' };
-    expect(ended(s, master.id, ruleEnd)).toBe(true);
+    expect(ended(s, master.id, ruleGraceEnd - 1)).toBe(false);
+    expect(ended(s, master.id, ruleGraceEnd)).toBe(true);
 
     moved.conference = null;
-    expect(ended(s, master.id, ruleEnd)).toBe(true);
+    expect(ended(s, master.id, ruleGraceEnd - 1)).toBe(false);
+    expect(ended(s, master.id, ruleGraceEnd)).toBe(true);
   });
 
   // The edge is 2027-01-08T00:00:00.000Z: midnight two days after the last occurrence's
@@ -160,8 +165,11 @@ describe('seriesEnded exact edges on the demo transport', () => {
     expect(linked.status).toBe(200);
 
     const edge = Date.parse('2027-01-08T00:00:00.000Z');
+    const graceEdge = edge + MEETING_GRACE_MS;
     expect(ended(s, master.id, edge - 1)).toBe(false);
-    expect(ended(s, master.id, edge)).toBe(true);
+    expect(ended(s, master.id, edge)).toBe(false);
+    expect(ended(s, master.id, graceEdge - 1)).toBe(false);
+    expect(ended(s, master.id, graceEdge)).toBe(true);
   });
 
   test("case 5: another organization's id finds no row and answers true", async () => {

@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
+import { MEETING_GRACE_MS } from '../seriesEnded';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
@@ -490,10 +491,17 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     await expectJoin(s, s.jordan, meetingId, 200);
   });
 
-  test('an idle meeting is refused once its series is finished or its event row is gone', async () => {
+  test('an idle meeting is open inside 30 days and refused once expired or its event row is gone', async () => {
     const s = await setup();
     const finished = await dailySeries(s, 2);
+    const graceEnd = at(1, 60) + MEETING_GRACE_MS;
     s.setNow(at(2, 30));
+    await expectJoin(s, s.jordan, finished.meetingId, 200);
+    resetIdle(s, finished.meetingId);
+    s.setNow(graceEnd - 1);
+    await expectJoin(s, s.jordan, finished.meetingId, 200);
+    resetIdle(s, finished.meetingId);
+    s.setNow(graceEnd);
     await expectJoin(s, s.jordan, finished.meetingId, 409, 'meeting_ended');
 
     const s2 = await setup();
@@ -503,22 +511,30 @@ describe('a cancelled occurrence and a cancelled series on the demo transport', 
     await expectJoin(s2, s2.jordan, gone.meetingId, 409, 'meeting_ended');
   });
 
-  test('the series answer on a finished series outranks the lock', async () => {
+  test('the series answer on an expired series outranks the lock while grace still checks the lock', async () => {
     const s = await setup();
     const { meetingId } = await dailySeries(s, 3);
     meetingOf(s, meetingId).isLocked = true;
+    const graceEnd = at(2, 60) + MEETING_GRACE_MS;
     s.setNow(at(3, 30));
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_locked');
+    s.setNow(graceEnd);
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
   });
 
-  test('the series answer on a finished series outranks the lobby and moves nobody', async () => {
+  test('the series answer on an expired series outranks the lobby and moves nobody while grace reaches the lobby', async () => {
     const s = await setup();
     const { meetingId } = await dailySeries(s, 3);
     const meeting = meetingOf(s, meetingId);
     meeting.isLobbyEnabled = true;
     meeting.participants.find((p) => p.userId === JORDAN.id)!.admissionState = 'pending';
-    s.setNow(at(3, 30));
+    const graceEnd = at(2, 60) + MEETING_GRACE_MS;
+    s.setNow(graceEnd);
     await expectJoin(s, s.jordan, meetingId, 409, 'meeting_ended');
     expect(meeting.participants.find((p) => p.userId === JORDAN.id)!.admissionState).toBe('pending');
+
+    s.setNow(at(3, 30));
+    await expectJoin(s, s.jordan, meetingId, 409, 'meeting_not_admitted');
+    expect(meeting.participants.find((p) => p.userId === JORDAN.id)!.admissionState).toBe('waiting');
   });
 });
