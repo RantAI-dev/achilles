@@ -1091,6 +1091,60 @@ async fn active_recording_tracks_live_room_statuses_and_resets_across_sessions()
             .is_none()
     );
 
+    // A call whose `org_id` is set, with an active recording row in its current room, still
+    // answers null: only the `kind <> 'call'` condition in the lateral join suppresses it (the
+    // `r.org_id = m.org_id` condition can match once the call carries its host org).
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rec_ended)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let (call_org_id, call_room, call_session): (Uuid, String, i32) = sqlx::query_as(
+        "SELECT host_org_id, livekit_room_name, session_number FROM meetings WHERE id = $1",
+    )
+    .bind(cid)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE meetings SET org_id = $1 WHERE id = $2 AND org_id IS NULL")
+        .bind(call_org_id)
+        .bind(cid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let call_rec = create_recording_in_status(
+        &db.pool,
+        call_org_id,
+        cid,
+        call_session,
+        &call_room,
+        Some(fix.host_id),
+        RecordingStatus::Recording,
+    )
+    .await;
+    assert!(
+        fix.service
+            .get_meeting(&host_c, cid)
+            .await
+            .unwrap()
+            .meeting
+            .active_recording
+            .is_none()
+    );
+    assert!(
+        fix.service
+            .join_meeting(&host_c, cid)
+            .await
+            .unwrap()
+            .active_recording
+            .is_none()
+    );
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(call_rec)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
     db.finish().await;
 }
 
