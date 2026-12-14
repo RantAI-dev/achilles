@@ -882,6 +882,7 @@ expect_rc 0
 for n in $EG_NAMES; do [ "$(env_count "$n")" -eq 0 ] || fail "$n written when flag unset"; done
 [ "$(jq '.identities | length' "$T/etc/seaweedfs-s3.json")" = 1 ] || fail "seaweedfs-s3.json has >1 identity when flag unset"
 [ "$(lk_yaml '.redis // "absent"')" = "absent" ] || fail "livekit.yaml has redis when flag unset"
+[ "$(lk_yaml '.rtc | has("advertise_internal_ip")')" = false ] || fail "livekit.yaml has rtc.advertise_internal_ip when flag unset"
 cp "$T/etc/seaweedfs-s3.json" "$T/s3-off"
 cp "$T/etc/livekit.yaml" "$T/lk-off"
 printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=false\n' >>"$T/etc/staging.env"
@@ -965,6 +966,7 @@ lk_sec="$(env_val ACHILLES_LIVEKIT_API_SECRET)"
 
 [ "$(lk_yaml .redis.address)" = "valkey:6379" ] || fail "livekit.yaml redis.address wrong"
 [ "$(lk_yaml .redis.password)" = "$vk_pass" ] || fail "livekit.yaml redis.password wrong"
+[ "$(lk_yaml .rtc.advertise_internal_ip)" = true ] || fail "livekit.yaml rtc.advertise_internal_ip is $(lk_yaml .rtc.advertise_internal_ip), want true"
 
 printf '%s\n' "bind 0.0.0.0" "port 6379" "protected-mode yes" 'save ""' "appendonly no" "maxmemory 128mb" "maxmemory-policy noeviction" "requirepass $vk_pass" >"$T/want-valkey.conf"
 diff -u "$T/want-valkey.conf" "$T/etc/valkey.conf" || fail "valkey.conf contents mismatch"
@@ -1141,6 +1143,65 @@ expect_rc 0
 run install.sh --dry-run
 expect_rc 0
 grep -qE "valkey\.conf|egress\.yaml" "$T/out" && fail "clean flag-off dry-run mentioned valkey/egress: $(cat "$T/out")"
+teardown
+
+# --- smoke-livekit.sh --------------------------------------------------------------------------
+
+# The staging.env of setup() names host 10.9.8.7; livekit-log lines use it and the compose
+# address 10.203.71.11 from compose-config.json below.
+smoke_setup() {
+  setup "$1"
+  deployed "$C"
+  printf 'ACHILLES_LIVEKIT_API_KEY=testkey\nACHILLES_LIVEKIT_API_SECRET=testsecret\n' >>"$T/etc/staging.env"
+  : >"$FAKE_DIR/server-running"
+  printf '{"services":{"livekit":{"networks":{"achilles":{"ipv4_address":"10.203.71.11"}}}}}' >"$FAKE_DIR/compose-config.json"
+}
+# Two participant-active lines (publisher and subscriber) for the room the fake load test
+# records: $1 is the selected pair's address, $2 is "host" when the offered candidates include
+# the host address on 7882 (and the internal one), or "none" when they offer only the internal.
+lk_active_lines() {
+  local cand='"10.203.71.11:7882/udp"'
+  [ "$2" = host ] && cand='"10.9.8.7:7882/udp", "10.203.71.11:7882/udp"'
+  : >"$FAKE_DIR/livekit-log"
+  for who in publisher subscriber; do
+    printf 'ts=1 level=info participant active [local][selected:1] pair host %s:7882 remote peer "room": "@ROOM@" "%sCandidates": [%s]\n' \
+      "$1" "$who" "$cand" >>"$FAKE_DIR/livekit-log"
+  done
+}
+
+smoke_setup "smoke-livekit with egress off accepts the host address as selected"
+lk_active_lines 10.9.8.7 host
+run smoke-livekit.sh
+expect_rc 0
+teardown
+
+smoke_setup "smoke-livekit with egress off rejects the internal address as selected"
+lk_active_lines 10.203.71.11 host
+run smoke-livekit.sh
+expect_rc_nonzero
+grep -qF "did not select" "$T/out" || fail "no selected-address error in: $(tail -3 "$T/out")"
+teardown
+
+smoke_setup "smoke-livekit with egress on accepts the internal address when the host was offered"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+lk_active_lines 10.203.71.11 host
+run smoke-livekit.sh
+expect_rc 0
+teardown
+
+smoke_setup "smoke-livekit with egress on accepts the host address as selected"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+lk_active_lines 10.9.8.7 host
+run smoke-livekit.sh
+expect_rc 0
+teardown
+
+smoke_setup "smoke-livekit with egress on rejects the internal address when the host was not offered"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+lk_active_lines 10.203.71.11 none
+run smoke-livekit.sh
+expect_rc_nonzero
+grep -qF "was not offered" "$T/out" || fail "no offered-address error in: $(tail -3 "$T/out")"
 teardown
 
 # --- rollback.sh -----------------------------------------------------------------------------
