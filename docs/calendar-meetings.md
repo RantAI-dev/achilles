@@ -301,6 +301,10 @@ Rules:
   roster at the cancel no longer held leave the call. Running a notice twice, or an older one
   after a newer one, leaves the same meeting as the newest notice alone. A `not_stored` notice
   for a live, unlinked meeting writes nothing and schedules itself again in 60 seconds.
+- At start the server also looks for open scheduled meetings whose calendar event row no longer exists
+  in their org (ignoring any with a pending `not_stored` notice) and settles each as `event_cancelled`:
+  an idle meeting ends at once and a live one records `cancelled_at` and ends for good at its close. A
+  second start or a meeting whose event still exists changes nothing.
 - A join to a scheduled, calendar-backed meeting asks the calendar (`ConferenceSeries`) once,
   before its transaction, whether the series has ended: the event is cancelled, its bounded series
   is finished (a moved last occurrence counts, as its end can extend the stored series end)

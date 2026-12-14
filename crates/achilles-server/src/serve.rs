@@ -255,6 +255,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             Arc::clone(&notify),
         )
     });
+    let leftover_finder = meetings.leftover_meeting_finder();
+    let calendar_notice_reader = meetings.calendar_notice_reader();
     let router = build_app_with_meetings(
         state,
         org,
@@ -305,11 +307,18 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let recovery_handle = tokio::spawn(achilles_db::jobs::run_recovery(
         db.pool().clone(),
         job_registry,
-        notify,
+        Arc::clone(&notify),
         shutdown_tx.subscribe(),
     ));
     let session_repair_handle = tokio::spawn(achilles_meetings::run_session_repair(
         db.pool().clone(),
+        shutdown_tx.subscribe(),
+    ));
+    let leftover_repair_handle = tokio::spawn(achilles_meetings::run_leftover_repair(
+        db.pool().clone(),
+        leftover_finder,
+        calendar_notice_reader,
+        Some(notify),
         shutdown_tx.subscribe(),
     ));
 
@@ -336,14 +345,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 notify_consumer_handle,
                 sweeper_handle,
                 recovery_handle,
-                session_repair_handle
+                session_repair_handle,
+                leftover_repair_handle,
             );
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _, _, _) = tokio::join!(
+                let (server_res, (), _, _, _, _, _, _) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
@@ -351,6 +361,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     sweeper_handle,
                     recovery_handle,
                     session_repair_handle,
+                    leftover_repair_handle,
                 );
                 server_res
             };

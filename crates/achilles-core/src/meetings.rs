@@ -172,6 +172,24 @@ pub trait LinkedMeetingReader<C>: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<LinkedMeeting>, ConferenceError>>;
 }
 
+/// One open scheduled meeting whose calendar event row is missing in its organization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeftoverMeeting {
+    pub org_id: Uuid,
+    pub meeting_id: Uuid,
+    pub calendar_event_id: Uuid,
+}
+
+/// Finds open scheduled meetings whose `calendar_event_id` has no row in the same org,
+/// ordered by `(org_id, calendar_event_id)` for keyset pagination.
+pub trait LeftoverMeetingFinder: Send + Sync {
+    fn find_batch<'a>(
+        &'a self,
+        after: Option<(Uuid, Uuid)>,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<LeftoverMeeting>, ConferenceError>>;
+}
+
 /// Tells whether a meeting is still open (neither ended nor stamped cancelled),
 /// locking its row FOR SHARE on the caller's connection: the store guard a calendar
 /// write runs after provisioning and before it stores the link.
