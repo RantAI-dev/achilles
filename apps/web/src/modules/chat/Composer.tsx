@@ -6,6 +6,9 @@ import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { ComposerAddMenu } from './ComposerAddMenu';
 import { NewPollDialog } from './NewPollDialog';
+import { useIsPhone } from '../../lib/phone';
+import { cn } from '../../lib/cn';
+import { PHONE_GLASS } from './phoneRoom';
 import { formatFileSize } from './chatHelpers';
 import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
@@ -343,6 +346,7 @@ export const Composer: React.FC<ComposerProps> = ({
     });
   };
 
+  const isPhone = useIsPhone();
   const placeholder =
     placeholderOverride ??
     (threadRootId ? 'Reply in thread' : 'Message');
@@ -350,7 +354,7 @@ export const Composer: React.FC<ComposerProps> = ({
     mentionItems.length > 0 ? Math.max(0, Math.min(activeIndex, mentionItems.length - 1)) : -1;
 
   return (
-    <form ref={composerRef} onSubmit={handleSubmit} className="px-3 pb-3 md:px-6 md:pb-4">
+    <form ref={composerRef} onSubmit={handleSubmit} className="px-3 pb-3 md:px-6 md:pb-4 max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-10 max-md:bg-linear-to-t max-md:from-background max-md:from-40% max-md:to-transparent max-md:pt-3 max-md:pb-[max(env(safe-area-inset-bottom),12px)]">
       <div className="relative mx-auto w-full max-w-[860px]">
         <MentionPicker
           open={pickerOpen}
@@ -385,7 +389,7 @@ export const Composer: React.FC<ComposerProps> = ({
             onAttach={() => fileInputRef.current?.click()}
             onCreatePoll={() => setPollOpen(true)}
           />
-          <div className="min-w-0 flex-1 rounded-[22px] bg-muted p-1">
+          <div className={cn('min-w-0 flex-1 rounded-[22px] bg-muted p-1 max-md:rounded-[23px]', isPhone && PHONE_GLASS)}>
             {replyTarget && (
               <QuoteReplyBar target={replyTarget} onCancel={() => onCancelReply?.()} />
             )}

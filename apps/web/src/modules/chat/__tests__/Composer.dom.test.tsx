@@ -448,7 +448,11 @@ describe('Composer multi-line text', () => {
 
   it('keeps Enter as a new line on a touch device, where the button sends', async () => {
     const realMatchMedia = window.matchMedia;
-    window.matchMedia = ((query: string) => ({ matches: query.includes('coarse') })) as typeof window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('coarse'),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as typeof window.matchMedia;
     try {
       const user = userEvent.setup();
       const { sends, input } = mountPlain();
