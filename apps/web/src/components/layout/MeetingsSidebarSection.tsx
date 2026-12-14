@@ -9,7 +9,7 @@ import {
   setCreateDialogOpen,
   useMeetingsNav,
 } from '../../modules/meetings/state/meetingsNav';
-import { formatMeetingStatusLabel } from '../../modules/meetings/state/statusLabel';
+import { describeMeeting } from '../../modules/meetings/state/meetingPresentation';
 import { useAchilles } from '../../store/AchillesContext';
 
 export const MeetingsSidebarSection: React.FC = () => {
@@ -48,7 +48,8 @@ export const MeetingsSidebarSection: React.FC = () => {
         <div className="space-y-2">
           {meetings.map((m) => {
             const active = resolvedActiveId === m.id;
-            const badgeLabel = formatMeetingStatusLabel(m);
+            const presentation = describeMeeting(m);
+            const badgeLabel = presentation.label;
             return (
               <button
                 key={m.id}
@@ -63,9 +64,9 @@ export const MeetingsSidebarSection: React.FC = () => {
                 <div className="flex items-center justify-between gap-1 mb-1.5">
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      m.status === 'live'
+                      presentation.tone === 'live'
                         ? 'bg-rose-500/15 text-rose-800 dark:text-rose-300'
-                        : m.status === 'idle'
+                        : presentation.tone === 'upcoming'
                           ? 'bg-sky-500/15 text-sky-800 dark:text-sky-300'
                           : 'bg-muted text-muted-foreground'
                     }`}

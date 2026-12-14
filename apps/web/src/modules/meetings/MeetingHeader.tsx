@@ -3,7 +3,7 @@ import { ArrowLeft, Plus } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { Button } from '../../components/ui/button';
 import { setActiveMeetingId } from './state/meetingsNav';
-import { formatMeetingStatusLabel } from './state/statusLabel';
+import { describeMeeting } from './state/meetingPresentation';
 
 interface MeetingHeaderProps {
   meeting: MeetingDetail;
@@ -13,11 +13,12 @@ interface MeetingHeaderProps {
 
 /** The slim page header: the title, the status pill and New Meeting. Host actions live in the bar. */
 export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate, onNewMeeting }) => {
-  const statusLabel = formatMeetingStatusLabel(meeting);
+  const presentation = describeMeeting(meeting);
+  const statusLabel = presentation.label;
   const statusPillClass =
-    meeting.status === 'live'
+    presentation.tone === 'live'
       ? 'border-border bg-muted/40 text-rose-600 dark:text-rose-400'
-      : meeting.status === 'idle'
+      : presentation.tone === 'upcoming'
         ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
         : 'border-border bg-muted/40 text-muted-foreground';
 
