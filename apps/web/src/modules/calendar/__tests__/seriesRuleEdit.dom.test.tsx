@@ -174,6 +174,17 @@ describe('a changed rule saves what the dialog lists', () => {
     expect(await desk.starts()).toEqual([at('2026-12-07', '01:00'), at('2026-12-21', '01:00'), at('2027-01-04', '01:00')]);
   });
 
+  it('the full week grid opens a Jakarta series on its Monday for a Los Angeles viewer', async () => {
+    const desk = await demoDesk();
+    // Mondays 08:00 in Jakarta are Sundays 17:00 in Los Angeles; the end is Monday 4 January, included.
+    await desk.create({ startLocal: '2026-12-07T08:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60, rrule: 'FREQ=WEEKLY;UNTIL=20270104T010000Z' });
+    await desk.mount('2026-12-06', 'PST (GMT-8)', { full: true });
+    await openEdit(desk);
+    expect(weekday('Mon').getAttribute('aria-pressed')).toBe('true');
+    expect(weekday('Sun').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Repeat end date' }).textContent).toContain('Jan 4, 2027');
+  });
+
   it('cancelled occurrences stay cancelled after "all events" changes the count', async () => {
     const desk = await demoDesk();
     const master = await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));

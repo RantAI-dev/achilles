@@ -18,6 +18,7 @@ import { createDemoFetchWithStore } from '../../../demo/transport';
 import { getTimezoneIana, getWeekDates, type TimezoneId } from '../../../lib/schedule';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { useActingCaller } from '../../../store/useActingCaller';
+import { CalendarModule } from '../CalendarModule';
 import { calendarNowInZone } from '../calendarNow';
 import { buildViewWindow, eventOccursOnDate, mapEventResponseToView, type CalendarViewEvent } from '../calendarMappers';
 import { EventFormModal } from '../EventFormModal';
@@ -42,8 +43,8 @@ export interface Desk {
   sent: Sent[];
   call(method: string, path: string, body?: unknown): Promise<Response>;
   create(body: Record<string, unknown>): Promise<EventResponse>;
-  /** Mounts the Calendar on the week of `date`, in the viewer's zone. */
-  mount(date: string, zone?: TimezoneId): Promise<void>;
+  /** Mounts the Calendar on the week of `date`, in the viewer's zone; `full` mounts the real CalendarModule. */
+  mount(date: string, zone?: TimezoneId, options?: { full?: boolean }): Promise<void>;
   /** The start of every live row of the series created here, across about six months, in order. */
   starts(): Promise<string[]>;
   patches(): Sent[];
@@ -158,7 +159,7 @@ export async function demoDesk(): Promise<Desk> {
       check(res.status === 201, `create answered ${res.status}`);
       return (await res.json()) as EventResponse;
     },
-    mount: async (date, zone = UTC) => {
+    mount: async (date, zone = UTC, options) => {
       useCalendarUiStore.setState({
         selectedDate: date,
         viewMode: 'week',
@@ -185,7 +186,7 @@ export async function demoDesk(): Promise<Desk> {
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
           <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
             <TooltipProvider>
-              <SeriesEditHost />
+              {options?.full ? <CalendarModule /> : <SeriesEditHost />}
             </TooltipProvider>
           </SessionGate>
         </QueryClientProvider>
@@ -212,7 +213,8 @@ export async function demoDesk(): Promise<Desk> {
 
 function topDialog(): HTMLElement {
   const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
-  return dialogs[dialogs.length - 1] ?? document.body;
+  check(dialogs.length > 0, 'no dialog is open');
+  return dialogs[dialogs.length - 1];
 }
 
 /** Opens the Edit form of the nth occurrence shown in the mounted week, once its series has loaded. */
@@ -241,7 +243,9 @@ export async function setNumber(desk: Desk, label: string, value: number) {
 }
 
 export function weekday(name: string): HTMLElement {
-  return within(document.querySelector<HTMLElement>('[role="group"][aria-label="Repeat on weekdays"]')!).getByRole('button', { name });
+  const group = topDialog().querySelector<HTMLElement>('[role="group"][aria-label="Repeat on weekdays"]');
+  check(group !== null, 'no weekday group in the dialog');
+  return within(group!).getByRole('button', { name });
 }
 
 export async function pickDate(desk: Desk, control: string, day: RegExp) {
@@ -249,10 +253,12 @@ export async function pickDate(desk: Desk, control: string, day: RegExp) {
     topDialog().querySelector<HTMLElement>(`button[aria-label="${control}"]`) ??
     within(topDialog()).getByRole('button', { name: control });
   await desk.user.click(trigger);
-  await waitFor(() => check(document.querySelector('[role="grid"]') !== null, 'no calendar grid'));
-  const grid = document.querySelector<HTMLElement>('[role="grid"]')!;
+  await waitFor(() => check(topDialog().querySelector('[role="grid"]') !== null, 'no calendar grid in the date picker'));
+  const grid = topDialog().querySelector<HTMLElement>('[role="grid"]')!;
   const days = [...grid.querySelectorAll<HTMLButtonElement>('button[aria-label]')].filter((b) => day.test(b.getAttribute('aria-label') ?? ''));
+  check(days.length > 0, `no day matching ${day} in the date picker`);
   await desk.user.click(days[days.length - 1]);
+  await waitFor(() => check(topDialog().querySelector('[role="grid"]') === null, 'the date picker is still open'));
 }
 
 const SCOPES = { following: /This and following events/, all: /All events/ } as const;
@@ -260,8 +266,8 @@ const SCOPES = { following: /This and following events/, all: /All events/ } as 
 /** Presses Save, reads what the dialog lists under `scope`, saves that scope and waits for the PATCH. */
 export async function saveFor(desk: Desk, scope: keyof typeof SCOPES): Promise<{ dates: string[]; total: string; patch: Record<string, unknown> }> {
   await desk.user.click(within(topDialog()).getByText('Save Changes').closest('button')!);
-  await waitFor(() => check(document.querySelector('[role="group"][aria-label="Scope"]') !== null, 'no scope dialog'));
-  const group = document.querySelector<HTMLElement>('[role="group"][aria-label="Scope"]')!;
+  await waitFor(() => check(topDialog().querySelector('[role="group"][aria-label="Scope"]') !== null, 'no scope dialog'));
+  const group = topDialog().querySelector<HTMLElement>('[role="group"][aria-label="Scope"]')!;
   const button = await within(group).findByRole('button', { name: SCOPES[scope] });
   await waitFor(() => check(!(button as HTMLButtonElement).disabled, 'the scope is off'));
   const list = document.getElementById(button.getAttribute('aria-describedby') ?? '')!;
