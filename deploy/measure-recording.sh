@@ -79,15 +79,17 @@ Options:
                                 default: --livekit-url)
   --s3-endpoint <url>           Target S3 endpoint URL (required in target mode)
   --s3-bucket <name>            Target S3 bucket (required in target mode; the bucket Egress writes to)
-  --egress-s3-endpoint <url>    S3 endpoint in the Egress request (target mode; default: --s3-endpoint)
+  --egress-s3-endpoint <url>    S3 endpoint in the Egress request (target mode; giving it enables the
+                                S3 override; without it LiveKit uses its egress.yaml storage.s3)
   --ca-cert <path>              CA root certificate for https targets, e.g. staging Caddy root.crt
   --keep-s3-object              Target mode: keep egress/measure/<run-id>.mp4 in S3 (default: delete at exit)
   --api-url <url>               API /ready endpoint URL (optional; local mode spawns probe if omitted)
   --env-file <path>             Env file with LIVEKIT_API_KEY, LIVEKIT_API_SECRET, S3_ACCESS_KEY_ID,
                                 S3_SECRET_ACCESS_KEY (ACHILLES_* names also read). ACHILLES_EGRESS_S3_ACCESS_KEY_ID
-                                and ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY give the scoped Egress key. Without
-                                them and without --egress-s3-endpoint, the Egress request omits its S3
-                                override and LiveKit writes with its own storage.s3.
+                                and ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY give the scoped Egress key used only
+                                when --egress-s3-endpoint enables the S3 override. In target mode without
+                                --egress-s3-endpoint, the Egress request omits its S3 override and LiveKit
+                                writes with its own storage.s3 from egress.yaml.
   --no-room2                    Skip Room 2 second meeting load in final third of duration
   --no-backup                   Skip PostgreSQL dump+restore concurrency check at end
   --keep-mp4 <path>             Copy downloaded MP4 to <path> for manual inspection
@@ -229,8 +231,10 @@ load_env_file() {
 S3_REGION="${S3_REGION:-${ACHILLES_S3_REGION:-us-east-1}}"
 EGRESS_S3_AK="${ACHILLES_EGRESS_S3_ACCESS_KEY_ID:-}"
 EGRESS_S3_SK="${ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY:-}"
-# Target mode with no egress endpoint and no scoped key: LiveKit writes with its own storage.s3.
-if [ "$MODE" = "target" ] && [ -z "$EGRESS_S3_ENDPOINT" ] && [ -z "$EGRESS_S3_AK" ]; then
+# Target mode always omits the S3 override unless --egress-s3-endpoint was given explicitly:
+# staging egress.yaml already has the scoped key and internal endpoint, while the public
+# --s3-endpoint (Caddy, self-signed) would break Egress uploads.
+if [ "$MODE" = "target" ] && [ -z "$EGRESS_S3_ENDPOINT" ]; then
   OMIT_S3_OVERRIDE=1
 fi
 
@@ -264,7 +268,7 @@ EOF
 Target LiveKit:    $LIVEKIT_URL
 Target RTC URL:    ${LIVEKIT_RTC_URL:-$LIVEKIT_URL} (livekit-cli clients)
 Target S3:         ${S3_ENDPOINT}/${S3_BUCKET} (region: ${S3_REGION})
-Egress S3:         $(if [ "$OMIT_S3_OVERRIDE" -eq 1 ]; then echo "omitted (LiveKit uses its own storage.s3)"; else echo "${EGRESS_S3_ENDPOINT:-$S3_ENDPOINT} ($([ -n "$EGRESS_S3_AK" ] && echo scoped || echo admin) key)"; fi)
+Egress S3:         $(if [ "$OMIT_S3_OVERRIDE" -eq 1 ]; then echo "omitted (LiveKit uses egress.yaml storage.s3 via --omit-s3-override)"; else echo "${EGRESS_S3_ENDPOINT:-$S3_ENDPOINT} ($([ -n "$EGRESS_S3_AK" ] && echo scoped || echo admin) key)"; fi)
 CA certificate:    ${CA_CERT:-<system roots>}
 Keep S3 object:    $([ "$KEEP_S3_OBJECT" -eq 1 ] && echo yes || echo no)
 Target API:        ${API_URL:-<none>}
@@ -326,10 +330,19 @@ cleanup() {
   # A run that ends before its normal StopEgress still stops its Egress, so nothing keeps recording.
   if [ -n "$EGRESS_ID" ] && [ "$EGRESS_STOPPED" -eq 0 ] && [ -n "$LIVEKIT_URL" ]; then
     timeout 10 python3 -B "$HELPER_PY" stop-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" >/dev/null 2>&1 || true
+    # Egress may still be finalising the upload; deleting the object now could race it.
+    if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ]; then
+      timeout 15 python3 -B "$HELPER_PY" wait-egress --livekit-url "$LIVEKIT_URL" --egress-id "$EGRESS_ID" --states EGRESS_COMPLETE,EGRESS_FAILED,EGRESS_ABORTED --timeout 15 >/dev/null 2>&1 || true
+    fi
   fi
   if [ "$MODE" = "target" ] && [ "$KEEP_S3_OBJECT" -eq 0 ] && [ -n "$EGRESS_ID" ]; then
-    curl_s3_auth | timeout 30 curl -sS -o /dev/null -X DELETE --max-time 20 "${CA_ARGS[@]}" \
-      --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY}" >/dev/null 2>&1 || true
+    local del_code
+    del_code="$(curl_s3_auth | timeout 30 curl -sS -o /dev/null -w '%{http_code}' -X DELETE --max-time 20 "${CA_ARGS[@]}" \
+      --aws-sigv4 "aws:amz:${S3_REGION}:s3" -K - "${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY}" 2>/dev/null || true)"
+    case "$del_code" in
+      2*|404) ;;
+      *) log "warning: S3 DELETE ${S3_ENDPOINT%/}/${S3_BUCKET}/${MP4_KEY} returned HTTP ${del_code:-<curl error>}" ;;
+    esac
   fi
   for c in "${CONTAINERS_CREATED[@]}"; do docker rm -fv "$c" >/dev/null 2>&1 || true; done
   docker rm -fv "${PREFIX}-room1-load" "${PREFIX}-room1-screen" "${PREFIX}-room2-load" "${PREFIX}-restore-test" >/dev/null 2>&1 || true
