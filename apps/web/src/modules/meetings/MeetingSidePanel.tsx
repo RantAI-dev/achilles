@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Drawer } from 'vaul';
 import { X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { usePortalContainer } from '../../components/ui/portalContainer';
+import { cn } from '../../lib/cn';
 
-export type MeetingPanel = 'participants' | 'notes';
+export type MeetingPanel = 'participants' | 'notes' | 'chat';
 
 /**
  * The panel open before anyone chooses one: Participants, or Notes when the meeting has notes.
@@ -15,17 +16,42 @@ export function defaultMeetingPanel(wide: boolean, notesAvailable: boolean): Mee
   return notesAvailable ? 'notes' : 'participants';
 }
 
+const PANEL_TITLE: Record<MeetingPanel, string> = {
+  participants: 'Participants',
+  notes: 'Notes',
+  chat: 'Chat',
+};
+
+const CLOSE_LABEL: Record<MeetingPanel, string> = {
+  participants: 'Close participants',
+  notes: 'Close notes',
+  chat: 'Close chat',
+};
+
+/** Focuses the bar button that toggles `panel`, so closing a panel leaves focus where it started. */
+export function focusMeetingPanelButton(panel: MeetingPanel): void {
+  if (typeof document === 'undefined') return;
+  document
+    .querySelector<HTMLElement>(`[data-meeting-panel-button="${panel}"]`)
+    ?.focus({ preventScroll: true });
+}
+
 interface MeetingSidePanelContentProps {
   panel: MeetingPanel;
   onClose: () => void;
   participants: React.ReactNode;
   notes: React.ReactNode;
+  chat: React.ReactNode;
 }
 
-const PANEL_TITLE: Record<MeetingPanel, string> = { participants: 'Participants', notes: 'Notes' };
-
 /** Header with the panel's name and a close button, then the panel's body. */
-const MeetingSidePanelContent: React.FC<MeetingSidePanelContentProps> = ({ panel, onClose, participants, notes }) => (
+const MeetingSidePanelContent: React.FC<MeetingSidePanelContentProps> = ({
+  panel,
+  onClose,
+  participants,
+  notes,
+  chat,
+}) => (
   <>
     <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
       <h2 className="text-sm font-semibold text-foreground">{PANEL_TITLE[panel]}</h2>
@@ -33,13 +59,20 @@ const MeetingSidePanelContent: React.FC<MeetingSidePanelContentProps> = ({ panel
         type="button"
         variant="ghost"
         size="sm"
-        aria-label={panel === 'participants' ? 'Close participants' : 'Close notes'}
+        aria-label={CLOSE_LABEL[panel]}
         onClick={onClose}
       >
         <X aria-hidden="true" className="h-4 w-4" />
       </Button>
     </div>
-    <div className="min-h-0 flex-1 overflow-y-auto p-4">{panel === 'participants' ? participants : notes}</div>
+    {panel === 'chat' ? (
+      // Chat owns its scrolling: the list scrolls and the composer stays pinned at the bottom.
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chat}</div>
+    ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {panel === 'participants' ? participants : notes}
+      </div>
+    )}
   </>
 );
 
@@ -48,29 +81,95 @@ export interface MeetingSidePanelProps {
   onClose: () => void;
   participants: React.ReactNode;
   notes: React.ReactNode;
+  chat: React.ReactNode;
 }
 
 /** The desktop side column (1024 px and wider): a calm card column beside the stage. */
-export const MeetingSidePanel: React.FC<MeetingSidePanelProps> = (props) => (
-  <aside className="flex min-h-0 w-[360px] shrink-0 flex-col border-l border-border bg-card">
-    <MeetingSidePanelContent {...props} />
-  </aside>
-);
+export const MeetingSidePanel: React.FC<MeetingSidePanelProps> = (props) => {
+  const handleClose = () => {
+    props.onClose();
+    focusMeetingPanelButton(props.panel);
+  };
+  return (
+    <aside className="flex min-h-0 w-[360px] shrink-0 flex-col border-l border-border bg-card">
+      <MeetingSidePanelContent {...props} onClose={handleClose} />
+    </aside>
+  );
+};
+
+export interface MeetingSidePanelDrawerProps {
+  /** The open panel, or null while the sheet is closed (the drawer stays mounted either way). */
+  panel: MeetingPanel | null;
+  onClose: () => void;
+  participants: React.ReactNode;
+  notes: React.ReactNode;
+  chat: React.ReactNode;
+}
 
 /**
  * Below 1024 px the panel is a sheet from the bottom. It portals into the fullscreen element when
- * there is one, so it shows in fullscreen too.
+ * there is one, so it shows in fullscreen too. The drawer stays mounted with `open` controlled,
+ * as PhonePage does, so vaul runs the close focus return when the sheet goes away.
  */
-export const MeetingSidePanelDrawer: React.FC<MeetingSidePanelProps> = (props) => {
+export const MeetingSidePanelDrawer: React.FC<MeetingSidePanelDrawerProps> = (props) => {
   const container = usePortalContainer();
+  // The panel that was open, kept for the close animation and its focus return after `panel`
+  // has already flipped to null.
+  const lastPanelRef = useRef<MeetingPanel | null>(null);
+  useEffect(() => {
+    if (props.panel) lastPanelRef.current = props.panel;
+  }, [props.panel]);
+  const effectivePanel = props.panel ?? lastPanelRef.current;
+
   return (
-    <Drawer.Root open direction="bottom" onOpenChange={(open) => !open && props.onClose()}>
+    <Drawer.Root
+      open={props.panel !== null}
+      direction="bottom"
+      onOpenChange={(open) => !open && props.onClose()}
+    >
       <Drawer.Portal container={container ?? undefined}>
         <Drawer.Overlay className="fixed inset-0 z-50 bg-black/45" />
-        <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 flex max-h-[80%] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card text-foreground shadow-lg outline-none">
-          <Drawer.Title className="sr-only">{PANEL_TITLE[props.panel]}</Drawer.Title>
-          <Drawer.Description className="sr-only">Meeting side panel</Drawer.Description>
-          <MeetingSidePanelContent {...props} />
+        <Drawer.Content
+          tabIndex={-1}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            const content = event.currentTarget as HTMLElement | null;
+            if (!content) return;
+            const finePointer =
+              typeof window !== 'undefined' &&
+              typeof window.matchMedia === 'function' &&
+              window.matchMedia('(pointer: fine)').matches;
+            const composer =
+              finePointer && effectivePanel === 'chat'
+                ? content.querySelector<HTMLTextAreaElement>('[data-meeting-chat-composer]')
+                : null;
+            (composer ?? content).focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const panel = lastPanelRef.current;
+            if (panel) focusMeetingPanelButton(panel);
+          }}
+          className={cn(
+            'fixed inset-x-0 bottom-0 z-50 flex flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card text-foreground shadow-lg outline-none',
+            // Chat keeps a fixed height so the sheet does not jump with each message; vaul's own
+            // `fixed` option is avoided (it collapses the height and strands an inline height).
+            effectivePanel === 'chat' ? 'h-[80dvh]' : 'max-h-[80%]'
+          )}
+        >
+          {effectivePanel && (
+            <>
+              <Drawer.Title className="sr-only">{PANEL_TITLE[effectivePanel]}</Drawer.Title>
+              <Drawer.Description className="sr-only">Meeting side panel</Drawer.Description>
+              <MeetingSidePanelContent
+                panel={effectivePanel}
+                onClose={props.onClose}
+                participants={props.participants}
+                notes={props.notes}
+                chat={props.chat}
+              />
+            </>
+          )}
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

@@ -23,7 +23,9 @@ import type { MeetingHostActions } from './HostMenu';
 import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
 import { AddPeopleDialog } from './AddPeopleDialog';
-import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, type MeetingPanel } from './MeetingSidePanel';
+import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, focusMeetingPanelButton, type MeetingPanel } from './MeetingSidePanel';
+import { MeetingChatPanel } from './chat/MeetingChatPanel';
+import { useMeetingChat } from './chat/useMeetingChat';
 import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
 import { useMeetingAgendaDocId, useVisibleMeetingEvent } from './state/meetingAgenda';
@@ -77,6 +79,8 @@ export const MeetingsModule: React.FC = () => {
 
   const { data: meeting = initialDetail } = useMeetingDetail(resolvedId, { pollMs });
   const notes = useMeetingNotes(meeting?.id);
+  // The chat log lives for the open meeting even while its panel is closed; a call does nothing.
+  const chat = useMeetingChat(meeting, currentUser.id);
   const eventAgendaId = useMeetingAgendaDocId(meeting);
   const visibleEvent = useVisibleMeetingEvent(meeting);
 
@@ -99,7 +103,31 @@ export const MeetingsModule: React.FC = () => {
   const wide = useMediaQuery('(min-width: 1024px)');
   const [panelChoice, setPanelChoice] = useState<MeetingPanel | null | undefined>(undefined);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);
-  const panel = panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes));
+  const rawPanel =
+    panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes));
+  // A choice made on another meeting can be invalid here and counts as no choice: chat on a
+  // call, or notes on a meeting that has none. The stored choice itself is left alone.
+  const panel: MeetingPanel | null = !rawPanel
+    ? null
+    : rawPanel === 'chat' && meeting?.kind === 'call'
+      ? null
+      : rawPanel === 'notes' && !notes
+        ? null
+        : rawPanel;
+
+  // Escape closes the desktop panel and returns focus to its bar button. A menu or dialog open
+  // inside the stage owns Escape first.
+  useEffect(() => {
+    if (!panel || !wide) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (document.querySelector('[role="menu"], [role="dialog"]')) return;
+      setPanelChoice(null);
+      focusMeetingPanelButton(panel);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [panel, wide]);
   const stageView = useStageViewState();
 
   // The fullscreen element is the stage area (the stage, the bar and the side panel). It provides
@@ -270,11 +298,24 @@ export const MeetingsModule: React.FC = () => {
     />
   ) : null;
 
+  const chatNode =
+    meeting.kind !== 'call' ? (
+      <MeetingChatPanel
+        meeting={meeting}
+        chat={chat}
+        currentUserId={currentUser.id}
+        timeZone={currentUser.timezone}
+        getUserById={getUserById}
+        showToast={showToast}
+        onTurnOnChat={chat.access.showTurnOnChat ? hostActions.onToggleChat : undefined}
+      />
+    ) : null;
+
   const sidePanelProps = {
-    panel: panel ?? 'participants',
     onClose: () => setPanelChoice(null),
     participants: participantsNode,
     notes: notesNode,
+    chat: chatNode,
   };
 
   return (
@@ -321,8 +362,8 @@ export const MeetingsModule: React.FC = () => {
             </div>
           </div>
 
-          {panel && wide && <MeetingSidePanel {...sidePanelProps} />}
-          {panel && !wide && <MeetingSidePanelDrawer {...sidePanelProps} />}
+          {panel && wide && <MeetingSidePanel {...sidePanelProps} panel={panel} />}
+          {!wide && <MeetingSidePanelDrawer {...sidePanelProps} panel={panel} />}
           <StageAudio session={sessionState.session} />
         </PortalContainerContext.Provider>
       </div>
