@@ -311,7 +311,6 @@ LiveKit Egress (`livekit/egress`) and Valkey (`valkey/valkey`) are gated behind
 or `false`). Neither service publishes any port. Always set the flag inside `/etc/achilles-staging/staging.env`,
 never as a shell environment variable passed to `install.sh` (on a fresh host, run `install.sh` once
 first to create `staging.env`, then set the flag in `staging.env` and re-run `install.sh`).
-Egress stays off on staging until the web part is deployed.
 
 Turning Egress on also sets `rtc.advertise_internal_ip` in `livekit.yaml`, so LiveKit advertises
 its compose address (`10.203.71.11`) as well as the host address. Without it, the egress container
@@ -386,7 +385,8 @@ publisher and one subscriber join a new room through `wss://192.168.18.171:8443/
 Caddy's CA, and exchange video for 10 seconds. The script passes when the subscriber received the
 publisher's track with at least one packet, and LiveKit's log shows both clients on an advertised
 address (`192.168.18.171:7881` or `:7882`, or `10.203.71.11` on those ports when Egress is on,
-with the host address still offered to each client). The key and secret reach the CLI through a root-only env
+with both addresses offered to each client. The run then does not show that media flows over the host
+address). The key and secret reach the CLI through a root-only env
 file, never a command line. The clients run on the VM itself, so the smoke does not cross the
 `ACHILLES-STAGING` chain; `firewall.sh --check` covers the rules. LiveKit closes the room on its own
 about 20 seconds after the clients leave.

@@ -1159,24 +1159,30 @@ smoke_setup() {
 # Two participant-active lines (publisher and subscriber) for the room the fake load test
 # records: $1 is the selected pair's address, $2 is "host" when the offered candidates include
 # the host address on 7882 (and the internal one), or "none" when they offer only the internal.
+# lk_active_lines SELECTED OFFERED1 [OFFERED2]: one "participant active" line per client, in the
+# shape LiveKit v1.13.11 logs. OFFERED lists the local addresses that client was offered.
 lk_active_lines() {
-  local cand='"10.203.71.11:7882/udp"'
-  [ "$2" = host ] && cand='"10.9.8.7:7882/udp", "10.203.71.11:7882/udp"'
+  local offered ip mark cands
   : >"$FAKE_DIR/livekit-log"
-  for who in publisher subscriber; do
-    printf 'ts=1 level=info participant active [local][selected:1] pair host %s:7882 remote peer "room": "@ROOM@" "%sCandidates": [%s]\n' \
-      "$1" "$who" "$cand" >>"$FAKE_DIR/livekit-log"
+  for offered in "$2" "${3:-$2}"; do
+    cands=""
+    for ip in $offered; do
+      mark=""; [ "$ip" = "$1" ] && mark="[selected:1]"
+      cands="$cands\"[local]${mark}[trickle] udp4 host $ip:7882 (resolved: $ip:7882)\", "
+    done
+    printf 'INFO livekit participant active {"room": "@ROOM@", "subscriberCandidates": [%s"[remote][selected:1][trickle] udp host 10.9.8.7:44060"], "connectionType": "udp"}\n' \
+      "$cands" >>"$FAKE_DIR/livekit-log"
   done
 }
 
 smoke_setup "smoke-livekit with egress off accepts the host address as selected"
-lk_active_lines 10.9.8.7 host
+lk_active_lines 10.9.8.7 "10.203.71.11 10.9.8.7"
 run smoke-livekit.sh
 expect_rc 0
 teardown
 
 smoke_setup "smoke-livekit with egress off rejects the internal address as selected"
-lk_active_lines 10.203.71.11 host
+lk_active_lines 10.203.71.11 "10.203.71.11 10.9.8.7"
 run smoke-livekit.sh
 expect_rc_nonzero
 grep -qF "did not select" "$T/out" || fail "no selected-address error in: $(tail -3 "$T/out")"
@@ -1184,24 +1190,32 @@ teardown
 
 smoke_setup "smoke-livekit with egress on accepts the internal address when the host was offered"
 printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
-lk_active_lines 10.203.71.11 host
+lk_active_lines 10.203.71.11 "10.203.71.11 10.9.8.7"
 run smoke-livekit.sh
 expect_rc 0
 teardown
 
 smoke_setup "smoke-livekit with egress on accepts the host address as selected"
 printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
-lk_active_lines 10.9.8.7 host
+lk_active_lines 10.9.8.7 "10.203.71.11 10.9.8.7"
 run smoke-livekit.sh
 expect_rc 0
 teardown
 
-smoke_setup "smoke-livekit with egress on rejects the internal address when the host was not offered"
+smoke_setup "smoke-livekit with egress on rejects a run where one client was not offered the host address"
 printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
-lk_active_lines 10.203.71.11 none
+lk_active_lines 10.203.71.11 "10.203.71.11 10.9.8.7" 10.203.71.11
 run smoke-livekit.sh
 expect_rc_nonzero
 grep -qF "was not offered" "$T/out" || fail "no offered-address error in: $(tail -3 "$T/out")"
+teardown
+
+smoke_setup "smoke-livekit with egress on rejects a run where LiveKit does not offer its compose address"
+printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\n' >>"$T/etc/staging.env"
+lk_active_lines 10.9.8.7 10.9.8.7
+run smoke-livekit.sh
+expect_rc_nonzero
+grep -qF "was not offered LiveKit's address 10.203.71.11" "$T/out" || fail "no offered-address error in: $(tail -3 "$T/out")"
 teardown
 
 # --- rollback.sh -----------------------------------------------------------------------------
