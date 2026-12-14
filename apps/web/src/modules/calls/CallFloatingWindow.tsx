@@ -166,7 +166,7 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
           />
         </div>
       </div>
-      {/* Your own tile is too short for its mark in here, so the window says it. */}
+      {/* Your own tile shows no mark in here (it is often too short), so the window says it. */}
       {ownQuality && (
         <div className="px-3 pt-2">
           <ConnectionQualityBadge quality={ownQuality} isLocal />
