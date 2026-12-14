@@ -23,10 +23,6 @@ use uuid::Uuid;
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "shared FakeEgressPlane variants used by reconcile tests"
-)]
 pub enum EgressCall {
     Start { room: String, storage_key: String },
     Stop { egress_id: String },
@@ -73,10 +69,6 @@ pub struct FakeEgressPlane {
     next_seq: AtomicU64,
 }
 
-#[allow(
-    dead_code,
-    reason = "shared FakeEgressPlane methods used by reconcile tests"
-)]
 impl FakeEgressPlane {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())

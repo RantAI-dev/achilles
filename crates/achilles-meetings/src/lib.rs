@@ -61,7 +61,8 @@ pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 #[doc(hidden)]
 pub use recordings::for_test as recordings_for_test;
 pub use recordings::{
-    MeetingRecording, RecordingEndReason, RecordingService, RecordingStatus, RecordingWakes,
+    MeetingRecording, ReconcileReport, RecordingEndReason, RecordingReconcileDeps,
+    RecordingService, RecordingStatus, RecordingWakes, reconcile_once, run_recording_reconcile,
 };
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};

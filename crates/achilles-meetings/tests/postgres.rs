@@ -62,6 +62,10 @@ mod pg;
 mod recordings_access;
 #[path = "postgres/recordings_races.rs"]
 mod recordings_races;
+#[path = "postgres/recordings_reconcile.rs"]
+mod recordings_reconcile;
+#[path = "postgres/recordings_reconcile_ops.rs"]
+mod recordings_reconcile_ops;
 #[path = "postgres/recordings_state.rs"]
 mod recordings_state;
 #[path = "postgres/recordings_support.rs"]

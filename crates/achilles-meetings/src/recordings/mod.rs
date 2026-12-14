@@ -1,13 +1,18 @@
 //! Meeting recording domain types, state transitions, outbox events, and session access.
 
 mod access;
+mod decide;
 pub(crate) mod events;
 pub(crate) mod finish;
+mod reconcile;
 mod service;
 mod transitions;
 mod types;
 pub(crate) mod webhook;
 
+pub use reconcile::{
+    ReconcileReport, RecordingReconcileDeps, reconcile_once, run_recording_reconcile,
+};
 pub use service::{RecordingService, RecordingWakes};
 pub(crate) use transitions::stop_active_recording_in_tx;
 pub use types::{MeetingRecording, RecordingEndReason, RecordingStatus};
@@ -22,6 +27,7 @@ pub mod for_test {
     use crate::error::MeetingError;
 
     pub use super::access::ReadableRecording;
+    pub use super::reconcile::{ReconcileTimings, run_recording_reconcile_with_timings};
     pub use super::transitions::{
         LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow,
     };

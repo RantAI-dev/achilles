@@ -794,6 +794,8 @@ async fn revert_idle_after_create_failure(
         .execute(&mut *tx)
         .await?;
 
+        crate::recordings::stop_active_recording_in_tx(&mut tx, meeting_id).await?;
+
         cancel_job(
             &mut tx,
             host_org_id,
@@ -819,6 +821,8 @@ async fn revert_idle_after_create_failure(
     .bind(meeting_id)
     .execute(&mut *tx)
     .await?;
+
+    crate::recordings::stop_active_recording_in_tx(&mut tx, meeting_id).await?;
 
     cancel_job(
         &mut tx,
