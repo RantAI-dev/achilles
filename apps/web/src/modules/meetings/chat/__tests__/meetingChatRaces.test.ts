@@ -409,4 +409,46 @@ describe('meetingChatRaces', () => {
       ['k-new', true],
     ]);
   });
+
+  it('loadLatest ends a soft check waiting for its retry without another request or write', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const manual = createManualTimers();
+    let latestCalls = 0;
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (isLatestGet(req)) {
+          latestCalls += 1;
+          if (latestCalls === 1) return { data: [makeMsg(1)], nextCursor: null } as T;
+          if (latestCalls === 2) {
+            throw new ApiError({ status: 503, code: 'unavailable', message: 'busy' });
+          }
+          if (latestCalls === 3) {
+            return { data: [makeMsg(9, { sessionNumber: 2 })], nextCursor: null } as T;
+          }
+          return { data: [makeMsg(1)], nextCursor: null } as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    const sync = makeSync(transport, ws, qc, { timers: manual.timers });
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    expect(manual.pending.map((t) => t.ms)).toEqual([1000]);
+
+    await sync.loadLatest();
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([9]);
+    expect(latestCalls).toBe(3);
+
+    if (manual.pending.some((t) => !t.cancelled)) await manual.fireNext();
+    await sync.idle();
+    expect(latestCalls).toBe(3);
+    expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([9]);
+    expect(sync.getSnapshot().status).toBe('ready');
+    sync.stop();
+  });
 });
