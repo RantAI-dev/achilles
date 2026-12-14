@@ -459,15 +459,10 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
   }
 
   const total = blob.finalBytes.byteLength;
-  // The issued URL carries the disposition as a query parameter (as a presigned URL would);
-  // the token is the fallback for URLs minted without one.
-  const urlDisposition = parseRawQuery(ctx.rawQuery).values.get('response-content-disposition') ?? '';
-  const kind = urlDisposition.startsWith('inline')
-    ? 'inline'
-    : urlDisposition.startsWith('attachment')
-      ? 'attachment'
-      : (tokenRec.disposition ?? 'attachment');
-  const disposition = contentDisposition(blob.filename, kind);
+  // The token is authoritative: on the server the disposition is signed into the presigned URL,
+  // so editing `response-content-disposition` fails verification there. Never let the unverified
+  // query parameter override what was issued — general blobs (no token disposition) are attachment.
+  const disposition = contentDisposition(blob.filename, tokenRec.disposition ?? 'attachment');
   const rangeHeader = new Headers(ctx.init.headers).get('range');
   const range = rangeHeader ? parseByteRange(rangeHeader, total) : null;
   if (range === 'unsatisfiable') {
