@@ -3,9 +3,11 @@ import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useRoomArchived } from './ArchivedRoom';
 import { BUBBLE_ENTER_SELF_CLASS } from './MessageBubble';
+import { VoiceFrame } from './OutgoingVoiceBubble';
 import { QuoteBlock } from './QuoteBlock';
 import type { QuotedMessage } from '../../api/clients/chat';
 import type { PendingMessage } from './state/messageLog';
+import { sentVoice } from './state/voiceOutbox';
 import { hasPendingEntered, markPendingEntered } from './state/pendingEnter';
 
 interface PendingMessageBubbleProps {
@@ -27,8 +29,10 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
   const isFailed = pending.status === 'failed';
   // An archived room refuses the send again, so a failed message there has nothing to retry.
   const archived = useRoomArchived();
+  // It stood in the timeline while uploading, so it takes that bubble's place without an entrance.
+  const voice = pending.body ? undefined : sentVoice(pending.attachmentIds[0]);
   // Animates on the first mount for this client key only; a remount after a room switch stays still.
-  const [animateEnter] = useState(() => !hasPendingEntered(conversationId, pending.key));
+  const [animateEnter] = useState(() => !voice && !hasPendingEntered(conversationId, pending.key));
   useEffect(() => {
     markPendingEntered(conversationId, pending.key);
   }, [conversationId, pending.key]);
@@ -52,11 +56,13 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
         className={`${animateEnter ? BUBBLE_ENTER_SELF_CLASS : ''} max-w-[min(85%,520px)] lg:@min-[720px]/timeline:max-w-[min(calc(100%-11.5rem),520px)] rounded-2xl px-[13px] py-2 text-[14.5px] leading-[1.55] whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
           isFailed
             ? 'border border-rose-500/35 bg-rose-500/10 text-foreground'
-            : 'bg-bubble-own text-foreground opacity-75'
+            : voice
+              ? 'bg-bubble-own text-foreground px-[13px]'
+              : 'bg-bubble-own text-foreground opacity-75'
         }`}
       >
         {quoted && <QuoteBlock quoted={quoted} senderName={quotedSenderName} onJump={quotedJump} />}
-        {body}
+        {voice ? <VoiceFrame {...voice} busy={!isFailed} /> : body}
       </div>
 
       <div className="flex items-center gap-2 pr-0.5">

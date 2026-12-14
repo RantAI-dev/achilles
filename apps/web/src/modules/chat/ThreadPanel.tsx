@@ -23,6 +23,8 @@ import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 import { useGroupHandleLookup } from './state/useMentionGroups';
 import { PHONE_BAR_CLEAR, PHONE_COMPOSER_CLEAR, PHONE_JUMP } from './phoneRoom';
 import { PhoneRoomBar, PhoneRoomTitle } from './PhoneRoomBar';
+import { OutgoingVoices } from './OutgoingVoiceBubble';
+import { useVoiceOutbox } from './state/voiceOutbox';
 import { JumpToLatestButton } from './JumpToLatestButton';
 import { useTimelineScroll } from './useTimelineScroll';
 
@@ -188,13 +190,17 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     }
   }, [highlightId, replies, root]);
 
+  const outgoing = useVoiceOutbox(`${conversationId}:thread:${rootId ?? ''}`, (blobId) =>
+    replies.some((r) => r.attachments.some((a) => a.blobId === blobId))
+  );
+
   // The thread list pins to its newest reply the same way the main timeline does (W2-21).
   const threadScroll = useTimelineScroll({
     scopeKey: rootId ?? '',
     scrollRef: listRef,
     firstId: replies[0]?.id ?? null,
     lastId: replies[replies.length - 1]?.id ?? null,
-    pendingCount: 0,
+    pendingCount: outgoing.length,
     highlightActive:
       highlightId !== null &&
       (highlightId === rootId || replies.some((r) => r.id === highlightId)),
@@ -347,7 +353,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
 
               {loading && replies.length === 0 ? (
                 <AchillesLoader label="Loading replies…" className="py-6" />
-              ) : replies.length === 0 ? (
+              ) : replies.length === 0 && outgoing.length === 0 ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">
                   Start the discussion by replying below.
                 </p>
@@ -384,6 +390,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                       ))}
                     </div>
                   ))}
+                  <OutgoingVoices items={outgoing} />
                 </div>
               )}
             </>

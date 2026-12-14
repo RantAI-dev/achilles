@@ -14,6 +14,7 @@ import { pendingEnterElapsed } from './state/pendingEnter';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { ReactionBar } from './ReactionBar';
 import { ReadIndicator } from './ReadIndicator';
+import { sentVoice } from './state/voiceOutbox';
 import { readState } from './state/messageGroups';
 import { SystemMessageRow } from './SystemMessageRow';
 import { ThreadSummary } from './ThreadSummary';
@@ -110,7 +111,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [uncontrolledReceiptsOpen, setUncontrolledReceiptsOpen] = useState(false);
   // An own sent bubble that replaced its pending bubble carries on that bubble's enter animation.
   const [continuedEnterMs] = useState(() => (isSelf ? pendingEnterElapsed(message.id) : null));
-  const enters = animateEnter || continuedEnterMs !== null;
+  // A voice message recorded here already stood in the timeline while it was uploading.
+  const wasShown = isSelf && sentVoice(message.attachments[0]?.blobId) !== undefined;
+  const enters = !wasShown && (animateEnter || continuedEnterMs !== null);
 
   const messageKind = message.kind ?? 'text';
   const reactions = message.reactions ?? [];
