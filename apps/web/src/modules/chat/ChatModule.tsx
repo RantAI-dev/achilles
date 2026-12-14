@@ -20,7 +20,8 @@ import { RoomSidePanel } from './RoomSidePanel';
 import { useRoomBuzz } from './useRoomBuzz';
 import type { ComposerMentions } from './mentionBuzzTypes';
 import type { ChatMessage } from './mentionBuzzTypes';
-import type { QuotedMessage } from '../../api/clients/chat';
+import type { RoomActionsProps } from './RoomActions';
+import type { Conversation, QuotedMessage } from '../../api/clients/chat';
 import { useMentionCandidates } from './state/useBuzz';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
@@ -277,6 +278,20 @@ export const ChatModule: React.FC = () => {
     handleCloseRoom();
   };
 
+  const roomActionsFor = (conversation: Conversation): RoomActionsProps => ({
+    conversation,
+    usersById,
+    members,
+    membersLoaded: membersQuery.isSuccess,
+    currentUserId: currentUser.id,
+    onLeave: (transferTo) => chatActions.leave(conversation.id, transferTo),
+    canArchive,
+    onArchive: handleArchive,
+    onUnarchive: () => void handleUnarchive(),
+    canDissolve,
+    onDissolve: handleDissolve,
+  });
+
   const handleDialogOpenChange = (kind: 'group' | 'dm' | 'members', open: boolean) => {
     if (open) {
       if (kind === 'group') chatNav.openGroupDialog([]);
@@ -321,20 +336,10 @@ export const ChatModule: React.FC = () => {
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
             <div inert={roomCovered} className="flex flex-1 min-w-0 flex-col">
               <ConversationHeader
-                conversation={activeConversation}
-                usersById={usersById}
+                {...roomActionsFor(activeConversation)}
                 onBack={handleCloseRoom}
-                members={members}
-                membersLoaded={membersQuery.isSuccess}
-                currentUserId={currentUser.id}
-                onLeave={(transferTo) => chatActions.leave(activeConversation.id, transferTo)}
                 onOpenGroupInfo={handleToggleGroupInfo}
                 groupInfoOpen={groupInfoOpen}
-                canArchive={canArchive}
-                onArchive={handleArchive}
-                onUnarchive={() => void handleUnarchive()}
-                canDissolve={canDissolve}
-                onDissolve={handleDissolve}
               />
 
               <ArchivedRoomBanner
