@@ -374,7 +374,7 @@ export class MeetingsStore {
   emitRecordingChange(meetingId: string): void {
     const listeners = this.recordingListeners.get(meetingId);
     if (!listeners) return;
-    const isRecording = this.activeRecordingRecord(meetingId) !== undefined;
+    const isRecording = this.meetings.get(meetingId)?.status === 'live' && this.activeRecordingRecord(meetingId) !== undefined;
     for (const listener of [...listeners]) listener(isRecording);
   }
 

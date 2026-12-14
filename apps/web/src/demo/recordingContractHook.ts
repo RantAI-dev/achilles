@@ -41,11 +41,15 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 export function createRecordingContractHook(store: DemoStore): RecordingContractHook {
+  const finishing = new Set<string>();
   async function finishRecording(args: FinishRecordingArgs): Promise<void> {
+    if (finishing.has(args.recordingId)) return;
     const recording = store.meetings.findRecordingById(args.recordingId);
     if (!recording || recording.status === 'ready' || recording.status === 'failed') return;
     const meeting = store.meetings.meetings.get(recording.meetingId);
     if (!meeting) return;
+    // Synchronous add before any timer or await, so a concurrent duplicate cannot orphan a blob.
+    finishing.add(args.recordingId);
     const bytes = args.bytes ?? defaultMp4Bytes();
     const nowIso = store.meetings.nowIso();
     // Synchronous transition, so a poll straight after this call observes `processing`.
@@ -58,6 +62,7 @@ export function createRecordingContractHook(store: DemoStore): RecordingContract
 
     store.meetings.scheduleRecordingTimer(40, () => {
       void (async () => {
+        try {
         const current = store.meetings.findRecordingById(args.recordingId);
         const currentMeeting = current ? store.meetings.meetings.get(current.meetingId) : undefined;
         if (!current || !currentMeeting || current.status !== 'processing') return;
@@ -98,6 +103,9 @@ export function createRecordingContractHook(store: DemoStore): RecordingContract
         publishMeetingRecordingChanged(store, currentMeeting, current);
         publishMeetingRecordingReady(store, currentMeeting, current);
         store.meetings.emitRecordingChange(current.meetingId);
+        } finally {
+          finishing.delete(args.recordingId);
+        }
       })();
     });
   }

@@ -308,13 +308,16 @@ export async function handleStopRecording(ctx: RequestContext): Promise<Response
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
-  // Host and call guards precede the recording lookup, as on the server: a non-host on a call
-  // gets 403 and the host a 409, never a 404 for a recording id that cannot exist there.
-  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
-  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  // Server parity (service.rs stop): on a call the host check precedes the conflict and no
+  // recording lookup happens; on a non-call meeting the recording lookup (404) precedes host.
   const recordingId = parseUuid(ctx.params.recordingId ?? '')!;
+  if (meeting.kind === 'call') {
+    if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
+    return errorResponse('conflict', ctx.requestId);
+  }
   const recording = ctx.store.meetings.findRecording(meeting.id, recordingId);
   if (!recording) return errorResponse('not_found', ctx.requestId);
+  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
   if (recording.status === 'processing' || recording.status === 'ready' || recording.status === 'failed') {
     return errorResponse('recording_not_active', ctx.requestId);
   }
@@ -446,11 +449,15 @@ export function handleDeleteRecording(ctx: RequestContext): Response {
   const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
-  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
-  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  // Server parity (library.rs delete): same order as stop — call host/conflict first, else 404 then host.
   const recordingId = parseUuid(ctx.params.recordingId ?? '')!;
+  if (meeting.kind === 'call') {
+    if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
+    return errorResponse('conflict', ctx.requestId);
+  }
   const recording = ctx.store.meetings.findRecording(meeting.id, recordingId);
   if (!recording) return errorResponse('not_found', ctx.requestId);
+  if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
   if (
     recording.status === 'starting' ||
     recording.status === 'recording' ||
