@@ -1,0 +1,346 @@
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { MEDIA_TOPICS } from '../mediaSession';
+import { isRecorderParticipant } from '../livekitHelpers';
+
+const RoomEvent = {
+  Connected: 'connected',
+  Reconnecting: 'reconnecting',
+  SignalReconnecting: 'signalReconnecting',
+  Reconnected: 'reconnected',
+  Disconnected: 'disconnected',
+  ConnectionStateChanged: 'connectionStateChanged',
+  ParticipantConnected: 'participantConnected',
+  ParticipantDisconnected: 'participantDisconnected',
+  TrackPublished: 'trackPublished',
+  TrackSubscribed: 'trackSubscribed',
+  TrackUnpublished: 'trackUnpublished',
+  TrackUnsubscribed: 'trackUnsubscribed',
+  TrackMuted: 'trackMuted',
+  TrackUnmuted: 'trackUnmuted',
+  LocalTrackPublished: 'localTrackPublished',
+  LocalTrackUnpublished: 'localTrackUnpublished',
+  ActiveSpeakersChanged: 'activeSpeakersChanged',
+  DataReceived: 'dataReceived',
+  RecordingStatusChanged: 'recordingStatusChanged',
+} as const;
+
+const ConnectionState = {
+  Disconnected: 'disconnected',
+  Connecting: 'connecting',
+  Connected: 'connected',
+  Reconnecting: 'reconnecting',
+  SignalReconnecting: 'signalReconnecting',
+} as const;
+
+const DisconnectReason = {
+  CLIENT_INITIATED: 1,
+  PARTICIPANT_REMOVED: 4,
+  ROOM_DELETED: 5,
+  SIGNAL_CLOSE: 9,
+} as const;
+
+const ParticipantKind = {
+  STANDARD: 0,
+  INGRESS: 1,
+  EGRESS: 2,
+  SIP: 3,
+  AGENT: 4,
+} as const;
+
+const Track = {
+  Source: {
+    Camera: 'camera',
+    Microphone: 'microphone',
+    ScreenShare: 'screen_share',
+  },
+} as const;
+
+class FakeParticipant {
+  identity: string;
+  metadata?: string;
+  kind?: number;
+  permissions?: { hidden?: boolean };
+  isMicrophoneEnabled = false;
+  isCameraEnabled = false;
+  isScreenShareEnabled = false;
+  isSpeaking = false;
+
+  constructor(
+    identity: string,
+    opts?: { metadata?: string; kind?: number; permissions?: { hidden?: boolean } }
+  ) {
+    this.identity = identity;
+    this.metadata = opts?.metadata;
+    this.kind = opts?.kind;
+    this.permissions = opts?.permissions;
+  }
+
+  getTrackPublication() {
+    return undefined;
+  }
+}
+
+class FakeLocalParticipant extends FakeParticipant {
+  micCalls: boolean[] = [];
+  camCalls: boolean[] = [];
+  screenCalls: boolean[] = [];
+  publishedData: Array<{ payload: Uint8Array; options: Record<string, unknown> }> = [];
+  throwOnMicDisable = false;
+
+  async setMicrophoneEnabled(enabled: boolean): Promise<undefined> {
+    this.micCalls.push(enabled);
+    if (!enabled && this.throwOnMicDisable) {
+      throw new Error('mic disable failed');
+    }
+    this.isMicrophoneEnabled = enabled;
+    return undefined;
+  }
+
+  async setCameraEnabled(enabled: boolean): Promise<undefined> {
+    this.camCalls.push(enabled);
+    this.isCameraEnabled = enabled;
+    return undefined;
+  }
+
+  async setScreenShareEnabled(enabled: boolean): Promise<undefined> {
+    this.screenCalls.push(enabled);
+    this.isScreenShareEnabled = enabled;
+    return undefined;
+  }
+
+  async publishData(payload: Uint8Array, options: Record<string, unknown> = {}): Promise<void> {
+    this.publishedData.push({ payload, options });
+  }
+}
+
+class FakeRoom {
+  static lastInstance: FakeRoom | null = null;
+  static nextIsRecording = false;
+
+  state: string = ConnectionState.Disconnected;
+  isRecording = false;
+  activeSpeakers: FakeParticipant[] = [];
+  remoteParticipants = new Map<string, FakeParticipant>();
+  localParticipant = new FakeLocalParticipant('alex-morgan');
+  private handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  constructor(public options: Record<string, unknown>) {
+    FakeRoom.lastInstance = this;
+  }
+
+  on(event: string, fn: (...args: unknown[]) => void): this {
+    let set = this.handlers.get(event);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(event, set);
+    }
+    set.add(fn);
+    return this;
+  }
+
+  emit(event: string, ...args: unknown[]): void {
+    const set = this.handlers.get(event);
+    if (!set) return;
+    for (const fn of [...set]) {
+      fn(...args);
+    }
+  }
+
+  async connect(): Promise<void> {
+    this.isRecording = FakeRoom.nextIsRecording;
+    this.state = ConnectionState.Connected;
+  }
+
+  async disconnect(): Promise<void> {
+    this.state = ConnectionState.Disconnected;
+    this.emit(RoomEvent.Disconnected, DisconnectReason.CLIENT_INITIATED);
+  }
+}
+
+mock.module('livekit-client', () => ({
+  Room: FakeRoom,
+  RoomEvent,
+  Track,
+  DisconnectReason,
+  ConnectionState,
+  ParticipantKind,
+}));
+
+const { createLiveKitAdapter } = await import('../livekitSession');
+
+const baseOptions = {
+  serverUrl: 'wss://livekit.achilles.local',
+  token: 'jwt-token-1',
+  identity: 'alex-morgan',
+  userId: 'user-alex',
+  meetingId: 'meeting-1',
+  micOn: true,
+  cameraOn: true,
+};
+
+describe('isRecorderParticipant', () => {
+  it('detects EGRESS kind, hidden permission, and EG_ identity without matching standard users', () => {
+    expect(isRecorderParticipant({ ParticipantKind }, { identity: 'user-1', kind: 0 })).toBe(false);
+    expect(isRecorderParticipant({}, { identity: 'user-1' })).toBe(false);
+    expect(
+      isRecorderParticipant({ ParticipantKind }, { identity: 'rec-1', kind: ParticipantKind.EGRESS })
+    ).toBe(true);
+    expect(
+      isRecorderParticipant({ ParticipantKind }, { identity: 'hidden-1', permissions: { hidden: true } })
+    ).toBe(true);
+    expect(isRecorderParticipant({}, { identity: 'EG_abc123' })).toBe(true);
+  });
+});
+
+describe('livekitSession recording support', () => {
+  beforeEach(() => {
+    FakeRoom.lastInstance = null;
+    FakeRoom.nextIsRecording = false;
+  });
+
+  afterEach(() => {
+    FakeRoom.nextIsRecording = false;
+  });
+
+  it('filters recorder participants from snapshot, hand sync, and data messages', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+
+    await session.setHandRaised(true);
+    const beforeDataCount = room.localParticipant.publishedData.length;
+
+    const egressByKind = new FakeParticipant('recorder-1', { kind: ParticipantKind.EGRESS });
+    const egressHidden = new FakeParticipant('recorder-2', { permissions: { hidden: true } });
+    const egressPrefix = new FakeParticipant('EG_xyz');
+    const jordan = new FakeParticipant('jordan-lee', { metadata: JSON.stringify({ userId: 'user-jordan' }) });
+
+    for (const p of [egressByKind, egressHidden, egressPrefix, jordan]) {
+      room.remoteParticipants.set(p.identity, p);
+      room.emit(RoomEvent.ParticipantConnected, p);
+    }
+
+    const snap = session.getSnapshot();
+    expect(snap.participants.map((p) => p.identity)).toEqual(['alex-morgan', 'jordan-lee']);
+
+    // Hand state was re-sent only to Jordan, never to any recorder identity.
+    const handDirects = room.localParticipant.publishedData
+      .slice(beforeDataCount)
+      .filter((d) => d.options.topic === MEDIA_TOPICS.hand);
+    expect(handDirects).toHaveLength(1);
+    expect(handDirects[0].options.destinationIdentities).toEqual(['jordan-lee']);
+
+    // DataReceived from a recorder identity is ignored cleanly.
+    const encoder = new TextEncoder();
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode(JSON.stringify({ reaction: '👍' })),
+      egressPrefix,
+      undefined,
+      MEDIA_TOPICS.reaction
+    );
+    expect(session.getSnapshot().reactions).toHaveLength(0);
+
+    room.emit(RoomEvent.ParticipantDisconnected, egressByKind);
+    expect(session.getSnapshot().participants.map((p) => p.identity)).toEqual([
+      'alex-morgan',
+      'jordan-lee',
+    ]);
+
+    await session.leave();
+  });
+
+  it('skips setMicrophoneEnabled and setCameraEnabled on connect when suppressAutoPublishIfRecording and room.isRecording', async () => {
+    FakeRoom.nextIsRecording = true;
+    const session = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+    });
+    const room = FakeRoom.lastInstance!;
+
+    expect(room.localParticipant.micCalls).toEqual([]);
+    expect(room.localParticipant.camCalls).toEqual([]);
+    expect(session.getSnapshot().isRecording).toBe(true);
+    expect(session.getSnapshot().reconnectEpoch).toBe(0);
+    expect(session.getSnapshot().participants[0]).toMatchObject({
+      isLocal: true,
+      micOn: false,
+      cameraOn: false,
+    });
+
+    // Server TrackMuted while suppressed must not falsely set mutedByHost.
+    room.emit(
+      RoomEvent.TrackMuted,
+      { source: Track.Source.Microphone, isMuted: true },
+      room.localParticipant
+    );
+    expect(session.getSnapshot().mutedByHost).toBe(false);
+
+    await session.leave();
+  });
+
+  it('tracks RecordingStatusChanged in snapshot', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    expect(session.getSnapshot().isRecording).toBe(false);
+
+    room.isRecording = true;
+    room.emit(RoomEvent.RecordingStatusChanged, true);
+    expect(session.getSnapshot().isRecording).toBe(true);
+
+    room.isRecording = false;
+    room.emit(RoomEvent.RecordingStatusChanged, false);
+    expect(session.getSnapshot().isRecording).toBe(false);
+
+    await session.leave();
+  });
+
+  it('disables mic, camera, and screen share on Reconnected into unconsented recording before bumping reconnectEpoch', async () => {
+    let consented = false;
+    const session = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+      isRecordingConsented: () => consented,
+    });
+    const room = FakeRoom.lastInstance!;
+    await session.setScreenShare(true);
+    room.localParticipant.micCalls.length = 0;
+    room.localParticipant.camCalls.length = 0;
+    room.localParticipant.screenCalls.length = 0;
+
+    // Even if mic disable rejects, camera and screen share must still be disabled.
+    room.localParticipant.throwOnMicDisable = true;
+
+    const epochsSeenOnDisable: number[] = [];
+    const origSetCam = room.localParticipant.setCameraEnabled.bind(room.localParticipant);
+    room.localParticipant.setCameraEnabled = async (enabled: boolean) => {
+      epochsSeenOnDisable.push(session.getSnapshot().reconnectEpoch ?? -1);
+      return origSetCam(enabled);
+    };
+
+    room.isRecording = true;
+    room.emit(RoomEvent.Reconnected);
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(room.localParticipant.micCalls).toEqual([false]);
+    expect(room.localParticipant.camCalls).toEqual([false]);
+    expect(room.localParticipant.screenCalls).toEqual([false]);
+    expect(epochsSeenOnDisable).toEqual([0]);
+    expect(session.getSnapshot().isRecording).toBe(true);
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+    expect(session.getSnapshot().mutedByHost).toBe(false);
+
+    // When consented, Reconnected leaves tracks untouched and increments reconnectEpoch.
+    consented = true;
+    await session.setMicrophone(true);
+    room.localParticipant.micCalls.length = 0;
+    room.localParticipant.camCalls.length = 0;
+    room.localParticipant.screenCalls.length = 0;
+    room.emit(RoomEvent.Reconnected);
+    expect(room.localParticipant.micCalls).toEqual([]);
+    expect(room.localParticipant.camCalls).toEqual([]);
+    expect(room.localParticipant.screenCalls).toEqual([]);
+    expect(session.getSnapshot().reconnectEpoch).toBe(2);
+
+    await session.leave();
+  });
+});
