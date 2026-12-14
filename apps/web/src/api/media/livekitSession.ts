@@ -25,6 +25,7 @@ import {
   type MeetingReaction,
 } from './mediaSession';
 import { createConnectionQualityTracker } from './connectionQuality';
+import { disconnectOnPageHide } from './pageLeave';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { createPresenceHints } from './roomPresence';
 
@@ -39,7 +40,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
   return {
     async connect(options): Promise<MediaSession> {
       const lk = await import('livekit-client');
-      const room = new lk.Room({ adaptiveStream: true, dynacast: true });
+      const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false });
+      let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();
       const handRaisedByIdentity = new Set<string>();
@@ -227,6 +229,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.Disconnected, (reason) => {
+        stopPageLeave();
         sawReconnecting = false;
         // Disconnected state first (clear, not dispose: the room may connect again), so clearing emits no still-connected snapshot.
         connection = 'disconnected';
@@ -347,6 +350,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       );
 
       await room.connect(options.serverUrl, options.token);
+      stopPageLeave = disconnectOnPageHide(room);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
       isRecording = Boolean(room.isRecording);
 

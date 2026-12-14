@@ -257,7 +257,7 @@ describe('createLiveKitAdapter', () => {
     const session = await adapter.connect(baseOptions);
     const room = FakeRoom.lastInstance!;
 
-    expect(room.options).toEqual({ adaptiveStream: true, dynacast: true });
+    expect(room.options).toEqual({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false });
     expect(room.connectCalls).toEqual([
       { serverUrl: baseOptions.serverUrl, token: baseOptions.token },
     ]);
