@@ -4,7 +4,7 @@
 // it) until each person removes it, while free/busy, availability, room holds and reminders
 // keep ignoring it. A live meeting of a cancelled event runs on (meetingCancelLive.test.ts).
 // PATCH and RSVP on a cancelled event stay 409.
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { fireDueReminders } from '../calendarReminders';
 import calendarFixture from '../fixtures/calendar.json';
 import orgFixture from '../fixtures/org.json';
@@ -90,6 +90,10 @@ function setup() {
 }
 
 describe('cancelled events on the demo transport', () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+
   test('a cancelled single shows cancelledBy to organizer and attendees until each removes it', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, ALEX.email);
@@ -548,6 +552,8 @@ describe('cancelled events on the demo transport', () => {
   });
 
   test('user availability ignores a cancelled single, series and occurrence at now', async () => {
+    // A Wednesday: the demo's own weekly Monday meeting would keep this person busy.
+    setSystemTime(new Date('2038-01-06T12:00:00.000Z'));
     const { fetch } = setup();
     const alex = await login(fetch, ALEX.email);
     const status = async (): Promise<string> => {
