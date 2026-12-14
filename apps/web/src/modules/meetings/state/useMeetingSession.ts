@@ -266,6 +266,8 @@ export function useMeetingSession(
         resolveParticipant: (identity) => participantUserIdForIdentity(meetingRef.current, identity),
         suppressAutoPublishIfRecording: !isCall,
         isRecordingConsented: (roomIsRecording) =>
+          consentRef.current.prompt?.reason !== 'reconnect' &&
+          consentRef.current.prompt?.reason !== 'connect_race' &&
           isRoomRecordingConsented({
             meeting: meetingRef.current,
             meetingId: targetMeetingId,
@@ -290,6 +292,10 @@ export function useMeetingSession(
         consent: consentRef.current,
         detailFetched: getDetailFetched(meetingRef.current, requestEpoch),
       });
+      if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
+        await nextSession.leave().catch(() => {});
+        return;
+      }
 
       sessionRef.current = nextSession;
       const readySnap = nextSession.getSnapshot();

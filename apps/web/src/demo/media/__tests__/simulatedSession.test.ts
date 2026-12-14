@@ -210,4 +210,65 @@ describe('createSimulatedAdapter', () => {
       expect(store.meetings.findParticipant(meeting, remote.userId)?.connectedAtMs).toBeNull();
     }
   });
+
+  it('suppresses mic and camera on unconsented recording and publishes normally when isRecordingConsented returns true', async () => {
+    const roster = createFixtureRosterSource();
+    roster.setRecording(MEETING_ID, true);
+    let getUserMediaCalls = 0;
+    const originalNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => {
+            getUserMediaCalls += 1;
+            return null;
+          },
+        },
+      },
+    });
+    try {
+      const adapter = createSimulatedAdapter(roster);
+
+      const unconsented = await adapter.connect({
+        serverUrl: 'demo://stage',
+        token: 'demo-token',
+        identity: ALEX_ID,
+        userId: ALEX_ID,
+        meetingId: MEETING_ID,
+        micOn: true,
+        cameraOn: true,
+        suppressAutoPublishIfRecording: true,
+        isRecordingConsented: () => false,
+      });
+      expect(unconsented.getSnapshot().isRecording).toBe(true);
+      expect(unconsented.getSnapshot().participants.find((p) => p.isLocal)).toMatchObject({
+        micOn: false,
+        cameraOn: false,
+      });
+      expect(getUserMediaCalls).toBe(0);
+      await unconsented.leave();
+
+      const consented = await adapter.connect({
+        serverUrl: 'demo://stage',
+        token: 'demo-token',
+        identity: ALEX_ID,
+        userId: ALEX_ID,
+        meetingId: MEETING_ID,
+        micOn: true,
+        cameraOn: true,
+        suppressAutoPublishIfRecording: true,
+        isRecordingConsented: () => true,
+      });
+      expect(consented.getSnapshot().isRecording).toBe(true);
+      expect(consented.getSnapshot().participants.find((p) => p.isLocal)).toMatchObject({
+        micOn: true,
+        cameraOn: true,
+      });
+      expect(getUserMediaCalls).toBe(1);
+      await consented.leave();
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
+    }
+  });
 });
