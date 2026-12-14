@@ -345,9 +345,12 @@ Egress stays off on staging until the web part is deployed.
 
 The flag also reaches the server: `compose.yaml` passes `ACHILLES_LIVEKIT_EGRESS_ENABLED` (default
 `false` when unset) to the `server` service, so the server refuses to start when it is `true` without
-a complete media plane and S3. Turning it off stops new recordings from starting and removes the
-`meetings.recording` capability. Recordings that already exist stay listable, playable, downloadable
-and deletable.
+a complete media plane and S3. Turning it off stops new recordings from starting, removes the
+`meetings.recording` capability and switches off the sweep that stops stray Egress jobs, so stray
+Egress jobs are not stopped while it is off. The reconcile loop still tracks active recordings
+(`starting`, `recording`, `stopping`) when an egress plane is configured. With
+`ACHILLES_MEDIA_PLANE=noop` (tests and development only) the flag may be `true` without LiveKit.
+Recordings that already exist stay listable, playable, downloadable and deletable.
 
 `ACHILLES_RECORDING_ORG_QUOTA_BYTES` in `staging.env` sets the per-organization recording quota
 (range 1 to 10995116277760 bytes, default 53687091200). Empty means the default. Recordings in
