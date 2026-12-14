@@ -54,8 +54,12 @@ cat >"$cors_file" <<EOF
     <AllowedMethod>HEAD</AllowedMethod>
     <AllowedHeader>content-type</AllowedHeader>
     <AllowedHeader>content-disposition</AllowedHeader>
+    <AllowedHeader>range</AllowedHeader>
     <AllowedHeader>x-amz-checksum-sha256</AllowedHeader>
     <ExposeHeader>ETag</ExposeHeader>
+    <ExposeHeader>Accept-Ranges</ExposeHeader>
+    <ExposeHeader>Content-Range</ExposeHeader>
+    <ExposeHeader>Content-Length</ExposeHeader>
   </CORSRule>
 </CORSConfiguration>
 EOF
