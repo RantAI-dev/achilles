@@ -124,11 +124,8 @@ enum FinishResult {
     Ready,
     Gone,
     LeaseLost,
-}
-
-enum FinishError {
+    Invalid(String),
     Retryable(String),
-    Fatal(MeetingError),
 }
 
 /// Runs the background recording hash worker until `shutdown` becomes `true`.
@@ -402,21 +399,38 @@ async fn hash_once_inner(
             }
             Ok(HashOutcome::Shutdown)
         }
+        ReadStep::Completed(Ok(verified)) if !is_valid_verified_size(verified.size_bytes) => {
+            tracing::warn!(
+                recording_id = %claimed.recording_id,
+                attempt = claimed.claimed_attempt,
+                size_bytes = verified.size_bytes,
+                "recording object invalid size during verification"
+            );
+            fail_claimed_recording(deps, &claimed, timings, shutdown.as_deref_mut()).await
+        }
         ReadStep::Completed(Ok(verified)) => {
             match try_finish_recording(deps, &claimed, &verified).await {
-                Ok(FinishResult::Ready) => {
+                FinishResult::Ready => {
                     wake_outbox(deps);
                     Ok(HashOutcome::Ready)
                 }
-                Ok(FinishResult::Gone) => {
+                FinishResult::Gone => {
                     insert_orphan_key(deps, &claimed.storage_key).await?;
                     drain_orphan_recording_keys_with(deps, timings, shutdown.as_deref_mut())
                         .await?;
                     Ok(HashOutcome::Deleted)
                 }
-                Ok(FinishResult::LeaseLost) => Ok(HashOutcome::LeaseLost),
-                Err(FinishError::Fatal(err)) => Err(err),
-                Err(FinishError::Retryable(err)) => {
+                FinishResult::LeaseLost => Ok(HashOutcome::LeaseLost),
+                FinishResult::Invalid(reason) => {
+                    tracing::warn!(
+                        recording_id = %claimed.recording_id,
+                        attempt = claimed.claimed_attempt,
+                        error = %reason,
+                        "recording blob insert rejected as invalid or missing"
+                    );
+                    fail_claimed_recording(deps, &claimed, timings, shutdown.as_deref_mut()).await
+                }
+                FinishResult::Retryable(err) => {
                     tracing::warn!(
                         recording_id = %claimed.recording_id,
                         attempt = claimed.claimed_attempt,
@@ -640,38 +654,37 @@ async fn lock_claimed_recording(
     Ok(ClaimedRow::Owned(locked))
 }
 
+fn is_valid_verified_size(size_bytes: i64) -> bool {
+    u64::try_from(size_bytes).is_ok_and(|sz| sz > 0 && sz <= MAX_RECORDING_BYTES)
+}
+
 async fn try_finish_recording(
     deps: &RecordingHashDeps,
     claimed: &ClaimedRecording,
     verified: &VerifiedRecording,
-) -> Result<FinishResult, FinishError> {
-    let mut tx = achilles_db::begin_request(&deps.pool)
-        .await
-        .map_err(|err| FinishError::Retryable(err.to_string()))?;
-
-    let locked = match lock_claimed_recording(&mut tx, claimed)
-        .await
-        .map_err(|err| FinishError::Retryable(err.to_string()))?
-    {
-        ClaimedRow::Owned(locked) => locked,
-        ClaimedRow::Gone => {
-            let _ = tx.rollback().await;
-            return Ok(FinishResult::Gone);
-        }
-        ClaimedRow::LeaseLost => {
-            tx.commit()
-                .await
-                .map_err(|err| FinishError::Retryable(err.to_string()))?;
-            return Ok(FinishResult::LeaseLost);
-        }
+) -> FinishResult {
+    let mut tx = match achilles_db::begin_request(&deps.pool).await {
+        Ok(tx) => tx,
+        Err(err) => return FinishResult::Retryable(err.to_string()),
     };
 
-    if verified.size_bytes <= 0 {
-        let _ = tx.rollback().await;
-        return Err(FinishError::Fatal(MeetingError::Internal(
-            "verified recording size_bytes must be positive".to_owned(),
-        )));
-    }
+    let locked = match lock_claimed_recording(&mut tx, claimed).await {
+        Ok(ClaimedRow::Owned(locked)) => locked,
+        Ok(ClaimedRow::Gone) => {
+            let _ = tx.rollback().await;
+            return FinishResult::Gone;
+        }
+        Ok(ClaimedRow::LeaseLost) => {
+            if let Err(err) = tx.commit().await {
+                return FinishResult::Retryable(err.to_string());
+            }
+            return FinishResult::LeaseLost;
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            return FinishResult::Retryable(err.to_string());
+        }
+    };
 
     let filename = recording_blob_filename(locked.row.started_at_ms);
     let blob_id = match deps
@@ -688,13 +701,21 @@ async fn try_finish_recording(
         .await
     {
         Ok(id) => id,
-        Err(err) => {
+        Err(RecordingStoreError::Missing) => {
             let _ = tx.rollback().await;
-            return Err(FinishError::Retryable(err.to_string()));
+            return FinishResult::Invalid("recording object missing during blob insert".to_owned());
+        }
+        Err(RecordingStoreError::Invalid(reason)) => {
+            let _ = tx.rollback().await;
+            return FinishResult::Invalid(reason);
+        }
+        Err(RecordingStoreError::Unavailable(reason)) => {
+            let _ = tx.rollback().await;
+            return FinishResult::Retryable(reason);
         }
     };
 
-    let transitioned = to_ready_claimed(
+    match to_ready_claimed(
         &mut tx,
         claimed.recording_id,
         blob_id,
@@ -703,18 +724,23 @@ async fn try_finish_recording(
         claimed.claimed_lease_until_us,
     )
     .await
-    .map_err(|err| FinishError::Retryable(err.to_string()))?;
-
-    if !transitioned {
-        let _ = tx.rollback().await;
-        return Ok(FinishResult::LeaseLost);
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = tx.rollback().await;
+            return FinishResult::LeaseLost;
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            return FinishResult::Retryable(err.to_string());
+        }
     }
 
-    tx.commit()
-        .await
-        .map_err(|err| FinishError::Retryable(err.to_string()))?;
+    if let Err(err) = tx.commit().await {
+        return FinishResult::Retryable(err.to_string());
+    }
 
-    Ok(FinishResult::Ready)
+    FinishResult::Ready
 }
 
 async fn fail_claimed_recording(
