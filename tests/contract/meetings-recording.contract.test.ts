@@ -297,4 +297,44 @@ describeContract("meetings.recording", (target) => {
       await cleanupRecording(target(), host, m1.id, room1, org.orgId);
     }
   });
+
+  test("activeRecording: null before, six keys while active on list, detail and join (lobby included), null after", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Embedded", participantIds: [org.admin.userId], isLobbyEnabled: true,
+    });
+    const listed = async (who: Person) => {
+      const page = await json<{ data: MeetingDetailR[] }>(await api(target(), "GET", "/v1/meetings?limit=100", { cookie: who.cookie }), 200);
+      return page.data.find((row) => row.id === m1.id) ?? null;
+    };
+    try {
+      // The admin waits in the lobby from here on.
+      await expectErrorEnvelope(await api(target(), "POST", `/v1/meetings/${m1.id}/join`, { cookie: org.admin.cookie, body: {} }), "meeting_not_admitted");
+      expect((await read(target(), host, m1.id) as MeetingDetailR).activeRecording).toBeNull();
+      expect((await listed(host))?.activeRecording).toBeNull();
+      expect(((await join(target(), host, m1.id)) as JoinR).activeRecording).toBeNull();
+
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      const expectActive = (active: MeetingDetailR["activeRecording"]) => {
+        expect(active).not.toBeNull();
+        expect(Object.keys(active ?? {}).sort()).toEqual(ACTIVE_KEYS);
+        expect(active).toMatchObject({ id: rec.id, sessionNumber: 1, status: rec.status, startedBy: host.userId });
+        expect(active?.startedAt).toMatch(INSTANT_AT);
+      };
+      expectActive((await read(target(), host, m1.id) as MeetingDetailR).activeRecording);
+      expectActive((await read(target(), org.admin, m1.id) as MeetingDetailR).activeRecording);
+      expectActive((await listed(host))?.activeRecording);
+      expectActive(((await join(target(), host, m1.id)) as JoinR).activeRecording);
+
+      await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec.id, roomName: room1 });
+      await waitReady(target(), host, m1.id, rec.id);
+      expect((await read(target(), host, m1.id) as MeetingDetailR).activeRecording).toBeNull();
+      expect((await listed(host))?.activeRecording).toBeNull();
+      expect(((await join(target(), host, m1.id)) as JoinR).activeRecording).toBeNull();
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
 });
