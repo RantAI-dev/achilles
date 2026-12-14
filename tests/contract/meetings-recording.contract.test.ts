@@ -516,4 +516,103 @@ describeContract("meetings.recording", (target) => {
       await cleanupRecording(target(), host, m1.id, room1, org.orgId);
     }
   });
+
+  test("cross-meeting paths: download, stop and delete through another meeting are 404 and change nothing", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Mine", participantIds: [],
+    });
+    const { meeting: m2 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Also mine", participantIds: [],
+    });
+    try {
+      const rec = await readyRecording(target(), host, m1.id, room1, org.orgId);
+      await expectErrorEnvelope(await downloadRec(target(), host, m2.id, rec.id), "not_found");
+      await expectErrorEnvelope(await stopRec(target(), host, m2.id, rec.id, {}), "not_found");
+      await expectErrorEnvelope(await deleteRec(target(), host, m2.id, rec.id), "not_found");
+      expect((await recPage(target(), host, m1.id)).data.map((row) => row.id)).toContain(rec.id);
+      expect((await downloadRec(target(), host, m1.id, rec.id)).status).toBe(200);
+
+      const rec2 = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      await expectErrorEnvelope(await stopRec(target(), host, m2.id, rec2.id, {}), "not_found");
+      expect(["starting", "recording"]).toContain((await recPage(target(), host, m1.id)).data.find((row) => row.id === rec2.id)?.status);
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
+  test("delete: a failed recording deletes over HTTP with 204 and is gone from the list", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Doomed recording", participantIds: [],
+    });
+    try {
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      // Honest failure: the finished file is not an MP4, so the hash worker fails the recording.
+      await finishRecording(target(), {
+        orgId: org.orgId, recordingId: rec.id, roomName: room1,
+        bytes: new TextEncoder().encode("x".repeat(128)),
+      });
+      let failed: RecordingRec | undefined;
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        failed = (await recPage(target(), host, m1.id)).data.find((row) => row.id === rec.id);
+        if (failed?.status === "failed") break;
+        if (Date.now() >= deadline) throw new Error(`recording ${rec.id} not failed within 15s; last status ${failed?.status ?? "missing"}`);
+        await Bun.sleep(100);
+      }
+      expect(failed?.endReason).toBe("processing_failed");
+
+      const gone = await deleteRec(target(), host, m1.id, rec.id);
+      expect(gone.status, await gone.text()).toBe(204);
+      expect((await recPage(target(), host, m1.id)).data.map((row) => row.id)).not.toContain(rec.id);
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
+  test("activeRecording: PATCH and host control answers carry it while running and null after end; rejected sees null", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const extra = await person(target(), "member", org.orgId);
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Control answers",
+      participantIds: [org.admin.userId, org.guest.userId], isLobbyEnabled: true,
+    });
+    try {
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      const expectActive = (body: MeetingDetailR, where: string) => {
+        expect("activeRecording" in body, where).toBe(true);
+        expect(Object.keys(body.activeRecording ?? {}).sort(), where).toEqual(ACTIVE_KEYS);
+        expect(body.activeRecording).toMatchObject({ id: rec.id, startedBy: host.userId });
+      };
+
+      expectActive(await patchMeeting(target(), host, m1.id, { isChatEnabled: false }) as MeetingDetailR, "PATCH");
+      expectActive(
+        await json<MeetingDetailR>(await api(target(), "POST", `/v1/meetings/${m1.id}/participants`, {
+          cookie: host.cookie, body: { userIds: [extra.userId] },
+        }), 200),
+        "add participants",
+      );
+      expectActive(await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${org.admin.userId}/admit`) as MeetingDetailR, "admit");
+      expectActive(await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${org.guest.userId}/deny`) as MeetingDetailR, "deny");
+      expectActive(await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${extra.userId}/admit`) as MeetingDetailR, "admit added");
+      expectActive(await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${extra.userId}/kick`) as MeetingDetailR, "kick");
+
+      // The denied guest is rejected now: detail and list answers carry activeRecording null.
+      expect(((await read(target(), org.guest, m1.id)) as MeetingDetailR).activeRecording).toBeNull();
+      const guestPage = await json<{ data: MeetingDetailR[] }>(await api(target(), "GET", "/v1/meetings?limit=100", { cookie: org.guest.cookie }), 200);
+      expect(guestPage.data.find((row) => row.id === m1.id)?.activeRecording).toBeNull();
+      expectActive((await read(target(), host, m1.id)) as MeetingDetailR, "host detail after deny");
+
+      const ended = await json<MeetingDetailR>(await api(target(), "POST", `/v1/meetings/${m1.id}/end`, { cookie: host.cookie, body: {} }), 200);
+      expect("activeRecording" in ended).toBe(true);
+      expect(ended.activeRecording).toBeNull();
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
 });
