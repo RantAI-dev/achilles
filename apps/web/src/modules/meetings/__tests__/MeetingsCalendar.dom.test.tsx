@@ -97,7 +97,9 @@ describe('MeetingsModule and the calendar', () => {
   it('reads the agenda from the linked calendar event, whatever its date', async () => {
     const store = new DemoStore();
     const demo = createDemoRuntime(store);
-    const { meetingId, eventId } = await arrangeOldMeeting(store, demo, 90);
+    // 20 days stays inside the 30-day grace, so the preview (and its agenda button) still shows;
+    // past the limit the stage is the expired view instead.
+    const { meetingId, eventId } = await arrangeOldMeeting(store, demo, 20);
     const meeting = store.meetings.meetings.get(meetingId)!;
     meeting.createdAt = new Date().toISOString();
     meeting.calendarEventId = eventId;
