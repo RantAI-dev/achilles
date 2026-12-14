@@ -228,7 +228,8 @@ export function createMeetingChatSendQueue(deps: MeetingChatSendQueueDeps): Meet
           }
           succeeded = true;
         } catch (err) {
-          if (isApiError(err) && err.status === 404) {
+          // A 404 from before a change of access says nothing about now.
+          if (isApiError(err) && err.status === 404 && getAccessGen() === accessGenAtStart) {
             onNotFound();
             shouldStopAfterAttempt = true;
             return;

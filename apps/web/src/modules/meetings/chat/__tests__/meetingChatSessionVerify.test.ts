@@ -8,6 +8,7 @@ import { resetAllStores } from '../../../../store/resetRegistry';
 import { getDraftSnapshot, setDraftText } from '../../../chat/state/composerDrafts';
 import { PAGE_LIMIT } from '../meetingChatCatchUp';
 import { meetingDraftKey } from '../meetingChatRows';
+import { mergeSoftVerifiedLog } from '../meetingChatLoader';
 import { createMeetingChatSync, type MeetingChatTimers } from '../meetingChatSync';
 
 const EPOCH = 1;
@@ -502,5 +503,66 @@ describe('meetingChatSync soft verification', () => {
     await sync.idle();
     expect(latestCalls).toBe(4);
     sync.stop();
+  });
+
+  it('joins the old log and the page only when nothing can be missing between them', () => {
+    const logOf = (seqs: number[], olderCursor: string | null) => ({
+      messages: seqs.map((seq) => makeMsg(seq)),
+      loadedSeq: seqs[seqs.length - 1],
+      olderCursor,
+      hasOlder: olderCursor !== null,
+      pending: [],
+      loaded: true,
+    });
+    const merge = (seqs: number[], cursor: string | null, page: number[], pageCursor: string | null) => {
+      const next = mergeSoftVerifiedLog(
+        logOf(seqs, cursor),
+        { data: page.map((seq) => makeMsg(seq)), nextCursor: pageCursor },
+        SELF
+      );
+      return [next.messages.map((m) => m.seq), next.olderCursor];
+    };
+    expect(merge([1, 2, 3], null, [3, 4], 'page')).toEqual([[1, 2, 3, 4], null]);
+    // Same session, but 4 to 8 are in neither: the older pages must come from the page's cursor.
+    expect(merge([1, 2, 3], null, [9, 10], 'page')).toEqual([[9, 10], 'page']);
+    // The page reaches further back than the old log.
+    expect(merge([3, 4], 'old', [2, 3, 4], 'page')).toEqual([[2, 3, 4], 'page']);
+    // The page is everything the person may read.
+    expect(merge([1, 2, 3], null, [3], null)).toEqual([[3], null]);
+  });
+
+  it('leaving the page before the check worked leaves no unchecked message behind', async () => {
+    resetAllStores();
+    const queryClient = new QueryClient();
+    let fail = false;
+    const transport: Transport = {
+      async request<T>(): Promise<T> {
+        if (fail) throw new ApiError({ status: 0, code: 'unavailable', message: 'net' });
+        return { data: [makeMsg(1)], nextCursor: null } as T;
+      },
+    };
+    const open = () =>
+      createMeetingChatSync({
+        transport,
+        ws: createFakeWs(),
+        queryClient,
+        epoch: EPOCH,
+        meetingId: MEETING_ID,
+        selfUserId: SELF,
+        timers: createManualTimers().timers,
+      });
+    const first = open();
+    first.start('admitted', LIVE_1);
+    await first.idle();
+    fail = true;
+    first.handleAdmissionChange('admitted', NOT_LIVE);
+    await Promise.resolve();
+    expect(first.getSnapshot().log.messages).toHaveLength(1);
+    first.stop();
+
+    const second = open();
+    second.start('admitted', NOT_LIVE);
+    expect(second.getSnapshot().log.messages).toEqual([]);
+    second.stop();
   });
 });

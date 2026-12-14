@@ -418,6 +418,8 @@ export function createMeetingChatSync(deps: MeetingChatSyncDeps): MeetingChatSyn
 
     abortGetRequests();
     cancelSleeps();
+    // The next visit must not show a log that was never checked after the session changed.
+    if (loader.needsVerify()) dropConfirmed();
     loader.clearNeedsVerify();
     live.clearLastLive();
     live.clearRememberedGapFrame();
