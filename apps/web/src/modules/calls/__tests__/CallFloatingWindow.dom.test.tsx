@@ -45,6 +45,24 @@ describe('CallFloatingWindow', () => {
     expect(screen.getByRole('region', { name: 'Stage' }).getAttribute('data-layout')).toBe('speaker');
   });
 
+  it('says when your own connection is poor or lost, and nothing about a good one', () => {
+    const own = (connectionQuality?: 'poor' | 'lost') => {
+      const snapshot = twoPeopleSnapshot();
+      return {
+        ...snapshot,
+        participants: snapshot.participants.map((p) => (p.isLocal ? { ...p, connectionQuality } : p)),
+      };
+    };
+    mountWindow({ snapshot: own('poor') });
+    expect(screen.getByText('Your connection is poor')).toBeTruthy();
+    cleanup();
+    mountWindow({ snapshot: own('lost') });
+    expect(screen.getByText('Connection lost')).toBeTruthy();
+    cleanup();
+    mountWindow({ snapshot: own() });
+    expect(screen.queryByText(/connection/i) === null).toBe(true);
+  });
+
   it('expands the call from the header button', () => {
     const { props } = mountWindow();
     fireEvent.click(screen.getByRole('button', { name: 'Expand call' }));
