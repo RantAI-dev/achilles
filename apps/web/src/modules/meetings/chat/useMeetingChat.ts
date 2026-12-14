@@ -73,6 +73,10 @@ export function useMeetingChat(
 ): MeetingChat {
   const runtime = useRuntime();
   const transport = useFeatureTransport('meetings');
+  // The router hands out a fresh delegating wrapper on every call, and the wrapper routes per
+  // request, so keeping the first one is safe — a new wrapper per render would rebuild the sync
+  // engine (and reload the log) on every render.
+  const transportRef = useRef(transport);
   const { canAccess } = useAccess();
   const epoch = useSessionEpoch();
   const queryClient = useMeetingQueryClient();
@@ -97,7 +101,7 @@ export function useMeetingChat(
   const sync = useMemo<MeetingChatSync | null>(() => {
     if (!meetingId) return null;
     return createMeetingChatSync({
-      transport,
+      transport: transportRef.current,
       ws,
       queryClient,
       epoch,
@@ -107,7 +111,7 @@ export function useMeetingChat(
         void queryClient.invalidateQueries({ queryKey: meetingKeys.detail(epoch, meetingId) });
       },
     });
-  }, [transport, ws, queryClient, epoch, meetingId, currentUserId]);
+  }, [ws, queryClient, epoch, meetingId, currentUserId]);
 
   const latestMetaRef = useRef({ admissionState, detailSignature });
   latestMetaRef.current = { admissionState, detailSignature };

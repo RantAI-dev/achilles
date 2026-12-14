@@ -55,17 +55,29 @@ export const MeetingChatPanel: React.FC<MeetingChatPanelProps> = ({
   }, [chat.lastLive, currentUserId, getUserById]);
 
   // Opening by the bar button: keyboard-sized pointers go straight to the box, others to the panel.
-  // Mount only, so a meeting switch with the panel open (or the default panel) never steals focus.
+  // Mount only, so a meeting switch with the panel open never steals focus either.
   useEffect(() => {
-    if (focusedOnOpenRef.current) return;
-    focusedOnOpenRef.current = true;
-    if (finePointer && composerRef.current) {
+    if (finePointer && access.composer !== 'hidden' && composerRef.current) {
       composerRef.current.focus({ preventScroll: true });
-    } else {
-      panelRef.current?.focus({ preventScroll: true });
+      focusedOnOpenRef.current = true;
+      return;
     }
+    panelRef.current?.focus({ preventScroll: true });
     // Mount-only by design (see above).
   }, []);
+
+  // The box can appear after the panel mounts (the meeting goes live a poll later): finish the
+  // move then, but only while focus is still parked on the panel — never steal it back from a
+  // control the person has since moved to.
+  useEffect(() => {
+    if (focusedOnOpenRef.current || !finePointer || access.composer === 'hidden') return;
+    if (!composerRef.current) return;
+    const active = document.activeElement;
+    if (active === panelRef.current || active === document.body || active === null) {
+      composerRef.current.focus({ preventScroll: true });
+      focusedOnOpenRef.current = true;
+    }
+  }, [access.composer, finePointer]);
 
   const ownParticipant = meeting.participants.find((p) => p.userId === currentUserId);
   const isHost = Boolean(
