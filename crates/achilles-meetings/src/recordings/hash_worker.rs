@@ -217,7 +217,8 @@ pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usi
 }
 
 /// Same as [`drain_orphan_recording_keys`] with an injectable delete timeout and a shutdown
-/// watch that ends the drain between keys and mid-delete.
+/// watch that ends the drain between keys and mid-delete. A delete that times out moves its
+/// key to the back and ends the turn; an ordinary delete error moves on to the next key.
 #[doc(hidden)]
 pub async fn drain_orphan_recording_keys_with(
     deps: &RecordingHashDeps,
@@ -307,6 +308,9 @@ pub async fn drain_orphan_recording_keys_with(
             DeleteStep::TimedOut => {
                 tracing::warn!(storage_key = %key, "orphan recording object delete timed out");
                 bump_orphan_key_to_back(deps, &key).await?;
+                // A store that hangs on one key must not hold up the rest of this turn;
+                // the bumped key goes last on the next turn.
+                return Ok(removed);
             }
             // Shutdown mid-delete: the object may or may not be gone, so leave the key for the
             // next turn and stop the drain.

@@ -533,12 +533,13 @@ async fn late_success_after_ready_and_deleted_recording_keeps_file_blob_stays() 
 }
 
 #[tokio::test]
-async fn drain_delete_timeout_keeps_key_and_tries_next_keys() {
+async fn drain_delete_timeout_ends_turn_after_moving_key_to_back() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
     let k_slow = format!("egress/{}/drain-slow.mp4", fix.org_id.hyphenated());
-    let k_next = format!("egress/{}/drain-next.mp4", fix.org_id.hyphenated());
-    for (i, key) in [&k_slow, &k_next].iter().enumerate() {
+    let k_next1 = format!("egress/{}/drain-next1.mp4", fix.org_id.hyphenated());
+    let k_next2 = format!("egress/{}/drain-next2.mp4", fix.org_id.hyphenated());
+    for (i, key) in [&k_slow, &k_next1, &k_next2].iter().enumerate() {
         sqlx::query(
             "INSERT INTO meeting_recording_orphan_keys (storage_key, updated_at) \
              VALUES ($1, '2026-01-01T00:00:00Z'::timestamptz + ($2 * interval '1 second'))",
@@ -551,6 +552,8 @@ async fn drain_delete_timeout_keeps_key_and_tries_next_keys() {
     }
 
     let store = FakeRecordingBlobStore::new();
+    // The slow key hangs on both turns that reach it.
+    store.push_delete_hang(&k_slow, Arc::new(Notify::new()));
     store.push_delete_hang(&k_slow, Arc::new(Notify::new()));
     let deps = make_deps(db.pool.clone(), store.clone());
     let timings = HashWorkerTimings {
@@ -558,13 +561,34 @@ async fn drain_delete_timeout_keeps_key_and_tries_next_keys() {
         ..HashWorkerTimings::DEFAULT
     };
 
-    // The delete that never answers counts as failed: its key stays for a later turn
-    // and the remaining keys are still tried.
+    // Turn 1: the timed-out delete ends the turn after the slow key is moved to the
+    // back, so the two newer keys are not tried yet.
     let removed = drain_orphan_recording_keys_with(&deps, timings, None)
         .await
         .unwrap();
-    assert_eq!(removed, 1);
-    assert_eq!(store.delete_calls(), vec![k_slow.clone(), k_next.clone()]);
+    assert_eq!(removed, 0);
+    assert_eq!(store.delete_calls(), vec![k_slow.clone()]);
+    let left_count: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recording_orphan_keys")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(left_count, 3);
+
+    // Turn 2: the two newer keys are tried before the slow one, which times out again
+    // and stays.
+    let removed = drain_orphan_recording_keys_with(&deps, timings, None)
+        .await
+        .unwrap();
+    assert_eq!(removed, 2);
+    assert_eq!(
+        store.delete_calls(),
+        vec![
+            k_slow.clone(),
+            k_next1.clone(),
+            k_next2.clone(),
+            k_slow.clone()
+        ]
+    );
     let left: Vec<String> =
         sqlx::query_scalar("SELECT storage_key FROM meeting_recording_orphan_keys")
             .fetch_all(&db.pool)
