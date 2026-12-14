@@ -8,6 +8,7 @@ import { MeetingsSidebarSection } from '../../../components/layout/MeetingsSideb
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { MeetingsModule } from '../MeetingsModule';
+import { readMeetingChatSeenSeq } from '../chat/meetingChatSeen';
 import { createDemoRuntime } from '../../../demo';
 import { createCallMeeting } from '../../../demo/callsMeeting';
 import orgFixture from '../../../demo/fixtures/org.json';
@@ -101,6 +102,38 @@ async function postMessageAs(
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
     body: JSON.stringify({ body }),
   });
+}
+
+/** Creates a live meeting with Jordan in it, mounts the page with the socket connected, and joins. */
+async function openConnectedMeeting(
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+  demo = createDemoRuntime()
+) {
+  const created = await createMeetingViaApi(demo, ALEX_ID, {
+    title,
+    kind: 'instant',
+    participantIds: [JORDAN_ID],
+    isLobbyEnabled: false,
+  });
+  setActiveMeetingId(created.id);
+  const runtime = mountPageWithSocket(demo);
+  expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+  await act(async () => {
+    runtime.ws?.connect();
+  });
+  await joinMeeting(user);
+  // A message posted before the socket finishes opening misses its live frame and only arrives
+  // by catch-up, which never previews; wait until frames can land live.
+  await waitFor(() => expect(runtime.ws?.state()).toBe('open'), ASYNC_FIND_TIMEOUT);
+  return { demo, created, runtime };
+}
+
+function stageAnnouncementRegion(): HTMLElement {
+  const stageBox = document.querySelector<HTMLElement>('[data-stage-box]');
+  const region = stageBox?.querySelector<HTMLElement>('[aria-live="polite"]');
+  if (!region) throw new Error('stage announcement region not rendered');
+  return region;
 }
 
 describe('meeting chat panel on the page', () => {
@@ -324,6 +357,122 @@ describe('meeting chat panel on the page', () => {
       expect(await screen.findByRole('heading', { name: 'Choice Call' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
       expect(within(bar()).queryByRole('button', { name: 'Chat' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull();
+    } finally {
+      restore();
+    }
+  }, 25000);
+});
+
+describe('meeting chat unread and preview on the page', () => {
+  it('a live peer message badges the Chat button, previews over the stage and announces from the stage; opening Chat clears it', async () => {
+    const restore = stubMatchMedia({ '(min-width: 1024px)': true, '(pointer: fine)': true });
+    try {
+      const user = userEvent.setup();
+      const { demo, created, runtime } = await openConnectedMeeting(user, 'Unread Preview Badge');
+
+      // Participants is the default panel on a wide page; the preview shows beside it.
+      expect(await screen.findByRole('button', { name: 'Close participants' })).toBeTruthy();
+
+      const postRes = await postMessageAs(demo, JORDAN_ID, created.id, 'peer-preview-1', 'peer preview hello');
+      expect(postRes.status).toBe(201);
+
+      await waitFor(
+        () => expect(within(bar()).getByRole('button', { name: 'Chat, 1 unread message' })).toBeTruthy(),
+        ASYNC_FIND_TIMEOUT
+      );
+      const previewText = await screen.findByText('peer preview hello');
+      const previewCard = previewText.closest('[data-meeting-chat-preview]');
+      if (!previewCard) throw new Error('preview card not rendered over the stage');
+      expect(previewCard.hasAttribute('data-controls')).toBe(false);
+      expect(previewCard.contains(document.activeElement)).toBe(false);
+      await waitFor(() =>
+        expect(stageAnnouncementRegion().textContent).toBe(`${JORDAN_NAME}: peer preview hello`)
+      );
+
+      await user.click(previewText);
+      expect(await screen.findByRole('button', { name: 'Close chat' })).toBeTruthy();
+      await waitFor(() =>
+        expect(document.querySelector('[data-meeting-chat-preview]')).toBeNull()
+      );
+      await waitFor(() => expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy());
+      expect(stageAnnouncementRegion().textContent).toBe('');
+      expect(readMeetingChatSeenSeq(undefined, ALEX_ID, created.id)).toBe(1);
+
+      runtime.ws?.disconnect();
+    } finally {
+      restore();
+    }
+  }, 25000);
+
+  it('with Chat open the panel announces instead of the stage, and the message is already read at the bottom', async () => {
+    const restore = stubMatchMedia({ '(min-width: 1024px)': true, '(pointer: fine)': true });
+    try {
+      const user = userEvent.setup();
+      const { demo, created, runtime } = await openConnectedMeeting(user, 'Panel Announces Unread');
+
+      await user.click(within(bar()).getByRole('button', { name: 'Chat' }));
+      const aside = screen.getByRole('button', { name: 'Close chat' }).closest('aside');
+      if (!aside) throw new Error('the desktop side panel is not rendered');
+      const panelRegion = aside.querySelector<HTMLElement>('[aria-live="polite"]');
+      if (!panelRegion) throw new Error('panel announcement region not rendered');
+
+      const postRes = await postMessageAs(demo, JORDAN_ID, created.id, 'panel-peer-1', 'panel peer hello');
+      expect(postRes.status).toBe(201);
+      await waitFor(() => expect(panelRegion.textContent).toBe(`${JORDAN_NAME}: panel peer hello`), {
+        timeout: 8000,
+      });
+      expect(stageAnnouncementRegion().textContent).toBe('');
+      expect(screen.queryByText('panel peer hello')).toBeTruthy();
+
+      await user.click(screen.getByRole('button', { name: 'Close chat' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull());
+      expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy();
+      await waitFor(() => expect(readMeetingChatSeenSeq(undefined, ALEX_ID, created.id)).toBe(1));
+
+      runtime.ws?.disconnect();
+    } finally {
+      restore();
+    }
+  }, 25000);
+
+  it('switching meetings removes the preview at once', async () => {
+    const restore = stubMatchMedia({ '(min-width: 1024px)': true, '(pointer: fine)': true });
+    try {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      // Both meetings exist before the page mounts, so the switch target is already in its list.
+      const created = await createMeetingViaApi(demo, ALEX_ID, {
+        title: 'Preview Switch Source',
+        kind: 'instant',
+        participantIds: [JORDAN_ID],
+        isLobbyEnabled: false,
+      });
+      const other = await createMeetingViaApi(demo, ALEX_ID, {
+        title: 'Preview Switch Target',
+        kind: 'instant',
+        participantIds: [JORDAN_ID],
+        isLobbyEnabled: false,
+      });
+      setActiveMeetingId(created.id);
+      const runtime = mountPageWithSocket(demo);
+      expect(await screen.findByRole('heading', { name: 'Preview Switch Source' })).toBeTruthy();
+      await act(async () => {
+        runtime.ws?.connect();
+      });
+      await joinMeeting(user);
+      await waitFor(() => expect(runtime.ws?.state()).toBe('open'), ASYNC_FIND_TIMEOUT);
+
+      const postRes = await postMessageAs(demo, JORDAN_ID, created.id, 'switch-peer-1', 'switch preview hello');
+      expect(postRes.status).toBe(201);
+      expect(await screen.findByText('switch preview hello')).toBeTruthy();
+
+      setActiveMeetingId(other.id);
+      expect(await screen.findByRole('heading', { name: 'Preview Switch Target' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText('switch preview hello')).toBeNull());
+      expect(stageAnnouncementRegion().textContent).toBe('');
+      expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy();
+
+      runtime.ws?.disconnect();
     } finally {
       restore();
     }

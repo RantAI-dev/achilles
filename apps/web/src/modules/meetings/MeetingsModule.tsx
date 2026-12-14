@@ -25,6 +25,8 @@ import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
 import { AddPeopleDialog } from './AddPeopleDialog';
 import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, focusMeetingPanelButton, type MeetingPanel } from './MeetingSidePanel';
 import { MeetingChatPanel } from './chat/MeetingChatPanel';
+import { MeetingChatPreview } from './chat/MeetingChatPreview';
+import { useMeetingChatSeen } from './chat/meetingChatSeen';
 import { useMeetingChat } from './chat/useMeetingChat';
 import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
@@ -102,6 +104,8 @@ export const MeetingsModule: React.FC = () => {
   // wider, none below. A choice the user makes stays until the meeting changes the default.
   const wide = useMediaQuery('(min-width: 1024px)');
   const [panelChoice, setPanelChoice] = useState<MeetingPanel | null | undefined>(undefined);
+  // Whether the open chat list sits at the bottom, as reported by the list itself.
+  const [chatAtBottom, setChatAtBottom] = useState(true);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);
   const rawPanel =
     panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes));
@@ -114,6 +118,16 @@ export const MeetingsModule: React.FC = () => {
       : rawPanel === 'notes' && !notes
         ? null
         : rawPanel;
+
+  // The unread count and read mark for the open meeting; the mark only moves while the panel is
+  // open, the page is visible and the list is at the bottom.
+  const { unreadCount } = useMeetingChatSeen({
+    meeting,
+    currentUserId: currentUser.id,
+    messages: chat.messages,
+    panelOpen: panel === 'chat',
+    atBottom: chatAtBottom,
+  });
 
   // Escape closes the desktop panel and returns focus to its bar button. A menu or dialog open
   // inside the stage owns Escape first.
@@ -308,6 +322,7 @@ export const MeetingsModule: React.FC = () => {
         getUserById={getUserById}
         showToast={showToast}
         onTurnOnChat={chat.access.showTurnOnChat ? hostActions.onToggleChat : undefined}
+        onAtBottomChange={setChatAtBottom}
       />
     ) : null;
 
@@ -341,6 +356,18 @@ export const MeetingsModule: React.FC = () => {
                   view={stageView.view}
                   onViewChange={stageView.setView}
                 />
+                {meeting.kind !== 'call' && (
+                  <MeetingChatPreview
+                    key={meeting.id}
+                    liveMessage={chat.lastLive?.message ?? null}
+                    currentUserId={currentUser.id}
+                    panelOpen={panel === 'chat'}
+                    canPreview={chat.access.canRead}
+                    connected={connected}
+                    getUserById={getUserById}
+                    onOpenChat={() => setPanelChoice('chat')}
+                  />
+                )}
               </div>
               <div ref={barRef}>
                 <MeetingControlBar
@@ -354,6 +381,7 @@ export const MeetingsModule: React.FC = () => {
                   host={hostActions}
                   panel={panel}
                   onPanelChange={setPanelChoice}
+                  unreadCount={unreadCount}
                   notesAvailable={Boolean(notes)}
                   fullscreen={fullscreen}
                   controlsVisible={controlsVisible}

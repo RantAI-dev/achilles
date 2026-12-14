@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { MeetingDetail, MeetingMessage } from '../../../api/clients/meetings';
+import { formatUnreadBadge } from '../../chat/chatHelpers';
 
 export interface MeetingChatSeenStorage {
   getItem(key: string): string | null;
@@ -63,15 +64,21 @@ export function writeMeetingChatSeenSeq(
 }
 
 /**
- * Whether unread messages can count for this person: the meeting is live and they are in it beyond
- * the lobby. The host is never in the lobby, so the waiting states only hold back everyone else.
+ * Whether this person may move the read mark: they are in the meeting beyond the lobby. The host
+ * is never in the lobby, so the waiting states only hold back everyone else. The meeting status
+ * plays no part: a detail that still says idle must not swallow a message read at the bottom.
  */
-export function meetingChatUnreadEligible(meeting: SeenMeeting, currentUserId: string): boolean {
-  if (meeting.status !== 'live' || !meeting.startedAt) return false;
+export function canAdvanceMeetingChatSeen(meeting: SeenMeeting, currentUserId: string): boolean {
   const participant = meeting.participants.find((p) => p.userId === currentUserId);
   if (!participant || participant.admissionState === 'rejected') return false;
   const isHost = participant.role === 'host' || meeting.hostId === currentUserId;
   return isHost || (participant.admissionState !== 'pending' && participant.admissionState !== 'waiting');
+}
+
+/** Whether unread messages can count for this person: the meeting is live and they are in it beyond the lobby. */
+export function meetingChatUnreadEligible(meeting: SeenMeeting, currentUserId: string): boolean {
+  if (meeting.status !== 'live' || !meeting.startedAt) return false;
+  return canAdvanceMeetingChatSeen(meeting, currentUserId);
 }
 
 export interface MeetingChatUnreadInput {
@@ -112,7 +119,7 @@ export function meetingChatNewestSeq(messages: readonly MeetingMessage[]): numbe
 /** What the badge shows: the count up to 99, then "99+"; nothing while there is nothing unread. */
 export function formatMeetingChatUnreadBadge(count: number): string | null {
   if (!Number.isFinite(count) || count <= 0) return null;
-  return count > 99 ? '99+' : String(Math.floor(count));
+  return formatUnreadBadge(Math.floor(count));
 }
 
 /** The Chat button's name, with the unread count when there is one. */
@@ -184,7 +191,7 @@ export function useMeetingChatSeen({
 
   useEffect(() => {
     if (!panelOpen || !atBottom || !pageVisible) return;
-    if (!meeting || !meetingChatUnreadEligible(meeting, currentUserId)) return;
+    if (!meeting || !canAdvanceMeetingChatSeen(meeting, currentUserId)) return;
     if (newestSeq <= lastSeenSeq) return;
     writeMeetingChatSeenSeq(resolvedStorage, currentUserId, meetingId, newestSeq);
     setSeenState((prev) =>
