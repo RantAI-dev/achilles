@@ -49,6 +49,14 @@ enum MockResponse {
         headers: String,
         chunks: Vec<(Duration, Vec<u8>)>,
     },
+    /// Streams `total_len` bytes without holding the body in memory: `first_chunk`, then
+    /// `repeat_chunk` repeated (the last write truncated to land exactly on `total_len`).
+    Streamed {
+        total_len: u64,
+        content_type: String,
+        first_chunk: Vec<u8>,
+        repeat_chunk: Vec<u8>,
+    },
 }
 
 struct MockS3 {
@@ -129,6 +137,37 @@ impl MockS3 {
                                     }
                                     let _ = sock.flush().await;
                                 }
+                            }
+                            let _ = sock.shutdown().await;
+                        }
+                        Some(MockResponse::Streamed {
+                            total_len,
+                            content_type,
+                            first_chunk,
+                            repeat_chunk,
+                        }) => {
+                            let headers = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {total_len}\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
+                            );
+                            if sock.write_all(headers.as_bytes()).await.is_ok() {
+                                let mut remaining = total_len;
+                                let mut first = true;
+                                while remaining > 0 {
+                                    let chunk: &[u8] =
+                                        if first { &first_chunk } else { &repeat_chunk };
+                                    first = false;
+                                    let take = usize::try_from(
+                                        u64::try_from(chunk.len())
+                                            .unwrap_or(u64::MAX)
+                                            .min(remaining),
+                                    )
+                                    .unwrap_or(usize::MAX);
+                                    if sock.write_all(&chunk[..take]).await.is_err() {
+                                        break;
+                                    }
+                                    remaining -= u64::try_from(take).unwrap_or(u64::MAX);
+                                }
+                                let _ = sock.flush().await;
                             }
                             let _ = sock.shutdown().await;
                         }
@@ -694,4 +733,114 @@ async fn list_prefix_signs_query_pages_unescapes_xml_and_rejects_malformed_or_ov
         recorded[1].path,
         "/achilles-test?continuation-token=tok%261%3Cnext%3E&list-type=2&prefix=egress%2F"
     );
+}
+
+#[cfg(target_os = "linux")]
+fn proc_memory_kb() -> (u64, u64) {
+    let status = std::fs::read_to_string("/proc/self/status").expect("read /proc/self/status");
+    let mut rss_kb = 0u64;
+    let mut hwm_kb = 0u64;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            rss_kb = rest
+                .split_whitespace()
+                .next()
+                .expect("VmRSS value")
+                .parse()
+                .expect("VmRSS parses");
+        }
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            hwm_kb = rest
+                .split_whitespace()
+                .next()
+                .expect("VmHWM value")
+                .parse()
+                .expect("VmHWM parses");
+        }
+    }
+    (rss_kb, hwm_kb)
+}
+
+#[tokio::test]
+async fn read_verified_streams_multi_megabyte_body_with_flat_memory() {
+    const CHUNK: usize = 64 * 1024;
+    const TOTAL: u64 = 32 * 1024 * 1024;
+    const CAPPED_MAX: u64 = 1024 * 1024;
+
+    // Deterministic 64 KiB chunks: hashing them one by one precomputes the expected
+    // digest without ever materialising the 32 MiB body the server streams.
+    let pattern_chunk = |header: bool| {
+        let mut chunk = vec![0u8; CHUNK];
+        for (i, byte) in chunk.iter_mut().enumerate() {
+            *byte = ((i % 251) + 1) as u8;
+        }
+        if header {
+            chunk[0..4].copy_from_slice(&[0, 0, 0, 0x18]);
+            chunk[4..8].copy_from_slice(b"ftyp");
+            chunk[8..12].copy_from_slice(b"isom");
+        }
+        chunk
+    };
+    let first_chunk = pattern_chunk(true);
+    let repeat_chunk = pattern_chunk(false);
+    let chunk_count = usize::try_from(TOTAL / CHUNK as u64).unwrap();
+    let mut hasher = Sha256::new();
+    hasher.update(&first_chunk);
+    for _ in 1..chunk_count {
+        hasher.update(&repeat_chunk);
+    }
+    let expected_sha: [u8; 32] = hasher.finalize().into();
+
+    let mock = MockS3::start(vec![
+        MockResponse::Streamed {
+            total_len: TOTAL,
+            content_type: "video/mp4".to_owned(),
+            first_chunk: first_chunk.clone(),
+            repeat_chunk: repeat_chunk.clone(),
+        },
+        MockResponse::Streamed {
+            total_len: TOTAL,
+            content_type: "video/mp4".to_owned(),
+            first_chunk,
+            repeat_chunk,
+        },
+    ])
+    .await;
+    let store = build_store(mock.endpoint(), "us-east-1");
+
+    // One byte over the cap reports max + 1 promptly, stopping early on a 32 MiB stream.
+    let capped = tokio::time::timeout(
+        Duration::from_secs(10),
+        store.read_verified("egress/capped.mp4", CAPPED_MAX),
+    )
+    .await
+    .expect("capped read must return promptly")
+    .unwrap();
+    assert_eq!(capped.length, CAPPED_MAX + 1);
+
+    #[cfg(target_os = "linux")]
+    let (rss_before, hwm_before) = proc_memory_kb();
+
+    let verified = store
+        .read_verified("egress/stream.mp4", TOTAL)
+        .await
+        .unwrap();
+    assert_eq!(verified.length, TOTAL);
+    assert_eq!(verified.sha256, expected_sha);
+    assert_eq!(
+        achilles_blobs::sniff::detect(&verified.prefix),
+        Some("video/mp4")
+    );
+
+    // Peak RSS growth across the 32 MiB stream stays below the body size: a buffering
+    // reader would grow by at least 32 MiB here.
+    #[cfg(target_os = "linux")]
+    {
+        let (rss_after, hwm_after) = proc_memory_kb();
+        let growth_kb = hwm_after.saturating_sub(hwm_before);
+        assert!(
+            growth_kb < 32 * 1024,
+            "peak RSS grew {growth_kb} KiB (VmRSS {rss_before} -> {rss_after} KiB, VmHWM {hwm_before} -> {hwm_after} KiB) while streaming 32 MiB"
+        );
+    }
 }
