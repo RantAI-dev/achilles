@@ -50,6 +50,7 @@ export const ScreenShareView: React.FC<ScreenShareViewProps> = ({ screen, sharer
       >
         <p className="text-base font-semibold">You are presenting</p>
         <p className="text-sm text-zinc-400">Everyone in the call can see your screen.</p>
+        {screen.screenShareAudioOn && <p className="text-sm text-zinc-300">Sharing with audio</p>}
         <button
           type="button"
           onClick={() => {

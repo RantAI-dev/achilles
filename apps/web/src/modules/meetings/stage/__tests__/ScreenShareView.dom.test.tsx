@@ -46,6 +46,23 @@ describe('ScreenShareView', () => {
     expect(video.style.width).toBe('');
   });
 
+  it('tells the local sharer when the share carries sound, and only then', () => {
+    const silent = { ...ME, screenSharing: true, screenShareAudioOn: false };
+    const silentMedia = fakeMedia([silent]);
+    const silentView = render(
+      <ScreenShareView screen={silent} sharerName="Alex Rahman" session={silentMedia.session} width={400} height={300} />
+    );
+    expect(screen.queryByText('Sharing with audio')).toBeNull();
+    silentView.unmount();
+
+    const sounding = { ...ME, screenSharing: true, screenShareAudioOn: true };
+    const soundingMedia = fakeMedia([sounding]);
+    render(
+      <ScreenShareView screen={sounding} sharerName="Alex Rahman" session={soundingMedia.session} width={400} height={300} />
+    );
+    expect(screen.getByText('Sharing with audio')).toBeTruthy();
+  });
+
   it('shows "You are presenting" with Stop sharing for the local sharer, and never their own screen', () => {
     const me = { ...ME, screenSharing: true };
     const media = fakeMedia([me]);

@@ -18,7 +18,7 @@ export type MediaConnectionState = 'connecting' | 'connected' | 'reconnecting' |
 /** Why the session ended, when it was not the local user's own `leave()`. */
 export type MediaDisconnectReason = 'left' | 'removed' | 'room_closed' | 'network' | 'unknown';
 
-export type MediaTrackSource = 'camera' | 'microphone' | 'screen_share';
+export type MediaTrackSource = 'camera' | 'microphone' | 'screen_share' | 'screen_share_audio';
 
 /** One person on the stage, local or remote. `userId` comes from the token identity's metadata. */
 export interface MediaParticipantState {
@@ -29,8 +29,12 @@ export interface MediaParticipantState {
   micOn: boolean;
   cameraOn: boolean;
   screenSharing: boolean;
+  /** The shared screen also carries its sound. False on the demo door, which captures no sound. */
+  screenShareAudioOn: boolean;
   isSpeaking: boolean;
   handRaised: boolean;
+  /** A sustained poor or lost connection, once the timers in connectionQuality.ts have settled. */
+  connectionQuality?: 'poor' | 'lost';
 }
 
 export interface MediaReactionEvent {
@@ -73,7 +77,8 @@ export interface MediaSession {
   sendReaction(reaction: MeetingReaction): Promise<void>;
   /**
    * Renders one participant's track into `element` (a <video> for camera and screen_share, an
-   * <audio> for microphone). Returns the detach function. The simulated stage draws a placeholder.
+   * <audio> for microphone and screen_share_audio). Returns the detach function. The simulated
+   * stage draws a placeholder.
    */
   attach(identity: string, source: MediaTrackSource, element: HTMLMediaElement): () => void;
   /** Optional: the input devices of one kind. Without it the control bar shows no device chevron. */
