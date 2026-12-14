@@ -172,8 +172,15 @@ async fn webhook_recorder_join_leave_matching_and_normal_stop_flow() {
         RecordingStatus::Stopping,
     )
     .await;
+    // The id came from an `egress_*` event carrying our storage key, never from a participant
+    // identity.
+    sqlx::query("UPDATE meeting_recordings SET egress_id = 'EG_join_1' WHERE id = $1")
+        .bind(rec_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
 
-    // 1. Recorder `participant_joined` on room binds `egress_id` if null without changing status.
+    // 1. Recorder `participant_joined` matched by `egress_id` never stores or changes the id.
     let rec_join = serde_json::to_vec(&json!({
         "id": "evt_rj_1",
         "event": "participant_joined",
@@ -258,7 +265,7 @@ async fn webhook_recorder_join_leave_matching_and_normal_stop_flow() {
             .unwrap();
     assert!(left_cleared);
 
-    // 4. `participant_left` with `EG_<id>` when DB stores `<id>`, and falling back to room name.
+    // 4. `participant_left` with `EG_<id>` when the DB stores `<id>` (the stripped spelling).
     sqlx::query("UPDATE meeting_recordings SET egress_id = 'bare_123' WHERE id = $1")
         .bind(rec_id)
         .execute(&db.pool)
@@ -284,7 +291,8 @@ async fn webhook_recorder_join_leave_matching_and_normal_stop_flow() {
         .unwrap()
     );
 
-    // Fallback to room name when identity is a UUID.
+    // A UUID identity names no egress id: nothing is written, but the left still asks for a
+    // comparing pass.
     sqlx::query("UPDATE meeting_recordings SET recorder_left_at = NULL WHERE id = $1")
         .bind(rec_id)
         .execute(&db.pool)
@@ -303,7 +311,7 @@ async fn webhook_recorder_join_leave_matching_and_normal_stop_flow() {
     assert!(applied_room.wake_reconcile);
     assert!(
         sqlx::query_scalar::<_, bool>(
-            "SELECT recorder_left_at IS NOT NULL FROM meeting_recordings WHERE id = $1"
+            "SELECT recorder_left_at IS NULL FROM meeting_recordings WHERE id = $1"
         )
         .bind(rec_id)
         .fetch_one(&db.pool)
@@ -344,6 +352,234 @@ async fn webhook_recorder_join_leave_matching_and_normal_stop_flow() {
             .await
             .unwrap();
     assert_eq!(dur, Some(15));
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn webhook_recorder_joined_never_stores_egress_id_and_own_start_answer_wins() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+
+    // R2 is `starting` with a null id in the room; a late joined event of another recording's
+    // recorder (`EG_1`) must not store an `egress_id` on R2.
+    let r2 = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Starting,
+    )
+    .await;
+    let late_join = serde_json::to_vec(&json!({
+        "id": "evt_late_join_eg1",
+        "event": "participant_joined",
+        "room": { "name": fix.room_name },
+        "participant": { "identity": "EG_1", "kind": "EGRESS" }
+    }))
+    .unwrap();
+    let applied = apply_livekit_webhook_event(&db.pool, &late_join)
+        .await
+        .unwrap();
+    assert_eq!(
+        applied,
+        WebhookApplied {
+            outcome: WebhookOutcome::Handled,
+            wake_reconcile: false,
+            wake_hash: false,
+        }
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT egress_id FROM meeting_recordings WHERE id = $1"
+        )
+        .bind(r2)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap(),
+        None
+    );
+    assert_eq!(
+        recording_status_and_reason(&db.pool, r2).await,
+        (RecordingStatus::Starting, None)
+    );
+
+    // R2's own start answer `EG_2` (an `egress_*` event with R2's storage key) is stored and R2
+    // records.
+    let own_start = serde_json::to_vec(&json!({
+        "id": "evt_own_start_eg2",
+        "event": "egress_started",
+        "egressInfo": {
+            "egressId": "EG_2",
+            "roomName": fix.room_name,
+            "status": "EGRESS_ACTIVE",
+            "roomComposite": { "fileOutputs": [{ "filepath": storage_key_of(fix.org_id, r2) }] }
+        }
+    }))
+    .unwrap();
+    apply_livekit_webhook_event(&db.pool, &own_start)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT egress_id FROM meeting_recordings WHERE id = $1"
+        )
+        .bind(r2)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+        .as_deref(),
+        Some("EG_2")
+    );
+    assert_eq!(
+        recording_status_and_reason(&db.pool, r2).await,
+        (RecordingStatus::Recording, None)
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn webhook_recorder_left_and_join_match_only_by_egress_id() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+
+    // R1 already finished (`processing`) owning `EG_1`; R2 records in the same room with `EG_2`.
+    let r1 = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Processing,
+    )
+    .await;
+    sqlx::query("UPDATE meeting_recordings SET egress_id = 'EG_1' WHERE id = $1")
+        .bind(r1)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let r2 = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Recording,
+    )
+    .await;
+    sqlx::query("UPDATE meeting_recordings SET egress_id = 'EG_2' WHERE id = $1")
+        .bind(r2)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    // A late left of R1's recorder matches no active row: nothing is written on R2 or R1, but the
+    // left still asks for a comparing pass.
+    let late_left = serde_json::to_vec(&json!({
+        "id": "evt_late_left_eg1",
+        "event": "participant_left",
+        "room": { "name": fix.room_name },
+        "participant": { "identity": "EG_1", "kind": "EGRESS" }
+    }))
+    .unwrap();
+    let applied_left = apply_livekit_webhook_event(&db.pool, &late_left)
+        .await
+        .unwrap();
+    assert_eq!(
+        applied_left,
+        WebhookApplied {
+            outcome: WebhookOutcome::Handled,
+            wake_reconcile: true,
+            wake_hash: false,
+        }
+    );
+    for rec in [r1, r2] {
+        assert!(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT recorder_left_at IS NULL FROM meeting_recordings WHERE id = $1"
+            )
+            .bind(rec)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap(),
+            "recorder_left_at must stay null for {rec}"
+        );
+    }
+
+    // R2's own recorder leaves: R2 is stamped. A late joined of R1's recorder must not clear it.
+    let own_left = serde_json::to_vec(&json!({
+        "id": "evt_own_left_eg2",
+        "event": "participant_left",
+        "room": { "name": fix.room_name },
+        "participant": { "identity": "EG_2", "kind": "EGRESS" }
+    }))
+    .unwrap();
+    let applied_own_left = apply_livekit_webhook_event(&db.pool, &own_left)
+        .await
+        .unwrap();
+    assert!(applied_own_left.wake_reconcile);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT recorder_left_at IS NOT NULL FROM meeting_recordings WHERE id = $1"
+        )
+        .bind(r2)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    );
+    let late_join = serde_json::to_vec(&json!({
+        "id": "evt_late_join_eg1",
+        "event": "participant_joined",
+        "room": { "name": fix.room_name },
+        "participant": { "identity": "EG_1", "kind": "EGRESS" }
+    }))
+    .unwrap();
+    let applied_join = apply_livekit_webhook_event(&db.pool, &late_join)
+        .await
+        .unwrap();
+    assert_eq!(
+        applied_join,
+        WebhookApplied {
+            outcome: WebhookOutcome::Handled,
+            wake_reconcile: false,
+            wake_hash: false,
+        }
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT recorder_left_at IS NOT NULL FROM meeting_recordings WHERE id = $1"
+        )
+        .bind(r2)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    );
+
+    // R2's own recorder rejoining clears the stamp.
+    let own_join = serde_json::to_vec(&json!({
+        "id": "evt_own_join_eg2",
+        "event": "participant_joined",
+        "room": { "name": fix.room_name },
+        "participant": { "identity": "EG_2", "kind": "EGRESS" }
+    }))
+    .unwrap();
+    apply_livekit_webhook_event(&db.pool, &own_join)
+        .await
+        .unwrap();
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT recorder_left_at IS NULL FROM meeting_recordings WHERE id = $1"
+        )
+        .bind(r2)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    );
 
     db.finish().await;
 }

@@ -152,7 +152,7 @@ pub async fn reconcile_once(
 async fn reconcile_inner(
     deps: &RecordingReconcileDeps,
     sweep_due: bool,
-    mut shutdown: Option<&mut watch::Receiver<bool>>,
+    shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<PassOutcome, MeetingError> {
     let mut guard_tx = achilles_db::begin_request(&deps.pool).await?;
     let got_lock: bool =
@@ -168,6 +168,19 @@ async fn reconcile_inner(
         }));
     }
 
+    let outcome = run_locked_pass(deps, sweep_due, shutdown).await;
+    // Also after a shutdown or an error: a dropped transaction rolls back later, in the background,
+    // and until then the next pass, here or on another server, would find the lock held.
+    guard_tx.commit().await?;
+    outcome
+}
+
+/// Precondition: the caller holds the pass's advisory lock.
+async fn run_locked_pass(
+    deps: &RecordingReconcileDeps,
+    sweep_due: bool,
+    mut shutdown: Option<&mut watch::Receiver<bool>>,
+) -> Result<PassOutcome, MeetingError> {
     let active_rows = sqlx::query(
         "SELECT id, livekit_room_name, \
                 trunc(extract(epoch FROM now()) * 1000)::bigint AS observed_at_ms \
@@ -293,7 +306,6 @@ async fn reconcile_inner(
         }
     }
 
-    guard_tx.commit().await?;
     Ok(PassOutcome::Done(report))
 }
 

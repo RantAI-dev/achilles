@@ -132,8 +132,7 @@ pub async fn apply_livekit_webhook_event(
         "participant_joined" => {
             if let Some(p) = evt.participant.as_ref().filter(|p| is_recorder(p)) {
                 let identity = p.identity.as_deref().unwrap_or("");
-                effect =
-                    handle_recorder_joined(&mut tx, non_empty_room_name(&evt), identity).await?;
+                effect = handle_recorder_joined(&mut tx, identity).await?;
             } else {
                 handle_participant_joined(&mut tx, &evt).await?;
             }
@@ -141,7 +140,7 @@ pub async fn apply_livekit_webhook_event(
         "participant_left" => {
             if let Some(p) = evt.participant.as_ref().filter(|p| is_recorder(p)) {
                 let identity = p.identity.as_deref().unwrap_or("");
-                effect = handle_recorder_left(&mut tx, non_empty_room_name(&evt), identity).await?;
+                effect = handle_recorder_left(&mut tx, identity).await?;
             } else {
                 handle_participant_left(&mut tx, &evt).await?;
             }
