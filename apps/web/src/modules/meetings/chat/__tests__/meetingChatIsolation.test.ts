@@ -672,6 +672,7 @@ describe('meetingChatSync isolation', () => {
     sync.remove('k-1');
     await manual.fireAll();
     await sync.idle();
+    expect(postCalls.filter((c) => c.body === 'fail-then-remove')).toHaveLength(1);
     expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['follower-1']);
     expect(sync.getSnapshot().unsent).toEqual([]);
 
