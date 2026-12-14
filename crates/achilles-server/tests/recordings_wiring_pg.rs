@@ -633,16 +633,18 @@ async fn egress_gc_keeps_all_recording_states_and_removes_untracked_files() {
     .await
     .unwrap();
 
-    // Non-active rows (`processing`, `ready` with blob, `failed`) plus an untracked object.
+    // Non-active rows (`processing`, `ready` with blob, recent and old `failed`) plus an untracked object.
     let processing_id = Uuid::now_v7();
     let ready_id = Uuid::now_v7();
     let failed_id = Uuid::now_v7();
+    let failed_old_id = Uuid::now_v7();
     let active_id = Uuid::now_v7();
     let untracked_key = recording_key(org_id, Uuid::now_v7());
 
     let k_processing = recording_key(org_id, processing_id);
     let k_ready = recording_key(org_id, ready_id);
     let k_failed = recording_key(org_id, failed_id);
+    let k_failed_old = recording_key(org_id, failed_old_id);
     let k_active = recording_key(org_id, active_id);
 
     let mp4 = mp4_sample();
@@ -665,7 +667,7 @@ async fn egress_gc_keeps_all_recording_states_and_removes_untracked_files() {
 
     {
         let mut tx = db.pool.begin().await.unwrap();
-        for id in [processing_id, ready_id, failed_id] {
+        for id in [processing_id, ready_id, failed_id, failed_old_id] {
             assert!(
                 insert_starting(
                     &mut tx,
@@ -717,6 +719,16 @@ async fn egress_gc_keeps_all_recording_states_and_removes_untracked_files() {
             .await
             .unwrap()
         );
+        assert!(
+            to_failed(
+                &mut tx,
+                failed_old_id,
+                RecordingEndReason::ProcessingFailed,
+                achilles_meetings::recordings_for_test::ReasonRule::Override,
+            )
+            .await
+            .unwrap()
+        );
         // Active row starts in `starting`.
         assert!(
             insert_starting(
@@ -735,11 +747,19 @@ async fn egress_gc_keeps_all_recording_states_and_removes_untracked_files() {
         );
         tx.commit().await.unwrap();
     }
+    sqlx::query(
+        "UPDATE meeting_recordings SET updated_at = now() - interval '25 hours' WHERE id = $1",
+    )
+    .bind(failed_old_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
 
     for key in [
         &k_processing,
         &k_ready,
         &k_failed,
+        &k_failed_old,
         &k_active,
         &untracked_key,
     ] {
@@ -762,8 +782,9 @@ async fn egress_gc_keeps_all_recording_states_and_removes_untracked_files() {
         .unwrap();
     assert_eq!(report1.blobs_deleted, 0);
     assert_eq!(report1.blobs_kept_referenced, 1);
-    assert_eq!(report1.objects_deleted, 1);
+    assert_eq!(report1.objects_deleted, 2);
     assert!(!store.contains(&untracked_key));
+    assert!(!store.contains(&k_failed_old));
     for kept in [&k_active, &k_processing, &k_ready, &k_failed] {
         assert!(store.contains(kept), "expected GC to keep {kept}");
     }
