@@ -49,6 +49,11 @@ registerStoreReset(() => {
   }
 });
 
+// The reset callback raises this before notifying, so listeners read the new value.
+export function getMeetingChatResetGen(): number {
+  return storeResetGen;
+}
+
 export function subscribeMeetingChatReset(listener: () => void): () => void {
   resetListeners.add(listener);
   return () => {
