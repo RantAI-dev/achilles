@@ -1,0 +1,538 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
+import React from 'react';
+import { API_ONLY } from '../../../auth/__tests__/fakeServer';
+import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
+import { AccessProvider } from '../../../api/AccessProvider';
+import type { MeetingDetail } from '../../../api/clients/meetings';
+import { ApiError } from '../../../api/errors';
+import type { Transport } from '../../../api/http';
+import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { createDemoRuntime } from '../../../demo';
+import { DemoStore } from '../../../demo/store';
+import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
+import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import { MeetingControlBar } from '../MeetingControlBar';
+import { MeetingStage } from '../MeetingStage';
+import { RecordingIndicator } from '../RecordingIndicator';
+import { MeetingRosterSync } from '../state/MeetingRosterSync';
+import { setActiveMeetingId } from '../state/meetingsNav';
+import { resetRecordingConsent, type EffectiveActiveRecording } from '../state/recordingState';
+import type { MeetingPanel } from '../MeetingSidePanel';
+import type { MeetingSessionState } from '../state/useMeetingSession';
+import { useMeetingRecording } from '../state/useMeetingRecording';
+import {
+  ALEX_ID,
+  ASYNC_FIND_TIMEOUT,
+  JORDAN_ID,
+  createMeetingViaApi,
+  dataSourceForUser,
+  expectEveryButtonNamed,
+  mountMeetingsPage,
+  setupMeetingPageEnvironment,
+  stubMatchMedia,
+  teardownMeetingPageEnvironment,
+} from './meetingPageHarness';
+
+const T1 = '2026-12-14T10:00:00.000Z';
+
+beforeEach(setupMeetingPageEnvironment);
+afterEach(teardownMeetingPageEnvironment);
+
+function makeSnapshot(screenSharing = false): MediaSessionSnapshot {
+  return {
+    connection: 'connected',
+    participants: [
+      {
+        identity: 'id-local',
+        userId: ALEX_ID,
+        isLocal: true,
+        micOn: true,
+        cameraOn: true,
+        screenSharing,
+        isSpeaking: false,
+        handRaised: false,
+      },
+      {
+        identity: 'id-peer',
+        userId: JORDAN_ID,
+        isLocal: false,
+        micOn: true,
+        cameraOn: false,
+        screenSharing: false,
+        isSpeaking: false,
+        handRaised: false,
+      },
+    ],
+    reactions: [],
+    mutedByHost: false,
+    disconnectReason: null,
+    isRecording: false,
+    reconnectEpoch: 0,
+  };
+}
+
+function makeSession(): MediaSession {
+  return {
+    getSnapshot: () => makeSnapshot(),
+    subscribe: () => () => {},
+    attach: () => () => {},
+    leave: () => Promise.resolve(),
+    setMicrophone: () => Promise.resolve(),
+    setCamera: () => Promise.resolve(),
+    setScreenShare: () => Promise.resolve(),
+    setHandRaised: () => Promise.resolve(),
+    sendReaction: () => Promise.resolve(),
+    listDevices: () => Promise.resolve([]),
+    getActiveDevice: () => 'mic-1',
+    switchDevice: () => Promise.resolve(),
+  } as unknown as MediaSession;
+}
+
+function makeMeeting(overrides: Record<string, unknown> = {}): MeetingDetail {
+  return {
+    id: 'meeting-1',
+    kind: 'instant',
+    status: 'live',
+    title: 'Weekly Sync',
+    hostId: ALEX_ID,
+    calendarEventId: null,
+    conversationId: null,
+    isChatEnabled: true,
+    isLobbyEnabled: false,
+    isLocked: false,
+    startedAt: T1,
+    endedAt: null,
+    endReason: null,
+    createdAt: T1,
+    updatedAt: T1,
+    scheduleState: null,
+    expiresAt: null,
+    participants: [
+      { userId: ALEX_ID, role: 'host', admissionState: 'admitted', presenceState: 'connected', invitedAt: T1 },
+      { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', presenceState: 'connected', invitedAt: T1 },
+    ],
+    activeRecording: null,
+    ...overrides,
+  } as unknown as MeetingDetail;
+}
+
+function connectedState(overrides: Partial<MeetingSessionState> = {}): MeetingSessionState {
+  return {
+    phase: 'connected',
+    session: makeSession(),
+    snapshot: makeSnapshot(),
+    errorMessage: null,
+    join: () => Promise.resolve(),
+    leave: () => Promise.resolve(),
+    resetPhase: () => {},
+    ...overrides,
+  };
+}
+
+interface BarRenderOptions {
+  meeting?: MeetingDetail;
+  sessionState?: MeetingSessionState;
+  isHost?: boolean;
+  canRecord?: boolean;
+  recordingActive?: boolean;
+  recordingStatus?: EffectiveActiveRecording['status'];
+  recordingStarting?: boolean;
+  recordingStopping?: boolean;
+  panel?: MeetingPanel | null;
+}
+
+function renderBar(opts: BarRenderOptions = {}) {
+  const calls = { start: 0, stop: 0, panels: [] as Array<MeetingPanel | null> };
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+          <MeetingControlBar
+            meeting={opts.meeting ?? makeMeeting()}
+            sessionState={opts.sessionState ?? connectedState()}
+            isHost={opts.isHost ?? true}
+            panel={opts.panel ?? null}
+            onPanelChange={(next) => calls.panels.push(next)}
+            canRecord={opts.canRecord ?? true}
+            recordingActive={opts.recordingActive ?? false}
+            recordingStatus={opts.recordingStatus ?? null}
+            recordingStarting={opts.recordingStarting ?? false}
+            recordingStopping={opts.recordingStopping ?? false}
+            onStartRecording={() => {
+              calls.start += 1;
+            }}
+            onStopRecording={() => {
+              calls.stop += 1;
+            }}
+          />
+        </AchillesProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+  const barEl = document.querySelector<HTMLElement>('[data-controls]');
+  if (!barEl) throw new Error('the control bar is not rendered');
+  return { calls, view, barEl };
+}
+
+describe('host Record and Stop control (wide bar)', () => {
+  it('shows Start recording to the host of a live non-call meeting and calls the handler on click', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const user = userEvent.setup();
+      const { calls, barEl } = renderBar();
+      const start = within(barEl).getByRole('button', { name: 'Start recording' });
+      await user.click(start);
+      expect(calls.start).toBe(1);
+      expect(within(barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      expectEveryButtonNamed(barEl);
+    } finally {
+      restore();
+    }
+  });
+
+  it('shows Stop recording while active, and Stopping (disabled) while stopping', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const user = userEvent.setup();
+      const active = renderBar({ recordingActive: true, recordingStatus: 'recording' });
+      await user.click(within(active.barEl).getByRole('button', { name: 'Stop recording' }));
+      expect(active.calls.stop).toBe(1);
+      expect(within(active.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      active.view.unmount();
+
+      const stopping = renderBar({
+        recordingActive: true,
+        recordingStatus: 'stopping',
+        recordingStopping: true,
+      });
+      const stopBtn = within(stopping.barEl).getByRole('button', { name: 'Stopping recording' });
+      expect((stopBtn as HTMLButtonElement).disabled).toBe(true);
+      expect(stopBtn.textContent).toContain('Stopping...');
+      stopping.view.unmount();
+    } finally {
+      restore();
+    }
+  });
+
+  it('hides Record for non-hosts, calls, and idle meetings; Stop survives capability-off while active', () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const nonHost = renderBar({ isHost: false });
+      expect(within(nonHost.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      nonHost.view.unmount();
+
+      const call = renderBar({ meeting: makeMeeting({ kind: 'call' }), recordingActive: true, recordingStatus: 'recording' });
+      expect(within(call.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expect(within(call.barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      call.view.unmount();
+
+      const idle = renderBar({ meeting: makeMeeting({ status: 'idle' }) });
+      expect(within(idle.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      idle.view.unmount();
+
+      const capabilityOff = renderBar({ canRecord: false });
+      expect(within(capabilityOff.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      capabilityOff.view.unmount();
+
+      const capabilityOffActive = renderBar({
+        canRecord: false,
+        recordingActive: true,
+        recordingStatus: 'starting',
+      });
+      expect(within(capabilityOffActive.barEl).getByRole('button', { name: 'Stop recording' })).toBeTruthy();
+      capabilityOffActive.view.unmount();
+    } finally {
+      restore();
+    }
+  });
+
+  it('hides Record before connecting', () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const preJoin = renderBar({
+        sessionState: connectedState({ phase: 'idle', session: null, snapshot: null }),
+        meeting: makeMeeting({ status: 'idle' }),
+      });
+      expect(within(preJoin.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      preJoin.view.unmount();
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('host Record and Stop control (narrow bar, More menu)', () => {
+  it('puts Record in More below 640 px and calls the handler from the menu item', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': false, '(min-width: 1024px)': false });
+    try {
+      const user = userEvent.setup();
+      const { calls, barEl } = renderBar();
+      expect(within(barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      await user.click(within(barEl).getByRole('button', { name: 'More' }));
+      const item = await screen.findByRole('menuitem', { name: 'Record' });
+      fireEvent.click(item);
+      expect(calls.start).toBe(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it('puts Stop recording in More while active, Stopping... and disabled while stopping', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': false, '(min-width: 1024px)': false });
+    try {
+      const user = userEvent.setup();
+      const active = renderBar({ recordingActive: true, recordingStatus: 'recording' });
+      await user.click(within(active.barEl).getByRole('button', { name: 'More' }));
+      const stopItem = await screen.findByRole('menuitem', { name: 'Stop recording' });
+      fireEvent.click(stopItem);
+      expect(active.calls.stop).toBe(1);
+      active.view.unmount();
+
+      const stopping = renderBar({
+        recordingActive: true,
+        recordingStatus: 'stopping',
+        recordingStopping: true,
+      });
+      await user.click(within(stopping.barEl).getByRole('button', { name: 'More' }));
+      const stoppingItem = await screen.findByRole('menuitem', { name: 'Stopping...' });
+      expect(stoppingItem.getAttribute('aria-disabled')).toBe('true');
+      stopping.view.unmount();
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('Recordings panel toggle', () => {
+  it('shows the Recordings button for non-calls and toggles the recordings panel', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const user = userEvent.setup();
+      const { calls, barEl } = renderBar();
+      const toggle = within(barEl).getByRole('button', { name: 'Recordings' });
+      expect(toggle.getAttribute('aria-pressed')).toBe('false');
+      expect(toggle.getAttribute('data-meeting-panel-button')).toBe('recordings');
+      await user.click(toggle);
+      expect(calls.panels).toEqual(['recordings']);
+      expectEveryButtonNamed(barEl);
+    } finally {
+      restore();
+    }
+  });
+
+  it('hides the Recordings button on calls', () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const call = renderBar({ meeting: makeMeeting({ kind: 'call' }) });
+      expect(within(call.barEl).queryByRole('button', { name: 'Recordings' })).toBeNull();
+      call.view.unmount();
+    } finally {
+      restore();
+    }
+  });
+});
+
+function effective(overrides: Partial<EffectiveActiveRecording>): EffectiveActiveRecording {
+  return {
+    isActive: true,
+    recordingId: 'rec-1',
+    status: 'recording',
+    startedAt: new Date(Date.now() - 90_000).toISOString(),
+    activeRecording: null,
+    ...overrides,
+  };
+}
+
+describe('REC indicator', () => {
+  it('shows REC with a running clock from starting onward, without a live region', () => {
+    const rec = render(<RecordingIndicator recording={effective({ status: 'starting' })} />);
+    const badge = screen.getByLabelText('Recording in progress');
+    expect(badge.textContent).toContain('REC');
+    expect(badge.textContent).toContain('01:30');
+    expect(badge.getAttribute('aria-live')).toBeNull();
+    expect(badge.querySelector('.animate-pulse')).toBeTruthy();
+    rec.unmount();
+  });
+
+  it('rolls into hours and names the stopping state', () => {
+    const startedAt = new Date(Date.now() - (3600 + 5 * 60 + 12) * 1000).toISOString();
+    const hours = render(<RecordingIndicator recording={effective({ startedAt })} />);
+    expect(screen.getByLabelText('Recording in progress').textContent).toContain('1:05:12');
+    hours.unmount();
+
+    const stopping = render(
+      <RecordingIndicator recording={effective({ status: 'stopping', startedAt: new Date(Date.now() - 30_000).toISOString() })} />
+    );
+    const badge = screen.getByLabelText('Recording stopping');
+    expect(badge.textContent).toContain('Stopping');
+    expect(badge.querySelector('.animate-pulse')).toBeNull();
+    stopping.unmount();
+  });
+
+  it('ticks every second from the server startedAt, so a late joiner is already correct', async () => {
+    const startedAt = new Date(Date.now() - 90_200).toISOString();
+    render(<RecordingIndicator recording={effective({ startedAt })} />);
+    const badge = screen.getByLabelText('Recording in progress');
+    expect(badge.textContent).toContain('01:30');
+    await waitFor(() => expect(badge.textContent).toContain('01:31'), { timeout: 4000 });
+  }, 10000);
+
+  it('renders inside the fullscreen stage box beside the Sharing screen pill', async () => {
+    const startedAt = new Date(Date.now() - 65_800).toISOString();
+    function StageHarness() {
+      const { getUserById } = useAchilles();
+      return (
+        <div data-stage-box="">
+          <MeetingStage
+            meeting={makeMeeting()}
+            sessionState={connectedState({ snapshot: makeSnapshot(true), session: makeSession() })}
+            canViewLinkedAsset={false}
+            onOpenAsset={() => {}}
+            getUserById={getUserById}
+            view={{ mode: 'auto', pinnedIdentity: null, hideSelf: false }}
+            onViewChange={() => {}}
+            effectiveRecording={effective({ startedAt })}
+          />
+        </div>
+      );
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+            <StageHarness />
+          </AchillesProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const stageBox = document.querySelector<HTMLElement>('[data-stage-box]');
+    if (!stageBox) throw new Error('no stage box');
+    const badge = await within(stageBox).findByLabelText('Recording in progress');
+    expect(badge.textContent).toContain('01:05');
+    expect(within(stageBox).getByText('Sharing screen')).toBeTruthy();
+  });
+});
+
+describe('refused start and unexpected end toasts', () => {
+  it('a refused start (storage limit) toasts the reason and changes nothing else', async () => {
+    const store = new DemoStore();
+    const demo = createDemoRuntime(store);
+    const created = await createMeetingViaApi(demo, ALEX_ID, {
+      title: 'Refused Start',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    setActiveMeetingId(created.id);
+    render(<Toaster />);
+    mountMeetingsPage(demo, ALEX_ID);
+    expect(await screen.findByRole('heading', { name: 'Refused Start' })).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+    const start = await screen.findByRole('button', { name: 'Start recording' }, { timeout: 15000 });
+
+    // The org quota is spent, so the demo door refuses the start with its plain-word reason.
+    store.meetings.orgRecordingQuotaBytes = 0;
+    await user.click(start);
+
+    expect(await screen.findByText('Could not start recording')).toBeTruthy();
+    expect(screen.getByText(/recording storage limit/i)).toBeTruthy();
+    // Nothing else changed: still connected, still offered Record, no Stop appeared.
+    expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+  }, 30000);
+
+  it('the host hears plain-word unexpected ends (egress_lost, then max_duration) exactly once each', async () => {
+    resetRecordingConsent();
+    const notices: string[] = [];
+    const transport: Transport = {
+      async request() {
+        throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+      },
+    };
+    const fakeWs = createFakeBrowserWs();
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: {
+        auth: transport,
+        forFeature: () => transport,
+        external: () => async () => new Response(new Uint8Array([1]), { status: 200 }),
+      },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    function Probe() {
+      const recording = useMeetingRecording({
+        meeting: makeMeeting(),
+        snapshot: null,
+        isHost: true,
+        onUnexpectedEnd: (message) => notices.push(message),
+      });
+      void recording;
+      return <MeetingRosterSync />;
+    }
+
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <Probe />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socketPromise = fakeWs.connectAndOpen();
+    const receive = async (frame: unknown) => {
+      const sock = await socketPromise;
+      await act(async () => {
+        sock.receive(frame);
+        await tick();
+      });
+    };
+    const failedFrame = (id: string, recordingId: string, endReason: string, updatedAt: string, startedAt: string) => ({
+      type: 'event',
+      event: {
+        id,
+        type: 'meeting.recording_changed',
+        occurredAt: updatedAt,
+        tenantId: 'org-1',
+        data: {
+          meetingId: 'meeting-1',
+          recordingId,
+          sessionNumber: 1,
+          status: 'failed',
+          startedBy: ALEX_ID,
+          startedAt,
+          endedAt: updatedAt,
+          endReason,
+          updatedAt,
+        },
+      },
+    });
+
+    await receive(failedFrame('ev-1', 'rec-lost', 'egress_lost', '2026-12-14T10:05:00.000Z', T1));
+    await waitFor(() => expect(notices).toHaveLength(1));
+    expect(notices[0]).toContain('recorder left the meeting');
+
+    await receive(failedFrame('ev-2', 'rec-lost', 'egress_lost', '2026-12-14T10:05:00.000Z', T1));
+    expect(notices).toHaveLength(1);
+
+    await receive(failedFrame('ev-3', 'rec-max', 'max_duration', '2026-12-14T11:05:00.000Z', '2026-12-14T10:05:00.000Z'));
+    await waitFor(() => expect(notices).toHaveLength(2));
+    expect(notices[1]).toContain('maximum recording duration');
+
+    resetRecordingConsent();
+    fakeWs.ws.disconnect();
+  }, 15000);
+});
