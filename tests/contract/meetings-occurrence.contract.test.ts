@@ -6,7 +6,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { calendarApi, type CalendarEvent, timed, utcWallClock } from "./calendar-events-fixtures.ts";
 import { type AchillesConference, rsvpApi } from "./calendar-rsvp-fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
-import { join } from "./meetings-fixtures.ts";
+import { join, read } from "./meetings-fixtures.ts";
 import { api, json, orgWithRoles, type Person } from "./org-fixtures.ts";
 
 setDefaultTimeout(60_000);
@@ -50,12 +50,31 @@ describeContract("meetings", (target) => {
     await join(target(), org.admin, meetingId);
   });
 
-  test("after cancelling this and following occurrences, a join in today's old slot is 409 meeting_ended", async () => {
+  test("after cancelling this and following occurrences, a cut within 30 days stays in grace while >30 days refuses 409 meeting_ended", async () => {
     const org = await orgWithRoles(target());
     const { master, meetingId, todayKey } = await dailySeries(org, "Mobile release triage");
     const cancel = await call(org.member, "DELETE", `/v1/calendar/events/${master.id}?editScope=following&instanceStart=${encodeURIComponent(todayKey)}`);
     expect(cancel.status, await cancel.text()).toBe(204);
 
-    await expectErrorEnvelope(await joinRes(org.admin, meetingId), "meeting_ended");
+    // Remaining occurrence was yesterday (< 30 days ago), so the meeting stays open in grace.
+    expect((await read(target(), org.admin, meetingId)).scheduleState).toBe("grace");
+    await join(target(), org.admin, meetingId);
+
+    // Cut a series whose last remaining occurrence ended > 30 days ago: refused immediately as expired.
+    const anchorStart = utcWallClock(-35 * 1440);
+    const cutKey = new Date(Date.parse(`${anchorStart}Z`) + 4 * 86_400_000).toISOString();
+    const oldMaster = await createEvent(org.member, {
+      title: "Archived release triage",
+      attendeeIds: [org.admin.userId],
+      rrule: "FREQ=DAILY;COUNT=40",
+      ...timed(anchorStart, 60, "UTC"),
+    });
+    const oldLinked = await json<CalendarEvent>(await addMeeting(org.member, oldMaster.id), 200);
+    const oldMeetingId = (oldLinked.conference as unknown as AchillesConference).meetingId;
+    const oldCancel = await call(org.member, "DELETE", `/v1/calendar/events/${oldMaster.id}?editScope=following&instanceStart=${encodeURIComponent(cutKey)}`);
+    expect(oldCancel.status, await oldCancel.text()).toBe(204);
+
+    expect((await read(target(), org.admin, oldMeetingId)).scheduleState).toBe("expired");
+    await expectErrorEnvelope(await joinRes(org.admin, oldMeetingId), "meeting_ended");
   });
 });
