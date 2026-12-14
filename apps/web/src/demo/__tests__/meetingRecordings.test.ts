@@ -723,6 +723,69 @@ describe('activeRecording on meeting reads', () => {
     const detail = (await (await t.call(host, 'GET', `/v1/meetings/${id}`)).json()) as { activeRecording: unknown };
     expect(detail.activeRecording).toBeNull();
   });
+
+  it('is null for a rejected caller on detail and list, but visible to host, admitted and lobby', async () => {
+    const t = setup();
+    const host = await t.person();
+    const admitted = await t.person();
+    const lobby = await t.person();
+    const rejected = await t.person();
+    const id = await t.liveMeeting(host, [admitted.userId, lobby.userId, rejected.userId], { isLobbyEnabled: true });
+    expect((await t.call(host, 'POST', `/v1/meetings/${id}/participants/${admitted.userId}/admit`, {})).status).toBe(200);
+    expect((await t.call(host, 'POST', `/v1/meetings/${id}/participants/${rejected.userId}/deny`, {})).status).toBe(200);
+    // The lobby person knocks and waits, never admitted.
+    expect((await t.call(lobby, 'POST', `/v1/meetings/${id}/join`, {})).status).toBe(409);
+
+    const started = await t.startOk(host, id);
+    const activeOfDetail = async (who: Person) =>
+      ((await (await t.call(who, 'GET', `/v1/meetings/${id}`)).json()) as {
+        activeRecording: { id: string } | null;
+      }).activeRecording;
+    expect((await activeOfDetail(host))?.id).toBe(started.id);
+    expect((await activeOfDetail(admitted))?.id).toBe(started.id);
+    expect((await activeOfDetail(lobby))?.id).toBe(started.id);
+    expect(await activeOfDetail(rejected)).toBeNull();
+
+    const rejectedList = (await (await t.call(rejected, 'GET', '/v1/meetings')).json()) as {
+      data: Array<{ id: string; activeRecording: unknown }>;
+    };
+    expect(rejectedList.data.find((m) => m.id === id)?.activeRecording).toBeNull();
+    const hostList = (await (await t.call(host, 'GET', '/v1/meetings')).json()) as {
+      data: Array<{ id: string; activeRecording: { id: string } | null }>;
+    };
+    expect(hostList.data.find((m) => m.id === id)?.activeRecording?.id).toBe(started.id);
+  });
+
+  it('rides on PATCH and host control answers while running, and is null after end', async () => {
+    const t = setup();
+    const host = await t.person();
+    const peerA = await t.person();
+    const peerB = await t.person();
+    const extra = await t.person();
+    const id = await t.liveMeeting(host, [peerA.userId, peerB.userId], { isLobbyEnabled: true });
+    const started = await t.startOk(host, id);
+    const activeKeys = ['id', 'sessionNumber', 'startedAt', 'startedBy', 'status', 'updatedAt'];
+    const expectActive = async (res: Response) => {
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { activeRecording: Record<string, unknown> | null };
+      expect(Object.keys(body.activeRecording ?? {}).sort()).toEqual(activeKeys);
+      expect(body.activeRecording).toMatchObject({ id: started.id, startedBy: host.userId });
+    };
+
+    await expectActive(await t.call(host, 'PATCH', `/v1/meetings/${id}`, { isChatEnabled: false }));
+    await expectActive(await t.call(host, 'POST', `/v1/meetings/${id}/participants`, { userIds: [extra.userId] }));
+    await expectActive(await t.call(host, 'POST', `/v1/meetings/${id}/participants/${peerA.userId}/admit`, {}));
+    await expectActive(await t.call(host, 'POST', `/v1/meetings/${id}/participants/${peerB.userId}/deny`, {}));
+    await expectActive(await t.call(host, 'POST', `/v1/meetings/${id}/participants/${extra.userId}/admit`, {}));
+    await expectActive(await t.call(host, 'POST', `/v1/meetings/${id}/participants/${extra.userId}/kick`, {}));
+
+    const endedRes = await t.call(host, 'POST', `/v1/meetings/${id}/end`, {});
+    expect(endedRes.status).toBe(200);
+    const ended = (await endedRes.json()) as { activeRecording: unknown };
+    expect(ended.activeRecording).toBeNull();
+    const detail = (await (await t.call(host, 'GET', `/v1/meetings/${id}`)).json()) as { activeRecording: unknown };
+    expect(detail.activeRecording).toBeNull();
+  });
 });
 
 describe('realtime recording frames', () => {
@@ -773,7 +836,7 @@ describe('realtime recording frames', () => {
 });
 
 describe('meeting close stops the active recording', () => {
-  it('ends it as processing with meeting_ended, releases the lock, and frames the change', async () => {
+  it('stops it as stopping with meeting_ended, keeps the lock until finished, and frames the change', async () => {
     const t = setup();
     const host = await t.person();
     const peer = await t.person();
@@ -785,17 +848,26 @@ describe('meeting close stops the active recording', () => {
     const usedBefore = t.store.meetings.orgUsedRecordingBytes(host.orgId);
     expect((await t.call(host, 'POST', `/v1/meetings/${id}/end`, {})).status).toBe(200);
     const record = t.store.meetings.findRecording(id, started.id)!;
-    expect(record).toMatchObject({ status: 'processing', endReason: 'meeting_ended' });
-    // A processing recording from closeMeeting already counts against the org quota.
-    expect(record.sizeBytes).toBe(SAMPLE_RECORDING_SIZE_BYTES);
-    expect(t.store.meetings.orgUsedRecordingBytes(host.orgId)).toBe(usedBefore + SAMPLE_RECORDING_SIZE_BYTES);
-    expect(record.endedAt).not.toBeNull();
+    // Contract mode: the recording stays `stopping` until the harness finishes it.
+    expect(record).toMatchObject({ status: 'stopping', endReason: 'meeting_ended' });
+    expect(record.endedAt).toBeNull();
+    expect(record.sizeBytes).toBeNull();
+    // A stopping recording does not count against the org quota yet.
+    expect(t.store.meetings.orgUsedRecordingBytes(host.orgId)).toBe(usedBefore);
     expect(t.store.meetings.activeRecordingForMeeting(id)).toBeNull();
     const changed = t.framesOf(hostFrames, 'meeting.recording_changed');
-    expect(changed.map((f) => f.data.status)).toContain('processing');
+    expect(changed.map((f) => f.data.status)).toContain('stopping');
     expect(changed[changed.length - 1].data.endReason).toBe('meeting_ended');
 
+    // Stop on the ended meeting still answers 200 while stopping.
+    expect((await t.stopOk(host, id, started.id)).status).toBe('stopping');
+
     const otherId = await t.liveMeeting(host, [peer2.userId]);
+    const busy = await t.call(host, 'POST', `/v1/meetings/${otherId}/recordings`, {});
+    expect(busy.status).toBe(503);
+    expect(((await busy.json()) as { error: { code: string } }).error.code).toBe('recording_busy');
+
+    finalizeRecordingToReady(t.store, started.id);
     expect((await t.startOk(host, otherId)).status).toBe('starting');
   });
 
@@ -806,8 +878,10 @@ describe('meeting close stops the active recording', () => {
     const id = await t.liveMeeting(host, [peer.userId]);
     const started = await t.startOk(host, id);
     expect((await t.call(host, 'POST', `/v1/meetings/${id}/end`, {})).status).toBe(200);
+    expect(t.store.meetings.findRecording(id, started.id)?.status).toBe('stopping');
+    await sleep(450);
     expect(t.store.meetings.findRecording(id, started.id)?.status).toBe('processing');
-    await sleep(950);
+    await sleep(500);
     const record = t.store.meetings.findRecording(id, started.id)!;
     expect(record.status).toBe('ready');
     expect(record.blobId).toBeTruthy();

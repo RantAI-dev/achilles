@@ -316,10 +316,17 @@ export class MeetingsStore {
     return this.recordingsForMeeting(meetingId).find((r) => ACTIVE_RECORDING_STATUSES.has(r.status));
   }
 
-  activeRecordingForMeeting(meetingId: string): ActiveRecordingResponse | null {
-    if (this.meetings.get(meetingId)?.kind === 'call') return null;
+  activeRecordingForMeeting(meetingId: string, callerUserId?: string): ActiveRecordingResponse | null {
+    const meeting = this.meetings.get(meetingId);
+    if (!meeting || meeting.kind === 'call' || meeting.status !== 'live') return null;
     const recording = this.activeRecordingRecord(meetingId);
-    if (!recording) return null;
+    if (!recording || recording.sessionNumber !== meeting.sessionNumber) return null;
+    if (callerUserId !== undefined) {
+      const caller = meeting.participants.find(
+        (p) => p.userId === callerUserId && (meeting.orgId === null || p.orgId === meeting.orgId)
+      );
+      if (caller?.admissionState === 'rejected') return null;
+    }
     return {
       id: recording.id,
       sessionNumber: recording.sessionNumber,
@@ -426,24 +433,32 @@ export class MeetingsStore {
       m.reapEpoch += 1;
       m.updatedAt = nowIso;
     }
-    // An active recording ends with the meeting. `processing` releases the one-recording lock at
-    // once; a browser-started one becomes a playable ready file after a brief delay.
+    // An active recording ends with the meeting into `stopping`, which keeps the one-recording
+    // lock until it finishes. A browser-started one then progresses to a playable ready file on
+    // a brief timer; a contract-mode one waits for the harness's finish step.
     const activeRecording = this.activeRecordingRecord(m.id);
     if (activeRecording) {
-      const startedMs = Date.parse(activeRecording.startedAt);
-      activeRecording.status = 'processing';
+      activeRecording.status = 'stopping';
       activeRecording.endReason = 'meeting_ended';
-      activeRecording.endedAt = nowIso;
-      activeRecording.sizeBytes = SAMPLE_RECORDING_SIZE_BYTES;
-      activeRecording.durationSeconds = Number.isFinite(startedMs)
-        ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
-        : 0;
       activeRecording.updatedAt = nowIso;
       this.recordingPublisher?.(m, activeRecording);
       this.emitRecordingChange(m.id);
       if (activeRecording.browserOrigin) {
         const recordingId = activeRecording.id;
-        this.scheduleRecordingTimer(800, () => {
+        this.scheduleRecordingTimer(300, () => {
+          const current = this.findRecording(m.id, recordingId);
+          if (!current || current.status !== 'stopping') return;
+          const endedIso = this.nowIso();
+          const startedMs = Date.parse(current.startedAt);
+          current.status = 'processing';
+          current.endedAt = endedIso;
+          current.sizeBytes = SAMPLE_RECORDING_SIZE_BYTES;
+          current.durationSeconds = Number.isFinite(startedMs) ? Math.max(0, Math.round((Date.parse(endedIso) - startedMs) / 1000)) : 0;
+          current.updatedAt = endedIso;
+          this.recordingPublisher?.(m, current);
+          this.emitRecordingChange(m.id);
+        });
+        this.scheduleRecordingTimer(700, () => {
           const current = this.findRecording(m.id, recordingId);
           const storeRef = this.demoStore;
           if (!current || current.status !== 'processing' || !storeRef) return;
