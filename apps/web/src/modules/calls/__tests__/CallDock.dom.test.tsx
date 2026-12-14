@@ -43,7 +43,7 @@ function fakeMedia(participants?: MediaSessionSnapshot['participants']) {
   const snapshot: MediaSessionSnapshot = {
     connection: 'connected',
     participants: participants ?? [
-      { identity: 'jordan-lee', userId: JORDAN_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
+      { identity: 'jordan-lee', userId: JORDAN_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, screenShareAudioOn: false, isSpeaking: false, handRaised: false },
     ],
     reactions: [],
     mutedByHost: false,
@@ -200,8 +200,8 @@ describe('CallDock participant tiles', () => {
   it('shows a tile for an external participant by their cached name', async () => {
     mountDock({
       participants: [
-        { identity: 'alex-morgan', userId: ALEX_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
-        { identity: 'sam-rivera', userId: SAM_ID, isLocal: false, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
+        { identity: 'alex-morgan', userId: ALEX_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, screenShareAudioOn: false, isSpeaking: false, handRaised: false },
+        { identity: 'sam-rivera', userId: SAM_ID, isLocal: false, micOn: true, cameraOn: false, screenSharing: false, screenShareAudioOn: false, isSpeaking: false, handRaised: false },
       ],
       externalName: 'Sam Rivera',
     });
