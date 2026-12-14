@@ -288,7 +288,7 @@ describe('POST recordings guard order', () => {
     expect(idleBody.error.message).toBe('This meeting is not running. Join it to start recording.');
   });
 
-  it('creates a starting recording, audits it, then refuses a second and a busy second meeting', async () => {
+  it('creates a recording, audits it against the recording id, then refuses a second and a busy second meeting', async () => {
     const t = setup();
     const host = await t.person();
     const peer = await t.person();
@@ -300,7 +300,7 @@ describe('POST recordings guard order', () => {
     expect(created).toMatchObject({
       meetingId: first,
       sessionNumber: 1,
-      status: 'starting',
+      status: 'recording',
       startedBy: host.userId,
       endedAt: null,
       endReason: null,
@@ -309,6 +309,10 @@ describe('POST recordings guard order', () => {
       contentType: 'video/mp4',
     });
     expect(await t.fixtures.auditActions(host.orgId)).toContain('meeting.recording_started');
+    const startedAudits = (await t.fixtures.auditRows(host.orgId)).filter((r) => r.action === 'meeting.recording_started');
+    expect(startedAudits).toEqual([
+      expect.objectContaining({ objectType: 'meeting_recording', objectId: created.id }),
+    ]);
 
     const again = await t.call(host, 'POST', `/v1/meetings/${first}/recordings`, {});
     expect(again.status).toBe(409);
@@ -351,6 +355,10 @@ describe('stop and finalize', () => {
     expect(again.status).toBe('stopping');
     const audits = await t.fixtures.auditActions(host.orgId);
     expect(audits.filter((a) => a === 'meeting.recording_stopped')).toHaveLength(1);
+    const stoppedAudits = (await t.fixtures.auditRows(host.orgId)).filter((r) => r.action === 'meeting.recording_stopped');
+    expect(stoppedAudits).toEqual([
+      expect.objectContaining({ objectType: 'meeting_recording', objectId: started.id }),
+    ]);
 
     const finalized = finalizeRecordingToReady(t.store, started.id);
     expect(finalized?.status).toBe('ready');
@@ -409,6 +417,33 @@ describe('stop and finalize', () => {
     const processing = await t.call(host, 'POST', `/v1/meetings/${id}/recordings/${second.id}/stop`, {});
     expect(processing.status).toBe(409);
     expect(((await processing.json()) as { error: { code: string } }).error.code).toBe('recording_not_active');
+  });
+
+  it('orders stop and delete guards on a call before the recording lookup: 403 non-host, 409 host', async () => {
+    const t = setup();
+    const host = await t.person();
+    const peer = await t.person();
+    const callId = await t.callMeetingId(host, peer);
+    const randomId = crypto.randomUUID();
+
+    for (const [method, suffix] of [
+      ['POST', 'stop'],
+      ['DELETE', ''],
+    ] as const) {
+      const hostRes = await t.call(host, method, `/v1/meetings/${callId}/recordings/${randomId}${suffix ? `/${suffix}` : ''}`, method === 'POST' ? {} : undefined);
+      expect(hostRes.status).toBe(409);
+      expect(((await hostRes.json()) as { error: { code: string } }).error.code).toBe('conflict');
+
+      const peerRes = await t.call(peer, method, `/v1/meetings/${callId}/recordings/${randomId}${suffix ? `/${suffix}` : ''}`, method === 'POST' ? {} : undefined);
+      expect(peerRes.status).toBe(403);
+      expect(((await peerRes.json()) as { error: { code: string } }).error.code).toBe('permission_denied');
+    }
+
+    // Start on the call: non-host participant 403, non-participant 404, host 409.
+    const outsider = await t.person();
+    expect((await t.call(outsider, 'POST', `/v1/meetings/${callId}/recordings`, {})).status).toBe(404);
+    expect((await t.call(peer, 'POST', `/v1/meetings/${callId}/recordings`, {})).status).toBe(403);
+    expect((await t.call(host, 'POST', `/v1/meetings/${callId}/recordings`, {})).status).toBe(409);
   });
 
   it('progresses in a browser session: starting to recording, stopping to processing to ready', async () => {
@@ -538,6 +573,7 @@ describe('GET recording download and ranged blob fetch', () => {
     expect(expiresMs).toBeGreaterThan(Date.now());
     expect(expiresMs).toBeLessThanOrEqual(Date.now() + 301_000);
     expect(t.store.chat.downloadTokens.get(token)?.disposition).toBe('inline');
+    expect(new URL(body.download.url).searchParams.get('response-content-disposition') ?? '').toMatch(/^inline/);
     const blobId = t.store.meetings.findRecording(id, ready.id)?.blobId;
     const auditRows = await t.fixtures.auditRows(host.orgId);
     expect(auditRows.some((r) => r.action === 'blob.download_issued' && r.objectType === 'blob' && r.objectId === blobId)).toBe(true);
@@ -558,6 +594,7 @@ describe('GET recording download and ranged blob fetch', () => {
     const id = await t.liveMeeting(host, [peer.userId]);
     const ready = await t.readyRecording(host, id);
     const { body } = await downloadUrl(t, host, id, ready.id, 'attachment');
+    expect(new URL(body.download.url).searchParams.get('response-content-disposition') ?? '').toMatch(/^attachment/);
     const fetched = await t.fetchFn(body.download.url);
     expect(fetched.headers.get('Content-Disposition')?.startsWith('attachment;')).toBe(true);
     await fetched.arrayBuffer();
@@ -658,6 +695,10 @@ describe('DELETE recording', () => {
     expect(await deleted.text()).toBe('');
     expect(t.store.chat.blobs.has(blobId!)).toBe(false);
     expect(await t.fixtures.auditActions(host.orgId)).toContain('meeting.recording_deleted');
+    const deletedAudits = (await t.fixtures.auditRows(host.orgId)).filter((r) => r.action === 'meeting.recording_deleted');
+    expect(deletedAudits).toEqual([
+      expect.objectContaining({ objectType: 'meeting_recording', objectId: ready.id }),
+    ]);
     expect(((await (await t.call(host, 'GET', `/v1/meetings/${id}/recordings`)).json()) as { data: unknown[] }).data).toEqual([]);
     expect((await t.call(host, 'DELETE', `/v1/meetings/${id}/recordings/${ready.id}`)).status).toBe(404);
   });
@@ -698,7 +739,7 @@ describe('activeRecording on meeting reads', () => {
     expect(joinIdle.activeRecording).toBeNull();
 
     const started = await t.startOk(host, id);
-    const expected = { id: started.id, sessionNumber: 1, status: 'starting', startedBy: host.userId };
+    const expected = { id: started.id, sessionNumber: 1, status: 'recording', startedBy: host.userId };
     const listActive = (await (await t.call(host, 'GET', '/v1/meetings')).json()) as {
       data: Array<{ id: string; activeRecording: unknown }>;
     };
@@ -812,7 +853,7 @@ describe('realtime recording frames', () => {
         meetingId: id,
         recordingId: started.id,
         sessionNumber: 1,
-        status: 'starting',
+        status: 'recording',
         startedBy: host.userId,
         endedAt: null,
         endReason: null,
@@ -868,7 +909,7 @@ describe('meeting close stops the active recording', () => {
     expect(((await busy.json()) as { error: { code: string } }).error.code).toBe('recording_busy');
 
     finalizeRecordingToReady(t.store, started.id);
-    expect((await t.startOk(host, otherId)).status).toBe('starting');
+    expect((await t.startOk(host, otherId)).status).toBe('recording');
   });
 
   it('finishes a browser-started recording to ready after the meeting closes', async () => {
