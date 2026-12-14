@@ -978,6 +978,34 @@ describe('meetingChatSync', () => {
     expect(sync.getSnapshot().unsent).toEqual([]);
     sync.stop();
   });
+
+  it('shows one row when every answer of a send is lost and the own frame comes after the failure', async () => {
+    const ws = createFakeWs();
+    const { transport } = createScriptedTransport((req) => {
+      if (req.method === 'POST') throw new ApiError({ status: 0, code: 'unavailable', message: 'net' });
+      return { data: [], nextCursor: null };
+    });
+    const sync = createMeetingChatSync({
+      transport,
+      ws,
+      queryClient: new QueryClient(),
+      epoch: EPOCH,
+      meetingId: MEETING_ID,
+      selfUserId: SELF,
+      newKey: () => 'k-1',
+      sendRetryDelaysMs: [],
+    });
+    sync.start();
+    await sync.idle();
+    sync.send('mine');
+    await sync.idle();
+    expect(sync.getSnapshot().unsent.map((u) => u.status)).toEqual(['failed']);
+
+    ws.emitFrame(frameOf(makeMsg(1, { senderId: SELF, body: 'mine' })));
+    expect(sync.getSnapshot().log.messages.map((m) => m.body)).toEqual(['mine']);
+    expect(sync.getSnapshot().unsent).toEqual([]);
+    sync.stop();
+  });
 });
 
 describe('markOwnPendingAddedByCatchUp', () => {
@@ -1020,6 +1048,16 @@ describe('markOwnPendingAddedByCatchUp', () => {
       ['k-3', undefined],
     ]);
     expect(next.messages).toBe(log.messages);
+  });
+
+  it('drops a failed row whose answer was lost, but keeps a refused or never started one', () => {
+    const log = logWith([], [
+      pendingRow({ key: 'refused', status: 'failed', retryable: false }),
+      pendingRow({ key: 'waiting', status: 'failed', hasStarted: false }),
+      pendingRow({ key: 'lost', status: 'failed' }),
+    ]);
+    const next = markOwnPendingAddedByCatchUp(log, [makeMsg(2, { senderId: SELF, body: 'hello' })], SELF);
+    expect(next.pending.map((p) => p.key)).toEqual(['refused', 'waiting']);
   });
 
   it('skips messages already in the log and messages from others, returning the same log then', () => {

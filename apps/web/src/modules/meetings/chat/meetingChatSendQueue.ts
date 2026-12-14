@@ -84,7 +84,16 @@ export function markMatchingOwnPending(
       !p.confirmedByFrame &&
       p.body === body
   );
-  if (matchIdx === -1) return pending as MeetingPendingMessage[];
+  if (matchIdx === -1) {
+    // Every answer of a failed send can be lost although the server stored it: its row is done.
+    // A refused send (not retryable) was never stored, so the message is another one.
+    const lostIdx = pending.findIndex(
+      (p) => p.status === 'failed' && p.retryable && p.hasStarted && p.body === body
+    );
+    return lostIdx === -1
+      ? (pending as MeetingPendingMessage[])
+      : pending.filter((_, idx) => idx !== lostIdx);
+  }
   return pending.map((p, idx) => (idx === matchIdx ? { ...p, confirmedByFrame: true } : p));
 }
 
