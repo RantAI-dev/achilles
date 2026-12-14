@@ -26,6 +26,12 @@ describeContract("meetings", (target) => {
     // 2a. No session -> 401 (even with malformed id).
     await expectErrorEnvelope(await postMeetingMsg(target(), null, "bad-id", { body: { body: "hi" } }), "unauthenticated");
 
+    // A body over 64 KiB -> 413 before the id, the participant row and the content type.
+    await expectErrorEnvelope(
+      await postMeetingMsg(target(), org.guest, "not-a-uuid", { rawBody: "x".repeat(70_000), contentType: "text/plain" }),
+      "payload_too_large",
+    );
+
     // 2b. Malformed id -> 400 invalid_request with field id on both POST and GET.
     const badPostId = await expectErrorEnvelope(
       await postMeetingMsg(target(), org.member, "not-a-uuid", { body: { body: "hi" } }),
