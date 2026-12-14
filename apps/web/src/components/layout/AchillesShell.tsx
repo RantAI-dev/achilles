@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
+import { AchillesLoader } from '../ui/AchillesLoader';
 import { useAccess } from '../../api/AccessProvider';
 import { CallStageHostContext } from '../../modules/calls/CallStageHostContext';
 import { CallLayer } from '../../modules/calls/CallLayer';
@@ -76,16 +77,7 @@ const WorkspaceModule = lazy(() =>
 );
 
 const ModuleLoadingFallback: React.FC = () => (
-  <div
-    role="status"
-    aria-label="Loading module"
-    className="h-full w-full flex flex-col items-center justify-center gap-3 bg-background text-muted-foreground select-none"
-  >
-    <div className="h-5 w-5 rounded-full border-2 border-border border-t-foreground/75 animate-spin [animation-duration:650ms]" />
-    <span className="text-xs font-medium tracking-tight text-muted-foreground/80">
-      Loading…
-    </span>
-  </div>
+  <AchillesLoader label="Loading…" className="h-full w-full bg-background" />
 );
 
 /** Re-mounts its content when `pageKey` changes and fades it in. The first render does not animate. */
