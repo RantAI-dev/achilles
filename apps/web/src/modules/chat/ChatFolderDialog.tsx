@@ -3,12 +3,14 @@ import { Check } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Conversation } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent, type DialogContentProps } from '../../components/ui/dialog';
+import type { DialogContentProps } from '../../components/ui/dialog';
+import { SheetDialog, SheetDialogContent } from '../../components/ui/sheet-dialog';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import { randomUuid } from '../../lib/randomUuid';
+import { PHONE_AVATAR } from './phoneRoom';
 import type { UserProfile } from '../../types/achilles';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
 import { FOLDER_NAME_MAX, removeFolder, saveFolder, type ChatFolder } from './state/chatFolders';
@@ -87,15 +89,16 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
+    <SheetDialog open={open} onOpenChange={onOpenChange}>
+      <SheetDialogContent
+        action={{ label: folder ? 'Save' : 'Create', disabled: !canSave, form: 'chat-folder-form' }}
         title={folder ? 'Edit folder' : 'New folder'}
         description="Only you see your folders."
         className="flex h-[min(82dvh,600px)] max-w-md flex-col overflow-hidden p-0"
         finalFocus={finalFocus}
       >
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 space-y-4 px-5 pb-2 pt-4">
+        <form id="chat-folder-form" onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 space-y-4 px-5 pb-2 pt-4 max-md:px-4 max-md:pt-2">
             <div>
               <label htmlFor="chat-folder-name" className="mb-1.5 block text-[13px] font-medium text-foreground">
                 Name
@@ -110,7 +113,7 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
                   placeholder="e.g. Launch"
                   autoComplete="off"
                   aria-describedby="chat-folder-name-count"
-                  className="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-14 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none max-md:h-11 max-md:text-base"
+                  className="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-14 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none max-md:h-[46px] max-md:rounded-[14px] max-md:border-transparent max-md:bg-muted max-md:text-base"
                 />
                 {/* A fixed slot with tabular figures, so the count does not shift as it changes. */}
                 <span
@@ -134,6 +137,7 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
                 value={search}
                 onChange={setSearch}
                 placeholder="Search conversations"
+                inputClassName="max-md:h-[46px] max-md:rounded-[14px] max-md:border-transparent max-md:bg-muted max-md:text-base"
                 // Enter here searches; saving the folder mid-search would close the dialog.
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.preventDefault();
@@ -157,13 +161,13 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
                   role="checkbox"
                   aria-checked={on}
                   onClick={() => toggle(c.id)}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors duration-150 max-md:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted/60"
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors duration-150 max-md:min-h-[58px] max-md:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted/60"
                 >
-                  {peer ? <UserAvatar user={peer} size="sm" /> : <GroupAvatar name={title} id={c.id} size="sm" />}
-                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{title}</span>
+                  {peer ? <UserAvatar user={peer} size="sm" className={PHONE_AVATAR} /> : <GroupAvatar name={title} id={c.id} size="sm" className="max-md:[&>div]:h-11 max-md:[&>div]:w-11 max-md:[&>div]:rounded-[13px] max-md:[&>div]:text-sm" />}
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground max-md:text-base">{title}</span>
                   <span
                     className={cn(
-                      'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors duration-150',
+                      'flex h-[18px] w-[18px] max-md:h-6 max-md:w-6 shrink-0 items-center justify-center rounded-full border transition-colors duration-150',
                       on ? 'border-primary bg-primary text-primary-foreground' : 'border-input'
                     )}
                   >
@@ -174,18 +178,18 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
             })}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+          <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3 max-md:border-t-0 max-md:py-1 max-md:empty:hidden">
             {folder && (
-              <Button type="button" variant="ghost" size="sm" onClick={handleDelete} className="-ml-2 text-destructive hover:text-destructive">
+              <Button type="button" variant="ghost" size="sm" onClick={handleDelete} className="-ml-2 text-destructive hover:text-destructive max-md:mx-auto max-md:h-11 max-md:text-base">
                 Delete folder
               </Button>
             )}
-            <Button type="submit" size="sm" disabled={!canSave} className="ml-auto">
+            <Button type="submit" size="sm" disabled={!canSave} className="ml-auto max-md:hidden">
               {folder ? 'Save' : 'Create folder'}
             </Button>
           </div>
         </form>
-      </DialogContent>
-    </Dialog>
+      </SheetDialogContent>
+    </SheetDialog>
   );
 };

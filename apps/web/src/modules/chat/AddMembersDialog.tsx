@@ -3,11 +3,13 @@ import { Check, Search } from 'lucide-react';
 import type { Conversation, Member } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { SheetDialog, SheetDialogContent } from '../../components/ui/sheet-dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 import { conversationDisplayName } from './chatHelpers';
+import { useIsPhone } from '../../lib/phone';
+import { PHONE_AVATAR } from './phoneRoom';
 import { useAccess } from '../../api/AccessProvider';
 import { useExternalContacts } from '../../api/queries/useContacts';
 import { buildExternalPicker, pickerItemProfile } from './state/externalPicker';
@@ -31,6 +33,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
   const { currentUser, users } = useAchilles();
   const { canAccess } = useAccess();
   const addMembers = useAddMembers();
+  const isPhone = useIsPhone();
   const { data: acceptedExternals } = useExternalContacts(
     { status: 'accepted' },
     { enabled: open && canAccess('contacts') }
@@ -99,13 +102,18 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
   const label = conversationDisplayName(conversation);
 
   return (
-    <Dialog open={open && !isGuest && conversation.kind === 'channel'} onOpenChange={onOpenChange}>
-      <DialogContent
-        title={`Add Members to ${label}`}
+    <SheetDialog open={open && !isGuest && conversation.kind === 'channel'} onOpenChange={onOpenChange}>
+      <SheetDialogContent
+        title={isPhone ? 'Add members' : `Add Members to ${label}`}
+        action={{
+          label: addMembers.isPending ? 'Adding…' : selectedIds.length > 0 ? `Add ${selectedIds.length}` : 'Add',
+          disabled: selectedIds.length === 0 || addMembers.isPending,
+          run: () => void handleConfirm(),
+        }}
         description="Invite additional colleagues from Contacts into this group."
         className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col"
       >
-        <div className="p-5 space-y-3 flex-1 min-h-0 overflow-y-auto">
+        <div className="p-5 space-y-3 flex-1 min-h-0 overflow-y-auto max-md:px-4 max-md:pt-2">
           {errorMsg && (
             <p
               role="alert"
@@ -122,7 +130,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search Contacts..."
-              className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+              className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary max-md:h-[46px] max-md:rounded-[14px] max-md:border-transparent max-md:bg-muted max-md:text-base max-md:pl-11"
             />
           </div>
 
@@ -131,7 +139,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
               Everyone in Contacts is already in {label}.
             </p>
           ) : (
-            <div className="max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border">
+            <div className="max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border max-md:-mx-4 max-md:max-h-none max-md:overflow-visible max-md:border-0 max-md:divide-y-0">
               {candidates.map((u) => {
                 const selected = selectedIds.includes(u.id);
                 return (
@@ -140,14 +148,14 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
                     type="button"
                     onClick={() => toggleMember(u.id)}
                     aria-pressed={selected}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
-                      selected ? 'bg-primary/8' : 'hover:bg-accent/60'
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer max-md:px-4 ${
+                      selected ? 'bg-primary/8 max-md:bg-transparent' : 'hover:bg-accent/60 max-md:hover:bg-transparent'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <UserAvatar user={u} size="sm" showPresence />
+                    <div className="flex items-center gap-2.5 min-w-0 max-md:gap-3">
+                      <UserAvatar user={u} size="sm" showPresence className={PHONE_AVATAR} />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">
+                        <p className="text-sm font-medium text-foreground truncate max-md:text-base">
                           {u.name}
                           {u.isExternal && (
                             <span className="ml-1.5 rounded border border-amber-500/25 bg-amber-500/10 px-1 py-px text-[10px] font-medium text-amber-700 dark:text-amber-300">
@@ -155,13 +163,13 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
                             </span>
                           )}
                         </p>
-                        <p className="text-xs text-muted-foreground truncate">
+                        <p className="text-xs text-muted-foreground truncate max-md:text-sm">
                           {u.role || u.email}
                         </p>
                       </div>
                     </div>
                     <span
-                      className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                      className={`h-4 w-4 max-md:h-6 max-md:w-6 max-md:rounded-full rounded border flex items-center justify-center shrink-0 ${
                         selected
                           ? 'bg-primary border-primary text-primary-foreground'
                           : 'border-input'
@@ -176,7 +184,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
           )}
         </div>
 
-        <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0">
+        <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0 max-md:hidden">
           <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
@@ -190,7 +198,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
             {addMembers.isPending ? 'Adding…' : `Add Selected (${selectedIds.length})`}
           </Button>
         </div>
-      </DialogContent>
-    </Dialog>
+      </SheetDialogContent>
+    </SheetDialog>
   );
 };
