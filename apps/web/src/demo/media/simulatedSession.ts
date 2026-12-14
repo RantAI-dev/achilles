@@ -78,7 +78,14 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       /** People the host kicked: they stay off the stage even though the roster still admits them. */
       const kicked = new Set<string>();
       let isRecording = roster.isRecording?.(options.meetingId) ?? false;
-      const suppressPublish = options.suppressAutoPublishIfRecording === true && isRecording;
+      const shouldSuppress = (): boolean =>
+        Boolean(
+          options.suppressAutoPublishIfRecording &&
+            !(options.isRecordingConsented
+              ? options.isRecordingConsented(isRecording)
+              : !isRecording)
+        );
+      const suppressPublish = shouldSuppress();
 
       const remoteInvitees = roster
         .invitees(options.meetingId)
@@ -113,6 +120,11 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         cameraStream = await tryGetUserVideo();
       }
       isRecording = roster.isRecording?.(options.meetingId) ?? isRecording;
+      if (shouldSuppress()) {
+        stopStream(cameraStream);
+        cameraStream = null;
+        participants = participants.map((p) => (p.isLocal ? { ...p, micOn: false, cameraOn: false } : p));
+      }
       // The simulated remotes are on the stage too, so the participant list should show them connected.
       for (const p of participants) roster.markConnected(options.meetingId, p.userId, true);
 

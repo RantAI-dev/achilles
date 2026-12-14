@@ -153,6 +153,7 @@ export function evaluateReconnectConsent(params: {
   tracker: LivekitRunTracker;
   reconnectIncremented: boolean;
   hasOpenPrompt: boolean;
+  openPromptReason?: RecordingConsentReason | null;
   prevMedia: LocalMediaFlags | null;
   pendingConnectRestore?: { micOn: boolean; cameraOn: boolean } | null;
   reconnectVerifying?: boolean;
@@ -160,7 +161,7 @@ export function evaluateReconnectConsent(params: {
 }): ReconnectConsentDecision {
   const {
     meeting, epoch, snapshot, livekitToken, tracker, reconnectIncremented,
-    hasOpenPrompt, prevMedia, pendingConnectRestore, detailFetched,
+    hasOpenPrompt, openPromptReason, prevMedia, pendingConnectRestore, detailFetched,
   } = params;
   const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording), null, detailFetched);
   const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun);
@@ -168,7 +169,7 @@ export function evaluateReconnectConsent(params: {
 
   if (reconnectIncremented) {
     if (unconsented && !isHostRecordingStartPending(meeting.id)) {
-      const prev = resolveReconnectMediaBase(prevMedia, pendingConnectRestore);
+      const prev = resolveReconnectMediaBase(prevMedia, pendingConnectRestore, local);
       const willEnableMic = prev.micOn && !snapshot.mutedByHost;
       const willEnableCamera = prev.cameraOn;
       return {
@@ -190,17 +191,55 @@ export function evaluateReconnectConsent(params: {
     return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
   }
 
-  if (snapshot.connection === 'connected' && !hasOpenPrompt && !unconsented && local) {
+  const promptReason = openPromptReason ?? null;
+  if (
+    (promptReason === 'reconnect' || promptReason === 'connect_race') &&
+    local &&
+    (local.micOn || local.cameraOn || local.screenSharing || local.screenShareAudioOn)
+  ) {
     return {
       prompt: null,
       restore: null,
-      nextPreReconnect: {
-        micOn: local.micOn,
-        cameraOn: local.cameraOn,
-        screenSharing: Boolean(local.screenSharing || local.screenShareAudioOn),
+      nextPreReconnect: prevMedia,
+      shouldDisableLocal: {
+        mic: local.micOn,
+        camera: local.cameraOn,
+        screenShare: Boolean(local.screenSharing || local.screenShareAudioOn),
       },
-      shouldDisableLocal: null,
     };
+  }
+
+  if (local && (snapshot.connection === 'connected' || snapshot.connection === 'reconnecting')) {
+    const localScreen = Boolean(local.screenSharing || local.screenShareAudioOn);
+    if (!hasOpenPrompt && !unconsented) {
+      return {
+        prompt: null,
+        restore: null,
+        nextPreReconnect: {
+          micOn: local.micOn,
+          cameraOn: local.cameraOn,
+          screenSharing: localScreen,
+        },
+        shouldDisableLocal: null,
+      };
+    }
+    // Preserve explicit local mutes/stops while reconnecting (even if a recording frame or live_start prompt arrived first).
+    if (
+      snapshot.connection === 'reconnecting' &&
+      prevMedia &&
+      (!hasOpenPrompt || promptReason === 'live_start')
+    ) {
+      return {
+        prompt: null,
+        restore: null,
+        nextPreReconnect: {
+          micOn: prevMedia.micOn && local.micOn,
+          cameraOn: prevMedia.cameraOn && local.cameraOn,
+          screenSharing: prevMedia.screenSharing && localScreen,
+        },
+        shouldDisableLocal: null,
+      };
+    }
   }
   return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
 }
@@ -447,6 +486,7 @@ export function handleConnectedSnapshotConsent(params: {
     tracker: consent.runTracker,
     reconnectIncremented,
     hasOpenPrompt: consent.prompt !== null,
+    openPromptReason: consent.prompt?.reason ?? null,
     prevMedia: consent.preReconnectMedia,
     pendingConnectRestore: consent.pendingConnectRestore,
     reconnectVerifying: consent.reconnectVerifyInFlight,
@@ -495,6 +535,14 @@ export function handleConnectedSnapshotConsent(params: {
               openedAtTerminalSeq: consent.prompt?.openedAtTerminalSeq ?? getTerminalRecordingSeq(epoch, meeting.id),
             })
           );
+        }
+        const afterLocal = session.getSnapshot().participants.find((p) => p.isLocal);
+        if (afterLocal && (afterLocal.micOn || afterLocal.cameraOn || afterLocal.screenSharing || afterLocal.screenShareAudioOn)) {
+          void disableLocalSessionTracks(session, {
+            mic: afterLocal.micOn,
+            camera: afterLocal.cameraOn,
+            screenShare: Boolean(afterLocal.screenSharing || afterLocal.screenShareAudioOn),
+          });
         }
         return;
       }

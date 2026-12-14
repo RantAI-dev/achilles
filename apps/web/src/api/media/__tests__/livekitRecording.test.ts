@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { MEDIA_TOPICS } from '../mediaSession';
-import { isRecorderParticipant } from '../livekitHelpers';
+import { disableLocalScreenShare, isRecorderParticipant } from '../livekitHelpers';
 
 const RoomEvent = {
   Connected: 'connected',
@@ -539,5 +539,112 @@ describe('livekitSession recording support', () => {
     } finally {
       FakeRoom.prototype.connect = origConnect;
     }
+  });
+
+  it('disableLocalScreenShare with bestEffort=false still unpublishes ScreenShareAudio when setScreenShareEnabled(false) or ScreenShare unpublish rejects', async () => {
+    const shareVideoTrack = { id: 'sv-err-1' };
+    const shareAudioTrack = { id: 'sa-err-1' };
+    const local = new FakeLocalParticipant('alex-morgan');
+    local.publications.set(Track.Source.ScreenShare, { source: Track.Source.ScreenShare, track: shareVideoTrack });
+    local.publications.set(Track.Source.ScreenShareAudio, { source: Track.Source.ScreenShareAudio, track: shareAudioTrack });
+    local.setScreenShareEnabled = async () => {
+      throw new Error('disable screen failed');
+    };
+    const origUnpublish = local.unpublishTrack.bind(local);
+    local.unpublishTrack = async (track: unknown, stopOnUnpublish?: boolean) => {
+      if (track === shareVideoTrack) throw new Error('unpublish video failed');
+      return origUnpublish(track, stopOnUnpublish);
+    };
+
+    await expect(
+      disableLocalScreenShare({ ConnectionState, DisconnectReason, Track, ParticipantKind } as never, local, false)
+    ).rejects.toThrow('disable screen failed');
+    expect(local.unpublishedTracks).toEqual([{ track: shareAudioTrack, stopOnUnpublish: true }]);
+    expect(local.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined();
+  });
+
+  it('unpublishes pending setScreenShare(true) with ScreenShareAudio and pending setMicrophone(true) resolving after reconnectEpoch increments until Stay', async () => {
+    let consented = true;
+    FakeRoom.nextIsRecording = false;
+    const session = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      micOn: false,
+      cameraOn: false,
+      suppressAutoPublishIfRecording: true,
+      isRecordingConsented: () => consented,
+    });
+    const room = FakeRoom.lastInstance!;
+    const shareVideoTrack = { id: 'pending-sv' };
+    const shareAudioTrack = { id: 'pending-sa' };
+
+    let resolveShare!: () => void;
+    let resolveMic!: () => void;
+    const origShare = room.localParticipant.setScreenShareEnabled.bind(room.localParticipant);
+    const origMic = room.localParticipant.setMicrophoneEnabled.bind(room.localParticipant);
+    let holdNext = true;
+    room.localParticipant.setScreenShareEnabled = async (enabled: boolean) => {
+      if (enabled && holdNext) {
+        await new Promise<void>((r) => { resolveShare = r; });
+        room.localParticipant.publications.set(Track.Source.ScreenShare, { source: Track.Source.ScreenShare, track: shareVideoTrack });
+        room.localParticipant.publications.set(Track.Source.ScreenShareAudio, { source: Track.Source.ScreenShareAudio, track: shareAudioTrack });
+      }
+      return origShare(enabled);
+    };
+    room.localParticipant.setMicrophoneEnabled = async (enabled: boolean) => {
+      if (enabled && holdNext) {
+        await new Promise<void>((r) => { resolveMic = r; });
+      }
+      return origMic(enabled);
+    };
+
+    const pendingShare = session.setScreenShare(true);
+    const pendingMic = session.setMicrophone(true);
+
+    // While browser pickers/prompts are pending, LiveKit reconnects into an unconsented recording.
+    consented = false;
+    room.isRecording = true;
+    room.emit(RoomEvent.Reconnected);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+
+    // Pending captures resolve after reconnectEpoch incremented -> must be immediately unpublished.
+    holdNext = false;
+    room.localParticipant.unpublishedTracks.length = 0;
+    resolveShare();
+    resolveMic();
+    await Promise.all([pendingShare, pendingMic]);
+
+    expect(room.localParticipant.isMicrophoneEnabled).toBe(false);
+    expect(room.localParticipant.isScreenShareEnabled).toBe(false);
+    expect(room.localParticipant.unpublishedTracks).toEqual([
+      { track: shareVideoTrack, stopOnUnpublish: true },
+      { track: shareAudioTrack, stopOnUnpublish: true },
+    ]);
+    expect(session.getSnapshot().participants[0]).toMatchObject({
+      micOn: false,
+      cameraOn: false,
+      screenSharing: false,
+      screenShareAudioOn: false,
+    });
+    expect(session.getSnapshot().mutedByHost).toBe(false);
+
+    // Calling setMicrophone(true) / setScreenShare(true) while still unconsented stays off until Stay.
+    await session.setMicrophone(true);
+    await session.setScreenShare(true);
+    expect(session.getSnapshot().participants[0]).toMatchObject({
+      micOn: false,
+      screenSharing: false,
+      screenShareAudioOn: false,
+    });
+
+    // After Stay (consented = true), mic and screen share publish normally.
+    consented = true;
+    await session.setMicrophone(true);
+    await session.setScreenShare(true);
+    expect(session.getSnapshot().participants[0]).toMatchObject({
+      micOn: true,
+      screenSharing: true,
+    });
+    await session.leave();
   });
 });

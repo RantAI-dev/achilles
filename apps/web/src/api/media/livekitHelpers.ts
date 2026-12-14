@@ -37,16 +37,17 @@ export async function disableLocalScreenShare(
   localParticipant: LocalScreenParticipant,
   bestEffort = false
 ): Promise<void> {
+  let hasError = false;
+  let firstError: unknown;
   const run = async (fn: () => Promise<unknown>): Promise<void> => {
-    if (bestEffort) {
-      try {
-        await fn();
-      } catch {
-        // Best-effort cleanup when suppressing or tearing down unconsented media.
+    try {
+      await fn();
+    } catch (err) {
+      if (!bestEffort && !hasError) {
+        hasError = true;
+        firstError = err;
       }
-      return;
     }
-    await fn();
   };
   await run(() => localParticipant.setScreenShareEnabled(false));
   for (const source of [lk.Track.Source.ScreenShare, lk.Track.Source.ScreenShareAudio]) {
@@ -56,6 +57,7 @@ export async function disableLocalScreenShare(
       await run(() => localParticipant.unpublishTrack!(track, true));
     }
   }
+  if (hasError) throw firstError;
 }
 
 export function clearTimerMap(timers: Map<string, ReturnType<typeof setTimeout>>): void {

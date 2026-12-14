@@ -152,14 +152,28 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       }
 
-      const disableLocalMediaTracks = async (): Promise<void> => {
+      const shouldSuppress = (): boolean =>
+        Boolean(
+          options.suppressAutoPublishIfRecording &&
+            !(options.isRecordingConsented
+              ? options.isRecordingConsented(isRecording)
+              : !isRecording)
+        );
+
+      const disableLocalMicrophone = async (bestEffort = false): Promise<void> => {
         localMicMuted = true;
         localMicToggleDepth += 1;
         try {
           await room.localParticipant.setMicrophoneEnabled(false);
-        } catch { /* ignore */ } finally {
+        } catch (err) {
+          if (!bestEffort) throw err;
+        } finally {
           localMicToggleDepth -= 1;
         }
+      };
+
+      const disableLocalMediaTracks = async (): Promise<void> => {
+        await disableLocalMicrophone(true);
         try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
         await disableLocalScreenShare(lk, room.localParticipant, true);
       };
@@ -348,14 +362,6 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       // A refused or missing device must not cost the join: the user stays in with it off, and the
       // snapshot shows it off, which the UI turns into a notice.
-      const shouldSuppress = (): boolean =>
-        Boolean(
-          options.suppressAutoPublishIfRecording &&
-            !(options.isRecordingConsented
-              ? options.isRecordingConsented(isRecording)
-              : !isRecording)
-        );
-
       if (shouldSuppress()) {
         localMicMuted = true;
         if (
@@ -389,31 +395,53 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         },
         async setMicrophone(on) {
           if (on) {
+            if (shouldSuppress()) {
+              localMicMuted = true;
+              emit();
+              return;
+            }
             localMicMuted = false;
             mutedByHost = false;
             await room.localParticipant.setMicrophoneEnabled(true);
+            if (shouldSuppress()) {
+              await disableLocalMicrophone(true);
+            }
             emit();
             return;
           }
-          localMicMuted = true;
-          localMicToggleDepth += 1;
-          try {
-            await room.localParticipant.setMicrophoneEnabled(false);
-          } finally {
-            localMicToggleDepth -= 1;
-          }
+          await disableLocalMicrophone(false);
           emit();
         },
         async setCamera(on) {
-          await room.localParticipant.setCameraEnabled(on);
+          if (on) {
+            if (shouldSuppress()) {
+              emit();
+              return;
+            }
+            await room.localParticipant.setCameraEnabled(true);
+            if (shouldSuppress()) {
+              try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
+            }
+            emit();
+            return;
+          }
+          await room.localParticipant.setCameraEnabled(false);
           emit();
         },
         async setScreenShare(on) {
           if (on) {
+            if (shouldSuppress()) {
+              emit();
+              return;
+            }
             await setScreenShareWithAudio(room.localParticipant, lk.AudioPresets.musicStereo, true);
-          } else {
-            await disableLocalScreenShare(lk, room.localParticipant);
+            if (shouldSuppress()) {
+              await disableLocalScreenShare(lk, room.localParticipant, true);
+            }
+            emit();
+            return;
           }
+          await disableLocalScreenShare(lk, room.localParticipant);
           emit();
         },
         async setHandRaised(raised) {
