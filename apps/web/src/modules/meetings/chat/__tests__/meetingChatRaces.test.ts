@@ -288,4 +288,48 @@ describe('meetingChatRaces', () => {
     expect(sync.getSnapshot().log.messages.map((m) => m.seq)).toEqual([2, 3, 4, 5]);
     sync.stop();
   });
+
+  it('during a soft check a late frame at or below loadedSeq is not remembered but still marks dirty', async () => {
+    resetAllStores();
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const verifyPage = deferred<MeetingMessagePage>();
+    const afterSeqCalls: string[] = [];
+    let latestCalls = 0;
+    const lateMsg = makeMsg(2, { id: 'mr-late-2', body: 'late-gap-fill' });
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.path.includes('afterSeq=')) {
+          afterSeqCalls.push(req.path);
+          return { data: [], nextCursor: null } as T;
+        }
+        if (isLatestGet(req)) {
+          latestCalls += 1;
+          if (latestCalls === 1) {
+            return { data: [makeMsg(1), makeMsg(2)], nextCursor: null } as T;
+          }
+          return verifyPage.promise as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    const sync = makeSync(transport, ws, qc);
+    sync.start('admitted', LIVE_1);
+    await sync.idle();
+
+    sync.handleAdmissionChange('admitted', LIVE_2);
+    ws.emitFrame(frameOf(lateMsg));
+    expect(sync.getSnapshot().lastLive).toBeNull();
+
+    verifyPage.resolve({
+      data: [makeMsg(1), lateMsg, makeMsg(3, { sessionNumber: 2 })],
+      nextCursor: null,
+    });
+    await sync.idle();
+
+    expect(sync.getSnapshot().log.messages.map((m) => m.id)).toEqual(['mr-1', 'mr-late-2', 'mr-3']);
+    expect(sync.getSnapshot().lastLive).toBeNull();
+    expect(afterSeqCalls).toHaveLength(1);
+    sync.stop();
+  });
 });

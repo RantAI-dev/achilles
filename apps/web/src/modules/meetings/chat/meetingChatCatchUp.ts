@@ -384,7 +384,8 @@ export function createMeetingChatLiveCoordinator(
   function handleMessageCreated(msg: MeetingMessage): void {
     if (isStale(getGeneration()) || isBlocked() || msg.meetingId !== meetingId) return;
     if (verifyBridge.needsVerify()) {
-      rememberGapFrame(msg);
+      // A frame at or below loadedSeq was already covered by the log, so it must not be announced.
+      if (msg.seq > (getLog()?.loadedSeq ?? 0)) rememberGapFrame(msg);
       verifyBridge.markVerifyDirty();
       return;
     }
