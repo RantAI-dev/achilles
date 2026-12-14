@@ -11,3 +11,6 @@ export const PHONE_JUMP =
 
 /** The frosted fill of everything that floats over the timeline. */
 export const PHONE_GLASS = 'bg-background/80 backdrop-blur-xl backdrop-saturate-150 shadow-(--float-shadow-sm)';
+
+/** People in a phone's sheets: 44 px, where a desktop dialog shows the small avatar. */
+export const PHONE_AVATAR = 'max-md:[&>div:first-child]:h-11 max-md:[&>div:first-child]:w-11 max-md:[&>div:first-child]:text-sm';
