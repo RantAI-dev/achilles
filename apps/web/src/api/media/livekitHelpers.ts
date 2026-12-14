@@ -1,11 +1,15 @@
 import type { ConnectionState, DisconnectReason, Room, Track } from 'livekit-client';
 import type { ShownConnectionQuality } from './connectionQuality';
-import type {
-  MediaConnectionState,
-  MediaDisconnectReason,
-  MediaParticipantState,
-  MediaTrackSource,
+import {
+  MEDIA_TOPICS,
+  MEETING_REACTIONS,
+  type MediaConnectionState,
+  type MediaDisconnectReason,
+  type MediaParticipantState,
+  type MediaTrackSource,
+  type MeetingReaction,
 } from './mediaSession';
+import { PRESENCE_TTL_MS, type PresenceHints } from './roomPresence';
 
 export interface LiveKitModule {
   ConnectionState: typeof ConnectionState;
@@ -16,6 +20,98 @@ export interface LiveKitModule {
 export type AnyParticipant =
   | Room['localParticipant']
   | NonNullable<ReturnType<Room['remoteParticipants']['get']>>;
+
+export interface LocalScreenParticipant {
+  isScreenShareEnabled?: boolean;
+  setScreenShareEnabled(enabled: boolean): Promise<unknown>;
+  getTrackPublication?(source: Track.Source): { track?: Parameters<Room['localParticipant']['unpublishTrack']>[0] } | undefined;
+  unpublishTrack?(
+    track: Parameters<Room['localParticipant']['unpublishTrack']>[0],
+    stopOnUnpublish?: boolean
+  ): Promise<unknown>;
+}
+
+/** Stops screen sharing and explicitly unpublishes any lingering ScreenShare / ScreenShareAudio tracks. */
+export async function disableLocalScreenShare(
+  lk: LiveKitModule,
+  localParticipant: LocalScreenParticipant,
+  bestEffort = false
+): Promise<void> {
+  const run = async (fn: () => Promise<unknown>): Promise<void> => {
+    if (bestEffort) {
+      try {
+        await fn();
+      } catch {
+        // Best-effort cleanup when suppressing or tearing down unconsented media.
+      }
+      return;
+    }
+    await fn();
+  };
+  await run(() => localParticipant.setScreenShareEnabled(false));
+  for (const source of [lk.Track.Source.ScreenShare, lk.Track.Source.ScreenShareAudio]) {
+    if (source === undefined) continue;
+    const track = localParticipant.getTrackPublication?.(source)?.track;
+    if (track && typeof localParticipant.unpublishTrack === 'function') {
+      await run(() => localParticipant.unpublishTrack!(track, true));
+    }
+  }
+}
+
+export function clearTimerMap(timers: Map<string, ReturnType<typeof setTimeout>>): void {
+  for (const timer of timers.values()) {
+    clearTimeout(timer);
+  }
+  timers.clear();
+}
+
+export function scheduleExpiringTimer(
+  timers: Map<string, ReturnType<typeof setTimeout>>,
+  identity: string,
+  onExpire: () => void
+): void {
+  const existing = timers.get(identity);
+  if (existing) clearTimeout(existing);
+  timers.set(
+    identity,
+    setTimeout(() => {
+      timers.delete(identity);
+      onExpire();
+    }, PRESENCE_TTL_MS)
+  );
+}
+
+export function cancelExpiringTimer(
+  timers: Map<string, ReturnType<typeof setTimeout>>,
+  identity: string
+): void {
+  const timer = timers.get(identity);
+  if (timer) clearTimeout(timer);
+  timers.delete(identity);
+}
+
+export interface TrackBinding {
+  identity: string;
+  source: MediaTrackSource;
+  element: HTMLMediaElement;
+  track: Track | null;
+}
+
+export function rebindTrackBinding(
+  lk: LiveKitModule,
+  room: Pick<Room, 'localParticipant' | 'remoteParticipants'>,
+  binding: TrackBinding
+): void {
+  const participant =
+    binding.identity === room.localParticipant.identity
+      ? room.localParticipant
+      : room.remoteParticipants.get(binding.identity);
+  const track = participant?.getTrackPublication(mapTrackSource(lk, binding.source))?.track ?? null;
+  if (track === binding.track) return;
+  binding.track?.detach(binding.element);
+  binding.track = track;
+  track?.attach(binding.element);
+}
 
 export interface RecorderCandidate {
   identity: string;
@@ -131,4 +227,119 @@ export function participantState(
     handRaised: handRaisedByIdentity.has(p.identity),
     connectionQuality,
   };
+}
+
+const dataDecoder = new TextDecoder();
+
+export function handleRoomDataReceived(params: {
+  lk: LiveKitModule;
+  room: Pick<Room, 'localParticipant' | 'remoteParticipants'>;
+  presence: PresenceHints;
+  announcedTimers: Map<string, ReturnType<typeof setTimeout>>;
+  leftTimers: Map<string, ReturnType<typeof setTimeout>>;
+  handRaisedByIdentity: Set<string>;
+  resolveParticipant?: (identity: string) => string | null;
+  pushReaction: (identity: string, userId: string, reaction: MeetingReaction) => void;
+  emit: () => void;
+  payload: Uint8Array;
+  participant: RecorderCandidate & { metadata?: string } | undefined;
+  topic: string | undefined;
+  participantIdentity: string | undefined;
+}): void {
+  const {
+    lk,
+    room,
+    presence,
+    announcedTimers,
+    leftTimers,
+    handRaisedByIdentity,
+    resolveParticipant,
+    pushReaction,
+    emit,
+    payload,
+    participant,
+    topic,
+    participantIdentity,
+  } = params;
+  if (participant && isRecorderParticipant(lk, participant)) return;
+  if (topic === MEDIA_TOPICS.presence) {
+    // The sender may not be in remoteParticipants yet, when participant is undefined but
+    // the asserted identity still arrives as the sixth argument.
+    const senderIdentity = participant?.identity ?? participantIdentity;
+    if (!senderIdentity || senderIdentity === room.localParticipant.identity) return;
+    if (
+      senderIdentity.startsWith('EG_') ||
+      isRecorderParticipant(lk, room.remoteParticipants.get(senderIdentity))
+    ) {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(dataDecoder.decode(payload));
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+    const state = (parsed as { state?: unknown }).state;
+    if (state === 'joined') {
+      if (room.remoteParticipants.has(senderIdentity)) {
+        presence.forgetLeft(senderIdentity);
+        cancelExpiringTimer(leftTimers, senderIdentity);
+      } else {
+        // The sender is not connected yet, so there is no server metadata to read: the
+        // user comes from the roster lookup, never from the payload. An identity the
+        // roster does not know is not an invited participant, and the hint is dropped.
+        const userId = resolveParticipant?.(senderIdentity) ?? null;
+        if (!userId) return;
+        presence.recordJoined(senderIdentity, userId);
+        cancelExpiringTimer(leftTimers, senderIdentity);
+        scheduleExpiringTimer(announcedTimers, senderIdentity, emit);
+      }
+    } else if (state === 'left') {
+      if (!room.remoteParticipants.has(senderIdentity) && !resolveParticipant?.(senderIdentity)) {
+        return;
+      }
+      presence.recordLeft(senderIdentity);
+      cancelExpiringTimer(announcedTimers, senderIdentity);
+      scheduleExpiringTimer(leftTimers, senderIdentity, emit);
+    } else {
+      return;
+    }
+    emit();
+    return;
+  }
+  if (!participant) return;
+  const senderIdentity = participant.identity;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(dataDecoder.decode(payload));
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object') return;
+
+  if (topic === MEDIA_TOPICS.hand) {
+    const raised = (parsed as { raised?: unknown }).raised;
+    if (typeof raised !== 'boolean') return;
+    if (raised) {
+      handRaisedByIdentity.add(senderIdentity);
+    } else {
+      handRaisedByIdentity.delete(senderIdentity);
+    }
+    emit();
+    return;
+  }
+
+  if (topic === MEDIA_TOPICS.reaction) {
+    const reaction = (parsed as { reaction?: unknown }).reaction;
+    if (
+      typeof reaction !== 'string' ||
+      !(MEETING_REACTIONS as readonly string[]).includes(reaction)
+    ) {
+      return;
+    }
+    const userId = resolveUserId(senderIdentity, participant.metadata);
+    pushReaction(senderIdentity, userId, reaction as MeetingReaction);
+  }
 }

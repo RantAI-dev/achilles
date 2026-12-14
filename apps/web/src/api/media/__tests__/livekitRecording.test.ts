@@ -52,7 +52,12 @@ const Track = {
     Camera: 'camera',
     Microphone: 'microphone',
     ScreenShare: 'screen_share',
+    ScreenShareAudio: 'screen_share_audio',
   },
+} as const;
+
+const AudioPresets = {
+  musicStereo: { maxBitrate: 64_000 },
 } as const;
 
 class FakeParticipant {
@@ -64,6 +69,7 @@ class FakeParticipant {
   isCameraEnabled = false;
   isScreenShareEnabled = false;
   isSpeaking = false;
+  publications = new Map<string, { source: string; track?: unknown }>();
 
   constructor(
     identity: string,
@@ -75,8 +81,8 @@ class FakeParticipant {
     this.permissions = opts?.permissions;
   }
 
-  getTrackPublication() {
-    return undefined;
+  getTrackPublication(source: string) {
+    return this.publications.get(source);
   }
 }
 
@@ -84,8 +90,19 @@ class FakeLocalParticipant extends FakeParticipant {
   micCalls: boolean[] = [];
   camCalls: boolean[] = [];
   screenCalls: boolean[] = [];
+  unpublishedTracks: Array<{ track: unknown; stopOnUnpublish?: boolean }> = [];
   publishedData: Array<{ payload: Uint8Array; options: Record<string, unknown> }> = [];
   throwOnMicDisable = false;
+
+  async unpublishTrack(track: unknown, stopOnUnpublish?: boolean): Promise<undefined> {
+    this.unpublishedTracks.push({ track, stopOnUnpublish });
+    for (const [source, pub] of this.publications.entries()) {
+      if (pub.track === track) {
+        this.publications.delete(source);
+      }
+    }
+    return undefined;
+  }
 
   async setMicrophoneEnabled(enabled: boolean): Promise<undefined> {
     this.micCalls.push(enabled);
@@ -161,6 +178,7 @@ mock.module('livekit-client', () => ({
   Room: FakeRoom,
   RoomEvent,
   Track,
+  AudioPresets,
   DisconnectReason,
   ConnectionState,
   ParticipantKind,
@@ -464,5 +482,62 @@ describe('livekitSession recording support', () => {
     expect(room.localParticipant.screenCalls).toEqual([false]);
     expect(session.getSnapshot().reconnectEpoch).toBe(1);
     await session.leave();
+  });
+
+  it('unpublishes ScreenShareAudio on setScreenShare(false), pre-consent connect suppression, and reconnect into unconsented recording', async () => {
+    const shareAudioTrack = { id: 'screen-audio-1' };
+    const shareVideoTrack = { id: 'screen-video-1' };
+
+    // 1. setScreenShare(false) unpublishes lingering ScreenShareAudio even if setScreenShareEnabled(false) leaves it.
+    FakeRoom.nextIsRecording = false;
+    const session = await createLiveKitAdapter().connect({ ...baseOptions, suppressAutoPublishIfRecording: true });
+    const room = FakeRoom.lastInstance!;
+    await session.setScreenShare(true);
+    room.localParticipant.publications.set(Track.Source.ScreenShare, { source: Track.Source.ScreenShare, track: shareVideoTrack });
+    room.localParticipant.publications.set(Track.Source.ScreenShareAudio, { source: Track.Source.ScreenShareAudio, track: shareAudioTrack });
+    await session.setScreenShare(false);
+    expect(room.localParticipant.unpublishedTracks).toEqual([
+      { track: shareVideoTrack, stopOnUnpublish: true },
+      { track: shareAudioTrack, stopOnUnpublish: true },
+    ]);
+    expect(session.getSnapshot().participants[0]?.screenShareAudioOn).toBe(false);
+
+    // 2. Reconnect into unconsented recording stops both ScreenShare and lingering ScreenShareAudio before bumping reconnectEpoch.
+    await session.setScreenShare(true);
+    room.localParticipant.publications.set(Track.Source.ScreenShareAudio, { source: Track.Source.ScreenShareAudio, track: shareAudioTrack });
+    room.localParticipant.unpublishedTracks.length = 0;
+    room.localParticipant.screenCalls.length = 0;
+    room.isRecording = true;
+    room.emit(RoomEvent.Reconnected);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(room.localParticipant.screenCalls).toEqual([false]);
+    expect(room.localParticipant.unpublishedTracks).toEqual([{ track: shareAudioTrack, stopOnUnpublish: true }]);
+    expect(session.getSnapshot().participants[0]?.screenShareAudioOn).toBe(false);
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+    await session.leave();
+
+    // 3. Pre-consent connect suppression: ScreenShareAudio is not published before Stay, and any pre-existing publication is unpublished.
+    FakeRoom.nextIsRecording = true;
+    const origConnect = FakeRoom.prototype.connect;
+    FakeRoom.prototype.connect = async function () {
+      await origConnect.call(this);
+      this.localParticipant.publications.set(Track.Source.ScreenShareAudio, { source: Track.Source.ScreenShareAudio, track: shareAudioTrack });
+    };
+    try {
+      const preConsentSession = await createLiveKitAdapter().connect({
+        ...baseOptions,
+        suppressAutoPublishIfRecording: true,
+        isRecordingConsented: (() => false) as () => boolean,
+      });
+      const preRoom = FakeRoom.lastInstance!;
+      expect(preRoom.localParticipant.micCalls).toEqual([]);
+      expect(preRoom.localParticipant.camCalls).toEqual([]);
+      expect(preRoom.localParticipant.screenCalls).toEqual([false]);
+      expect(preRoom.localParticipant.unpublishedTracks).toEqual([{ track: shareAudioTrack, stopOnUnpublish: true }]);
+      expect(preConsentSession.getSnapshot().participants[0]?.screenShareAudioOn).toBe(false);
+      await preConsentSession.leave();
+    } finally {
+      FakeRoom.prototype.connect = origConnect;
+    }
   });
 });

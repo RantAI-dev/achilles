@@ -1,0 +1,134 @@
+import type { MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import type { WithActiveRecording } from '../../../api/clients/meetingRecordings';
+import {
+  getEffectiveActiveRecording,
+  getTerminalRecordingSeq,
+  hasRecordingConsent,
+  isHostRecordingStartPending,
+  markRecordingConsented,
+  type EffectiveActiveRecording,
+} from './recordingState';
+
+export interface LivekitConsentToken {
+  meetingId: string;
+  epoch: number;
+  livekitRunId: number;
+  bound: boolean;
+  createdAtTerminalSeq: number;
+}
+
+export interface LivekitRunTracker {
+  runId: number;
+  prevRecording: boolean;
+  prevReconnectEpoch: number;
+  boundByRun: Map<number, string>;
+}
+
+export function createLivekitRunTracker(): LivekitRunTracker {
+  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, boundByRun: new Map() };
+}
+
+export function advanceLivekitRun(
+  tracker: LivekitRunTracker,
+  snapshot: Pick<MediaSessionSnapshot, 'isRecording' | 'reconnectEpoch'>
+): number {
+  const isRec = Boolean(snapshot.isRecording);
+  const recEpoch = snapshot.reconnectEpoch ?? 0;
+  const reconnectBumped = recEpoch > tracker.prevReconnectEpoch;
+  if (isRec && (!tracker.prevRecording || reconnectBumped)) tracker.runId += 1;
+  tracker.prevRecording = isRec;
+  tracker.prevReconnectEpoch = recEpoch;
+  return tracker.runId;
+}
+
+export function bindConsentedRecordingToRun(
+  tracker: LivekitRunTracker,
+  runId: number,
+  recordingId: string | null | undefined
+): void {
+  if (runId > 0 && recordingId && hasRecordingConsent(recordingId)) {
+    tracker.boundByRun.set(runId, recordingId);
+  }
+}
+
+export function isLivekitTokenActive(
+  token: LivekitConsentToken | null,
+  meetingId: string,
+  epoch: number,
+  livekitRunId: number
+): boolean {
+  return Boolean(
+    token &&
+      !token.bound &&
+      token.meetingId === meetingId &&
+      token.epoch === epoch &&
+      token.livekitRunId === livekitRunId &&
+      livekitRunId > 0
+  );
+}
+
+export function isUnconsentedRecording(
+  effective: EffectiveActiveRecording,
+  livekitToken: LivekitConsentToken | null,
+  meetingId: string,
+  epoch: number,
+  livekitRunId = 0,
+  boundByRun?: ReadonlyMap<number, string>
+): boolean {
+  if (!effective.isActive) return false;
+  if (effective.recordingId) return !hasRecordingConsent(effective.recordingId);
+  if (livekitRunId > 0 && boundByRun?.has(livekitRunId)) return false;
+  return !isLivekitTokenActive(livekitToken, meetingId, epoch, livekitRunId);
+}
+
+export function bindLivekitConsentIfReady(params: {
+  effective: EffectiveActiveRecording;
+  livekitToken: LivekitConsentToken | null;
+  meetingId: string;
+  epoch: number;
+  livekitRecording: boolean;
+  tracker: LivekitRunTracker;
+}): LivekitConsentToken | null {
+  const { effective, livekitToken, meetingId, epoch, livekitRecording, tracker } = params;
+  const runId = tracker.runId;
+  if (livekitRecording && runId > 0 && effective.isActive && effective.recordingId) {
+    bindConsentedRecordingToRun(tracker, runId, effective.recordingId);
+  }
+  if (!isLivekitTokenActive(livekitToken, meetingId, epoch, runId) || !livekitRecording) {
+    return null;
+  }
+  if (getTerminalRecordingSeq(epoch, meetingId) > livekitToken!.createdAtTerminalSeq) {
+    if (runId > 0 && !tracker.boundByRun.has(runId)) tracker.boundByRun.set(runId, '__terminal__');
+    return null;
+  }
+  if (effective.isActive && effective.recordingId) {
+    markRecordingConsented(effective.recordingId);
+    if (runId > 0) tracker.boundByRun.set(runId, effective.recordingId);
+    return null;
+  }
+  return effective.isActive ? livekitToken : null;
+}
+
+export function isRoomRecordingConsented(params: {
+  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }> | null | undefined;
+  meetingId: string;
+  epoch: number;
+  roomIsRecording?: boolean;
+  detailFetched?: { atMs?: number | null; seq?: number | null } | null;
+  livekitToken?: LivekitConsentToken | null;
+  tracker?: LivekitRunTracker;
+}): boolean {
+  const { meeting, meetingId, epoch, roomIsRecording, detailFetched, livekitToken, tracker } = params;
+  if (meeting?.kind === 'call') return true;
+  if (isHostRecordingStartPending(meetingId)) return true;
+  const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(roomIsRecording), null, detailFetched);
+  if (!effective.isActive) return true;
+  if (effective.recordingId) return hasRecordingConsent(effective.recordingId);
+  const runId = tracker?.runId ?? 0;
+  if (runId > 0 && tracker?.boundByRun.has(runId)) return true;
+  return Boolean(
+    isLivekitTokenActive(livekitToken ?? null, meetingId, epoch, runId) &&
+      livekitToken &&
+      getTerminalRecordingSeq(epoch, meetingId) <= livekitToken.createdAtTerminalSeq
+  );
+}

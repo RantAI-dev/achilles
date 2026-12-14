@@ -5,10 +5,31 @@ import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/medi
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import type { WithActiveRecording } from '../../../api/clients/meetingRecordings';
 import {
+  advanceLivekitRun,
+  bindConsentedRecordingToRun,
+  bindLivekitConsentIfReady,
+  createLivekitRunTracker,
+  isUnconsentedRecording,
+  type LivekitConsentToken,
+  type LivekitRunTracker,
+} from './recordingConsentRunTracker';
+import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq, hasRecordingConsent,
   isHostRecordingStartPending, markRecordingConsented, nextRecordingClockSeq,
-  type DetailFetchStamp, type EffectiveActiveRecording,
+  type DetailFetchStamp,
 } from './recordingState';
+
+export {
+  advanceLivekitRun,
+  bindConsentedRecordingToRun,
+  bindLivekitConsentIfReady,
+  createLivekitRunTracker,
+  isLivekitTokenActive,
+  isRoomRecordingConsented,
+  isUnconsentedRecording,
+  type LivekitConsentToken,
+  type LivekitRunTracker,
+} from './recordingConsentRunTracker';
 
 export type RecordingConsentReason =
   | 'pre_join'
@@ -25,21 +46,6 @@ export interface RecordingConsentPrompt {
   willEnableCamera: boolean;
   screenShareStopped: boolean;
   openedAtTerminalSeq?: number;
-}
-
-export interface LivekitConsentToken {
-  meetingId: string;
-  epoch: number;
-  livekitRunId: number;
-  bound: boolean;
-  createdAtTerminalSeq: number;
-}
-
-export interface LivekitRunTracker {
-  runId: number;
-  prevRecording: boolean;
-  prevReconnectEpoch: number;
-  boundByRun: Map<number, string>;
 }
 
 export interface LocalMediaFlags {
@@ -74,10 +80,6 @@ export interface SessionConsentState {
   reconnectVerifyInFlight: boolean;
 }
 
-export function createLivekitRunTracker(): LivekitRunTracker {
-  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, boundByRun: new Map() };
-}
-
 export function createSessionConsentState(): SessionConsentState {
   return {
     prompt: null,
@@ -109,111 +111,6 @@ export function resetSessionConsentState(state: SessionConsentState): void {
   state.prompt = null;
 }
 
-export function advanceLivekitRun(
-  tracker: LivekitRunTracker,
-  snapshot: Pick<MediaSessionSnapshot, 'isRecording' | 'reconnectEpoch'>
-): number {
-  const isRec = Boolean(snapshot.isRecording);
-  const recEpoch = snapshot.reconnectEpoch ?? 0;
-  const reconnectBumped = recEpoch > tracker.prevReconnectEpoch;
-  if (isRec && (!tracker.prevRecording || reconnectBumped)) tracker.runId += 1;
-  tracker.prevRecording = isRec;
-  tracker.prevReconnectEpoch = recEpoch;
-  return tracker.runId;
-}
-
-export function bindConsentedRecordingToRun(
-  tracker: LivekitRunTracker,
-  runId: number,
-  recordingId: string | null | undefined
-): void {
-  if (runId > 0 && recordingId && hasRecordingConsent(recordingId)) {
-    tracker.boundByRun.set(runId, recordingId);
-  }
-}
-
-export function isLivekitTokenActive(
-  token: LivekitConsentToken | null,
-  meetingId: string,
-  epoch: number,
-  livekitRunId: number
-): boolean {
-  return Boolean(
-    token &&
-      !token.bound &&
-      token.meetingId === meetingId &&
-      token.epoch === epoch &&
-      token.livekitRunId === livekitRunId &&
-      livekitRunId > 0
-  );
-}
-
-export function isUnconsentedRecording(
-  effective: EffectiveActiveRecording,
-  livekitToken: LivekitConsentToken | null,
-  meetingId: string,
-  epoch: number,
-  livekitRunId = 0,
-  boundByRun?: ReadonlyMap<number, string>
-): boolean {
-  if (!effective.isActive) return false;
-  if (effective.recordingId) return !hasRecordingConsent(effective.recordingId);
-  if (livekitRunId > 0 && boundByRun?.has(livekitRunId)) return false;
-  return !isLivekitTokenActive(livekitToken, meetingId, epoch, livekitRunId);
-}
-
-export function bindLivekitConsentIfReady(params: {
-  effective: EffectiveActiveRecording;
-  livekitToken: LivekitConsentToken | null;
-  meetingId: string;
-  epoch: number;
-  livekitRecording: boolean;
-  tracker: LivekitRunTracker;
-}): LivekitConsentToken | null {
-  const { effective, livekitToken, meetingId, epoch, livekitRecording, tracker } = params;
-  const runId = tracker.runId;
-  if (livekitRecording && runId > 0 && effective.isActive && effective.recordingId) {
-    bindConsentedRecordingToRun(tracker, runId, effective.recordingId);
-  }
-  if (!isLivekitTokenActive(livekitToken, meetingId, epoch, runId) || !livekitRecording) {
-    return null;
-  }
-  if (getTerminalRecordingSeq(epoch, meetingId) > livekitToken!.createdAtTerminalSeq) {
-    if (runId > 0 && !tracker.boundByRun.has(runId)) tracker.boundByRun.set(runId, '__terminal__');
-    return null;
-  }
-  if (effective.isActive && effective.recordingId) {
-    markRecordingConsented(effective.recordingId);
-    if (runId > 0) tracker.boundByRun.set(runId, effective.recordingId);
-    return null;
-  }
-  return effective.isActive ? livekitToken : null;
-}
-
-export function isRoomRecordingConsented(params: {
-  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }> | null | undefined;
-  meetingId: string;
-  epoch: number;
-  roomIsRecording?: boolean;
-  detailFetched?: { atMs?: number | null; seq?: number | null } | null;
-  livekitToken?: LivekitConsentToken | null;
-  tracker?: LivekitRunTracker;
-}): boolean {
-  const { meeting, meetingId, epoch, roomIsRecording, detailFetched, livekitToken, tracker } = params;
-  if (meeting?.kind === 'call') return true;
-  if (isHostRecordingStartPending(meetingId)) return true;
-  const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(roomIsRecording), null, detailFetched);
-  if (!effective.isActive) return true;
-  if (effective.recordingId) return hasRecordingConsent(effective.recordingId);
-  const runId = tracker?.runId ?? 0;
-  if (runId > 0 && tracker?.boundByRun.has(runId)) return true;
-  return Boolean(
-    isLivekitTokenActive(livekitToken ?? null, meetingId, epoch, runId) &&
-      livekitToken &&
-      getTerminalRecordingSeq(epoch, meetingId) <= livekitToken.createdAtTerminalSeq
-  );
-}
-
 export function buildConsentPrompt(
   recordingId: string | null,
   reason: RecordingConsentReason,
@@ -232,12 +129,18 @@ export function buildConsentPrompt(
 function resolveReconnectMediaBase(
   prevMedia: LocalMediaFlags | null,
   pendingConnectRestore: { micOn: boolean; cameraOn: boolean } | null | undefined,
-  local?: { micOn: boolean; cameraOn: boolean; screenSharing: boolean }
+  local?: { micOn: boolean; cameraOn: boolean; screenSharing: boolean; screenShareAudioOn?: boolean }
 ): LocalMediaFlags {
   return (
     prevMedia ??
     (pendingConnectRestore ? { ...pendingConnectRestore, screenSharing: false } : null) ??
-    (local ? { micOn: local.micOn, cameraOn: local.cameraOn, screenSharing: local.screenSharing } : null) ??
+    (local
+      ? {
+          micOn: local.micOn,
+          cameraOn: local.cameraOn,
+          screenSharing: Boolean(local.screenSharing || local.screenShareAudioOn),
+        }
+      : null) ??
     { micOn: false, cameraOn: false, screenSharing: false }
   );
 }
@@ -280,7 +183,7 @@ export function evaluateReconnectConsent(params: {
         shouldDisableLocal: {
           mic: Boolean(local?.micOn),
           camera: Boolean(local?.cameraOn),
-          screenShare: Boolean(local?.screenSharing),
+          screenShare: Boolean(local?.screenSharing || local?.screenShareAudioOn),
         },
       };
     }
@@ -291,7 +194,11 @@ export function evaluateReconnectConsent(params: {
     return {
       prompt: null,
       restore: null,
-      nextPreReconnect: { micOn: local.micOn, cameraOn: local.cameraOn, screenSharing: local.screenSharing },
+      nextPreReconnect: {
+        micOn: local.micOn,
+        cameraOn: local.cameraOn,
+        screenSharing: Boolean(local.screenSharing || local.screenShareAudioOn),
+      },
       shouldDisableLocal: null,
     };
   }
@@ -383,7 +290,9 @@ export async function disableLocalSessionTracks(
   const local = flags ? null : session.getSnapshot().participants.find((p) => p.isLocal);
   const mic = flags ? Boolean(flags.mic) : Boolean(local?.micOn);
   const cam = flags ? Boolean(flags.camera) : Boolean(local?.cameraOn);
-  const screen = flags ? Boolean(flags.screenShare) : Boolean(local?.screenSharing);
+  const screen = flags
+    ? Boolean(flags.screenShare)
+    : Boolean(local?.screenSharing || local?.screenShareAudioOn);
   await Promise.all([
     mic ? session.setMicrophone(false).catch(() => undefined) : Promise.resolve(),
     cam ? session.setCamera(false).catch(() => undefined) : Promise.resolve(),
@@ -484,17 +393,24 @@ export async function applyInitialConnectRecordingGate(params: {
       isUnconsentedRecording(connectEffective, consent.livekitToken, meetingId, epoch, initialRunId, consent.runTracker.boundByRun)
   );
   if (needsConnectRace && connectEffective) {
+    const snapLocal = initialSnap.participants.find((p) => p.isLocal);
+    const screenShareStopped = Boolean(snapLocal?.screenSharing || snapLocal?.screenShareAudioOn);
     await disableLocalSessionTracks(session);
     consent.pendingConnectRestore = { micOn: prefs.micOn, cameraOn: prefs.cameraOn };
     return buildConsentPrompt(connectEffective.recordingId, 'connect_race', {
       willEnableMic: prefs.micOn,
       willEnableCamera: prefs.cameraOn,
+      screenShareStopped,
       openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meetingId),
     });
   }
   const local = session.getSnapshot().participants.find((p) => p.isLocal);
   if (local) {
-    consent.preReconnectMedia = { micOn: local.micOn, cameraOn: local.cameraOn, screenSharing: local.screenSharing };
+    consent.preReconnectMedia = {
+      micOn: local.micOn,
+      cameraOn: local.cameraOn,
+      screenSharing: Boolean(local.screenSharing || local.screenShareAudioOn),
+    };
   }
   return null;
 }
@@ -585,7 +501,11 @@ export function handleConnectedSnapshotConsent(params: {
       bindConsentedRecordingToRun(consent.runTracker, runId, freshEff.recordingId);
       const curLocal = session.getSnapshot().participants.find((p) => p.isLocal);
       if (consent.prompt === null && curLocal) {
-        consent.preReconnectMedia = { micOn: curLocal.micOn, cameraOn: curLocal.cameraOn, screenSharing: curLocal.screenSharing };
+        consent.preReconnectMedia = {
+          micOn: curLocal.micOn,
+          cameraOn: curLocal.cameraOn,
+          screenSharing: Boolean(curLocal.screenSharing || curLocal.screenShareAudioOn),
+        };
       }
     })
     .catch(() => {
