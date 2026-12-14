@@ -1148,6 +1148,74 @@ async fn active_recording_tracks_live_room_statuses_and_resets_across_sessions()
     db.finish().await;
 }
 
+#[tokio::test]
+async fn rejected_participant_sees_no_active_recording_in_detail_or_list() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, true).await;
+    let roster = add_roster_with_all_states(&db.pool, &fix).await;
+    let rid = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Recording,
+    )
+    .await;
+
+    for user_id in [fix.host_id, roster.admitted, roster.pending, roster.waiting] {
+        let c = caller(fix.org_id, user_id, OrgRole::Member);
+        let detail = fix.service.get_meeting(&c, fix.meeting_id).await.unwrap();
+        assert_eq!(
+            detail.meeting.active_recording.as_ref().map(|ar| ar.id),
+            Some(rid),
+            "user {user_id} must see the active recording in detail"
+        );
+        let listed = fix.service.list_meetings(&c, None, None).await.unwrap();
+        let listed_m = listed
+            .data
+            .into_iter()
+            .find(|m| m.id == fix.meeting_id)
+            .unwrap();
+        assert_eq!(
+            listed_m.active_recording.as_ref().map(|ar| ar.id),
+            Some(rid),
+            "user {user_id} must see the active recording in list"
+        );
+    }
+
+    let rejected_c = caller(fix.org_id, roster.rejected, OrgRole::Member);
+    let detail = fix
+        .service
+        .get_meeting(&rejected_c, fix.meeting_id)
+        .await
+        .unwrap();
+    assert!(detail.meeting.active_recording.is_none());
+    let listed = fix
+        .service
+        .list_meetings(&rejected_c, None, None)
+        .await
+        .unwrap();
+    let listed_m = listed
+        .data
+        .into_iter()
+        .find(|m| m.id == fix.meeting_id)
+        .unwrap();
+    assert!(listed_m.active_recording.is_none());
+    assert!(matches!(
+        fix.service.join_meeting(&rejected_c, fix.meeting_id).await,
+        Err(MeetingError::MeetingRejected)
+    ));
+
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.finish().await;
+}
+
 /// Waits until some backend in this database blocks on `holder_pid`, polling
 /// `pg_stat_activity` until a deadline instead of sleeping a fixed time.
 async fn wait_for_blocked_on(pool: &PgPool, holder_pid: i32) {
