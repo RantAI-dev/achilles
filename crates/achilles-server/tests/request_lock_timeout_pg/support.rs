@@ -543,6 +543,14 @@ pub async fn hold_pool_connection(
     }
 }
 
+/// Opens the short-limit pool's first physical connection before the requests under test
+/// begin: an acquire that opens a new connection can itself miss the short limit on a loaded
+/// machine, and the first request to pay for that must not be one under test. The connection
+/// goes back to the pool idle, so the requests reuse it without opening one.
+pub async fn warm_limited_pool(db: &SharedDb) {
+    drop(hold_pool_connection(db.limited_pool(), "warm-up").await);
+}
+
 /// Ends every backend of this database that waits on a lock. A request that never answered keeps
 /// its statement queued; when the blocker releases the lock, that statement would run and commit,
 /// and the probes would show a write the request never reported.

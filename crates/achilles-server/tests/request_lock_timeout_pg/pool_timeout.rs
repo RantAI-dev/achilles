@@ -49,7 +49,7 @@ use super::fixtures::{base_case, insert_notification};
 use super::support::{
     Captured, Case, PASSWORD, SharedDb, WEB_ORIGIN, auth_service_for, blob_service_for,
     build_router, client, execute_case, global_snapshot, hold_pool_connection, invite_member,
-    make_org, probe_text, terminate_lock_waiters,
+    make_org, probe_text, terminate_lock_waiters, warm_limited_pool,
 };
 
 const FORBIDDEN_POOL_TEXT: [&str; 4] = ["pool", "timeout", "sqlx", "SQL"];
@@ -966,6 +966,7 @@ async fn login_pool_timeouts_preserve_email_failures_and_do_not_lock_out() {
         "Fresh Pool",
     )
     .await;
+    warm_limited_pool(&db).await;
 
     let mut wrong = base_case("wrong login", "POST", "/v1/auth/login".to_owned());
     wrong.body = Some(json!({ "email": "nine-fails@acme.test", "password": "wrong-password-123" }));
