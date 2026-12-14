@@ -485,7 +485,7 @@ describeContract("meetings.recording", (target) => {
         expect(changed.recordingId).toBe(rec.id);
       }
 
-      // Kick before the recording becomes ready: he got `changed` while admitted, never `ready`.
+      // Kick before the recording becomes ready: they got `changed` while admitted, never `ready`.
       await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${toKick.userId}/kick`);
 
       // The rejected guest proves `changed` absence with a later settings frame on the same socket.
