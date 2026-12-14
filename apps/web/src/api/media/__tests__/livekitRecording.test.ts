@@ -343,4 +343,126 @@ describe('livekitSession recording support', () => {
 
     await session.leave();
   });
+
+  it('allows auto-publish on connect when isRecordingConsented(true) returns true, and suppresses when isRecordingConsented(false) returns false', async () => {
+    FakeRoom.nextIsRecording = true;
+    const consentedSession = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+      isRecordingConsented: ((roomRec?: boolean) => Boolean(roomRec)) as () => boolean,
+    });
+    const consentedRoom = FakeRoom.lastInstance!;
+    expect(consentedRoom.localParticipant.micCalls).toEqual([true]);
+    expect(consentedRoom.localParticipant.camCalls).toEqual([true]);
+    await consentedSession.leave();
+
+    FakeRoom.nextIsRecording = false;
+    const wsStartingSession = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+      isRecordingConsented: (() => false) as () => boolean,
+    });
+    const wsStartingRoom = FakeRoom.lastInstance!;
+    expect(wsStartingRoom.localParticipant.micCalls).toEqual([]);
+    expect(wsStartingRoom.localParticipant.camCalls).toEqual([]);
+    await wsStartingSession.leave();
+  });
+
+  it('aborts device enablement and disables mic, camera, and screen share if recording starts mid-connect', async () => {
+    const sessionPromise = createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+    });
+    // Wait until room is instantiated and setMicrophoneEnabled is in flight, then flip RecordingStatusChanged.
+    let consented = true;
+    const sessionPromise2 = createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+      isRecordingConsented: (() => consented) as () => boolean,
+    });
+    await sessionPromise;
+    const room = FakeRoom.lastInstance!;
+    room.localParticipant.isScreenShareEnabled = true;
+    // Re-test with an async setMicrophoneEnabled hook via RoomEvent.RecordingStatusChanged during connect.
+    const origConnect = FakeRoom.prototype.connect;
+    FakeRoom.prototype.connect = async function () {
+      await origConnect.call(this);
+      const origMic = this.localParticipant.setMicrophoneEnabled.bind(this.localParticipant);
+      this.localParticipant.setMicrophoneEnabled = async (enabled: boolean) => {
+        await origMic(enabled);
+        if (enabled) {
+          this.isRecording = true;
+          this.emit(RoomEvent.RecordingStatusChanged, true);
+        }
+      };
+    };
+    try {
+      await sessionPromise2;
+      const midConnectSession = await createLiveKitAdapter().connect({
+        ...baseOptions,
+        suppressAutoPublishIfRecording: true,
+      });
+      const r2 = FakeRoom.lastInstance!;
+      expect(r2.localParticipant.camCalls).toEqual([false]);
+      expect(r2.localParticipant.micCalls).toEqual([true, false]);
+      expect(r2.localParticipant.screenCalls).toEqual([false]);
+      expect(midConnectSession.getSnapshot().participants[0]).toMatchObject({
+        micOn: false,
+        cameraOn: false,
+        screenSharing: false,
+      });
+      await midConnectSession.leave();
+    } finally {
+      FakeRoom.prototype.connect = origConnect;
+    }
+
+    // Also test flipping unconsented AFTER setCameraEnabled finishes.
+    consented = true;
+    const origConnect2 = FakeRoom.prototype.connect;
+    FakeRoom.prototype.connect = async function () {
+      await origConnect2.call(this);
+      const origCam = this.localParticipant.setCameraEnabled.bind(this.localParticipant);
+      this.localParticipant.setCameraEnabled = async (enabled: boolean) => {
+        await origCam(enabled);
+        if (enabled) consented = false;
+      };
+    };
+    try {
+      const postCamSession = await createLiveKitAdapter().connect({
+        ...baseOptions,
+        suppressAutoPublishIfRecording: true,
+        isRecordingConsented: (() => consented) as () => boolean,
+      });
+      const r3 = FakeRoom.lastInstance!;
+      expect(r3.localParticipant.micCalls).toEqual([true, false]);
+      expect(r3.localParticipant.camCalls).toEqual([true, false]);
+      expect(r3.localParticipant.screenCalls).toEqual([false]);
+      await postCamSession.leave();
+    } finally {
+      FakeRoom.prototype.connect = origConnect2;
+    }
+  });
+
+  it('disables tracks on reconnect into recording when suppressAutoPublishIfRecording is true and isRecordingConsented is omitted, including ConnectionStateChanged restart', async () => {
+    const session = await createLiveKitAdapter().connect({
+      ...baseOptions,
+      suppressAutoPublishIfRecording: true,
+    });
+    const room = FakeRoom.lastInstance!;
+    await session.setScreenShare(true);
+    room.localParticipant.micCalls.length = 0;
+    room.localParticipant.camCalls.length = 0;
+    room.localParticipant.screenCalls.length = 0;
+
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Reconnecting);
+    room.isRecording = true;
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Connected);
+
+    await new Promise((r) => setTimeout(r, 15));
+    expect(room.localParticipant.micCalls).toEqual([false]);
+    expect(room.localParticipant.camCalls).toEqual([false]);
+    expect(room.localParticipant.screenCalls).toEqual([false]);
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+    await session.leave();
+  });
 });

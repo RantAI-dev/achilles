@@ -97,11 +97,16 @@ class FakeMediaSession implements MediaSession {
   screenCalls: boolean[] = [];
   leaveCalls = 0;
   refuseMicOnEnable = false;
+  micHold: Promise<void> | null = null;
+  callOrder: string[] = [];
   private listeners = new Set<() => void>();
   private snap: MediaSessionSnapshot;
 
   constructor(options: MediaConnectOptions, initialRecording = false) {
-    const autoPublish = !(options.suppressAutoPublishIfRecording && initialRecording);
+    const consented = options.isRecordingConsented
+      ? (options.isRecordingConsented as (r?: boolean) => boolean)(initialRecording)
+      : !initialRecording;
+    const autoPublish = !(options.suppressAutoPublishIfRecording && !consented);
     this.snap = {
       connection: 'connected',
       participants: [
@@ -150,19 +155,16 @@ class FakeMediaSession implements MediaSession {
   }
 
   async setMicrophone(on: boolean): Promise<void> {
+    this.callOrder.push(`mic:${on}`);
     this.micCalls.push(on);
-    const effectiveOn = on && this.refuseMicOnEnable ? false : on;
-    this.emitPatch({}, { micOn: effectiveOn });
+    if (on && this.micHold) await this.micHold;
+    this.emitPatch({}, { micOn: on && this.refuseMicOnEnable ? false : on });
   }
-
   async setCamera(on: boolean): Promise<void> {
-    this.camCalls.push(on);
-    this.emitPatch({}, { cameraOn: on });
+    this.callOrder.push(`cam:${on}`); this.camCalls.push(on); this.emitPatch({}, { cameraOn: on });
   }
-
   async setScreenShare(on: boolean): Promise<void> {
-    this.screenCalls.push(on);
-    this.emitPatch({}, { screenSharing: on });
+    this.callOrder.push(`screen:${on}`); this.screenCalls.push(on); this.emitPatch({}, { screenSharing: on });
   }
 
   async setHandRaised(): Promise<void> {}
@@ -172,6 +174,7 @@ class FakeMediaSession implements MediaSession {
   }
 
   async leave(): Promise<void> {
+    this.callOrder.push('leave');
     this.leaveCalls += 1;
   }
 }
@@ -181,7 +184,9 @@ interface HarnessOptions {
   currentUserId?: string;
   isHost?: boolean;
   onJoin?: (callNumber: number) => WithActiveRecording<JoinMeetingResponse> | Promise<WithActiveRecording<JoinMeetingResponse>>;
+  onGetMeeting?: () => WithActiveRecording<MeetingDetail> | Promise<WithActiveRecording<MeetingDetail>>;
   onStartRecording?: () => MeetingRecordingResponse | Promise<MeetingRecordingResponse>;
+  onConnect?: (opts: MediaConnectOptions) => void | Promise<void>;
   initialMediaRecording?: boolean;
   onUnexpectedEnd?: (msg: string) => void;
 }
@@ -227,6 +232,10 @@ function createHarness(opts: HarnessOptions) {
           updatedAt: T2,
         } as T;
       }
+      if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) {
+        if (opts.onGetMeeting) return (await opts.onGetMeeting()) as T;
+        return currentMeeting as T;
+      }
       if (req.method === 'GET' && req.path.startsWith(`/v1/meetings/${MEETING_ID}/recordings`)) {
         return { data: [], nextCursor: null } as T;
       }
@@ -237,6 +246,7 @@ function createHarness(opts: HarnessOptions) {
   const mediaAdapter: MediaSessionAdapter = {
     async connect(connectOpts) {
       connectCalls.push(connectOpts);
+      if (opts.onConnect) await opts.onConnect(connectOpts);
       const sess = new FakeMediaSession(connectOpts, opts.initialMediaRecording ?? false);
       sessions.push(sess);
       return sess;
@@ -972,7 +982,11 @@ describe('recording consent state machine', () => {
     const requestedFeatures: FeatureKey[] = [];
     const transport: Transport = {
       async request<T>(req: TransportRequest): Promise<T> {
-        if (req.method === 'GET' && req.path.startsWith(`/v1/meetings/${MEETING_ID}/recordings`)) {
+        if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) {
+        if (opts.onGetMeeting) return (await opts.onGetMeeting()) as T;
+        return currentMeeting as T;
+      }
+      if (req.method === 'GET' && req.path.startsWith(`/v1/meetings/${MEETING_ID}/recordings`)) {
           return { data: [], nextCursor: null } as T;
         }
         throw new ApiError({ status: 404, code: 'not_found', message: 'Not found' });
@@ -1041,5 +1055,136 @@ describe('recording consent state machine', () => {
     } finally {
       document.createElement = origCreateElement;
     }
+  });
+
+  it('late joiner Stay publishes in recording room, WS starting gates post_join & connect(), and connect_race re-evaluates r1->r2 on Stay', async () => {
+    const user = userEvent.setup();
+    const h1 = createHarness({ meeting: makeMeeting({ activeRecording: makeActiveRec('r1') }), initialMediaRecording: true });
+    await h1.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+    expect(screen.getByTestId('local-mic').textContent).toBe('true');
+    expect(screen.getByTestId('local-cam').textContent).toBe('true');
+    expect(screen.getByTestId('error').textContent).toBe('');
+    h1.stop();
+    cleanup();
+    resetRecordingConsent();
+
+    // WS starting arrives while POST /join is in flight -> enters post_join without mediaAdapter.connect.
+    const h2 = createHarness({
+      meeting: makeMeeting(),
+      onJoin: async () => {
+        await h2.receiveWs({ type: 'event', event: { id: 'e1', type: 'meeting.recording_changed', occurredAt: T2, tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r-pre', sessionNumber: 1, status: 'starting', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: T2 } } });
+        return { serverUrl: 'wss://livekit.local', token: 't1', identity: 'u1', activeRecording: null };
+      },
+    });
+    await h2.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('post_join'));
+    expect(h2.getConnectCalls()).toHaveLength(0);
+    h2.stop();
+    cleanup();
+    resetRecordingConsent();
+
+    // connect_race open for r1 -> r1 ends & r2 starts -> first Stay updates prompt to r2 without enabling tracks; second Stay enables.
+    const h3 = createHarness({ meeting: makeMeeting(), initialMediaRecording: true });
+    await h3.openSocket();
+    await h3.receiveWs({ type: 'event', event: { id: 'e2', type: 'meeting.recording_changed', occurredAt: T2, tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: T2 } } });
+    // Connect via onJoin=null so initialMediaRecording triggers connect_race for r1.
+    resetRecordingConsent();
+    h3.rerenderMeeting(makeMeeting({ activeRecording: null }));
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('connect_race'));
+    await h3.receiveWs({ type: 'event', event: { id: 'e3', type: 'meeting.recording_changed', occurredAt: T2, tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: T2 } } });
+    await h3.receiveWs({ type: 'event', event: { id: 'e4', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:02:00.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'processing', startedBy: HOST_ID, startedAt: T2, endedAt: '2026-12-14T10:02:00.000Z', endReason: 'host_stopped', updatedAt: '2026-12-14T10:02:00.000Z' } } });
+    await h3.receiveWs({ type: 'event', event: { id: 'e5', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:03:00.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r2', sessionNumber: 2, status: 'recording', startedBy: HOST_ID, startedAt: '2026-12-14T10:03:00.000Z', endedAt: null, endReason: null, updatedAt: '2026-12-14T10:03:00.000Z' } } });
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(screen.getByTestId('prompt-id').textContent).toBe('r2');
+    expect(h3.getLastSession()!.micCalls).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+    expect(h3.getLastSession()!.micCalls).toEqual([true]);
+    h3.stop();
+  });
+
+  it('prevents null-id teardown prompt & stale LiveKit token swallowing r2, disables tracks before declineConsent leave, and cancels Stay on Leave', async () => {
+    const user = userEvent.setup();
+    const h = createHarness({ meeting: makeMeeting() });
+    await h.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+    const sess = h.getLastSession()!;
+
+    // LiveKit-only consent -> r1 processing (while isRecording stays true) -> NO null prompt -> r2 DOES prompt!
+    await act(async () => { sess.emitPatch({ isRecording: true }); });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start'));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await h.receiveWs({ type: 'event', event: { id: 'ep1', type: 'meeting.recording_changed', occurredAt: T2, tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'processing', startedBy: HOST_ID, startedAt: T1, endedAt: T2, endReason: 'host_stopped', updatedAt: T2 } } });
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
+    await h.receiveWs({ type: 'event', event: { id: 'er2', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:03:00.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r2', sessionNumber: 2, status: 'recording', startedBy: HOST_ID, startedAt: '2026-12-14T10:03:00.000Z', endedAt: null, endReason: null, updatedAt: '2026-12-14T10:03:00.000Z' } } });
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('r2'));
+
+    // declineConsent disables mic/cam/screen BEFORE leave().
+    await act(async () => { await sess.setScreenShare(true); });
+    sess.callOrder.length = 0;
+    await user.click(screen.getByRole('button', { name: 'LeaveConsent' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('idle'));
+    expect(sess.callOrder.slice(-1)[0]).toBe('leave');
+    expect(sess.callOrder.slice(0, -1).sort()).toEqual(['cam:false', 'mic:false', 'screen:false']);
+    h.stop();
+    cleanup();
+    resetRecordingConsent();
+
+    // Leave racing Stay while setMicrophone(true) awaits never calls setCamera(true).
+    const hRace = createHarness({ meeting: makeMeeting(), initialMediaRecording: true });
+    await hRace.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('connect_race'));
+    const sRace = hRace.getLastSession()!;
+    let releaseMic!: () => void;
+    sRace.micHold = new Promise<void>((r) => { releaseMic = r; });
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await user.click(screen.getByRole('button', { name: 'LeaveRoom' }));
+    releaseMic();
+    await tick();
+    expect(sRace.camCalls).toEqual([]);
+    hRace.stop();
+  });
+
+  it('verifies r1->r2 via getMeeting on reconnect, surfaces r1 unexpected end while r2 active, and clears missed terminal WS on fresh detail', async () => {
+    const user = userEvent.setup();
+    const unexpected: string[] = [];
+    let detailToReturn = makeMeeting({ activeRecording: makeActiveRec('r1') });
+    const h = createHarness({
+      meeting: makeMeeting({ activeRecording: makeActiveRec('r1') }),
+      isHost: true,
+      currentUserId: HOST_ID,
+      onGetMeeting: () => detailToReturn,
+      onUnexpectedEnd: (m) => unexpected.push(m),
+    });
+    await h.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+
+    detailToReturn = makeMeeting({ activeRecording: makeActiveRec('r2', 'recording', '2026-12-14T10:03:00.000Z') });
+    await act(async () => { h.getLastSession()!.emitPatch({ reconnectEpoch: 1, isRecording: true }); });
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('r2'));
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('reconnect');
+    h.rerenderMeeting(detailToReturn);
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+
+    await h.receiveWs({ type: 'event', event: { id: 'ef1', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:04:00.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'failed', startedBy: HOST_ID, startedAt: T1, endedAt: '2026-12-14T10:04:00.000Z', endReason: 'processing_failed', updatedAt: '2026-12-14T10:04:00.000Z' } } });
+    expect(unexpected).toHaveLength(1);
+    expect(screen.getByTestId('effective-id').textContent).toBe('r2');
+
+    await h.receiveWs({ type: 'event', event: { id: 'er2a', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:04:30.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r2', sessionNumber: 2, status: 'recording', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: '2026-12-14T10:04:30.000Z' } } });
+    await act(async () => { h.getLastSession()!.emitPatch({ isRecording: false }); });
+    h.qc.setQueryData(meetingKeys.detail(0, MEETING_ID), makeMeeting({ activeRecording: null, updatedAt: T1 }));
+    h.rerenderMeeting(makeMeeting({ activeRecording: null, updatedAt: T1 }));
+    await waitFor(() => expect(screen.getByTestId('effective-active').textContent).toBe('false'));
+    h.stop();
   });
 });

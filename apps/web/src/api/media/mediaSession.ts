@@ -110,10 +110,10 @@ export interface MediaConnectOptions {
    * it follows detail refetches. Absent means no early hint is trusted.
    */
   resolveParticipant?: (identity: string) => string | null;
-  /** When true and the room is already recording on connect, skip auto-enabling mic and camera. */
+  /** When true and the room has an active unconsented recording, skip auto-enabling mic and camera. */
   suppressAutoPublishIfRecording?: boolean;
-  /** Checked on LiveKit reconnect when `room.isRecording` is true; false disables local tracks until Stay. */
-  isRecordingConsented?: () => boolean;
+  /** Checked on connect and LiveKit reconnect to determine whether an active recording is consented. */
+  isRecordingConsented?: (roomIsRecording?: boolean) => boolean;
 }
 
 export interface MediaSessionAdapter {
