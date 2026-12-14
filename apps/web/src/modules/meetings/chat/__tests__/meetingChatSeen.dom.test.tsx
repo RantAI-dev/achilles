@@ -8,6 +8,10 @@ import {
   type MeetingChatSeenStorage,
   type UseMeetingChatSeenInput,
 } from '../meetingChatSeen';
+import { MeetingChatList } from '../MeetingChatList';
+import { fireEvent, render, screen } from '@testing-library/react';
+import type { UserProfile } from '../../../../types/achilles';
+import usersFixture from '../../../../demo/fixtures/users.json';
 
 const SELF = 'user-self';
 const PEER = 'user-peer';
@@ -202,3 +206,64 @@ describe('useMeetingChatSeen', () => {
   });
 });
 
+
+function getUserById(id: string): UserProfile {
+  const found = usersFixture.find((u) => u.id === id);
+  if (found) return found as unknown as UserProfile;
+  return { id, name: id, initials: '??', role: 'Unknown', avatarColor: '#888888', status: 'available' } as unknown as UserProfile;
+}
+
+describe('MeetingChatList at-bottom reporting', () => {
+  function scrollerOf(container: HTMLElement): HTMLElement {
+    const el = container.querySelector<HTMLElement>('.overflow-y-auto');
+    if (!el) throw new Error('chat scroller not found');
+    return el;
+  }
+
+  function setMetrics(el: HTMLElement, scrollHeight: number, clientHeight: number, scrollTop: number) {
+    Object.defineProperty(el, 'scrollHeight', { value: scrollHeight, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true });
+    Object.defineProperty(el, 'scrollTop', { value: scrollTop, configurable: true, writable: true });
+  }
+
+  it('reports whether the list is at the bottom as the reader scrolls', () => {
+    const reports: boolean[] = [];
+    const messages = [msg(1), msg(2)];
+    const view = render(
+      <MeetingChatList
+        meetingId="m-seen-hook"
+        status="ready"
+        messages={messages}
+        unsent={[]}
+        hasOlder={false}
+        isLoadingOlder={false}
+        olderFailed={false}
+        onLoadOlder={() => {}}
+        onReload={() => {}}
+        onRetry={() => {}}
+        onRemove={() => {}}
+        currentUserId={SELF}
+        timeZone="UTC"
+        getUserById={getUserById}
+        showToast={() => {}}
+        onAtBottomChange={(atBottom) => reports.push(atBottom)}
+      />
+    );
+    // Mounted above the fold of a panel it has no scroll room yet, which counts as the bottom.
+    expect(reports).toContain(true);
+    expect(screen.getByText('message 2')).toBeTruthy();
+
+    const el = scrollerOf(view.container);
+    setMetrics(el, 1000, 400, 0);
+    fireEvent.scroll(el);
+    expect(reports[reports.length - 1]).toBe(false);
+
+    Object.defineProperty(el, 'scrollTop', { value: 560, configurable: true, writable: true });
+    fireEvent.scroll(el);
+    expect(reports[reports.length - 1]).toBe(true);
+
+    Object.defineProperty(el, 'scrollTop', { value: 100, configurable: true, writable: true });
+    fireEvent.scroll(el);
+    expect(reports[reports.length - 1]).toBe(false);
+  });
+});
