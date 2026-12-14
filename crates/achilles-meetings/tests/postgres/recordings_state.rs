@@ -276,6 +276,32 @@ async fn reason_precedence_override_and_recovery_rules_hold() {
             .unwrap();
     }
 
+    // A failed row recovers for 23 hours after its end; later its file may already be going.
+    for (ended_ago, recovers) in [("22 hours 59 minutes", true), ("23 hours 1 minute", false)] {
+        let mut tx = db.pool.begin().await.unwrap();
+        let late = create_recording_in_status_in_tx(&mut tx, &fix).await;
+        let reason = RecordingEndReason::EgressLost;
+        assert!(
+            to_failed(&mut tx, late, reason, ReasonRule::KeepFirst)
+                .await
+                .unwrap()
+        );
+        sqlx::query("UPDATE meeting_recordings SET ended_at = now() - $2::interval WHERE id = $1")
+            .bind(late)
+            .bind(ended_ago)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let input = ProcessingInput {
+            size_bytes: 2048,
+            duration_seconds: Some(33),
+            reason_if_unset: reason,
+        };
+        let changed = to_processing(&mut tx, late, input).await.unwrap();
+        assert_eq!(changed, recovers, "ended {ended_ago} ago");
+        tx.rollback().await.unwrap();
+    }
+
     // 3. Failed with `host_stopped` recovers and keeps `host_stopped`.
     let r3 = create_recording_in_status(
         &db.pool,

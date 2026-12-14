@@ -481,7 +481,8 @@ pub(crate) async fn to_processing(
 
     // Active rows keep any earlier reason or fall back to `reason_if_unset`. A failed row may
     // recover only when `blob_id IS NULL` and `end_reason <> 'processing_failed'`, rewriting
-    // `egress_lost` to `egress_interrupted`.
+    // `egress_lost` to `egress_interrupted`, and only within 23 hours of its end: after 24 hours
+    // the daily clean-up may be deleting its file, and the spare hour keeps the two apart.
     let res = sqlx::query(
         "UPDATE meeting_recordings \
          SET status = 'processing', \
@@ -503,7 +504,8 @@ pub(crate) async fn to_processing(
          WHERE id = $1 \
            AND ( \
                status IN ('starting', 'recording', 'stopping') \
-               OR (status = 'failed' AND blob_id IS NULL AND end_reason IS DISTINCT FROM 'processing_failed') \
+               OR (status = 'failed' AND blob_id IS NULL AND end_reason IS DISTINCT FROM 'processing_failed' \
+                   AND ended_at > now() - interval '23 hours') \
            )",
     )
     .bind(recording_id)

@@ -750,7 +750,7 @@ async fn egress_gc_keeps_recording_files_except_old_failures_and_untracked() {
         tx.commit().await.unwrap();
     }
     sqlx::query(
-        "UPDATE meeting_recordings SET updated_at = now() - interval '25 hours' WHERE id = $1",
+        "UPDATE meeting_recordings SET ended_at = now() - interval '25 hours' WHERE id = $1",
     )
     .bind(failed_old_id)
     .execute(&db.pool)
