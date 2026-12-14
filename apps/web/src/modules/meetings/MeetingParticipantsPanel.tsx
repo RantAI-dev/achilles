@@ -4,7 +4,6 @@ import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { MeetingNotLetInGroup } from './MeetingNotLetInGroup';
 import { describeMeeting } from './state/meetingPresentation';
 import type { UserProfile } from '../../types/achilles';
 
@@ -53,7 +52,6 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   const rosterParticipants = meeting.participants.filter(
     (p) => p.admissionState !== 'waiting' && p.admissionState !== 'rejected'
   );
-  const rejectedParticipants = meeting.participants.filter((p) => p.admissionState === 'rejected');
   const micOnByUserId = new Map(
     (snapshot?.participants ?? []).map((p) => [p.userId, p.micOn] as const)
   );
@@ -208,15 +206,6 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
           })}
         </div>
       </div>
-
-      {isHost && !closed && meeting.kind !== 'call' && (
-        <MeetingNotLetInGroup
-          rejectedParticipants={rejectedParticipants}
-          isBusy={isBusy}
-          getUserById={getUserById}
-          onLetIn={onAdmit}
-        />
-      )}
     </div>
   );
 };

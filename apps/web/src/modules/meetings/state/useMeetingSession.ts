@@ -78,6 +78,9 @@ export function useMeetingSession(
   const meetingRef = useRef(meeting);
   const epochRef = useRef(sessionEpoch);
   const joinPrefsRef = useRef({ micOn: true, cameraOn: true });
+  // True once a fresh detail (or a refused join) has shown this person as rejected. Guards the
+  // readmission offer below against a stale pre-kick detail that still says admitted.
+  const sawRejectedRef = useRef(false);
 
   activeIdRef.current = meeting?.id;
   meetingRef.current = meeting;
@@ -122,6 +125,7 @@ export function useMeetingSession(
 
   useEffect(() => {
     autoJoiningRef.current = false;
+    sawRejectedRef.current = false;
     setErrorMessage(null);
     setRefused(null);
     setPhase('idle');
@@ -261,6 +265,9 @@ export function useMeetingSession(
         if (isApiError(err)) {
           const mapped = mapJoinErrorToPhase(err.code);
           if (mapped) {
+            // A meeting_rejected answer proves the server holds this person as rejected,
+            // even if the cached detail has not caught up yet.
+            if (mapped === 'not_admitted') sawRejectedRef.current = true;
             setPhase(mapped);
             return;
           }
@@ -296,12 +303,18 @@ export function useMeetingSession(
     }
     if (!meeting) return;
     const me = meeting.participants.find((p) => p.userId === currentUserId);
+    if (me?.admissionState === 'rejected') sawRejectedRef.current = true;
     // Turned away or removed earlier: once the host lets this person in again (admitted, or
     // pending again after a lobby re-invite), offer Join on this page without a reload. Never
     // connect by itself: they did not ask at this moment, unlike a lobby admission they await.
+    // The rejected sighting matters: right after a kick the cached detail can still say
+    // admitted, and offering Join then would skip the removed view entirely.
     if (phase !== 'waiting') {
-      if (meeting.status === 'ended') setPhase('ended');
-      else if (me?.admissionState === 'admitted' || me?.admissionState === 'pending') {
+      if (
+        sawRejectedRef.current &&
+        (me?.admissionState === 'admitted' || me?.admissionState === 'pending')
+      ) {
+        sawRejectedRef.current = false;
         setPhase('idle');
       }
       return;
@@ -335,6 +348,7 @@ export function useMeetingSession(
           if (isApiError(err)) {
             const mapped = mapJoinErrorToPhase(err.code);
             if (mapped) {
+              if (mapped === 'not_admitted') sawRejectedRef.current = true;
               setPhase(mapped);
               return;
             }
