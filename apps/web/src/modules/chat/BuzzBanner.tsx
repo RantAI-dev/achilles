@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useMediaQuery } from '../../lib/useMediaQuery';
+import { readablePreview } from '../../lib/voiceMessage';
 import type { PendingBuzz } from './mentionBuzzTypes';
 
 export interface BuzzBannerProps {
@@ -35,7 +36,7 @@ export const BuzzBanner: React.FC<BuzzBannerProps> = ({
     <div className="max-h-40 overflow-y-auto divide-y divide-amber-500/20">
       {pending.map((item) => {
         const senderName = nameOf(item.senderId);
-        const preview = item.preview?.trim() || 'Urgent message';
+        const preview = readablePreview(item.preview?.trim() || 'Urgent message');
         const isAcking = acknowledgingIds?.has(item.messageId) ?? false;
 
         return (

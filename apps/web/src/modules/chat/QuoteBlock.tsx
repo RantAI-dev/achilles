@@ -1,6 +1,8 @@
 import React from 'react';
 import { Image as ImageIcon, LayoutTemplate, Paperclip } from 'lucide-react';
 import type { QuotedMessage } from '../../api/clients/chat';
+import { readablePreview } from '../../lib/voiceMessage';
+import { VoicePreview } from './VoicePreview';
 
 interface QuoteBlockProps {
   quoted: QuotedMessage;
@@ -29,14 +31,16 @@ export const QuoteBlock: React.FC<QuoteBlockProps> = ({ quoted, senderName, onJu
 
   const isCard = quoted.kind === 'card';
   const hasAttachments = (quoted.attachmentCount ?? 0) > 0;
+  const snippet = quoted.snippet ?? '';
+  // A voice message has its own mic beside the words.
+  const isVoice = !isCard && hasAttachments && readablePreview(snippet) !== snippet;
   const Icon = isCard
     ? LayoutTemplate
-    : hasAttachments
+    : hasAttachments && !isVoice
       ? quoted.attachmentKind === 'image'
         ? ImageIcon
         : Paperclip
       : null;
-  const snippet = quoted.snippet ?? '';
 
   const content = (
     <>
@@ -48,7 +52,7 @@ export const QuoteBlock: React.FC<QuoteBlockProps> = ({ quoted, senderName, onJu
       </span>
       {snippet && (
         <span className="mt-0.5 block line-clamp-2 break-words text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
-          {snippet}
+          <VoicePreview text={snippet} />
         </span>
       )}
     </>

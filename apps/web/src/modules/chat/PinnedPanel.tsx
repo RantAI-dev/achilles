@@ -7,6 +7,7 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
+import { voiceSeconds } from '../../lib/voiceMessage';
 import type { UserProfile } from '../../types/achilles';
 import { useRoomArchived } from './ArchivedRoom';
 import { PHONE_BAR_CLEAR } from './phoneRoom';
@@ -16,6 +17,8 @@ import {
   createConversationNameLookup,
   formatConversationListTime,
 } from './chatHelpers';
+import { attachmentSnippet } from './state/quoteReply';
+import { VoicePreview } from './VoicePreview';
 
 export interface PinnedPanelProps {
   pins: readonly Message[];
@@ -40,6 +43,7 @@ export interface PinnedPanelProps {
 function previewForPinned(msg: Message): string {
   const trimmed = msg.body.replace(/\s+/g, ' ').trim();
   if (trimmed.length > 0) return trimmed;
+  if (msg.attachments.length === 1 && voiceSeconds(msg.attachments[0]) !== null) return attachmentSnippet(msg.attachments);
   if (msg.attachments.length > 0) {
     return `${msg.attachments.length} attachment${msg.attachments.length === 1 ? '' : 's'}`;
   }
@@ -191,7 +195,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
                     </div>
 
                     <p className="mt-1.5 text-sm text-foreground leading-snug line-clamp-3 break-words">
-                      {previewForPinned(msg)}
+                      <VoicePreview text={previewForPinned(msg)} />
                     </p>
 
                     <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">

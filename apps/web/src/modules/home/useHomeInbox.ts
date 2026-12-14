@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useChatActions, useConversations } from '../chat/state/useChat';
 import { mentionsName } from '../../lib/mentions';
 import { canViewEmail } from '../../lib/permissions';
+import { readablePreview } from '../../lib/voiceMessage';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 
@@ -75,7 +76,7 @@ export function useHomeInbox(): InboxItem[] {
       const m = c.lastMessage;
       if (!m || c.archivedAt || m.senderId === currentUser.id) continue;
       const isDm = c.kind !== 'channel';
-      const body = m.body.trim() || m.attachmentPreview || 'Sent an attachment';
+      const body = m.body.trim() || readablePreview(m.attachmentPreview || 'Sent an attachment');
       const mentioned = !isDm && mentionsName(m.body, first);
       if (!isDm && !mentioned) continue;
       const at = Date.parse(m.createdAt);
