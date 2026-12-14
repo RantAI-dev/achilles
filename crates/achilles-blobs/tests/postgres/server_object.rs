@@ -216,6 +216,32 @@ async fn server_object_enforces_4gib_boundary_nonempty_sniff_missing_and_duplica
         .await
         .unwrap_err();
     assert!(matches!(tx_over, BlobError::TooLarge), "{tx_over:?}");
+    let key_changed = format!("egress/{org_id}/size-changed.mp4");
+    f.store.put(&key_changed, &mp4, "video/mp4", "changed.mp4");
+    let tx_changed = f
+        .service
+        .insert_server_object_in_tx(
+            &mut tx,
+            NewServerObject {
+                org_id,
+                storage_key: &key_changed,
+                filename: "changed.mp4",
+                content_type: "video/mp4",
+                detected_type: "video/mp4",
+                size_bytes: i64::try_from(mp4.len()).unwrap() + 1,
+                sha256: [0u8; 32],
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(tx_changed, BlobError::Conflict), "{tx_changed:?}");
+    assert_eq!(
+        sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap(),
+        1
+    );
     tx.rollback().await.unwrap();
 
     f.finish().await;
@@ -577,6 +603,46 @@ async fn server_object_maps_store_timeouts_and_honors_total_budget() {
         .unwrap_err();
     assert!(matches!(err, BlobError::Timeout), "{err:?}");
     release.notify_one();
+
+    // 3. Per-frame idle timeout via with_server_object_frame_idle_timeout fires before total budget.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ep = format!("http://{}", listener.local_addr().unwrap());
+    let srv = tokio::spawn(async move {
+        if let Ok((mut s, _)) = listener.accept().await {
+            let _ = s.read(&mut [0u8; 1024]).await;
+            let _ = s
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\n\x00\x00\x00\x18ftypisom",
+                )
+                .await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+    let cfg = S3Config {
+        endpoint: ep.clone(),
+        public_endpoint: ep,
+        bucket: "achilles-test".to_owned(),
+        region: "us-east-1".to_owned(),
+        access_key_id: "k".to_owned(),
+        secret_access_key: "s".to_owned(),
+        timeout: Duration::from_secs(30),
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    };
+    let idle_svc = BlobService::new(
+        f.db.pool.clone(),
+        f.perm.clone(),
+        Arc::new(S3ObjectStore::new(&cfg).unwrap()),
+        cfg,
+    )
+    .with_server_object_timeout(Duration::from_secs(10))
+    .with_server_object_frame_idle_timeout(Duration::from_millis(80));
+    assert!(matches!(
+        idle_svc.verify_server_object(&key, "video/mp4", 1024).await,
+        Err(BlobError::Timeout)
+    ));
+    srv.abort();
 
     f.finish().await;
 }
