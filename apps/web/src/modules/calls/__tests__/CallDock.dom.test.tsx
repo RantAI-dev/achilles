@@ -278,11 +278,20 @@ describe('CallDock open chat', () => {
   });
 
   it('hides the button in the floating window while Chat already shows this conversation', async () => {
+    mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
+    expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+  });
+
+  it('offers the button in another module although Chat last showed this conversation', async () => {
     chatNav.setActiveConversationId(DM_CONVERSATION_ID);
     mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy());
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expect(screen.getByTestId('nav-module').textContent).not.toBe('chat');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
+    expect(screen.getByTestId('nav-module').textContent).toBe('chat');
   });
 
   it('keeps the button in the expanded view while Chat already shows this conversation', async () => {

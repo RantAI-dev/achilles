@@ -25,7 +25,7 @@ const NO_CONVERSATIONS: Conversation[] = [];
  */
 export function useOpenCallConversation(conversationId: string): OpenCallConversation {
   const { canAccess } = useAccess();
-  const { setActiveModule, setAppMode } = useAchilles();
+  const { activeModule, appMode, setActiveModule, setAppMode } = useAchilles();
   const { activeConversationId } = useChatNav();
   const client = useChatQueryClient();
   const epoch = useSessionEpoch();
@@ -60,7 +60,9 @@ export function useOpenCallConversation(conversationId: string): OpenCallConvers
 
   return {
     canOpenChat: canAccess('chat') && listed,
-    chatShowsConversation: activeConversationId === conversationId,
+    // The chat selection outlives leaving Chat, so the id alone does not mean the room is on screen.
+    chatShowsConversation:
+      appMode === 'prototype' && activeModule === 'chat' && activeConversationId === conversationId,
     openChat,
   };
 }
