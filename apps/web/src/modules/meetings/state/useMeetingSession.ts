@@ -1,48 +1,21 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import {
-  getMeeting,
-  joinMeeting,
-  type JoinMeetingResponse,
-  type MeetingDetail,
-} from '../../../api/clients/meetings';
+import { getMeeting, joinMeeting, type JoinMeetingResponse, type MeetingDetail } from '../../../api/clients/meetings';
 import { formatUserFacingError, isApiError } from '../../../api/errors';
-import type {
-  MediaDisconnectReason,
-  MediaParticipantState,
-  MediaSession,
-  MediaSessionSnapshot,
-} from '../../../api/media/mediaSession';
+import type { MediaDisconnectReason, MediaParticipantState, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
-import {
-  getActiveRecording,
-  type WithActiveRecording,
-} from '../../../api/recordingContractStandIn';
-import {
-  useFeatureTransport,
-  useMediaAdapter,
-  useSessionEpoch,
-} from '../../../api/RuntimeProvider';
+import { getActiveRecording, type WithActiveRecording } from '../../../api/recordingContractStandIn';
+import { useFeatureTransport, useMediaAdapter, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { participantUserIdForIdentity } from './presenceRoster';
 import {
-  applyInitialConnectRecordingGate,
-  buildConsentPrompt,
-  createSessionConsentState,
-  disableLocalSessionTracks,
-  evaluateConnectedRecording,
-  findUnconsentedPreConnectPrompt,
-  handleConnectedSnapshotConsent,
-  isRoomRecordingConsented,
-  resetSessionConsentState,
-  resolveConsentAcceptance,
-  resolveDetailFetchedStamp,
-  restoreSessionTracks,
-  type RecordingConsentPrompt,
-  type RecordingConsentReason,
+  applyInitialConnectRecordingGate, buildConsentPrompt, createSessionConsentState,
+  disableLocalSessionTracks, evaluateConnectedRecording, findUnconsentedPreConnectPrompt,
+  handleConnectedSnapshotConsent, isRoomRecordingConsented, resetLiveSessionConsent,
+  resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp, restoreSessionTracks,
+  type RecordingConsentPrompt, type RecordingConsentReason,
 } from './recordingConsentFlow';
 import {
-  getRecordingStateVersion,
-  hasRecordingConsent,
-  subscribeRecordingState,
+  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
+  recordRecordingChange, subscribeRecordingState,
 } from './recordingState';
 
 export type { RecordingConsentPrompt, RecordingConsentReason };
@@ -159,6 +132,7 @@ export function useMeetingSession(
     unsubRef.current = null;
     const current = sessionRef.current;
     sessionRef.current = null;
+    resetLiveSessionConsent(consentRef.current);
     if (mountedRef.current) {
       setSession(null);
       setSnapshot(null);
@@ -263,8 +237,25 @@ export function useMeetingSession(
 
       const isCall = meetingRef.current?.kind === 'call';
       const joinedActive = getActiveRecording(joined as WithActiveRecording<JoinMeetingResponse>);
+      if (joinedActive) {
+        recordRecordingChange(requestEpoch, {
+          meetingId: targetMeetingId,
+          recordingId: joinedActive.id,
+          sessionNumber: joinedActive.sessionNumber,
+          status: joinedActive.status,
+          startedBy: joinedActive.startedBy,
+          startedAt: joinedActive.startedAt,
+          endedAt: null,
+          endReason: null,
+          updatedAt: joinedActive.updatedAt,
+        });
+      }
       if (!isCall && joinedActive && !hasRecordingConsent(joinedActive.id)) {
-        setPrompt(buildConsentPrompt(joinedActive.id, 'post_join'));
+        setPrompt(
+          buildConsentPrompt(joinedActive.id, 'post_join', {
+            openedAtTerminalSeq: getTerminalRecordingSeq(requestEpoch, targetMeetingId),
+          })
+        );
         setPhase('consent');
         return;
       }
@@ -278,6 +269,11 @@ export function useMeetingSession(
       if (preConnectPrompt) {
         setPrompt(preConnectPrompt);
         setPhase('consent');
+        return;
+      }
+
+      await cleanupSession();
+      if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
         return;
       }
 
@@ -298,6 +294,8 @@ export function useMeetingSession(
             epoch: epochRef.current,
             roomIsRecording,
             detailFetched: getDetailFetched(meetingRef.current, epochRef.current),
+            livekitToken: consentRef.current.livekitToken,
+            tracker: consentRef.current.runTracker,
           }),
       });
       if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
@@ -315,7 +313,6 @@ export function useMeetingSession(
         detailFetched: getDetailFetched(meetingRef.current, requestEpoch),
       });
 
-      await cleanupSession();
       sessionRef.current = nextSession;
       const readySnap = nextSession.getSnapshot();
       setSession(nextSession);
@@ -330,6 +327,7 @@ export function useMeetingSession(
           setPrompt(null);
           consentRef.current.pendingConnectRestore = null;
           consentRef.current.pendingReconnectRestore = null;
+          resetLiveSessionConsent(consentRef.current);
           setPhase(outcome.phase);
           if (outcome.message) setErrorMessage(outcome.message);
           void cleanupSession();
@@ -473,6 +471,7 @@ export function useMeetingSession(
     }
 
     if (prompt.reason === 'reconnect') {
+      consentRef.current.pendingConnectRestore = null;
       const restore = consentRef.current.pendingReconnectRestore;
       consentRef.current.pendingReconnectRestore = null;
       if (!restore) return;

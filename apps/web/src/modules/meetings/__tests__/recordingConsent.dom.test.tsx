@@ -36,58 +36,55 @@ const MEETING_ID = 'meeting-1';
 const T1 = '2026-12-14T10:00:00.000Z';
 const T2 = '2026-12-14T10:01:00.000Z';
 
-function makeMeeting(
-  overrides: Partial<WithActiveRecording<MeetingDetail>> = {}
-): WithActiveRecording<MeetingDetail> {
+function makeMeeting(overrides: Partial<WithActiveRecording<MeetingDetail>> = {}): WithActiveRecording<MeetingDetail> {
   return {
-    id: MEETING_ID,
-    kind: 'instant',
-    status: 'live',
-    title: 'Weekly Sync',
-    hostId: HOST_ID,
-    calendarEventId: null,
-    conversationId: null,
-    isChatEnabled: true,
-    isLobbyEnabled: false,
-    isLocked: false,
-    startedAt: T1,
-    endedAt: null,
-    endReason: null,
-    createdAt: T1,
-    updatedAt: T1,
+    id: MEETING_ID, kind: 'instant', status: 'live', title: 'Weekly Sync', hostId: HOST_ID,
+    calendarEventId: null, conversationId: null, isChatEnabled: true, isLobbyEnabled: false,
+    isLocked: false, startedAt: T1, endedAt: null, endReason: null, createdAt: T1, updatedAt: T1,
     participants: [
-      {
-        userId: HOST_ID,
-        role: 'host',
-        admissionState: 'admitted',
-        presenceState: 'connected',
-        invitedAt: T1,
-      },
-      {
-        userId: USER_ID,
-        role: 'participant',
-        admissionState: 'admitted',
-        presenceState: 'invited',
-        invitedAt: T1,
-      },
+      { userId: HOST_ID, role: 'host', admissionState: 'admitted', presenceState: 'connected', invitedAt: T1 },
+      { userId: USER_ID, role: 'participant', admissionState: 'admitted', presenceState: 'invited', invitedAt: T1 },
     ],
     activeRecording: null,
     ...overrides,
   };
 }
 
-function makeActiveRec(
-  id = 'rec-1',
-  status: ActiveRecordingResponse['status'] = 'recording',
-  updatedAt = T2
-): ActiveRecordingResponse {
+function makeActiveRec(id = 'rec-1', status: ActiveRecordingResponse['status'] = 'recording', updatedAt = T2): ActiveRecordingResponse {
+  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt };
+}
+
+function wsRec(
+  id: string,
+  recordingId: string,
+  status: MeetingRecordingResponse['status'],
+  updatedAt = T2,
+  opts: {
+    startedAt?: string;
+    endedAt?: string | null;
+    endReason?: MeetingRecordingResponse['endReason'];
+    sessionNumber?: number;
+  } = {}
+) {
   return {
-    id,
-    sessionNumber: 1,
-    status,
-    startedBy: HOST_ID,
-    startedAt: T2,
-    updatedAt,
+    type: 'event',
+    event: {
+      id,
+      type: 'meeting.recording_changed',
+      occurredAt: updatedAt,
+      tenantId: 'org-1',
+      data: {
+        meetingId: MEETING_ID,
+        recordingId,
+        sessionNumber: opts.sessionNumber ?? 1,
+        status,
+        startedBy: HOST_ID,
+        startedAt: opts.startedAt ?? T2,
+        endedAt: opts.endedAt ?? null,
+        endReason: opts.endReason ?? null,
+        updatedAt,
+      },
+    },
   };
 }
 
@@ -187,7 +184,7 @@ interface HarnessOptions {
   onGetMeeting?: () => WithActiveRecording<MeetingDetail> | Promise<WithActiveRecording<MeetingDetail>>;
   onStartRecording?: () => MeetingRecordingResponse | Promise<MeetingRecordingResponse>;
   onConnect?: (opts: MediaConnectOptions) => void | Promise<void>;
-  initialMediaRecording?: boolean;
+  initialMediaRecording?: boolean | (() => boolean);
   onUnexpectedEnd?: (msg: string) => void;
 }
 
@@ -247,7 +244,8 @@ function createHarness(opts: HarnessOptions) {
     async connect(connectOpts) {
       connectCalls.push(connectOpts);
       if (opts.onConnect) await opts.onConnect(connectOpts);
-      const sess = new FakeMediaSession(connectOpts, opts.initialMediaRecording ?? false);
+      const recInit = typeof opts.initialMediaRecording === 'function' ? opts.initialMediaRecording() : opts.initialMediaRecording;
+      const sess = new FakeMediaSession(connectOpts, recInit ?? false);
       sessions.push(sess);
       return sess;
     },
@@ -588,73 +586,25 @@ describe('recording consent state machine', () => {
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
 
     // WS arrives for the continuous recording -> automatically bound to rec-lk-1, NO second prompt.
-    await guest.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-rec-1',
-        type: 'meeting.recording_changed',
-        occurredAt: T2,
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-lk-1',
-          sessionNumber: 1,
-          status: 'recording',
-          startedBy: HOST_ID,
-          startedAt: T2,
-          endedAt: null,
-          endReason: null,
-          updatedAt: T2,
-        },
-      },
-    });
+    await guest.receiveWs(wsRec('ev-rec-1', 'rec-lk-1', 'recording'));
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
     expect(screen.getByTestId('effective-id').textContent).toBe('rec-lk-1');
 
     // A NEW recording (rec-lk-2) after rec-lk-1 stops DOES prompt, and Leave disconnects.
-    await guest.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-rec-1-end',
-        type: 'meeting.recording_changed',
-        occurredAt: '2026-12-14T10:02:00.000Z',
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-lk-1',
-          sessionNumber: 1,
-          status: 'processing',
-          startedBy: HOST_ID,
-          startedAt: T2,
-          endedAt: '2026-12-14T10:02:00.000Z',
-          endReason: 'host_stopped',
-          updatedAt: '2026-12-14T10:02:00.000Z',
-        },
-      },
-    });
+    await guest.receiveWs(
+      wsRec('ev-rec-1-end', 'rec-lk-1', 'processing', '2026-12-14T10:02:00.000Z', {
+        endedAt: '2026-12-14T10:02:00.000Z',
+        endReason: 'host_stopped',
+      })
+    );
     await act(async () => {
       guest.getLastSession()!.emitPatch({ isRecording: false });
     });
-    await guest.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-rec-2',
-        type: 'meeting.recording_changed',
-        occurredAt: '2026-12-14T10:03:00.000Z',
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-lk-2',
-          sessionNumber: 1,
-          status: 'starting',
-          startedBy: HOST_ID,
-          startedAt: '2026-12-14T10:03:00.000Z',
-          endedAt: null,
-          endReason: null,
-          updatedAt: '2026-12-14T10:03:00.000Z',
-        },
-      },
-    });
+    await guest.receiveWs(
+      wsRec('ev-rec-2', 'rec-lk-2', 'starting', '2026-12-14T10:03:00.000Z', {
+        startedAt: '2026-12-14T10:03:00.000Z',
+      })
+    );
     await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-lk-2'));
     await user.click(screen.getByRole('button', { name: 'LeaveConsent' }));
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('idle'));
@@ -680,26 +630,11 @@ describe('recording consent state machine', () => {
 
     await user.click(screen.getByRole('button', { name: 'StartRec' }));
     // While POST /recordings is in flight, WS for recording does NOT open consent modal.
-    await host.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-host-1',
-        type: 'meeting.recording_changed',
-        occurredAt: '2026-12-14T10:04:00.000Z',
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-host-own',
-          sessionNumber: 1,
-          status: 'recording',
-          startedBy: HOST_ID,
-          startedAt: '2026-12-14T10:04:00.000Z',
-          endedAt: null,
-          endReason: null,
-          updatedAt: '2026-12-14T10:04:00.000Z',
-        },
-      },
-    });
+    await host.receiveWs(
+      wsRec('ev-host-1', 'rec-host-own', 'recording', '2026-12-14T10:04:00.000Z', {
+        startedAt: '2026-12-14T10:04:00.000Z',
+      })
+    );
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
 
     await act(async () => {
@@ -722,50 +657,22 @@ describe('recording consent state machine', () => {
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
 
     // Unexpected end during live meeting notifies host once.
-    await host.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-host-fail',
-        type: 'meeting.recording_changed',
-        occurredAt: '2026-12-14T10:05:00.000Z',
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-host-own',
-          sessionNumber: 1,
-          status: 'failed',
-          startedBy: HOST_ID,
-          startedAt: '2026-12-14T10:04:00.000Z',
-          endedAt: '2026-12-14T10:05:00.000Z',
-          endReason: 'egress_lost',
-          updatedAt: '2026-12-14T10:05:00.000Z',
-        },
-      },
-    });
+    await host.receiveWs(
+      wsRec('ev-host-fail', 'rec-host-own', 'failed', '2026-12-14T10:05:00.000Z', {
+        startedAt: '2026-12-14T10:04:00.000Z',
+        endedAt: '2026-12-14T10:05:00.000Z',
+        endReason: 'egress_lost',
+      })
+    );
     expect(unexpected).toHaveLength(1);
     expect(unexpected[0]).toContain('recorder left');
 
     // If a DIFFERENT recordingId starts later, even the host is prompted.
-    await host.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-other',
-        type: 'meeting.recording_changed',
-        occurredAt: '2026-12-14T10:06:00.000Z',
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-other-tab',
-          sessionNumber: 1,
-          status: 'recording',
-          startedBy: HOST_ID,
-          startedAt: '2026-12-14T10:06:00.000Z',
-          endedAt: null,
-          endReason: null,
-          updatedAt: '2026-12-14T10:06:00.000Z',
-        },
-      },
-    });
+    await host.receiveWs(
+      wsRec('ev-other', 'rec-other-tab', 'recording', '2026-12-14T10:06:00.000Z', {
+        startedAt: '2026-12-14T10:06:00.000Z',
+      })
+    );
     await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-other-tab'));
     host.stop();
   });
@@ -815,26 +722,11 @@ describe('recording consent state machine', () => {
     // Now simulate second reconnect into a new recording where host muted the user.
     sess.micCalls.length = 0;
     sess.camCalls.length = 0;
-    await h.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-rec-reconn-2',
-        type: 'meeting.recording_changed',
-        occurredAt: '2026-12-14T10:07:00.000Z',
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-reconn-2',
-          sessionNumber: 1,
-          status: 'recording',
-          startedBy: HOST_ID,
-          startedAt: '2026-12-14T10:07:00.000Z',
-          endedAt: null,
-          endReason: null,
-          updatedAt: '2026-12-14T10:07:00.000Z',
-        },
-      },
-    });
+    await h.receiveWs(
+      wsRec('ev-rec-reconn-2', 'rec-reconn-2', 'recording', '2026-12-14T10:07:00.000Z', {
+        startedAt: '2026-12-14T10:07:00.000Z',
+      })
+    );
     await act(async () => {
       sess.emitPatch({ reconnectEpoch: 2, isRecording: true, mutedByHost: true });
     });
@@ -894,26 +786,7 @@ describe('recording consent state machine', () => {
     };
     await h.openSocket();
 
-    await h.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-sync-1',
-        type: 'meeting.recording_changed',
-        occurredAt: T2,
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-sync',
-          sessionNumber: 1,
-          status: 'recording',
-          startedBy: HOST_ID,
-          startedAt: T2,
-          endedAt: null,
-          endReason: null,
-          updatedAt: T2,
-        },
-      },
-    });
+    await h.receiveWs(wsRec('ev-sync-1', 'rec-sync', 'recording'));
 
     const cachedDetail = h.qc.getQueryData<WithActiveRecording<MeetingDetail>>(
       meetingKeys.detail(0, MEETING_ID)
@@ -921,26 +794,13 @@ describe('recording consent state machine', () => {
     expect(cachedDetail?.activeRecording?.id).toBe('rec-sync');
 
     // Older frame is ignored (never downgrades activeRecording).
-    await h.receiveWs({
-      type: 'event',
-      event: {
-        id: 'ev-sync-old',
-        type: 'meeting.recording_changed',
-        occurredAt: T1,
-        tenantId: 'org-1',
-        data: {
-          meetingId: MEETING_ID,
-          recordingId: 'rec-older',
-          sessionNumber: 1,
-          status: 'ready',
-          startedBy: HOST_ID,
-          startedAt: T1,
-          endedAt: T1,
-          endReason: 'host_stopped',
-          updatedAt: T1,
-        },
-      },
-    });
+    await h.receiveWs(
+      wsRec('ev-sync-old', 'rec-older', 'ready', T1, {
+        startedAt: T1,
+        endedAt: T1,
+        endReason: 'host_stopped',
+      })
+    );
     expect(
       h.qc.getQueryData<WithActiveRecording<MeetingDetail>>(meetingKeys.detail(0, MEETING_ID))
         ?.activeRecording?.id
@@ -950,26 +810,13 @@ describe('recording consent state machine', () => {
     await h.receiveWs({
       type: 'event',
       event: {
-        id: 'ev-ready',
-        type: 'meeting.recording_ready',
-        occurredAt: T2,
-        tenantId: 'org-1',
+        id: 'ev-ready', type: 'meeting.recording_ready', occurredAt: T2, tenantId: 'org-1',
         data: {
           meetingId: MEETING_ID,
           recording: {
-            id: 'rec-sync',
-            meetingId: MEETING_ID,
-            sessionNumber: 1,
-            status: 'ready',
-            startedBy: HOST_ID,
-            startedAt: T2,
-            endedAt: T2,
-            endReason: 'host_stopped',
-            durationSeconds: 30,
-            sizeBytes: 1024,
-            contentType: 'video/mp4',
-            createdAt: T2,
-            updatedAt: T2,
+            id: 'rec-sync', meetingId: MEETING_ID, sessionNumber: 1, status: 'ready',
+            startedBy: HOST_ID, startedAt: T2, endedAt: T2, endReason: 'host_stopped',
+            durationSeconds: 30, sizeBytes: 1024, contentType: 'video/mp4', createdAt: T2, updatedAt: T2,
           },
         },
       },
@@ -1186,5 +1033,146 @@ describe('recording consent state machine', () => {
     h.rerenderMeeting(makeMeeting({ activeRecording: null, updatedAt: T1 }));
     await waitFor(() => expect(screen.getByTestId('effective-active').textContent).toBe('false'));
     h.stop();
+  });
+
+  it('round-2 #1: null-id live_start does not arm livekitToken if r1 processing arrived before Stay, so r2 prompts', async () => {
+    const user = userEvent.setup();
+    const T3 = '2026-12-14T10:02:00.000Z';
+    const h = createHarness({ meeting: makeMeeting() });
+    await h.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+    await act(async () => { h.getLastSession()!.emitPatch({ isRecording: true }); });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start'));
+    await h.receiveWs(wsRec('e-proc', 'r1', 'processing', T2, { startedAt: T1, endedAt: T2, endReason: 'host_stopped' }));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await h.receiveWs(wsRec('e-r2', 'r2', 'starting', T3, { startedAt: T3, sessionNumber: 2 }));
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('r2'));
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start');
+    h.stop();
+  });
+
+  it('round-2 #2: Stay on post_join with initialMediaRecording enables mic & camera with no second prompt', async () => {
+    const user = userEvent.setup();
+    const h = createHarness({
+      meeting: makeMeeting({ activeRecording: null }),
+      initialMediaRecording: true,
+      onJoin: (n) => ({ serverUrl: 'wss://livekit.local', token: `tok-${n}`, identity: 'u1', activeRecording: makeActiveRec('rec-pj') }),
+    });
+    await h.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('post_join'));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
+    expect(screen.getByTestId('local-mic').textContent).toBe('true');
+    expect(screen.getByTestId('local-cam').textContent).toBe('true');
+    h.stop();
+  });
+
+  it('round-2 #3 & #4: reconnect preserves screen share when r1 confirmed, disables on r2, and freezes preReconnectMedia during in-flight getMeeting', async () => {
+    const user = userEvent.setup();
+    const T3 = '2026-12-14T10:02:00.000Z';
+    let resolveGet!: (m: WithActiveRecording<MeetingDetail>) => void;
+    let mode: 'r1' | 'r3' | 'defer' = 'r1';
+    const h = createHarness({
+      meeting: makeMeeting({ activeRecording: makeActiveRec('r1') }),
+      onGetMeeting: () => {
+        if (mode === 'r1') return makeMeeting({ activeRecording: makeActiveRec('r1') });
+        if (mode === 'r3') return makeMeeting({ activeRecording: makeActiveRec('r3', 'recording', T3) });
+        return new Promise((r) => { resolveGet = r; });
+      },
+    });
+    await h.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+    const s = h.getLastSession()!;
+    await act(async () => { await s.setScreenShare(true); });
+    s.micCalls.length = 0; s.camCalls.length = 0; s.screenCalls.length = 0;
+
+    // #3a: r1 confirmed -> mic, cam, screenShare untouched.
+    await act(async () => { s.emitPatch({ reconnectEpoch: 1, isRecording: true }); await tick(); });
+    expect(s.micCalls).toEqual([]); expect(s.camCalls).toEqual([]); expect(s.screenCalls).toEqual([]);
+    expect(screen.getByTestId('local-screen').textContent).toBe('true');
+
+    // #4: second reconnect while getMeeting is in flight with transient false local flags keeps preReconnectMedia frozen.
+    mode = 'defer';
+    await act(async () => { s.emitPatch({ reconnectEpoch: 2, isRecording: true }); });
+    const firstResolve = resolveGet;
+    await act(async () => { s.emitPatch({ reconnectEpoch: 3, isRecording: true }, { micOn: false, cameraOn: false, screenSharing: false }); });
+    await act(async () => {
+      firstResolve(makeMeeting({ activeRecording: makeActiveRec('r1') }));
+      resolveGet(makeMeeting({ activeRecording: makeActiveRec('r2', 'recording', T3) }));
+      await tick();
+    });
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('r2'));
+    expect(screen.getByTestId('prompt-mic').textContent).toBe('true');
+    expect(screen.getByTestId('prompt-cam').textContent).toBe('true');
+    expect(screen.getByTestId('prompt-screen').textContent).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+
+    // #3b: consented to r2 with screen share back on, reconnect returns new unconsented r3 -> disables mic, cam, and screenShare.
+    await act(async () => { await s.setScreenShare(true); });
+    s.micCalls.length = 0; s.camCalls.length = 0; s.screenCalls.length = 0;
+    mode = 'r3';
+    await act(async () => { s.emitPatch({ reconnectEpoch: 4, isRecording: true }); await tick(); });
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('r3'));
+    expect(s.micCalls).toEqual([false]); expect(s.camCalls).toEqual([false]); expect(s.screenCalls).toEqual([false]);
+    expect(screen.getByTestId('prompt-screen').textContent).toBe('true');
+    h.stop();
+  });
+
+  it('round-2 #5 & #6: disconnect resets runTracker/livekitToken before rejoin, and adapter isRecordingConsented honors livekitToken & boundByRun', async () => {
+    const user = userEvent.setup();
+    const T3 = '2026-12-14T10:02:00.000Z';
+    let nextRec = false;
+    const h = createHarness({ meeting: makeMeeting(), initialMediaRecording: () => nextRec });
+    await h.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+    await act(async () => { h.getLastSession()!.emitPatch({ isRecording: true }); });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start'));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    // #6: LiveKit-only consent and r1 processing teardown keep isRecordingConsented(true) true.
+    expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
+    await h.receiveWs(wsRec('e5-1', 'r1', 'recording'));
+    await h.receiveWs(wsRec('e5-2', 'r1', 'processing', T3, { endReason: 'host_stopped', endedAt: T3 }));
+    expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
+    // #5: Network disconnect -> r1 ends -> rejoin recording room without id MUST show connect_race prompt without false error.
+    await act(async () => { h.getLastSession()!.emitPatch({ disconnectReason: 'connection_lost' }); });
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('idle'));
+    nextRec = true;
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('connect_race'));
+    expect(screen.getByTestId('error').textContent).toBe('');
+    h.stop();
+  });
+
+  it('round-2 #7 & #8: reconnect during connect_race preserves mic/cam on Stay, and unexpected end processing->ready notifies host once', async () => {
+    const user = userEvent.setup();
+    const T3 = '2026-12-14T10:02:00.000Z';
+    const h7 = createHarness({ meeting: makeMeeting(), initialMediaRecording: true });
+    await h7.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('connect_race'));
+    await act(async () => { h7.getLastSession()!.emitPatch({ reconnectEpoch: 1, isRecording: true }); });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('reconnect'));
+    expect(screen.getByTestId('prompt-mic').textContent).toBe('true');
+    expect(screen.getByTestId('prompt-cam').textContent).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+    expect(screen.getByTestId('local-mic').textContent).toBe('true');
+    expect(screen.getByTestId('local-cam').textContent).toBe('true');
+    h7.stop(); cleanup(); resetRecordingConsent();
+
+    const unexpected: string[] = [];
+    const h8 = createHarness({ meeting: makeMeeting(), currentUserId: HOST_ID, isHost: true, onUnexpectedEnd: (m) => unexpected.push(m) });
+    await h8.openSocket();
+    await h8.receiveWs(wsRec('e8-1', 'r-err', 'processing', T2, { endReason: 'egress_lost', endedAt: T2 }));
+    await h8.receiveWs(wsRec('e8-2', 'r-err', 'ready', T3, { endReason: 'egress_lost', endedAt: T2 }));
+    expect(unexpected).toHaveLength(1);
+    h8.stop();
   });
 });

@@ -105,7 +105,7 @@ export function useMeetingRecording({
 
   useEffect(() => {
     if (!unexpectedEndNotice || !meeting || !unexpectedEntry) return;
-    const dedupeKey = `${sessionEpoch}:${meeting.id}:${unexpectedEntry.id}:${unexpectedEntry.status}`;
+    const dedupeKey = `${sessionEpoch}:${meeting.id}:${unexpectedEntry.id}:${unexpectedEntry.endReason}`;
     if (notifiedUnexpectedRef.current.has(dedupeKey)) return;
     notifiedUnexpectedRef.current.add(dedupeKey);
     onUnexpectedEndRef.current?.(unexpectedEndNotice);
