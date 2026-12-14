@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { RuntimeHandle } from '../../../api/RuntimeProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
@@ -27,11 +27,12 @@ afterEach(() => {
 
 /** Shows where navigation landed, so a test can read the module and mode the dock asked for. */
 function NavProbe() {
-  const { activeModule, appMode } = useAchilles();
+  const { activeModule, appMode, setAppMode } = useAchilles();
   return (
     <span>
       <span data-testid="nav-module">{activeModule}</span>
       <span data-testid="nav-mode">{appMode}</span>
+      <button onClick={() => setAppMode('docs')}>Show docs</button>
     </span>
   );
 }
@@ -146,7 +147,7 @@ function mountDock(
       </AchillesProvider>
     </QueryClientProvider>
   );
-  return { props, meetings, media };
+  return { props, meetings, media, qc };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
@@ -283,6 +284,48 @@ describe('CallDock open chat', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
     expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+  });
+
+  it('shows the button once the list loads, and hides it when the person is removed from the group', async () => {
+    const { qc } = mountDock({});
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy());
+
+    act(() => void qc.setQueryData(chatKeys.conversations(0), [{ id: DM_CONVERSATION_ID, kind: 'dm' }]));
+    expect(await screen.findByRole('button', { name: 'Open chat' })).toBeTruthy();
+    act(() => void qc.setQueryData(chatKeys.conversations(0), []));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull());
+  });
+
+  it('offers the button again in the docs viewer and when Chat shows another conversation', async () => {
+    mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
+    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show docs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open chat' }));
+    expect(screen.getByTestId('nav-mode').textContent).toBe('prototype');
+    act(() => chatNav.setActiveConversationId('another-chat'));
+    expect(screen.getByRole('button', { name: 'Open chat' })).toBeTruthy();
+  });
+
+  it.each([
+    ['the room', null, 'Message input'],
+    ['the open thread', 'root-message', 'Thread reply input'],
+  ])('moves focus to the composer of %s, also when Chat mounts late', async (_where, rootId, label) => {
+    chatNav.setActiveConversationId(DM_CONVERSATION_ID);
+    chatNav.setOpenThread(rootId);
+    mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const inputs = ['Message input', 'Thread reply input'].map((name) => {
+      const input = document.createElement('input');
+      input.setAttribute('aria-label', name);
+      document.body.append(input);
+      return input;
+    });
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(label));
+    for (const input of inputs) input.remove();
   });
 
   it('offers the button in another module although Chat last showed this conversation', async () => {

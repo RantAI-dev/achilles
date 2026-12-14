@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { Conversation } from '../../api/clients/chat';
 import { useAccess } from '../../api/AccessProvider';
 import { chatKeys, useChatQueryClient } from '../../api/queries/chatKeys';
@@ -15,6 +15,31 @@ export interface OpenCallConversation {
 }
 
 const NO_CONVERSATIONS: Conversation[] = [];
+const FOCUS_WAIT_MS = 2000;
+
+/**
+ * The pressed button unmounts as Chat opens, so focus goes to the composer on screen, not the page
+ * body. Chat may still be loading its code, hence the bounded wait. It stops once the person has
+ * moved focus. Not on phones, where it would raise the keyboard over the conversation.
+ * Returns a cancel function.
+ */
+function focusComposer(): () => void {
+  if (window.matchMedia?.('(max-width: 767px)').matches) return () => {};
+  const until = Date.now() + FOCUS_WAIT_MS;
+  const pressed = document.activeElement;
+  let frame = 0;
+  const attempt = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== pressed) return;
+    // An open thread stays open and covers the room on narrow widths, so its own input gets the focus.
+    const label = chatNav.getSnapshot().openThreadRootId === null ? 'Message input' : 'Thread reply input';
+    const input = document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    if (input) input.focus();
+    else if (Date.now() < until) frame = requestAnimationFrame(attempt);
+  };
+  frame = requestAnimationFrame(attempt);
+  return () => cancelAnimationFrame(frame);
+}
 
 /**
  * Opens the conversation a call belongs to in Chat, while the call goes on. The caller hides the
@@ -45,17 +70,15 @@ export function useOpenCallConversation(conversationId: string): OpenCallConvers
   const conversations = useSyncExternalStore(subscribe, snapshot, snapshot);
 
   const listed = conversations.some((conversation) => conversation.id === conversationId);
+  const cancelFocus = useRef<() => void>(() => {});
+  useEffect(() => () => cancelFocus.current(), []);
   const openChat = useCallback(() => {
     chatNav.setActiveConversationId(conversationId);
     chatNav.closeDialog();
     setAppMode('prototype');
     setActiveModule('chat');
-    // The pressed button unmounts as Chat opens; land focus in the composer, not the page body.
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        document.querySelector<HTMLElement>('[aria-label="Message input"]')?.focus();
-      });
-    }
+    cancelFocus.current();
+    cancelFocus.current = focusComposer();
   }, [conversationId, setActiveModule, setAppMode]);
 
   return {

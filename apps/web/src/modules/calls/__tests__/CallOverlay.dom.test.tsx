@@ -47,8 +47,10 @@ describe('CallOverlay incoming ring', () => {
     expect(a.decline).toHaveBeenCalledWith(video.id);
   });
 
-  it('shows no Open chat button on the ringing card', () => {
-    render(<CallOverlay view={incoming()} userOf={userOf} actions={actions()} />);
+  it.each(['incoming', 'silent', 'waiting', 'outgoing'])('shows no Open chat button on the %s ring', (kind) => {
+    const view = kind === 'silent' ? incoming({ silent: true }) : ({ ...incoming(), kind } as OverlayView);
+    render(<CallOverlay view={view} userOf={userOf} actions={actions()} />);
+    expect(screen.getAllByRole('button').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
   });
 
