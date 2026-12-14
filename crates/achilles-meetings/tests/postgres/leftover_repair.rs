@@ -9,13 +9,16 @@ use std::time::Duration;
 use achilles_auth::OrgRole;
 use achilles_calendar::PgLinkedMeetingReader;
 use achilles_core::meetings::{
-    BoxFuture, ConferenceError, KIND_CALENDAR_NOTICE, LeftoverMeeting, LeftoverMeetingFinder,
-    MeetingEnd, not_stored_dedupe_key,
+    BoxFuture, CalendarNotice, ConferenceError, KIND_CALENDAR_NOTICE, LeftoverMeeting,
+    LeftoverMeetingFinder, MeetingEnd, not_stored_dedupe_key,
 };
-use achilles_db::jobs::{NewScheduledJob, schedule_job};
+use achilles_db::jobs::{
+    JobRegistry, NewScheduledJob, recover_failed_jobs, run_due_jobs_for_org, schedule_job,
+};
 use achilles_meetings::{
-    CreateMeetingInput, EndReason, MediaPlane, MeetingError, MeetingStatus,
-    repair_leftover_meetings_once, repair_leftover_meetings_with_batch, run_leftover_repair_every,
+    CreateMeetingInput, EndReason, MediaPlane, MeetingError, MeetingService, MeetingStatus,
+    register_calendar_notice_handler, repair_leftover_meetings_once,
+    repair_leftover_meetings_with_batch, run_leftover_repair_every,
 };
 use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{Barrier, Notify, watch};
@@ -536,6 +539,242 @@ async fn run_leftover_repair_stops_promptly_on_shutdown() {
         .await
         .expect("repair task stops on shutdown without waiting 30 s")
         .unwrap();
+
+    db.finish().await;
+}
+
+/// Inserts the calendar event row naming `meeting_id`, so the meeting starts linked.
+async fn insert_linking_event(
+    pool: &PgPool,
+    org_id: Uuid,
+    organizer_id: Uuid,
+    event_id: Uuid,
+    meeting_id: Uuid,
+) {
+    let conf = serde_json::json!({
+        "provider": "achilles",
+        "meetingId": meeting_id.to_string(),
+        "joinUrl": format!("https://work.example.test/meetings/{meeting_id}"),
+    });
+    sqlx::query(
+        "INSERT INTO calendar_events ( \
+             id, org_id, organizer_id, layer, kind, show_as, visibility, title, conference, \
+             is_all_day, start_local, time_zone, duration_minutes, start_at, end_at, sort_at \
+         ) VALUES ( \
+             $1, $2, $3, 'personal', 'event', 'busy', 'default', 'Linked', $4, false, \
+             '2037-05-01 10:00:00', 'UTC', 60, '2037-05-01T10:00:00Z', \
+             '2037-05-01T11:00:00Z', '2037-05-01T10:00:00Z' \
+         )",
+    )
+    .bind(event_id)
+    .bind(org_id)
+    .bind(organizer_id)
+    .bind(&conf)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A live scheduled meeting linked to an event that still stands. Returns the
+/// service, the meeting id and the event id.
+async fn live_linked_meeting(
+    pool: &PgPool,
+    org: Uuid,
+    host: Uuid,
+    att: Uuid,
+) -> (MeetingService, Uuid, Uuid) {
+    let svc = make_service(
+        pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    );
+    let event_id = Uuid::now_v7();
+    let meeting_id =
+        insert_scheduled_meeting_with_event_id(pool, org, host, att, event_id, "Live Linked").await;
+    insert_linking_event(pool, org, host, event_id, meeting_id).await;
+    svc.join_meeting(&caller(org, host, OrgRole::Member), meeting_id)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM outbox_events WHERE aggregate_id = $1")
+        .bind(meeting_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    (svc, meeting_id, event_id)
+}
+
+/// Schedules one `LinkRemoved` notice for `meeting_id` and returns its job id.
+async fn schedule_link_removed(pool: &PgPool, org: Uuid, meeting_id: Uuid) -> Uuid {
+    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    schedule_job(
+        &mut conn,
+        &NewScheduledJob {
+            id: Uuid::now_v7(),
+            org_id: org,
+            kind: KIND_CALENDAR_NOTICE.to_owned(),
+            run_at_ms: now_ms - 1_000,
+            payload: serde_json::to_value(CalendarNotice {
+                meeting_id,
+                ended: Some(MeetingEnd::LinkRemoved),
+            })
+            .unwrap(),
+            dedupe_key: Some(format!("{meeting_id}:{}", Uuid::now_v7())),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// `(status, cancelled_at is set)` of one meeting.
+async fn meeting_status_stamp(pool: &PgPool, meeting_id: Uuid) -> (String, bool) {
+    let row = sqlx::query(
+        "SELECT status, cancelled_at IS NOT NULL AS stamped FROM meetings WHERE id = $1",
+    )
+    .bind(meeting_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (row.get("status"), row.get("stamped"))
+}
+
+fn notice_registry() -> JobRegistry {
+    register_calendar_notice_handler(JobRegistry::new(), Arc::new(PgLinkedMeetingReader::new()))
+        .unwrap()
+}
+
+/// A live meeting whose `LinkRemoved` notice is still pending must be left to
+/// that notice: the pass's `EventCancelled` stamp would make the notice do
+/// nothing, and the call that should end at once would run on.
+#[tokio::test]
+async fn pass_leaves_live_meeting_to_its_pending_link_removed_notice() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let att = insert_member(&db.pool, org, "Att", OrgRole::Member).await;
+    let (_svc, meeting_id, event_id) = live_linked_meeting(&db.pool, org, host, att).await;
+
+    let job_id = schedule_link_removed(&db.pool, org, meeting_id).await;
+    sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND id = $2")
+        .bind(org)
+        .bind(event_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let finder = PgTestFinder {
+        pool: db.pool.clone(),
+    };
+    let reader = PgLinkedMeetingReader::new();
+    let report = repair_leftover_meetings_with_batch(&db.pool, &finder, &reader, 50, None)
+        .await
+        .unwrap();
+    assert!(report.failed.is_empty());
+    assert_eq!(
+        report.repaired, 0,
+        "pass must leave the meeting to its notice"
+    );
+    assert_eq!(
+        meeting_status_stamp(&db.pool, meeting_id).await,
+        ("live".to_owned(), false),
+        "live meeting stays live and unstamped after the pass"
+    );
+
+    // The pending notice then runs and ends the call at once.
+    let run = run_due_jobs_for_org(
+        &db.pool,
+        &notice_registry(),
+        org,
+        Some(KIND_CALENDAR_NOTICE),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.succeeded, 1);
+    let job_status: String = sqlx::query_scalar("SELECT status FROM scheduled_jobs WHERE id = $1")
+        .bind(job_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(job_status, "completed");
+    assert_eq!(
+        meeting_status_stamp(&db.pool, meeting_id).await.0,
+        "ended",
+        "the notice ends the meeting"
+    );
+
+    db.finish().await;
+}
+
+/// The same with a `LinkRemoved` notice that exhausted its tries and that
+/// recovery will still run: the pass leaves the meeting to it, and the
+/// recovery run ends the call at once.
+#[tokio::test]
+async fn pass_leaves_live_meeting_to_its_failed_recoverable_link_removed_notice() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let att = insert_member(&db.pool, org, "Att", OrgRole::Member).await;
+    let (_svc, meeting_id, event_id) = live_linked_meeting(&db.pool, org, host, att).await;
+
+    let job_id = schedule_link_removed(&db.pool, org, meeting_id).await;
+    // Exhausted and recoverable, and long due for recovery: failed ten times
+    // with an ordinary error, created and last failed two hours ago.
+    sqlx::query(
+        "UPDATE scheduled_jobs SET status = 'failed', attempts = 10, last_error = 'boom', \
+                created_at = now() - interval '2 hours', \
+                updated_at = now() - interval '2 hours' \
+         WHERE id = $1",
+    )
+    .bind(job_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND id = $2")
+        .bind(org)
+        .bind(event_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let finder = PgTestFinder {
+        pool: db.pool.clone(),
+    };
+    let reader = PgLinkedMeetingReader::new();
+    let report = repair_leftover_meetings_with_batch(&db.pool, &finder, &reader, 50, None)
+        .await
+        .unwrap();
+    assert!(report.failed.is_empty());
+    assert_eq!(
+        report.repaired, 0,
+        "pass must leave the meeting to its notice"
+    );
+    assert_eq!(
+        meeting_status_stamp(&db.pool, meeting_id).await,
+        ("live".to_owned(), false),
+        "live meeting stays live and unstamped after the pass"
+    );
+
+    // Recovery runs the failed notice again, and it ends the call at once.
+    let (_tx, rx) = watch::channel(false);
+    let recovered = recover_failed_jobs(&db.pool, &notice_registry(), &rx)
+        .await
+        .unwrap();
+    assert_eq!(recovered.succeeded, 1);
+    let job_status: String = sqlx::query_scalar("SELECT status FROM scheduled_jobs WHERE id = $1")
+        .bind(job_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(job_status, "completed");
+    assert_eq!(
+        meeting_status_stamp(&db.pool, meeting_id).await.0,
+        "ended",
+        "the recovered notice ends the meeting"
+    );
 
     db.finish().await;
 }

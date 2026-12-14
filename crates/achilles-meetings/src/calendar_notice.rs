@@ -52,17 +52,14 @@ fn named_ids(linked: &LinkedMeeting) -> BTreeSet<Uuid> {
     ids
 }
 
-/// Whether an unfinished `EventCancelled` notice for this meeting exists:
-/// a `pending` row first (its own statement, for the org pending index), and
-/// only when there is none, a `failed` row recovery will still run. Ids are
-/// not compared: an `EventCancelled` is final for its meeting, so whichever
-/// notice runs first, the cancel is the verdict that must land.
-async fn has_unfinished_cancelled_notice(
+/// Whether an unfinished calendar notice matching `payload_match` exists for
+/// this org: a `pending` row first (its own statement, for the org pending
+/// index), and only when there is none, a `failed` row recovery will still run.
+pub(crate) async fn has_unfinished_notice(
     conn: &mut PgConnection,
     org_id: Uuid,
-    meeting_id: Uuid,
+    payload_match: &serde_json::Value,
 ) -> Result<bool, ConferenceError> {
-    let cancel = serde_json::json!({ "meetingId": meeting_id, "ended": { "eventCancelled": {} } });
     let pending: bool = sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM scheduled_jobs \
@@ -71,7 +68,7 @@ async fn has_unfinished_cancelled_notice(
     )
     .bind(org_id)
     .bind(KIND_CALENDAR_NOTICE)
-    .bind(&cancel)
+    .bind(payload_match)
     .fetch_one(&mut *conn)
     .await
     .map_err(db_err)?;
@@ -82,11 +79,23 @@ async fn has_unfinished_cancelled_notice(
         conn,
         org_id,
         KIND_CALENDAR_NOTICE,
-        &cancel,
+        payload_match,
         NOTICE_RECOVERY_MAX_AGE,
     )
     .await
     .map_err(db_err)
+}
+
+/// Whether an unfinished `EventCancelled` notice for this meeting exists. Ids
+/// are not compared: an `EventCancelled` is final for its meeting, so whichever
+/// notice runs first, the cancel is the verdict that must land.
+async fn has_unfinished_cancelled_notice(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<bool, ConferenceError> {
+    let cancel = serde_json::json!({ "meetingId": meeting_id, "ended": { "eventCancelled": {} } });
+    has_unfinished_notice(conn, org_id, &cancel).await
 }
 
 async fn release_settle_savepoint(conn: &mut PgConnection) -> Result<(), ConferenceError> {

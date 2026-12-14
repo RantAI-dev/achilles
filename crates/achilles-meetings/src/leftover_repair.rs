@@ -12,7 +12,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
-use crate::calendar_notice::settle_on;
+use crate::calendar_notice::{has_unfinished_notice, settle_on};
 use crate::error::MeetingError;
 
 const REPAIR_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -182,15 +182,34 @@ async fn has_pending_not_stored(
     Ok(pending)
 }
 
+async fn has_unfinished_owning_notice(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<bool, MeetingError> {
+    if has_pending_not_stored(conn, org_id, meeting_id).await? {
+        return Ok(true);
+    }
+    let link_removed = serde_json::to_value(CalendarNotice {
+        meeting_id,
+        ended: Some(MeetingEnd::LinkRemoved),
+    })
+    .map_err(|err| MeetingError::Internal(err.to_string()))?;
+    has_unfinished_notice(conn, org_id, &link_removed)
+        .await
+        .map_err(|err| MeetingError::Internal(err.to_string()))
+}
+
 async fn repair_one_leftover_meeting(
     pool: &PgPool,
     reader: &dyn LinkedMeetingReader<PgConnection>,
     entry: LeftoverMeeting,
 ) -> Result<bool, MeetingError> {
     let mut tx = achilles_db::begin_request(pool).await?;
-    // An in-flight occurrence provision owns a pending `NotStored` notice until the
-    // calendar stores the row; leave it to that request or its 60 s fallback.
-    if has_pending_not_stored(&mut tx, entry.org_id, entry.meeting_id).await? {
+    // Leave meetings with an in-flight `NotStored` provision or an unfinished
+    // `LinkRemoved` notice to that notice (the pass's `EventCancelled` stamp
+    // would otherwise make `LinkRemoved` do nothing on a live call).
+    if has_unfinished_owning_notice(&mut tx, entry.org_id, entry.meeting_id).await? {
         tx.commit().await?;
         return Ok(false);
     }
