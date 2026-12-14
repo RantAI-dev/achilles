@@ -1708,6 +1708,102 @@ FAKEDOCKER5
   assert_eq "$(run_collect "false 0" 1 "$dir/inspect-fail.out")" "124" "failed inspect reports 124"
 }
 
+case_screen_share_fps() {
+  local dir="$TMPDIR_TEST/screen-fps" fakebin="$TMPDIR_TEST/screen-fps-bin" argv="" gen_argv="" extracted="" fps_val="" rate_count=""
+  mkdir -p "$dir/work/media" "$fakebin"
+  cat >"$fakebin/docker" <<'FAKEDOCKER6'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$FAKE_DOCKER_ARGV"
+: >"$FAKE_STOP_FILE"
+exit 0
+FAKEDOCKER6
+  cat >"$fakebin/ffmpeg" <<'FAKEFFMPEG6'
+#!/usr/bin/env bash
+n="$(cat "$FAKE_FFMPEG_COUNT" 2>/dev/null || echo 0)"
+n=$((n + 1))
+printf '%s' "$n" >"$FAKE_FFMPEG_COUNT"
+printf '%s\n' "$*" >>"$FAKE_FFMPEG_ARGV"
+if [ "${FAKE_FFMPEG_FAIL_FIRST:-0}" = "1" ] && [ "$n" -eq 1 ]; then
+  exit 1
+fi
+last=""
+for last in "$@"; do :; done
+[ -n "${last:-}" ] && : >"$last"
+exit 0
+FAKEFFMPEG6
+  chmod +x "$fakebin/docker" "$fakebin/ffmpeg"
+  # Runtime: the sharer publishes at $FPS, not a hardcoded 15. The stub docker
+  # touches the stop file so the background loop exits after one join.
+  rm -f "$dir/stop"
+  # shellcheck disable=SC2034 # globals are read by the eval-defined run_screen_sharer
+  (
+    export PATH="$fakebin:$PATH"
+    export FAKE_DOCKER_ARGV="$dir/docker.argv" FAKE_STOP_FILE="$dir/stop"
+    WORKDIR="$dir/work"; PREFIX="testprefix"; IMG_LK_CLI="img:lk"; LOAD_CPUSET="0-1"; FPS=24
+    STOP_FILE="$dir/stop"; BG_PIDS=(); CA_DOCKER_ARGS=()
+    eval "$(sed -n '/^run_screen_sharer() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+    run_screen_sharer "testroom" --network testnet
+    pid="${BG_PIDS[0]}"
+    tries=0
+    while kill -0 "$pid" 2>/dev/null; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 50 ]; then kill "$pid" 2>/dev/null; break; fi
+      sleep 0.1
+    done
+    wait "$pid" 2>/dev/null || true
+  )
+  argv="$dir/docker.argv"
+  [ -f "$argv" ] || fail "stub docker recorded no argv for run_screen_sharer"
+  if [ -f "$argv" ]; then
+    fps_val="$(grep -A1 -Fx -- "--fps" "$argv" | tail -n 1)"
+    assert_eq "$fps_val" "24" "run_screen_sharer passes --fps 24 when FPS=24"
+    if grep -Fxq -- "15" "$argv"; then fail "run_screen_sharer still publishes at hardcoded fps 15"; fi
+  fi
+  # Runtime: generate_media encodes screen.h264 at rate=$FPS with a 2s GOP.
+  # shellcheck disable=SC2034 # globals are read by the eval-defined generate_media
+  run_generate() {
+    (
+      export PATH="$fakebin:$PATH"
+      export FAKE_FFMPEG_ARGV="$dir/ffmpeg.argv" FAKE_FFMPEG_COUNT="$dir/ffmpeg.count" FAKE_FFMPEG_FAIL_FIRST="$1"
+      WORKDIR="$dir/work"; FPS=24; DURATION_SEC=60
+      # shellcheck disable=SC2329 # invoked by the eval-defined generate_media
+      log() { printf '%s\n' "$*" >>"$dir/gen.log"; }
+      eval "$(sed -n '/^generate_media() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+      generate_media
+    )
+  }
+  rm -f "$dir/ffmpeg.argv" "$dir/ffmpeg.count"
+  run_generate 0
+  gen_argv="$dir/ffmpeg.argv"
+  [ -f "$gen_argv" ] || fail "stub ffmpeg recorded no argv for generate_media"
+  if [ -f "$gen_argv" ]; then
+    assert_contains "$(cat "$gen_argv")" "rate=24:duration=20"
+    assert_contains "$(cat "$gen_argv")" "-g 48 -keyint_min 48"
+    if grep -Fq -- "rate=15" "$gen_argv"; then fail "generate_media still encodes at hardcoded rate=15"; fi
+    if grep -Fq -- "-g 30" "$gen_argv"; then fail "generate_media still uses hardcoded GOP 30"; fi
+  fi
+  # Runtime: the fallback encoder (primary fails) also follows $FPS.
+  rm -f "$dir/ffmpeg.argv" "$dir/ffmpeg.count"
+  run_generate 1
+  if [ -f "$gen_argv" ]; then
+    assert_contains "$(cat "$gen_argv")" "rate=24:duration=20"
+    assert_contains "$(cat "$gen_argv")" "-g 48 -keyint_min 48"
+    rate_count="$(grep -c -F -- "rate=24:" "$gen_argv" || true)"
+    assert_eq "$rate_count" "2" "primary and fallback both encode at rate=24"
+    if grep -Fq -- "rate=15" "$gen_argv"; then fail "fallback still encodes at hardcoded rate=15"; fi
+  fi
+  # Static: no hardcoded 15 remains in either function.
+  extracted="$(sed -n -e '/^run_screen_sharer() {/,/^}/p' -e '/^generate_media() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+  assert_contains "$extracted" "--fps \"\$FPS\""
+  assert_contains "$extracted" "rate=\${FPS}"
+  assert_contains "$extracted" "-g \"\$((FPS * 2))\""
+  assert_contains "$extracted" "-keyint_min \"\$((FPS * 2))\""
+  if grep -Fq -- '--fps 15' <<<"$extracted"; then fail "hardcoded --fps 15 remains"; fi
+  if grep -Fq -- 'rate=15:' <<<"$extracted"; then fail "hardcoded rate=15 remains"; fi
+  if grep -Fq -- '-g 30 ' <<<"$extracted"; then fail "hardcoded -g 30 remains"; fi
+  if grep -Fq -- '-keyint_min 30 ' <<<"$extracted"; then fail "hardcoded -keyint_min 30 remains"; fi
+}
+
 case_wait_for_room() {
   local dir="$TMPDIR_TEST/waitroom" fakebin="$TMPDIR_TEST/waitroom-bin" count sub_rc=0
   command -v jq >/dev/null 2>&1 || { fail "jq is required for the wait_for_room test"; return; }
@@ -1780,6 +1876,7 @@ run_case "backup early false" case_backup_check_early_false
 run_case "prefix collision" case_prefix_collision
 run_case "collect loadtest exit codes" case_collect_loadtest
 run_case "wait for room participants" case_wait_for_room
+run_case "screen share fps follows recording fps" case_screen_share_fps
 
 echo "measure_recording_test: ${passed} passed, ${failures} failed"
 [ "$failures" -eq 0 ]
