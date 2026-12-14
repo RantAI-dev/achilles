@@ -60,7 +60,9 @@ pub use messages::{
 pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 #[doc(hidden)]
 pub use recordings::for_test as recordings_for_test;
-pub use recordings::{MeetingRecording, RecordingEndReason, RecordingStatus};
+pub use recordings::{
+    MeetingRecording, RecordingEndReason, RecordingService, RecordingStatus, RecordingWakes,
+};
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};
 pub use session_repair::{repair_live_sessions_once, run_session_repair};
@@ -69,4 +71,6 @@ pub use types::{
     MeetingKind, MeetingParticipant, MeetingScheduleState, MeetingStatus, Page, ParticipantRole,
     SeedMeetingInput, SeedMeetingParticipant, UpdateMeetingSettingsInput,
 };
-pub use webhook::{WebhookOutcome, apply_livekit_webhook};
+pub use webhook::{
+    WebhookApplied, WebhookOutcome, apply_livekit_webhook, apply_livekit_webhook_event,
+};

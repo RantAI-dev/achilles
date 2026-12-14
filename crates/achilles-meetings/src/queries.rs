@@ -209,6 +209,8 @@ pub(crate) async fn close_meeting_in_tx(
         .await?;
     }
 
+    crate::recordings::stop_active_recording_in_tx(conn, meeting_id).await?;
+
     cancel_job(
         conn,
         host_org_id,

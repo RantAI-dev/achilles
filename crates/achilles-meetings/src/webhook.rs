@@ -1,13 +1,18 @@
 //! LiveKit webhook event parsing, deduplication, and transactional state updates.
 
 use serde::Deserialize;
+use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::error::MeetingError;
+use crate::livekit::egress::is_recorder_participant;
 use crate::queries::{
     EMPTY_REAP_MS, MAX_DURATION_MS, schedule_delete_room, schedule_reap,
     schedule_remove_participant,
+};
+use crate::recordings::webhook::{
+    RecordingWebhookEffect, handle_egress_event, handle_recorder_joined, handle_recorder_left,
 };
 
 const MAX_EVENT_ID_CHARS: usize = 200;
@@ -22,12 +27,22 @@ pub enum WebhookOutcome {
     Handled,
 }
 
+/// Outcome of applying a verified LiveKit webhook body, plus worker wake hints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebhookApplied {
+    pub outcome: WebhookOutcome,
+    pub wake_reconcile: bool,
+    pub wake_hash: bool,
+}
+
 #[derive(Deserialize)]
 struct LiveKitWebhookEvent {
     id: String,
     event: String,
     room: Option<WebhookRoom>,
     participant: Option<WebhookParticipant>,
+    #[serde(rename = "egressInfo", alias = "egress_info")]
+    egress_info: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -39,6 +54,14 @@ struct WebhookRoom {
 struct WebhookParticipant {
     identity: Option<String>,
     sid: Option<String>,
+    kind: Option<Value>,
+    permission: Option<WebhookParticipantPermission>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WebhookParticipantPermission {
+    hidden: Option<Value>,
 }
 
 /// Parses a verified LiveKit webhook payload and applies its effects in one transaction.
@@ -46,12 +69,31 @@ pub async fn apply_livekit_webhook(
     pool: &PgPool,
     body: &[u8],
 ) -> Result<WebhookOutcome, MeetingError> {
+    apply_livekit_webhook_event(pool, body)
+        .await
+        .map(|applied| applied.outcome)
+}
+
+/// Parses a verified LiveKit webhook payload, applies its effects in one transaction, and returns
+/// worker wake hints alongside the outcome.
+pub async fn apply_livekit_webhook_event(
+    pool: &PgPool,
+    body: &[u8],
+) -> Result<WebhookApplied, MeetingError> {
     let Ok(evt) = serde_json::from_slice::<LiveKitWebhookEvent>(body) else {
-        return Ok(WebhookOutcome::Invalid);
+        return Ok(WebhookApplied {
+            outcome: WebhookOutcome::Invalid,
+            wake_reconcile: false,
+            wake_hash: false,
+        });
     };
     let id_len = evt.id.chars().count();
     if id_len == 0 || id_len > MAX_EVENT_ID_CHARS || evt.event.is_empty() {
-        return Ok(WebhookOutcome::Invalid);
+        return Ok(WebhookApplied {
+            outcome: WebhookOutcome::Invalid,
+            wake_reconcile: false,
+            wake_hash: false,
+        });
     }
 
     let mut tx = achilles_db::begin_request(pool).await?;
@@ -65,7 +107,11 @@ pub async fn apply_livekit_webhook(
 
     if inserted.rows_affected() == 0 {
         tx.commit().await?;
-        return Ok(WebhookOutcome::Handled);
+        return Ok(WebhookApplied {
+            outcome: WebhookOutcome::Handled,
+            wake_reconcile: false,
+            wake_hash: false,
+        });
     }
 
     sqlx::query(
@@ -81,15 +127,49 @@ pub async fn apply_livekit_webhook(
     .execute(&mut *tx)
     .await?;
 
+    let mut effect = RecordingWebhookEffect::default();
     match evt.event.as_str() {
-        "participant_joined" => handle_participant_joined(&mut tx, &evt).await?,
-        "participant_left" => handle_participant_left(&mut tx, &evt).await?,
+        "participant_joined" => {
+            if let Some(p) = evt.participant.as_ref().filter(|p| is_recorder(p)) {
+                let identity = p.identity.as_deref().unwrap_or("");
+                effect =
+                    handle_recorder_joined(&mut tx, non_empty_room_name(&evt), identity).await?;
+            } else {
+                handle_participant_joined(&mut tx, &evt).await?;
+            }
+        }
+        "participant_left" => {
+            if let Some(p) = evt.participant.as_ref().filter(|p| is_recorder(p)) {
+                let identity = p.identity.as_deref().unwrap_or("");
+                effect = handle_recorder_left(&mut tx, non_empty_room_name(&evt), identity).await?;
+            } else {
+                handle_participant_left(&mut tx, &evt).await?;
+            }
+        }
         "room_finished" => handle_room_finished(&mut tx, &evt).await?,
+        "egress_started" | "egress_updated" | "egress_ended" => {
+            effect = handle_egress_event(&mut tx, &evt.event, evt.egress_info).await?;
+        }
         _ => {}
     }
 
     tx.commit().await?;
-    Ok(WebhookOutcome::Handled)
+    Ok(WebhookApplied {
+        outcome: WebhookOutcome::Handled,
+        wake_reconcile: effect.wake_reconcile,
+        wake_hash: effect.wake_hash,
+    })
+}
+
+fn is_recorder(p: &WebhookParticipant) -> bool {
+    let identity = p.identity.as_deref().unwrap_or("");
+    let hidden = p
+        .permission
+        .as_ref()
+        .and_then(|perm| perm.hidden.as_ref())
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    is_recorder_participant(p.kind.as_ref(), hidden, identity)
 }
 
 fn non_empty_room_name(evt: &LiveKitWebhookEvent) -> Option<&str> {

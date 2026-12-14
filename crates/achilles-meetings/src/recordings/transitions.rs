@@ -226,6 +226,45 @@ pub(crate) async fn lock_recording(
     }))
 }
 
+/// Precondition: caller holds the `organizations` and `meetings` locks for `(org_id, meeting_id)`.
+pub(crate) async fn lock_recording_for_meeting(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    meeting_id: Uuid,
+    recording_id: Uuid,
+) -> Result<Option<RecordingRow>, MeetingError> {
+    let sql = format!(
+        "SELECT {RECORDING_ROW_COLS} \
+         FROM meeting_recordings \
+         WHERE id = $1 AND org_id = $2 AND meeting_id = $3 \
+         FOR UPDATE"
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(recording_id)
+        .bind(org_id)
+        .bind(meeting_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    row.as_ref().map(parse_recording_row).transpose()
+}
+
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE` (or only reads inside its tx).
+pub(crate) async fn fetch_recording_row(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+) -> Result<Option<RecordingRow>, MeetingError> {
+    let sql = format!(
+        "SELECT {RECORDING_ROW_COLS} \
+         FROM meeting_recordings \
+         WHERE id = $1"
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(recording_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    row.as_ref().map(parse_recording_row).transpose()
+}
+
 /// Precondition: caller holds `organizations` FOR KEY SHARE and the `meetings` row `FOR UPDATE`.
 pub(crate) async fn lock_active_recording_of_meeting(
     conn: &mut PgConnection,
@@ -282,6 +321,14 @@ pub(crate) async fn bind_egress_id(
     recording_id: Uuid,
     egress_id: &str,
 ) -> Result<bool, MeetingError> {
+    if egress_id.is_empty() || egress_id.chars().count() > 128 {
+        return Ok(false);
+    }
+    // Use a SQL savepoint so a unique_violation on `uq_meeting_recordings_egress_id` does not
+    // abort the surrounding transaction (e.g. a webhook dedupe insert).
+    sqlx::query("SAVEPOINT sp_bind_egress_id")
+        .execute(&mut *conn)
+        .await?;
     let res = sqlx::query(
         "UPDATE meeting_recordings \
          SET egress_id = $2, updated_at = now() \
@@ -290,8 +337,38 @@ pub(crate) async fn bind_egress_id(
     .bind(recording_id)
     .bind(egress_id)
     .execute(&mut *conn)
-    .await?;
-    Ok(res.rows_affected() > 0)
+    .await;
+    match res {
+        Ok(done) => {
+            sqlx::query("RELEASE SAVEPOINT sp_bind_egress_id")
+                .execute(&mut *conn)
+                .await?;
+            Ok(done.rows_affected() > 0)
+        }
+        Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
+            tracing::warn!(
+                recording_id = %recording_id,
+                egress_id = %egress_id,
+                "ignoring duplicate egress_id already bound to another recording"
+            );
+            sqlx::query("ROLLBACK TO SAVEPOINT sp_bind_egress_id")
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query("RELEASE SAVEPOINT sp_bind_egress_id")
+                .execute(&mut *conn)
+                .await?;
+            Ok(false)
+        }
+        Err(err) => {
+            let _ = sqlx::query("ROLLBACK TO SAVEPOINT sp_bind_egress_id")
+                .execute(&mut *conn)
+                .await;
+            let _ = sqlx::query("RELEASE SAVEPOINT sp_bind_egress_id")
+                .execute(&mut *conn)
+                .await;
+            Err(err.into())
+        }
+    }
 }
 
 /// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`.

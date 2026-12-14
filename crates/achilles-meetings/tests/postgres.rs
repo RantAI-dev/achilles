@@ -60,10 +60,14 @@ mod past_expiry;
 mod pg;
 #[path = "postgres/recordings_access.rs"]
 mod recordings_access;
+#[path = "postgres/recordings_races.rs"]
+mod recordings_races;
 #[path = "postgres/recordings_state.rs"]
 mod recordings_state;
 #[path = "postgres/recordings_support.rs"]
 mod recordings_support;
+#[path = "postgres/recordings_webhook.rs"]
+mod recordings_webhook;
 #[path = "postgres/roster_frames.rs"]
 mod roster_frames;
 #[path = "postgres/series_end.rs"]

@@ -1,20 +1,262 @@
-//! Shared PostgreSQL fixtures and helpers for recording state and access tests.
+//! Shared PostgreSQL fixtures, `FakeEgressPlane`, and helpers for recording tests.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use achilles_auth::OrgRole;
+use achilles_core::config::RecordingConfig;
 use achilles_meetings::recordings_for_test::{
     NewRecording, ProcessingInput, ReasonRule, insert_starting, to_failed, to_processing, to_ready,
     to_recording, to_stopping,
 };
 use achilles_meetings::{
-    AdmissionState, CreateMeetingInput, MediaPlane, MeetingError, MeetingService,
-    RecordingEndReason, RecordingStatus,
+    AdmissionState, BoxFuture, CreateMeetingInput, EgressJob, EgressPlane, EgressStatus,
+    MediaError, MediaPlane, MeetingError, MeetingService, RecordingEndReason, RecordingService,
+    RecordingStatus, RecordingWakes,
 };
+use achilles_perm::PgPermissionService;
 use sqlx::{PgPool, Row};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "shared FakeEgressPlane variants used by reconcile tests"
+)]
+pub enum EgressCall {
+    Start { room: String, storage_key: String },
+    Stop { egress_id: String },
+    ListRoom { room: String },
+    ListActive,
+    HasRecorder { room: String },
+}
+
+pub struct EgressGate {
+    entered_rx: Option<oneshot::Receiver<()>>,
+    release_tx: oneshot::Sender<()>,
+}
+
+impl EgressGate {
+    pub async fn wait_entered(&mut self) {
+        if let Some(rx) = self.entered_rx.take() {
+            let _ = rx.await;
+        }
+    }
+
+    pub fn release(self) {
+        let _ = self.release_tx.send(());
+    }
+}
+
+struct ArmedGate {
+    entered_tx: oneshot::Sender<()>,
+    release_rx: oneshot::Receiver<()>,
+}
+
+#[derive(Default)]
+pub struct FakeEgressPlane {
+    calls: Mutex<Vec<EgressCall>>,
+    start_gates: Mutex<VecDeque<ArmedGate>>,
+    stop_gates: Mutex<VecDeque<ArmedGate>>,
+    list_room_gates: Mutex<VecDeque<ArmedGate>>,
+    list_active_gates: Mutex<VecDeque<ArmedGate>>,
+    has_recorder_gates: Mutex<VecDeque<ArmedGate>>,
+    start_answers: Mutex<VecDeque<Result<EgressJob, MediaError>>>,
+    stop_answers: Mutex<VecDeque<Result<(), MediaError>>>,
+    list_room_answers: Mutex<VecDeque<Result<Vec<EgressJob>, MediaError>>>,
+    list_active_answers: Mutex<VecDeque<Result<Vec<EgressJob>, MediaError>>>,
+    has_recorder_answers: Mutex<VecDeque<Result<bool, MediaError>>>,
+    next_seq: AtomicU64,
+}
+
+#[allow(
+    dead_code,
+    reason = "shared FakeEgressPlane methods used by reconcile tests"
+)]
+impl FakeEgressPlane {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn take_calls(&self) -> Vec<EgressCall> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+
+    pub fn calls(&self) -> Vec<EgressCall> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn push_gate(queue: &Mutex<VecDeque<ArmedGate>>) -> EgressGate {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        queue.lock().unwrap().push_back(ArmedGate {
+            entered_tx,
+            release_rx,
+        });
+        EgressGate {
+            entered_rx: Some(entered_rx),
+            release_tx,
+        }
+    }
+
+    pub fn push_start_gate(&self) -> EgressGate {
+        Self::push_gate(&self.start_gates)
+    }
+
+    pub fn push_stop_gate(&self) -> EgressGate {
+        Self::push_gate(&self.stop_gates)
+    }
+
+    pub fn push_list_room_gate(&self) -> EgressGate {
+        Self::push_gate(&self.list_room_gates)
+    }
+
+    pub fn push_list_active_gate(&self) -> EgressGate {
+        Self::push_gate(&self.list_active_gates)
+    }
+
+    pub fn push_has_recorder_gate(&self) -> EgressGate {
+        Self::push_gate(&self.has_recorder_gates)
+    }
+
+    pub fn push_start_answer(&self, answer: Result<EgressJob, MediaError>) {
+        self.start_answers.lock().unwrap().push_back(answer);
+    }
+
+    pub fn push_stop_answer(&self, answer: Result<(), MediaError>) {
+        self.stop_answers.lock().unwrap().push_back(answer);
+    }
+
+    pub fn push_list_room_answer(&self, answer: Result<Vec<EgressJob>, MediaError>) {
+        self.list_room_answers.lock().unwrap().push_back(answer);
+    }
+
+    pub fn push_list_active_answer(&self, answer: Result<Vec<EgressJob>, MediaError>) {
+        self.list_active_answers.lock().unwrap().push_back(answer);
+    }
+
+    pub fn push_has_recorder_answer(&self, answer: Result<bool, MediaError>) {
+        self.has_recorder_answers.lock().unwrap().push_back(answer);
+    }
+
+    async fn pass_gate(queue: &Mutex<VecDeque<ArmedGate>>) {
+        let gate = queue.lock().unwrap().pop_front();
+        if let Some(gate) = gate {
+            let _ = gate.entered_tx.send(());
+            let _ = gate.release_rx.await;
+        }
+    }
+}
+
+impl EgressPlane for FakeEgressPlane {
+    fn start<'a>(
+        &'a self,
+        room: &'a str,
+        storage_key: &'a str,
+    ) -> BoxFuture<'a, Result<EgressJob, MediaError>> {
+        let room = room.to_owned();
+        let storage_key = storage_key.to_owned();
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(EgressCall::Start {
+                room: room.clone(),
+                storage_key: storage_key.clone(),
+            });
+            Self::pass_gate(&self.start_gates).await;
+            if let Some(answer) = self.start_answers.lock().unwrap().pop_front() {
+                return answer;
+            }
+            let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
+            Ok(EgressJob {
+                egress_id: format!("EG_fake_{seq}"),
+                room_name: room,
+                requested_key: Some(storage_key),
+                status: EgressStatus::Active,
+                file: None,
+            })
+        })
+    }
+
+    fn stop<'a>(&'a self, egress_id: &'a str) -> BoxFuture<'a, Result<(), MediaError>> {
+        let egress_id = egress_id.to_owned();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(EgressCall::Stop { egress_id });
+            Self::pass_gate(&self.stop_gates).await;
+            self.stop_answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Ok(()))
+        })
+    }
+
+    fn list_room<'a>(&'a self, room: &'a str) -> BoxFuture<'a, Result<Vec<EgressJob>, MediaError>> {
+        let room = room.to_owned();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(EgressCall::ListRoom { room });
+            Self::pass_gate(&self.list_room_gates).await;
+            self.list_room_answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Ok(Vec::new()))
+        })
+    }
+
+    fn list_active<'a>(&'a self) -> BoxFuture<'a, Result<Vec<EgressJob>, MediaError>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(EgressCall::ListActive);
+            Self::pass_gate(&self.list_active_gates).await;
+            self.list_active_answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Ok(Vec::new()))
+        })
+    }
+
+    fn has_recorder<'a>(&'a self, room: &'a str) -> BoxFuture<'a, Result<bool, MediaError>> {
+        let room = room.to_owned();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(EgressCall::HasRecorder { room });
+            Self::pass_gate(&self.has_recorder_gates).await;
+            self.has_recorder_answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Ok(false))
+        })
+    }
+}
+
+pub fn default_recording_config() -> RecordingConfig {
+    RecordingConfig {
+        egress_enabled: true,
+        org_quota_bytes: 53_687_091_200,
+    }
+}
+
+pub fn make_recording_service(
+    pool: PgPool,
+    egress: Option<Arc<dyn EgressPlane>>,
+    config: &RecordingConfig,
+    wakes: RecordingWakes,
+) -> RecordingService {
+    let perm = Arc::new(PgPermissionService::new(pool.clone()));
+    RecordingService::new(pool, perm, egress, config, wakes)
+}
 
 pub struct RecordingFixture {
     pub org_id: Uuid,

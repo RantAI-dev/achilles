@@ -709,6 +709,10 @@ pub(crate) async fn end_meeting_now_in_tx(
         .await
         .map_err(db_err)?;
 
+        crate::recordings::stop_active_recording_in_tx(tx, meeting_id)
+            .await
+            .map_err(meeting_err)?;
+
         cancel_job(
             tx,
             row.host_org_id,
