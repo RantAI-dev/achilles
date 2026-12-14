@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -33,6 +33,9 @@ function makeRuntime(): RuntimeHandle {
 }
 
 describe('objectUrlRefCounts reset', () => {
+  // Test files share a process; URLs another file still holds would be revoked, and counted, here.
+  beforeEach(resetAllStores);
+
   it('revokes held object URLs when resetAllStores runs', async () => {
     const revoked: string[] = [];
     const origCreate = URL.createObjectURL;

@@ -1,0 +1,53 @@
+/* The Achilles character's colours and motion (components/ui/AchillesCharacter.tsx).
+   Its ring keeps the accent blue in dark mode too, where the monochrome logo turns white.
+   Nothing is filled behind the face, so it sits on any surface. */
+:root {
+  --character-ring: #5cb6f9;
+  --character-eye: #050a30;
+}
+
+.dark {
+  --character-eye: #ffffff;
+}
+
+.achilles-character {
+  .ac-ring { stroke: var(--character-ring); stroke-width: 10; }
+  .ac-dot { fill: var(--character-eye); }
+  .ac-line { stroke: var(--character-eye); stroke-width: 4; stroke-linecap: round; }
+  .ac-z { fill: var(--muted-foreground); font-size: 13px; font-weight: 600; }
+  .ac-eye { transform-box: fill-box; transform-origin: center; }
+  .ac-body { transform-origin: 50px 80px; }
+  .ac-runner { stroke: var(--character-eye); stroke-width: 10; stroke-linecap: round; stroke-dasharray: 16 84; animation: ac-run 1.4s linear var(--ac-phase, 0s) infinite; }
+
+  &[data-mood='idle'] .ac-eyes { animation: ac-glance 7s var(--ease-out) infinite; }
+  &[data-mood='idle'] .ac-eye { animation: ac-blink 4.2s infinite; }
+  &[data-mood='think'] .ac-eyes { transform: translate(3.5px, -3.5px); animation: ac-ponder 4.8s ease-in-out infinite; }
+  &[data-mood='think'] .ac-body { animation: ac-sway 4.8s ease-in-out infinite; }
+  /* The ring is open around the running segment, so the two colours never touch. */
+  &[data-mood='loading'] .ac-ring { stroke-dasharray: 76 24; stroke-dashoffset: -20; animation: ac-open 1.4s linear var(--ac-phase, 0s) infinite; }
+  &[data-mood='loading'] .ac-eye { animation: ac-hop 1.2s ease-in-out var(--ac-phase, 0s) infinite; }
+  &[data-mood='loading'] .ac-eye + .ac-eye { animation-delay: calc(var(--ac-phase, 0s) + 0.2s); }
+  &[data-mood='happy'] .ac-body { animation: ac-bop 3.6s ease-in-out infinite; }
+  &[data-mood='sleep'] .ac-ring { stroke-opacity: 0.55; }
+  &[data-mood='sleep'] .ac-body { animation: ac-breathe 4.4s ease-in-out infinite; }
+  &[data-mood='sleep'] .ac-z { animation: ac-doze 4.4s ease-out infinite backwards; }
+  &[data-mood='sleep'] .ac-z + .ac-z { animation-delay: 1.5s; }
+  &[data-mood='sad'] .ac-eyes { transform: translateY(2px); animation: ac-search 5.2s ease-in-out infinite; }
+  &[data-mood='sad'] .ac-body { transform: rotate(4deg); }
+}
+
+@keyframes ac-blink { 0%, 44%, 48%, 100% { transform: scaleY(1); } 46% { transform: scaleY(0.1); } }
+@keyframes ac-glance { 0%, 20%, 80%, 100% { transform: none; } 26%, 48% { transform: translateX(3.5px); } 54%, 74% { transform: translateX(-3.5px); } }
+@keyframes ac-ponder { 0%, 38%, 100% { transform: translate(3.5px, -3.5px); } 50%, 88% { transform: translate(-3px, -3.5px); } }
+@keyframes ac-sway { 0%, 38%, 100% { transform: rotate(-3deg); } 50%, 88% { transform: rotate(2deg); } }
+@keyframes ac-run { to { stroke-dashoffset: -100; } }
+@keyframes ac-open { to { stroke-dashoffset: -120; } }
+@keyframes ac-hop { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(-3.5px); } }
+@keyframes ac-bop { 0%, 30%, 100% { transform: none; } 8% { transform: translateY(-4px) rotate(-2deg); } 17% { transform: rotate(1.5deg); } }
+@keyframes ac-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.025); } }
+@keyframes ac-doze { 0% { opacity: 0; transform: none; } 20% { opacity: 1; } 70%, 100% { opacity: 0; transform: translate(6px, -14px); } }
+@keyframes ac-search { 0%, 24%, 100% { transform: translate(0, 2px); } 34%, 54% { transform: translate(-3px, 2.5px); } 64%, 84% { transform: translate(3px, 2.5px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .achilles-character * { animation: none !important; }
+}
