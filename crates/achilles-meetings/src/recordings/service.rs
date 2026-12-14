@@ -494,12 +494,16 @@ async fn finish_start_after_tx1(
                         }
                     }
                 }
-            } else if !job.status.is_terminal() && locked.row.egress_id.is_some() {
-                // The row settled with a different id while `egress.start` was in flight, so the
-                // answered job belongs to no row we track and must not run on. A `false` from
-                // `bind_egress_id` above means another row owns the id; that row owns the job and
-                // stops it.
-                stop_after_commit = true;
+            } else if !job.status.is_terminal() {
+                // The answered job is not this row's. It must not run on, unless another row owns
+                // it: that row stops it.
+                let owned_by_a_row: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM meeting_recordings WHERE egress_id = $1)",
+                )
+                .bind(&job.egress_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                stop_after_commit = !owned_by_a_row;
             }
 
             let final_row = fetch_recording_row(&mut tx, recording_id)

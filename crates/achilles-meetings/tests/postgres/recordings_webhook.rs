@@ -924,8 +924,8 @@ async fn webhook_egress_end_reasons_recovery_and_duplicate_egress_id() {
         )
     );
 
-    // 7. Duplicate `egress_id` across two rows: binding `EG_r1` (already on `r1`) onto `r9`
-    //    via recorder `participant_joined` does not fail or error-loop and commits the dedupe row.
+    // 7. An event with `EG_r1` (already on `r1`) but the key of `r9` never moves the id to `r9`,
+    //    does not fail or error-loop, and commits the dedupe row.
     let r9 = create_recording_in_status(
         &db.pool,
         fix2.org_id,
@@ -936,15 +936,19 @@ async fn webhook_egress_end_reasons_recovery_and_duplicate_egress_id() {
         RecordingStatus::Starting,
     )
     .await;
-    let dup_join = serde_json::to_vec(&json!({
+    let dup_event = serde_json::to_vec(&json!({
         "id": "evt_dup_egress_id",
-        "event": "participant_joined",
-        "room": { "name": fix2.room_name },
-        "participant": { "identity": "EG_r1", "kind": "EGRESS" }
+        "event": "egress_started",
+        "egressInfo": {
+            "egressId": "EG_r1",
+            "roomName": fix2.room_name,
+            "status": "EGRESS_ACTIVE",
+            "roomComposite": { "fileOutputs": [{ "filepath": storage_key_of(fix2.org_id, r9) }] }
+        }
     }))
     .unwrap();
     assert_eq!(
-        apply_livekit_webhook_event(&db.pool, &dup_join)
+        apply_livekit_webhook_event(&db.pool, &dup_event)
             .await
             .unwrap()
             .outcome,
