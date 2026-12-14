@@ -53,7 +53,8 @@ describe('StageTile connection quality', () => {
     participant: ReturnType<typeof person>,
     tileHeight?: number,
     variant: 'grid' | 'strip' | 'self' = 'grid',
-    tileWidth?: number
+    tileWidth?: number,
+    compact = false
   ) {
     const media = fakeMedia([participant]);
     return render(
@@ -67,6 +68,7 @@ describe('StageTile connection quality', () => {
         pinned={false}
         tileHeight={tileHeight}
         tileWidth={tileWidth}
+        compact={compact}
       />
     );
   }
@@ -108,6 +110,14 @@ describe('StageTile connection quality', () => {
   it('shows your own lost mark on your tile, announced politely', () => {
     tile(person('me', { isLocal: true, connectionQuality: 'lost' }), 180);
     expect(screen.getByText('Connection lost').parentElement?.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('leaves your own mark to the small window, and still shows other people theirs', () => {
+    tile(person('me', { isLocal: true, connectionQuality: 'lost' }), 164, 'grid', 291, true);
+    expect(screen.queryByText('Connection lost') === null).toBe(true);
+    cleanup();
+    tile(person('ana', { connectionQuality: 'lost' }), 164, 'grid', 291, true);
+    expect(screen.getByText('Connection lost')).toBeTruthy();
   });
 
   it('shows no mark when the connection is fine', () => {

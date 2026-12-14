@@ -124,8 +124,9 @@ export const StageTile: React.FC<StageTileProps> = ({
         {isHostParticipant && !isSelfView && <span className="shrink-0 text-white/70">Host</span>}
       </div>
 
-      {/* Below 56 px tall every corner is taken (name pill, hand, minimise), so the mark hides there. */}
-      {participant.connectionQuality && !(tileHeight !== undefined && tileHeight < 56) && (
+      {/* Below 56 px tall every corner is taken (name pill, hand, minimise), so the mark hides there.
+          The compact window says your own state in a row of its own. */}
+      {participant.connectionQuality && !(compact && participant.isLocal) && !(tileHeight !== undefined && tileHeight < 56) && (
         <div
           className={cn(
             'absolute z-10',
