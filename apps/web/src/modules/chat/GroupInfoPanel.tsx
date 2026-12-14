@@ -1,15 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowLeft, UserPlus, Users, X } from 'lucide-react';
-import type { Conversation, Member } from '../../api/clients/chat';
+import { ArrowLeft, UserPlus, X } from 'lucide-react';
+import type { Conversation, Member, Message } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
+import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
+import { UserAvatar } from '../../components/ui/UserAvatar';
 import { HistoryVisibilitySetting } from './HistoryVisibilitySetting';
 import type { UserProfile } from '../../types/achilles';
 import { useRoomArchived } from './ArchivedRoom';
-import { buildMemberDisplayProfile, conversationDisplayName } from './chatHelpers';
+import {
+  buildMemberDisplayProfile,
+  buildPeerUserProfile,
+  conversationDisplayName,
+  createConversationNameLookup,
+} from './chatHelpers';
 import { GroupMemberRow } from './GroupMemberRow';
+import { DetailsPins } from './DetailsPins';
 import { MemberConfirmDialog, type MemberConfirmRequest } from './MemberConfirmDialog';
 import {
   guestOrgActionsFor,
@@ -33,11 +41,16 @@ export interface GroupInfoPanelProps {
   isGuest: boolean;
   onAddMembers: () => void;
   onClose: () => void;
+  pins?: readonly Message[];
+  timeZone?: string;
+  onJump?: (messageId: string) => void;
+  /** Opens the full pinned list. */
+  onShowAllPins?: () => void;
 }
 
 /**
- * Right-side Group info panel: the roster with roles and the member menu. Covers the room below 768px
- * with a Back button; Escape closes it before the room.
+ * The Details panel: what the room is, its pinned messages and, for a group, the roster
+ * with roles and the member menu. Escape closes it before the room.
  */
 export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   conversation,
@@ -48,8 +61,15 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   isGuest,
   onAddMembers,
   onClose,
+  pins = [],
+  timeZone = 'UTC',
+  onJump,
+  onShowAllPins,
 }) => {
   const groupName = conversationDisplayName(conversation);
+  const isGroup = conversation.kind === 'channel';
+  const peer = isGroup ? null : buildPeerUserProfile(conversation, usersById);
+  const nameOf = useMemo(() => createConversationNameLookup(members, usersById), [members, usersById]);
   const sorted = useMemo(() => sortGroupMembers(members), [members]);
   const caller = members.find((m) => m.userId === currentUserId);
   const callerIsGuest = caller?.isGuest ?? isGuest;
@@ -116,73 +136,86 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
 
   return (
     <aside
-      aria-label="Group info"
+      aria-label="Details"
       tabIndex={-1}
       onKeyDown={handleKeyDown}
-      className="absolute inset-0 z-20 md:static md:inset-auto md:z-auto md:w-[360px] lg:w-[400px] md:border-l md:border-border bg-background flex flex-col shrink-0 outline-none"
+      className="flex h-full flex-col outline-none"
     >
-      <div className="h-14 px-3 md:px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border pl-3 pr-2 md:pl-4">
+        <Button variant="ghost" size="iconSm" aria-label="Back" onClick={onClose} className="shrink-0 md:hidden">
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Details</h2>
+        <Tooltip content="Close details">
           <Button
             variant="ghost"
             size="iconSm"
-            aria-label="Back"
+            aria-label="Close details"
             onClick={onClose}
-            className="md:hidden shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <Users className="h-4 w-4 text-muted-foreground shrink-0 hidden md:block" />
-          <h2 className="text-sm font-semibold text-foreground truncate">Group info</h2>
-        </div>
-        <Tooltip content="Close group info">
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Close group info"
-            onClick={onClose}
-            className="hidden md:inline-flex shrink-0"
+            className="hidden shrink-0 md:inline-flex"
           >
             <X className="h-4 w-4" />
           </Button>
         </Tooltip>
       </div>
 
-      <div className="px-4 py-4 border-b border-border space-y-3 shrink-0">
-        <div className="min-w-0">
-          <p className="text-base font-semibold tracking-[-0.02em] text-foreground truncate">{groupName}</p>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {members.length} {members.length === 1 ? 'member' : 'members'}
-          </p>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+        <div>
+          <div className="flex items-center gap-3">
+            {peer ? (
+              <UserAvatar user={peer} size="md" showPresence />
+            ) : (
+              <GroupAvatar name={groupName} id={conversation.id} size="md" />
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-foreground">{groupName}</p>
+              <p className="truncate text-[13px] text-muted-foreground tabular-nums">
+                {peer ? peer.role : `${members.length} ${members.length === 1 ? 'member' : 'members'}`}
+              </p>
+            </div>
+          </div>
+          {conversation.description && (
+            <p className="mt-2 text-sm text-muted-foreground">{conversation.description}</p>
+          )}
         </div>
-        {!callerIsGuest && !archived && (
-          <Button variant="outline" size="sm" onClick={onAddMembers} className="w-full justify-center">
-            <UserPlus className="h-3.5 w-3.5" />
-            Add members
-          </Button>
-        )}
-        {conversation.kind === 'channel' && (
-          <HistoryVisibilitySetting conversation={conversation} canEdit={canEditHistory} />
-        )}
-      </div>
 
-      <div className="flex-1 overflow-y-auto p-2">
-        <ul aria-label="Members" className="space-y-0.5">
-          {sorted.map((member) => {
-            const { displayName, profile } = buildMemberDisplayProfile(member.userId, member, usersById);
-            return (
-              <GroupMemberRow
-                key={member.userId}
-                member={member}
-                displayName={displayName}
-                profile={profile}
-                isSelf={member.userId === currentUserId}
-                actions={actionsFor(member)}
-                onAction={(action) => handleAction(member, action)}
-              />
-            );
-          })}
-        </ul>
+        <DetailsPins pins={pins} nameOf={nameOf} timeZone={timeZone} onJump={onJump} onShowAll={onShowAllPins} canManage={!callerIsGuest} />
+
+        {isGroup && (
+          <section>
+            <h3 className="mb-1.5 text-[13px] font-medium text-muted-foreground">Members</h3>
+            <ul aria-label="Members" className="-mx-2">
+              {sorted.map((member) => {
+                const { displayName, profile } = buildMemberDisplayProfile(member.userId, member, usersById);
+                return (
+                  <GroupMemberRow
+                    key={member.userId}
+                    member={member}
+                    displayName={displayName}
+                    profile={profile}
+                    isSelf={member.userId === currentUserId}
+                    actions={actionsFor(member)}
+                    onAction={(action) => handleAction(member, action)}
+                  />
+                );
+              })}
+            </ul>
+            {!callerIsGuest && !archived && (
+              <button
+                type="button"
+                onClick={onAddMembers}
+                className="-mx-2 flex w-[calc(100%+16px)] cursor-pointer items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-sm text-muted-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground"
+              >
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-muted">
+                  <UserPlus className="h-4 w-4" />
+                </span>
+                Add members
+              </button>
+            )}
+          </section>
+        )}
+
+        {isGroup && <HistoryVisibilitySetting conversation={conversation} canEdit={canEditHistory} />}
       </div>
 
       <MemberConfirmDialog

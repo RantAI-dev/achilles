@@ -217,9 +217,9 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
       aria-label="Thread"
       tabIndex={-1}
       onKeyDown={handleKeyDown}
-      className="absolute inset-0 z-20 md:static md:inset-auto md:z-auto md:w-[360px] lg:w-[400px] md:border-l md:border-border bg-background flex flex-col shrink-0 outline-none"
+      className="flex h-full flex-col outline-none"
     >
-      <div className="h-14 px-3 md:px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
+      <div className="h-14 pl-3 pr-2 md:pl-4 border-b border-border flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Button
             variant="ghost"
@@ -233,7 +233,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
           <MessageSquare className="h-4 w-4 text-primary shrink-0 hidden md:block" />
           <h2 className="text-sm font-semibold text-foreground truncate">Thread</h2>
           {replyCount > 0 && (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-mono text-muted-foreground tabular-nums">
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
               {replyCount}
             </span>
           )}
