@@ -68,6 +68,8 @@ interface FakeRecordingServer {
   useDemoUrls: boolean;
   failNextInlineDownload: boolean;
   gatedExternalFetch: Promise<void> | null;
+  // While set, every list request waits on it, so a refetch can be held open.
+  heldListGate: Promise<void> | null;
 }
 
 function createFakeServer(recordings: MeetingRecordingResponse[], pageSize = 2): FakeRecordingServer {
@@ -81,6 +83,7 @@ function createFakeServer(recordings: MeetingRecordingResponse[], pageSize = 2):
     useDemoUrls: false,
     failNextInlineDownload: false,
     gatedExternalFetch: null,
+    heldListGate: null,
   };
 }
 
@@ -99,6 +102,7 @@ function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandle['ws']
         const size = limitRaw ? Number.parseInt(limitRaw, 10) : server.pageSize;
         const offsetRaw = query.get('cursor');
         const offset = offsetRaw ? Number.parseInt(offsetRaw, 10) || 0 : 0;
+        if (server.heldListGate) await server.heldListGate;
         const data = server.recordings.slice(offset, offset + size);
         const nextCursor = offset + size < server.recordings.length ? String(offset + size) : null;
         return { data, nextCursor } as T;
@@ -1013,6 +1017,44 @@ describe('recordings list drops a deleted recording live', () => {
 
     await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
     expect(view.container.querySelector('li')?.textContent).toContain('42:04');
+  });
+
+  it('removes the row from the cache at once, while the refetch the event triggers is still held', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-kept', durationSeconds: 2524 }),
+        makeRecording({
+          id: 'rec-deleted',
+          durationSeconds: 61,
+          createdAt: '2026-12-14T16:00:00.000Z',
+          updatedAt: '2026-12-14T16:00:00.000Z',
+        }),
+      ],
+      10
+    );
+    const view = renderLiveList(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+
+    // The server still lists the row, and the list request the event triggers is held open. A plain
+    // invalidation can only refetch, so the row leaves the screen only through the setQueryData path.
+    let releaseList: () => void = () => {};
+    server.heldListGate = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-deleted'));
+      await tick();
+    });
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+    expect(view.container.querySelector('li')?.textContent).toContain('42:04');
+
+    // Release the held refetch once the server has dropped the row, so the panel settles on what the server holds.
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-deleted');
+    server.heldListGate = null;
+    releaseList();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
   });
 
   it('keeps every row when the deleted frame names another meeting', async () => {
