@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for W4-8, the one socket registry for gateway and document sockets (plan
 //! behaviours 1 to 12). Written by the lead before the build; do not edit to make them pass.
 //!
@@ -413,8 +414,9 @@ async fn eight_an_outage_closes_nothing_and_an_active_check_sends_the_fresh_sess
         ms(1_000),
         session_rx.wait_for(|s| s.org_role == OrgRole::Admin),
     )
-    .await;
-    assert!(matches!(fresh, Ok(Ok(_))), "the fresh session arrives");
+    .await
+    .is_ok_and(|r| r.is_ok());
+    assert!(fresh, "the fresh session arrives");
 
     // Sent on every tick, even unchanged, so a consumer can recheck permissions on it.
     session_rx.borrow_and_update();
@@ -655,12 +657,12 @@ async fn five_deactivation_matches_the_org_a_revalidation_moved_to() {
     let mut session_rx = lease.session_rx();
     world.sessions.add(&moved); // same session id, now in org B
 
+    // `is_ok_and` drops the `watch::Ref` at once: holding it would block the registry's next send.
     let arrived =
-        tokio::time::timeout(ms(2_000), session_rx.wait_for(|s| s.org_id == moved.org_id)).await;
-    assert!(
-        matches!(arrived, Ok(Ok(_))),
-        "the revalidation moved the lease"
-    );
+        tokio::time::timeout(ms(2_000), session_rx.wait_for(|s| s.org_id == moved.org_id))
+            .await
+            .is_ok_and(|r| r.is_ok());
+    assert!(arrived, "the revalidation moved the lease");
     world
         .gateway
         .disconnect_user(in_a.user_id, Some(in_a.org_id));
