@@ -64,6 +64,22 @@ stg_release_set() {
   printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$1" >"$STG_RELEASE_FILE.tmp" && mv -f "$STG_RELEASE_FILE.tmp" "$STG_RELEASE_FILE"
 }
 
+# The ACHILLES_S3_ENDPOINT value in $STG_ENV_FILE (empty when unset or no file).
+stg_s3_endpoint() {
+  [ -r "$STG_ENV_FILE" ] || return 0
+  sed -n 's/^ACHILLES_S3_ENDPOINT=//p' "$STG_ENV_FILE" | head -n1 | tr -d '\r'
+}
+
+# True when staging.env points S3 at an external endpoint (Cloudflare R2) instead of the
+# local SeaweedFS container. Unset, empty, or the SeaweedFS service URL means local mode,
+# which is exactly the behaviour before external S3 existed.
+stg_external_s3_enabled() {
+  local endpoint
+  endpoint="$(stg_s3_endpoint)"
+  endpoint="${endpoint%/}"
+  [ -n "$endpoint" ] && [ "$endpoint" != "http://seaweedfs:8333" ]
+}
+
 # True when optional LiveKit Egress and Valkey are enabled in $STG_ENV_FILE.
 stg_egress_enabled() {
   [ -r "$STG_ENV_FILE" ] || return 1
@@ -86,13 +102,18 @@ stg_compose() {
   if stg_egress_enabled; then
     extra+=(--profile egress)
   fi
+  # Local SeaweedFS runs only in local S3 mode; external S3 (R2) leaves the profile off so
+  # seaweedfs and seaweedfs-init never start and the server never waits on them.
+  if ! stg_external_s3_enabled; then
+    extra+=(--profile seaweedfs)
+  fi
   stg_compose_raw "${extra[@]}" --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
 # Like stg_compose, but includes optional profiles so down/rm also reaches containers left
 # behind after a feature flag was turned off.
 stg_compose_all_profiles() {
-  stg_compose_raw --profile egress --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+  stg_compose_raw --profile egress --profile seaweedfs --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
 # The compose network every service joins (compose.yaml, networks.achilles).
@@ -166,6 +187,10 @@ stg_up() {
   # remove leftover egress/valkey containers when the flag is turned off.
   if ! stg_egress_enabled && grep -Eq '^  (egress|valkey):' "$STG_COMPOSE_FILE" 2>/dev/null; then
     stg_compose_all_profiles rm -sf egress valkey >/dev/null 2>&1 || true
+  fi
+  # Same leftover removal for SeaweedFS after the switch to external S3.
+  if stg_external_s3_enabled && grep -Eq '^  (seaweedfs|seaweedfs-init):' "$STG_COMPOSE_FILE" 2>/dev/null; then
+    stg_compose_all_profiles rm -sf seaweedfs seaweedfs-init >/dev/null 2>&1 || true
   fi
 }
 
