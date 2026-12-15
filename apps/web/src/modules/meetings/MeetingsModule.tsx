@@ -457,6 +457,7 @@ export const MeetingsModule: React.FC = () => {
                   canRecord={canAccess('meetings.recording')}
                   recordingActive={recording.effectiveRecording.isActive}
                   recordingStatus={recording.effectiveRecording.status}
+                  recordingFinishing={recording.effectiveRecording.finishing}
                   recordingStarting={recording.isStarting}
                   recordingStopping={recording.isStopping}
                   onStartRecording={() => void handleStartRecording()}

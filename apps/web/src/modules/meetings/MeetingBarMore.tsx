@@ -28,6 +28,8 @@ export interface MeetingBarMoreProps {
   onStartRecording?: () => void;
   /** Shown while a recording is active, even if capture was switched off mid-recording. */
   onStopRecording?: () => void;
+  /** Shows a disabled Saving item in place of Record while the finished file is being written. */
+  recordingFinishing?: boolean;
   /** Labels the stop item "Stopping..." and disables it while the stop is in flight. */
   recordingStopping?: boolean;
   /** Labels the record item "Starting..." and disables it while a start is in flight. */
@@ -51,6 +53,7 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   onAddPeople,
   onStartRecording,
   onStopRecording,
+  recordingFinishing = false,
   recordingStopping = false,
   recordingStarting = false,
   onReact,
@@ -86,6 +89,12 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
         <MenuItem disabled={recordingStarting} onClick={onStartRecording}>
           <CircleDot aria-hidden="true" className="h-4 w-4" />
           {recordingStarting ? 'Starting...' : 'Record'}
+        </MenuItem>
+      )}
+      {recordingFinishing && !onStopRecording && (
+        <MenuItem disabled>
+          <CircleDot aria-hidden="true" className="h-4 w-4" />
+          Saving recording…
         </MenuItem>
       )}
       {onStopRecording && (

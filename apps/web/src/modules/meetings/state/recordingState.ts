@@ -32,6 +32,7 @@ export interface RecordingOrderingCandidate {
 export interface DetailFetchStamp {
   atMs: number;
   seq: number;
+  fromFetchStart?: boolean;
 }
 
 export interface ReconcileActiveRecordingInput {
@@ -39,6 +40,7 @@ export interface ReconcileActiveRecordingInput {
   detailUpdatedAt?: string | null;
   detailFetchedAtMs?: number | null;
   detailFetchedSeq?: number | null;
+  detailFetchedFromFetchStart?: boolean | null;
   wsEntry: MonotonicRecordingEntry | null | undefined;
   livekitRecording?: boolean;
   livekitStartedAt?: string | null;
@@ -52,6 +54,7 @@ export interface EffectiveActiveRecording {
   status: 'starting' | 'recording' | 'stopping' | null;
   startedAt: string | null;
   activeRecording: ActiveRecordingResponse | null;
+  finishing: boolean;
 }
 
 const STATUS_RANK: Record<RecordingStatus, number> = {
@@ -302,7 +305,10 @@ export function markDetailFetchSucceeded(epoch: number, meetingId: string): void
   const key = trackerKey(epoch, meetingId);
   const started = inFlightDetailFetches.get(key);
   inFlightDetailFetches.delete(key);
-  lastDetailFetches.set(key, started ?? { atMs: Date.now(), seq: nextRecordingClockSeq() });
+  lastDetailFetches.set(
+    key,
+    started ? { ...started, fromFetchStart: true } : { atMs: Date.now(), seq: nextRecordingClockSeq() }
+  );
 }
 
 export function markDetailSetData(epoch: number, meetingId: string): void {
@@ -334,6 +340,7 @@ export function reconcileActiveRecording({
   detailUpdatedAt,
   detailFetchedAtMs,
   detailFetchedSeq,
+  detailFetchedFromFetchStart,
   wsEntry,
   livekitRecording = false,
   livekitStartedAt = null,
@@ -371,6 +378,7 @@ export function reconcileActiveRecording({
       status: mergedActive.status,
       startedAt: mergedActive.startedAt,
       activeRecording: mergedActive,
+      finishing: false,
     };
   }
 
@@ -380,11 +388,13 @@ export function reconcileActiveRecording({
     // can report recording, so a server answer newer than the rise with no active
     // recording is conclusive: suppress the fallback. No rose stamp (the consent
     // callers) keeps today's behaviour.
+    // Accepted: a terminal entry before the rise leaves REC on until the next poll (~5 s); a lost second starting frame in one flag period can hide REC until the next poll.
     const serverSpokeAfterRose =
       (wsEntry != null &&
         !isActiveRecordingStatus(wsEntry.status) &&
         isStampAfterRose(wsEntry.receivedSeq, wsEntry.receivedAtMs, livekitRoseSeq, livekitRoseAtMs)) ||
       (detailActive == null &&
+        detailFetchedFromFetchStart === true &&
         isStampAfterRose(detailFetchedSeq, detailFetchedAtMs, livekitRoseSeq, livekitRoseAtMs));
     if (!serverSpokeAfterRose) {
       return {
@@ -393,8 +403,17 @@ export function reconcileActiveRecording({
         status: 'recording',
         startedAt: livekitStartedAt ?? null,
         activeRecording: null,
+        finishing: false,
       };
     }
+    return {
+      isActive: false,
+      recordingId: null,
+      status: null,
+      startedAt: null,
+      activeRecording: null,
+      finishing: true,
+    };
   }
 
   return {
@@ -403,6 +422,7 @@ export function reconcileActiveRecording({
     status: null,
     startedAt: null,
     activeRecording: null,
+    finishing: false,
   };
 }
 
@@ -411,7 +431,7 @@ export function getEffectiveActiveRecording(
   epoch: number,
   livekitRecording = false,
   livekitStartedAt: string | null = null,
-  detailFetched?: { atMs?: number | null; seq?: number | null } | null,
+  detailFetched?: { atMs?: number | null; seq?: number | null; fromFetchStart?: boolean | null } | null,
   livekitRose?: { atMs?: number | null; seq?: number | null } | null
 ): EffectiveActiveRecording {
   if (!meeting || meeting.kind === 'call') {
@@ -421,6 +441,7 @@ export function getEffectiveActiveRecording(
       status: null,
       startedAt: null,
       activeRecording: null,
+      finishing: false,
     };
   }
   return reconcileActiveRecording({
@@ -428,6 +449,7 @@ export function getEffectiveActiveRecording(
     detailUpdatedAt: meeting.updatedAt ?? null,
     detailFetchedAtMs: detailFetched?.atMs ?? null,
     detailFetchedSeq: detailFetched?.seq ?? null,
+    detailFetchedFromFetchStart: detailFetched?.fromFetchStart ?? null,
     wsEntry: getMonotonicRecording(epoch, meeting.id),
     livekitRecording,
     livekitStartedAt,
