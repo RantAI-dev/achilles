@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
 import {
   deleteRecording,
   getRecordingDownload,
@@ -9,6 +10,7 @@ import {
   stopRecording,
 } from '../../../api/clients/meetingRecordings';
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
+import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { resetAllStores } from '../../../store/resetRegistry';
 import {
   parseMeetingRecordingChangedFrame,
@@ -16,17 +18,23 @@ import {
 } from '../state/recordingFrame';
 import {
   isRoomRecordingConsented,
+  resolveDetailFetchedStamp,
+  type PropDetailTracker,
 } from '../state/recordingConsentFlow';
 import {
   beginHostRecordingStart,
   cancelHostRecordingStart,
   completeHostRecordingStart,
   formatUnexpectedRecordingEnd,
+  getDetailFetchedStamp,
   getEffectiveActiveRecording,
   getMonotonicRecording,
   hasRecordingConsent,
   isHostRecordingStartPending,
   isRecordingUpdateAtLeastAsNew,
+  markDetailFetchStarted,
+  markDetailFetchSucceeded,
+  markDetailSetData,
   markRecordingConsented,
   nextRecordingClockSeq,
   reconcileActiveRecording,
@@ -245,6 +253,7 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
       status: 'recording',
       startedAt: '2026-12-14T10:00:02.000Z',
       activeRecording: null,
+      finishing: false,
     });
 
     // starting wins over LiveKit isRecording: false.
@@ -296,6 +305,7 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
       status: null,
       startedAt: null,
       activeRecording: null,
+      finishing: false,
     });
   });
 
@@ -492,7 +502,9 @@ describe('recordingState LiveKit fallback vs newer server answers', () => {
     status: null,
     startedAt: null,
     activeRecording: null,
+    finishing: false,
   };
+  const finishingInactive = { ...inactive, finishing: true };
 
   beforeEach(() => {
     resetRecordingConsent();
@@ -526,18 +538,18 @@ describe('recordingState LiveKit fallback vs newer server answers', () => {
         livekitRoseSeq: 5,
         livekitRoseAtMs: 1000,
       })
-    ).toEqual(inactive);
+    ).toEqual(finishingInactive);
 
     // The ms clock alone decides when no seq is stamped.
-    expect(
-      reconcileActiveRecording({
-        detailActive: null,
-        wsEntry: terminalEntry(10, 2000),
-        livekitRecording: true,
-        livekitRoseSeq: null,
-        livekitRoseAtMs: 1000,
-      }).isActive
-    ).toBe(false);
+    const msOnly = reconcileActiveRecording({
+      detailActive: null,
+      wsEntry: terminalEntry(10, 2000),
+      livekitRecording: true,
+      livekitRoseSeq: null,
+      livekitRoseAtMs: 1000,
+    });
+    expect(msOnly.isActive).toBe(false);
+    expect(msOnly.finishing).toBe(true);
   });
 
   it('hides the fallback when a detail fetch that started after the rise shows no active recording', () => {
@@ -546,24 +558,26 @@ describe('recordingState LiveKit fallback vs newer server answers', () => {
         detailActive: null,
         detailFetchedSeq: 10,
         detailFetchedAtMs: 2000,
+        detailFetchedFromFetchStart: true,
         wsEntry: null,
         livekitRecording: true,
         livekitRoseSeq: 5,
         livekitRoseAtMs: 1000,
       })
-    ).toEqual(inactive);
+    ).toEqual(finishingInactive);
 
-    expect(
-      reconcileActiveRecording({
-        detailActive: null,
-        detailFetchedSeq: null,
-        detailFetchedAtMs: 2000,
-        wsEntry: null,
-        livekitRecording: true,
-        livekitRoseSeq: null,
-        livekitRoseAtMs: 1000,
-      }).isActive
-    ).toBe(false);
+    const msOnly = reconcileActiveRecording({
+      detailActive: null,
+      detailFetchedSeq: null,
+      detailFetchedAtMs: 2000,
+      detailFetchedFromFetchStart: true,
+      wsEntry: null,
+      livekitRecording: true,
+      livekitRoseSeq: null,
+      livekitRoseAtMs: 1000,
+    });
+    expect(msOnly.isActive).toBe(false);
+    expect(msOnly.finishing).toBe(true);
   });
 
   it('keeps the fallback when the terminal WS entry arrived before the flag rose', () => {
@@ -689,5 +703,224 @@ describe('recordingState LiveKit fallback vs newer server answers', () => {
         seq: nextRecordingClockSeq(),
       }).isActive
     ).toBe(true);
+  });
+
+  it('does not hide the fallback for detail stamps that did not mark a fetch start', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailFetchedSeq: 10,
+        detailFetchedAtMs: 2000,
+        detailFetchedFromFetchStart: false,
+        wsEntry: null,
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      })
+    ).toMatchObject({ isActive: true, recordingId: null, status: 'recording', finishing: false });
+
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailFetchedSeq: 10,
+        detailFetchedAtMs: 2000,
+        wsEntry: null,
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      }).isActive
+    ).toBe(true);
+  });
+
+  it('a fetch-start stamp suppresses via getEffectiveActiveRecording, a manual set-data stamp does not', () => {
+    const rose = { seq: nextRecordingClockSeq(), atMs: Date.now() };
+
+    markDetailSetData(0, 'm-manual');
+    const manualStamp = getDetailFetchedStamp(0, 'm-manual');
+    expect(manualStamp?.fromFetchStart).not.toBe(true);
+    expect(
+      getEffectiveActiveRecording(
+        { id: 'm-manual', kind: 'instant', updatedAt: T2, activeRecording: null },
+        0,
+        true,
+        null,
+        manualStamp,
+        rose
+      )
+    ).toMatchObject({ isActive: true, recordingId: null, finishing: false });
+
+    markDetailFetchStarted(0, 'm-fetch');
+    markDetailFetchSucceeded(0, 'm-fetch');
+    const fetchStamp = getDetailFetchedStamp(0, 'm-fetch');
+    expect(fetchStamp?.fromFetchStart).toBe(true);
+    expect(
+      getEffectiveActiveRecording(
+        { id: 'm-fetch', kind: 'instant', updatedAt: T2, activeRecording: null },
+        0,
+        true,
+        null,
+        fetchStamp,
+        rose
+      )
+    ).toMatchObject({ isActive: false, finishing: true });
+  });
+
+  it('prop and query-state detail stamps after the rise do not hide the fallback', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const rose = { seq: nextRecordingClockSeq(), atMs: Date.now() };
+    const tracker: PropDetailTracker<{ id: string }> = { key: '', meeting: undefined, stamp: null };
+
+    expect(resolveDetailFetchedStamp(qc, 0, { id: 'm-prop' }, tracker)).toBeNull();
+    const propStamp = resolveDetailFetchedStamp(qc, 0, { id: 'm-prop' }, tracker);
+    expect(propStamp?.fromFetchStart).not.toBe(true);
+    expect(
+      getEffectiveActiveRecording(
+        { id: 'm-prop', kind: 'instant', updatedAt: T2, activeRecording: null },
+        0,
+        true,
+        null,
+        propStamp,
+        rose
+      )
+    ).toMatchObject({ isActive: true, recordingId: null, finishing: false });
+
+    const queryRose = { seq: nextRecordingClockSeq(), atMs: Date.now() - 1000 };
+    qc.setQueryData(meetingKeys.detail(0, 'm-qstate'), { id: 'm-qstate' });
+    const queryStamp = resolveDetailFetchedStamp(qc, 0, { id: 'm-qstate' }, {
+      key: '',
+      meeting: undefined,
+      stamp: null,
+    });
+    expect(queryStamp?.seq).toBeNull();
+    expect(queryStamp?.fromFetchStart).not.toBe(true);
+    expect(
+      getEffectiveActiveRecording(
+        { id: 'm-qstate', kind: 'instant', updatedAt: T2, activeRecording: null },
+        0,
+        true,
+        null,
+        queryStamp,
+        queryRose
+      )
+    ).toMatchObject({ isActive: true, recordingId: null, finishing: false });
+  });
+
+  it('shows REC for a second recording started after a stop within one LiveKit flag period', () => {
+    const T3 = '2026-12-14T10:02:00.000Z';
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-second',
+        recordingId: 'rec-1',
+        sessionNumber: 1,
+        status: 'recording',
+        startedBy: 'u-1',
+        startedAt: T1,
+        endedAt: null,
+        endReason: null,
+        updatedAt: T1,
+      })
+    ).toBe(true);
+    const rose = { seq: nextRecordingClockSeq(), atMs: Date.now() };
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-second',
+        recordingId: 'rec-1',
+        sessionNumber: 1,
+        status: 'processing',
+        startedBy: 'u-1',
+        startedAt: T1,
+        endedAt: T2,
+        endReason: 'host_stopped',
+        updatedAt: T2,
+      })
+    ).toBe(true);
+
+    const meeting = { id: 'm-second', kind: 'instant', updatedAt: T1, activeRecording: null };
+    expect(getEffectiveActiveRecording(meeting, 0, true, null, null, rose)).toMatchObject({
+      isActive: false,
+      finishing: true,
+    });
+
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-second',
+        recordingId: 'rec-2',
+        sessionNumber: 2,
+        status: 'recording',
+        startedBy: 'u-1',
+        startedAt: T3,
+        endedAt: null,
+        endReason: null,
+        updatedAt: T3,
+      })
+    ).toBe(true);
+    expect(getEffectiveActiveRecording(meeting, 0, true, null, null, rose)).toMatchObject({
+      isActive: true,
+      recordingId: 'rec-2',
+      status: 'recording',
+      finishing: false,
+    });
+  });
+
+  it('keeps REC when an older terminal frame arrives after a newer starting frame', () => {
+    const T3 = '2026-12-14T10:02:00.000Z';
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-ooo',
+        recordingId: 'rec-2',
+        sessionNumber: 2,
+        status: 'recording',
+        startedBy: 'u-1',
+        startedAt: T2,
+        endedAt: null,
+        endReason: null,
+        updatedAt: T2,
+      })
+    ).toBe(true);
+    // The older recording's terminal frame lands afterwards, with a later updatedAt.
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-ooo',
+        recordingId: 'rec-1',
+        sessionNumber: 1,
+        status: 'ready',
+        startedBy: 'u-1',
+        startedAt: T1,
+        endedAt: T3,
+        endReason: 'host_stopped',
+        updatedAt: T3,
+      })
+    ).toBe(false);
+    expect(getMonotonicRecording(0, 'm-ooo')?.id).toBe('rec-2');
+
+    const rose = { seq: nextRecordingClockSeq(), atMs: Date.now() };
+    expect(
+      getEffectiveActiveRecording(
+        { id: 'm-ooo', kind: 'instant', updatedAt: T1, activeRecording: null },
+        0,
+        true,
+        null,
+        null,
+        rose
+      )
+    ).toMatchObject({ isActive: true, recordingId: 'rec-2', finishing: false });
+
+    // Directly: a terminal WS entry must not override an active detail recording either.
+    expect(
+      reconcileActiveRecording({
+        detailActive: {
+          id: 'rec-2',
+          sessionNumber: 2,
+          status: 'recording',
+          startedBy: 'u-1',
+          startedAt: T2,
+          updatedAt: T2,
+        },
+        wsEntry: terminalEntry(10, 2000),
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      })
+    ).toMatchObject({ isActive: true, recordingId: 'rec-2', finishing: false });
   });
 });

@@ -146,6 +146,7 @@ interface BarRenderOptions {
   canRecord?: boolean;
   recordingActive?: boolean;
   recordingStatus?: EffectiveActiveRecording['status'];
+  recordingFinishing?: boolean;
   recordingStarting?: boolean;
   recordingStopping?: boolean;
   panel?: MeetingPanel | null;
@@ -167,6 +168,7 @@ function renderBar(opts: BarRenderOptions = {}) {
             canRecord={opts.canRecord ?? true}
             recordingActive={opts.recordingActive ?? false}
             recordingStatus={opts.recordingStatus ?? null}
+            recordingFinishing={opts.recordingFinishing ?? false}
             recordingStarting={opts.recordingStarting ?? false}
             recordingStopping={opts.recordingStopping ?? false}
             onStartRecording={() => {
@@ -220,6 +222,22 @@ describe('host Record and Stop control (wide bar)', () => {
       expect((stopBtn as HTMLButtonElement).disabled).toBe(true);
       expect(stopBtn.textContent).toContain('Stopping...');
       stopping.view.unmount();
+    } finally {
+      restore();
+    }
+  });
+
+  it('shows a disabled Saving recording control in place of Start while finishing, with no Stop', () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    try {
+      const saving = renderBar({ recordingFinishing: true });
+      const btn = within(saving.barEl).getByRole('button', { name: 'Saving recording…' });
+      expect((btn as HTMLButtonElement).disabled).toBe(true);
+      expect(btn.textContent).toContain('Saving recording…');
+      expect(within(saving.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expect(within(saving.barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      expectEveryButtonNamed(saving.barEl);
+      saving.view.unmount();
     } finally {
       restore();
     }
@@ -312,6 +330,27 @@ describe('host Record and Stop control (narrow bar, More menu)', () => {
       restore();
     }
   });
+
+  it('puts a disabled Saving recording item in More while finishing, and Record again when not', async () => {
+    const restore = stubMatchMedia({ '(min-width: 640px)': false, '(min-width: 1024px)': false });
+    try {
+      const user = userEvent.setup();
+      const finishing = renderBar({ recordingFinishing: true });
+      await user.click(within(finishing.barEl).getByRole('button', { name: 'More' }));
+      const item = await screen.findByRole('menuitem', { name: 'Saving recording…' });
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(screen.queryByRole('menuitem', { name: 'Record' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Stop recording' })).toBeNull();
+      finishing.view.unmount();
+
+      const after = renderBar();
+      await user.click(within(after.barEl).getByRole('button', { name: 'More' }));
+      expect(await screen.findByRole('menuitem', { name: 'Record' })).toBeTruthy();
+      after.view.unmount();
+    } finally {
+      restore();
+    }
+  }, 15000);
 
   it('narrow More: Stop recording is destructive while active, and Record is disabled as Starting... while starting', async () => {
     const restore = stubMatchMedia({ '(min-width: 640px)': false, '(min-width: 1024px)': false });
@@ -683,6 +722,104 @@ describe('REC mark after stop while the LiveKit flag lags', () => {
 
     await waitFor(() => expect(screen.queryByLabelText('Recording in progress')).toBeNull());
     expect(screen.queryByLabelText('Recording stopping')).toBeNull();
+
+    resetRecordingConsent();
+    fakeWs.ws.disconnect();
+  }, 15000);
+
+  it('shows Saving recording in the bar during the lag and Start again when the flag drops', async () => {
+    resetRecordingConsent();
+    const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
+    const transport: Transport = {
+      async request() {
+        throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+      },
+    };
+    const fakeWs = createFakeBrowserWs();
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: {
+        auth: transport,
+        forFeature: () => transport,
+        external: () => async () => new Response(new Uint8Array([1]), { status: 200 }),
+      },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const meeting = makeMeeting();
+    const savingSnapshot: MediaSessionSnapshot = { ...makeSnapshot(), isRecording: true };
+    const droppedSnapshot: MediaSessionSnapshot = { ...makeSnapshot(), isRecording: false };
+
+    function Probe({ snapshot }: { snapshot: MediaSessionSnapshot }) {
+      const recording = useMeetingRecording({ meeting, snapshot, isHost: true });
+      return (
+        <>
+          <RecordingIndicator recording={recording.effectiveRecording} />
+          <MeetingControlBar
+            meeting={meeting}
+            sessionState={connectedState()}
+            isHost
+            canRecord
+            recordingActive={recording.effectiveRecording.isActive}
+            recordingFinishing={recording.effectiveRecording.finishing}
+            recordingStatus={recording.effectiveRecording.status}
+            recordingStarting={recording.isStarting}
+            recordingStopping={recording.isStopping}
+            onStartRecording={() => {}}
+            onStopRecording={() => {}}
+          />
+        </>
+      );
+    }
+
+    function Tree({ snapshot }: { snapshot: MediaSessionSnapshot }) {
+      return (
+        <QueryClientProvider client={qc}>
+          <RuntimeProvider runtime={runtime}>
+            <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+              <TooltipProvider>
+                <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+                  <Probe snapshot={snapshot} />
+                </AchillesProvider>
+              </TooltipProvider>
+            </AccessProvider>
+          </RuntimeProvider>
+        </QueryClientProvider>
+      );
+    }
+
+    try {
+      const view = render(<Tree snapshot={savingSnapshot} />);
+      expect(screen.getByLabelText('Recording in progress')).toBeTruthy();
+
+      act(() => {
+        recordRecordingChange(0, {
+          meetingId: 'meeting-1',
+          recordingId: 'rec-1',
+          sessionNumber: 1,
+          status: 'processing',
+          startedBy: ALEX_ID,
+          startedAt: T1,
+          endedAt: '2026-12-14T10:01:00.000Z',
+          endReason: 'host_stopped',
+          updatedAt: '2026-12-14T10:01:00.000Z',
+        });
+      });
+
+      await waitFor(() => expect(screen.queryByLabelText('Recording in progress')).toBeNull());
+      const savingBtn = screen.getByRole('button', { name: 'Saving recording…' });
+      expect((savingBtn as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+
+      view.rerender(<Tree snapshot={droppedSnapshot} />);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy());
+      expect(screen.queryByRole('button', { name: 'Saving recording…' })).toBeNull();
+      view.unmount();
+    } finally {
+      restore();
+    }
 
     resetRecordingConsent();
     fakeWs.ws.disconnect();
