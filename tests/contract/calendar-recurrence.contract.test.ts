@@ -274,6 +274,40 @@ describeContract("calendar.recurrence", (target) => {
     expect((await window(org.member)).filter((e) => e.seriesId === master.id).map((e) => e.startAt)).toEqual(K);
   });
 
+  test("rooms: availability without rrule uses the stored rule for following and all checks, limited to the remaining tail", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const master = await createEvent(org.member, { title: "Platform standup", ...weekly() });
+    // One blocker before the tail (Jan 11), one inside it (Jan 25) and one past the series end (Feb 15).
+    await createEvent(org.admin, { title: "Team review", roomId: room.id, ...timed("2027-01-11T10:30:00", 30) });
+    await createEvent(org.admin, { title: "Board meeting", roomId: room.id, ...timed("2027-01-25T10:30:00", 30) });
+    await createEvent(org.admin, { title: "Later meeting", roomId: room.id, ...timed("2027-02-15T10:30:00", 30) });
+
+    const following = await json<RoomAvailability>(
+      await call(org.member, "POST", "/v1/calendar/rooms/availability", {
+        roomId: room.id,
+        ...slotOf(timed("2027-01-18T10:00:00")),
+        excludeEventId: master.id,
+        editScope: "following",
+        instanceStart: K[2],
+      }),
+      200,
+    );
+    expect(following.isAvailable).toBe(false);
+    expect(following.conflicts.map((c) => [c.startAt, c.bookedById])).toEqual([["2027-01-25T03:30:00.000Z", org.admin.userId]]);
+
+    const all = await json<RoomAvailability>(
+      await call(org.member, "POST", "/v1/calendar/rooms/availability", {
+        roomId: room.id,
+        ...slotOf(timed("2027-01-04T10:00:00")),
+        excludeEventId: master.id,
+        editScope: "all",
+      }),
+      200,
+    );
+    expect(all.conflicts.map((c) => c.startAt)).toEqual(["2027-01-11T03:30:00.000Z", "2027-01-25T03:30:00.000Z"]);
+  });
+
   test("free/busy: a teammate sees expanded occurrences as busy rows, without cancelled or free ones", async () => {
     const org = await orgWithRoles(target());
     const teammate = await person(target(), "member", org.orgId);
