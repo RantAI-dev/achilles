@@ -19,6 +19,7 @@ import {
   person,
   type TeamBody,
 } from "./org-fixtures.ts";
+import { syncOrgTuples } from "./workspace-fixtures.ts";
 
 interface TeamMember {
   userId: string;
@@ -60,7 +61,21 @@ describeContract("teams", (target) => {
     expect(team.name).toBe("Platform");
     expect(team.leadId).toBe(org.member.userId);
     expect(team.autoSpace).toBe(true);
-    expect(team.defaultSpaceId).toBeNull();
+    if (target().name === "server") {
+      // W4-2a (A11): autoSpace provisions the team Space on the server. The demo transport has no workspace
+      // routes, so it keeps the null default (plan section 14, item 1).
+      const spaceId = team.defaultSpaceId;
+      if (spaceId === null) throw new Error("autoSpace: true gave the team no default Space");
+      // The admin is neither lead nor member, so the org tuples must exist before the admin can view the Space.
+      await syncOrgTuples(org.orgId);
+      const space = await json<{ visibility: string }>(
+        await api(target(), "GET", `/v1/workspace/spaces/${spaceId}`, { cookie: org.admin.cookie }),
+        200,
+      );
+      expect(space.visibility).toBe("team");
+    } else {
+      expect(team.defaultSpaceId).toBeNull();
+    }
     expect(team.memberCount).toBe(2);
     expect(team.createdAt).toMatch(ISO);
     expectCamelCaseKeys(team);
