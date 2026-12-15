@@ -377,15 +377,22 @@ for a in "$@"; do
   prev="$a"
 done
 url="${*: -1}"
+# The presigned probe passes its URL as a curl config on stdin; use it when present.
+stdin_url="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$FAKE_DIR/curl-stdin" | head -n1)"
+[ -n "$stdin_url" ] && url="$stdin_url"
 if [ -n "$write_out" ]; then
   # Preflight probe: -w code plus a -D headers file.
-  if [ "${STUB_CORS:-ok}" = ok ]; then
-    printf 'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: %s\r\nAccess-Control-Allow-Methods: GET, PUT, HEAD\r\n\r\n' "$origin" >"$dest_file"
-    printf '204'
-  else
-    printf 'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\n' >"$dest_file"
-    printf '403'
-  fi
+  case "${STUB_CORS:-ok}" in
+    ok)
+      printf 'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: %s\r\nAccess-Control-Allow-Methods: GET, PUT, HEAD\r\nAccess-Control-Allow-Headers: content-type, content-disposition, x-amz-checksum-sha256\r\n\r\n' "$origin" >"$dest_file"
+      printf '204' ;;
+    partial)
+      printf 'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: %s\r\nAccess-Control-Allow-Methods: GET, PUT, HEAD\r\nAccess-Control-Allow-Headers: content-type\r\n\r\n' "$origin" >"$dest_file"
+      printf '204' ;;
+    *)
+      printf 'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\n' >"$dest_file"
+      printf '403' ;;
+  esac
   exit 0
 fi
 case "$url" in
@@ -458,6 +465,15 @@ grep -qF "${R2_ENDPOINT}/achilles/_smoke/" "$FAKE_DIR/curl-argv" \
 [ "$(grep -c -- '--cacert' "$FAKE_DIR/curl-argv")" = 1 ] \
   || fail "external smoke used the Caddy CA beyond the /ready probe: $(cat "$FAKE_DIR/curl-argv")"
 grep -qF "$APP_SECRET" "$FAKE_DIR/curl-argv" && fail "the app secret reached curl's argv"
+grep -qF "X-Amz-Signature" "$FAKE_DIR/curl-argv" && fail "the presigned URL reached curl's argv"
+teardown
+
+setup "smoke external mode with only some CORS headers allowed fails naming the header"
+stub_smoke_bin
+external_env ""
+STUB_CORS=partial run_smoke
+expect_rc_nonzero
+out_has "does not allow the content-disposition header"
 teardown
 
 setup "smoke external mode without bucket CORS fails with the CORS message"
