@@ -20,16 +20,21 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::error::BlobError;
+use crate::image_dims;
+use crate::mime_policy;
 use crate::sigv4::{self, Credentials};
 use crate::sniff;
 use crate::store::{ObjectStore, StoreError};
 use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
 
+#[path = "service/download.rs"]
+mod download;
 #[path = "service/server_object.rs"]
 mod server_object;
 #[path = "service/trusted_write.rs"]
 mod trusted_write;
 
+pub use download::DownloadOptions;
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
     MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
@@ -312,6 +317,7 @@ impl BlobService {
         tx.commit().await?;
 
         let disposition = content_disposition(&validated.filename);
+        let storage_type = mime_policy::storage_content_type(&validated.content_type);
         let checksum_b64 = Base64::encode_string(&validated.sha256_bytes);
         let size_str = validated.size_bytes.to_string();
         let path = self.s3_path(&staging_key(caller.org_id, blob_id));
@@ -324,7 +330,7 @@ impl BlobService {
                 path: &path,
                 query: &[],
                 headers: &[
-                    ("content-type", &validated.content_type),
+                    ("content-type", storage_type),
                     ("content-disposition", &disposition),
                     ("content-length", &size_str),
                     ("x-amz-checksum-sha256", &checksum_b64),
@@ -337,7 +343,7 @@ impl BlobService {
         let blob = stored.into_blob()?;
         let expires_at = blob.expires_at.clone();
         let headers = vec![
-            ("Content-Type".to_owned(), validated.content_type),
+            ("Content-Type".to_owned(), storage_type.to_owned()),
             ("Content-Disposition".to_owned(), disposition),
             ("x-amz-checksum-sha256".to_owned(), checksum_b64),
         ];
@@ -378,6 +384,7 @@ impl BlobService {
         let expected_size = u64::try_from(row.size_bytes)
             .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?;
         let expected_disposition = content_disposition(&row.filename);
+        let expected_storage_type = mime_policy::storage_content_type(&row.content_type).to_owned();
 
         let verification = match tokio::time::timeout(
             self.config.timeout,
@@ -386,7 +393,7 @@ impl BlobService {
                 &final_key,
                 expected_size,
                 &row.sha256_bytes,
-                &row.content_type,
+                &expected_storage_type,
                 &expected_disposition,
             ),
         )
@@ -625,8 +632,16 @@ impl BlobService {
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
 
-        self.issue_download(caller, row, ContentDisposition::Attachment)
-            .await
+        self.issue_download_with_options(
+            caller,
+            row,
+            DownloadOptions {
+                disposition: ContentDisposition::Attachment,
+                use_detected_type: false,
+                share_link_id: None,
+            },
+        )
+        .await
     }
 
     /// Issues a presigned GET URL for a ready blob attached to a conversation without checking a
@@ -639,82 +654,16 @@ impl BlobService {
     ) -> Result<BlobDownload, BlobError> {
         let _ = downloader.org()?;
         let row = self.load_row(blob_org_id, blob_id).await?;
-        self.issue_download(downloader, row, ContentDisposition::Attachment)
-            .await
-    }
-
-    async fn issue_download(
-        &self,
-        caller: &Caller,
-        row: StoredBlob,
-        disposition_kind: ContentDisposition,
-    ) -> Result<BlobDownload, BlobError> {
-        let actor = caller.actor()?;
-        if row.status != BlobStatus::Ready {
-            return Err(BlobError::Conflict);
-        }
-        let storage_key = row
-            .storage_key
-            .clone()
-            .ok_or_else(|| BlobError::Internal("ready blob missing storage_key".to_owned()))?;
-
-        let download_ttl_secs = i64::try_from(self.config.download_ttl.as_secs())
-            .map_err(|_| BlobError::Internal("download ttl overflow".to_owned()))?;
-
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let times = sqlx::query(
-            "SELECT \
-               trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
-               trunc(extract(epoch FROM (now() + ($1 * interval '1 second'))) * 1000)::bigint AS expires_ms",
-        )
-        .bind(download_ttl_secs)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        let now_ms: i64 = times.try_get("now_ms")?;
-        let expires_ms: i64 = times.try_get("expires_ms")?;
-
-        achilles_audit::record(
-            &mut tx,
-            &AuditEvent {
-                org_id: Some(caller.org_id),
-                actor,
-                request_id: caller.request_id.clone(),
-                action: "blob.download_issued".to_owned(),
-                object_type: Some("blob".to_owned()),
-                object_id: Some(row.id),
-                outcome: Outcome::Succeeded,
-                metadata: json!({}),
+        self.issue_download_with_options(
+            downloader,
+            row,
+            DownloadOptions {
+                disposition: ContentDisposition::Attachment,
+                use_detected_type: false,
+                share_link_id: None,
             },
         )
-        .await?;
-        tx.commit().await?;
-
-        let disposition = content_disposition_for(disposition_kind, &row.filename);
-        let path = self.s3_path(&storage_key);
-        let url = sigv4::presign_url(
-            &self.creds,
-            &sigv4::Request {
-                method: "GET",
-                endpoint: &self.config.public_endpoint,
-                path: &path,
-                query: &[
-                    ("response-content-disposition", &disposition),
-                    ("response-content-type", &row.content_type),
-                ],
-                headers: &[],
-            },
-            self.config.download_ttl,
-            system_time_from_epoch_ms(now_ms),
-        );
-
-        Ok(BlobDownload {
-            blob: row.into_blob()?,
-            download: DownloadTarget {
-                url,
-                expires_at: format_epoch_ms(expires_ms),
-            },
-        })
+        .await
     }
 
     async fn load_row(&self, org_id: Uuid, id: Uuid) -> Result<StoredBlob, BlobError> {
@@ -794,7 +743,7 @@ impl BlobService {
                     && verified.content_disposition.as_deref() == Some(expected_disposition);
                 if matches {
                     VerifyOutcome::Ready {
-                        detected_type: sniff::detect(&verified.prefix),
+                        detected_type: sniff::detect_file(&verified.prefix),
                     }
                 } else {
                     VerifyOutcome::Failed {
