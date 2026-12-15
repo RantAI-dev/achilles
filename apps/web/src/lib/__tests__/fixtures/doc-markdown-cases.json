@@ -547,6 +547,101 @@
           ]
         }
       }
+    },
+    {
+      "name": "nested checklist indents child list by two spaces",
+      "lossy": false,
+      "input": { "markdown": "- [ ] parent\n  - [x] child" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "taskList",
+              "content": [
+                {
+                  "type": "taskItem",
+                  "attrs": { "checked": false, "id": null },
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "parent" }] },
+                    {
+                      "type": "taskList",
+                      "content": [
+                        {
+                          "type": "taskItem",
+                          "attrs": { "checked": true, "id": null },
+                          "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "child" }] }]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "markdown": "- [ ] parent\n  - [x] child"
+      }
+    },
+    {
+      "name": "task item with two paragraphs stays loose with two-space continuation indent",
+      "lossy": false,
+      "input": { "markdown": "- [ ] First para\n\n  Second para\n\n- [x] Next task" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "taskList",
+              "content": [
+                {
+                  "type": "taskItem",
+                  "attrs": { "checked": false, "id": null },
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "First para" }] },
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Second para" }] }
+                  ]
+                },
+                {
+                  "type": "taskItem",
+                  "attrs": { "checked": true, "id": null },
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Next task" }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "markdown": "- [ ] First para\n\n  Second para\n\n- [x] Next task"
+      }
+    },
+    {
+      "name": "task item with code block and blockquote round-trips with two-space indent",
+      "lossy": false,
+      "input": { "markdown": "- [ ] Intro\n\n  ```rust\n  fn ok() {}\n  ```\n\n  > Quoted" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "taskList",
+              "content": [
+                {
+                  "type": "taskItem",
+                  "attrs": { "checked": false, "id": null },
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Intro" }] },
+                    { "type": "codeBlock", "attrs": { "language": "rust" }, "content": [{ "type": "text", "text": "fn ok() {}" }] },
+                    { "type": "blockquote", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Quoted" }] }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "markdown": "- [ ] Intro\n\n  ```rust\n  fn ok() {}\n  ```\n\n  > Quoted"
+      }
     }
   ]
 }
