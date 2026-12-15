@@ -150,7 +150,7 @@ achilles/
 │   ├── achilles-policy/            # Enterprise DLP PolicyGate implementation & Dynamic Watermark [W8]
 │   ├── achilles-mail/              # [Track E — Decoupled] MailTransport AWS SES (Jakarta/SG), mail-parser, BYOC/Stalwart
 │   ├── achilles-meetings/          # Room Signaling, MediaPlane (LiveKit/str0m), Calls, Recording -> blobs [W3]
-│   └── achilles-office/            # [Track O — Decoupled] IronCalc Sheets backend, Slides, .docx/.xlsx/.pptx I/O
+│   └── achilles-office/            # [W4] IronCalc Sheets backend, Slides, .docx/.xlsx/.pptx I/O (living embeds: Track O)
 │
 └── infra/
     ├── docker/                     # Minimal single-node Compose & Multi-node production Compose
@@ -290,14 +290,14 @@ Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**) dengan batas crate tanpa 
 
 ---
 
-### 4.6 Office Engines (`achilles-docs` [W4] & `achilles-office` [Track O])
+### 4.6 Office Engines (`achilles-docs` [W4] & `achilles-office` [W4])
 1. **Docs (`achilles-docs` — W4):**
-   - **Frontend:** Custom Block Editor di atas **Tiptap Core / ProseMirror (MIT)** + `Yjs`. Node kustom untuk *Slash Menu*, *Callout*, *Mermaid*, *Checklist (sync ke My Tasks via `TaskSource`)*, dan *Live Embed* (Base View / Sheets Chart saat W6/Track O aktif).
+   - **Frontend:** Custom Block Editor di atas **Tiptap Core / ProseMirror (MIT)** + `Yjs`. Node kustom untuk *Slash Menu*, *Callout*, *Mermaid*, *Checklist (sync ke My Tasks via `TaskSource`)*, dan *Live Embed* (Sheets Chart & Base View lewat Track O setelah W6).
    - **Backend (Rust):** `yrs` sync, komentar terikat *relative position* Yjs (tidak bergeser saat teks diedit), serta validasi skema dan konversi Markdown lewat `achilles-doc-codec` (crate Rust murni yang sama dikompilasi ke WebAssembly untuk browser); PDF lewat print stylesheet browser (`.docx` I/O di Track O).
-2. **Sheets (`achilles-office` — Track O, `IronCalc` Pure Rust + WASM):**
+2. **Sheets (`achilles-office` — W4, `IronCalc` Pure Rust + WASM):**
    - **Frontend:** Custom **HTML5 Canvas Grid** (virtualized untuk ratusan ribu sel tanpa lag DOM) berkomunikasi dengan **`IronCalc` yang dikompilasi ke WebAssembly (WASM)** di dalam **Web Worker** — sehingga recalculation formula berjalan lokal secepat native tanpa memblokir UI thread.
    - **Backend (Rust):** Menjalankan crate **`IronCalc`** yang sama untuk validasi server-side, kolaborasi *cell delta sync*, *import/export `.xlsx`*, dan pembacaan data oleh **AI Copilot** (sehingga hasil formula di frontend & backend 100% identik!).
-3. **Slides (`achilles-office` — Track O):**
+3. **Slides (`achilles-office` — W4):**
    - **Frontend:** Scene-graph slide berbasis JSON + `Yjs` dirender di Canvas/SVG (mendukung snap/alignment, master slide, presenter mode, dan *live widget* chart dari Sheets/Base).
    - **Backend (Rust):** Penyimpanan aset media, ekspor ke `.pptx` (OOXML zip generator di Rust) dan PDF.
 
@@ -461,7 +461,7 @@ Modul Email **tidak terikat pada nomor wave** dan sengaja di-hold sampai dibutuh
 | **ADR-001** | **Rust Modular Monolith** (bukan microservices sejak awal) | Sangat ringan (RAM kecil), mudah di-deploy untuk internal & self-host, zero network overhead antar modul, tapi tetap bisa dipecah per crate nanti. | Perlu disiplin batas crate (tidak boleh bypass domain trait / cross-table SQL). |
 | **ADR-002** | **PostgreSQL + `pgvector` + `SearchBackend` (`PG FTS` → `Tantivy`)** | W5 jalan tanpa infra search tambahan; W7 naik ke `Tantivy` + `pgvector` tanpa Elasticsearch/Qdrant terpisah dan tanpa duplikasi pipeline indexing. | Untuk skala sangat masif (>100M chunk), `SearchBackend` tetap dapat dipindah ke Quickwit/Qdrant. |
 | **ADR-003** | **Custom ReBAC Permission Engine (`achilles-perm`) dengan Interface Final di W1** | Satu sumber kebenaran ACL (`check` / `list_objects`) untuk seluruh modul & AI RAG tanpa sidecar eksternal; evaluator flat di W1 → hierarkis di W4 tanpa ubah caller. | Membutuhkan contract test & property testing ketat agar tidak ada bypass SQL JOIN maupun bug rekursi. |
-| **ADR-004** | **`IronCalc` (Rust + WASM)** untuk Sheets (*Track O*) | 100% native Rust, lisensi MIT/Apache-2.0, formula & `.xlsx` identik di browser (WASM) dan server (Rust). | Perlu membangun UI Canvas Grid React sendiri (namun memberi kontrol UX & performa penuh). |
+| **ADR-004** | **`IronCalc` (Rust + WASM)** untuk Sheets (*W4*) | 100% native Rust, lisensi MIT/Apache-2.0, formula & `.xlsx` identik di browser (WASM) dan server (Rust). | Perlu membangun UI Canvas Grid React sendiri (namun memberi kontrol UX & performa penuh). |
 | **ADR-005** | **Forms di atas Base (`achilles-base`) + Unified Automation & Approvals (`achilles-flow`) di W6** | Nol duplikasi penyimpanan dan nol duplikasi engine workflow; `achilles-tasks` dipisah sejak W5 sehingga satu crate hanya dimiliki satu wave. | Skema `achilles-base` dan kontrak `CardHandler` (W2) harus solid sebelum W6. |
 | **ADR-006** | **Trait `MediaPlane` untuk Meetings (W3, Decoupled)** | Mengisolasi kompleksitas WebRTC SFU agar tidak menahan Core Spine (mulai cepat dengan LiveKit Apache-2.0 atau pure-Rust `str0m`), sementara AI Minutes mengonsumsi `meeting.recording_ready` di W7. | Menambah 1 layer abstraksi tipis di `achilles-meetings`. |
 | **ADR-007** | **Custom Rust Chat Engine (Axum WS + Postgres `seq/resync`, Clean-Room ATM, No E2EE)** | Menghindari konflik lisensi AGPL/GPL & dual RBAC server chat pihak ketiga; `seq` monotonik + post-commit outbox menjamin reliabilitas; tanpa E2EE agar Search, AI RAG, DLP, dan Audit berfungsi penuh. | Fitur chat canggih (threads, reactions, cards) dibangun bertahap W1 → W2 menggunakan skema yang sudah disiapkan sejak W1. |
