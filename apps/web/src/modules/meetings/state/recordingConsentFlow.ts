@@ -264,13 +264,13 @@ export function resolveDetailFetchedStamp<T extends { id: string }>(
   epoch: number,
   meeting: T | undefined,
   propTracker: PropDetailTracker<T>
-): { atMs: number | null; seq: number | null } | null {
+): { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null } | null {
   if (!meeting) return null;
   const stamped = getDetailFetchedStamp(epoch, meeting.id);
   if (stamped) return stamped;
 
   const queryState = queryClient.getQueryState(meetingKeys.detail(epoch, meeting.id));
-  if (queryState && queryState.dataUpdatedAt > 0) return { atMs: queryState.dataUpdatedAt, seq: null };
+  if (queryState && queryState.dataUpdatedAt > 0) return { atMs: queryState.dataUpdatedAt, seq: null, fromFetchStart: false };
 
   const key = `${epoch}:${meeting.id}`;
   if (propTracker.key !== key) {
@@ -281,7 +281,7 @@ export function resolveDetailFetchedStamp<T extends { id: string }>(
   }
   if (propTracker.meeting !== meeting) {
     propTracker.meeting = meeting;
-    propTracker.stamp = { atMs: Date.now(), seq: nextRecordingClockSeq() };
+    propTracker.stamp = { atMs: Date.now(), seq: nextRecordingClockSeq(), fromFetchStart: false };
   }
   return propTracker.stamp;
 }

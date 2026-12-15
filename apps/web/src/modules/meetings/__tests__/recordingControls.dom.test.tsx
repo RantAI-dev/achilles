@@ -410,6 +410,7 @@ function effective(overrides: Partial<EffectiveActiveRecording>): EffectiveActiv
     status: 'recording',
     startedAt: new Date(Date.now() - 90_000).toISOString(),
     activeRecording: null,
+    finishing: false,
     ...overrides,
   };
 }

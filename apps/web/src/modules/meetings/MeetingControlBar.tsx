@@ -45,6 +45,8 @@ export interface MeetingControlBarProps {
   canRecord?: boolean;
   recordingActive?: boolean;
   recordingStatus?: 'starting' | 'recording' | 'stopping' | null;
+  /** True while the server has stopped the recording but the LiveKit flag still lags; replaces Start with a disabled Saving control. */
+  recordingFinishing?: boolean;
   recordingStarting?: boolean;
   recordingStopping?: boolean;
   onStartRecording?: () => void;
@@ -78,6 +80,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   canRecord = false,
   recordingActive = false,
   recordingStatus = null,
+  recordingFinishing = false,
   recordingStarting = false,
   recordingStopping = false,
   onStartRecording,
@@ -182,7 +185,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   // Recording capture is the host's alone, on a live non-call meeting. Starting needs the
   // capability; stopping stays available while active even if the capability turned off.
   const recordingGate = isHost && isConnected && meeting.status === 'live' && meeting.kind !== 'call';
-  const showStartRecording = recordingGate && !recordingActive && canRecord && Boolean(onStartRecording);
+  const showStartRecording = recordingGate && !recordingActive && !recordingFinishing && canRecord && Boolean(onStartRecording);
+  const showSavingRecording = recordingGate && !recordingActive && recordingFinishing && canRecord && Boolean(onStartRecording);
   const showStopRecording = recordingGate && recordingActive && Boolean(onStopRecording);
   const stopDisabled = recordingStopping || recordingStatus === 'stopping';
 
@@ -273,6 +277,9 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
                 onClick={onStartRecording}
               />
             )}
+            {showSavingRecording && (
+              <ControlButton icon={CircleDot} label="Saving recording…" aria-label="Saving recording…" disabled />
+            )}
             {showStopRecording && (
               <ControlButton
                 icon={Square}
@@ -313,6 +320,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onReact={(reaction) => void handleReact(reaction)}
             onStartRecording={showStartRecording ? onStartRecording : undefined}
             onStopRecording={showStopRecording ? onStopRecording : undefined}
+            recordingFinishing={showSavingRecording}
             recordingStopping={stopDisabled}
             recordingStarting={recordingStarting}
             view={view}
