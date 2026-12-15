@@ -31,6 +31,10 @@ services:
       retries: 30
 
   seaweedfs:
+    # Local mode only. lib.sh adds --profile seaweedfs unless staging.env sets an external
+    # ACHILLES_S3_ENDPOINT (docs/staging.md, "External S3 (Cloudflare R2)"); with the profile
+    # off, nothing waits on or starts SeaweedFS.
+    profiles: [seaweedfs]
     image: chrislusf/seaweedfs:3.97@sha256:bb05d66d2963b1cc48073190781c3dd29e2c4c88a2ae2986bf58e38c86d89c6e
     # Non-root; install.sh creates the data volume and the identities file owned by this uid.
     user: "${ACHILLES_SEAWEEDFS_UID:-10002}:${ACHILLES_SEAWEEDFS_UID:-10002}"
@@ -50,13 +54,14 @@ services:
       retries: 30
 
   seaweedfs-init:
+    profiles: [seaweedfs]
     image: curlimages/curl:8.23.0
     depends_on:
       seaweedfs:
         condition: service_healthy
     entrypoint: ["/bin/sh", "/usr/local/bin/init-s3.sh"]
     environment:
-      S3_ENDPOINT: http://seaweedfs:8333
+      S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
       ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
       ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
       ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID:?set in staging.env}
@@ -73,8 +78,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # required: false so external mode (seaweedfs profile off) starts the server without
+      # waiting on SeaweedFS; in local mode the server still waits for the bucket init.
       seaweedfs-init:
         condition: service_completed_successfully
+        required: false
     environment:
       ACHILLES_ENV: staging
       DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD}@postgres:5432/achilles
@@ -82,7 +90,9 @@ services:
       ACHILLES_COOKIE_SECURE: "true"
       # Caddy's static address (address plan below); no other X-Forwarded-For is trusted.
       ACHILLES_TRUSTED_PROXIES: 10.203.71.10/32
-      ACHILLES_S3_ENDPOINT: http://seaweedfs:8333
+      # Unset in staging.env means local SeaweedFS (the default); an external endpoint (R2)
+      # comes from staging.env and the seaweedfs profile above stays off.
+      ACHILLES_S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
       ACHILLES_S3_PUBLIC_ENDPOINT: ${ACHILLES_S3_PUBLIC_ENDPOINT:?set in staging.env}
       ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
       ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
@@ -225,6 +235,11 @@ services:
         condition: service_healthy
     environment:
       EGRESS_CONFIG_FILE: /etc/egress/egress.yaml
+      # The endpoint, bucket and region Egress writes to; install.sh renders the same
+      # values (and the keys) into egress.yaml, which is what the egress binary reads.
+      ACHILLES_S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
+      ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
+      ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
     volumes:
       - type: bind
         source: ${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/egress.yaml

@@ -63,6 +63,9 @@ stg_media_services_inspect() {
   if stg_egress_enabled; then
     extra+=(--profile egress)
   fi
+  if ! stg_external_s3_enabled; then
+    extra+=(--profile seaweedfs)
+  fi
 
   active_services="$(ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
     docker compose -p "$STG_PROJECT" -f "$tmp_compose" --project-directory "$STG_REPO/deploy/staging" \
