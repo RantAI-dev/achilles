@@ -39,6 +39,7 @@ import {
   nextRecordingClockSeq,
   reconcileActiveRecording,
   recordRecordingChange,
+  subscribeRecordingState,
   resetRecordingConsent,
 } from '../state/recordingState';
 
@@ -922,5 +923,23 @@ describe('recordingState LiveKit fallback vs newer server answers', () => {
         livekitRoseAtMs: 1000,
       })
     ).toMatchObject({ isActive: true, recordingId: 'rec-2', finishing: false });
+  });
+});
+
+describe('detail fetch stamps wake the REC mark', () => {
+  it('a finished fetch notifies, so an unchanged detail still clears a lingering REC on the next poll', () => {
+    let calls = 0;
+    const off = subscribeRecordingState(() => {
+      calls += 1;
+    });
+    try {
+      markDetailFetchStarted(0, 'm-poll');
+      const before = calls;
+      markDetailFetchSucceeded(0, 'm-poll');
+      expect(calls).toBe(before + 1);
+      expect(getDetailFetchedStamp(0, 'm-poll')?.fromFetchStart).toBe(true);
+    } finally {
+      off();
+    }
   });
 });

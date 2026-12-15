@@ -250,6 +250,10 @@ describe('host Record and Stop control (wide bar)', () => {
       expect(within(nonHost.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
       nonHost.view.unmount();
 
+      const attendeeSaving = renderBar({ isHost: false, recordingFinishing: true });
+      expect(within(attendeeSaving.barEl).queryByRole('button', { name: 'Saving recording…' })).toBeNull();
+      attendeeSaving.view.unmount();
+
       const call = renderBar({ meeting: makeMeeting({ kind: 'call' }), recordingActive: true, recordingStatus: 'recording' });
       expect(within(call.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
       expect(within(call.barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
