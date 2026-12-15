@@ -7,6 +7,8 @@
 mod create_ready;
 #[path = "postgres/egress_gc.rs"]
 mod egress_gc;
+#[path = "postgres/mime_guard.rs"]
+mod mime_guard;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/server_object.rs"]
@@ -1286,15 +1288,20 @@ async fn real_s3_complete_and_download_mints_public_url_with_response_overrides(
     );
 
     let (_, params) = parse_query_params(&dl.download.url);
+    // The bytes carry no preview type, so the download signs octet-stream, not text/plain.
     assert_eq!(
         params.get("response-content-type").map(String::as_str),
-        Some("text/plain")
+        Some("application/octet-stream")
     );
     assert_eq!(
         params
             .get("response-content-disposition")
             .map(String::as_str),
         Some(disposition.as_str())
+    );
+    assert_eq!(
+        params.get("response-cache-control").map(String::as_str),
+        Some("private, no-store")
     );
     assert_eq!(
         mock.requests().len(),
@@ -1479,7 +1486,7 @@ async fn complete_stores_the_sniffed_type_and_get_owned_is_owner_only() {
     let me = caller(org_id, owner, false);
 
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-    let pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
+    let unknown = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09";
     let created = f
         .service
         .create(&me, new_blob("photo.png", "image/png", png))
@@ -1499,12 +1506,12 @@ async fn complete_stores_the_sniffed_type_and_get_owned_is_owner_only() {
 
     let fake = f
         .service
-        .create(&me, new_blob("fake.png", "image/png", pdf))
+        .create(&me, new_blob("fake.png", "image/png", unknown))
         .await
         .unwrap();
     f.store.put(
         &staging_key(org_id, fake.blob.id),
-        pdf,
+        unknown,
         "image/png",
         "fake.png",
     );

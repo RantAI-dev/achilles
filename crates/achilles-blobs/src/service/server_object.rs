@@ -359,7 +359,16 @@ impl BlobService {
     ) -> Result<BlobDownload, BlobError> {
         let _ = downloader.org()?;
         let row = self.load_row(blob_org_id, blob_id).await?;
-        self.issue_download(downloader, row, disposition).await
+        self.issue_download_with_options(
+            downloader,
+            row,
+            DownloadOptions {
+                disposition,
+                use_detected_type: false,
+                share_link_id: None,
+            },
+        )
+        .await
     }
 }
 

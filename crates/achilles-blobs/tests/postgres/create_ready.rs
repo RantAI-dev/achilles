@@ -4,7 +4,7 @@
 
 use super::*;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
 
 async fn audit_count(f: &Fixture, id: Uuid) -> i64 {
     sqlx::query_scalar(

@@ -6,6 +6,7 @@ use super::*;
 impl BlobService {
     /// Stores `bytes` as a ready blob under `id`, for trusted server-side writes such as seed-dev.
     /// The declared type must match the type the bytes announce, or the call is `invalid_request`.
+    /// A raster image whose header is unreadable or over the embedded cap is refused as well.
     /// The bytes go to a new final key first. The row then goes in as `ready`, with the type the
     /// first bytes announce, owner and viewer tuples for `caller`, and a `blob.uploaded` audit row,
     /// all in one transaction. An existing ready blob with this id is returned without a write, and
@@ -41,7 +42,7 @@ impl BlobService {
             },
             self.config.max_size_bytes,
         )?;
-        let detected_type = sniff::detect(&bytes);
+        let detected_type = sniff::detect_file(&bytes);
         // The declared type must be the type the bytes announce, checked before anything is stored.
         if detected_type != Some(validated.content_type.as_str()) {
             return Err(BlobError::Invalid(vec![validation::field_error(
@@ -50,13 +51,23 @@ impl BlobService {
                 "Must match the file contents.",
             )]));
         }
+        if detected_type.is_some_and(|kind| kind.starts_with("image/"))
+            && !image_dims::within_cap(&bytes, image_dims::EMBEDDED_IMAGE_MAX_PX)
+        {
+            return Err(BlobError::Invalid(vec![validation::field_error(
+                "/bytes",
+                "invalid_format",
+                "Image is larger than 16384 x 16384 pixels or its header is unreadable.",
+            )]));
+        }
+        let storage_type = mime_policy::storage_content_type(&validated.content_type);
         let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
             .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
 
         let key = final_key(caller.org_id, id, Uuid::now_v7());
         match tokio::time::timeout(
             self.config.timeout,
-            self.store.put(&key, bytes, &validated.content_type),
+            self.store.put(&key, bytes, storage_type),
         )
         .await
         {
