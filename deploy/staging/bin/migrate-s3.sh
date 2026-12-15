@@ -106,6 +106,7 @@ set +e
 python3 - <<'PYEOF'
 import hashlib
 import hmac
+import http.client
 import os
 import ssl
 import sys
@@ -142,8 +143,9 @@ class Bucket:
             p += "/" + urllib.parse.quote(key, safe="/")
         return p
 
-    def request(self, method, key=None, query=None, body_path=None,
-                payload_hash=None, content_type=None, content_length=None):
+    def signed(self, method, key=None, query=None, payload_hash=None,
+               content_type=None, content_length=None):
+        """Returns (target, headers): the signed path+query and request headers."""
         now = datetime.now(timezone.utc)
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
@@ -194,22 +196,50 @@ class Bucket:
             f"AWS4-HMAC-SHA256 Credential={self.access_key}/{scope}, "
             f"SignedHeaders={signed_headers}, Signature={signature}"
         )
-        url = f"{self.scheme}://{self.host}{path}"
+        target = path
         if canonical_query:
-            url += "?" + canonical_query
-        req = urllib.request.Request(url, method=method)
-        req.add_header("Authorization", authorization)
-        req.add_header("X-Amz-Date", amz_date)
-        req.add_header("X-Amz-Content-Sha256", payload_hash)
+            target += "?" + canonical_query
+        headers = {
+            "Authorization": authorization,
+            "X-Amz-Date": amz_date,
+            "X-Amz-Content-Sha256": payload_hash,
+        }
         if content_type:
-            req.add_header("Content-Type", content_type)
+            headers["Content-Type"] = content_type
         if content_length is not None:
-            req.add_header("Content-Length", str(content_length))
-        data = None
-        if body_path is not None:
-            data = open(body_path, "rb")
-            req.data = data
-        return req, data
+            headers["Content-Length"] = str(content_length)
+        return target, headers
+
+    def request(self, method, key=None, query=None, payload_hash=None):
+        target, headers = self.signed(method, key=key, query=query,
+                                      payload_hash=payload_hash)
+        req = urllib.request.Request(
+            f"{self.scheme}://{self.host}{target}", method=method)
+        for name, value in headers.items():
+            req.add_header(name, value)
+        return req
+
+    def put_file(self, key, body_path, payload_hash, content_type, total):
+        # http.client streams the file with the signed Content-Length; urllib sends a
+        # file body without one (chunked), which SeaweedFS and R2 do not accept here.
+        target, headers = self.signed(
+            "PUT", key=key, payload_hash=payload_hash,
+            content_type=content_type, content_length=total)
+        parts = urllib.parse.urlsplit(f"{self.scheme}://{self.host}")
+        if self.scheme == "https":
+            conn = http.client.HTTPSConnection(
+                parts.hostname, parts.port, context=self.context)
+        else:
+            conn = http.client.HTTPConnection(parts.hostname, parts.port)
+        try:
+            with open(body_path, "rb") as fh:
+                conn.request("PUT", target, body=fh, headers=headers,
+                             encode_chunked=False)
+                resp = conn.getresponse()
+                resp.read()
+                return resp.status
+        finally:
+            conn.close()
 
     def open(self, req):
         return urllib.request.urlopen(req, context=self.context)
@@ -232,7 +262,7 @@ def list_objects(src):
         query = {"list-type": "2"}
         if token:
             query["continuation-token"] = token
-        req, _ = src.request("GET", query=query, payload_hash=empty_hash())
+        req = src.request("GET", query=query, payload_hash=empty_hash())
         with src.open(req) as resp:
             root = ET.fromstring(resp.read())
         for item in root.iter(S3_NS + "Contents"):
@@ -250,7 +280,7 @@ def list_objects(src):
 
 
 def head_size(bucket, key):
-    req, _ = bucket.request("HEAD", key=key, payload_hash=empty_hash())
+    req = bucket.request("HEAD", key=key, payload_hash=empty_hash())
     status, headers = bucket.status_of(req)
     if status != 200:
         return None
@@ -259,7 +289,7 @@ def head_size(bucket, key):
 
 
 def copy_object(src, dest, key, size):
-    req, _ = src.request("GET", key=key, payload_hash=empty_hash())
+    req = src.request("GET", key=key, payload_hash=empty_hash())
     tmp = tempfile.NamedTemporaryFile(delete=False)
     content_type = "application/octet-stream"
     digest = hashlib.sha256()
@@ -278,18 +308,9 @@ def copy_object(src, dest, key, size):
         if total != size:
             raise RuntimeError(f"size mismatch (HTTP, {total} != {size})")
         payload_hash = digest.hexdigest()
-        req, fileobj = dest.request(
-            "PUT", key=key, body_path=tmp.name, payload_hash=payload_hash,
-            content_type=content_type, content_length=total)
-        try:
-            resp = dest.open(req)
-            with resp:
-                if resp.status not in (200, 201, 204):
-                    raise RuntimeError(f"HTTP {resp.status}")
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"HTTP {exc.code}")
-        finally:
-            fileobj.close()
+        status = dest.put_file(key, tmp.name, payload_hash, content_type, total)
+        if status not in (200, 201, 204):
+            raise RuntimeError(f"HTTP {status}")
         if head_size(dest, key) != total:
             raise RuntimeError("destination size mismatch after PUT")
     finally:
