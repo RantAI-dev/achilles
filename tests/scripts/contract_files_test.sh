@@ -96,17 +96,31 @@ fake_server() {
 started=()
 stop_started() { local p; for p in "${started[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; }
 trap 'stop_started; rm -rf "$work"' EXIT
+# The impostor prints its port only after Bun.serve has bound it, so a printed port means the port is held.
+# On a loaded machine bun can take seconds to start, so wait up to 30 s. Without a port the taken-port
+# checks are skipped: they would run against a free port and pass or fail by accident.
 bun -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("impostor") }); console.log(s.port);' \
   >"$work/impostor.port" 2>&1 &
-started+=($!)
-for _ in $(seq 50); do [ -s "$work/impostor.port" ] && break; sleep 0.1; done
-taken="$(head -n 1 "$work/impostor.port")"
-pid=""; port=""; base=""
-contract_start_server "$work/server.log" fake_server "$taken" >"$work/start.out" 2>&1; rc=$?
-[ -n "$pid" ] && started+=("$pid")
-check "taken port: start fails" 1 "$rc"
-check "taken port: says the server exited" 1 "$(grep -c "exited before it proved it owns port $taken" "$work/start.out")"
-check "taken port: shows the bind error" 1 "$(grep -c 'failed to bind listener' "$work/start.out")"
+impostor=$!
+started+=("$impostor")
+taken=""
+for _ in $(seq 300); do
+  taken="$(grep -Ex '[0-9]+' "$work/impostor.port" 2>/dev/null | head -n 1)"
+  [ -n "$taken" ] && break
+  kill -0 "$impostor" 2>/dev/null || break
+  sleep 0.1
+done
+if [ -z "$taken" ]; then
+  echo "FAIL [taken port] impostor server did not start within 30 s; its output: $(tr '\n' ' ' <"$work/impostor.port")"
+  failures=$((failures + 1))
+else
+  pid=""; port=""; base=""
+  contract_start_server "$work/server.log" fake_server "$taken" >"$work/start.out" 2>&1; rc=$?
+  [ -n "$pid" ] && started+=("$pid")
+  check "taken port: start fails" 1 "$rc"
+  check "taken port: says the server exited" 1 "$(grep -c "exited before it proved it owns port $taken" "$work/start.out")"
+  check "taken port: shows the bind error" 1 "$(grep -c 'failed to bind listener' "$work/start.out")"
+fi
 
 pid=""; port=""; base=""
 contract_start_server "$work/server.log" fake_server >"$work/start.out" 2>&1; rc=$?
