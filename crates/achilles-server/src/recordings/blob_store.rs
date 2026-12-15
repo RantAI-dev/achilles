@@ -104,6 +104,7 @@ fn map_blob_error(err: BlobError) -> RecordingStoreError {
         BlobError::Conflict
         | BlobError::Denied
         | BlobError::StorageLimitReached
+        | BlobError::RateLimited { .. }
         | BlobError::Upstream(_)
         | BlobError::Timeout
         | BlobError::Internal(_) => RecordingStoreError::Unavailable(err.to_string()),
@@ -137,6 +138,9 @@ mod tests {
         for transient in [
             BlobError::Conflict,
             BlobError::Denied,
+            BlobError::RateLimited {
+                retry_after_seconds: 30,
+            },
             BlobError::Upstream("s3 503".to_owned()),
             BlobError::Timeout,
             BlobError::Internal("db".to_owned()),
