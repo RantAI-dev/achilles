@@ -2,14 +2,21 @@
 # Switches staging.env to an external S3 endpoint (Cloudflare R2) using a root-only keys
 # file. The keys file is never copied into staging.env's siblings, never printed, and the
 # switch is idempotent: running it again with the same keys leaves one line per name.
-# Before the first switch, keep a dated root-only backup of staging.env next to it.
+# Takes the staging lock and writes staging.env in one atomic pass (one temp file, one mv),
+# so a deploy rolling at the same moment cannot read a half-switched env file.
+#
+# The first switch (staging.env not yet external) keeps a root-only pre-switch copy at
+# staging.env.pre-external beside the env file; that copy is never overwritten, and it is
+# what "Go back to SeaweedFS" in docs/staging.md restores. The endpoint has no default:
+# R2_S3_ENDPOINT (and optionally R2_S3_PUBLIC_ENDPOINT, R2_S3_BUCKET, R2_S3_REGION) come
+# from the caller's environment.
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 usage() {
   cat >&2 <<'EOF'
-usage: use-external-s3.sh <keys-file>
+usage: R2_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com use-external-s3.sh <keys-file>
   keys-file  root-only file with R2_ACCESS_KEY_ID=... and R2_SECRET_ACCESS_KEY=... lines
 EOF
 }
@@ -28,6 +35,8 @@ case "$keys_file" in -h|--help) usage; exit 0 ;; esac
 if [ "$(id -u)" -ne 0 ] && [ "$STG_ETC" = "/etc/achilles-staging" ]; then
   stg_die "use-external-s3.sh must run as root (it writes $STG_ENV_FILE)"
 fi
+
+stg_lock
 
 # A keys file anyone local can read would leak the bucket keys;
 # require owner-only permission bits when stat can answer.
@@ -53,57 +62,82 @@ r2_secret="$(key_get R2_SECRET_ACCESS_KEY)"
 [ -n "$r2_key_id" ] || stg_die "R2_ACCESS_KEY_ID is missing in $keys_file"
 [ -n "$r2_secret" ] || stg_die "R2_SECRET_ACCESS_KEY is missing in $keys_file"
 
-endpoint="${R2_S3_ENDPOINT:-https://d115d6185074ecbb7c6c07aaefa1fec4.r2.cloudflarestorage.com}"
+endpoint="${R2_S3_ENDPOINT:-}"
+[ -n "$endpoint" ] \
+  || stg_die "R2_S3_ENDPOINT is required in the environment (for example https://<account-id>.r2.cloudflarestorage.com); there is no default endpoint"
 public_endpoint="${R2_S3_PUBLIC_ENDPOINT:-$endpoint}"
 bucket="${R2_S3_BUCKET:-achilles}"
 region="${R2_S3_REGION:-auto}"
+while [ "${endpoint%/}" != "$endpoint" ]; do endpoint="${endpoint%/}"; done
+while [ "${public_endpoint%/}" != "$public_endpoint" ]; do public_endpoint="${public_endpoint%/}"; done
 
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-backup_file="${STG_ENV_FILE}.bak-${stamp}"
-(
-  umask 077
-  cp "$STG_ENV_FILE" "$backup_file"
-  chmod 600 "$backup_file"
-  [ "$(id -u)" -eq 0 ] && chown root:root "$backup_file" || true
-)
-stg_log "backed up $STG_ENV_FILE to $backup_file (600)"
-
-# Upsert each name through awk with the values in the environment (never on awk's argv,
-# where any local user could read them from /proc). The first line of a name is replaced
-# and later duplicates dropped, so a re-run is idempotent.
-upsert_env() {
-  local tmp="$STG_ENV_FILE.tmp"
+# Keep the pre-switch env exactly once: only the first switch (not already external) takes
+# the copy, and an existing copy is never overwritten, so going back stays possible.
+pre_external_file="${STG_ENV_FILE}.pre-external"
+if stg_external_s3_enabled; then
+  stg_log "staging.env already points at external S3; keeping $pre_external_file as it is"
+elif [ -e "$pre_external_file" ]; then
+  stg_log "keeping existing $pre_external_file (never overwritten)"
+else
   (
     umask 077
-    UPSERT_NAME="$1" UPSERT_VALUE="$2" awk '
-      BEGIN { name = ENVIRON["UPSERT_NAME"]; value = ENVIRON["UPSERT_VALUE"]; done = 0; prefix = name "=" }
-      index($0, prefix) == 1 {
-        if (!done) { print name "=" value; done = 1 }
-        next
-      }
-      { print }
-      END { if (!done) print name "=" value }
-    ' "$STG_ENV_FILE" >"$tmp"
-    chmod 600 "$tmp"
-    [ "$(id -u)" -eq 0 ] && chown root:root "$tmp" || true
-    mv -f "$tmp" "$STG_ENV_FILE"
+    cp "$STG_ENV_FILE" "$pre_external_file"
+    chmod 600 "$pre_external_file"
+    [ "$(id -u)" -eq 0 ] && chown root:root "$pre_external_file" || true
   )
-}
-
-upsert_env ACHILLES_S3_ENDPOINT "$endpoint"
-upsert_env ACHILLES_S3_PUBLIC_ENDPOINT "$public_endpoint"
-upsert_env ACHILLES_S3_BUCKET "$bucket"
-upsert_env ACHILLES_S3_REGION "$region"
-upsert_env ACHILLES_S3_ACCESS_KEY_ID "$r2_key_id"
-upsert_env ACHILLES_S3_SECRET_ACCESS_KEY "$r2_secret"
-
-# Egress has no scoped identity on R2, so when Egress keys already exist in staging.env
-# (or Egress is on) point them at the same key pair; install.sh defaults them the same way
-# for a file that has no Egress lines yet.
-if stg_egress_enabled || grep -q '^ACHILLES_EGRESS_S3_ACCESS_KEY_ID=' "$STG_ENV_FILE"; then
-  upsert_env ACHILLES_EGRESS_S3_ACCESS_KEY_ID "$r2_key_id"
-  upsert_env ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY "$r2_secret"
+  stg_log "backed up $STG_ENV_FILE to $pre_external_file (600); restore it to go back to SeaweedFS"
 fi
 
+# Egress has no scoped identity on R2, so when Egress is on (or its keys already exist in
+# staging.env) point them at the same key pair in the same pass; install.sh defaults them
+# the same way for a file that has no Egress lines yet.
+update_egress=0
+if stg_egress_enabled || grep -q '^ACHILLES_EGRESS_S3_ACCESS_KEY_ID=' "$STG_ENV_FILE"; then
+  update_egress=1
+fi
+
+# One awk pass writes every value (through the environment, never awk's argv, where any
+# local user could read them from /proc) into one temp file, then a single mv switches
+# staging.env. The first line of a name is replaced and later duplicates dropped.
+tmp_file="$STG_ENV_FILE.tmp"
+(
+  umask 077
+  V_ENDPOINT="$endpoint" V_PUBLIC="$public_endpoint" V_BUCKET="$bucket" \
+  V_REGION="$region" V_KEY="$r2_key_id" V_SECRET="$r2_secret" \
+  UPDATE_EGRESS="$update_egress" \
+  awk '
+    BEGIN {
+      n = 6
+      names[1] = "ACHILLES_S3_ENDPOINT";             vals[1] = ENVIRON["V_ENDPOINT"]
+      names[2] = "ACHILLES_S3_PUBLIC_ENDPOINT";      vals[2] = ENVIRON["V_PUBLIC"]
+      names[3] = "ACHILLES_S3_BUCKET";               vals[3] = ENVIRON["V_BUCKET"]
+      names[4] = "ACHILLES_S3_REGION";               vals[4] = ENVIRON["V_REGION"]
+      names[5] = "ACHILLES_S3_ACCESS_KEY_ID";        vals[5] = ENVIRON["V_KEY"]
+      names[6] = "ACHILLES_S3_SECRET_ACCESS_KEY";    vals[6] = ENVIRON["V_SECRET"]
+      if (ENVIRON["UPDATE_EGRESS"] == "1") {
+        n = 8
+        names[7] = "ACHILLES_EGRESS_S3_ACCESS_KEY_ID";     vals[7] = ENVIRON["V_KEY"]
+        names[8] = "ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY"; vals[8] = ENVIRON["V_SECRET"]
+      }
+      for (i = 1; i <= n; i++) prefix[i] = names[i] "="
+    }
+    {
+      replaced = 0
+      for (i = 1; i <= n; i++) {
+        if (index($0, prefix[i]) == 1) {
+          if (!seen[i]) { print names[i] "=" vals[i]; seen[i] = 1 }
+          replaced = 1
+          break
+        }
+      }
+      if (!replaced) print
+    }
+    END { for (i = 1; i <= n; i++) if (!seen[i]) print names[i] "=" vals[i] }
+  ' "$STG_ENV_FILE" >"$tmp_file"
+  chmod 600 "$tmp_file"
+  [ "$(id -u)" -eq 0 ] && chown root:root "$tmp_file" || true
+  mv -f "$tmp_file" "$STG_ENV_FILE"
+)
+
 stg_log "external S3 configured in $STG_ENV_FILE (endpoint, public endpoint, bucket, region, key pair)"
-stg_log "next: set the bucket CORS in the Cloudflare dashboard, run migrate-s3.sh if objects remain on SeaweedFS, then install.sh and smoke-s3.sh (docs/staging.md, External S3 (Cloudflare R2))"
+stg_log "next: run install.sh, then deploy.sh --reconcile, verify ACHILLES_S3_ENDPOINT on the server (and egress) containers, start achilles-staging-deploy.timer, then smoke-s3.sh (docs/staging.md, External S3 (Cloudflare R2))"
