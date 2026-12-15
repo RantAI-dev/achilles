@@ -168,7 +168,7 @@ app_port="${app_port:-8443}"
 [ -n "$staging_host" ] || stg_die "ACHILLES_STAGING_HOST is not set in $STG_ENV_FILE"
 max_wait="$(env_val ACHILLES_MEDIA_WAIT_MINUTES)"
 max_wait="${max_wait:-120}"
-[[ "$max_wait" =~ ^[0-9]+$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $max_wait"
+[[ "$max_wait" =~ ^(0|[1-9][0-9]{0,5})$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $max_wait"
 
 stg_log "checking $STG_SERVER_IMAGE:$STG_MOVING_TAG"
 if ! docker pull "$STG_SERVER_IMAGE:$STG_MOVING_TAG" >/dev/null; then
@@ -182,11 +182,13 @@ current_sha="$(stg_state_get current-sha)"
 failed_sha="$(stg_state_get failed-sha)"
 
 if [ -n "$current_sha" ] && [ "$target_sha" = "$current_sha" ]; then
+  stg_media_wait_clear
   stg_log "already at $current_sha"
   exit 0
 fi
 
 if [ -n "$failed_sha" ] && [ "$target_sha" = "$failed_sha" ]; then
+  stg_media_wait_clear
   stg_log "skipping failed sha $failed_sha (run deploy.sh --retry to clear)"
   exit 0
 fi
@@ -204,6 +206,7 @@ git -C "$STG_REPO" cat-file -e "${target_sha}^{commit}" 2>/dev/null || stg_die "
 
 if [ -n "$current_sha" ]; then
   if git -C "$STG_REPO" merge-base --is-ancestor "$target_sha" "$current_sha"; then
+    stg_media_wait_clear
     stg_log "refusing backward move: $target_sha is an ancestor of $current_sha"
     exit 0
   fi
@@ -230,8 +233,8 @@ if [ -n "$current_sha" ]; then
           start_epoch="$now_epoch"
           stg_state_set media-wait-since "$start_epoch $current_sha"
         fi
-        elapsed_sec=$((now_epoch - start_epoch))
-        if [ "$elapsed_sec" -lt $((max_wait * 60)) ]; then
+        elapsed_sec=$((10#$now_epoch - 10#$start_epoch))
+        if [ "$elapsed_sec" -lt $((10#$max_wait * 60)) ]; then
           elapsed_min=$((elapsed_sec / 60))
           changing_line="$(printf '%s' "$changing" | tr '\n' ' ' | sed 's/ *$//')"
           stg_log "deferring $target_sha: $changing_line would restart; $sessions live media sessions; waited $elapsed_min of $max_wait min"

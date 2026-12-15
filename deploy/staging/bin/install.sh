@@ -80,7 +80,7 @@ if [ -f "$STG_ENV_FILE" ]; then
   done
   wait_min="$(env_get ACHILLES_MEDIA_WAIT_MINUTES)"
   if [ -n "$wait_min" ]; then
-    [[ "$wait_min" =~ ^[0-9]+$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $wait_min"
+    [[ "$wait_min" =~ ^(0|[1-9][0-9]{0,5})$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $wait_min"
   fi
 fi
 
