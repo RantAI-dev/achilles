@@ -200,13 +200,21 @@ fn apply_revalidation_result(
                 }
                 senders
             };
-            // Send outside the lock: a watch send waits while a receiver holds a Ref.
-            for sender in &senders {
-                sender.send_replace(fresh.clone());
-            }
+            // On the blocking pool: a watch send waits while a receiver holds a Ref, and one careless
+            // consumer must not hold up this loop for every other session.
+            tokio::task::spawn_blocking(move || {
+                for sender in &senders {
+                    sender.send_replace(fresh.clone());
+                }
+            });
         }
         Err(SessionCheckError::Inactive) => {
-            registry.disconnect_session(session_id);
+            let senders = registry.mark_disconnected(|sock| sock.session_id == session_id);
+            tokio::task::spawn_blocking(move || {
+                for sender in &senders {
+                    let _ = sender.send(true);
+                }
+            });
         }
         Err(SessionCheckError::Unavailable) => {
             tracing::warn!(
