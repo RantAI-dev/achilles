@@ -23,6 +23,7 @@ import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import { setActiveMeetingId } from '../state/meetingsNav';
 import {
   formatRecordingStartError,
+  recordRecordingChange,
   resetRecordingConsent,
   type EffectiveActiveRecording,
 } from '../state/recordingState';
@@ -617,6 +618,71 @@ describe('refused start and unexpected end toasts', () => {
     await receive(failedFrame('ev-3', 'rec-max', 'max_duration', '2026-12-14T11:05:00.000Z', '2026-12-14T10:05:00.000Z'));
     await waitFor(() => expect(notices).toHaveLength(2));
     expect(notices[1]).toContain('maximum recording duration');
+
+    resetRecordingConsent();
+    fakeWs.ws.disconnect();
+  }, 15000);
+});
+
+describe('REC mark after stop while the LiveKit flag lags', () => {
+  it('hides the mark on a terminal frame even though the snapshot still says isRecording', async () => {
+    resetRecordingConsent();
+    const transport: Transport = {
+      async request() {
+        throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+      },
+    };
+    const fakeWs = createFakeBrowserWs();
+    const runtime: RuntimeHandle = {
+      ws: fakeWs.ws,
+      router: {
+        auth: transport,
+        forFeature: () => transport,
+        external: () => async () => new Response(new Uint8Array([1]), { status: 200 }),
+      },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // Stable identities: the probe re-renders from recording-state notifications only,
+    // so the detail-fetch stamp stays unset and only the terminal frame can hide the mark.
+    const meeting = makeMeeting();
+    const snapshot: MediaSessionSnapshot = { ...makeSnapshot(), isRecording: true };
+
+    function Probe() {
+      const recording = useMeetingRecording({ meeting, snapshot, isHost: true });
+      return <RecordingIndicator recording={recording.effectiveRecording} />;
+    }
+
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <Probe />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    // The LiveKit fallback shows the mark before any server entry exists.
+    expect(screen.getByLabelText('Recording in progress')).toBeTruthy();
+
+    act(() => {
+      recordRecordingChange(0, {
+        meetingId: 'meeting-1',
+        recordingId: 'rec-1',
+        sessionNumber: 1,
+        status: 'processing',
+        startedBy: ALEX_ID,
+        startedAt: T1,
+        endedAt: '2026-12-14T10:01:00.000Z',
+        endReason: 'host_stopped',
+        updatedAt: '2026-12-14T10:01:00.000Z',
+      });
+    });
+
+    await waitFor(() => expect(screen.queryByLabelText('Recording in progress')).toBeNull());
+    expect(screen.queryByLabelText('Recording stopping')).toBeNull();
 
     resetRecordingConsent();
     fakeWs.ws.disconnect();
