@@ -132,9 +132,11 @@ impl BlobQuotaGuard for RecordingGuard {
     }
 }
 
+type ScanCall = (Uuid, Uuid, String, Option<String>);
+
 #[derive(Clone, Default)]
 struct RecordingScan {
-    calls: Arc<Mutex<Vec<(Uuid, Uuid, String, Option<String>)>>>,
+    calls: Arc<Mutex<Vec<ScanCall>>>,
     fail: bool,
 }
 
