@@ -308,6 +308,45 @@ describeContract("calendar.recurrence", (target) => {
     expect(all.conflicts.map((c) => c.startAt)).toEqual(["2027-01-11T03:30:00.000Z", "2027-01-25T03:30:00.000Z"]);
   });
 
+  test("rooms: availability without rrule adds no tail dates for a caller who does not organize the series", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const master = await createEvent(org.member, { title: "Platform standup", ...weekly() });
+    await createEvent(org.admin, { title: "Board meeting", roomId: room.id, ...timed("2027-01-25T10:30:00", 30) });
+    // A free Monday slot, so only a tail of the series could clash, on Jan 25.
+    const body = { roomId: room.id, ...slotOf(timed("2027-01-18T15:00:00", 30)), excludeEventId: master.id, editScope: "all" };
+
+    for (const scoped of [body, { ...body, editScope: "following", instanceStart: K[2] }]) {
+      const asOther = await json<RoomAvailability>(await call(org.admin, "POST", "/v1/calendar/rooms/availability", scoped), 200);
+      expect(asOther).toEqual({ roomId: room.id, isAvailable: true, conflicts: [] });
+    }
+    // The organizer's check of the same body lists the Jan 25 clash, so the empty result above comes from the organizer rule.
+    const asOrganizer = await json<RoomAvailability>(await call(org.member, "POST", "/v1/calendar/rooms/availability", body), 200);
+    expect(asOrganizer.conflicts.map((c) => c.startAt)).toEqual(["2027-01-25T03:30:00.000Z"]);
+  });
+
+  test("rooms: availability without rrule adds no tail dates for a series of another org", async () => {
+    const org = await orgWithRoles(target());
+    const other = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    await createEvent(org.admin, { title: "Board meeting", roomId: room.id, ...timed("2027-01-25T10:30:00", 30) });
+    const foreign = await createEvent(other.member, { title: "Platform standup", ...weekly() });
+    const own = await createEvent(org.member, { title: "Platform standup", ...weekly() });
+    const body = { roomId: room.id, ...slotOf(timed("2027-01-18T15:00:00", 30)), editScope: "all" };
+
+    const asForeign = await json<RoomAvailability>(
+      await call(org.member, "POST", "/v1/calendar/rooms/availability", { ...body, excludeEventId: foreign.id }),
+      200,
+    );
+    expect(asForeign).toEqual({ roomId: room.id, isAvailable: true, conflicts: [] });
+    // The same body with the caller's own series lists the Jan 25 clash.
+    const asOwn = await json<RoomAvailability>(
+      await call(org.member, "POST", "/v1/calendar/rooms/availability", { ...body, excludeEventId: own.id }),
+      200,
+    );
+    expect(asOwn.conflicts.map((c) => c.startAt)).toEqual(["2027-01-25T03:30:00.000Z"]);
+  });
+
   test("free/busy: a teammate sees expanded occurrences as busy rows, without cancelled or free ones", async () => {
     const org = await orgWithRoles(target());
     const teammate = await person(target(), "member", org.orgId);
