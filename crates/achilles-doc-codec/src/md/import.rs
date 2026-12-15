@@ -7,23 +7,24 @@ use std::collections::BTreeMap;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use super::import_blocks::{
-    alignment_name, build_list_blocks, heading_level, strip_link_dest_controls,
+    alignment_name, build_list_blocks, finalize_paragraph_node, heading_level, marks_to_pm,
+    promotion_image_node, resolve_inline, strip_link_dest_controls, text_pnode,
 };
 use serde_json::Value;
 
 use crate::sanitize::empty_paragraph;
 use crate::url::{is_language_tag, parse_blob_ref, validate_url};
 use crate::validate::{normalize_doc, validate_doc};
-use crate::{CodecError, MAX_IMPORT_BYTES, PmMark, PmNode, Violation, ViolationKind, Violations};
+use crate::{CodecError, MAX_IMPORT_BYTES, PmNode, Violation, ViolationKind, Violations};
 
 #[derive(Debug, Clone)]
-enum ActiveMark {
+pub(crate) enum ActiveMark {
     Simple(String),
     Link { href: String, title: Option<String> },
 }
 
 impl ActiveMark {
-    fn kind(&self) -> &str {
+    pub(crate) fn kind(&self) -> &str {
         match self {
             ActiveMark::Simple(kind) => kind,
             ActiveMark::Link { .. } => "link",
@@ -32,7 +33,7 @@ impl ActiveMark {
 }
 
 #[derive(Debug)]
-enum InlineItem {
+pub(crate) enum InlineItem {
     Node(PmNode),
     Img {
         src: String,
@@ -119,50 +120,6 @@ fn schema_err(kind: ViolationKind) -> CodecError {
         path: Vec::new(),
         kind,
     }]))
-}
-
-fn text_pnode(text: &str, marks: Vec<PmMark>) -> PmNode {
-    PmNode {
-        kind: "text".to_string(),
-        attrs: BTreeMap::new(),
-        content: Vec::new(),
-        text: Some(text.to_string()),
-        marks,
-    }
-}
-
-fn simple_pm(kind: &str) -> PmMark {
-    PmMark {
-        kind: kind.to_string(),
-        attrs: BTreeMap::new(),
-    }
-}
-
-fn link_pm(href: &str, title: Option<&str>) -> PmMark {
-    let mut attrs = BTreeMap::new();
-    attrs.insert("href".to_string(), Value::String(href.to_string()));
-    if let Some(title) = title
-        && !title.is_empty()
-    {
-        attrs.insert("title".to_string(), Value::String(title.to_string()));
-    }
-    PmMark {
-        kind: "link".to_string(),
-        attrs,
-    }
-}
-
-fn marks_to_pm(marks: &[ActiveMark], code: bool) -> Vec<PmMark> {
-    if code || marks.iter().any(|m| m.kind() == "code") {
-        return vec![simple_pm("code")];
-    }
-    marks
-        .iter()
-        .map(|mark| match mark {
-            ActiveMark::Simple(kind) => simple_pm(kind),
-            ActiveMark::Link { href, title } => link_pm(href, title.as_deref()),
-        })
-        .collect()
 }
 
 impl Builder {
@@ -323,80 +280,6 @@ impl Builder {
             marks: Vec::new(),
         }));
         Ok(())
-    }
-}
-
-fn downgrade_image(src: &str, alt: &str, title: Option<&str>, marks: &[ActiveMark]) -> PmNode {
-    let label = if alt.is_empty() {
-        src.to_string()
-    } else {
-        alt.to_string()
-    };
-    let mut pm_marks = marks_to_pm(marks, false);
-    let has_link = pm_marks.iter().any(|m| m.kind == "link");
-    let has_code = pm_marks.iter().any(|m| m.kind == "code");
-    if !has_link && !has_code && validate_url(src).is_ok() {
-        pm_marks.push(link_pm(src, title));
-    }
-    text_pnode(&label, pm_marks)
-}
-
-fn promotion_image_node(src: &str, alt: &str, title: Option<&str>) -> PmNode {
-    let mut attrs = BTreeMap::new();
-    attrs.insert("src".to_string(), Value::String(src.to_string()));
-    if alt.is_empty() {
-        attrs.insert("alt".to_string(), Value::Null);
-    } else {
-        attrs.insert("alt".to_string(), Value::String(alt.to_string()));
-    }
-    match title {
-        Some(title) if !title.is_empty() => {
-            attrs.insert("title".to_string(), Value::String(title.to_string()));
-        }
-        _ => {
-            attrs.insert("title".to_string(), Value::Null);
-        }
-    }
-    PmNode {
-        kind: "image".to_string(),
-        attrs,
-        content: Vec::new(),
-        text: None,
-        marks: Vec::new(),
-    }
-}
-
-fn resolve_inline(items: Vec<InlineItem>) -> Vec<PmNode> {
-    let mut out: Vec<PmNode> = Vec::new();
-    for item in items {
-        match item {
-            InlineItem::Node(node) => out.push(node),
-            InlineItem::Img {
-                src,
-                alt,
-                title,
-                marks,
-            } => out.push(downgrade_image(&src, &alt, title.as_deref(), &marks)),
-        }
-    }
-    out
-}
-
-fn finalize_paragraph_node(items: Vec<InlineItem>) -> PmNode {
-    if items.len() == 1
-        && let Some(InlineItem::Img {
-            src, alt, title, ..
-        }) = items.first()
-        && parse_blob_ref(src).is_some()
-    {
-        return promotion_image_node(src, alt, title.as_deref());
-    }
-    PmNode {
-        kind: "paragraph".to_string(),
-        attrs: BTreeMap::new(),
-        content: resolve_inline(items),
-        text: None,
-        marks: Vec::new(),
     }
 }
 
@@ -903,16 +786,44 @@ pub fn markdown_to_pm(md: &str) -> Result<PmNode, CodecError> {
     }
     let schema = load_schema()?;
     let limits = &schema.limits;
-    // A line of nothing but repeated list markers (`- - - ...`) is a
-    // thematic break to the parser, but the plan treats deep marker
-    // repetition as adversarial nesting and aborts past maxDepth.
+    // Pathological space-separated marker lines (`- - - ...`) are
+    // adversarial nesting to the parser, so abort past 128 markers
+    // before parsing. Shorter runs are thematic breaks or lists the
+    // block stack bounds; fenced and indented code are exempt.
+    let mut fence: Option<(char, usize)> = None;
     for line in md.lines() {
+        if let Some((fence_char, fence_len)) = fence {
+            let trimmed = line.trim_start();
+            let run = trimmed.chars().take_while(|c| *c == fence_char).count();
+            if run >= fence_len
+                && trimmed
+                    .get(run..)
+                    .is_some_and(|rest| rest.trim().is_empty())
+            {
+                fence = None;
+            }
+            continue;
+        }
+        if line.starts_with("    ") || line.starts_with('\t') {
+            continue;
+        }
+        let trimmed_start = line.trim_start();
+        let fence_run = trimmed_start
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '`' | '~'))
+            .map(|c| (c, trimmed_start.chars().take_while(|x| *x == c).count()))
+            .filter(|(_, n)| *n >= 3);
+        if let Some(run) = fence_run {
+            fence = Some(run);
+            continue;
+        }
         let trimmed = line.trim();
         for marker in ['-', '*'] {
             let count = trimmed.matches(marker).count();
             let only_markers =
-                !trimmed.is_empty() && trimmed.chars().all(|c| c == marker || c == ' ');
-            if only_markers && count > limits.max_depth {
+                trimmed.contains(' ') && trimmed.chars().all(|c| c == marker || c == ' ');
+            if only_markers && count > 128 {
                 return Err(schema_err(ViolationKind::TooDeep));
             }
         }

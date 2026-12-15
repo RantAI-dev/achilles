@@ -103,56 +103,41 @@ pub fn plain_text(doc: &PmNode, max_bytes: usize) -> String {
 }
 
 /// Extracts every `taskItem` in preorder with text, nesting depth, and
-/// duplicate-id flags.
+/// duplicate-id flags. Iterative heap walk so arbitrarily deep
+/// unvalidated trees cannot overflow the call stack.
 pub fn checklist(doc: &PmNode) -> Vec<ChecklistItem> {
     let mut out: Vec<ChecklistItem> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    walk_checklist(doc, 0, &mut seen, &mut out);
-    out
-}
-
-fn walk_checklist(
-    node: &PmNode,
-    task_depth: usize,
-    seen: &mut Vec<String>,
-    out: &mut Vec<ChecklistItem>,
-) {
-    if node.kind == "taskItem" {
-        let id = node
-            .attrs
-            .get("id")
-            .and_then(|v| v.as_str())
-            .map(ToString::to_string);
-        let checked = node
-            .attrs
-            .get("checked")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let duplicate_id = match &id {
-            Some(id) => {
-                let dup = seen.contains(id);
-                if !dup {
-                    seen.push(id.clone());
-                }
-                dup
-            }
-            None => false,
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut stack: Vec<(&PmNode, usize)> = vec![(doc, 0)];
+    while let Some((node, task_depth)) = stack.pop() {
+        let child_depth = if node.kind == "taskItem" {
+            let id = node
+                .attrs
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let checked = node
+                .attrs
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let duplicate_id = id.as_ref().is_some_and(|id| !seen.insert(id.clone()));
+            out.push(ChecklistItem {
+                id,
+                checked,
+                text: block_text(node, 0, true),
+                depth: task_depth,
+                duplicate_id,
+            });
+            task_depth + 1
+        } else {
+            task_depth
         };
-        out.push(ChecklistItem {
-            id,
-            checked,
-            text: block_text(node, 0, true),
-            depth: task_depth,
-            duplicate_id,
-        });
-        for child in &node.content {
-            walk_checklist(child, task_depth + 1, seen, out);
+        for child in node.content.iter().rev() {
+            stack.push((child, child_depth));
         }
-        return;
     }
-    for child in &node.content {
-        walk_checklist(child, task_depth, seen, out);
-    }
+    out
 }
 
 /// Extracts the deduplicated set of lowercase blob UUIDs from `image` nodes.
@@ -207,4 +192,55 @@ pub fn mentions(doc: &PmNode) -> BTreeSet<String> {
         stack.extend(node.content.iter());
     }
     out
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use super::checklist;
+    use crate::PmNode;
+    use std::collections::BTreeMap;
+
+    fn node(kind: &str, content: Vec<PmNode>) -> PmNode {
+        PmNode {
+            kind: kind.to_string(),
+            attrs: BTreeMap::new(),
+            content,
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn deep_task_nesting_checklist_is_iterative() {
+        let mut inner = node(
+            "taskItem",
+            vec![node(
+                "paragraph",
+                vec![PmNode {
+                    kind: "text".to_string(),
+                    attrs: BTreeMap::new(),
+                    content: Vec::new(),
+                    text: Some("leaf".to_string()),
+                    marks: Vec::new(),
+                }],
+            )],
+        );
+        for _ in 0..2_000 {
+            inner = node("taskItem", vec![node("taskList", vec![inner])]);
+        }
+        let doc = node("doc", vec![node("taskList", vec![inner])]);
+        let items = checklist(&doc);
+        assert_eq!(items.len(), 2_001);
+        let last = items.last().expect("last item");
+        assert_eq!(last.depth, 2_000);
+        assert_eq!(last.text, "leaf");
+        let first = items.first().expect("first item");
+        assert_eq!(first.depth, 0);
+    }
 }
