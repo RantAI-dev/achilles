@@ -19,6 +19,35 @@ impl BlobService {
         content_type: &str,
         bytes: Bytes,
     ) -> Result<Blob, BlobError> {
+        self.create_ready_inner(caller, id, filename, content_type, bytes, false)
+            .await
+    }
+
+    /// Like [`BlobService::create_ready`], but reserves the blob's size against the organization
+    /// quota for one hour in the same transaction as the insert. The bytes go to S3 first with no
+    /// database connection held; on a reserve or database error the transaction rolls back, the
+    /// object is deleted best-effort, and the error is returned.
+    pub async fn create_ready_with_quota(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        filename: &str,
+        content_type: &str,
+        bytes: Bytes,
+    ) -> Result<Blob, BlobError> {
+        self.create_ready_inner(caller, id, filename, content_type, bytes, true)
+            .await
+    }
+
+    async fn create_ready_inner(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        filename: &str,
+        content_type: &str,
+        bytes: Bytes,
+        reserve_quota: bool,
+    ) -> Result<Blob, BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
         let actor = caller.actor()?;
@@ -131,6 +160,24 @@ impl BlobService {
                 return Err(err);
             }
         };
+
+        if reserve_quota {
+            let reserved = self
+                .quota_guard
+                .reserve(
+                    &mut tx,
+                    caller.org_id,
+                    id,
+                    size_bytes,
+                    Duration::from_secs(3600),
+                )
+                .await;
+            if let Err(err) = reserved {
+                drop(tx);
+                self.best_effort_delete(&key).await;
+                return Err(err);
+            }
+        }
 
         let blob_ref = blob_object_ref(id)?;
         let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
