@@ -1,0 +1,552 @@
+{
+  "description": "Shared Markdown <-> ProseMirror JSON golden cases for achilles-doc-codec (Rust and future WASM). Written by the lead before the build; do not edit to make tests pass.",
+  "cases": [
+    {
+      "name": "empty markdown yields minimal valid doc",
+      "lossy": true,
+      "input": { "markdown": "" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [{ "type": "paragraph" }]
+        },
+        "markdown": ""
+      }
+    },
+    {
+      "name": "whitespace only markdown yields minimal valid doc",
+      "lossy": true,
+      "input": { "markdown": "   \n\n\t\n" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [{ "type": "paragraph" }]
+        },
+        "markdown": ""
+      }
+    },
+    {
+      "name": "headings 1 through 6",
+      "lossy": false,
+      "input": { "markdown": "# H1\n\n## H2\n\n### H3\n\n#### H4\n\n##### H5\n\n###### H6" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "H1" }] },
+            { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "H2" }] },
+            { "type": "heading", "attrs": { "level": 3 }, "content": [{ "type": "text", "text": "H3" }] },
+            { "type": "heading", "attrs": { "level": 4 }, "content": [{ "type": "text", "text": "H4" }] },
+            { "type": "heading", "attrs": { "level": 5 }, "content": [{ "type": "text", "text": "H5" }] },
+            { "type": "heading", "attrs": { "level": 6 }, "content": [{ "type": "text", "text": "H6" }] }
+          ]
+        },
+        "markdown": "# H1\n\n## H2\n\n### H3\n\n#### H4\n\n##### H5\n\n###### H6"
+      }
+    },
+    {
+      "name": "nested marks with link outermost and inline code",
+      "lossy": false,
+      "input": { "markdown": "Visit [**bold *italic* ~~strike~~**](https://example.com/docs) and `code`." },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                { "type": "text", "text": "Visit " },
+                {
+                  "type": "text",
+                  "text": "bold ",
+                  "marks": [
+                    { "type": "link", "attrs": { "class": null, "href": "https://example.com/docs", "rel": "noopener noreferrer nofollow", "target": "_blank", "title": null } },
+                    { "type": "bold" }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "italic",
+                  "marks": [
+                    { "type": "link", "attrs": { "class": null, "href": "https://example.com/docs", "rel": "noopener noreferrer nofollow", "target": "_blank", "title": null } },
+                    { "type": "bold" },
+                    { "type": "italic" }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " ",
+                  "marks": [
+                    { "type": "link", "attrs": { "class": null, "href": "https://example.com/docs", "rel": "noopener noreferrer nofollow", "target": "_blank", "title": null } },
+                    { "type": "bold" }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "strike",
+                  "marks": [
+                    { "type": "link", "attrs": { "class": null, "href": "https://example.com/docs", "rel": "noopener noreferrer nofollow", "target": "_blank", "title": null } },
+                    { "type": "bold" },
+                    { "type": "strike" }
+                  ]
+                },
+                { "type": "text", "text": " and " },
+                { "type": "text", "text": "code", "marks": [{ "type": "code" }] },
+                { "type": "text", "text": "." }
+              ]
+            }
+          ]
+        },
+        "markdown": "Visit [**bold *italic* ~~strike~~**](https://example.com/docs) and `code`."
+      }
+    },
+    {
+      "name": "code block containing triple backticks uses four-backtick fence",
+      "lossy": false,
+      "input": { "markdown": "````markdown\n```rust\nfn main() {}\n```\n````" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "codeBlock",
+              "attrs": { "language": "markdown" },
+              "content": [{ "type": "text", "text": "```rust\nfn main() {}\n```" }]
+            }
+          ]
+        },
+        "markdown": "````markdown\n```rust\nfn main() {}\n```\n````"
+      }
+    },
+    {
+      "name": "code block with invalid language drops language attr",
+      "lossy": true,
+      "input": { "markdown": "```lang/with/slashes extra\nhello\n```" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "codeBlock",
+              "attrs": { "language": null },
+              "content": [{ "type": "text", "text": "hello" }]
+            }
+          ]
+        },
+        "markdown": "```\nhello\n```"
+      }
+    },
+    {
+      "name": "inline code with backticks inside uses double backticks and space padding",
+      "lossy": false,
+      "input": { "markdown": "Use `` `foo` `` here." },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                { "type": "text", "text": "Use " },
+                { "type": "text", "text": "`foo`", "marks": [{ "type": "code" }] },
+                { "type": "text", "text": " here." }
+              ]
+            }
+          ]
+        },
+        "markdown": "Use `` `foo` `` here."
+      }
+    },
+    {
+      "name": "nested bullet lists four levels deep",
+      "lossy": false,
+      "input": { "markdown": "- Level 1\n  - Level 2\n    - Level 3\n      - Level 4" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "bulletList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Level 1" }] },
+                    {
+                      "type": "bulletList",
+                      "content": [
+                        {
+                          "type": "listItem",
+                          "content": [
+                            { "type": "paragraph", "content": [{ "type": "text", "text": "Level 2" }] },
+                            {
+                              "type": "bulletList",
+                              "content": [
+                                {
+                                  "type": "listItem",
+                                  "content": [
+                                    { "type": "paragraph", "content": [{ "type": "text", "text": "Level 3" }] },
+                                    {
+                                      "type": "bulletList",
+                                      "content": [
+                                        {
+                                          "type": "listItem",
+                                          "content": [
+                                            { "type": "paragraph", "content": [{ "type": "text", "text": "Level 4" }] }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "markdown": "- Level 1\n  - Level 2\n    - Level 3\n      - Level 4"
+      }
+    },
+    {
+      "name": "ordered list with custom start",
+      "lossy": false,
+      "input": { "markdown": "3. Third\n4. Fourth" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "orderedList",
+              "attrs": { "start": 3, "type": null },
+              "content": [
+                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Third" }] }] },
+                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Fourth" }] }] }
+              ]
+            }
+          ]
+        },
+        "markdown": "3. Third\n4. Fourth"
+      }
+    },
+    {
+      "name": "loose list with single-paragraph items becomes tight on export",
+      "lossy": true,
+      "input": { "markdown": "- One\n\n- Two" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "bulletList",
+              "content": [
+                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "One" }] }] },
+                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Two" }] }] }
+              ]
+            }
+          ]
+        },
+        "markdown": "- One\n- Two"
+      }
+    },
+    {
+      "name": "list item with two paragraphs stays loose so second paragraph is not a lazy continuation",
+      "lossy": false,
+      "input": { "markdown": "- First para\n\n  Second para\n\n- Next item" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "bulletList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "First para" }] },
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Second para" }] }
+                  ]
+                },
+                {
+                  "type": "listItem",
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Next item" }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "markdown": "- First para\n\n  Second para\n\n- Next item"
+      }
+    },
+    {
+      "name": "mixed task list and bullet list splits into consecutive runs",
+      "lossy": true,
+      "input": { "markdown": "- [x] Done\n- Regular\n- [ ] Todo" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "taskList",
+              "content": [
+                { "type": "taskItem", "attrs": { "checked": true, "id": null }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Done" }] }] }
+              ]
+            },
+            {
+              "type": "bulletList",
+              "content": [
+                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Regular" }] }] }
+              ]
+            },
+            {
+              "type": "taskList",
+              "content": [
+                { "type": "taskItem", "attrs": { "checked": false, "id": null }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Todo" }] }] }
+              ]
+            }
+          ]
+        },
+        "markdown": "- [x] Done\n\n- Regular\n\n- [ ] Todo"
+      }
+    },
+    {
+      "name": "list item starting with heading prepends empty paragraph",
+      "lossy": true,
+      "input": { "markdown": "- ## Subheading" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "bulletList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "content": [
+                    { "type": "paragraph" },
+                    { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Subheading" }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "blob image standalone becomes image node",
+      "lossy": false,
+      "input": { "markdown": "![Diagram](/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90)" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "image",
+              "attrs": {
+                "alt": "Diagram",
+                "height": null,
+                "src": "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90",
+                "title": null,
+                "width": null
+              }
+            }
+          ]
+        },
+        "markdown": "![Diagram](/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90)"
+      }
+    },
+    {
+      "name": "blob image inside list item prepends empty paragraph to satisfy paragraph block*",
+      "lossy": true,
+      "input": { "markdown": "- ![Chart](/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90)" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "bulletList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "content": [
+                    { "type": "paragraph" },
+                    {
+                      "type": "image",
+                      "attrs": {
+                        "alt": "Chart",
+                        "height": null,
+                        "src": "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90",
+                        "title": null,
+                        "width": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "external image downgrades to link",
+      "lossy": true,
+      "input": { "markdown": "![Logo](https://example.com/logo.png)" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Logo",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "class": null,
+                        "href": "https://example.com/logo.png",
+                        "rel": "noopener noreferrer nofollow",
+                        "target": "_blank",
+                        "title": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "markdown": "[Logo](https://example.com/logo.png)"
+      }
+    },
+    {
+      "name": "disallowed javascript and tab-obfuscated links drop mark and keep text",
+      "lossy": true,
+      "input": { "markdown": "[click](javascript:alert(1)) and [sneaky](JaVa\tScript:alert(2)) and [rel](/\\evil.com)" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                { "type": "text", "text": "click and sneaky and rel" }
+              ]
+            }
+          ]
+        },
+        "markdown": "click and sneaky and rel"
+      }
+    },
+    {
+      "name": "raw html block and inline become literal plain text",
+      "lossy": true,
+      "input": { "markdown": "<script>alert(1)</script>\n\nHello <b>world</b>!" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "<script>alert(1)</script>" }] },
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Hello <b>world</b>!" }] }
+          ]
+        },
+        "markdown": "\\<script\\>alert(1)\\</script\\>\n\nHello \\<b\\>world\\</b\\>\\!"
+      }
+    },
+    {
+      "name": "gfm table with alignments escaped pipe and raw html br",
+      "lossy": true,
+      "input": { "markdown": "| Name | Count | Notes |\n| :--- | ---: | :---: |\n| a \\| b | 42 | line1<br>line2 |" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "table",
+              "content": [
+                {
+                  "type": "tableRow",
+                  "content": [
+                    { "type": "tableHeader", "attrs": { "align": "left", "colspan": 1, "colwidth": null, "rowspan": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Name" }] }] },
+                    { "type": "tableHeader", "attrs": { "align": "right", "colspan": 1, "colwidth": null, "rowspan": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Count" }] }] },
+                    { "type": "tableHeader", "attrs": { "align": "center", "colspan": 1, "colwidth": null, "rowspan": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Notes" }] }] }
+                  ]
+                },
+                {
+                  "type": "tableRow",
+                  "content": [
+                    { "type": "tableCell", "attrs": { "align": "left", "colspan": 1, "colwidth": null, "rowspan": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "a | b" }] }] },
+                    { "type": "tableCell", "attrs": { "align": "right", "colspan": 1, "colwidth": null, "rowspan": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "42" }] }] },
+                    { "type": "tableCell", "attrs": { "align": "center", "colspan": 1, "colwidth": null, "rowspan": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "line1<br>line2" }] }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "hard break and soft break and horizontal rule and blockquote",
+      "lossy": true,
+      "input": { "markdown": "Line one\\\nLine two\nsoft\n\n---\n\n> Quoted text" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                { "type": "text", "text": "Line one" },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "Line two soft" }
+              ]
+            },
+            { "type": "horizontalRule" },
+            {
+              "type": "blockquote",
+              "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "Quoted text" }] }
+              ]
+            }
+          ]
+        },
+        "markdown": "Line one\\\nLine two soft\n\n---\n\n> Quoted text"
+      }
+    },
+    {
+      "name": "syntax-like literal text including setext equals after hard break",
+      "lossy": false,
+      "input": { "markdown": "\\# not heading\\\n\\=== not setext\\\n1\\. not list and \\*not italic\\* and \\&amp;" },
+      "expect": {
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                { "type": "text", "text": "# not heading" },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "=== not setext" },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "1. not list and *not italic* and &amp;" }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
