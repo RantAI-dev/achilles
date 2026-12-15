@@ -233,7 +233,7 @@ describeContract("blobs", (target) => {
       const params = new URL(body.download.url).searchParams;
       expect(params.get("X-Amz-Expires")).toBe("300");
       // SeaweedFS ignores these overrides and serves the stored headers; AWS S3 honours them.
-      expect(params.get("response-content-type")).toBe("text/html");
+      expect(params.get("response-content-type")).toBe("application/octet-stream");
       expect(params.get("response-content-disposition")).toBe(disposition("report.html"));
       expect(body.download.expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
       const ahead = Date.parse(body.download.expiresAt) - Date.now();
@@ -245,7 +245,7 @@ describeContract("blobs", (target) => {
       const file = await fetch(body.download.url);
       expect(file.status).toBe(200);
       expect(new Uint8Array(await file.arrayBuffer())).toEqual(created.bytes);
-      expect(file.headers.get("content-type")).toBe("text/html");
+      expect(file.headers.get("content-type")).toBe("application/octet-stream");
       expect(file.headers.get("content-disposition")).toBe(disposition("report.html"));
     });
 

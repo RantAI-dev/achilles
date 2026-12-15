@@ -160,3 +160,5 @@
 
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
+# W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
+^crates/achilles-blobs/tests/mime_policy\.rs$
