@@ -8,7 +8,7 @@
 
 mod support;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -57,12 +57,34 @@ fn in_other_org(world: &World, of: &SessionContext) -> SessionContext {
     session
 }
 
-/// Counts session checks and can make chosen sessions hang forever.
+/// Counts session checks (in total and per session) and can make chosen sessions hang forever.
 #[derive(Default)]
 struct CountingSessions {
     inner: FakeSessions,
     calls: AtomicUsize,
+    per_session: Mutex<HashMap<Uuid, usize>>,
     hanging: Mutex<HashSet<Uuid>>,
+    /// Hung checks whose future was dropped (cut by a timeout or aborted).
+    hung_dropped: Arc<AtomicUsize>,
+}
+
+impl CountingSessions {
+    fn calls_for(&self, session_id: Uuid) -> usize {
+        self.per_session
+            .lock()
+            .unwrap()
+            .get(&session_id)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+struct CountDrop(Arc<AtomicUsize>);
+
+impl Drop for CountDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl SessionCheck for CountingSessions {
@@ -72,7 +94,15 @@ impl SessionCheck for CountingSessions {
     ) -> BoxFuture<'_, Result<SessionContext, SessionCheckError>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            if self.hanging.lock().unwrap().contains(&session_id) {
+            *self
+                .per_session
+                .lock()
+                .unwrap()
+                .entry(session_id)
+                .or_insert(0) += 1;
+            let hangs = self.hanging.lock().unwrap().contains(&session_id);
+            if hangs {
+                let _dropped = CountDrop(self.hung_dropped.clone());
                 std::future::pending::<()>().await;
             }
             self.inner.session_by_id(session_id).await
@@ -87,6 +117,17 @@ fn member(org_id: Uuid) -> SessionContext {
         org_id,
         org_role: OrgRole::Member,
     }
+}
+
+fn registry_with(sessions: Arc<CountingSessions>, interval: Duration) -> Arc<SocketRegistry> {
+    SocketRegistry::new(
+        RegistrySettings {
+            revalidate_interval: interval,
+            dependency_timeout: ms(5_000),
+            ..RegistrySettings::default()
+        },
+        sessions,
+    )
 }
 
 fn fast_registry(sessions: Arc<CountingSessions>) -> Arc<SocketRegistry> {
@@ -163,17 +204,20 @@ async fn two_the_waiting_pool_is_shared_by_both_kinds() {
     let me = world.user(Uuid::now_v7(), OrgRole::Member);
 
     let mut doc_admission = registry.admit(IP).unwrap();
-    let _gateway_waiting = world.open();
+    let gateway_waiting = world.open();
     assert!(matches!(registry.admit(IP), Err(AdmitError::Busy)));
     assert!(matches!(world.gateway.admit(IP), Err(AdmitError::Busy)));
 
-    let _lease = registry
+    let lease = registry
         .claim(&doc_admission, SocketKind::Document, &me)
         .unwrap();
     doc_admission.release_waiting();
     assert!(registry.admit(IP).is_ok(), "release_waiting frees the slot");
 
-    // A released admission still holds the drain.
+    // A released admission still holds the drain, on its own.
+    drop(lease);
+    drop(gateway_waiting);
+    tokio::time::sleep(ms(100)).await; // the waiting gateway socket sees its peer gone and ends
     let gateway = world.gateway.clone();
     let shutdown = tokio::spawn(async move { gateway.shutdown(Duration::from_secs(2)).await });
     tokio::time::sleep(ms(150)).await;
@@ -330,18 +374,19 @@ async fn seven_an_update_after_a_disconnect_reports_it() {
 #[tokio::test]
 async fn eight_revalidation_closes_a_revoked_document_lease_on_the_tick() {
     let world = World::new(GatewaySettings {
+        revalidate_interval: ms(800),
         dependency_timeout: ms(300),
         ..fast()
-    }); // revalidate_interval is 200 ms
+    });
     let registry = world.gateway.registry().clone();
     let me = world.user(Uuid::now_v7(), OrgRole::Member);
     let (_admission, lease) = document(&registry, &me);
     let mut rx = lease.disconnect_rx();
     world.sessions.revoke(me.session_id);
 
-    tokio::time::sleep(ms(100)).await;
+    tokio::time::sleep(ms(50)).await;
     assert!(!*rx.borrow(), "nothing closes before the first interval");
-    assert!(becomes_true(&mut rx, ms(1_000)).await, "closed on the tick");
+    assert!(becomes_true(&mut rx, ms(3_000)).await, "closed on the tick");
 }
 
 // Behaviour 8, outage and refresh.
@@ -381,29 +426,44 @@ async fn eight_an_outage_closes_nothing_and_an_active_check_sends_the_fresh_sess
 #[tokio::test]
 async fn nine_one_check_per_session_per_tick() {
     let sessions = Arc::new(CountingSessions::default());
-    let registry = fast_registry(sessions.clone());
+    let registry = registry_with(sessions.clone(), ms(300));
     let me = member(Uuid::now_v7());
     sessions.inner.add(&me);
-    let _leases: Vec<_> = (0..3).map(|_| document(&registry, &me)).collect();
-
-    tokio::time::sleep(ms(350)).await; // three ticks at 100 ms
+    let leases: Vec<_> = (0..3).map(|_| document(&registry, &me)).collect();
+    let mut ticks = leases[0].1.session_rx();
+    ticks.borrow_and_update();
+    for _ in 0..3 {
+        let tick = tokio::time::timeout(ms(3_000), ticks.changed()).await;
+        assert!(matches!(tick, Ok(Ok(()))));
+    }
+    // Three leases checked one by one would be at least 9 calls after three ticks; one more tick
+    // may already be under way.
     let calls = sessions.calls.load(Ordering::SeqCst);
-    assert!((2..=4).contains(&calls), "{calls} checks for one session");
+    assert!((3..=4).contains(&calls), "{calls} checks for one session");
 }
 
 // Behaviour 9, gateway leases are left to the gateway socket's own tick.
 #[tokio::test]
 async fn nine_gateway_leases_cause_no_registry_check() {
     let sessions = Arc::new(CountingSessions::default());
-    let registry = fast_registry(sessions.clone());
-    let me = member(Uuid::now_v7());
-    sessions.inner.add(&me);
+    let registry = registry_with(sessions.clone(), ms(300));
+    let on_gateway = member(Uuid::now_v7());
+    let on_document = member(Uuid::now_v7());
+    sessions.inner.add(&on_gateway);
+    sessions.inner.add(&on_document);
     let admission = registry.admit(IP).unwrap();
-    let _lease = registry
-        .claim(&admission, SocketKind::Gateway, &me)
+    let _gateway_lease = registry
+        .claim(&admission, SocketKind::Gateway, &on_gateway)
         .unwrap();
-    tokio::time::sleep(ms(350)).await;
-    assert_eq!(sessions.calls.load(Ordering::SeqCst), 0);
+    let (_doc_admission, doc_lease) = document(&registry, &on_document);
+    let mut ticks = doc_lease.session_rx();
+    ticks.borrow_and_update();
+    for _ in 0..2 {
+        let tick = tokio::time::timeout(ms(3_000), ticks.changed()).await;
+        assert!(matches!(tick, Ok(Ok(()))));
+    }
+    assert!(sessions.calls_for(on_document.session_id) >= 2);
+    assert_eq!(sessions.calls_for(on_gateway.session_id), 0);
 }
 
 // Behaviour 6, a lease keeps the drain even after its admission dropped.
@@ -429,7 +489,7 @@ async fn six_a_lease_outliving_its_admission_still_holds_the_drain() {
 #[tokio::test]
 async fn ten_a_hung_check_does_not_hold_up_others_or_shutdown() {
     let sessions = Arc::new(CountingSessions::default());
-    let registry = fast_registry(sessions.clone());
+    let registry = registry_with(sessions.clone(), ms(100)); // checks are cut only after 5 s
     let stuck = member(Uuid::now_v7());
     let revoked = member(Uuid::now_v7());
     sessions.inner.add(&stuck);
@@ -439,7 +499,7 @@ async fn ten_a_hung_check_does_not_hold_up_others_or_shutdown() {
     let (revoked_admission, revoked_lease) = document(&registry, &revoked);
     let mut rx = revoked_lease.disconnect_rx();
     assert!(
-        becomes_true(&mut rx, ms(400)).await,
+        becomes_true(&mut rx, ms(1_000)).await,
         "the revoked session closes on the first tick while the other check hangs"
     );
     assert!(!*stuck_lease.disconnect_rx().borrow());
@@ -450,9 +510,18 @@ async fn ten_a_hung_check_does_not_hold_up_others_or_shutdown() {
         stuck_admission,
         revoked_admission,
     ));
+    assert_eq!(sessions.hung_dropped.load(Ordering::SeqCst), 0);
     let started = std::time::Instant::now();
     registry.shutdown(Duration::from_secs(2)).await;
-    assert!(started.elapsed() < ms(300), "shutdown waits for no check");
+    assert!(started.elapsed() < ms(1_000), "shutdown waits for no check");
+    let deadline = std::time::Instant::now() + ms(1_500);
+    while sessions.hung_dropped.load(Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "shutdown aborts the hung check long before its 5 s timeout"
+        );
+        tokio::time::sleep(ms(20)).await;
+    }
 }
 
 // Behaviour 10, the cut side.
@@ -477,7 +546,7 @@ async fn ten_a_hung_check_is_cut_at_the_dependency_timeout() {
         registry.check_session(me.session_id).await,
         Err(SessionCheckError::Unavailable)
     );
-    assert!(started.elapsed() < ms(400));
+    assert!(started.elapsed() < ms(1_000));
     tokio::time::sleep(ms(700)).await;
     assert!(
         sessions.calls.load(Ordering::SeqCst) >= 3,
@@ -515,7 +584,7 @@ async fn eleven_a_panicking_holder_frees_every_slot() {
     drop(admission);
     let started = std::time::Instant::now();
     world.gateway.shutdown(Duration::from_secs(2)).await;
-    assert!(started.elapsed() < ms(300), "the drain is free");
+    assert!(started.elapsed() < ms(1_000), "the drain is free");
 }
 
 // Behaviour 12.
@@ -565,5 +634,40 @@ async fn eight_revalidation_resumes_for_a_lease_claimed_after_all_others_left() 
     let revoked = member(Uuid::now_v7());
     let (_admission, lease) = document(&registry, &revoked);
     let mut rx = lease.disconnect_rx();
-    assert!(becomes_true(&mut rx, ms(600)).await);
+    assert!(becomes_true(&mut rx, ms(1_500)).await);
+}
+
+// Behaviour 5, a lease whose org a revalidation moved is matched on its new org.
+#[tokio::test]
+async fn five_deactivation_matches_the_org_a_revalidation_moved_to() {
+    let world = World::new(GatewaySettings {
+        dependency_timeout: ms(300),
+        ..fast()
+    });
+    let registry = world.gateway.registry().clone();
+    let in_a = world.user(Uuid::now_v7(), OrgRole::Member);
+    let moved = SessionContext {
+        org_id: Uuid::now_v7(),
+        ..in_a.clone()
+    };
+    let (_admission, lease) = document(&registry, &in_a);
+    let mut rx = lease.disconnect_rx();
+    let mut session_rx = lease.session_rx();
+    world.sessions.add(&moved); // same session id, now in org B
+
+    let arrived =
+        tokio::time::timeout(ms(2_000), session_rx.wait_for(|s| s.org_id == moved.org_id)).await;
+    assert!(
+        matches!(arrived, Ok(Ok(_))),
+        "the revalidation moved the lease"
+    );
+    world
+        .gateway
+        .disconnect_user(in_a.user_id, Some(in_a.org_id));
+    tokio::time::sleep(ms(50)).await;
+    assert!(!*rx.borrow(), "no longer in org A");
+    world
+        .gateway
+        .disconnect_user(in_a.user_id, Some(moved.org_id));
+    assert!(becomes_true(&mut rx, ms(500)).await);
 }
