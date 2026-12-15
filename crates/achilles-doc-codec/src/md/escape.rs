@@ -29,12 +29,12 @@ pub fn longest_backtick_run(s: &str) -> usize {
 }
 
 fn code_needs_pad(text: &str) -> bool {
-    // A leading backtick would merge into the opening fence, and
-    // leading/trailing spaces need padding so the parser's strip-one
-    // rule keeps them.
+    // A leading backtick would merge into the opening fence. Leading and
+    // trailing spaces need padding so the parser's strip-one rule keeps
+    // them. All-space content is never padded: the parser strips nothing
+    // from it, so padding would grow it on every round trip.
     text.starts_with('`')
         || text.ends_with('`')
-        || (!text.is_empty() && text.chars().all(|c| c == ' '))
         || (text.starts_with(' ') && text.ends_with(' ') && text.chars().any(|c| c != ' '))
 }
 
@@ -137,7 +137,7 @@ pub fn escape_title(s: &str) -> String {
 
 /// Renders the `(dest "title")` suffix of a Markdown link.
 pub fn link_destination(href: &str, title: Option<&str>) -> String {
-    let needs_angle = href.contains([' ', '(', ')', '\t', '\n', '\\']);
+    let needs_angle = href.contains([' ', '(', ')', '\t', '\n', '\r', '\\']);
     let mut dest = String::new();
     if needs_angle {
         dest.push('<');
@@ -557,7 +557,12 @@ fn render_text_run(
 }
 
 #[cfg(test)]
-#[allow(clippy::panic, clippy::unwrap_used, reason = "tests")]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
 mod tests {
     use super::{InlineCtx, MarkKey, escape_text_fresh, rank_of, render_inline};
     use crate::{PmMark, PmNode};
@@ -790,5 +795,62 @@ mod tests {
 
         let many = "](".repeat(30_000);
         let _ = crate::md::import_blocks::strip_link_dest_controls(&many);
+    }
+
+    #[test]
+    fn link_destination_wraps_carriage_return_like_newline() {
+        let dest = super::link_destination("https://x.example/a\rb", None);
+        assert!(!dest.contains('\r'), "raw CR in destination: {dest:?}");
+        assert_eq!(dest, "(<https://x.example/ab>)");
+    }
+
+    #[test]
+    fn link_with_carriage_return_in_href_exports_without_raw_cr() {
+        let link = crate::PmMark {
+            kind: "link".to_string(),
+            attrs: std::collections::BTreeMap::from([
+                (
+                    "href".to_string(),
+                    serde_json::json!("https://x.example/a\rb"),
+                ),
+                ("target".to_string(), serde_json::json!("_blank")),
+                (
+                    "rel".to_string(),
+                    serde_json::json!("noopener noreferrer nofollow"),
+                ),
+                ("class".to_string(), serde_json::Value::Null),
+                ("title".to_string(), serde_json::Value::Null),
+            ]),
+        };
+        let paragraph = PmNode {
+            kind: "paragraph".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![text_node("go", vec![link])],
+            text: None,
+            marks: Vec::new(),
+        };
+        let mut doc = PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![paragraph],
+            text: None,
+            marks: Vec::new(),
+        };
+        crate::validate::normalize_doc(&mut doc);
+        let md = crate::pm_to_markdown(&doc).expect("export");
+        assert!(!md.contains('\r'), "raw CR in export: {md:?}");
+        assert!(md.contains("(<https://x.example/ab>)"), "md: {md:?}");
+    }
+
+    #[test]
+    fn all_space_code_span_round_trips_without_growing() {
+        for md in ["`   `", "` `"] {
+            let first =
+                crate::pm_to_markdown(&crate::markdown_to_pm(md).expect("import")).expect("export");
+            assert_eq!(first, md, "first export of {md:?}");
+            let reparsed = crate::markdown_to_pm(&first).expect("reimport");
+            let second = crate::pm_to_markdown(&reparsed).expect("re-export");
+            assert_eq!(second, first, "second export of {md:?}");
+        }
     }
 }

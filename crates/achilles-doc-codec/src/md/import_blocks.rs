@@ -108,6 +108,18 @@ pub(crate) fn simple_pm(kind: &str) -> PmMark {
     }
 }
 
+/// UTF-8 byte cap of image `alt` and `title` and of link `title` (`maxLen` in `doc-schema.v1.json`).
+pub(crate) const MAX_ATTR_BYTES: usize = 1024;
+
+/// Cuts `text` to at most `max_bytes` bytes, never inside a UTF-8 character.
+pub(crate) fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    let mut end = text.len().min(max_bytes);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or_default().to_string()
+}
+
 pub(crate) fn link_pm(href: &str, title: Option<&str>) -> PmMark {
     let mut attrs = BTreeMap::new();
     attrs.insert("href".to_string(), Value::String(href.to_string()));
@@ -126,13 +138,18 @@ pub(crate) fn marks_to_pm(marks: &[ActiveMark], code: bool) -> Vec<PmMark> {
     if code || marks.iter().any(|m| m.kind() == "code") {
         return vec![simple_pm("code")];
     }
-    marks
-        .iter()
-        .map(|mark| match mark {
+    let mut out: Vec<PmMark> = Vec::with_capacity(marks.len());
+    for mark in marks {
+        let pm = match mark {
             ActiveMark::Simple(kind) => simple_pm(kind),
             ActiveMark::Link { href, title } => link_pm(href, title.as_deref()),
-        })
-        .collect()
+        };
+        // Nested marks of one kind (`*a *b* c*`) collapse to the outermost one.
+        if !out.iter().any(|kept| kept.kind == pm.kind) {
+            out.push(pm);
+        }
+    }
+    out
 }
 
 pub(crate) fn downgrade_image(
@@ -331,15 +348,17 @@ pub(crate) fn strip_link_dest_controls(md: &str) -> String {
         {
             let span_start = i + 2;
             if !matches!(chars.get(span_start), Some('<')) {
-                // Destination region: this line only, up to the first
-                // space, quote, newline, or closing paren.
+                // Destination region: this line only, up to the first space,
+                // quote, newline, bracket, or paren. Brackets and parens end
+                // the scan too, so each scan stops at the next `](` and the
+                // whole pass stays linear on inputs like `](](](`.
                 let mut j = span_start;
                 let max_j = span_start.saturating_add(2048).min(chars.len());
                 while j < max_j {
                     let Some(ch) = chars.get(j) else {
                         break;
                     };
-                    if matches!(ch, ' ' | '"' | '\'' | ')' | '\n' | '\r') {
+                    if matches!(ch, ' ' | '"' | '\'' | '(' | ')' | '[' | ']' | '\n' | '\r') {
                         break;
                     }
                     if *ch == '\\' {
@@ -479,5 +498,73 @@ mod tests {
         let md = "```\ncode\n```\n\n[a](JaVa\tScript:x)";
         let doc = crate::markdown_to_pm(md).expect("parses cleanly");
         assert_eq!(crate::plain_text(&doc, usize::MAX), "code\na");
+    }
+
+    fn mark_kinds(node: &PmNode) -> Vec<&str> {
+        node.marks.iter().map(|m| m.kind.as_str()).collect()
+    }
+
+    #[test]
+    fn nested_emphasis_imports_one_mark_per_kind() {
+        for (md, kind) in [("*a *b* c*", "italic"), ("**a **b** c**", "bold")] {
+            let doc = crate::markdown_to_pm(md).expect("parses");
+            let paragraph = doc.content.first().expect("paragraph");
+            assert!(!paragraph.content.is_empty(), "{md}");
+            for text in &paragraph.content {
+                assert_eq!(mark_kinds(text), vec![kind], "{md}: text {:?}", text.text);
+            }
+        }
+    }
+
+    #[test]
+    fn destination_scan_is_linear_on_pathological_input() {
+        for md in ["](".repeat(256_000), "[a](".repeat(128_000)] {
+            let started = std::time::Instant::now();
+            let _ = strip_link_dest_controls(&md);
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < std::time::Duration::from_millis(2_000),
+                "input of {} bytes took {elapsed:?}",
+                md.len()
+            );
+        }
+    }
+
+    #[test]
+    fn tab_inside_javascript_destination_is_still_stripped_and_rejected() {
+        assert_eq!(
+            strip_link_dest_controls("[sneaky](JaVa\tScript:alert(1))"),
+            "[sneaky](JaVaScript:alert(1))"
+        );
+        let doc = crate::markdown_to_pm("[sneaky](JaVa\tScript:alert(1))").expect("parses");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "sneaky");
+        let serialized = serde_json::to_string(&doc).expect("serialize");
+        assert!(
+            !serialized.to_lowercase().contains("javascript"),
+            "{serialized}"
+        );
+    }
+
+    #[test]
+    fn attr_cap_matches_schema_max_len() {
+        let schema = crate::schema().expect("schema");
+        let image_alt = schema
+            .nodes
+            .get("image")
+            .and_then(|spec| spec.attrs.get("alt"))
+            .and_then(|attr| attr.max_len);
+        let image_title = schema
+            .nodes
+            .get("image")
+            .and_then(|spec| spec.attrs.get("title"))
+            .and_then(|attr| attr.max_len);
+        let link_title = schema
+            .marks
+            .get("link")
+            .and_then(|spec| spec.attrs.get("title"))
+            .and_then(|attr| attr.max_len);
+        assert_eq!(image_alt, Some(super::MAX_ATTR_BYTES));
+        assert_eq!(image_title, Some(super::MAX_ATTR_BYTES));
+        assert_eq!(link_title, Some(super::MAX_ATTR_BYTES));
     }
 }

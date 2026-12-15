@@ -635,4 +635,48 @@ mod tests {
         assert!(repairs.dropped_nodes >= 1, "repairs {repairs:?}");
         validate_doc(&doc).expect("sanitized doc must validate");
     }
+
+    fn texts_of(node: &PmNode) -> Vec<&PmNode> {
+        if node.kind == "text" {
+            return vec![node];
+        }
+        node.content.iter().flat_map(texts_of).collect()
+    }
+
+    #[test]
+    fn sanitized_output_has_no_empty_text_and_one_mark_per_kind() {
+        let italic = PmMark {
+            kind: "italic".to_string(),
+            attrs: BTreeMap::new(),
+        };
+        let mut blank_image = node("image", Vec::new());
+        blank_image
+            .attrs
+            .insert("src".to_string(), Value::String(String::new()));
+        let mut doc = doc(vec![
+            node(
+                "paragraph",
+                vec![
+                    text_node("", Vec::new()),
+                    text_node("x", vec![italic.clone(), italic.clone()]),
+                ],
+            ),
+            blank_image,
+        ]);
+        let _ = sanitize_pm(&mut doc);
+        let texts = texts_of(&doc);
+        assert!(
+            texts
+                .iter()
+                .all(|t| t.text.as_deref().is_some_and(|s| !s.is_empty())),
+            "{texts:?}"
+        );
+        let x = texts
+            .iter()
+            .find(|t| t.text.as_deref() == Some("x"))
+            .expect("text x is kept");
+        let kinds: Vec<&str> = x.marks.iter().map(|m| m.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["italic"]);
+        validate_doc(&doc).expect("sanitized doc must validate");
+    }
 }
