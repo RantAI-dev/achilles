@@ -7,6 +7,8 @@
 mod create_ready;
 #[path = "postgres/egress_gc.rs"]
 mod egress_gc;
+#[path = "postgres/guards.rs"]
+mod guards;
 #[path = "postgres/mime_guard.rs"]
 mod mime_guard;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
