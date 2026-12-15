@@ -362,9 +362,36 @@ grep -qF 'caddy' "$T/out" || fail "--media-status missing caddy: $(cat "$T/out")
 teardown
 
 media_setup "invalid ACHILLES_MEDIA_WAIT_MINUTES fails cleanly before migrate/up" h_cad_new
-printf 'ACHILLES_MEDIA_WAIT_MINUTES=abc\n' >>"$T/etc/staging.env"
+for bad_wait in abc 08 0120 9999999; do
+  sed -i '/^ACHILLES_MEDIA_WAIT_MINUTES=/d' "$T/etc/staging.env"
+  printf 'ACHILLES_MEDIA_WAIT_MINUTES=%s\n' "$bad_wait" >>"$T/etc/staging.env"
+  run deploy.sh
+  expect_rc_nonzero; lacks '^migrate'; lacks '^up '
+done
+teardown
+
+media_setup "early-exit non-deferring ticks clear stale media-wait-since" h_cad_new
+printf '1000 %s\n' "$B" >"$T/home/state/media-wait-since"
+revision "$B"
 run deploy.sh
-expect_rc_nonzero; lacks '^migrate'; lacks '^up '
+expect_rc 0; expect_state media-wait-since "<absent>"
+teardown
+
+media_setup "empty docker inspect on running livekit yields unknown and defers" h_cad_new
+: >"$FAKE_DIR/livekit-state"
+run deploy.sh
+expect_rc 0; expect_state current-sha "$B"; lacks '^up '
+grep -qE 'unknown' "$T/out" || fail "empty inspect did not report unknown: $(cat "$T/out")"
+teardown
+
+media_setup "crafted non-numeric num_participants yields unknown and never executes shell arithmetic" h_cad_new
+cat >"$FAKE_DIR/twirp-rooms.json" <<'EOF'
+{"rooms":[{"sid":"RM_1","name":"evil","num_participants":"x[$(echo INJECTED >&2)]"}]}
+EOF
+run deploy.sh
+expect_rc 0; expect_state current-sha "$B"; lacks '^up '
+grep -qF 'INJECTED' "$T/out" && fail "shell arithmetic injection executed: $(cat "$T/out")"
+grep -qE 'unknown' "$T/out" || fail "crafted response did not report unknown: $(cat "$T/out")"
 teardown
 
 # --- 8. LiveKit health, unknown, and secret hygiene -------------------------------------------

@@ -132,6 +132,10 @@ stg_live_media_sessions() {
   fi
 
   state="$(docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || true)"
+  if [ -z "$state" ]; then
+    printf 'unknown\n'
+    return 0
+  fi
   read -r running health <<<"$state"
   if [ "$running" != "true" ] || [ "$health" = "unhealthy" ]; then
     printf '0\n'
@@ -193,10 +197,11 @@ PY
     return 0
   }
   room_sessions="$(printf '%s' "$rooms_json" \
-    | jq -er '[.rooms[]? | (.num_participants // .numParticipants // 0)] | add // 0' 2>/dev/null)" || {
+    | jq -er 'if ((.rooms // []) | type) != "array" then error else [(.rooms // [])[] | (.num_participants // .numParticipants // 0) | if (type == "number" and . >= 0 and floor == .) then . else error end] | add // 0 end' 2>/dev/null)" || {
     printf 'unknown\n'
     return 0
   }
+  [[ "$room_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
 
   egress_sessions=0
   if stg_egress_enabled; then
@@ -207,13 +212,14 @@ PY
       return 0
     }
     egress_sessions="$(printf '%s' "$egress_json" \
-      | jq -er '[.items[]? | select((.status // "EGRESS_STARTING") | . == "EGRESS_STARTING" or . == "EGRESS_ACTIVE" or . == "EGRESS_ENDING" or . == 0 or . == 1 or . == 2)] | length' 2>/dev/null)" || {
+      | jq -er 'if ((.items // []) | type) != "array" then error else [(.items // [])[] | select((.status // "EGRESS_STARTING") | . == "EGRESS_STARTING" or . == "EGRESS_ACTIVE" or . == "EGRESS_ENDING" or . == 0 or . == 1 or . == 2)] | length end' 2>/dev/null)" || {
       printf 'unknown\n'
       return 0
     }
+    [[ "$egress_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
   fi
 
-  printf '%d\n' "$((room_sessions + egress_sessions))"
+  printf '%d\n' "$((10#$room_sessions + 10#$egress_sessions))"
 }
 
 # Validates deploy/staging/edge/Caddyfile offline before migrate/up.
