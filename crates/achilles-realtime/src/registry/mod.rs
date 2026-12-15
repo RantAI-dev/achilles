@@ -1,9 +1,11 @@
 //! Shared socket admission, per-user/per-kind lease tracking, disconnect fan-out, and shutdown
 //! drain for gateway and document WebSockets.
 
+mod revalidate;
+
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use achilles_auth::SessionContext;
@@ -11,6 +13,7 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::gateway::{SessionCheck, SessionCheckError};
+use crate::registry::revalidate::{RevalidatorGuard, revalidate_documents};
 
 /// Which WebSocket endpoint owns a claimed [`SocketLease`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,28 +66,24 @@ pub enum ClaimError {
     ShuttingDown,
 }
 
-struct ActiveSocket {
-    #[allow(dead_code, reason = "wired to document revalidator in next commit")]
-    kind: SocketKind,
-    session_id: Uuid,
+pub(super) struct ActiveSocket {
+    pub(super) kind: SocketKind,
+    pub(super) session_id: Uuid,
     user_id: Uuid,
-    org_id: Uuid,
+    pub(super) org_id: Uuid,
     disconnect_tx: watch::Sender<bool>,
-    #[allow(dead_code, reason = "wired to document revalidator in next commit")]
-    session_tx: watch::Sender<SessionContext>,
+    pub(super) session_tx: watch::Sender<SessionContext>,
 }
 
-struct State {
-    shutting_down: bool,
+pub(super) struct State {
+    pub(super) shutting_down: bool,
     pending_total: usize,
     pending_by_ip: HashMap<IpAddr, usize>,
     active_count: usize,
     next_id: u64,
-    sockets: HashMap<u64, ActiveSocket>,
+    pub(super) sockets: HashMap<u64, ActiveSocket>,
     by_user: HashMap<(Uuid, SocketKind), usize>,
-    #[allow(dead_code, reason = "wired to document revalidator in next commit")]
-    active_revalidator: Option<u64>,
-    #[allow(dead_code, reason = "wired to document revalidator in next commit")]
+    pub(super) active_revalidator: Option<u64>,
     next_revalidator_gen: u64,
 }
 
@@ -290,6 +289,41 @@ impl SocketRegistry {
             },
         );
 
+        let spawn_revalidator = if kind == SocketKind::Document
+            && state.active_revalidator.is_none()
+        {
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    let gen_id = state.next_revalidator_gen;
+                    state.next_revalidator_gen = state.next_revalidator_gen.wrapping_add(1);
+                    state.active_revalidator = Some(gen_id);
+                    let weak = Arc::downgrade(self);
+                    let revalidator_shutdown = self.shutdown_tx.subscribe();
+                    let guard = RevalidatorGuard::new(Weak::clone(&weak), gen_id);
+                    Some((handle, weak, gen_id, revalidator_shutdown, guard))
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        "document lease claimed outside a tokio runtime; revalidator not started"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        drop(state);
+
+        if let Some((handle, weak, gen_id, revalidator_shutdown, guard)) = spawn_revalidator {
+            handle.spawn(revalidate_documents(
+                weak,
+                gen_id,
+                self.settings.revalidate_interval,
+                revalidator_shutdown,
+                guard,
+            ));
+        }
+
         Ok(SocketLease {
             registry: Arc::clone(self),
             id,
@@ -410,7 +444,7 @@ impl SocketRegistry {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         match self.state.lock() {
             Ok(guard) => guard,
             // Poisoned locks recover the inner state rather than panicking inside drop guards.
@@ -439,7 +473,7 @@ mod tests {
     use super::*;
     use crate::BoxFuture;
 
-    struct NoopSessions;
+    pub(super) struct NoopSessions;
     impl SessionCheck for NoopSessions {
         fn session_by_id(
             &self,
@@ -449,7 +483,7 @@ mod tests {
         }
     }
 
-    fn session(user_id: Uuid, org_id: Uuid) -> SessionContext {
+    pub(super) fn session(user_id: Uuid, org_id: Uuid) -> SessionContext {
         SessionContext {
             session_id: Uuid::now_v7(),
             user_id,
@@ -522,5 +556,23 @@ mod tests {
 
         reg.disconnect_user(s1.user_id, Some(s1.org_id));
         assert!(*rx3.borrow());
+    }
+
+    #[test]
+    fn update_session_does_not_publish_on_session_rx() {
+        let reg = SocketRegistry::new(RegistrySettings::default(), Arc::new(NoopSessions));
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let adm = reg.admit(ip).unwrap();
+        let s1 = session(Uuid::now_v7(), Uuid::now_v7());
+        let lease = reg.claim(&adm, SocketKind::Document, &s1).unwrap();
+        let mut session_rx = lease.session_rx();
+        session_rx.borrow_and_update();
+
+        let moved = SessionContext {
+            org_id: Uuid::now_v7(),
+            ..s1.clone()
+        };
+        assert!(!lease.update_session_and_is_disconnected(&moved));
+        assert!(!session_rx.has_changed().unwrap());
     }
 }
