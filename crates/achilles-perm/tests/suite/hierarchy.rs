@@ -148,6 +148,8 @@ pub async fn non_parent_object_subject_tuples_grant_nothing<H: Harness>(h: &H) {
     assert!(check(h, org(1), user(10), "viewer", &space).await);
     assert!(!check(h, org(1), user(10), "viewer", &doc).await);
     assert!(list(h, org(1), user(10), "viewer", "doc").await.is_empty());
+    assert!(!check(h, org(1), user(10), "folder", &doc).await);
+    assert!(list(h, org(1), user(10), "folder", "doc").await.is_empty());
 }
 
 pub async fn team_space_asset_and_group_chains<H: Harness>(h: &H) {
