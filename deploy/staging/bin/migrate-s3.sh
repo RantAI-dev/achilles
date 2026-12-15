@@ -385,7 +385,7 @@ def copy_object(src, dest, key, size):
             raise Fail("src-get")
         tmp.close()
         if total != size:
-            raise Fail("src-get")
+            raise Fail("src-size")
         payload_hash = digest.hexdigest()
         status = dest.put_file(key, tmp.name, payload_hash, content_type, total,
                                content_disposition=content_disposition)
@@ -424,6 +424,9 @@ def main():
             total += 1
             try:
                 status, headers = head_object(dest, key)
+                # Blob keys are never rewritten after upload, so a same-size object at
+                # the destination already holds the right bytes; size equality is enough
+                # to skip (content type/disposition were set by that earlier PUT).
                 if status == 200 and head_size(headers) == size:
                     skipped += 1
                     continue
