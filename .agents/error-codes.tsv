@@ -51,3 +51,4 @@ recording_busy	503	Another meeting is being recorded right now. Try again in a f
 recording_storage_limit_reached	409	Your organization has reached its recording storage limit. Delete older recordings before starting a new one.
 recording_not_active	409	This recording is no longer running.
 workspace_storage_limit_reached	409	Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.
+asset_trashed	409	This file is in Trash. Restore it before you change it.

@@ -41,6 +41,7 @@ pub enum ErrorCode {
     RecordingStorageLimitReached,
     RecordingNotActive,
     WorkspaceStorageLimitReached,
+    AssetTrashed,
 }
 
 #[rustfmt::skip]
@@ -83,6 +84,7 @@ impl ErrorCode {
         ErrorCode::RecordingStorageLimitReached,
         ErrorCode::RecordingNotActive,
         ErrorCode::WorkspaceStorageLimitReached,
+        ErrorCode::AssetTrashed,
     ];
 
     /// The string sent to clients.
@@ -125,6 +127,7 @@ impl ErrorCode {
             Self::RecordingStorageLimitReached => "recording_storage_limit_reached",
             Self::RecordingNotActive => "recording_not_active",
             Self::WorkspaceStorageLimitReached => "workspace_storage_limit_reached",
+            Self::AssetTrashed => "asset_trashed",
         }
     }
 
@@ -169,6 +172,7 @@ impl ErrorCode {
             Self::RecordingStorageLimitReached => 409,
             Self::RecordingNotActive => 409,
             Self::WorkspaceStorageLimitReached => 409,
+            Self::AssetTrashed => 409,
         }
     }
 
@@ -213,6 +217,7 @@ impl ErrorCode {
             Self::RecordingStorageLimitReached => "Your organization has reached its recording storage limit. Delete older recordings before starting a new one.",
             Self::RecordingNotActive => "This recording is no longer running.",
             Self::WorkspaceStorageLimitReached => "Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.",
+            Self::AssetTrashed => "This file is in Trash. Restore it before you change it.",
         }
     }
 }
