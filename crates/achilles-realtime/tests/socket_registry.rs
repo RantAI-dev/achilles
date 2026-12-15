@@ -825,3 +825,30 @@ async fn eight_a_hung_check_does_not_delay_the_next_tick_for_other_sessions() {
         "a session with a check in flight is not checked again"
     );
 }
+
+// Behaviour 8 with a careless consumer: a borrow held on one lease's channels delays only that
+// lease, never the revalidation of another session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eight_a_held_borrow_on_one_lease_does_not_delay_revalidation_of_others() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = fast_registry(sessions.clone()); // 100 ms interval
+    let careless = member(Uuid::now_v7());
+    let me = member(Uuid::now_v7());
+    sessions.inner.add(&careless);
+    sessions.inner.add(&me);
+    let (_a1, careless_lease) = document(&registry, &careless);
+    let (_a2, lease) = document(&registry, &me);
+    let mut rx = lease.disconnect_rx();
+
+    let session_holder = hold_borrow(careless_lease.session_rx());
+    let disconnect_holder = hold_borrow(careless_lease.disconnect_rx());
+    tokio::time::sleep(ms(250)).await; // ticks now try to send to the held channels
+    sessions.inner.revoke(careless.session_id);
+    sessions.inner.revoke(me.session_id);
+    assert!(
+        becomes_true(&mut rx, ms(600)).await,
+        "closed on the next tick while another lease's channels are borrowed"
+    );
+    session_holder.join().unwrap();
+    disconnect_holder.join().unwrap();
+}
