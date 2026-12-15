@@ -31,5 +31,9 @@ required-features = ["pg-tests"]
 name = "revocation"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "list_objects_shallow"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
