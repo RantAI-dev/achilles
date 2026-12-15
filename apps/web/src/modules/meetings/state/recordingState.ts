@@ -42,6 +42,8 @@ export interface ReconcileActiveRecordingInput {
   wsEntry: MonotonicRecordingEntry | null | undefined;
   livekitRecording?: boolean;
   livekitStartedAt?: string | null;
+  livekitRoseAtMs?: number | null;
+  livekitRoseSeq?: number | null;
 }
 
 export interface EffectiveActiveRecording {
@@ -314,6 +316,19 @@ export function getDetailFetchedStamp(epoch: number, meetingId: string): DetailF
   return lastDetailFetches.get(trackerKey(epoch, meetingId)) ?? null;
 }
 
+// Seq is the shared clock (receivedSeq, detail-fetch stamps, the LiveKit rise);
+// ms decides only when a seq is missing, mirroring fetchedAfterWs above.
+function isStampAfterRose(
+  stampSeq: number | null | undefined,
+  stampAtMs: number | null | undefined,
+  roseSeq: number | null | undefined,
+  roseAtMs: number | null | undefined
+): boolean {
+  if (stampSeq != null && roseSeq != null) return stampSeq > roseSeq;
+  if (stampAtMs != null && roseAtMs != null) return stampAtMs > roseAtMs;
+  return false;
+}
+
 export function reconcileActiveRecording({
   detailActive,
   detailUpdatedAt,
@@ -322,6 +337,8 @@ export function reconcileActiveRecording({
   wsEntry,
   livekitRecording = false,
   livekitStartedAt = null,
+  livekitRoseAtMs,
+  livekitRoseSeq,
 }: ReconcileActiveRecordingInput): EffectiveActiveRecording {
   let mergedActive: ActiveRecordingResponse | null = null;
 
@@ -358,13 +375,26 @@ export function reconcileActiveRecording({
   }
 
   if (livekitRecording) {
-    return {
-      isActive: true,
-      recordingId: null,
-      status: 'recording',
-      startedAt: livekitStartedAt ?? null,
-      activeRecording: null,
-    };
+    // LiveKit keeps isRecording true until the egress file is written, long after the
+    // server reports the recording stopped. The server creates the row before LiveKit
+    // can report recording, so a server answer newer than the rise with no active
+    // recording is conclusive: suppress the fallback. No rose stamp (the consent
+    // callers) keeps today's behaviour.
+    const serverSpokeAfterRose =
+      (wsEntry != null &&
+        !isActiveRecordingStatus(wsEntry.status) &&
+        isStampAfterRose(wsEntry.receivedSeq, wsEntry.receivedAtMs, livekitRoseSeq, livekitRoseAtMs)) ||
+      (detailActive == null &&
+        isStampAfterRose(detailFetchedSeq, detailFetchedAtMs, livekitRoseSeq, livekitRoseAtMs));
+    if (!serverSpokeAfterRose) {
+      return {
+        isActive: true,
+        recordingId: null,
+        status: 'recording',
+        startedAt: livekitStartedAt ?? null,
+        activeRecording: null,
+      };
+    }
   }
 
   return {
@@ -381,7 +411,8 @@ export function getEffectiveActiveRecording(
   epoch: number,
   livekitRecording = false,
   livekitStartedAt: string | null = null,
-  detailFetched?: { atMs?: number | null; seq?: number | null } | null
+  detailFetched?: { atMs?: number | null; seq?: number | null } | null,
+  livekitRose?: { atMs?: number | null; seq?: number | null } | null
 ): EffectiveActiveRecording {
   if (!meeting || meeting.kind === 'call') {
     return {
@@ -400,6 +431,8 @@ export function getEffectiveActiveRecording(
     wsEntry: getMonotonicRecording(epoch, meeting.id),
     livekitRecording,
     livekitStartedAt,
+    livekitRoseAtMs: livekitRose?.atMs ?? null,
+    livekitRoseSeq: livekitRose?.seq ?? null,
   });
 }
 
