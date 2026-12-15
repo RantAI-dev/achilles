@@ -30,7 +30,7 @@ impl BlobService {
         self.issue_download_with_options(caller, row, options).await
     }
 
-    pub(crate) async fn issue_download_with_options(
+    pub(super) async fn issue_download_with_options(
         &self,
         caller: &Caller,
         row: StoredBlob,
