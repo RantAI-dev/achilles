@@ -875,6 +875,32 @@ describe('realtime recording frames', () => {
     expect(t.framesOf(lobbyFrames, 'meeting.recording_ready')).toEqual([]);
     expect(t.framesOf(rejectedFrames, 'meeting.recording_ready')).toEqual([]);
   });
+
+  it('sends recording_deleted only to session readers, with the ids and no recording body', async () => {
+    const t = setup();
+    const host = await t.person();
+    const admitted = await t.person();
+    const lobby = await t.person();
+    const rejected = await t.person();
+    const id = await t.liveMeeting(host, [admitted.userId, lobby.userId, rejected.userId], { isLobbyEnabled: true });
+    expect((await t.call(host, 'POST', `/v1/meetings/${id}/participants/${admitted.userId}/admit`, {})).status).toBe(200);
+    expect((await t.call(host, 'POST', `/v1/meetings/${id}/participants/${rejected.userId}/deny`, {})).status).toBe(200);
+    const ready = await t.readyRecording(host, id);
+
+    const hostFrames = t.listen(host);
+    const admittedFrames = t.listen(admitted);
+    const lobbyFrames = t.listen(lobby);
+    const rejectedFrames = t.listen(rejected);
+
+    expect((await t.call(host, 'DELETE', `/v1/meetings/${id}/recordings/${ready.id}`)).status).toBe(204);
+    for (const frames of [hostFrames, admittedFrames]) {
+      expect(t.framesOf(frames, 'meeting.recording_deleted')).toEqual([
+        { type: 'meeting.recording_deleted', data: { meetingId: id, recordingId: ready.id } },
+      ]);
+    }
+    expect(t.framesOf(lobbyFrames, 'meeting.recording_deleted')).toEqual([]);
+    expect(t.framesOf(rejectedFrames, 'meeting.recording_deleted')).toEqual([]);
+  });
 });
 
 describe('meeting close stops the active recording', () => {
