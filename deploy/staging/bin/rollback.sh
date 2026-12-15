@@ -46,6 +46,16 @@ fi
 pull_or_local "$STG_SERVER_IMAGE:sha-$target_sha"
 pull_or_local "$STG_WEB_IMAGE:sha-$target_sha"
 
+# While external S3 is on, a target whose compose.yaml has no seaweedfs profile predates the
+# profile split: it would start SeaweedFS and point the server at the local bucket,
+# silently abandoning the external objects. Refuse before touching release or checkout.
+if stg_external_s3_enabled; then
+  target_compose="$(git -C "$STG_REPO" show "$target_sha:deploy/staging/compose.yaml" 2>/dev/null || true)"
+  if ! grep -Eq 'profiles:.*seaweedfs' <<<"$target_compose"; then
+    stg_die "refusing rollback to $target_sha while external S3 is on: its compose.yaml has no seaweedfs profile, so it would run against the local SeaweedFS bucket instead of the external one; restore $STG_ENV_FILE.pre-external over $STG_ENV_FILE (docs/staging.md, Go back to SeaweedFS), run install.sh and deploy.sh --reconcile, then retry the rollback"
+  fi
+fi
+
 restore_checkout_and_release() {
   local sha="$1"
   [ -n "$sha" ] || return 0
@@ -77,8 +87,12 @@ if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
   stg_die "failed to checkout $target_sha"
 fi
 if stg_egress_enabled && ! grep -Eq '^  valkey:' "$STG_COMPOSE_FILE" 2>/dev/null; then
+  # SeaweedFS reloads its identities file on restart in local mode only; in external mode
+  # it is not running and there is nothing to restart.
+  restart_targets="achilles-staging-livekit-1"
+  stg_external_s3_enabled || restart_targets="$restart_targets and achilles-staging-seaweedfs-1"
   restore_checkout_and_release "${running_sha:-$current_sha}"
-  stg_die "refusing rollback to $target_sha: ACHILLES_LIVEKIT_EGRESS_ENABLED=true in $STG_ENV_FILE, but $target_sha has no valkey service in $STG_COMPOSE_FILE; first set ACHILLES_LIVEKIT_EGRESS_ENABLED=false in $STG_ENV_FILE, run install.sh, restart achilles-staging-livekit-1 and achilles-staging-seaweedfs-1, stop egress and valkey, and then retry rollback.sh"
+  stg_die "refusing rollback to $target_sha: ACHILLES_LIVEKIT_EGRESS_ENABLED=true in $STG_ENV_FILE, but $target_sha has no valkey service in $STG_COMPOSE_FILE; first set ACHILLES_LIVEKIT_EGRESS_ENABLED=false in $STG_ENV_FILE, run install.sh, restart $restart_targets, stop egress and valkey, and then retry rollback.sh"
 fi
 if ! stg_up -d --wait --remove-orphans; then
   revert_to_running

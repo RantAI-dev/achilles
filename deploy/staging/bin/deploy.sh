@@ -92,12 +92,79 @@ prune_repo_images() {
   done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "$repo" 2>/dev/null || true)
 }
 
+# True when container for service $1 holds ACHILLES_S3_ENDPOINT=$2. Only that one env key
+# is read out of the container; the full environment is never printed.
+verify_s3_endpoint() {
+  local svc="$1" want="$2" cid got
+  cid="$(stg_compose ps -q "$svc" 2>/dev/null | head -n1)"
+  [ -n "$cid" ] || return 1
+  got="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$cid" 2>/dev/null \
+    | sed -n 's/^ACHILLES_S3_ENDPOINT=//p' | head -n1)"
+  [ "$got" = "$want" ]
+}
+
+# Applies the running release's compose.yaml and staging.env to the live stack without a
+# new deploy: a timer tick at the deployed sha does nothing, so switching S3 mode (or
+# rotating the R2 keys that egress.yaml holds) needs this explicit apply. Holds the lock
+# (caller took it), defers over live media sessions like a media-changing deploy, and
+# verifies afterwards that the server (and Egress, when on) hold the expected endpoint.
+reconcile_stack() {
+  local release_sha reconcile_host reconcile_port want_endpoint changing sessions egress_on
+  release_sha="$(stg_release_sha)"
+  [ -n "$release_sha" ] || stg_die "reconcile: no release recorded in $STG_RELEASE_FILE"
+  reconcile_host="$(env_val ACHILLES_STAGING_HOST)"
+  reconcile_port="$(env_val ACHILLES_APP_PORT)"; reconcile_port="${reconcile_port:-8443}"
+  [ -n "$reconcile_host" ] || stg_die "reconcile: ACHILLES_STAGING_HOST is not set in $STG_ENV_FILE"
+
+  egress_on=0
+  stg_egress_enabled && egress_on=1
+  changing="$(stg_media_services_changing "$release_sha")"
+  if [ -n "$changing" ] || [ "$egress_on" -eq 1 ]; then
+    sessions="$(stg_live_media_sessions)"
+    if [ "$sessions" = "unknown" ] || [ "$sessions" -gt 0 ]; then
+      stg_log "reconcile deferred: applying would restart media over $sessions live media sessions; nothing was applied, re-run when sessions=0"
+      return 0
+    fi
+  fi
+
+  stg_log "reconciling stack for release $release_sha"
+  stg_up -d --wait --remove-orphans || stg_die "reconcile: compose up failed"
+  if [ "$egress_on" -eq 1 ]; then
+    # egress.yaml is a bind-mounted file, so a keys or endpoint change rendered into it
+    # does not change the compose hash: recreate Egress so it reloads the file.
+    stg_compose up -d --wait --force-recreate --no-deps egress >/dev/null 2>&1 \
+      || stg_die "reconcile: egress recreate failed"
+  fi
+  stg_edge_reload || true
+
+  local probe_tmp ca_file
+  probe_tmp="$(mktemp -d)"
+  ca_file="$probe_tmp/caddy-root.crt"
+  if ! probe_stack "$reconcile_host" "$reconcile_port" "$ca_file"; then
+    rm -rf "$probe_tmp"
+    stg_die "reconcile: readiness probe failed"
+  fi
+  rm -rf "$probe_tmp"
+
+  want_endpoint="$(env_val ACHILLES_S3_ENDPOINT)"
+  want_endpoint="${want_endpoint%/}"
+  [ -n "$want_endpoint" ] || want_endpoint="http://seaweedfs:8333"
+  verify_s3_endpoint server "$want_endpoint" \
+    || stg_die "reconcile: server container does not hold ACHILLES_S3_ENDPOINT=$want_endpoint; the apply did not take"
+  if [ "$egress_on" -eq 1 ]; then
+    verify_s3_endpoint egress "$want_endpoint" \
+      || stg_die "reconcile: egress container does not hold ACHILLES_S3_ENDPOINT=$want_endpoint; the apply did not take"
+  fi
+  stg_media_wait_clear
+  stg_log "reconciled $release_sha (ACHILLES_S3_ENDPOINT=$want_endpoint verified)"
+}
+
 now_override=0
 media_status=0
 case "${1:-}" in
   "") ;;
   --retry)
-    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status|--reconcile]"
     stg_lock
     stg_state_clear failed-sha
     stg_media_wait_clear
@@ -105,23 +172,29 @@ case "${1:-}" in
     exit 0
     ;;
   --unpin)
-    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status|--reconcile]"
     stg_lock
     stg_state_clear pinned
     stg_media_wait_clear
     stg_log "cleared pinned"
     exit 0
     ;;
+  --reconcile)
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status|--reconcile]"
+    stg_lock
+    reconcile_stack
+    exit $?
+    ;;
   --now)
-    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status|--reconcile]"
     now_override=1
     ;;
   --media-status)
-    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status|--reconcile]"
     media_status=1
     ;;
   *)
-    stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status|--reconcile]"
     ;;
 esac
 

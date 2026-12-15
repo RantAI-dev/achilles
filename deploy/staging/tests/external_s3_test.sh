@@ -31,7 +31,7 @@ setup() {
   export ACHILLES_STAGING_BACKUPS="$T/backups" ACHILLES_STAGING_LOCK="$T/lock"
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   STUB_CORS=ok; STUB_DISP=ok
-  unset R2_S3_ENDPOINT
+  unset R2_S3_ENDPOINT STUB_INSPECT_ENDPOINT
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" \
     "$T/home/repo/deploy/staging" "$T/home/state" "$T/stubbin"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"; : >"$FAKE_DIR/argv"
@@ -792,6 +792,127 @@ external_env ""
 run_real migrate-s3.sh "$T/r2.keys"
 expect_rc_nonzero
 out_has "already points at external S3"
+teardown
+
+# --- deploy.sh --reconcile and rollback guard ------------------------------------------------
+
+reconcile_stub() {
+  cat >"$T/stubbin/docker" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >>"$FAKE_DIR/docker-argv"
+case " $* " in
+  *" ps -q caddy "*) echo fake-caddy ;;
+  *" ps -q server "*) echo fake-server ;;
+  *" ps -q egress "*) echo fake-egress ;;
+  *" inspect "*)
+    ep="${STUB_INSPECT_ENDPOINT:-}"
+    if [ -z "$ep" ]; then
+      ep="$(sed -n 's/^ACHILLES_S3_ENDPOINT=//p' "${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/staging.env" | head -n1)"
+      ep="${ep:-http://seaweedfs:8333}"
+    fi
+    printf 'ACHILLES_S3_ENDPOINT=%s\n' "${ep%/}"
+    ;;
+  *" cp "*) last="${*: -1}"; mkdir -p "$(dirname "$last")"; printf 'FAKECERT\n' >"$last" ;;
+esac
+exit 0
+EOS
+  cat >"$T/stubbin/curl" <<'EOS'
+#!/usr/bin/env bash
+case "${*: -1}" in
+  */ready) printf '{"status":"ok"}' ;;
+  *) printf '<!doctype html><html><body><div id="root"></div></body></html>' ;;
+esac
+exit 0
+EOS
+  chmod +x "$T/stubbin/docker" "$T/stubbin/curl"
+  : >"$FAKE_DIR/docker-argv"
+}
+run_reconcile() {
+  PATH="$T/stubbin:$PATH" ACHILLES_PROBE_TIMEOUT_SECONDS=4 \
+    bash "$BIN/deploy.sh" --reconcile >"$T/out" 2>&1
+  echo $? >"$T/rc"
+}
+
+setup "switch to external and back: reconcile applies both modes, back restores the SeaweedFS profile"
+reconcile_stub
+cat >>"$T/etc/staging.env" <<EOF
+ACHILLES_S3_BUCKET=achilles-staging
+ACHILLES_S3_REGION=us-east-1
+ACHILLES_S3_PUBLIC_ENDPOINT=https://192.168.18.171:8444
+ACHILLES_S3_ACCESS_KEY_ID=${APP_KEY_ID}
+ACHILLES_S3_SECRET_ACCESS_KEY=${APP_SECRET}
+ACHILLES_WEB_ORIGIN=https://192.168.18.171:8443
+EOF
+keys_file 600
+export R2_S3_ENDPOINT="$R2_ENDPOINT"
+run_real use-external-s3.sh "$T/r2.keys"
+expect_rc 0
+[ -f "$T/etc/staging.env.pre-external" ] || fail "no pre-external backup taken at the switch"
+: >"$FAKE_DIR/docker-argv"
+run_reconcile
+expect_rc 0
+argv_lacks "--profile seaweedfs"
+out_has "verified"
+cp "$T/etc/staging.env.pre-external" "$T/etc/staging.env"
+: >"$FAKE_DIR/docker-argv"
+run_reconcile
+expect_rc 0
+argv_has "--profile seaweedfs"
+out_has "ACHILLES_S3_ENDPOINT=http://seaweedfs:8333 verified"
+teardown
+
+setup "reconcile fails when the running server holds a stale endpoint"
+reconcile_stub
+external_env ""
+STUB_INSPECT_ENDPOINT="http://seaweedfs:8333" run_reconcile
+expect_rc_nonzero
+out_has "does not hold ACHILLES_S3_ENDPOINT"
+teardown
+
+setup "reconcile recreates egress so rotated keys rendered into egress.yaml reload"
+reconcile_stub
+external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
+run_reconcile
+expect_rc 0
+argv_has "--force-recreate --no-deps egress"
+argv_has "ps -q egress"
+teardown
+
+setup "timer tick at the deployed sha with today's local staging.env changes nothing"
+SHA40="cccccccccccccccccccccccccccccccccccccccc"
+printf '%s\n' "$SHA40" >"$T/home/state/current-sha"
+printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$SHA40" >"$T/home/state/release.env"
+printf '%s\n' "$SHA40" >"$FAKE_DIR/revision"
+run deploy.sh
+expect_rc 0
+grep -q "^rm " "$FAKE_DIR/log" && fail "the tick removed containers: $(cat "$FAKE_DIR/log")"
+grep -q "migrate" "$FAKE_DIR/log" && fail "the tick ran migrate"
+grep -q "down" "$FAKE_DIR/log" && fail "the tick took the stack down"
+teardown
+
+setup "rollback refuses while external S3 is on and the target has no seaweedfs profile"
+external_env ""
+printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' >"$T/home/state/current-sha"
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >"$T/home/state/previous-sha"
+printf 'ACHILLES_IMAGE_TAG=sha-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' >"$T/home/state/release.env"
+printf 'services:\n  livekit:\n' >"$FAKE_DIR/show-compose.yaml"
+run rollback.sh
+expect_rc_nonzero
+out_has "while external S3 is on"
+grep -q "^up " "$FAKE_DIR/log" && fail "rollback brought the stack up after refusing: $(cat "$FAKE_DIR/log")"
+[ "$(cat "$T/home/state/current-sha")" = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ] \
+  || fail "current-sha changed although rollback refused"
+teardown
+
+setup "rollback proceeds while external S3 is on and the target has the seaweedfs profile"
+external_env ""
+printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' >"$T/home/state/current-sha"
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >"$T/home/state/previous-sha"
+printf 'ACHILLES_IMAGE_TAG=sha-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' >"$T/home/state/release.env"
+printf 'services:\n  seaweedfs:\n    profiles: [seaweedfs]\n  livekit:\n' >"$FAKE_DIR/show-compose.yaml"
+run rollback.sh
+expect_rc 0
+grep -q "^up " "$FAKE_DIR/log" || fail "rollback never brought the stack up: $(cat "$FAKE_DIR/log")"
 teardown
 
 # --- web app: uploads and downloads follow the URL the server returns -------------------------
