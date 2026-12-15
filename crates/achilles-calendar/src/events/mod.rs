@@ -9,6 +9,7 @@ pub(crate) mod meeting_notice;
 pub mod queries;
 pub mod recurrence;
 pub mod retry;
+mod room_series;
 pub mod rrule;
 pub mod rsvp;
 pub mod rsvp_state;

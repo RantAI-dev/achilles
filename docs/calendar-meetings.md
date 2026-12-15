@@ -137,6 +137,8 @@ Rules:
 - `POST /v1/calendar/rooms/availability` returns booked dates for a room and a time or series, with
   `excludeEventId`, `editScope` and `instanceStart` for edits. A booking conflict returns 409
   `room_booking_conflict` with no extra fields; the form calls availability again to show the dates.
+  Without `rrule`, a `following` or `all` edit also checks the occurrences of the series' stored rule, so a
+  clash on a later date lists its date before the form has loaded the rule.
 - Audit actions are `calendar.room_booking_conflict` and `calendar.room_booking_blocked` (the prototype names
   in REQUIREMENTS §4.4 map to these), written in their own transaction.
 - A guest's request anywhere under `/v1/calendar/rooms`, including a method or path with no route, gets 403
