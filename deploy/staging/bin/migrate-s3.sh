@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copies every object from the local SeaweedFS bucket to the external bucket (Cloudflare
-# R2), keeping keys and content types. Prints counts only: never a key, never object
+# R2), keeping keys, content types and content dispositions. Prints counts only: never a
+# key, never object
 # contents, never a secret. Idempotent: an object already at the destination with the same
 # size is skipped, so a failed run can simply be run again. Run it BEFORE
 # use-external-s3.sh replaces the local keys in staging.env.
@@ -74,11 +75,17 @@ if [ -z "$src_endpoint" ]; then
 fi
 src_bucket="${ACHILLES_MIGRATE_SRC_BUCKET:-$src_bucket}"
 src_region="${ACHILLES_MIGRATE_SRC_REGION:-$src_region}"
-dest_endpoint="${ACHILLES_MIGRATE_DEST_ENDPOINT:-https://d115d6185074ecbb7c6c07aaefa1fec4.r2.cloudflarestorage.com}"
-dest_bucket="${ACHILLES_MIGRATE_DEST_BUCKET:-achilles}"
-dest_region="${ACHILLES_MIGRATE_DEST_REGION:-auto}"
+# No default endpoint: the account-specific URL is the operator's to give this run, through
+# ACHILLES_MIGRATE_DEST_ENDPOINT or R2_S3_ENDPOINT (either may carry the destination).
+dest_endpoint="${ACHILLES_MIGRATE_DEST_ENDPOINT:-${R2_S3_ENDPOINT:-}}"
+[ -n "$dest_endpoint" ] || stg_die "destination endpoint is required: set ACHILLES_MIGRATE_DEST_ENDPOINT or R2_S3_ENDPOINT (for example https://<account-id>.r2.cloudflarestorage.com)"
+dest_bucket="${ACHILLES_MIGRATE_DEST_BUCKET:-${R2_S3_BUCKET:-achilles}}"
+dest_region="${ACHILLES_MIGRATE_DEST_REGION:-${R2_S3_REGION:-auto}}"
+while [ "${dest_endpoint%/}" != "$dest_endpoint" ]; do dest_endpoint="${dest_endpoint%/}"; done
+while [ "${src_endpoint%/}" != "$src_endpoint" ]; do src_endpoint="${src_endpoint%/}"; done
 
-tmpdir="$(mktemp -d)"
+# Spool copies under /var/tmp, beside the CA copy, never /tmp: recordings can be large.
+tmpdir="$(mktemp -d "${ACHILLES_MIGRATE_TMPDIR:-/var/tmp}/achilles-migrate.XXXXXX")"
 trap 'rm -rf "$tmpdir"' EXIT
 src_ca=""
 case "$src_endpoint" in
@@ -100,14 +107,15 @@ export MIGRATE_SRC_ENDPOINT="$src_endpoint" MIGRATE_SRC_BUCKET="$src_bucket" \
   MIGRATE_SRC_SECRET_ACCESS_KEY="$src_secret" MIGRATE_SRC_CA="$src_ca" \
   MIGRATE_DEST_ENDPOINT="$dest_endpoint" MIGRATE_DEST_BUCKET="$dest_bucket" \
   MIGRATE_DEST_REGION="$dest_region" MIGRATE_DEST_ACCESS_KEY_ID="$dest_key_id" \
-  MIGRATE_DEST_SECRET_ACCESS_KEY="$dest_secret"
+  MIGRATE_DEST_SECRET_ACCESS_KEY="$dest_secret" MIGRATE_TMPDIR="$tmpdir"
 
 set +e
-python3 - <<'PYEOF'
+python3 -I - <<'PYEOF'
 import hashlib
 import hmac
 import http.client
 import os
+import shutil
 import ssl
 import sys
 import tempfile
@@ -118,6 +126,27 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+TIMEOUT = 30
+SPOOL_DIR = os.environ.get("MIGRATE_TMPDIR", "")
+
+
+class Fail(Exception):
+    """One phase failed; carries the phase name and HTTP status only, never a key."""
+
+    def __init__(self, phase, status=None):
+        super().__init__(phase)
+        self.phase = phase
+        self.status = status
+
+    def line(self, what):
+        text = f"migrate-s3: {what} phase={self.phase}"
+        if self.status is not None:
+            text += f" HTTP {self.status}"
+        return text
+
+
+class Abort(Fail):
+    """The run cannot continue (destination unreachable or refusing, bad listing)."""
 
 
 def setting(name):
@@ -144,7 +173,7 @@ class Bucket:
         return p
 
     def signed(self, method, key=None, query=None, payload_hash=None,
-               content_type=None, content_length=None):
+               content_type=None, content_length=None, content_disposition=None):
         """Returns (target, headers): the signed path+query and request headers."""
         now = datetime.now(timezone.utc)
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
@@ -155,23 +184,17 @@ class Bucket:
             f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
             for k, v in sorted(query.items())
         )
-        signed = ["host", "x-amz-content-sha256", "x-amz-date"]
-        canonical_headers = (
-            f"host:{self.host}\n"
-            f"x-amz-content-sha256:{payload_hash}\n"
-            f"x-amz-date:{amz_date}\n"
-        )
+        lines = {
+            "host": self.host,
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+        }
         if content_type:
-            signed.append("content-type")
-            signed = sorted(signed)
-            # Content-Type joins the signed set; rebuild in sorted order.
-            lines = {
-                "content-type": content_type,
-                "host": self.host,
-                "x-amz-content-sha256": payload_hash,
-                "x-amz-date": amz_date,
-            }
-            canonical_headers = "".join(f"{name}:{lines[name]}\n" for name in signed)
+            lines["content-type"] = content_type
+        if content_disposition:
+            lines["content-disposition"] = content_disposition
+        signed = sorted(lines)
+        canonical_headers = "".join(f"{name}:{lines[name]}\n" for name in signed)
         signed_headers = ";".join(signed)
         canonical_request = "\n".join([
             method, path, canonical_query, canonical_headers,
@@ -206,6 +229,8 @@ class Bucket:
         }
         if content_type:
             headers["Content-Type"] = content_type
+        if content_disposition:
+            headers["Content-Disposition"] = content_disposition
         if content_length is not None:
             headers["Content-Length"] = str(content_length)
         return target, headers
@@ -219,18 +244,21 @@ class Bucket:
             req.add_header(name, value)
         return req
 
-    def put_file(self, key, body_path, payload_hash, content_type, total):
+    def put_file(self, key, body_path, payload_hash, content_type, total,
+                 content_disposition=None):
         # http.client streams the file with the signed Content-Length; urllib sends a
         # file body without one (chunked), which SeaweedFS and R2 do not accept here.
         target, headers = self.signed(
             "PUT", key=key, payload_hash=payload_hash,
-            content_type=content_type, content_length=total)
+            content_type=content_type, content_length=total,
+            content_disposition=content_disposition)
         parts = urllib.parse.urlsplit(f"{self.scheme}://{self.host}")
         if self.scheme == "https":
             conn = http.client.HTTPSConnection(
-                parts.hostname, parts.port, context=self.context)
+                parts.hostname, parts.port, context=self.context, timeout=TIMEOUT)
         else:
-            conn = http.client.HTTPConnection(parts.hostname, parts.port)
+            conn = http.client.HTTPConnection(
+                parts.hostname, parts.port, timeout=TIMEOUT)
         try:
             with open(body_path, "rb") as fh:
                 conn.request("PUT", target, body=fh, headers=headers,
@@ -238,11 +266,15 @@ class Bucket:
                 resp = conn.getresponse()
                 resp.read()
                 return resp.status
+        except Fail:
+            raise
+        except Exception:
+            raise Fail("dest-put")
         finally:
             conn.close()
 
     def open(self, req):
-        return urllib.request.urlopen(req, context=self.context)
+        return urllib.request.urlopen(req, context=self.context, timeout=TIMEOUT)
 
     def status_of(self, req):
         try:
@@ -256,6 +288,24 @@ def empty_hash():
     return hashlib.sha256(b"").hexdigest()
 
 
+def dest_preflight(dest):
+    # One signed list proves the destination keys work before anything is downloaded;
+    # 401/403 or any other non-200 aborts the run instead of failing every object.
+    req = dest.request("GET", query={"list-type": "2", "max-keys": "1"},
+                       payload_hash=empty_hash())
+    try:
+        with dest.open(req) as resp:
+            resp.read()
+            if resp.status != 200:
+                raise Abort("dest-preflight", resp.status)
+    except urllib.error.HTTPError as exc:
+        raise Abort("dest-preflight", exc.code)
+    except Fail:
+        raise
+    except Exception:
+        raise Abort("dest-preflight")
+
+
 def list_objects(src):
     token = None
     while True:
@@ -263,8 +313,15 @@ def list_objects(src):
         if token:
             query["continuation-token"] = token
         req = src.request("GET", query=query, payload_hash=empty_hash())
-        with src.open(req) as resp:
-            root = ET.fromstring(resp.read())
+        try:
+            with src.open(req) as resp:
+                root = ET.fromstring(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise Abort("src-list", exc.code)
+        except Fail:
+            raise
+        except Exception:
+            raise Abort("src-list")
         for item in root.iter(S3_NS + "Contents"):
             key_el = item.find(S3_NS + "Key")
             size_el = item.find(S3_NS + "Size")
@@ -275,44 +332,72 @@ def list_objects(src):
             return
         token_el = root.find(S3_NS + "NextContinuationToken")
         if token_el is None or not token_el.text:
-            return
+            raise Abort("src-list")
         token = token_el.text
 
 
-def head_size(bucket, key):
+def head_object(bucket, key):
     req = bucket.request("HEAD", key=key, payload_hash=empty_hash())
-    status, headers = bucket.status_of(req)
-    if status != 200:
-        return None
+    try:
+        return bucket.status_of(req)
+    except Fail:
+        raise
+    except Exception:
+        raise Fail("dest-head")
+
+
+def head_size(headers):
     length = headers.get("Content-Length")
     return int(length) if length is not None else None
 
 
 def copy_object(src, dest, key, size):
+    spool_dir = SPOOL_DIR or None
+    try:
+        free = shutil.disk_usage(spool_dir or "/").free
+    except Exception:
+        raise Fail("spool")
+    if free < size:
+        raise Fail("spool")
     req = src.request("GET", key=key, payload_hash=empty_hash())
-    tmp = tempfile.NamedTemporaryFile(delete=False)
+    tmp = tempfile.NamedTemporaryFile(delete=False, dir=spool_dir)
     content_type = "application/octet-stream"
+    content_disposition = None
     digest = hashlib.sha256()
     total = 0
     try:
-        with src.open(req) as resp:
-            content_type = resp.headers.get("Content-Type") or content_type
-            while True:
-                chunk = resp.read(1024 * 1024)
-                if not chunk:
-                    break
-                tmp.write(chunk)
-                digest.update(chunk)
-                total += len(chunk)
+        try:
+            with src.open(req) as resp:
+                content_type = resp.headers.get("Content-Type") or content_type
+                content_disposition = resp.headers.get("Content-Disposition")
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    tmp.write(chunk)
+                    digest.update(chunk)
+                    total += len(chunk)
+        except urllib.error.HTTPError as exc:
+            raise Fail("src-get", exc.code)
+        except Fail:
+            raise
+        except Exception:
+            raise Fail("src-get")
         tmp.close()
         if total != size:
-            raise RuntimeError(f"size mismatch (HTTP, {total} != {size})")
+            raise Fail("src-get")
         payload_hash = digest.hexdigest()
-        status = dest.put_file(key, tmp.name, payload_hash, content_type, total)
+        status = dest.put_file(key, tmp.name, payload_hash, content_type, total,
+                               content_disposition=content_disposition)
         if status not in (200, 201, 204):
-            raise RuntimeError(f"HTTP {status}")
-        if head_size(dest, key) != total:
-            raise RuntimeError("destination size mismatch after PUT")
+            raise Fail("dest-put", status)
+        vstatus, vheaders = head_object(dest, key)
+        if vstatus != 200:
+            raise Fail("dest-verify", vstatus)
+        if head_size(vheaders) != total:
+            raise Fail("dest-verify")
+        if content_disposition and vheaders.get("Content-Disposition") != content_disposition:
+            raise Fail("dest-verify")
     finally:
         if not tmp.closed:
             tmp.close()
@@ -325,26 +410,47 @@ def copy_object(src, dest, key, size):
 def main():
     src = Bucket("SRC")
     dest = Bucket("DEST")
+    if SPOOL_DIR:
+        os.makedirs(SPOOL_DIR, exist_ok=True)
     copied = skipped = failed = total = 0
     try:
-        pages = list_objects(src)
-        for key, size in pages:
+        dest_preflight(dest)
+    except Fail as exc:
+        print(exc.line("aborted"), file=sys.stderr)
+        print(f"migrate-s3: total={total} copied={copied} skipped={skipped} failed=1")
+        return 1
+    try:
+        for key, size in list_objects(src):
             total += 1
             try:
-                if head_size(dest, key) == size:
+                status, headers = head_object(dest, key)
+                if status == 200 and head_size(headers) == size:
                     skipped += 1
-                else:
-                    copy_object(src, dest, key, size)
-                    copied += 1
-            except Exception:
-                # Counts only: an error's text can carry the object URL, hence the key.
+                    continue
+                if status != 404:
+                    # Only 404 means missing; anything else aborts instead of guessing.
+                    raise Abort("dest-head", status)
+                copy_object(src, dest, key, size)
+                copied += 1
+            except Abort as exc:
                 failed += 1
-                print("migrate-s3: object failed", file=sys.stderr)
+                print(exc.line("aborted"), file=sys.stderr)
+                break
+            except Fail as exc:
+                # Counts and phase/status only: an error's text can carry the object URL.
+                failed += 1
+                print(exc.line("object failed"), file=sys.stderr)
+            except Exception:
+                failed += 1
+                print("migrate-s3: object failed phase=unknown", file=sys.stderr)
             if total % 100 == 0:
                 print(f"migrate-s3: total={total} copied={copied} skipped={skipped} failed={failed}")
-    except Exception:
+    except Abort as exc:
         failed += 1
-        print("migrate-s3: listing failed", file=sys.stderr)
+        print(exc.line("listing failed"), file=sys.stderr)
+    except Fail as exc:
+        failed += 1
+        print(exc.line("listing failed"), file=sys.stderr)
     print(f"migrate-s3: total={total} copied={copied} skipped={skipped} failed={failed}")
     return 1 if failed else 0
 
