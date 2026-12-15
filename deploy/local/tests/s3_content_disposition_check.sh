@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Live check for the S3 public origin download-name rule (deploy/staging/Caddyfile).
+# Live check for the S3 public origin download-name rule (deploy/staging/edge/Caddyfile).
 #
 # Starts a real SeaweedFS (image and arguments from docker-compose.yml) and a real Caddy (the
-# image pinned in deploy/staging/web.Dockerfile, running the global block plus the S3 site block
+# image pinned in deploy/staging/compose.yaml, running the global block plus the S3 site block
 # extracted from the real Caddyfile), uploads objects, and checks presigned-URL downloads through
 # Caddy. Every 200 below also proves Caddy forwarded path, query and Host unchanged, because the
 # SigV4 signature covers all three. Needs docker, curl and python3. Not named *_test.sh: the gate
@@ -12,7 +12,8 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$here/../../.." && pwd)"
 compose_file="$repo_root/docker-compose.yml"
-caddyfile_src="$repo_root/deploy/staging/Caddyfile"
+staging_compose="$repo_root/deploy/staging/compose.yaml"
+caddyfile_src="$repo_root/deploy/staging/edge/Caddyfile"
 web_dockerfile="$repo_root/deploy/staging/web.Dockerfile"
 init_s3="$repo_root/deploy/local/init-s3.sh"
 s3_json="$repo_root/deploy/local/seaweedfs-s3.json"
@@ -28,7 +29,16 @@ export ACHILLES_S3_REGION="$s3_region"
 
 # Image pins are read from the files that pin them; the SeaweedFS arguments are the compose ones.
 sw_image="$(sed -n 's/^    image: \(chrislusf\/seaweedfs:[^ ]*\)$/\1/p' "$compose_file" | head -n 1)"
-caddy_image="$(sed -n 's/^FROM \(caddy:[^ ]*\) AS runtime$/\1/p' "$web_dockerfile" | head -n 1)"
+caddy_image="$(awk '
+  /^services:/ { in_s = 1; next }
+  /^[a-zA-Z0-9_-]+:/ { in_s = 0 }
+  in_s && /^  caddy:[[:space:]]*$/ { in_c = 1; next }
+  in_s && in_c && /^  [a-zA-Z0-9_-]+:[[:space:]]*$/ { in_c = 0 }
+  in_s && in_c && $1 == "image:" { print $2; exit }
+' "$staging_compose")"
+if [ -z "$caddy_image" ]; then
+  caddy_image="$(sed -n 's/^FROM \(caddy:[^ ]*\) AS runtime$/\1/p' "$web_dockerfile" | head -n 1)"
+fi
 sw_args=(server -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -dir=/data)
 
 prefix="achilles-s3-disposition-check"
@@ -119,7 +129,7 @@ command -v docker >/dev/null 2>&1 || die "docker not found"
 command -v python3 >/dev/null 2>&1 || die "python3 not found"
 command -v curl >/dev/null 2>&1 || die "curl not found"
 [ -n "$sw_image" ] || die "no SeaweedFS image found in $compose_file"
-[ -n "$caddy_image" ] || die "no Caddy image found in $web_dockerfile"
+[ -n "$caddy_image" ] || die "no Caddy image found in $staging_compose or $web_dockerfile"
 grep -qF '"server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data"' "$compose_file" \
   || die "SeaweedFS arguments in $compose_file changed; update sw_args in this check"
 

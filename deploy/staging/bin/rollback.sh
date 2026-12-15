@@ -3,6 +3,8 @@
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=media.sh
+. "$(dirname "$0")/media.sh"
 
 pull_or_local() {
   local img="$1"
@@ -57,7 +59,17 @@ revert_to_running() {
   [ -n "$running_sha" ] || return 0
   restore_checkout_and_release "$running_sha"
   stg_up -d --wait --remove-orphans || stg_log "could not bring $running_sha back up"
+  stg_edge_reload || true
 }
+
+changing="$(stg_media_services_changing "$target_sha" || true)"
+if [ -n "$changing" ]; then
+  sessions="$(stg_live_media_sessions)"
+  if [ "$sessions" = "unknown" ] || [ "$sessions" -gt 0 ]; then
+    changing_line="$(printf '%s' "$changing" | tr '\n' ' ' | sed 's/ *$//')"
+    stg_log "warning: rolling back to $target_sha will restart $changing_line over $sessions live media sessions"
+  fi
+fi
 
 stg_release_set "$target_sha"
 if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
@@ -72,6 +84,11 @@ if ! stg_up -d --wait --remove-orphans; then
   revert_to_running
   stg_die "compose up failed rolling back to $target_sha"
 fi
+if ! stg_edge_reload; then
+  revert_to_running
+  stg_die "caddy reload failed rolling back to $target_sha"
+fi
+stg_media_wait_clear
 
 # Leaving a completed deploy marks that release failed, so `deploy.sh --unpin` does not deploy it
 # again while it is still the staging tag. A release that failed at migrate is already marked.
