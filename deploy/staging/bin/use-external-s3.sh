@@ -62,12 +62,36 @@ r2_secret="$(key_get R2_SECRET_ACCESS_KEY)"
 [ -n "$r2_key_id" ] || stg_die "R2_ACCESS_KEY_ID is missing in $keys_file"
 [ -n "$r2_secret" ] || stg_die "R2_SECRET_ACCESS_KEY is missing in $keys_file"
 
+# Rotating keys on an already-external env must not silently reset bucket, region or the
+# public endpoint to defaults: an unset override keeps the value staging.env already has.
+# Only the first switch (not yet external) falls back to the documented defaults, and only
+# the endpoint is ever required, because no default exists for it anywhere.
+env_get() {
+  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
+}
+already_external=0
+stg_external_s3_enabled && already_external=1
 endpoint="${R2_S3_ENDPOINT:-}"
+if [ -z "$endpoint" ] && [ "$already_external" -eq 1 ]; then
+  endpoint="$(env_get ACHILLES_S3_ENDPOINT)"
+fi
 [ -n "$endpoint" ] \
   || stg_die "R2_S3_ENDPOINT is required in the environment (for example https://<account-id>.r2.cloudflarestorage.com); there is no default endpoint"
-public_endpoint="${R2_S3_PUBLIC_ENDPOINT:-$endpoint}"
-bucket="${R2_S3_BUCKET:-achilles}"
-region="${R2_S3_REGION:-auto}"
+public_endpoint="${R2_S3_PUBLIC_ENDPOINT:-}"
+if [ -z "$public_endpoint" ] && [ "$already_external" -eq 1 ]; then
+  public_endpoint="$(env_get ACHILLES_S3_PUBLIC_ENDPOINT)"
+fi
+public_endpoint="${public_endpoint:-$endpoint}"
+bucket="${R2_S3_BUCKET:-}"
+if [ -z "$bucket" ] && [ "$already_external" -eq 1 ]; then
+  bucket="$(env_get ACHILLES_S3_BUCKET)"
+fi
+bucket="${bucket:-achilles}"
+region="${R2_S3_REGION:-}"
+if [ -z "$region" ] && [ "$already_external" -eq 1 ]; then
+  region="$(env_get ACHILLES_S3_REGION)"
+fi
+region="${region:-auto}"
 while [ "${endpoint%/}" != "$endpoint" ]; do endpoint="${endpoint%/}"; done
 while [ "${public_endpoint%/}" != "$public_endpoint" ]; do public_endpoint="${public_endpoint%/}"; done
 

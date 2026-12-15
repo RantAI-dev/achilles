@@ -346,6 +346,26 @@ expect_rc 0
 out_lacks "$OLD_EGRESS_SECRET"
 teardown
 
+setup "use-external-s3 rotation keeps bucket, region, public endpoint and endpoint when overrides are unset"
+keys_file 600
+cat >>"$T/etc/staging.env" <<EOF
+ACHILLES_S3_ENDPOINT=${R2_ENDPOINT}
+ACHILLES_S3_PUBLIC_ENDPOINT=https://pub.example.invalid
+ACHILLES_S3_BUCKET=custom-bucket
+ACHILLES_S3_REGION=custom-region
+ACHILLES_S3_ACCESS_KEY_ID=oldkey00000000000000000000000000
+ACHILLES_S3_SECRET_ACCESS_KEY=oldsecret00000000000000000000000000000000000000000000
+EOF
+run_real use-external-s3.sh "$T/r2.keys"
+expect_rc 0
+[ "$(env_val ACHILLES_S3_BUCKET)" = custom-bucket ] || fail "rotation reset the bucket: $(env_val ACHILLES_S3_BUCKET)"
+[ "$(env_val ACHILLES_S3_REGION)" = custom-region ] || fail "rotation reset the region"
+[ "$(env_val ACHILLES_S3_PUBLIC_ENDPOINT)" = "https://pub.example.invalid" ] || fail "rotation reset the public endpoint"
+[ "$(env_val ACHILLES_S3_ENDPOINT)" = "$R2_ENDPOINT" ] || fail "rotation without R2_S3_ENDPOINT changed the endpoint"
+[ "$(env_val ACHILLES_S3_ACCESS_KEY_ID)" = "$R2_KEY_ID" ] || fail "rotation did not update the key pair"
+[ -e "$T/etc/staging.env.pre-external" ] && fail "rotation took a pre-external backup on an already-external env"
+teardown
+
 setup "use-external-s3 refuses a keys file without the secret and changes nothing"
 export R2_S3_ENDPOINT="$R2_ENDPOINT"
 printf 'R2_ACCESS_KEY_ID=%s\n' "$R2_KEY_ID" >"$T/r2.keys"; chmod 600 "$T/r2.keys"
