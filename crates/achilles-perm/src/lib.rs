@@ -1,11 +1,13 @@
 //! Centralized ReBAC permission engine (docs/ARCHITECTURE.md §4.2).
 //!
 //! Callers ask [`PermissionService::check`] and [`PermissionService::list_objects`]; they never
-//! query `permission_tuples` themselves. W1 ships the flat evaluator (direct tuples plus one
-//! userset hop); W4 replaces the evaluator behind the same trait.
+//! query `permission_tuples` themselves. W4 provides the hierarchical evaluator behind the same
+//! trait (direct tuples, recursive usersets, and `parent` inheritance for inherited relations up
+//! to 16 edges).
 //!
-//! Guest isolation, locked from W1: a guest subject never gains access through a userset and never
-//! reaches an `org` or `team` object.
+//! Guest isolation, locked from W1 and refined in W4: a guest subject never expands usersets,
+//! never reaches an `org`, `team`, or `group` object, and only inherits across `parent` edges from
+//! explicit non-group direct grants on inherited relations.
 
 mod error;
 mod memory;

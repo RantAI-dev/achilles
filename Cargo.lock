@@ -198,6 +198,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-audit",
  "achilles-core",
+ "achilles-db",
  "serde_json",
  "sqlx",
  "thiserror",
