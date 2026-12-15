@@ -1,0 +1,339 @@
+//! Registry-level background revalidation for document socket leases.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use achilles_auth::SessionContext;
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
+
+use crate::gateway::SessionCheckError;
+use crate::registry::{SocketKind, SocketRegistry};
+
+const MAX_CONCURRENT_REVALIDATIONS: usize = 16;
+
+/// Clears `active_revalidator` on drop when it still matches `gen_id` (panics, aborts, or
+/// futures dropped before their first poll).
+pub(super) struct RevalidatorGuard {
+    registry: Weak<SocketRegistry>,
+    gen_id: u64,
+    armed: bool,
+}
+
+impl RevalidatorGuard {
+    pub(super) fn new(registry: Weak<SocketRegistry>, gen_id: u64) -> Self {
+        Self {
+            registry,
+            gen_id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RevalidatorGuard {
+    fn drop(&mut self) {
+        if self.armed
+            && let Some(registry) = self.registry.upgrade()
+        {
+            let mut state = registry.lock();
+            if state.active_revalidator == Some(self.gen_id) {
+                state.active_revalidator = None;
+            }
+        }
+    }
+}
+
+fn clear_revalidator(weak: &Weak<SocketRegistry>, gen_id: u64, guard: &mut RevalidatorGuard) {
+    if let Some(registry) = weak.upgrade() {
+        let mut state = registry.lock();
+        if state.active_revalidator == Some(gen_id) {
+            state.active_revalidator = None;
+        }
+    }
+    guard.disarm();
+}
+
+pub(super) async fn revalidate_documents(
+    weak: Weak<SocketRegistry>,
+    gen_id: u64,
+    revalidate_interval: Duration,
+    mut shutdown_rx: watch::Receiver<bool>,
+    mut guard: RevalidatorGuard,
+) {
+    let mut interval = tokio::time::interval_at(
+        tokio::time::Instant::now() + revalidate_interval,
+        revalidate_interval,
+    );
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    loop {
+        if *shutdown_rx.borrow() {
+            clear_revalidator(&weak, gen_id, &mut guard);
+            return;
+        }
+        tokio::select! {
+            biased;
+            res = shutdown_rx.changed() => {
+                if res.is_err() || *shutdown_rx.borrow() {
+                    clear_revalidator(&weak, gen_id, &mut guard);
+                    return;
+                }
+            }
+            _ = interval.tick() => {
+                let Some(registry) = weak.upgrade() else {
+                    guard.disarm();
+                    return;
+                };
+                let session_ids = {
+                    let mut state = registry.lock();
+                    if state.shutting_down {
+                        if state.active_revalidator == Some(gen_id) {
+                            state.active_revalidator = None;
+                        }
+                        guard.disarm();
+                        return;
+                    }
+                    let ids: HashSet<Uuid> = state
+                        .sockets
+                        .values()
+                        .filter(|s| s.kind == SocketKind::Document)
+                        .map(|s| s.session_id)
+                        .collect();
+                    if ids.is_empty() {
+                        if state.active_revalidator == Some(gen_id) {
+                            state.active_revalidator = None;
+                        }
+                        guard.disarm();
+                        return;
+                    }
+                    ids
+                };
+                if !sweep_sessions(&registry, session_ids, &mut shutdown_rx).await {
+                    clear_revalidator(&weak, gen_id, &mut guard);
+                    return;
+                }
+                interval.reset();
+            }
+        }
+    }
+}
+
+async fn sweep_sessions(
+    registry: &Arc<SocketRegistry>,
+    session_ids: HashSet<Uuid>,
+    shutdown_rx: &mut watch::Receiver<bool>,
+) -> bool {
+    let mut pending = session_ids.into_iter();
+    let mut join_set = JoinSet::new();
+    for session_id in pending.by_ref().take(MAX_CONCURRENT_REVALIDATIONS) {
+        let reg = Arc::clone(registry);
+        join_set.spawn(async move {
+            let res = reg.check_session(session_id).await;
+            (session_id, res)
+        });
+    }
+
+    loop {
+        let joined = tokio::select! {
+            biased;
+            res = shutdown_rx.changed() => {
+                if res.is_err() || *shutdown_rx.borrow() {
+                    return false;
+                }
+                continue;
+            }
+            next = join_set.join_next() => next,
+        };
+        let Some(join_res) = joined else {
+            return true;
+        };
+        if let Some(session_id) = pending.next() {
+            let reg = Arc::clone(registry);
+            join_set.spawn(async move {
+                let res = reg.check_session(session_id).await;
+                (session_id, res)
+            });
+        }
+        if let Ok((session_id, check_res)) = join_res {
+            apply_revalidation_result(registry, session_id, check_res);
+        }
+    }
+}
+
+fn apply_revalidation_result(
+    registry: &SocketRegistry,
+    session_id: Uuid,
+    result: Result<SessionContext, SessionCheckError>,
+) {
+    match result {
+        Ok(fresh) => {
+            let mut state = registry.lock();
+            for sock in state.sockets.values_mut() {
+                if sock.kind == SocketKind::Document && sock.session_id == session_id {
+                    sock.org_id = fresh.org_id;
+                    sock.session_tx.send_replace(fresh.clone());
+                }
+            }
+        }
+        Err(SessionCheckError::Inactive) => {
+            registry.disconnect_session(session_id);
+        }
+        Err(SessionCheckError::Unavailable) => {
+            tracing::warn!(
+                session_id = %session_id,
+                code = "unavailable",
+                "ws dependency unavailable"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use achilles_auth::OrgRole;
+    use tokio::sync::Notify;
+
+    use super::*;
+    use crate::BoxFuture;
+    use crate::gateway::SessionCheck;
+    use crate::registry::RegistrySettings;
+    use crate::registry::tests::{NoopSessions, session};
+
+    #[test]
+    fn revalidator_guard_only_clears_matching_generation_and_respects_disarm() {
+        let reg = SocketRegistry::new(RegistrySettings::default(), Arc::new(NoopSessions));
+        reg.lock().active_revalidator = Some(2);
+
+        // Stale generation guard must not clear a newer active generation.
+        let stale = RevalidatorGuard::new(Arc::downgrade(&reg), 1);
+        drop(stale);
+        assert_eq!(reg.lock().active_revalidator, Some(2));
+
+        // Disarmed current generation guard leaves active_revalidator untouched.
+        let mut disarmed = RevalidatorGuard::new(Arc::downgrade(&reg), 2);
+        disarmed.disarm();
+        drop(disarmed);
+        assert_eq!(reg.lock().active_revalidator, Some(2));
+
+        // Armed current generation guard clears active_revalidator on drop (panic/abort/unpolled).
+        let current = RevalidatorGuard::new(Arc::downgrade(&reg), 2);
+        drop(current);
+        assert_eq!(reg.lock().active_revalidator, None);
+    }
+
+    #[tokio::test]
+    async fn claim_outside_runtime_leaves_revalidator_none_and_next_claim_starts_it() {
+        let reg = SocketRegistry::new(
+            RegistrySettings {
+                revalidate_interval: Duration::from_millis(40),
+                ..RegistrySettings::default()
+            },
+            Arc::new(NoopSessions),
+        );
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let reg_thread = Arc::clone(&reg);
+        let (_adm1, lease1) = std::thread::spawn(move || {
+            let adm = reg_thread.admit(ip).unwrap();
+            let s = session(Uuid::now_v7(), Uuid::now_v7());
+            let lease = reg_thread.claim(&adm, SocketKind::Document, &s).unwrap();
+            (adm, lease)
+        })
+        .join()
+        .unwrap();
+        assert_eq!(reg.lock().active_revalidator, None);
+
+        let adm2 = reg.admit(ip).unwrap();
+        let s2 = session(Uuid::now_v7(), Uuid::now_v7());
+        let lease2 = reg.claim(&adm2, SocketKind::Document, &s2).unwrap();
+        assert!(reg.lock().active_revalidator.is_some());
+        let mut rx1 = lease1.disconnect_rx();
+        let mut rx2 = lease2.disconnect_rx();
+        tokio::time::timeout(Duration::from_millis(500), rx1.wait_for(|v| *v))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_millis(500), rx2.wait_for(|v| *v))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    struct BoundedSessions {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+        seen: AtomicUsize,
+        done: Notify,
+        target: usize,
+    }
+
+    impl SessionCheck for BoundedSessions {
+        fn session_by_id(
+            &self,
+            session_id: Uuid,
+        ) -> BoxFuture<'_, Result<SessionContext, SessionCheckError>> {
+            Box::pin(async move {
+                let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_active.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                if self.seen.fetch_add(1, Ordering::SeqCst) + 1 >= self.target {
+                    self.done.notify_waiters();
+                }
+                Ok(SessionContext {
+                    session_id,
+                    user_id: Uuid::now_v7(),
+                    org_id: Uuid::now_v7(),
+                    org_role: OrgRole::Member,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn revalidator_caps_in_flight_checks_at_16() {
+        let total = 24;
+        let sessions = Arc::new(BoundedSessions {
+            active: AtomicUsize::new(0),
+            max_active: AtomicUsize::new(0),
+            seen: AtomicUsize::new(0),
+            done: Notify::new(),
+            target: total,
+        });
+        let reg = SocketRegistry::new(
+            RegistrySettings {
+                revalidate_interval: Duration::from_millis(50),
+                max_document_per_user: 30,
+                ..RegistrySettings::default()
+            },
+            sessions.clone(),
+        );
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let adm = reg.admit(ip).unwrap();
+        let user = Uuid::now_v7();
+        let org = Uuid::now_v7();
+        let _leases: Vec<_> = (0..total)
+            .map(|_| {
+                reg.claim(&adm, SocketKind::Document, &session(user, org))
+                    .unwrap()
+            })
+            .collect();
+
+        tokio::time::timeout(Duration::from_secs(2), sessions.done.notified())
+            .await
+            .expect("all 24 checks finish");
+        let max_seen = sessions.max_active.load(Ordering::SeqCst);
+        assert!((1..=16).contains(&max_seen), "max_active was {max_seen}");
+        assert!(sessions.seen.load(Ordering::SeqCst) >= total);
+    }
+}
