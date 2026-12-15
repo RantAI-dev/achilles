@@ -1,31 +1,59 @@
 //! The shared policy layer: every service and writer asks it before it touches a store, so the
 //! guest rules cannot be bypassed. Private to this crate on purpose; no raw store is public.
 //!
-//! ## Canonical W4-2a / W4-2b relation ladder and depth budget
+//! ## The Workspace permission model (W4-2a)
 //!
-//! The evaluator does not hardcode relation implications (`relations_do_not_imply_each_other` holds).
-//! Instead, callers write explicit ladder usersets or explicit direct relation sets:
+//! The evaluator does not hardcode relation implications (`relations_do_not_imply_each_other`
+//! holds). Instead, callers write explicit ladder usersets or explicit direct relation sets, and
+//! a Space write rewrites its whole set through one diff (`achilles_workspace::tuples`).
 //!
-//! - **Spaces (internal non-guest roles, W4-2a):**
-//!   - Ladder usersets: `space#editor@space#manager`, `space#commenter@space#editor`,
-//!     `space#viewer@space#commenter`.
-//!   - Visibility grants:
-//!     - `company`: `space#viewer@org#member` (+ `editor` if `defaultAccess == 'edit'`),
-//!       `space#manager@org#admin|owner`.
-//!     - `team`: `space#viewer@team#member`, `space#manager@team#lead|org#admin|owner`.
-//!     - `private`: explicit `space#manager@user` and `space#viewer|editor@user|guest` (zero
-//!       org-admin bypass).
-//! - **Guests (W4-2b):** direct principal grants write the explicit relation set matching the
-//!   granted role (e.g., `editor` writes `[editor, commenter, viewer]`), because guests never
-//!   expand usersets.
-//! - **Assets (W4-2a):** internal owners/editors receive explicit relation sets or asset ladder
-//!   usersets (`asset#editor@asset#owner`, `asset#commenter@asset#editor`,
-//!   `asset#viewer@asset#commenter`). Unparented `My Drive` assets have no `parent` tuple, giving
-//!   zero admin bypass by construction.
-//! - **Depth budget (`MAX_DEPTH = 16`):** the deepest realistic W4-2a chain is 7 edges:
-//!   `nested_group#member` (0) -> `group#member` (1) -> `team#member` (2) -> `space#manager` (3)
-//!   -> `space#editor` (4) -> `space#commenter` (5) -> `space#viewer` (6) -> `asset#viewer` via
-//!   `parent` (7), leaving 9 edges of headroom for deeper group nesting.
+//! ### Spaces
+//!
+//! Every Space holds the ladder `space#editor@space#manager`,
+//! `space#commenter@space#editor`, `space#viewer@space#commenter` and
+//! `space#viewer@space#member`, plus `space#editor@space#member` only when the Space's
+//! `default_access` is `edit`. Explicit managers are `space#manager@user:U`, one per member row
+//! with role `manager`, in every visibility. The member source and the implicit managers depend
+//! on visibility:
+//!
+//! | visibility | member source | implicit managers |
+//! |---|---|---|
+//! | `company` | `space#member@org#member` | `space#manager@org#admin`, `@org#owner` |
+//! | `team`, with a team | `space#member@team:T#member` | `space#manager@team:T#lead`, `@org#admin`, `@org#owner` |
+//! | `team`, no team | none | `space#manager@org#admin`, `@org#owner` |
+//! | `private` | `space#member@user:U` per `member` row | `space#manager@user:U` per `member` row whose org role was owner or admin |
+//!
+//! A `team` Space without a team is what a team delete leaves behind: org admins and explicit
+//! managers still manage it. A private Space has no org admin bypass; an org owner or admin
+//! listed as a private `member` also becomes a manager, because the spec says so.
+//!
+//! ### Assets
+//!
+//! Assets have no ladder usersets; the owner gets an explicit relation set that depends on
+//! location, because guests never expand usersets and a guest owner would be locked out by a
+//! userset. An asset in My Drive (no `parent` tuple, so no org admin bypass by construction)
+//! gives its owner `owner`, `editor`, `commenter` and `viewer`. An asset in a Space gives its
+//! owner `owner`, `commenter` and `viewer` plus `asset#parent@space:S`; editing comes from the
+//! Space, whose viewers, commenters and editors inherit through `parent` (manager, member and
+//! owner do not). A direct grant to a `user` or `guest` writes the explicit set for the granted
+//! role (`editor`: editor, commenter, viewer; `commenter`: commenter, viewer; `viewer`: viewer).
+//! A grant to a `group` or `team` (W4-2b) writes one userset, `asset#<role>@group:G#member` or
+//! `@team:T#member`, which guests never expand.
+//!
+//! ### Guests
+//!
+//! A guest is never `org#member` or `team#member`, so company and team Spaces never reach one.
+//! A guest sees an asset only as owner or through a direct grant, and a Space only through a
+//! direct Space grant, which W4-2a never creates. Guests never expand usersets and never seed
+//! from or traverse through `org`, `team` or `group`; on those object types a guest is denied
+//! without consulting the store (see [`ReadPath`]).
+//!
+//! ### Depth budget (`MAX_DEPTH = 16`)
+//!
+//! Viewing a Space asset as a team member takes 4 edges: `user` -> `team#member` (1) ->
+//! `space#member` (2) -> `space#viewer` (3) -> `asset#viewer` via `parent` (4). Managing it as
+//! the team lead takes 6: `team#lead` -> `space#manager` -> `space#editor` ->
+//! `space#commenter` -> `space#viewer` -> `asset#viewer`.
 
 use crate::error::PermError;
 use crate::types::{ObjectType, Relation, Subject, Tuple, TupleSubject};
