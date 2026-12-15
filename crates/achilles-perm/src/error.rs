@@ -38,3 +38,9 @@ impl From<achilles_audit::AuditError> for PermError {
         }
     }
 }
+
+impl From<achilles_db::outbox::OutboxError> for PermError {
+    fn from(err: achilles_db::outbox::OutboxError) -> Self {
+        Self::Storage(err.to_string())
+    }
+}
