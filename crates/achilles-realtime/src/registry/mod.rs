@@ -365,21 +365,27 @@ impl SocketRegistry {
     }
 
     fn disconnect_matching(&self, is_target: impl Fn(&ActiveSocket) -> bool) {
-        let senders: Vec<Arc<watch::Sender<bool>>> = {
-            let mut state = self.lock();
-            let mut senders = Vec::new();
-            for sock in state.sockets.values_mut() {
-                if is_target(sock) {
-                    sock.disconnected = true;
-                    senders.push(Arc::clone(&sock.disconnect_tx));
-                }
-            }
-            senders
-        };
         // Send outside the lock: a watch send waits while a receiver holds a Ref.
-        for sender in &senders {
+        for sender in &self.mark_disconnected(is_target) {
             let _ = sender.send(true);
         }
+    }
+
+    /// Flags the matching leases as disconnected under the lock and returns their senders, so the
+    /// caller decides where the possibly blocking sends run.
+    pub(super) fn mark_disconnected(
+        &self,
+        is_target: impl Fn(&ActiveSocket) -> bool,
+    ) -> Vec<Arc<watch::Sender<bool>>> {
+        let mut state = self.lock();
+        let mut senders = Vec::new();
+        for sock in state.sockets.values_mut() {
+            if is_target(sock) {
+                sock.disconnected = true;
+                senders.push(Arc::clone(&sock.disconnect_tx));
+            }
+        }
+        senders
     }
 
     /// Initiates graceful shutdown, refusing new admissions and claims and signaling all leases.
