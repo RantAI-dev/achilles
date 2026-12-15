@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for W4-8 ticket scopes (plan behaviours 13 and 14). Written by the lead before
 //! the build; do not edit to make them pass.
 
