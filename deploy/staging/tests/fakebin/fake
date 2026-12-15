@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stands in for docker, git, curl, id, iptables, grep, date, sed, awk, cat, mv, install, chown,
-# systemctl, ufw, ip and jq in deploy_test.sh
+# systemctl, ufw, ip, jq and python3 in staging acceptance tests
 # (dispatch on the name it is called by). Every call appends one event line to $FAKE_DIR/log. A
 # step fails when its name is a word in $FAKE_DIR/fail (for example "migrate" or "pull").
 set -uo pipefail
@@ -97,16 +97,129 @@ pg_list() {
   return 0
 }
 
+# Pure-bash line lookup: avoids invoking fakebin grep/awk/sed inside fake itself.
+lookup_kv() {
+  local file="$1" key="$2" k v rest
+  [ -f "$file" ] || return 1
+  while IFS=' ' read -r k v rest; do
+    [ -n "$k" ] || continue
+    if [ "$k" = "$key" ]; then printf '%s\n' "$v"; return 0; fi
+  done <"$file"
+  return 1
+}
+
+fake_caddy_exec() {
+  local args=" $* "
+  if [[ "$args" == *"2019/config/"* ]]; then
+    log "caddy-admin-check"; fails caddy-no-admin && exit 1; exit 0
+  elif [[ "$args" == *"test -r /etc/caddy/Caddyfile"* ]]; then
+    log "caddy-edge-readable"; fails caddy-stale-mount && exit 1; exit 0
+  elif [[ "$args" == *"caddy reload"* ]]; then
+    log "caddy-reload"; fails reload && exit 1; exit 0
+  fi
+  log "caddy-exec"; exit 0
+}
+
+fake_docker_ps() {
+  log "docker ps"
+  [ -f "$FAKE_DIR/media-ps" ] || { cat "$FAKE_DIR/containers" 2>/dev/null; exit 0; }
+  shift
+  local svc_filter="" fmt="" quiet=0 skip="" a id svc hash out f1 f2 f3
+  for a in "$@"; do
+    case "$skip" in
+      filter) case "$a" in label=com.docker.compose.service=*) svc_filter="${a#*=}" ;; esac; skip=""; continue ;;
+      format) fmt="$a"; skip=""; continue ;;
+    esac
+    case "$a" in
+      --filter|-f) skip="filter" ;;
+      --filter=label=com.docker.compose.service=*) svc_filter="${a#--filter=label=com.docker.compose.service=}" ;;
+      --format) skip="format" ;;
+      --format=*) fmt="${a#--format=}" ;;
+      -q|--quiet) quiet=1 ;;
+    esac
+  done
+  while read -r f1 f2 f3; do
+    [ -n "${f1:-}" ] || continue
+    if [ -n "${f3:-}" ]; then id="$f1"; svc="$f2"; hash="$f3"
+    elif [ -n "${f2:-}" ]; then svc="$f1"; id="$f2"; hash="$(lookup_kv "$FAKE_DIR/running-hashes" "$svc" || lookup_kv "$FAKE_DIR/running-hashes" "$id" || true)"
+    else id="$f1"; svc="$f1"; hash=""
+    fi
+    [ -n "$svc_filter" ] && [ "$svc" != "$svc_filter" ] && continue
+    if [ -n "$fmt" ]; then
+      out="${fmt//\{\{.ID\}\}/$id}"; out="${out//\{\{.Names\}\}/$id}"
+      out="${out//\{\{.Label \"com.docker.compose.service\"\}\}/$svc}"
+      out="${out//\{\{.Label \"com.docker.compose.config-hash\"\}\}/$hash}"
+      printf '%s\n' "$out"
+    elif [ "$quiet" -eq 1 ]; then printf '%s\n' "$id"
+    else printf '%s\n' "${id}${svc:+ $svc}${hash:+ $hash}"
+    fi
+  done <"$FAKE_DIR/media-ps"
+  exit 0
+}
+
+fake_compose_config() {
+  local tag="$1"; shift
+  local args=" $* "
+  if [[ "$args" == *" --format json"* || "$args" == *"--format=json"* ]]; then
+    log "config $tag"; cat "$FAKE_DIR/compose-config.json"; exit 0
+  fi
+  local projdir="" mode="" has_egress=0 skip="" a hash_svcs=() h_val
+  for a in "$@"; do
+    case "$skip" in
+      projdir) projdir="$a"; skip=""; continue ;;
+      profile) [ "$a" = egress ] && has_egress=1; skip=""; continue ;;
+      other) skip=""; continue ;;
+    esac
+    case "$a" in
+      --project-directory) skip="projdir" ;;
+      --project-directory=*) projdir="${a#--project-directory=}" ;;
+      --profile) skip="profile" ;;
+      --profile=egress) has_egress=1 ;;
+      -f|--file|--env-file|-p|--project-name) skip="other" ;;
+      --services) mode="services" ;;
+      --hash) mode="hash" ;;
+      --hash=*) mode="hash"; hash_svcs+=("${a#--hash=}") ;;
+      -*) ;;
+      *) [ "$mode" = hash ] && hash_svcs+=("$a") ;;
+    esac
+  done
+  if [ "$mode" = services ]; then
+    log "config-services${projdir:+ projdir=$projdir}"
+    if [ "$has_egress" = 1 ] && [ -f "$FAKE_DIR/target-services-egress" ]; then cat "$FAKE_DIR/target-services-egress"
+    elif [ -f "$FAKE_DIR/target-services" ]; then cat "$FAKE_DIR/target-services"
+    fi
+    exit 0
+  elif [ "$mode" = hash ]; then
+    for a in "${hash_svcs[@]}"; do log "config-hash $a${projdir:+ projdir=$projdir}"; done
+    if [ -f "$FAKE_DIR/target-hashes" ]; then
+      if [ "${#hash_svcs[@]}" -eq 1 ] && [ "${hash_svcs[0]}" = "*" ]; then cat "$FAKE_DIR/target-hashes"
+      else
+        for a in "${hash_svcs[@]}"; do
+          h_val="$(lookup_kv "$FAKE_DIR/target-hashes" "$a" || true)"; [ -n "$h_val" ] || exit 1
+          printf '%s %s\n' "$a" "$h_val"
+        done
+      fi
+    fi
+    exit 0
+  fi
+  log "config $tag"; [ -f "$FAKE_DIR/compose-config.json" ] && cat "$FAKE_DIR/compose-config.json"; exit 0
+}
+
 fake_docker() {
   case "${1:-}" in
     pull)
       log "pull ${2:-}"; fails pull && { echo "fake: pull failed" >&2; exit 1; }; exit 0 ;;
     inspect|image)
       if [[ " $* " == *NetworkSettings.Networks* ]]; then
+        local c="${*: -1}" svc
+        if [[ " $* " == *IPAddress* ]]; then
+          log "inspect-ip $c"
+          if [ -f "$FAKE_DIR/livekit-ip" ]; then cat "$FAKE_DIR/livekit-ip"; else printf '10.203.71.11\n'; fi
+          exit 0
+        fi
         # A container's networks. It answers to its service name (fake-postgres and
         # achilles-staging-caddy-1 are postgres and caddy) unless that service is a line in
         # $FAKE_DIR/no-alias, the state Compose leaves after it recreates the network.
-        local c="${*: -1}" svc
         svc="${c#fake-}"; svc="${svc#achilles-staging-}"; svc="${svc%-[0-9]*}"
         log "inspect-dns $svc"
         if [ -f "$FAKE_DIR/no-alias" ] && grep -qx "$svc" "$FAKE_DIR/no-alias"; then
@@ -116,7 +229,40 @@ fake_docker() {
         fi
         exit 0
       fi
-      if printf '%s ' "$@" | grep -q revision; then
+      if [[ " $* " == *"com.docker.compose.config-hash"* ]]; then
+        local c="${*: -1}" svc hash=""
+        svc="${c#fake-}"; svc="${svc#achilles-staging-}"; svc="${svc%-[0-9]*}"
+        log "inspect-hash $c"
+        hash="$(lookup_kv "$FAKE_DIR/running-hashes" "$c" || lookup_kv "$FAKE_DIR/running-hashes" "$svc" || true)"
+        if [ -z "$hash" ] && [ -f "$FAKE_DIR/media-ps" ]; then
+          local f1 f2 f3
+          while read -r f1 f2 f3; do
+            [ -n "${f3:-}" ] || continue
+            if [ "$f1" = "$c" ] || [ "$f2" = "$c" ] || [ "$f2" = "$svc" ]; then hash="$f3"; break; fi
+          done <"$FAKE_DIR/media-ps"
+        fi
+        [ -n "$hash" ] && { printf '%s\n' "$hash"; exit 0; }
+        exit 1
+      fi
+      if [[ " $* " == *State.Running* || " $* " == *State.Health* ]]; then
+        local c="${*: -1}" running="" health="" f1 f2 f3 lk_in_ps=0
+        log "inspect-state $c"
+        if [ -f "$FAKE_DIR/media-ps" ]; then
+          while read -r f1 f2 f3; do [ "$f1" = livekit ] || [ "$f2" = livekit ] && lk_in_ps=1; done <"$FAKE_DIR/media-ps"
+        fi
+        if [ -f "$FAKE_DIR/livekit-state" ]; then
+          read -r running health <"$FAKE_DIR/livekit-state" || true; [ -n "$running" ] || exit 1
+        elif [ -f "$FAKE_DIR/livekit-running" ] || [ "$lk_in_ps" -eq 1 ]; then
+          running="true"; health="healthy"
+        else exit 1
+        fi
+        if [[ " $* " == *State.Running* && " $* " == *State.Health* ]]; then printf '%s %s\n' "$running" "$health"
+        elif [[ " $* " == *State.Running* ]]; then printf '%s\n' "$running"
+        else printf '%s\n' "$health"
+        fi
+        exit 0
+      fi
+      if [[ " $* " == *revision* ]]; then
         log "inspect-revision"; cat "$FAKE_DIR/revision"; exit 0
       fi
       log "docker $*"; exit 0 ;;
@@ -196,16 +342,26 @@ fake_docker() {
           log "validate $tag"; fails validate && exit 1; exit 0
         fi
         log "restore $tag"; fails restore && exit 1; exit 0
+      elif [[ "$args" == *" exec "* ]] && [[ "$args" == *" caddy "* ]]; then
+        fake_caddy_exec "$@"
       elif [[ "$args" == *" ps "* ]]; then
         # A service's containers. Ids are printed only while $FAKE_DIR/server-running exists, so a
         # test chooses whether the server was running before a restore.
-        log "ps ${*: -1}"
-        if [ "${*: -1}" = postgres ]; then echo fake-postgres; exit 0; fi
+        local svc="${*: -1}" f1 f2 f3
+        log "ps $svc"
+        if [ "$svc" = postgres ]; then echo fake-postgres; exit 0; fi
+        if [ -f "$FAKE_DIR/media-ps" ]; then
+          while read -r f1 f2 f3; do
+            [ -n "${f1:-}" ] || continue
+            if [ -n "${f3:-}" ] && [ "$f2" = "$svc" ]; then printf '%s\n' "$f1"; exit 0; fi
+            if [ -z "${f3:-}" ] && [ "$f1" = "$svc" ] && [ -n "${f2:-}" ]; then printf '%s\n' "$f2"; exit 0; fi
+          done <"$FAKE_DIR/media-ps"
+        fi
+        if [ "$svc" = livekit ] && [ -f "$FAKE_DIR/livekit-running" ]; then echo fake-livekit; exit 0; fi
         [ -f "$FAKE_DIR/server-running" ] && echo fakecontainerid
         exit 0
       elif [[ "$args" == *" config "* ]]; then
-        # recreate-network.sh: the resolved compose file, from $FAKE_DIR/compose-config.json.
-        log "config $tag"; cat "$FAKE_DIR/compose-config.json"; exit 0
+        fake_compose_config "$tag" "$@"
       elif [[ "$args" == *" down "* ]]; then
         # Logged with its flags, so a test can hold the line that volumes are never removed.
         local rest="${args#* down }"; log "down ${rest% }"; rm -f "$FAKE_DIR/network.json"; exit 0
@@ -249,12 +405,13 @@ fake_docker() {
       [ -f "$FAKE_DIR/network.json" ] || { echo "Error: No such network: ${*: -1}" >&2; exit 1; }
       cat "$FAKE_DIR/network.json"; exit 0 ;;
     ps)
-      # Running containers of the project, one name per line, from $FAKE_DIR/containers.
-      log "docker ps"; cat "$FAKE_DIR/containers" 2>/dev/null; exit 0 ;;
+      fake_docker_ps "$@" ;;
     exec)
-      # The restore-test container. psql prints $FAKE_DIR/test-psql (default 1), and a row count
-      # query prints $FAKE_DIR/test-count when it exists.
+      # The restore-test container and caddy reload/admin checks.
       local args=" $* "
+      if [[ "$args" == *"2019/config/"* || "$args" == *"test -r /etc/caddy/Caddyfile"* || "$args" == *"caddy reload"* ]]; then
+        fake_caddy_exec "$@"
+      fi
       log "exec"
       if [[ "$args" == *" psql "* ]]; then
         record_psql_args "$@"
@@ -269,15 +426,39 @@ fake_docker() {
       # must exist afterwards, as with a real copy.
       log "cp"; local last="${*: -1}"; mkdir -p "$(dirname "$last")"; echo FAKECERT >"$last"; exit 0 ;;
     run)
-      # The LiveKit CLI load test for smoke-livekit.sh: record its room for the logs branch
-      # above and print the table the script greps (a Sub 0 row with video packets).
+      # The LiveKit CLI load test for smoke-livekit.sh, or pre-migrate Caddyfile validation.
       if [[ " $* " == *" load-test "* ]]; then
         log "run load-test"
         local prev="" a
         for a in "$@"; do [ "$prev" = --room ] && echo "$a" >"$FAKE_DIR/smoke-room"; prev="$a"; done
         printf '│ Pub 0 │ 1/1 │ video │ 42 │\n│ Sub 0 │ 1/1 │ video │ 42 │\n'
+      elif [[ " $* " == *" caddy validate "* || " $* " == *" validate --config"* ]]; then
+        shift
+        local img="" skip=0 a
+        for a in "$@"; do
+          if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+          case "$a" in
+            -v|--volume|-e|--env|--env-file|--name|-u|--user|--network|--entrypoint|-w|--workdir|--cpus|--memory|-l|--label) skip=1 ;;
+            -*) ;;
+            *) img="$a"; break ;;
+          esac
+        done
+        log "caddy-validate $img"
+        fails caddy-validate && exit 1
+        exit 0
       else
         log "docker $*"
+      fi
+      exit 0 ;;
+    volume)
+      log "docker $*"
+      local vol="${*: -1}" line
+      if [ "${2:-}" = inspect ] && [ -f "$FAKE_DIR/missing-volumes" ]; then
+        while IFS= read -r line; do [ "$line" = "$vol" ] && exit 1; done <"$FAKE_DIR/missing-volumes"
+      elif [ "${2:-}" = create ] && [ -f "$FAKE_DIR/missing-volumes" ]; then
+        : >"$FAKE_DIR/missing-volumes.new"
+        while IFS= read -r line; do [ "$line" = "$vol" ] || printf '%s\n' "$line" >>"$FAKE_DIR/missing-volumes.new"; done <"$FAKE_DIR/missing-volumes"
+        mv "$FAKE_DIR/missing-volumes.new" "$FAKE_DIR/missing-volumes"
       fi
       exit 0 ;;
     *)
@@ -296,6 +477,12 @@ fake_git() {
     local last="${*: -1}"; log "checkout $last"; echo "$last" >"$FAKE_DIR/checkout"; exit 0
   elif [[ "$args" == *" clone "* ]]; then
     log "clone"; exit 0
+  elif [[ "$args" == *" show "* ]]; then
+    local spec="${*: -1}"
+    log "git-show $spec"
+    fails git-show && exit 1
+    if [ -f "$FAKE_DIR/show-compose.yaml" ]; then cat "$FAKE_DIR/show-compose.yaml"; else printf 'services: {}\n'; fi
+    exit 0
   elif [[ "$args" == *" cat-file "* || "$args" == *" rev-parse "* ]]; then
     exit 0
   fi
@@ -303,11 +490,19 @@ fake_git() {
 }
 
 fake_curl() {
+  record_args "$@"
   local url="${*: -1}"
-  log "curl $url"
   case "$url" in
-    */ready) fails ready && { echo '{"status":"degraded"}'; exit 22; }; echo '{"status":"ok","checks":{"postgres":"ok"}}' ;;
-    *) fails page && exit 22; echo '<!doctype html><html><body><div id="root"></div></body></html>' ;;
+    */twirp/livekit.RoomService/ListRooms)
+      log "twirp ListRooms"; fails twirp-rooms && exit 22
+      [ -f "$FAKE_DIR/twirp-rooms.json" ] && cat "$FAKE_DIR/twirp-rooms.json" || echo '{}' ;;
+    */twirp/livekit.Egress/ListEgress)
+      log "twirp ListEgress"; fails twirp-egress && exit 22
+      [ -f "$FAKE_DIR/twirp-egress.json" ] && cat "$FAKE_DIR/twirp-egress.json" || echo '{}' ;;
+    */ready)
+      log "curl $url"; fails ready && { echo '{"status":"degraded"}'; exit 22; }; echo '{"status":"ok","checks":{"postgres":"ok"}}' ;;
+    *)
+      log "curl $url"; fails page && exit 22; echo '<!doctype html><html><body><div id="root"></div></body></html>' ;;
   esac
 }
 
@@ -368,6 +563,7 @@ case "$(basename "$0")" in
   # No default route and no addresses: install.sh must take the network from flags or staging.env.
   ip) exit 0 ;;
   jq) fake_record jq "$@" ;;
+  python3) fake_record python3 "$@" ;;
   git) fake_git "$@" ;;
   curl) fake_curl "$@" ;;
   id) [ "${1:-}" = -u ] && { echo 0; exit 0; }; echo "uid=0(root)"; exit 0 ;;
