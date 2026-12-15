@@ -80,11 +80,16 @@ pub(crate) async fn run_post_commit_conference(
             follow_up,
             provision_split,
         } => {
+            let wake = !follow_up.notices.is_empty() || provision_split.is_some();
             run_series_follow_ups(svc, caller.org_id, &follow_up).await;
-            match provision_split {
+            let result = match provision_split {
                 Some(new_master_id) => run_provision_split(svc, caller, new_master_id, ev).await,
                 None => Ok(ev),
+            };
+            if wake {
+                svc.wake_outbox();
             }
+            result
         }
         PostCommitConference::ProvisionSplit { new_master_id } => {
             run_provision_split(svc, caller, new_master_id, ev).await
@@ -324,6 +329,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         }
 
         try_pending_notices(svc, caller.org_id, &store_notices).await;
+        svc.wake_outbox();
         return true;
     }
     false
@@ -498,6 +504,7 @@ impl EventService {
             tx.commit().await?;
 
             try_pending_notices(self, caller.org_id, &store_notices).await;
+            self.wake_outbox();
             return Ok(event);
         }
         Err(ContactsError::Conflict("Event conference was modified concurrently.").into())
@@ -606,6 +613,7 @@ impl EventService {
         tx.commit().await?;
         if let Some(notice) = &removal_notice {
             try_pending_notices(self, caller.org_id, std::slice::from_ref(notice)).await;
+            self.wake_outbox();
         }
         Ok(())
     }

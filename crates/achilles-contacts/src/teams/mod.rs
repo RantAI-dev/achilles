@@ -11,6 +11,7 @@ use achilles_perm::{
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::caller::Caller;
@@ -93,12 +94,30 @@ pub struct UpdateTeam {
 pub struct TeamService {
     pool: PgPool,
     perm: Arc<dyn PermissionService>,
+    outbox_wake: Option<Arc<Notify>>,
 }
 
 impl TeamService {
     #[must_use]
     pub fn new(pool: PgPool, perm: Arc<dyn PermissionService>) -> Self {
-        Self { pool, perm }
+        Self {
+            pool,
+            perm,
+            outbox_wake: None,
+        }
+    }
+
+    /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    pub(crate) fn wake_outbox(&self) {
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
+        }
     }
 
     /// Lists teams in the caller's organization, ordered by `teams.id` ascending (behaviour 12).
@@ -418,6 +437,9 @@ impl TeamService {
             .await?
             .ok_or(ContactsError::NotFound)?;
         tx.commit().await?;
+        if new_lead_id != old_lead_id {
+            self.wake_outbox();
+        }
         Ok(team)
     }
 
@@ -598,6 +620,7 @@ impl TeamService {
             )
             .await?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(())
     }
 

@@ -108,5 +108,9 @@ required-features = ["pg-tests"]
 name = "recordings_wiring_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "perm_revocation_wake_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

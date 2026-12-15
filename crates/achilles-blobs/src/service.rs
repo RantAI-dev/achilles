@@ -16,6 +16,7 @@ use bytes::Bytes;
 use serde_json::json;
 use sha2_011::{Digest, Sha256};
 use sqlx::{PgPool, Row};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::error::BlobError;
@@ -169,6 +170,7 @@ pub struct BlobService {
     store: Arc<dyn ObjectStore>,
     config: S3Config,
     creds: Credentials,
+    outbox_wake: Option<Arc<Notify>>,
     server_object_timeout: Duration,
     server_object_frame_idle_timeout: Duration,
 }
@@ -206,9 +208,17 @@ impl BlobService {
             store,
             config,
             creds,
+            outbox_wake: None,
             server_object_timeout: SERVER_OBJECT_STREAM_TIMEOUT,
             server_object_frame_idle_timeout: SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
         }
+    }
+
+    /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
     }
 
     /// Overrides the total streaming timeout used by [`BlobService::verify_server_object`].
@@ -595,6 +605,9 @@ impl BlobService {
         .await?;
 
         tx.commit().await?;
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
+        }
         self.best_effort_delete(&staging_key(caller.org_id, id))
             .await;
         Ok(())

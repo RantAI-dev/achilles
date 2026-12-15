@@ -1,7 +1,5 @@
 //! Teams and their rosters under `/v1/teams*`.
 
-use std::sync::Arc;
-
 use achilles_calendar::PgTeamEventsRemoval;
 use achilles_contacts::teams::{
     CreateTeam, Team, TeamMember, TeamService, UpdateTeam, parse_path_uuid,
@@ -459,7 +457,7 @@ pub(crate) async fn remove_team_member(
 }
 
 fn service(state: &OrgState) -> TeamService {
-    TeamService::new(state.pool().clone(), Arc::clone(state.perm()))
+    state.team_service()
 }
 
 /// Extracts raw `limit` and `cursor` values from a URL query string without requiring `axum/query`.

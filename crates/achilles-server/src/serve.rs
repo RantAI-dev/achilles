@@ -151,21 +151,24 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     )
     .with_gateway(Arc::clone(&gateway))
     .with_capabilities(capabilities);
+    // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
+    let notify = Arc::new(Notify::new());
     // The object store is kept beside the blob service: the blob reclaim job deletes through it.
     let (blobs, blob_store) = match config.s3 {
         Some(s3_config) => {
             let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
             let store = Arc::new(S3ObjectStore::new(&s3_config)?);
             let blob_store: Arc<dyn ObjectStore> = store.clone();
-            let blobs = Arc::new(BlobService::new(db.pool().clone(), perm, store, s3_config));
+            let blobs = Arc::new(
+                BlobService::new(db.pool().clone(), perm, store, s3_config)
+                    .with_outbox_wake(Arc::clone(&notify)),
+            );
             (Some(blobs), Some(blob_store))
         }
         None => (None, None),
     };
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(db.pool().clone()));
-    // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
-    let notify = Arc::new(Notify::new());
     // Wakes the notification consumer each time the dispatcher claims a committed row.
     let consumer_wake = Arc::new(Notify::new());
     let recording_wakes = RecordingWakes::new(Some(Arc::clone(&notify)));

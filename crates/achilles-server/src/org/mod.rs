@@ -22,6 +22,8 @@ use achilles_blobs::BlobService;
 use achilles_calendar::EventService;
 use achilles_contacts::Caller;
 use achilles_contacts::external::ExternalContactService;
+use achilles_contacts::teams::TeamService;
+use achilles_contacts::user_groups::UserGroupService;
 use achilles_core::error::ApiError;
 use achilles_core::meetings::{
     ConferenceProvisioner, LiveMeetingAvailability, MeetingOpenCheck, NoopConferenceProvisioner,
@@ -155,6 +157,24 @@ impl OrgState {
             Some(check) => service.with_meeting_open_check(Arc::clone(check)),
             None => service,
         };
+        match &self.outbox_wake {
+            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
+            None => service,
+        }
+    }
+
+    /// The team service with this state's outbox wake.
+    pub(crate) fn team_service(&self) -> TeamService {
+        let service = TeamService::new(self.pool.clone(), Arc::clone(&self.perm));
+        match &self.outbox_wake {
+            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
+            None => service,
+        }
+    }
+
+    /// The user group service with this state's outbox wake.
+    pub(crate) fn user_group_service(&self) -> UserGroupService {
+        let service = UserGroupService::new(self.pool.clone());
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,

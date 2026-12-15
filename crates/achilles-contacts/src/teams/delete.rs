@@ -117,6 +117,7 @@ impl TeamService {
             .audit(&mut tx, "team.deleted", "team", team_id, json!({}))
             .await?;
         tx.commit().await?;
+        self.wake_outbox();
         Ok(())
     }
 }

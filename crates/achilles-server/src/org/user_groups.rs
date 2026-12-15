@@ -2,9 +2,7 @@
 
 use achilles_contacts::PageRequest;
 use achilles_contacts::teams::parse_path_uuid;
-use achilles_contacts::user_groups::{
-    CreateUserGroup, UpdateUserGroup, UserGroup, UserGroupService,
-};
+use achilles_contacts::user_groups::{CreateUserGroup, UpdateUserGroup, UserGroup};
 use achilles_core::error::ApiError;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri};
@@ -157,7 +155,7 @@ pub(crate) async fn list_user_groups(
         Ok(page) => page,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.list(&caller, page).await {
         Ok(page) => {
             let page = page.map(UserGroupResponse::from);
@@ -198,7 +196,7 @@ pub(crate) async fn create_user_group(
         description: request.description.unwrap_or_default(),
         member_ids: request.member_ids.unwrap_or_default(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.create(&caller, input).await {
         Ok(group) => (StatusCode::CREATED, Json(UserGroupResponse::from(group))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -227,7 +225,7 @@ pub(crate) async fn get_user_group(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.get(&caller, group_id).await {
         Ok(group) => (StatusCode::OK, Json(UserGroupResponse::from(group))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -264,7 +262,7 @@ pub(crate) async fn update_user_group(
         name: request.name,
         description: request.description,
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.update(&caller, group_id, input).await {
         Ok(group) => (StatusCode::OK, Json(UserGroupResponse::from(group))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -293,7 +291,7 @@ pub(crate) async fn delete_user_group(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.delete(&caller, group_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -333,7 +331,7 @@ pub(crate) async fn list_user_group_members(
         Ok(page) => page,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.list_members(&caller, group_id, page).await {
         Ok(page) => {
             let page = page.map(DirectoryEntryResponse::from);
@@ -375,7 +373,7 @@ pub(crate) async fn add_user_group_member(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service
         .add_member(&caller, group_id, &request.user_id)
         .await
@@ -418,7 +416,7 @@ pub(crate) async fn remove_user_group_member(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = UserGroupService::new(state.pool().clone());
+    let service = state.user_group_service();
     match service.remove_member(&caller, group_id, user_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
