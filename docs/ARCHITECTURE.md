@@ -75,8 +75,9 @@ flowchart TB
 
     Domain <--> PG
     CRDT <--> PG
+    CRDT -.->|"tiering async snapshot dingin/besar (nanti)"| S3
     Domain <--> S3
-    Search <--> S3
+    Search -.->|"Mode B / indeks file unggahan"| S3
     AI <--> PG
     AI <--> Search
     AI <--> LLM
@@ -253,19 +254,20 @@ Achilles membangun **Chat Engine native di Rust** menggunakan pendekatan **Clean
 - **Multiplexing Topik pada 1 Koneksi WSS (W1 → W6):**
   - `user:{user_id}` → fan-out event chat (`message.new`, `message.updated`, `read.cursor`), `notify` fail-closed (W2), dan sinyal `resync`.
   - `screen:presence` → langganan *screen-scoped* untuk typing & status online.
-  - `GET /v1/crdt/{asset_id}/ws` → socket biner terpisah pada `SocketRegistry` yang sama: frame Yjs/`yrs` untuk Docs, Sheets, dan Slides (W4+), dengan state awal lewat HTTP GET.
   - `base:{table_id}` → delta update baris/view Base secara real-time (W6+).
+- **Socket Biner Terpisah untuk CRDT (W4+):**
+  - `GET /v1/crdt/{asset_id}/ws` → socket biner terpisah pada `SocketRegistry` yang sama untuk frame Yjs/`yrs` Docs, Sheets, dan Slides, dengan state awal lewat HTTP GET.
 
 ---
 
 ### 4.4 Real-Time CRDT Collaboration (`achilles-crdt`)
 - Menggunakan **`yrs`** (implementasi Rust resmi dari protokol Yjs) di server dan **`Yjs`** di React.
-- **Alur Penyimpanan (PostgreSQL sebagai satu sumber kebenaran):**
-  1. Setiap perubahan dikirim sebagai *binary delta update* ke `achilles-crdt`, di-broadcast ke kolaborator lain (`< 50ms`), dan di-append ke tabel `crdt_updates` (append-only di PostgreSQL dengan autovacuum yang disetel).
-  2. Saat jumlah delta mencapai ambang tertentu (atau setelah idle 30 detik), *background worker* menjalankan **Compaction** dalam **1 transaksi PostgreSQL**: menggabungkan delta menjadi 1 `snapshot` zstd yang immutable (kolom `STORAGE EXTERNAL`, terpisah dari metadata daftar versi), memajukan `generation`, menghapus delta yang sudah digabung, dan menulis `AssetContentUpdated` ke `outbox_events` untuk **Search** dan **AI RAG**. Gambar dan file yang disisipkan tetap di S3 lewat `achilles-blobs`.
-  3. *Version History* terdiri dari *named snapshots* (selalu disimpan) dan *automatic snapshots* (dijarangkan oleh kebijakan retensi). Restore menaikkan `generation` dalam satu transaksi dan mengirim close `4409` agar klien memuat ulang.
-  4. Baca dan tulis isi snapshot lewat trait internal `SnapshotStore`, supaya riwayat lama atau Sheet sangat besar bisa dipindah ke S3 nanti tanpa mengubah API, setelah volumenya menuntut dan backup S3 sudah ada.
-  5. Alasan tidak memakai S3 untuk snapshot: satu transaksi tanpa objek yatim, buka dokumen tanpa round-trip ke R2, dan backup PostgreSQL harian sudah mencakup semua dokumen beserta riwayatnya.
+- **Alur Penyimpanan (PostgreSQL untuk jalur panas, siap tiering asinkron ke S3):**
+  1. Setiap perubahan dikirim sebagai *binary delta update* ke `achilles-crdt`, di-broadcast ke kolaborator lain (`< 50ms`), dan di-append ke tabel `crdt_updates` (append-only di PostgreSQL, dengan `seq` per aset tanpa celah yang diambil di bawah kunci baris aset, dan autovacuum yang disetel).
+  2. Saat jumlah delta mencapai ambang tertentu (atau setelah idle 30 detik), *background worker* menggabungkan delta di luar transaksi, lalu menjalankan **Compaction** dalam **1 transaksi PostgreSQL** dengan mengunci baris kepala aset (`FOR UPDATE`): memastikan `generation` tidak berubah, mengganti *working head snapshot* zstd, memajukan `compacted_seq` **tanpa** menaikkan `generation` atau mengirim `4409` (kolaborator aktif dan klien offline tetap merge bebas konflik), menghapus delta hingga `compacted_seq`, dan menulis `AssetContentUpdated` ke `outbox_events` untuk **Search** dan **AI RAG**. *History checkpoint* permanen hanya dibuat dengan jeda lebih kasar (sekitar 10 sampai 15 menit pengeditan, saat editor terakhir keluar, dan sebelum restore) untuk menekan amplifikasi tulis dan WAL pada Sheet besar. Gambar dan file yang disisipkan tetap di S3 lewat `achilles-blobs`.
+  3. *Version History* terdiri dari *named snapshots* (selalu disimpan) dan *automatic checkpoints* yang dijarangkan sesuai kebijakan retensi per organisasi (default: semua checkpoint 24 jam, harian 30 hari, mingguan hingga jendela 90 hari, dengan hook lewati untuk *legal hold* W8-3). Baris kepala aset mengikat `current_snapshot_id` dengan `ON DELETE RESTRICT`, sehingga penjarangan tidak pernah menghapus state aktif dokumen yang lama tidak diedit. **Restore** berjalan dalam satu transaksi yang menyimpan state pra-restore dulu, lalu menaikkan `generation` dan mengirim close `4409` agar klien aktif dan offline memuat ulang. Hanya restore yang menaikkan `generation`.
+  4. Metadata `crdt_snapshots` (`org_id`, `size_bytes`, `sha256`, `compression`, `storage_backend` `pg` atau `s3`, `storage_key`) dipisah dari isi `crdt_snapshot_payloads` (kolom `STORAGE EXTERNAL`). Isi snapshot dibaca lewat trait internal `SnapshotStore`, dan *trigger* `AFTER DELETE` mencatat `storage_key` yatim, supaya *worker* tiering asinkron nanti bisa memindahkan riwayat dingin atau Sheet besar (> 1 MiB) ke S3 tanpa mengubah transaksi compaction maupun API. Byte snapshot dihitung ke kuota penyimpanan organisasi.
+  5. Alasan memulai di PostgreSQL: jalur tulis panas dalam satu transaksi tanpa pembersihan objek yatim di jalur kritis, membuka dokumen tanpa round-trip WAN ke R2, dan self-host single-node yang sederhana. Tiering ke S3 diaktifkan saat volume snapshot membuat `pg_dump`, WAL, atau waktu PITR dan restore melewati anggaran operasional, dan setelah backup bucket (W4-11) berjalan.
 
 ---
 
