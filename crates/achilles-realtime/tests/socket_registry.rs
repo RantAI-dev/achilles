@@ -725,3 +725,67 @@ async fn four_a_held_borrow_on_one_lease_does_not_stall_logout_of_others() {
     assert!(becomes_true(&mut other_rx, ms(500)).await);
     holder.join().unwrap();
 }
+
+/// Holds a borrow of `rx` on a plain thread for 1.5 s; returns once the borrow is taken.
+fn hold_borrow<T: Send + Sync + 'static>(rx: watch::Receiver<T>) -> std::thread::JoinHandle<()> {
+    let (borrowed_tx, borrowed_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let guard = rx.borrow();
+        borrowed_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(1_500));
+        drop(guard);
+    });
+    borrowed_rx.recv().unwrap();
+    holder
+}
+
+/// `admit` from another address answers within 500 ms, whatever it answers.
+async fn admit_answers(registry: &Arc<SocketRegistry>) -> bool {
+    let in_task = registry.clone();
+    let other_ip = IpAddr::V4(Ipv4Addr::new(10, 8, 0, 1));
+    let admit = tokio::task::spawn_blocking(move || in_task.admit(other_ip).is_ok());
+    matches!(tokio::time::timeout(ms(500), admit).await, Ok(Ok(_)))
+}
+
+// Behaviour 4, a logout whose own receiver is borrowed waits for that borrow, but not under the
+// registry lock: everyone else can still connect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn four_a_blocked_logout_send_does_not_hold_the_registry() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = registry_with(sessions.clone(), ms(60_000));
+    let me = member(Uuid::now_v7());
+    sessions.inner.add(&me);
+    let (_admission, lease) = document(&registry, &me);
+    let holder = hold_borrow(lease.disconnect_rx());
+
+    let in_task = registry.clone();
+    let session_id = me.session_id;
+    let logout = tokio::task::spawn_blocking(move || in_task.disconnect_session(session_id));
+    tokio::time::sleep(ms(100)).await;
+    assert!(
+        admit_answers(&registry).await,
+        "admit is not stuck behind the logout"
+    );
+    holder.join().unwrap();
+    logout.await.unwrap();
+    assert!(*lease.disconnect_rx().borrow());
+}
+
+// Behaviour 6, the same for shutdown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn six_a_blocked_shutdown_send_does_not_hold_the_registry() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = registry_with(sessions.clone(), ms(60_000));
+    let holder = hold_borrow(registry.subscribe_shutdown());
+
+    let in_task = registry.clone();
+    let shutdown = tokio::spawn(async move { in_task.shutdown(ms(50)).await });
+    tokio::time::sleep(ms(100)).await;
+    assert!(
+        admit_answers(&registry).await,
+        "admit is not stuck behind shutdown"
+    );
+    holder.join().unwrap();
+    shutdown.await.unwrap();
+    assert!(registry.is_shutting_down());
+}
