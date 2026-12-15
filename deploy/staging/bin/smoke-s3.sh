@@ -97,17 +97,20 @@ got="$(curl_auth_config | curl -fsS "${cacert_args[@]}" -K - \
 [ "$got" = "$payload" ] || stg_die "S3 GET content mismatch for $key"
 
 # CORS preflight, as a browser would send it (unsigned): the app origin must be allowed to
-# PUT. On R2 this fails until the owner sets the bucket CORS; say so, and nothing else.
+# PUT with every header the app sends (deploy/local/init-s3.sh sets the same list on
+# SeaweedFS; docs/staging.md carries it for R2). On R2 this fails until the owner sets the
+# bucket CORS; say so, and nothing else.
 preflight_headers="$tmpdir/preflight.headers"
 preflight_code="$(curl -sS -o /dev/null -w '%{http_code}' "${cacert_args[@]}" \
   -X OPTIONS "$s3_url" \
   -H "Origin: ${app_origin}" \
   -H "Access-Control-Request-Method: PUT" \
-  -H "Access-Control-Request-Headers: content-type" \
+  -H "Access-Control-Request-Headers: content-type, content-disposition, x-amz-checksum-sha256" \
   -D "$preflight_headers" 2>/dev/null || true)"
 preflight_code="${preflight_code:-000}"
 allow_origin="$(tr -d '\r' <"$preflight_headers" | awk 'tolower($1) == "access-control-allow-origin:" { print $2; exit }')"
 allow_methods="$(tr -d '\r' <"$preflight_headers" | awk 'tolower($1) == "access-control-allow-methods:" { $1=""; print }')"
+allow_headers="$(tr -d '\r' <"$preflight_headers" | awk 'tolower($1) == "access-control-allow-headers:" { $1=""; print }')"
 case "$preflight_code" in 200|204) : ;; *) allow_origin="" ;; esac
 if [ "$allow_origin" != "$app_origin" ] && [ "$allow_origin" != "*" ]; then
   if [ "$external_s3" -eq 1 ]; then
@@ -119,6 +122,13 @@ case "$(printf '%s' "$allow_methods" | tr '[:lower:]' '[:upper:]')" in
   *PUT*) : ;;
   *) stg_die "CORS not set on the bucket: preflight from $app_origin does not allow PUT; set the bucket CORS (docs/staging.md, External S3 (Cloudflare R2))" ;;
 esac
+allow_headers_norm=",$(printf '%s' "$allow_headers" | tr -d ' \r' | tr '[:upper:]' '[:lower:]'),"
+for required_header in content-type content-disposition x-amz-checksum-sha256; do
+  case "$allow_headers_norm" in
+    *",$required_header,"*) : ;;
+    *) stg_die "CORS not set on the bucket: preflight from $app_origin does not allow the $required_header header; set the bucket CORS (docs/staging.md, External S3 (Cloudflare R2))" ;;
+  esac
+done
 stg_log "cors preflight ok: PUT from $app_origin"
 
 # Presigned GET: the server signs response-content-disposition, and the answer must carry
@@ -184,7 +194,10 @@ PY
 [ -n "$presigned_url" ] || stg_die "could not build the presigned GET probe URL"
 
 disp_headers="$tmpdir/disposition.headers"
-curl -fsS "${cacert_args[@]}" -D "$disp_headers" -o /dev/null "$presigned_url" \
+# The presigned URL carries a signature, so it reaches curl through a config on stdin,
+# never on its argv (readable by any local user from /proc/<pid>/cmdline).
+presigned_esc="$(printf '%s' "$presigned_url" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+printf 'url = "%s"\n' "$presigned_esc" | curl -fsS "${cacert_args[@]}" -D "$disp_headers" -o /dev/null -K - \
   || stg_die "presigned GET failed"
 got_disposition="$(tr -d '\r' <"$disp_headers" | awk 'tolower($1) == "content-disposition:" { sub(/^[^:]*:[[:space:]]*/, ""); print; exit }')"
 [ "$got_disposition" = "$disposition" ] \
