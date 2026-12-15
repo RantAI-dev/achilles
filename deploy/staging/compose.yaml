@@ -103,6 +103,9 @@ services:
       ACHILLES_LIVEKIT_API_SECRET: ${ACHILLES_LIVEKIT_API_SECRET:-}
       ACHILLES_LIVEKIT_EGRESS_ENABLED: ${ACHILLES_LIVEKIT_EGRESS_ENABLED:-false}
       ACHILLES_RECORDING_ORG_QUOTA_BYTES: ${ACHILLES_RECORDING_ORG_QUOTA_BYTES:-}
+      # Empty means the server default (25 MiB; the server treats an empty value as unset).
+      # staging.env can raise it (50 MiB) until multipart uploads ship (W4-12m).
+      ACHILLES_BLOB_MAX_SIZE_BYTES: ${ACHILLES_BLOB_MAX_SIZE_BYTES:-}
     networks: [achilles]
     restart: unless-stopped
     logging: *logging
