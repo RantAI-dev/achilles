@@ -67,8 +67,10 @@ pub trait StorageQuotaContributor<C>: Send + Sync {
 /// Runs inside the purge transaction of one asset, after the caller locked
 /// the `workspace_assets` row `FOR UPDATE` and checked the legal hold, before
 /// that row is deleted and before the caller locks `workspace_org_storage`.
-/// A CRDT write that needs the asset row takes it first, with
-/// `SELECT ... FROM workspace_assets ... FOR SHARE`, before the head row.
+/// A CRDT write that touches the asset row, including an insert whose
+/// foreign key to `workspace_assets` takes `FOR KEY SHARE` on it, locks that
+/// row first (`SELECT ... FROM workspace_assets ... FOR SHARE`) and only
+/// then the head row.
 /// It deletes the implementation's own rows for the asset and schedules
 /// `blob.reclaim` for blobs it alone held; an error rolls back that asset's
 /// purge. Runs on the caller's connection inside the caller's transaction
@@ -86,7 +88,9 @@ pub trait AssetPurgeHook<C>: Send + Sync {
 
 /// Returns the subset of `object_ids` under legal hold, with no duplicates;
 /// order is not significant. `object_type` is the perm object type (`"asset"`
-/// in W4). Wired for real in W8-3. Runs on the caller's connection inside
+/// in W4). Wired for real in W8-3, whose hold writer must lock each held
+/// `workspace_assets` row (`FOR KEY SHARE` or stronger) so a hold placed
+/// while a purge holds the row `FOR UPDATE` waits for it. Runs on the caller's connection inside
 /// the caller's transaction and must not begin, commit, or open a second
 /// connection.
 pub trait LegalHoldGuard<C>: Send + Sync {
