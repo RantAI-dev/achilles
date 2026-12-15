@@ -632,6 +632,7 @@ impl EventService {
             }
             None => deliver_not_stored(self, org_id, meeting_id).await,
         }
+        self.wake_outbox();
     }
 }
 
@@ -660,6 +661,7 @@ impl EventService {
                 {
                     Ok(StoreOutcome::Stored(stored)) => {
                         try_pending_notices(self, caller.org_id, &stored.notices).await;
+                        self.wake_outbox();
                         return Ok(stored.event);
                     }
                     Ok(StoreOutcome::Adopted(ev)) => return Ok(ev),
@@ -721,6 +723,7 @@ impl EventService {
                         .await;
                     }
                     try_pending_notices(self, caller.org_id, &stored.notices).await;
+                    self.wake_outbox();
                     return Ok(stored.event);
                 }
                 Ok(StoreOutcome::Adopted(ev)) => {

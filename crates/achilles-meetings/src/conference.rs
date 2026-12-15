@@ -2,6 +2,7 @@
 //! for Calendar.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_auth::OrgRole;
@@ -13,6 +14,7 @@ use achilles_core::meetings::{
 use achilles_db::jobs::{NewScheduledJob, cancel_job, schedule_job};
 use achilles_perm::{ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Tuple, TupleSubject};
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::admission::{AdmissionWrite, NewParticipant, write_admission};
@@ -34,6 +36,7 @@ pub struct MeetingsConferenceProvisioner {
     pool: PgPool,
     web_origin: String,
     reader: Option<std::sync::Arc<dyn LinkedMeetingReader<PgConnection>>>,
+    outbox_wake: Option<Arc<Notify>>,
 }
 
 impl std::fmt::Debug for MeetingsConferenceProvisioner {
@@ -54,6 +57,20 @@ impl MeetingsConferenceProvisioner {
             pool,
             web_origin: web_origin.into(),
             reader: None,
+            outbox_wake: None,
+        }
+    }
+
+    /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    fn wake_outbox(&self) {
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
         }
     }
 
@@ -83,6 +100,7 @@ impl MeetingsConferenceProvisioner {
             .map_err(db_err)?;
         settle_on(&mut tx, reader.as_ref(), org_id, notice, false).await?;
         tx.commit().await.map_err(db_err)?;
+        self.wake_outbox();
         Ok(())
     }
 
@@ -115,7 +133,7 @@ impl ConferenceProvisioner for MeetingsConferenceProvisioner {
                 };
                 return self.settle_in_tx(request.org_id, &notice).await;
             }
-            sync_roster_impl(&self.pool, meeting_id, request).await
+            sync_roster_impl(self, meeting_id, request).await
         })
     }
 
@@ -345,6 +363,7 @@ async fn provision_impl(
 
     let rc = roster_context(meeting.id, request.org_id, request.host_user_id)?;
 
+    let mut synced_existing = false;
     if is_new {
         insert_new_roster(
             &mut tx,
@@ -389,6 +408,7 @@ async fn provision_impl(
         // Bound and existing: the host checks above stand, but no roster write
         // and no settle here; the store that follows carries its own notice.
     } else {
+        synced_existing = true;
         sync_existing_roster(
             &mut tx,
             &meeting,
@@ -404,6 +424,9 @@ async fn provision_impl(
     }
 
     tx.commit().await.map_err(db_err)?;
+    if synced_existing {
+        provisioner.wake_outbox();
+    }
     Ok(ConferenceLink {
         meeting_id: meeting.id,
         join_url: provisioner.join_url(meeting.id),
@@ -416,13 +439,15 @@ async fn provision_impl(
 /// one with another host is left untouched, and nothing is ever created here. The host's role
 /// and activity are intentionally not checked, unlike `provision`.
 async fn sync_roster_impl(
-    pool: &PgPool,
+    provisioner: &MeetingsConferenceProvisioner,
     meeting_id: Uuid,
     request: ProvisionConferenceRequest,
 ) -> Result<(), ConferenceError> {
     let (title, attendees, member_ids) = normalize_request(&request)?;
 
-    let mut tx = achilles_db::begin_request(pool).await.map_err(db_err)?;
+    let mut tx = achilles_db::begin_request(&provisioner.pool)
+        .await
+        .map_err(db_err)?;
 
     let active_members = find_active_org_members(&mut tx, request.org_id, &member_ids, true)
         .await
@@ -460,6 +485,7 @@ async fn sync_roster_impl(
     .await?;
 
     tx.commit().await.map_err(db_err)?;
+    provisioner.wake_outbox();
     Ok(())
 }
 

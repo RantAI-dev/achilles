@@ -44,8 +44,12 @@ async fn commit_series_follow_ups(
     let series_after = series_meetings::read_family(&mut tx, org_id, master_id).await?;
     let derived = series_meetings::compare(series_before, &series_after);
     insert_pending_notices(&mut tx, org_id, &derived.notices).await?;
+    let hook_invoked = !derived.notices.is_empty();
     tx.commit().await?;
     series_meetings::run_series_follow_ups(svc, org_id, &derived).await;
+    if hook_invoked {
+        svc.wake_outbox();
+    }
     Ok(())
 }
 
@@ -166,8 +170,12 @@ pub(crate) async fn cancel_scoped_once(
             Vec::new()
         };
         insert_pending_notices(&mut tx, caller.org_id, &repeated_notices).await?;
+        let hook_invoked = !repeated_notices.is_empty();
         tx.commit().await?;
         try_pending_notices(svc, caller.org_id, &repeated_notices).await;
+        if hook_invoked {
+            svc.wake_outbox();
+        }
         return Ok(());
     }
 

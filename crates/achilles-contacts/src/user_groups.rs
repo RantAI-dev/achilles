@@ -1,12 +1,14 @@
 //! User groups that span departments, their rosters, and their ReBAC tuples (W2-7).
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use achilles_perm::{
     ObjectRef, ObjectType, PgTupleWriter, Relation, Subject, SubjectType, Tuple, TupleSubject,
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::caller::Caller;
@@ -83,6 +85,7 @@ pub struct MentionGroupMembers {
 #[derive(Clone, Debug)]
 pub struct UserGroupService {
     pool: PgPool,
+    outbox_wake: Option<Arc<Notify>>,
 }
 
 type UserGroupRow = (Uuid, String, String, String, i64, String, String);
@@ -106,7 +109,23 @@ impl From<UserGroupRow> for UserGroup {
 impl UserGroupService {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            outbox_wake: None,
+        }
+    }
+
+    /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    fn wake_outbox(&self) {
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
+        }
     }
 
     /// Lists user groups in the caller's organization in ascending id order.
@@ -398,6 +417,9 @@ impl UserGroupService {
             .await?;
 
         tx.commit().await?;
+        if !tuples.is_empty() {
+            self.wake_outbox();
+        }
         Ok(())
     }
 
@@ -661,6 +683,7 @@ impl UserGroupService {
             .await?;
 
         tx.commit().await?;
+        self.wake_outbox();
         Ok(())
     }
 }

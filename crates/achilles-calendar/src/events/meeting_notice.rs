@@ -226,4 +226,5 @@ pub(crate) async fn deliver_not_stored(svc: &EventService, org_id: Uuid, meeting
             "calendar conference not-stored delivery failed; the job runner will retry it"
         );
     }
+    svc.wake_outbox();
 }

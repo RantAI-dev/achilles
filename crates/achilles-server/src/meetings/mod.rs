@@ -138,10 +138,14 @@ impl MeetingsState {
     #[must_use]
     pub fn conference_provisioner(&self) -> Arc<dyn ConferenceProvisioner> {
         if self.has_media() {
-            Arc::new(
+            let provisioner =
                 MeetingsConferenceProvisioner::new(self.pool.clone(), self.web_origin.clone())
-                    .with_calendar(Arc::new(PgLinkedMeetingReader::new())),
-            )
+                    .with_calendar(Arc::new(PgLinkedMeetingReader::new()));
+            let provisioner = match &self.outbox_wake {
+                Some(wake) => provisioner.with_outbox_wake(Arc::clone(wake)),
+                None => provisioner,
+            };
+            Arc::new(provisioner)
         } else {
             Arc::new(NoopConferenceProvisioner)
         }
