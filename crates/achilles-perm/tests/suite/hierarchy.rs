@@ -446,21 +446,28 @@ pub async fn parent_and_nested_userset_in_another_org_never_link<H: Harness>(h: 
 
 pub async fn guest_inherits_explicit_space_parent_but_never_usersets<H: Harness>(h: &H) {
     let private_space = obj("space", 1);
+    let ladder_space = obj("space", 4);
     let company_space = obj("space", 2);
     let team = obj("team", 3);
     let doc_private = obj("doc", 10);
+    let doc_ladder = obj("doc", 12);
     let doc_company = obj("doc", 11);
 
     h.write(
         org(1),
         &[
-            // Explicit guest viewer + editor on private_space (no userset).
+            // Explicit guest viewer + commenter on private_space (no userset).
             grant(&private_space, "viewer", guest(20)),
             grant(&private_space, "commenter", guest(20)),
             grant(&private_space, "owner", guest(20)),
-            // Ladder userset on private_space: guest must NOT expand usersets even on same space.
+            // Reverse userset on private_space: guest must NOT expand usersets.
             grant_set(&private_space, "editor", &private_space, "viewer"),
             link(&doc_private, "parent", &private_space),
+            // Forward canonical Space ladder: space#viewer@space#editor + space#editor@guest.
+            // Guest inherits editor via parent, but must NOT expand the viewer userset.
+            grant(&ladder_space, "editor", guest(20)),
+            grant_set(&ladder_space, "viewer", &ladder_space, "editor"),
+            link(&doc_ladder, "parent", &ladder_space),
             // Company/team space via userset: guest must NOT reach it.
             grant_set(&company_space, "viewer", &team, "member"),
             link(&doc_company, "parent", &company_space),
@@ -485,10 +492,18 @@ pub async fn guest_inherits_explicit_space_parent_but_never_usersets<H: Harness>
     assert!(!check(h, org(1), guest(20), "owner", &doc_private).await);
     assert!(list(h, org(1), guest(20), "owner", "doc").await.is_empty());
 
-    // Usersets on the space are never expanded for a guest.
+    // Reverse userset on private_space is never expanded for a guest.
     assert!(!check(h, org(1), guest(20), "editor", &private_space).await);
     assert!(!check(h, org(1), guest(20), "editor", &doc_private).await);
-    assert!(list(h, org(1), guest(20), "editor", "doc").await.is_empty());
+
+    // Forward canonical Space ladder: editor inherits through parent, viewer userset does not.
+    assert!(check(h, org(1), guest(20), "editor", &doc_ladder).await);
+    assert_eq!(
+        list(h, org(1), guest(20), "editor", "doc").await,
+        vec![doc_ladder.id()]
+    );
+    assert!(!check(h, org(1), guest(20), "viewer", &ladder_space).await);
+    assert!(!check(h, org(1), guest(20), "viewer", &doc_ladder).await);
 
     // Team/company space is unreachable.
     assert!(!check(h, org(1), guest(20), "viewer", &doc_company).await);
