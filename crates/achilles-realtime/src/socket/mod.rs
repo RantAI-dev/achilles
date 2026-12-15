@@ -19,6 +19,7 @@ use crate::protocol::{
     CLOSE_GOING_AWAY, CLOSE_RATE_LIMITED, CLOSE_TOO_LARGE, CLOSE_TRY_AGAIN, CLOSE_UNAUTHENTICATED,
     ClientFrame, MAX_TEXT_BYTES, ServerFrame,
 };
+use crate::registry::{ClaimError, SocketKind};
 use crate::socket::rate::RateLimiter;
 use crate::socket::ready::{ReadyInputs, run_ready};
 use crate::socket::writer::{WriteStop, close_going_away, close_with_error, send_frame};
@@ -111,17 +112,28 @@ pub(crate) async fn run_socket<T: Transport>(
         return;
     };
 
-    let Some((claimed_slot, mut disconnect_rx)) = gateway.claim_user_slot(&ticket_session) else {
-        close_with_error(
-            &mut transport,
-            ErrorCode::RateLimited,
-            CLOSE_RATE_LIMITED,
-            &ctx.request_id,
-            Instant::now() + settings.write_timeout,
-        )
-        .await;
-        return;
+    let lease = match gateway
+        .registry()
+        .claim(&admission, SocketKind::Gateway, &ticket_session)
+    {
+        Ok(lease) => lease,
+        Err(ClaimError::LimitReached) => {
+            close_with_error(
+                &mut transport,
+                ErrorCode::RateLimited,
+                CLOSE_RATE_LIMITED,
+                &ctx.request_id,
+                Instant::now() + settings.write_timeout,
+            )
+            .await;
+            return;
+        }
+        Err(ClaimError::ShuttingDown) => {
+            close_going_away(&mut transport, Instant::now() + settings.close_budget).await;
+            return;
+        }
     };
+    let mut disconnect_rx = lease.disconnect_rx();
 
     let Some(session) = verify_session_for_auth(
         &gateway,
@@ -140,7 +152,7 @@ pub(crate) async fn run_socket<T: Transport>(
         close_going_away(&mut transport, Instant::now() + settings.close_budget).await;
         return;
     }
-    if claimed_slot.update_org_and_is_disconnected(session.org_id) {
+    if lease.update_session_and_is_disconnected(&session) {
         close_with_error(
             &mut transport,
             ErrorCode::Unauthenticated,
@@ -189,7 +201,7 @@ pub(crate) async fn run_socket<T: Transport>(
                     gateway: &gateway,
                     ctx: &ctx,
                     session: session.clone(),
-                    claimed: &claimed_slot,
+                    lease: &lease,
                     user_sub,
                     rate,
                     shutdown_rx: &mut shutdown_rx,
@@ -248,6 +260,7 @@ pub(crate) async fn run_socket<T: Transport>(
         duration_ms,
         "ws socket closed"
     );
+    drop(lease);
     drop(admission);
 }
 

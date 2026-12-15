@@ -11,11 +11,12 @@ use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use crate::bus::BusSubscription;
-use crate::gateway::{ClaimedSlot, Gateway, SocketContext};
+use crate::gateway::{Gateway, SocketContext};
 use crate::protocol::{
     CLOSE_GOING_AWAY, CLOSE_INVALID, CLOSE_RATE_LIMITED, CLOSE_TIMEOUT, CLOSE_TOO_LARGE,
     CLOSE_UNAUTHENTICATED, ClientFrame, MAX_TEXT_BYTES, ServerFrame,
 };
+use crate::registry::SocketLease;
 use crate::socket::presence_watch::{
     ControlContext, WatcherHandle, finish_write_stop, handle_presence_watch, revalidate_tick,
     spawn_user_forwarder, stop_all_watchers,
@@ -34,7 +35,7 @@ pub(crate) struct ReadyInputs<'a> {
     pub(crate) gateway: &'a Arc<Gateway>,
     pub(crate) ctx: &'a SocketContext,
     pub(crate) session: SessionContext,
-    pub(crate) claimed: &'a ClaimedSlot,
+    pub(crate) lease: &'a SocketLease,
     pub(crate) user_sub: BusSubscription,
     pub(crate) rate: RateLimiter,
     pub(crate) shutdown_rx: &'a mut watch::Receiver<bool>,
@@ -49,7 +50,7 @@ pub(crate) async fn run_ready<T: Transport>(
         gateway,
         ctx,
         mut session,
-        claimed,
+        lease,
         user_sub,
         mut rate,
         shutdown_rx,
@@ -104,7 +105,7 @@ pub(crate) async fn run_ready<T: Transport>(
                 let mut ctrl = ControlContext {
                     gateway,
                     ctx,
-                    claimed,
+                    lease,
                     shutdown_rx,
                     disconnect_rx,
                 };
@@ -201,7 +202,7 @@ pub(crate) async fn run_ready<T: Transport>(
                             let mut ctrl = ControlContext {
                                 gateway,
                                 ctx,
-                                claimed,
+                                lease,
                                 shutdown_rx,
                                 disconnect_rx,
                             };
