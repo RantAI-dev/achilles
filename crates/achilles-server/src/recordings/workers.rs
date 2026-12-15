@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use achilles_blobs::{
-    BlobService, EGRESS_GC_INTERVAL, EgressGcDeps, ObjectStore, run_egress_gc_loop,
+    BlobService, EGRESS_GC_INTERVAL, EXPORT_GC_INTERVAL, EgressGcDeps, ExportGcDeps, ObjectStore,
+    run_egress_gc_loop, run_export_gc_loop,
 };
 use achilles_meetings::{
     EgressPlane, RecordingHashDeps, RecordingReconcileDeps, RecordingWakes,
@@ -20,12 +21,14 @@ pub(crate) struct RecordingWorkers {
     reconcile: Option<JoinHandle<()>>,
     hash_worker: Option<JoinHandle<()>>,
     egress_gc: Option<JoinHandle<()>>,
+    export_gc: Option<JoinHandle<()>>,
 }
 
 impl RecordingWorkers {
     /// Spawns each worker whose required subsystem is configured:
     /// - `run_recording_reconcile` whenever a media/egress plane is configured (even with the flag off);
-    /// - `run_recording_hash_worker` and `run_egress_gc_loop` whenever S3 is configured.
+    /// - `run_recording_hash_worker`, `run_egress_gc_loop` and `run_export_gc_loop` whenever
+    ///   S3 is configured.
     pub(crate) fn spawn(
         pool: &PgPool,
         egress: Option<Arc<dyn EgressPlane>>,
@@ -55,7 +58,7 @@ impl RecordingWorkers {
             tokio::spawn(run_recording_hash_worker(deps, shutdown_tx.subscribe()))
         });
 
-        let egress_gc = blob_store.map(|store| {
+        let egress_gc = blob_store.clone().map(|store| {
             let deps = EgressGcDeps {
                 pool: pool.clone(),
                 store,
@@ -68,10 +71,20 @@ impl RecordingWorkers {
             ))
         });
 
+        let export_gc = blob_store.map(|store| {
+            let deps = ExportGcDeps { store };
+            tokio::spawn(run_export_gc_loop(
+                deps,
+                EXPORT_GC_INTERVAL,
+                shutdown_tx.subscribe(),
+            ))
+        });
+
         Self {
             reconcile,
             hash_worker,
             egress_gc,
+            export_gc,
         }
     }
 
@@ -81,6 +94,7 @@ impl RecordingWorkers {
             join_opt("recording reconcile", self.reconcile),
             join_opt("recording hash worker", self.hash_worker),
             join_opt("egress gc", self.egress_gc),
+            join_opt("export gc", self.export_gc),
         );
     }
 }

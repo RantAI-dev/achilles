@@ -338,4 +338,37 @@ mod tests {
         assert_ne!(res.headers().get(header::CONTENT_LENGTH).unwrap(), "999");
         assert_eq!(res.headers().get(X_REQUEST_ID_NAME).unwrap(), "keep-req-id");
     }
+
+    #[tokio::test]
+    async fn blob_rate_limited_renders_429_rate_limited_with_retry_after() {
+        // The blob handlers turn a `BlobError` into a response with
+        // `ApiError::from(err).into_response()`; replay that exact path here.
+        let limited = Router::new().route(
+            "/limited",
+            get(|| async {
+                ApiError::from(achilles_blobs::BlobError::RateLimited {
+                    retry_after_seconds: 42,
+                })
+                .into_response()
+            }),
+        );
+        let state = AppState::new(Arc::new(OkProbe), Duration::from_millis(100));
+        let app = build_router_with(state, limited);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/limited")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.headers().get(header::RETRY_AFTER).unwrap(), "42");
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["code"], "rate_limited");
+        assert_eq!(json["error"]["message"], ErrorCode::RateLimited.message());
+    }
 }
