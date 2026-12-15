@@ -5,6 +5,11 @@
 //! The canonical lock order is
 //! `teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
 //! Every transaction touching more than one of these takes them in that order.
+//!
+//! Any `Err` from a hook leaves the caller's transaction unusable for further
+//! statements: the caller rolls the whole transaction back. Error messages are
+//! for the server log only; callers map a hook error to a registered code and
+//! never put its text in a response.
 
 use uuid::Uuid;
 
@@ -63,7 +68,7 @@ pub trait StorageQuotaContributor<C>: Send + Sync {
 /// the `workspace_assets` row `FOR UPDATE` and checked the legal hold, before
 /// that row is deleted and before the caller locks `workspace_org_storage`.
 /// A CRDT write that needs the asset row takes it first, with
-/// `lock_live_asset_shared` (`FOR SHARE`), before the head row.
+/// `SELECT ... FROM workspace_assets ... FOR SHARE`, before the head row.
 /// It deletes the implementation's own rows for the asset and schedules
 /// `blob.reclaim` for blobs it alone held; an error rolls back that asset's
 /// purge. Runs on the caller's connection inside the caller's transaction
@@ -169,19 +174,9 @@ pub trait AssetDuplicateHook<C>: Send + Sync {
 #[cfg(test)]
 #[allow(clippy::panic, reason = "tests")]
 mod tests {
-    use std::task::{Context, Poll, Waker};
 
     use super::*;
-
-    /// Polls a future that never waits; the no-ops are ready at once, and core has no runtime.
-    fn ready<T>(mut fut: BoxFuture<'_, T>) -> T {
-        let waker = Waker::noop();
-        let mut cx = Context::from_waker(waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("a no-op port future was pending"),
-        }
-    }
+    use crate::test_support::ready;
 
     #[test]
     fn system_actor_has_no_user() {

@@ -17,5 +17,7 @@ pub mod request_id;
 pub mod s3_config;
 pub mod team_events;
 pub mod team_space;
+#[cfg(test)]
+mod test_support;
 pub mod time;
 pub mod workspace_hooks;
