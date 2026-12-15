@@ -10,6 +10,7 @@ pub mod clock;
 pub mod gateway;
 pub mod presence;
 pub mod protocol;
+pub mod registry;
 pub mod socket;
 pub mod ticket;
 
