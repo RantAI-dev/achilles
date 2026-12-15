@@ -22,11 +22,13 @@ import {
   cancelHostRecordingStart,
   completeHostRecordingStart,
   formatUnexpectedRecordingEnd,
+  getEffectiveActiveRecording,
   getMonotonicRecording,
   hasRecordingConsent,
   isHostRecordingStartPending,
   isRecordingUpdateAtLeastAsNew,
   markRecordingConsented,
+  nextRecordingClockSeq,
   reconcileActiveRecording,
   recordRecordingChange,
   resetRecordingConsent,
@@ -477,6 +479,215 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
         livekitToken: null,
         tracker,
       })
+    ).toBe(true);
+  });
+});
+
+describe('recordingState LiveKit fallback vs newer server answers', () => {
+  const T1 = '2026-12-14T10:00:00.000Z';
+  const T2 = '2026-12-14T10:01:00.000Z';
+  const inactive = {
+    isActive: false,
+    recordingId: null,
+    status: null,
+    startedAt: null,
+    activeRecording: null,
+  };
+
+  beforeEach(() => {
+    resetRecordingConsent();
+  });
+
+  afterEach(() => {
+    resetRecordingConsent();
+  });
+
+  function terminalEntry(receivedSeq: number, receivedAtMs: number) {
+    return {
+      id: 'rec-1',
+      sessionNumber: 1,
+      status: 'ready' as const,
+      startedBy: 'u-1',
+      startedAt: T1,
+      endedAt: T2,
+      endReason: 'host_stopped' as const,
+      updatedAt: T2,
+      receivedSeq,
+      receivedAtMs,
+    };
+  }
+
+  it('hides the LiveKit fallback when a terminal WS entry arrived after the flag rose', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: terminalEntry(10, 2000),
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      })
+    ).toEqual(inactive);
+
+    // The ms clock alone decides when no seq is stamped.
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: terminalEntry(10, 2000),
+        livekitRecording: true,
+        livekitRoseSeq: null,
+        livekitRoseAtMs: 1000,
+      }).isActive
+    ).toBe(false);
+  });
+
+  it('hides the fallback when a detail fetch that started after the rise shows no active recording', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailFetchedSeq: 10,
+        detailFetchedAtMs: 2000,
+        wsEntry: null,
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      })
+    ).toEqual(inactive);
+
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailFetchedSeq: null,
+        detailFetchedAtMs: 2000,
+        wsEntry: null,
+        livekitRecording: true,
+        livekitRoseSeq: null,
+        livekitRoseAtMs: 1000,
+      }).isActive
+    ).toBe(false);
+  });
+
+  it('keeps the fallback when the terminal WS entry arrived before the flag rose', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: terminalEntry(3, 500),
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      })
+    ).toMatchObject({ isActive: true, recordingId: null, status: 'recording' });
+
+    // Received in the same tick as the rise is not after it.
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: terminalEntry(5, 1000),
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      }).isActive
+    ).toBe(true);
+  });
+
+  it('keeps the fallback when the detail fetch started before the flag rose (late joiner)', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailFetchedSeq: 3,
+        detailFetchedAtMs: 500,
+        wsEntry: null,
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      }).isActive
+    ).toBe(true);
+  });
+
+  it('shows the mark again when the flag rises again after the terminal entry', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: terminalEntry(10, 2000),
+        livekitRecording: true,
+        livekitRoseSeq: 20,
+        livekitRoseAtMs: 3000,
+      })
+    ).toMatchObject({ isActive: true, recordingId: null, status: 'recording' });
+  });
+
+  it('still honours an active WS entry received after the rise', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: {
+          id: 'rec-9',
+          sessionNumber: 2,
+          status: 'recording' as const,
+          startedBy: 'u-1',
+          startedAt: T2,
+          endedAt: null,
+          endReason: null,
+          updatedAt: T2,
+          receivedSeq: 10,
+          receivedAtMs: 2000,
+        },
+        livekitRecording: true,
+        livekitRoseSeq: 5,
+        livekitRoseAtMs: 1000,
+      })
+    ).toMatchObject({ isActive: true, recordingId: 'rec-9', status: 'recording' });
+  });
+
+  it('without a rose stamp (consent callers) the LiveKit fallback behaves as today', () => {
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        wsEntry: terminalEntry(10, 2000),
+        livekitRecording: true,
+      })
+    ).toMatchObject({ isActive: true, recordingId: null, status: 'recording' });
+
+    expect(
+      reconcileActiveRecording({
+        detailActive: null,
+        detailFetchedSeq: 10,
+        detailFetchedAtMs: 2000,
+        wsEntry: null,
+        livekitRecording: true,
+      }).isActive
+    ).toBe(true);
+  });
+
+  it('getEffectiveActiveRecording hides the fallback for a rose before the terminal entry, and not without one', () => {
+    expect(
+      recordRecordingChange(0, {
+        meetingId: 'm-rose',
+        recordingId: 'rec-1',
+        sessionNumber: 1,
+        status: 'processing',
+        startedBy: 'u-1',
+        startedAt: T1,
+        endedAt: T2,
+        endReason: 'host_stopped',
+        updatedAt: T2,
+      })
+    ).toBe(true);
+    const entry = getMonotonicRecording(0, 'm-rose');
+    expect(entry?.receivedSeq).toBeDefined();
+
+    const meeting = { id: 'm-rose', kind: 'instant', updatedAt: T2, activeRecording: null };
+    expect(getEffectiveActiveRecording(meeting, 0, true, null, null).isActive).toBe(true);
+    expect(
+      getEffectiveActiveRecording(meeting, 0, true, null, null, {
+        atMs: (entry?.receivedAtMs ?? 0) - 1,
+        seq: (entry?.receivedSeq ?? 0) - 1,
+      }).isActive
+    ).toBe(false);
+    expect(
+      getEffectiveActiveRecording(meeting, 0, true, null, null, {
+        atMs: Date.now(),
+        seq: nextRecordingClockSeq(),
+      }).isActive
     ).toBe(true);
   });
 });
