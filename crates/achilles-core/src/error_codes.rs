@@ -40,6 +40,7 @@ pub enum ErrorCode {
     RecordingBusy,
     RecordingStorageLimitReached,
     RecordingNotActive,
+    AssetTrashed,
 }
 
 #[rustfmt::skip]
@@ -81,6 +82,7 @@ impl ErrorCode {
         ErrorCode::RecordingBusy,
         ErrorCode::RecordingStorageLimitReached,
         ErrorCode::RecordingNotActive,
+        ErrorCode::AssetTrashed,
     ];
 
     /// The string sent to clients.
@@ -122,6 +124,7 @@ impl ErrorCode {
             Self::RecordingBusy => "recording_busy",
             Self::RecordingStorageLimitReached => "recording_storage_limit_reached",
             Self::RecordingNotActive => "recording_not_active",
+            Self::AssetTrashed => "asset_trashed",
         }
     }
 
@@ -165,6 +168,7 @@ impl ErrorCode {
             Self::RecordingBusy => 503,
             Self::RecordingStorageLimitReached => 409,
             Self::RecordingNotActive => 409,
+            Self::AssetTrashed => 409,
         }
     }
 
@@ -208,6 +212,7 @@ impl ErrorCode {
             Self::RecordingBusy => "Another meeting is being recorded right now. Try again in a few minutes.",
             Self::RecordingStorageLimitReached => "Your organization has reached its recording storage limit. Delete older recordings before starting a new one.",
             Self::RecordingNotActive => "This recording is no longer running.",
+            Self::AssetTrashed => "This file is in Trash. Restore it before you change it.",
         }
     }
 }

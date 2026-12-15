@@ -38,6 +38,7 @@ export const ERROR_CODES = {
   recording_busy: { status: 503, message: "Another meeting is being recorded right now. Try again in a few minutes." },
   recording_storage_limit_reached: { status: 409, message: "Your organization has reached its recording storage limit. Delete older recordings before starting a new one." },
   recording_not_active: { status: 409, message: "This recording is no longer running." },
+  asset_trashed: { status: 409, message: "This file is in Trash. Restore it before you change it." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
