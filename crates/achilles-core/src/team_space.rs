@@ -87,11 +87,9 @@ mod tests {
     fn ready<T>(mut fut: BoxFuture<'_, T>) -> T {
         let waker = Waker::noop();
         let mut cx = Context::from_waker(waker);
-        loop {
-            match fut.as_mut().poll(&mut cx) {
-                Poll::Ready(value) => return value,
-                Poll::Pending => panic!("a no-op port future was pending"),
-            }
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("a no-op port future was pending"),
         }
     }
 
