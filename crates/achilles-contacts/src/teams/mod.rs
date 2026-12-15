@@ -1,5 +1,6 @@
 //! Teams, their rosters and the team tuples (W1-4 plan behaviours 12 to 20).
 
+pub mod auto_space;
 mod delete;
 pub(crate) mod validate;
 
@@ -95,6 +96,7 @@ pub struct TeamService {
     pool: PgPool,
     perm: Arc<dyn PermissionService>,
     outbox_wake: Option<Arc<Notify>>,
+    space_provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
 }
 
 impl TeamService {
@@ -104,7 +106,18 @@ impl TeamService {
             pool,
             perm,
             outbox_wake: None,
+            space_provisioner: Arc::new(achilles_core::team_space::NoopTeamSpaceProvisioner),
         }
+    }
+
+    /// Binds the Workspace Space provisioner called inside team create and PATCH transactions.
+    #[must_use]
+    pub fn with_space_provisioner(
+        mut self,
+        provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
+    ) -> Self {
+        self.space_provisioner = provisioner;
+        self
     }
 
     /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.

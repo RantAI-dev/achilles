@@ -5,6 +5,7 @@ use achilles_auth::{AuthError, ContactPairHookError, MembershipHookError};
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::team_events::TeamEventsError;
+use achilles_core::team_space::TeamSpaceError;
 use achilles_perm::PermError;
 use thiserror::Error;
 
@@ -55,6 +56,9 @@ pub enum ContactsError {
     /// The team-event removal port failed; the cause is for the server log only.
     #[error("team event removal failed: {0}")]
     TeamEvents(#[from] TeamEventsError),
+    /// The team's Workspace Space provisioner failed; the cause is for the server log only.
+    #[error("team space provisioning failed: {0}")]
+    TeamSpace(#[from] TeamSpaceError),
     /// The cause is for the server log only.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
@@ -97,6 +101,14 @@ impl From<ContactsError> for ApiError {
                 Self::new(ErrorCode::Internal).with_cause(cause)
             }
             ContactsError::TeamEvents(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            ContactsError::TeamSpace(cause) => {
+                let code = if cause.is_retryable {
+                    ErrorCode::Unavailable
+                } else {
+                    ErrorCode::Internal
+                };
+                Self::new(code).with_cause(cause)
+            }
             ContactsError::Database(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
         }
     }

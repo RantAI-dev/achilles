@@ -14,6 +14,7 @@ pub mod directory;
 mod error;
 pub mod external;
 mod members;
+pub mod org_tuples;
 mod page;
 pub mod profile;
 pub mod teams;
@@ -27,3 +28,20 @@ pub use crate::members::{
     find_for_update as find_membership_for_update,
 };
 pub use crate::page::{MAX_LIMIT, Page, PageRequest};
+
+/// Registers the contacts scheduled job handlers (`contacts.team_space_backfill` and
+/// `contacts.org_member_backfill`) onto `registry`.
+pub fn register_job_handlers(
+    registry: achilles_db::jobs::JobRegistry,
+    provisioner: std::sync::Arc<
+        dyn achilles_core::team_space::TeamSpaceProvisioner<sqlx::PgConnection>,
+    >,
+) -> Result<achilles_db::jobs::JobRegistry, achilles_db::jobs::JobRegistryError> {
+    registry
+        .register(std::sync::Arc::new(
+            crate::teams::auto_space::TeamSpaceBackfillJob::new(provisioner),
+        ))?
+        .register(std::sync::Arc::new(
+            crate::org_tuples::OrgMemberBackfillJob::new(),
+        ))
+}
