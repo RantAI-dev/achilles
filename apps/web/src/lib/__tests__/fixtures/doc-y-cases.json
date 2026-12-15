@@ -1,0 +1,334 @@
+{
+  "description": "Neutral Yjs / @tiptap/y-tiptap@3.3.2 Local validation and read-only y_to_pm projection cases for achilles-doc-codec. Written by the lead before the build; do not edit to make tests pass.",
+  "cases": [
+    {
+      "name": "tiptap y-tiptap canonical encoding with heading marks hardBreak mention image and taskList",
+      "input": [
+        {
+          "kind": "element",
+          "name": "heading",
+          "attrs": { "level": 2.0 },
+          "children": [{ "kind": "text", "runs": [{ "text": "Title", "format": {} }] }]
+        },
+        {
+          "kind": "element",
+          "name": "paragraph",
+          "attrs": {},
+          "children": [
+            {
+              "kind": "text",
+              "runs": [
+                { "text": "Hello ", "format": { "bold": null } },
+                {
+                  "text": "link",
+                  "format": {
+                    "bold": {},
+                    "link": { "href": "https://example.com", "target": "_blank", "rel": "noopener noreferrer nofollow", "class": null, "title": null }
+                  }
+                }
+              ]
+            },
+            { "kind": "element", "name": "hardBreak", "attrs": {}, "children": [] },
+            {
+              "kind": "element",
+              "name": "mention",
+              "attrs": { "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90", "label": "Alice", "mentionSuggestionChar": "@" },
+              "children": []
+            }
+          ]
+        },
+        {
+          "kind": "element",
+          "name": "image",
+          "attrs": { "src": "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90", "alt": "pic", "width": 200.0 },
+          "children": []
+        }
+      ],
+      "expect": {
+        "localOk": true,
+        "blobRefs": ["0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90"],
+        "pm": {
+          "type": "doc",
+          "content": [
+            { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Title" }] },
+            {
+              "type": "paragraph",
+              "content": [
+                { "type": "text", "text": "Hello " },
+                {
+                  "type": "text",
+                  "text": "link",
+                  "marks": [
+                    { "type": "link", "attrs": { "class": null, "href": "https://example.com", "rel": "noopener noreferrer nofollow", "target": "_blank", "title": null } },
+                    { "type": "bold" }
+                  ]
+                },
+                { "type": "hardBreak" },
+                { "type": "mention", "attrs": { "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90", "label": "Alice", "mentionSuggestionChar": "@" } }
+              ]
+            },
+            {
+              "type": "image",
+              "attrs": { "alt": "pic", "height": null, "src": "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90", "title": null, "width": 200 }
+            }
+          ]
+        },
+        "repairs": {
+          "droppedNodes": 0,
+          "droppedMarks": 0,
+          "repairedAttrs": 0,
+          "truncatedText": 0,
+          "truncatedNodes": 0,
+          "truncatedTableRows": 0,
+          "truncatedTableCols": 0,
+          "insertedEmptyParagraphs": 0
+        }
+      }
+    },
+    {
+      "name": "concurrent merge listItem missing leading paragraph passes Local and is dropped like y-tiptap in y_to_pm",
+      "input": [
+        {
+          "kind": "element",
+          "name": "bulletList",
+          "attrs": {},
+          "children": [
+            {
+              "kind": "element",
+              "name": "listItem",
+              "attrs": {},
+              "children": [
+                {
+                  "kind": "element",
+                  "name": "bulletList",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "kind": "element",
+                      "name": "listItem",
+                      "attrs": {},
+                      "children": [
+                        { "kind": "element", "name": "paragraph", "attrs": {}, "children": [{ "kind": "text", "runs": [{ "text": "nested", "format": {} }] }] }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "element",
+          "name": "paragraph",
+          "attrs": {},
+          "children": [{ "kind": "text", "runs": [{ "text": "ok", "format": {} }] }]
+        }
+      ],
+      "expect": {
+        "localOk": true,
+        "pm": {
+          "type": "doc",
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "ok" }] }
+          ]
+        },
+        "repairs": {
+          "droppedNodes": 2,
+          "droppedMarks": 0,
+          "repairedAttrs": 0,
+          "truncatedText": 0,
+          "truncatedNodes": 0,
+          "truncatedTableRows": 0,
+          "truncatedTableCols": 0,
+          "insertedEmptyParagraphs": 0
+        }
+      }
+    },
+    {
+      "name": "concurrent merge code plus bold passes Local and drops bold in y_to_pm",
+      "input": [
+        {
+          "kind": "element",
+          "name": "paragraph",
+          "attrs": {},
+          "children": [
+            { "kind": "text", "runs": [{ "text": "hi", "format": { "code": {}, "bold": {} } }] }
+          ]
+        }
+      ],
+      "expect": {
+        "localOk": true,
+        "pm": {
+          "type": "doc",
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "hi", "marks": [{ "type": "code" }] }] }
+          ]
+        },
+        "repairs": {
+          "droppedNodes": 0,
+          "droppedMarks": 1,
+          "repairedAttrs": 0,
+          "truncatedText": 0,
+          "truncatedNodes": 0,
+          "truncatedTableRows": 0,
+          "truncatedTableCols": 0,
+          "insertedEmptyParagraphs": 0
+        }
+      }
+    },
+    {
+      "name": "HiDPI float colwidth and colwidth length mismatch pass Local and repair in y_to_pm",
+      "input": [
+        {
+          "kind": "element",
+          "name": "table",
+          "attrs": {},
+          "children": [
+            {
+              "kind": "element",
+              "name": "tableRow",
+              "attrs": {},
+              "children": [
+                {
+                  "kind": "element",
+                  "name": "tableCell",
+                  "attrs": { "colspan": 1, "rowspan": 3, "colwidth": [150.6] },
+                  "children": [{ "kind": "element", "name": "paragraph", "attrs": {}, "children": [] }]
+                },
+                {
+                  "kind": "element",
+                  "name": "tableCell",
+                  "attrs": { "colspan": 2, "rowspan": 1, "colwidth": [4500.2] },
+                  "children": [{ "kind": "element", "name": "paragraph", "attrs": {}, "children": [] }]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "localOk": true,
+        "pm": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "table",
+              "content": [
+                {
+                  "type": "tableRow",
+                  "content": [
+                    {
+                      "type": "tableCell",
+                      "attrs": { "align": null, "colspan": 1, "colwidth": [151], "rowspan": 1 },
+                      "content": [{ "type": "paragraph" }]
+                    },
+                    {
+                      "type": "tableCell",
+                      "attrs": { "align": null, "colspan": 2, "colwidth": null, "rowspan": 1 },
+                      "content": [{ "type": "paragraph" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "repairs": {
+          "droppedNodes": 0,
+          "droppedMarks": 0,
+          "repairedAttrs": 3,
+          "truncatedText": 0,
+          "truncatedNodes": 0,
+          "truncatedTableRows": 0,
+          "truncatedTableCols": 0,
+          "insertedEmptyParagraphs": 0
+        }
+      }
+    },
+    {
+      "name": "empty Y fragment inserts one empty paragraph in y_to_pm",
+      "input": [],
+      "expect": {
+        "localOk": true,
+        "pm": {
+          "type": "doc",
+          "content": [{ "type": "paragraph" }]
+        },
+        "repairs": {
+          "droppedNodes": 0,
+          "droppedMarks": 0,
+          "repairedAttrs": 0,
+          "truncatedText": 0,
+          "truncatedNodes": 0,
+          "truncatedTableRows": 0,
+          "truncatedTableCols": 0,
+          "insertedEmptyParagraphs": 1
+        }
+      }
+    },
+    {
+      "name": "YNode Embed rejected in Local",
+      "input": [
+        {
+          "kind": "element",
+          "name": "paragraph",
+          "attrs": {},
+          "children": [{ "kind": "embed" }]
+        }
+      ],
+      "expect": {
+        "localOk": false,
+        "violation": { "path": [0, 0], "type": "embed_in_text" }
+      }
+    },
+    {
+      "name": "ychange format key rejected in Local",
+      "input": [
+        {
+          "kind": "element",
+          "name": "paragraph",
+          "attrs": {},
+          "children": [
+            { "kind": "text", "runs": [{ "text": "x", "format": { "ychange": { "type": "added" } } }] }
+          ]
+        }
+      ],
+      "expect": {
+        "localOk": false,
+        "violation": { "path": [0, 0], "type": "forbidden_format_key" }
+      }
+    },
+    {
+      "name": "hashed mark key rejected in Local",
+      "input": [
+        {
+          "kind": "element",
+          "name": "paragraph",
+          "attrs": {},
+          "children": [
+            { "kind": "text", "runs": [{ "text": "x", "format": { "bold--AbCdEf12": {} } }] }
+          ]
+        }
+      ],
+      "expect": {
+        "localOk": false,
+        "violation": { "path": [0, 0], "type": "forbidden_format_key" }
+      }
+    },
+    {
+      "name": "string integer attr rejected in Local",
+      "input": [
+        {
+          "kind": "element",
+          "name": "heading",
+          "attrs": { "level": "2" },
+          "children": []
+        }
+      ],
+      "expect": {
+        "localOk": false,
+        "violation": { "path": [0], "type": "bad_attr", "attr": "level" }
+      }
+    }
+  ]
+}
