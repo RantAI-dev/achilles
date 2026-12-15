@@ -157,3 +157,6 @@
 ^crates/achilles-doc-codec/doc-schema\.v1\.json$
 ^crates/achilles-doc-codec/tests/acceptance\.rs$
 ^apps/web/src/lib/__tests__/fixtures/doc-(extract|markdown|validate|y)-cases\.json$
+
+# WebAssembly pipeline acceptance test, written by the lead before the build.
+^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
