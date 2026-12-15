@@ -88,7 +88,7 @@ fn is_mpeg_audio(head: &[u8]) -> bool {
     if head.starts_with(b"ID3") {
         return true;
     }
-    let (Some(&first), Some(&second)) = (head.get(0), head.get(1)) else {
+    let (Some(&first), Some(&second)) = (head.first(), head.get(1)) else {
         return false;
     };
     // Frame sync: 0xFF then a byte whose top three bits are set, with a non-reserved layer.
