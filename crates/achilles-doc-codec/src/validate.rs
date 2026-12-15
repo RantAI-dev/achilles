@@ -8,7 +8,7 @@ use crate::content_expr::{self, ContentExpr};
 use crate::cv::{Cv, check_attr};
 use crate::table_map::{map_width, pm_int};
 use crate::{
-    PmNode, Schema, Strictness, Violation, ViolationKind, Violations, schema as load_schema,
+    PmMark, PmNode, Schema, Strictness, Violation, ViolationKind, Violations, schema as load_schema,
 };
 
 struct Ctx<'a> {
@@ -255,7 +255,8 @@ fn self_checks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
     }
     // Structural misuse of text/marks/content/attrs fields.
     if node.kind == "text" {
-        if node.text.is_none() {
+        // An empty text node is invalid: ProseMirror never emits one.
+        if node.text.as_deref().is_none_or(str::is_empty) {
             push(
                 violations,
                 frame.path.clone(),
@@ -403,7 +404,8 @@ fn self_checks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
             push(violations, frame.path.clone(), ViolationKind::TableTooLarge);
         }
     }
-    true
+    // A text node is a leaf: its `content` was reported above and is never walked.
+    node.kind != "text"
 }
 
 fn check_marks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>) {
@@ -476,7 +478,13 @@ fn check_marks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
             }
         }
     }
-    if excluded {
+    // ProseMirror keeps one mark per type on a node: `[italic, italic]` is invalid.
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let duplicate = node
+        .marks
+        .iter()
+        .any(|mark| !seen.insert(mark.kind.as_str()));
+    if excluded || duplicate {
         push(violations, frame.path.clone(), ViolationKind::MarkExcluded);
     }
 }
@@ -505,6 +513,11 @@ fn content_check(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violatio
             );
         }
     }
+}
+
+/// Turns CRLF and lone CR into LF, the only line break a code block keeps.
+pub(crate) fn normalize_code_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Fills schema defaults, forces `link.rel`, merges adjacent equal-mark
@@ -558,6 +571,13 @@ fn apply_node_defaults(node: &mut PmNode, schema: &Schema) {
             node.attrs.insert(name, Value::String(forced));
         }
     }
+    if node.kind == "codeBlock" {
+        for child in &mut node.content {
+            if let Some(text) = child.text.as_mut() {
+                *text = normalize_code_newlines(text);
+            }
+        }
+    }
     if node.kind == "text" {
         for mark in &mut node.marks {
             if let Some(mark_spec) = schema.marks.get(&mark.kind) {
@@ -583,6 +603,14 @@ fn apply_node_defaults(node: &mut PmNode, schema: &Schema) {
                 }
             }
         }
+        // One mark per kind: nested marks of one kind (`*a *b* c*`) keep the outermost.
+        let mut unique: Vec<PmMark> = Vec::with_capacity(node.marks.len());
+        for mark in std::mem::take(&mut node.marks) {
+            if !unique.iter().any(|kept| kept.kind == mark.kind) {
+                unique.push(mark);
+            }
+        }
+        node.marks = unique;
         let order = &schema.mark_order;
         node.marks.sort_by_key(|mark| {
             order
@@ -871,5 +899,128 @@ mod tests {
             })
         );
         assert_eq!(errs.0.get(1).map(|v| &v.path), Some(&vec![0, 1]));
+    }
+
+    fn text_with_marks(text: &str, kinds: &[&str]) -> PmNode {
+        PmNode {
+            kind: "text".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: Some(text.to_string()),
+            marks: kinds
+                .iter()
+                .map(|kind| PmMark {
+                    kind: (*kind).to_string(),
+                    attrs: BTreeMap::new(),
+                })
+                .collect(),
+        }
+    }
+
+    fn doc_with_paragraph_child(child: PmNode) -> PmNode {
+        let mut paragraph = para();
+        paragraph.content = vec![child];
+        PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![paragraph],
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn duplicate_mark_types_on_one_text_node_are_rejected() {
+        for kinds in [["italic", "italic"], ["bold", "bold"]] {
+            let doc = doc_with_paragraph_child(text_with_marks("x", &kinds));
+            let err = validate_doc(&doc).expect_err("duplicate marks must fail");
+            assert!(
+                err.0.iter().any(|v| v.kind == ViolationKind::MarkExcluded),
+                "{kinds:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_text_node_is_rejected() {
+        let child: PmNode =
+            serde_json::from_str(r#"{"type":"text","text":""}"#).expect("json text node");
+        let err = validate_doc(&doc_with_paragraph_child(child)).expect_err("empty text must fail");
+        assert!(
+            err.0.iter().any(|v| v.kind
+                == ViolationKind::BadAttr {
+                    attr: "text".to_string()
+                }),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn normalize_doc_keeps_one_mark_per_kind() {
+        let mut doc = doc_with_paragraph_child(text_with_marks("x", &["italic", "italic", "bold"]));
+        normalize_doc(&mut doc);
+        let text = doc
+            .content
+            .first()
+            .and_then(|p| p.content.first())
+            .expect("text node");
+        let mut kinds: Vec<&str> = text.marks.iter().map(|m| m.kind.as_str()).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, vec!["bold", "italic"]);
+        validate_doc(&doc).expect("normalized document validates");
+    }
+
+    #[test]
+    fn normalize_doc_turns_code_block_carriage_returns_into_newlines() {
+        let code = PmNode {
+            kind: "codeBlock".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![text_with_marks("a\r\nb\rc", &[])],
+            text: None,
+            marks: Vec::new(),
+        };
+        let mut doc = PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![code],
+            text: None,
+            marks: Vec::new(),
+        };
+        normalize_doc(&mut doc);
+        let text = doc
+            .content
+            .first()
+            .and_then(|block| block.content.first())
+            .and_then(|t| t.text.as_deref());
+        assert_eq!(text, Some("a\nb\nc"));
+    }
+
+    #[test]
+    fn invalid_text_chain_is_rejected_without_descending() {
+        let mut chain = text_with_marks("leaf", &[]);
+        for _ in 0..20_000 {
+            chain = PmNode {
+                kind: "text".to_string(),
+                attrs: BTreeMap::new(),
+                content: vec![chain],
+                text: Some("x".to_string()),
+                marks: Vec::new(),
+            };
+        }
+        let doc = doc_with_paragraph_child(chain);
+        let started = std::time::Instant::now();
+        let err = validate_doc(&doc).expect_err("text with content must fail");
+        let elapsed = started.elapsed();
+        assert!(
+            err.0.iter().any(|v| v.kind
+                == ViolationKind::BadAttr {
+                    attr: "content".to_string()
+                }),
+            "{err:?}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(1_000),
+            "validate_doc took {elapsed:?}"
+        );
     }
 }

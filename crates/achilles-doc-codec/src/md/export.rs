@@ -6,7 +6,7 @@ use super::escape::{
     InlineCtx, escape_text_fresh, escape_title, longest_backtick_run, render_inline,
 };
 use crate::table_map::pm_int;
-use crate::validate::validate_doc;
+use crate::validate::{normalize_code_newlines, validate_doc};
 use crate::{CodecError, ImageExportMode, MarkdownExportOptions, PmNode};
 
 pub fn pm_to_markdown(doc: &PmNode) -> Result<String, CodecError> {
@@ -58,7 +58,7 @@ fn render_block(node: &PmNode, opts: &MarkdownExportOptions) -> String {
             if inline.is_empty() {
                 hashes
             } else {
-                format!("{hashes} {inline}")
+                format!("{hashes} {}", escape_heading_tail(&inline))
             }
         }
         "codeBlock" => {
@@ -68,6 +68,7 @@ fn render_block(node: &PmNode, opts: &MarkdownExportOptions) -> String {
                 .filter(|c| c.kind == "text")
                 .filter_map(|c| c.text.as_deref())
                 .collect();
+            let text = normalize_code_newlines(&text);
             let fence_len = (longest_backtick_run(&text) + 1).max(3);
             let fence = "`".repeat(fence_len);
             let language = attr_str(node, "language").unwrap_or("");
@@ -112,6 +113,23 @@ fn render_block(node: &PmNode, opts: &MarkdownExportOptions) -> String {
         ),
         _ => render_block_sequence(&node.content, opts),
     }
+}
+
+/// Escapes a trailing `#` run so the parser does not read it as an ATX closing sequence.
+fn escape_heading_tail(inline: &str) -> String {
+    let body = inline.trim_end_matches(' ');
+    let stem = body.trim_end_matches('#');
+    let hashes = body.len() - stem.len();
+    if hashes == 0 {
+        return inline.to_string();
+    }
+    let mut out = String::with_capacity(inline.len() + 2 * hashes);
+    out.push_str(stem);
+    for _ in 0..hashes {
+        out.push_str("\\#");
+    }
+    out.extend(std::iter::repeat_n(' ', inline.len() - body.len()));
+    out
 }
 
 fn escape_alt(alt: &str) -> String {
@@ -193,7 +211,10 @@ fn render_list(node: &PmNode, opts: &MarkdownExportOptions) -> String {
             rendered_items.push(marker.trim_end().to_string());
             continue;
         }
-        let indent = " ".repeat(width);
+        // Continuation lines align with the `- ` bullet. A task marker `[ ] ` is
+        // item text, so its extra width must not push the lines further in.
+        let indent_width = if node.kind == "taskList" { 2 } else { width };
+        let indent = " ".repeat(indent_width);
         let mut lines: Vec<String> = Vec::new();
         for (line_idx, line) in body.lines().enumerate() {
             if line_idx == 0 {
@@ -497,5 +518,102 @@ mod tests {
         )
         .expect("export");
         assert!(exported.contains("| a b | @x y |"), "exported: {exported}");
+    }
+
+    fn text_node(text: &str) -> PmNode {
+        PmNode {
+            kind: "text".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: Some(text.to_string()),
+            marks: Vec::new(),
+        }
+    }
+
+    fn export_plain(doc: &PmNode) -> String {
+        crate::pm_to_markdown(doc).expect("export")
+    }
+
+    /// Source Markdown must export to itself, and re-importing that output must export to the same text.
+    fn assert_fixpoint(md: &str) {
+        let doc = crate::markdown_to_pm(md).expect("import");
+        let exported = export_plain(&doc);
+        assert_eq!(exported, md, "first export differs from the source");
+        let reparsed = crate::markdown_to_pm(&exported).expect("reimport");
+        assert_eq!(export_plain(&reparsed), exported, "second export differs");
+    }
+
+    #[test]
+    fn nested_checklist_is_a_fixpoint() {
+        assert_fixpoint("- [ ] parent\n  - [x] child");
+    }
+
+    #[test]
+    fn task_item_with_two_paragraphs_is_a_fixpoint() {
+        assert_fixpoint("- [ ] First para\n\n  Second para\n\n- [x] Next task");
+    }
+
+    #[test]
+    fn task_item_with_code_block_and_blockquote_is_a_fixpoint() {
+        assert_fixpoint("- [ ] Intro\n\n  ```rust\n  fn ok() {}\n  ```\n\n  > Quoted");
+    }
+
+    fn first_code_text(node: &PmNode) -> Option<String> {
+        if node.kind == "codeBlock" {
+            return Some(
+                node.content
+                    .iter()
+                    .filter_map(|c| c.text.as_deref())
+                    .collect(),
+            );
+        }
+        node.content.iter().find_map(first_code_text)
+    }
+
+    #[test]
+    fn code_block_carriage_returns_never_reach_the_export() {
+        let payload = "a\r<img src=x onerror=alert(1)>\rb";
+        let item = node(
+            "listItem",
+            vec![
+                node("paragraph", vec![text_node("intro")]),
+                node("codeBlock", vec![text_node(payload)]),
+            ],
+        );
+        let doc = node("doc", vec![node("bulletList", vec![item])]);
+        let md = export_plain(&doc);
+        assert!(!md.contains('\r'), "raw CR in export: {md:?}");
+        let reparsed = crate::markdown_to_pm(&md).expect("reimport");
+        assert_eq!(
+            first_code_text(&reparsed).as_deref(),
+            Some("a\n<img src=x onerror=alert(1)>\nb"),
+            "md: {md:?}"
+        );
+    }
+
+    fn heading_doc(text: &str) -> PmNode {
+        let mut heading = node("heading", vec![text_node(text)]);
+        heading.attrs.insert("level".to_string(), Value::from(1));
+        node("doc", vec![heading])
+    }
+
+    #[test]
+    fn heading_trailing_hash_run_is_escaped_and_round_trips() {
+        let cases = [
+            ("title #", "# title \\#"),
+            ("title ###", "# title \\#\\#\\#"),
+            ("###", "# \\#\\#\\#"),
+        ];
+        for (text, expected) in cases {
+            let md = export_plain(&heading_doc(text));
+            assert_eq!(md, expected, "export of {text:?}");
+            let reparsed = crate::markdown_to_pm(&md).expect("reimport");
+            assert_eq!(
+                crate::plain_text(&reparsed, usize::MAX),
+                text,
+                "reimported text of {text:?}"
+            );
+            assert_eq!(export_plain(&reparsed), md, "second export of {text:?}");
+        }
     }
 }
