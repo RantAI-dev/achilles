@@ -677,3 +677,51 @@ async fn five_deactivation_matches_the_org_a_revalidation_moved_to() {
         .disconnect_user(in_a.user_id, Some(moved.org_id));
     assert!(becomes_true(&mut rx, ms(500)).await);
 }
+
+// Behaviour 6, shutdown is remembered even when no socket or lease is open to hear it.
+#[tokio::test]
+async fn six_shutdown_is_remembered_with_no_socket_open() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = fast_registry(sessions);
+    registry.shutdown(Duration::ZERO).await;
+    assert!(registry.is_shutting_down());
+    assert!(*registry.subscribe_shutdown().borrow());
+    assert!(matches!(registry.admit(IP), Err(AdmitError::ShuttingDown)));
+}
+
+// Behaviour 4, one consumer that keeps a `watch::Ref` alive cannot stall logout for anyone else:
+// the registry never sends on a lease's channel while it holds its own lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn four_a_held_borrow_on_one_lease_does_not_stall_logout_of_others() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = fast_registry(sessions.clone());
+    let slow = member(Uuid::now_v7());
+    let other = member(Uuid::now_v7());
+    sessions.inner.add(&slow);
+    sessions.inner.add(&other);
+    let (_a1, slow_lease) = document(&registry, &slow);
+    let (_a2, other_lease) = document(&registry, &other);
+    let mut other_rx = other_lease.disconnect_rx();
+
+    let held = slow_lease.session_rx();
+    let (borrowed_tx, borrowed_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let guard = held.borrow();
+        borrowed_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(1_500));
+        drop(guard);
+    });
+    borrowed_rx.recv().unwrap();
+    tokio::time::sleep(ms(250)).await; // a tick now tries to send the fresh session to `slow`
+
+    let in_task = registry.clone();
+    let session_id = other.session_id;
+    let logout = tokio::task::spawn_blocking(move || in_task.disconnect_session(session_id));
+    let returned = tokio::time::timeout(ms(500), logout).await;
+    assert!(
+        matches!(returned, Ok(Ok(()))),
+        "logout of another session returns at once"
+    );
+    assert!(becomes_true(&mut other_rx, ms(500)).await);
+    holder.join().unwrap();
+}
