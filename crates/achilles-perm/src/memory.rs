@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use uuid::Uuid;
@@ -61,39 +61,86 @@ impl MemoryPermissionService {
     }
 }
 
-/// The flat evaluator: a direct tuple names the subject, or exactly one userset hop when `hop`
-/// allows it. Object-subject tuples grant nothing; subject type is part of identity, because the
-/// tuples are compared whole.
-fn evaluates(
+/// Forward BFS closure from `subject`'s direct tuples (depth 0) up to [`policy::MAX_DEPTH`]
+/// edges, tracking minimum depth per `(ObjectRef, Relation)`.
+fn reachable_nodes(
     tuples: &BTreeSet<Tuple>,
     subject: &Subject,
-    relation: &Relation,
-    object: &ObjectRef,
-    hop: bool,
-) -> bool {
-    let direct = Tuple {
-        object: object.clone(),
-        relation: relation.clone(),
-        subject: TupleSubject::Subject(*subject),
+    path: ReadPath,
+) -> BTreeMap<(ObjectRef, Relation), usize> {
+    let guest_only = match path {
+        ReadPath::Deny => return BTreeMap::new(),
+        ReadPath::DirectAndParent => true,
+        ReadPath::Recursive => false,
     };
-    if tuples.contains(&direct) {
-        return true;
+
+    let mut depths: BTreeMap<(ObjectRef, Relation), usize> = BTreeMap::new();
+    let mut queue: VecDeque<((ObjectRef, Relation), usize)> = VecDeque::new();
+    let mut userset_edges: BTreeMap<(&ObjectRef, &Relation), Vec<(&ObjectRef, &Relation)>> =
+        BTreeMap::new();
+    let mut parent_children: BTreeMap<&ObjectRef, Vec<&ObjectRef>> = BTreeMap::new();
+
+    for tuple in tuples {
+        match &tuple.subject {
+            TupleSubject::Subject(tuple_subject) if tuple_subject == subject => {
+                if guest_only && policy::is_org_team_or_group(tuple.object.object_type().as_str()) {
+                    continue;
+                }
+                let node = (tuple.object.clone(), tuple.relation.clone());
+                if !depths.contains_key(&node) {
+                    depths.insert(node.clone(), 0);
+                    queue.push_back((node, 0));
+                }
+            }
+            TupleSubject::Userset(userset) if !guest_only => {
+                userset_edges
+                    .entry((&userset.object, &userset.relation))
+                    .or_default()
+                    .push((&tuple.object, &tuple.relation));
+            }
+            TupleSubject::Object(parent_obj) if tuple.relation.as_str() == "parent" => {
+                if !guest_only || !policy::is_org_team_or_group(tuple.object.object_type().as_str())
+                {
+                    parent_children
+                        .entry(parent_obj)
+                        .or_default()
+                        .push(&tuple.object);
+                }
+            }
+            TupleSubject::Subject(_) | TupleSubject::Userset(_) | TupleSubject::Object(_) => {}
+        }
     }
-    if !hop {
-        return false;
+
+    while let Some(((node_obj, node_rel), depth)) = queue.pop_front() {
+        if depth >= policy::MAX_DEPTH {
+            continue;
+        }
+        let next_depth = depth + 1;
+
+        if !guest_only && let Some(targets) = userset_edges.get(&(&node_obj, &node_rel)) {
+            for (next_obj, next_rel) in targets {
+                let next = ((*next_obj).clone(), (*next_rel).clone());
+                if !depths.contains_key(&next) {
+                    depths.insert(next.clone(), next_depth);
+                    queue.push_back((next, next_depth));
+                }
+            }
+        }
+
+        if policy::is_inherited(&node_rel)
+            && let Some(children) = parent_children.get(&node_obj)
+        {
+            for child_obj in children {
+                let next = ((*child_obj).clone(), node_rel.clone());
+                if !depths.contains_key(&next) {
+                    depths.insert(next.clone(), next_depth);
+                    queue.push_back((next, next_depth));
+                }
+            }
+        }
     }
-    tuples.iter().any(|tuple| {
-        let TupleSubject::Userset(userset) = &tuple.subject else {
-            return false;
-        };
-        tuple.object == *object
-            && tuple.relation == *relation
-            && tuples.contains(&Tuple {
-                object: userset.object.clone(),
-                relation: userset.relation.clone(),
-                subject: TupleSubject::Subject(*subject),
-            })
-    })
+
+    depths
 }
 
 impl PermissionService for MemoryPermissionService {
@@ -105,15 +152,16 @@ impl PermissionService for MemoryPermissionService {
         object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, PermError>> {
         Box::pin(async move {
-            match policy::read_path(subject, object.object_type()) {
-                ReadPath::Deny => Ok(false),
-                path => {
-                    let store = self.lock_read()?;
-                    Ok(store.get(&org).is_some_and(|tuples| {
-                        evaluates(tuples, subject, relation, object, policy::hop_allowed(path))
-                    }))
-                }
+            let path = policy::read_path(subject, object.object_type());
+            if path == ReadPath::Deny {
+                return Ok(false);
             }
+            let store = self.lock_read()?;
+            let Some(tuples) = store.get(&org) else {
+                return Ok(false);
+            };
+            let reachable = reachable_nodes(tuples, subject, path);
+            Ok(reachable.contains_key(&(object.clone(), relation.clone())))
         })
     }
 
@@ -129,25 +177,18 @@ impl PermissionService for MemoryPermissionService {
             if path == ReadPath::Deny {
                 return Ok(Vec::new());
             }
-            let hop = policy::hop_allowed(path);
             let store = self.lock_read()?;
             let Some(tuples) = store.get(&org) else {
                 return Ok(Vec::new());
             };
-            let mut ids: Vec<Uuid> = tuples
-                .iter()
-                .filter(|tuple| tuple.object.object_type() == object_type)
-                .map(|tuple| tuple.object.id())
+            let reachable = reachable_nodes(tuples, subject, path);
+            let mut ids: Vec<Uuid> = reachable
+                .into_keys()
+                .filter(|(obj, rel)| obj.object_type() == object_type && rel == relation)
+                .map(|(obj, _)| obj.id())
                 .collect();
             ids.sort_unstable();
             ids.dedup();
-            ids.retain(|id| {
-                let Ok(object) = ObjectRef::new(object_type.clone(), *id) else {
-                    // Unreachable: every stored id passed the ObjectRef constructor on write.
-                    return false;
-                };
-                evaluates(tuples, subject, relation, &object, hop)
-            });
             Ok(ids)
         })
     }

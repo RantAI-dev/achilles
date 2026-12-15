@@ -1,6 +1,6 @@
 [package]
 name = "achilles-perm"
-description = "Centralized ReBAC permission engine: PermissionService, tuples, flat evaluator."
+description = "Centralized ReBAC permission engine: PermissionService, tuples, hierarchical evaluator."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

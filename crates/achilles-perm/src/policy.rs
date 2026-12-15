@@ -1,8 +1,49 @@
 //! The shared policy layer: every service and writer asks it before it touches a store, so the
 //! guest rules cannot be bypassed. Private to this crate on purpose; no raw store is public.
+//!
+//! ## Canonical W4-2a / W4-2b relation ladder and depth budget
+//!
+//! The evaluator does not hardcode relation implications (`relations_do_not_imply_each_other` holds).
+//! Instead, callers write explicit ladder usersets or explicit direct relation sets:
+//!
+//! - **Spaces (internal non-guest roles, W4-2a):**
+//!   - Ladder usersets: `space#editor@space#manager`, `space#commenter@space#editor`,
+//!     `space#viewer@space#commenter`.
+//!   - Visibility grants:
+//!     - `company`: `space#viewer@org#member` (+ `editor` if `defaultAccess == 'edit'`),
+//!       `space#manager@org#admin|owner`.
+//!     - `team`: `space#viewer@team#member`, `space#manager@team#lead|org#admin|owner`.
+//!     - `private`: explicit `space#manager@user` and `space#viewer|editor@user|guest` (zero
+//!       org-admin bypass).
+//! - **Guests (W4-2b):** direct principal grants write the explicit relation set matching the
+//!   granted role (e.g., `editor` writes `[editor, commenter, viewer]`), because guests never
+//!   expand usersets.
+//! - **Assets (W4-2a):** internal owners/editors receive explicit relation sets or asset ladder
+//!   usersets (`asset#editor@asset#owner`, `asset#commenter@asset#editor`,
+//!   `asset#viewer@asset#commenter`). Unparented `My Drive` assets have no `parent` tuple, giving
+//!   zero admin bypass by construction.
+//! - **Depth budget (`MAX_DEPTH = 16`):** the deepest realistic W4-2a chain is 7 edges:
+//!   `nested_group#member` (0) -> `group#member` (1) -> `team#member` (2) -> `space#manager` (3)
+//!   -> `space#editor` (4) -> `space#commenter` (5) -> `space#viewer` (6) -> `asset#viewer` via
+//!   `parent` (7), leaving 9 edges of headroom for deeper group nesting.
 
 use crate::error::PermError;
-use crate::types::{ObjectType, Subject, Tuple, TupleSubject};
+use crate::types::{ObjectType, Relation, Subject, Tuple, TupleSubject};
+
+/// Relations that propagate across `parent` edges (`C#parent@P`). All other relations (`owner`,
+/// `parent`, `manager`, `member`, `lead`, `admin`, `host`, `participant`, etc.) fail closed.
+pub(crate) const INHERITED_RELATIONS: &[&str] = &["viewer", "commenter", "editor"];
+
+/// Maximum graph edge depth (direct principal grants sit at depth 0).
+pub(crate) const MAX_DEPTH: usize = 16;
+
+/// `MAX_DEPTH` as `i32` for PostgreSQL parameter binding.
+pub(crate) const MAX_DEPTH_I32: i32 = 16;
+
+/// Returns `true` iff `relation` propagates across `parent` edges.
+pub(crate) fn is_inherited(relation: &Relation) -> bool {
+    INHERITED_RELATIONS.contains(&relation.as_str())
+}
 
 /// What a read may ask the store for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,10 +51,13 @@ pub(crate) enum ReadPath {
     /// Denied without consulting the store: a guest on an `org`, `team`, or `group`, so a row
     /// inserted by hand past the database CHECK still grants nothing.
     Deny,
-    /// Direct tuples only: a guest on any other object type.
-    DirectOnly,
-    /// Direct tuples plus one userset hop: every non-guest subject.
-    DirectAndOneHop,
+    /// Direct principal tuples plus `parent` edges for [`INHERITED_RELATIONS`] only: a guest on
+    /// any other object type. Never expands usersets, and never seeds from or traverses through
+    /// `org`, `team`, or `group`.
+    DirectAndParent,
+    /// Direct tuples plus recursive usersets and recursive `parent` edges for
+    /// [`INHERITED_RELATIONS`]: every non-guest subject (`user`, `bot`, `agent`).
+    Recursive,
 }
 
 /// Decides how `subject` may be evaluated against objects of `object_type`, before any store
@@ -23,16 +67,11 @@ pub(crate) fn read_path(subject: &Subject, object_type: &ObjectType) -> ReadPath
         if is_org_team_or_group(object_type.as_str()) {
             ReadPath::Deny
         } else {
-            ReadPath::DirectOnly
+            ReadPath::DirectAndParent
         }
     } else {
-        ReadPath::DirectAndOneHop
+        ReadPath::Recursive
     }
-}
-
-/// Whether the one userset hop may be used on this read.
-pub(crate) fn hop_allowed(path: ReadPath) -> bool {
-    matches!(path, ReadPath::DirectAndOneHop)
 }
 
 /// The write guard: a guest principal is never granted a relation on an `org`, `team`, or `group`.
@@ -51,7 +90,7 @@ pub(crate) fn check_batch(tuples: &[Tuple]) -> Result<(), PermError> {
     Ok(())
 }
 
-fn is_org_team_or_group(object_type: &str) -> bool {
+pub(crate) fn is_org_team_or_group(object_type: &str) -> bool {
     matches!(object_type, "org" | "team" | "group")
 }
 
@@ -90,23 +129,49 @@ mod tests {
             let path = read_path(&guest(20), &ObjectType::new(of_type).unwrap());
             assert_eq!(path, ReadPath::Deny, "guest on {of_type}");
         }
-        for of_type in ["doc", "channel"] {
+        for of_type in ["doc", "channel", "space", "asset"] {
             let path = read_path(&guest(20), &ObjectType::new(of_type).unwrap());
-            assert_eq!(path, ReadPath::DirectOnly, "guest on {of_type}");
+            assert_eq!(path, ReadPath::DirectAndParent, "guest on {of_type}");
         }
         for kind in [SubjectType::User, SubjectType::Bot, SubjectType::Agent] {
-            for of_type in ["org", "team", "group", "doc"] {
+            for of_type in ["org", "team", "group", "doc", "space", "asset"] {
                 let path = read_path(&subject(kind, 1), &ObjectType::new(of_type).unwrap());
-                assert_eq!(path, ReadPath::DirectAndOneHop, "{kind:?} on {of_type}");
+                assert_eq!(path, ReadPath::Recursive, "{kind:?} on {of_type}");
             }
         }
     }
 
     #[test]
-    fn a_guest_never_takes_the_userset_path() {
-        for of_type in ["org", "team", "group", "doc", "channel"] {
+    fn a_guest_never_takes_the_recursive_userset_path() {
+        for of_type in ["org", "team", "group", "doc", "channel", "space", "asset"] {
             let path = read_path(&guest(20), &ObjectType::new(of_type).unwrap());
-            assert!(!hop_allowed(path), "guest on {of_type}");
+            assert_ne!(path, ReadPath::Recursive, "guest on {of_type}");
+        }
+    }
+
+    #[test]
+    fn inherited_relations_are_exact_allowlist() {
+        for rel_name in ["viewer", "commenter", "editor"] {
+            assert!(
+                is_inherited(&Relation::new(rel_name).unwrap()),
+                "{rel_name} should be inherited"
+            );
+        }
+        for rel_name in [
+            "owner",
+            "parent",
+            "manager",
+            "member",
+            "lead",
+            "admin",
+            "host",
+            "participant",
+            "folder",
+        ] {
+            assert!(
+                !is_inherited(&Relation::new(rel_name).unwrap()),
+                "{rel_name} must not be inherited"
+            );
         }
     }
 
