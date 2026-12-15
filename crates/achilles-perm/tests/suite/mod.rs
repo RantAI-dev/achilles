@@ -1,8 +1,9 @@
 //! The ReBAC evaluator and guest-isolation contract, run against every `PermissionService`.
 //! `tests/memory.rs` runs it on `MemoryPermissionService`, `tests/postgres.rs` on
 //! `PgPermissionService`. W4's hierarchical evaluator passes the W1-W3 suite plus the recursive
-//! userset and `parent` hierarchy rules in `hierarchy.rs` (replacing W1's two flat-only negative
-//! assertions, per the original W4 widening note and owner decision 2026-12-15).
+//! userset and `parent` hierarchy rules in `hierarchy.rs`, replacing W1's two flat-only negative
+//! assertions (`two_hops_are_not_followed` and `object_subject_tuples_grant_nothing`) per the
+//! original W4 widening note (approved on the owner lane).
 //! Written by the lead before the build; do not edit to make a test pass.
 
 mod hierarchy;
