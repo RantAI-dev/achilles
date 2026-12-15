@@ -381,13 +381,17 @@ async fn eight_revalidation_closes_a_revoked_document_lease_on_the_tick() {
     });
     let registry = world.gateway.registry().clone();
     let me = world.user(Uuid::now_v7(), OrgRole::Member);
+    let started = std::time::Instant::now();
     let (_admission, lease) = document(&registry, &me);
     let mut rx = lease.disconnect_rx();
     world.sessions.revoke(me.session_id);
 
-    tokio::time::sleep(ms(50)).await;
+    // 200 ms of slack each side for a loaded machine: not checked before 600 ms, closed by the
+    // interval plus the dependency timeout (1,100 ms) plus slack.
+    tokio::time::sleep(ms(600)).await;
     assert!(!*rx.borrow(), "nothing closes before the first interval");
-    assert!(becomes_true(&mut rx, ms(3_000)).await, "closed on the tick");
+    let left = ms(1_300).saturating_sub(started.elapsed());
+    assert!(becomes_true(&mut rx, left).await, "closed on the tick");
 }
 
 // Behaviour 8, outage and refresh.
