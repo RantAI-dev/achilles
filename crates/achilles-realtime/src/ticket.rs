@@ -16,6 +16,15 @@ use crate::clock::Clock;
 
 type TicketHash = [u8; 32];
 
+/// Which WebSocket endpoint and resource a ticket authorizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TicketScope {
+    /// The user-level gateway socket (`/v1/ws`).
+    Gateway,
+    /// A collaborative document socket for a single `asset_id`.
+    Document { asset_id: Uuid },
+}
+
 /// Capacity and lifetime settings for [`TicketStore`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TicketSettings {
@@ -28,7 +37,7 @@ impl Default for TicketSettings {
     fn default() -> Self {
         Self {
             ttl: Duration::from_secs(30),
-            per_session: 8,
+            per_session: 32,
             capacity: 100_000,
         }
     }
@@ -46,6 +55,7 @@ pub enum TicketError {
 struct Entry {
     session: SessionContext,
     origin_lower: String,
+    scope: TicketScope,
     expires_at: SystemTime,
 }
 
@@ -86,7 +96,8 @@ impl TicketStore {
         }
     }
 
-    /// Stores `sha256(token)` for `session` and `origin`, returning its expiration instant.
+    /// Stores `sha256(token)` for `session` and `origin` at [`TicketScope::Gateway`], returning its
+    /// expiration instant.
     ///
     /// Evicts the oldest unexpired ticket for the same session if `per_session` is reached.
     ///
@@ -98,6 +109,25 @@ impl TicketStore {
         token: &str,
         session: SessionContext,
         origin: &str,
+    ) -> Result<SystemTime, TicketError> {
+        self.issue_scoped(token, session, origin, TicketScope::Gateway)
+    }
+
+    /// Stores `sha256(token)` for `session`, `origin`, and `scope`, returning its expiration
+    /// instant.
+    ///
+    /// Evicts the oldest unexpired ticket for the same session (across all scopes) if `per_session`
+    /// is reached.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TicketError::Full`] if `capacity` is reached after purging expired tickets.
+    pub fn issue_scoped(
+        &self,
+        token: &str,
+        session: SessionContext,
+        origin: &str,
+        scope: TicketScope,
     ) -> Result<SystemTime, TicketError> {
         if self.settings.capacity == 0 || self.settings.per_session == 0 {
             return Err(TicketError::Full);
@@ -141,6 +171,7 @@ impl TicketStore {
             Entry {
                 session,
                 origin_lower,
+                scope,
                 expires_at,
             },
         );
@@ -150,13 +181,29 @@ impl TicketStore {
         Ok(expires_at)
     }
 
-    /// Atomically consumes `token` and checks its expiry and ASCII-lowercased `origin`.
+    /// Atomically consumes `token` at [`TicketScope::Gateway`] and checks its expiry and
+    /// ASCII-lowercased `origin`.
     ///
     /// # Errors
     ///
     /// Returns [`TicketError::Invalid`] if the ticket does not exist, has expired, or was issued
-    /// for another origin. A mismatched origin still consumes the ticket.
+    /// for another origin or scope. A mismatch still consumes the ticket.
     pub fn redeem(&self, token: &str, origin: &str) -> Result<SessionContext, TicketError> {
+        self.redeem_scoped(token, origin, TicketScope::Gateway)
+    }
+
+    /// Atomically consumes `token` and checks its expiry, ASCII-lowercased `origin`, and `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TicketError::Invalid`] if the ticket does not exist, has expired, or was issued
+    /// for another origin or scope. A mismatch still consumes the ticket.
+    pub fn redeem_scoped(
+        &self,
+        token: &str,
+        origin: &str,
+        scope: TicketScope,
+    ) -> Result<SessionContext, TicketError> {
         let now = self.clock.now();
         let hash = hash_token(token);
         let entry = {
@@ -169,7 +216,10 @@ impl TicketStore {
             entry
         };
 
-        if now >= entry.expires_at || !entry.origin_lower.eq_ignore_ascii_case(origin) {
+        if now >= entry.expires_at
+            || !entry.origin_lower.eq_ignore_ascii_case(origin)
+            || entry.scope != scope
+        {
             return Err(TicketError::Invalid);
         }
         Ok(entry.session)
@@ -328,5 +378,44 @@ mod tests {
         ));
         assert!(store.redeem("t2", "http://a.test").is_ok());
         assert!(store.redeem("t3", "http://a.test").is_ok());
+    }
+
+    #[test]
+    fn scoped_ticket_reissue_overwrites_previous_scope_and_respects_ttl() {
+        let clock = ManualClock::new();
+        let store = TicketStore::new(
+            clock.clone(),
+            TicketSettings {
+                ttl: Duration::from_secs(10),
+                per_session: 4,
+                capacity: 10,
+            },
+        );
+        let doc_a = TicketScope::Document {
+            asset_id: Uuid::from_u128(1),
+        };
+        let doc_b = TicketScope::Document {
+            asset_id: Uuid::from_u128(2),
+        };
+        store
+            .issue_scoped("tok", session(1), "http://a.test", doc_a)
+            .unwrap();
+        store
+            .issue_scoped("tok", session(1), "http://a.test", doc_b)
+            .unwrap();
+        assert_eq!(store.len(), 1);
+        assert_eq!(
+            store.redeem_scoped("tok", "http://a.test", doc_b).unwrap(),
+            session(1)
+        );
+
+        store
+            .issue_scoped("tok-exp", session(1), "http://a.test", doc_a)
+            .unwrap();
+        clock.advance(Duration::from_secs(10));
+        assert_eq!(
+            store.redeem_scoped("tok-exp", "http://a.test", doc_a),
+            Err(TicketError::Invalid)
+        );
     }
 }
