@@ -3,7 +3,7 @@
 //! Designed to compile cleanly for both native targets and `wasm32-unknown-unknown` with zero
 //! `unsafe`, zero C dependencies, zero threads, zero filesystem I/O, and zero `yrs` dependency.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -366,15 +366,25 @@ impl CodecError {
     }
 }
 
-/// Loads and caches the v1 schema manifest with compiled content-expression matchers.
-pub fn schema() -> Result<&'static Schema, CodecError> {
-    Err(CodecError::Manifest)
-}
+mod content_expr;
+mod cv;
+mod extract;
+mod md;
+mod sanitize;
+mod schema;
+mod table_map;
+mod url;
+mod validate;
+mod ytree;
 
-/// Parses a schema manifest JSON string and compiles all content expressions.
-pub fn parse_schema_manifest(_json: &str) -> Result<Schema, CodecError> {
-    Err(CodecError::Manifest)
-}
+pub use crate::extract::{blob_refs, blob_refs_y, checklist, mentions, plain_text};
+pub use crate::md::export::{pm_to_markdown, pm_to_markdown_with_options};
+pub use crate::md::import::markdown_to_pm;
+pub use crate::sanitize::{sanitize_fragment, sanitize_pm};
+pub use crate::schema::{parse_schema_manifest, schema};
+pub use crate::url::{parse_blob_ref, validate_url};
+pub use crate::validate::{normalize_doc, validate_doc, validate_fragment};
+pub use crate::ytree::{validate_y_element, validate_y_fragment, y_stats, y_to_pm};
 
 /// Parses a ProseMirror JSON payload up to `MAX_IMPORT_BYTES` (512 KiB).
 pub fn parse_pm_json(bytes: &[u8]) -> Result<PmNode, CodecError> {
@@ -382,122 +392,12 @@ pub fn parse_pm_json(bytes: &[u8]) -> Result<PmNode, CodecError> {
 }
 
 /// Parses a ProseMirror JSON payload up to `max_bytes`.
-pub fn parse_pm_json_with_limit(_bytes: &[u8], _max_bytes: usize) -> Result<PmNode, CodecError> {
-    Err(CodecError::Manifest)
-}
-
-/// Fills schema defaults, forces `link.rel`, merges adjacent equal-mark text nodes, and sorts marks.
-pub fn normalize_doc(_doc: &mut PmNode) {}
-
-/// Full validation of a ProseMirror document against `doc-schema.v1.json`.
-pub fn validate_doc(_doc: &PmNode) -> Result<(), Violations> {
-    Err(Violations(vec![Violation {
-        path: vec![],
-        kind: ViolationKind::UnknownNode,
-    }]))
-}
-
-/// Validates a fragment of ProseMirror nodes for insertion under `parent` at `depth`.
-pub fn validate_fragment(
-    _parent: &str,
-    _depth: usize,
-    _nodes: &[PmNode],
-) -> Result<(), Violations> {
-    Err(Violations(vec![Violation {
-        path: vec![],
-        kind: ViolationKind::UnknownNode,
-    }]))
-}
-
-/// Sanitizes and normalizes an untrusted ProseMirror document so it passes `validate_doc`.
-pub fn sanitize_pm(_doc: &mut PmNode) -> Repairs {
-    Repairs::default()
-}
-
-/// Sanitizes an untrusted ProseMirror fragment for insertion under `parent` at `depth`.
-pub fn sanitize_fragment(_parent: &str, _depth: usize, _nodes: &mut Vec<PmNode>) -> Repairs {
-    Repairs::default()
-}
-
-/// Validates a link URL against the WHATWG-aligned allowlist in `doc-schema.v1.json`.
-pub fn validate_url(_raw: &str) -> Result<(), ViolationKind> {
-    Err(ViolationKind::UrlNotAllowed)
-}
-
-/// Parses an internal blob reference `/v1/blobs/<lowercase-uuid>` and returns the UUID slice.
-pub fn parse_blob_ref(_src: &str) -> Option<&str> {
-    None
-}
-
-/// Incremental `Local` validation of one Yjs node subtree at `depth` under optional `parent`.
-pub fn validate_y_element(
-    _el: &YNode,
-    _parent: Option<&str>,
-    _depth: usize,
-) -> Result<(), Violations> {
-    Err(Violations(vec![Violation {
-        path: vec![],
-        kind: ViolationKind::UnknownNode,
-    }]))
-}
-
-/// Document-level `Local` validation of root fragment children, returning `YStats`.
-pub fn validate_y_fragment(_root_children: &[YNode]) -> Result<YStats, Violations> {
-    Err(Violations(vec![Violation {
-        path: vec![],
-        kind: ViolationKind::UnknownNode,
-    }]))
-}
-
-/// Computes node and top-level block counters for a Yjs root fragment.
-pub fn y_stats(_root_children: &[YNode]) -> YStats {
-    YStats::default()
-}
-
-/// Read-only projection from neutral Yjs root fragment children to a validated, normalized `PmNode`.
-pub fn y_to_pm(_root_children: &[YNode]) -> Result<(PmNode, Repairs), CodecError> {
-    Err(CodecError::Manifest)
-}
-
-/// Parses Markdown (up to 512 KiB) into a validated, normalized ProseMirror document.
-pub fn markdown_to_pm(_md: &str) -> Result<PmNode, CodecError> {
-    Err(CodecError::Manifest)
-}
-
-/// Exports a validated ProseMirror document to canonical CommonMark + GFM.
-pub fn pm_to_markdown(doc: &PmNode) -> Result<String, CodecError> {
-    pm_to_markdown_with_options(doc, MarkdownExportOptions::default())
-}
-
-/// Exports a validated ProseMirror document to canonical CommonMark + GFM with options.
-pub fn pm_to_markdown_with_options(
-    _doc: &PmNode,
-    _opts: MarkdownExportOptions,
-) -> Result<String, CodecError> {
-    Err(CodecError::Manifest)
-}
-
-/// Extracts searchable plain text truncated to at most `max_bytes` UTF-8 bytes on a char boundary.
-pub fn plain_text(_doc: &PmNode, _max_bytes: usize) -> String {
-    String::new()
-}
-
-/// Extracts every `taskItem` in preorder with text, nesting depth, and duplicate-id flags.
-pub fn checklist(_doc: &PmNode) -> Vec<ChecklistItem> {
-    Vec::new()
-}
-
-/// Extracts the deduplicated set of lowercase blob UUIDs referenced by `image` nodes.
-pub fn blob_refs(_doc: &PmNode) -> BTreeSet<String> {
-    BTreeSet::new()
-}
-
-/// Extracts the deduplicated set of lowercase blob UUIDs referenced by `image` elements in Y nodes.
-pub fn blob_refs_y(_nodes: &[YNode]) -> BTreeSet<String> {
-    BTreeSet::new()
-}
-
-/// Extracts the deduplicated set of lowercase user UUIDs referenced by `mention` nodes.
-pub fn mentions(_doc: &PmNode) -> BTreeSet<String> {
-    BTreeSet::new()
+pub fn parse_pm_json_with_limit(bytes: &[u8], max_bytes: usize) -> Result<PmNode, CodecError> {
+    if bytes.len() > max_bytes {
+        return Err(CodecError::TooLarge {
+            limit: max_bytes,
+            actual: bytes.len(),
+        });
+    }
+    serde_json::from_slice(bytes).map_err(|_| CodecError::Json)
 }
