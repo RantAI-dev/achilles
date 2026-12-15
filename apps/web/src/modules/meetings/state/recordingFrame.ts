@@ -94,6 +94,27 @@ export function parseMeetingRecordingChangedFrame(
   };
 }
 
+export interface MeetingRecordingDeletedFrame {
+  meetingId: string;
+  recordingId: string;
+}
+
+export function parseMeetingRecordingDeletedFrame(
+  frame: unknown
+): MeetingRecordingDeletedFrame | null {
+  const obj = asRecord(frame);
+  if (!obj || obj.type !== 'event') return null;
+  const event = asRecord(obj.event);
+  if (!event || event.type !== 'meeting.recording_deleted') return null;
+  const data = asRecord(event.data);
+  if (!data) return null;
+
+  const meetingId = nonEmptyString(data.meetingId);
+  const recordingId = nonEmptyString(data.recordingId);
+  if (!meetingId || !recordingId) return null;
+  return { meetingId, recordingId };
+}
+
 export function parseMeetingRecordingReadyFrame(
   frame: unknown
 ): MeetingRecordingReadyFrame | null {

@@ -19,6 +19,7 @@ import {
 import { canReadMeetingSession, syncRunningSession } from '../meetingSessions';
 import {
   publishMeetingRecordingChanged,
+  publishMeetingRecordingDeleted,
   publishMeetingRecordingReady,
   toMeetingRecordingResponse,
 } from '../meetingStatusEvents';
@@ -467,6 +468,7 @@ export function handleDeleteRecording(ctx: RequestContext): Response {
     return errorResponse('conflict', ctx.requestId);
   }
   ctx.store.meetings.removeRecording(meeting.id, recordingId);
+  publishMeetingRecordingDeleted(ctx.store, meeting, recording);
   if (recording.blobId) {
     ctx.store.chat.blobs.delete(recording.blobId);
     for (const [token, tokenRec] of ctx.store.chat.downloadTokens) {

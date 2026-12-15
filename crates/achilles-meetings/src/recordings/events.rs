@@ -191,3 +191,73 @@ pub(crate) async fn deliver_recording_ready(
         })
         .collect())
 }
+
+/// Inserts an aggregate `meeting.recording_deleted` outbox row holding ids and the session number
+/// only. The recording row is gone by delivery, so receivers resolve from the session number.
+///
+/// Precondition: caller deletes the `meeting_recordings` row in the same transaction.
+pub(crate) async fn emit_recording_deleted(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    meeting_id: Uuid,
+    recording_id: Uuid,
+    session_number: i32,
+) -> Result<(), MeetingError> {
+    insert_outbox_event(
+        conn,
+        &NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: Some(org_id),
+            event_type: "meeting.recording_deleted".to_owned(),
+            aggregate_type: "meeting".to_owned(),
+            aggregate_id: meeting_id,
+            delivery_mode: DeliveryMode::Aggregate,
+            target: None,
+            payload: json!({
+                "meetingId": meeting_id.hyphenated().to_string(),
+                "recordingId": recording_id.hyphenated().to_string(),
+                "sessionNumber": session_number,
+            }),
+        },
+    )
+    .await
+    .map_err(|err| MeetingError::Internal(err.to_string()))
+}
+
+/// Resolves current session readers for a `meeting.recording_deleted` aggregate outbox row. The
+/// recording row is gone by delivery, so the session number in the payload names the readers.
+pub(crate) async fn deliver_recording_deleted(
+    conn: &mut PgConnection,
+    row: &ClaimedOutboxRow,
+) -> Result<Vec<Delivery>, OutboxError> {
+    let recording_id = row
+        .payload
+        .get("recordingId")
+        .and_then(Value::as_str)
+        .and_then(|raw| Uuid::parse_str(raw).ok());
+    let session_number = row
+        .payload
+        .get("sessionNumber")
+        .and_then(Value::as_i64)
+        .and_then(|raw| i32::try_from(raw).ok());
+    let (Some(recording_id), Some(session_number)) = (recording_id, session_number) else {
+        return Err(OutboxError::Handler(format!(
+            "invalid payload for event type: {}",
+            row.event_type
+        )));
+    };
+
+    let readers = session_readers(conn, row.aggregate_id, session_number).await?;
+    let data = json!({
+        "meetingId": row.aggregate_id.hyphenated().to_string(),
+        "recordingId": recording_id.hyphenated().to_string(),
+    });
+    Ok(readers
+        .into_iter()
+        .map(|(org_id, user_id)| Delivery {
+            org_id,
+            user_id,
+            data: data.clone(),
+        })
+        .collect())
+}

@@ -1,8 +1,10 @@
+import type { InfiniteData } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
 import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetings';
 import {
   getActiveRecording,
+  type MeetingRecordingPageResponse,
   type WithActiveRecording,
 } from '../../../api/clients/meetingRecordings';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
@@ -11,8 +13,10 @@ import { noopWs } from '../../../api/ws';
 import { asRecord } from '../../../lib/frameRecord';
 import {
   parseMeetingRecordingChangedFrame,
+  parseMeetingRecordingDeletedFrame,
   parseMeetingRecordingReadyFrame,
   type MeetingRecordingChangedFrame,
+  type MeetingRecordingDeletedFrame,
 } from './recordingFrame';
 import {
   frameToMonotonicEntry,
@@ -180,6 +184,22 @@ export function MeetingRosterSync(): null {
       void queryClient.invalidateQueries({ queryKey: detailKey });
     };
 
+    // Drops the row from every open panel at once; the invalidation then reconciles the pages.
+    const applyRecordingDeletedFrame = (frame: MeetingRecordingDeletedFrame): void => {
+      const recordingsKey = meetingKeys.recordings(epoch, frame.meetingId);
+      queryClient.setQueryData<InfiniteData<MeetingRecordingPageResponse>>(recordingsKey, (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          pages: prev.pages.map((page) => ({
+            ...page,
+            data: page.data.filter((recording) => recording.id !== frame.recordingId),
+          })),
+        };
+      });
+      void queryClient.invalidateQueries({ queryKey: recordingsKey });
+    };
+
     const offFrame = ws.onFrame((frame) => {
       if (asRecord(frame)?.type === 'ready') {
         void queryClient.invalidateQueries({
@@ -208,6 +228,11 @@ export function MeetingRosterSync(): null {
         void queryClient.invalidateQueries({
           queryKey: meetingKeys.recordings(epoch, recordingReady.meetingId),
         });
+        return;
+      }
+      const recordingDeleted = parseMeetingRecordingDeletedFrame(frame);
+      if (recordingDeleted) {
+        applyRecordingDeletedFrame(recordingDeleted);
         return;
       }
       const roster = parseMeetingRosterFrame(frame);
