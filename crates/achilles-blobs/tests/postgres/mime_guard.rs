@@ -263,3 +263,84 @@ async fn create_ready_accepts_a_gif_rejects_a_huge_png_header_and_stores_zip_as_
     );
     f.finish().await;
 }
+
+#[tokio::test]
+async fn every_presigned_get_signs_no_store_and_a_clamped_type() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let html = b"<html><body>hello</body></html>";
+
+    let created = f
+        .service
+        .create(&me, new_blob("page.html", "text/html", html))
+        .await
+        .unwrap();
+    f.store.put(
+        &staging_key(org_id, created.blob.id),
+        html,
+        "application/octet-stream",
+        "page.html",
+    );
+    f.service.complete(&me, created.blob.id).await.unwrap();
+
+    // Four entry points: the permission-checked download, the attachment helper, the
+    // disposition helper and the options helper with Drive-preview type selection.
+    let urls = [
+        f.service
+            .download(&me, created.blob.id)
+            .await
+            .unwrap()
+            .download
+            .url,
+        f.service
+            .download_attachment(&me, org_id, created.blob.id)
+            .await
+            .unwrap()
+            .download
+            .url,
+        f.service
+            .download_with_disposition(&me, org_id, created.blob.id, ContentDisposition::Inline)
+            .await
+            .unwrap()
+            .download
+            .url,
+        f.service
+            .download_with_options(
+                &me,
+                org_id,
+                created.blob.id,
+                DownloadOptions {
+                    disposition: ContentDisposition::Inline,
+                    use_detected_type: true,
+                    share_link_id: None,
+                },
+            )
+            .await
+            .unwrap()
+            .download
+            .url,
+    ];
+    for url in urls {
+        let (_, params) = parse_query_params(&url);
+        assert_eq!(
+            params.get("response-cache-control").map(String::as_str),
+            Some("private, no-store"),
+            "{url}"
+        );
+        // HTML is not sniffed as any type, so the type is octet-stream and the inline request is
+        // clamped to attachment.
+        assert_eq!(
+            params.get("response-content-type").map(String::as_str),
+            Some("application/octet-stream"),
+            "{url}"
+        );
+        let disposition = params
+            .get("response-content-disposition")
+            .map(String::as_str)
+            .unwrap_or_default();
+        assert!(disposition.starts_with("attachment;"), "{disposition}");
+    }
+    f.finish().await;
+}
