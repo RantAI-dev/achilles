@@ -20,6 +20,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::error::BlobError;
+use crate::guards::{BlobQuotaGuard, BlobScanHook, NoQuota, NoScan};
 use crate::image_dims;
 use crate::mime_policy;
 use crate::sigv4::{self, Credentials};
@@ -29,6 +30,8 @@ use crate::validation::{self, ContentDisposition, content_disposition, content_d
 
 #[path = "service/download.rs"]
 mod download;
+#[path = "service/quota_create.rs"]
+mod quota_create;
 #[path = "service/server_object.rs"]
 mod server_object;
 #[path = "service/trusted_write.rs"]
@@ -178,6 +181,8 @@ pub struct BlobService {
     outbox_wake: Option<Arc<Notify>>,
     server_object_timeout: Duration,
     server_object_frame_idle_timeout: Duration,
+    quota_guard: Arc<dyn BlobQuotaGuard>,
+    scan_hook: Arc<dyn BlobScanHook>,
 }
 
 impl std::fmt::Debug for BlobService {
@@ -216,6 +221,8 @@ impl BlobService {
             outbox_wake: None,
             server_object_timeout: SERVER_OBJECT_STREAM_TIMEOUT,
             server_object_frame_idle_timeout: SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
+            quota_guard: Arc::new(NoQuota),
+            scan_hook: Arc::new(NoScan),
         }
     }
 
@@ -240,9 +247,32 @@ impl BlobService {
         self
     }
 
+    /// Sets the [`BlobQuotaGuard`] called by the quota-aware writes and by upload teardown.
+    #[must_use]
+    pub fn with_quota_guard(mut self, guard: Arc<dyn BlobQuotaGuard>) -> Self {
+        self.quota_guard = guard;
+        self
+    }
+
+    /// Sets the [`BlobScanHook`] run on `complete` after verification, before the blob is ready.
+    #[must_use]
+    pub fn with_scan_hook(mut self, scan_hook: Arc<dyn BlobScanHook>) -> Self {
+        self.scan_hook = scan_hook;
+        self
+    }
+
     /// Validates `input`, inserts a pending blob with owner/viewer tuples and `blob.created` audit
     /// row atomically, and returns a presigned PUT URL targeting the staging key.
     pub async fn create(&self, caller: &Caller, input: NewBlob) -> Result<CreatedBlob, BlobError> {
+        self.create_inner(caller, input, false).await
+    }
+
+    async fn create_inner(
+        &self,
+        caller: &Caller,
+        input: NewBlob,
+        reserve_quota: bool,
+    ) -> Result<CreatedBlob, BlobError> {
         let validated = validation::validate_new_blob(input, self.config.max_size_bytes)?;
         let org = caller.org()?;
         let subject = caller.subject()?;
@@ -277,6 +307,18 @@ impl BlobService {
         .await?;
 
         let (stored, now_ms) = row_to_stored_and_now(&row)?;
+
+        if reserve_quota {
+            self.quota_guard
+                .reserve(
+                    &mut tx,
+                    caller.org_id,
+                    blob_id,
+                    validated.size_bytes,
+                    self.config.upload_ttl,
+                )
+                .await?;
+        }
 
         let blob_ref = blob_object_ref(blob_id)?;
         let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
@@ -423,6 +465,15 @@ impl BlobService {
             }
         };
 
+        if let Err(err) = self
+            .scan_hook
+            .scan(caller.org_id, id, &final_key, detected_type)
+            .await
+        {
+            self.best_effort_delete(&final_key).await;
+            return Err(err);
+        }
+
         let mut tx = match achilles_db::begin_request(&self.pool).await {
             Ok(tx) => tx,
             Err(err) => {
@@ -430,6 +481,11 @@ impl BlobService {
                 return Err(err.into());
             }
         };
+        if let Err(err) = self.quota_guard.extend(&mut tx, caller.org_id, id).await {
+            drop(tx);
+            self.best_effort_delete(&final_key).await;
+            return Err(err);
+        }
         let updated = sqlx::query(
             "UPDATE blobs \
              SET status = 'ready', storage_key = $3, detected_type = $4, \
@@ -560,6 +616,7 @@ impl BlobService {
         }
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        self.quota_guard.release(&mut tx, caller.org_id, id).await?;
         let deleted = sqlx::query_scalar::<_, Uuid>(
             "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
         )

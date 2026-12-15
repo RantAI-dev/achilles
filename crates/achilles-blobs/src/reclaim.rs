@@ -23,6 +23,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::BlobError;
+use crate::guards::{BlobQuotaGuard, NoQuota};
 use crate::store::ObjectStore;
 
 /// The scheduled job kind that deletes an unreferenced blob.
@@ -76,12 +77,23 @@ pub fn register_job_handlers(
 /// Runs one `blob.reclaim` job inside its claiming transaction.
 pub struct BlobReclaimHandler {
     store: Arc<dyn ObjectStore>,
+    quota_guard: Arc<dyn BlobQuotaGuard>,
 }
 
 impl BlobReclaimHandler {
     #[must_use]
     pub fn new(store: Arc<dyn ObjectStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            quota_guard: Arc::new(NoQuota),
+        }
+    }
+
+    /// Sets the [`BlobQuotaGuard`] whose reservation is released before the blob row is deleted.
+    #[must_use]
+    pub fn with_quota_guard(mut self, guard: Arc<dyn BlobQuotaGuard>) -> Self {
+        self.quota_guard = guard;
+        self
     }
 }
 
@@ -128,34 +140,73 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                 return Ok(());
             }
 
+            // The savepoint opens before the quota release and before the row lock, so a foreign
+            // key that still references the blob rolls the release back together with the delete
+            // attempt: a kept blob keeps its reservation. The release takes its locks in the
+            // canonical order (workspace tables before blobs), before `FOR UPDATE` locks this row.
+            sqlx::raw_sql("SAVEPOINT blob_reclaim_delete")
+                .execute(&mut *conn)
+                .await
+                .map_err(retry)?;
+            if let Err(err) = self.quota_guard.release(&mut *conn, org_id, blob_id).await {
+                let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                return Err(quota_error(err));
+            }
+
             // Locks the row before the delete, so an attach that holds the row's share lock
             // finishes first and the foreign key check below sees its new reference.
-            let row: Option<Option<String>> = sqlx::query_scalar(
+            let row: Option<Option<String>> = match sqlx::query_scalar(
                 "SELECT storage_key FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
             )
             .bind(org_id)
             .bind(blob_id)
             .fetch_optional(&mut *conn)
             .await
-            .map_err(retry)?;
+            {
+                Ok(row) => row,
+                Err(err) => {
+                    let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                    return Err(retry(err));
+                }
+            };
             let Some(storage_key) = row else {
+                rollback_blob_reclaim_savepoint(&mut *conn)
+                    .await
+                    .map_err(retry)?;
                 return Ok(());
             };
 
             // Read the tuples first: the writer deletes only named tuples. Guests upload too, so
             // the uploader's user tuples alone would miss some.
-            let tuples = load_blob_tuples(&mut *conn, org_id, blob_id)
-                .await
-                .map_err(|err| match err {
-                    BlobTuplesError::Db(db_err) => retry(db_err),
-                    BlobTuplesError::Permanent(msg) => JobError::Permanent(msg),
-                })?;
+            let tuples = match load_blob_tuples(&mut *conn, org_id, blob_id).await {
+                Ok(tuples) => tuples,
+                Err(err) => {
+                    let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                    return Err(match err {
+                        BlobTuplesError::Db(db_err) => retry(db_err),
+                        BlobTuplesError::Permanent(msg) => JobError::Permanent(msg),
+                    });
+                }
+            };
 
-            if !delete_row_unless_referenced(&mut *conn, org_id, blob_id)
-                .await
-                .map_err(retry)?
-            {
-                return Ok(());
+            match delete_row_unless_referenced(&mut *conn, org_id, blob_id).await {
+                Ok(true) => {
+                    sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(retry)?;
+                }
+                Ok(false) => {
+                    // Still referenced: rolling back to the outer savepoint undoes the release.
+                    rollback_blob_reclaim_savepoint(&mut *conn)
+                        .await
+                        .map_err(retry)?;
+                    return Ok(());
+                }
+                Err(err) => {
+                    let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                    return Err(retry(err));
+                }
             }
 
             if !tuples.is_empty() {
@@ -314,6 +365,24 @@ fn is_foreign_key_violation(err: &sqlx::Error) -> bool {
     err.as_database_error()
         .and_then(|db_err| db_err.code())
         .is_some_and(|code| code == FOREIGN_KEY_VIOLATION)
+}
+
+/// Rolls back to (and releases) the reclaim savepoint, undoing everything since it opened.
+async fn rollback_blob_reclaim_savepoint(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql("ROLLBACK TO SAVEPOINT blob_reclaim_delete")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+fn quota_error(err: BlobError) -> JobError {
+    match err {
+        BlobError::Invalid(_) => JobError::Permanent(err.to_string()),
+        other => JobError::Retry(other.to_string()),
+    }
 }
 
 fn retry(err: sqlx::Error) -> JobError {

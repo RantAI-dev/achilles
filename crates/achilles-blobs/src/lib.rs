@@ -3,6 +3,7 @@
 
 mod egress_gc;
 mod error;
+pub mod guards;
 pub mod image_dims;
 pub mod mime_policy;
 mod reclaim;
@@ -18,6 +19,7 @@ pub use egress_gc::{
     run_egress_gc_once_with_config,
 };
 pub use error::BlobError;
+pub use guards::{BlobQuotaGuard, BlobScanHook, NoQuota, NoScan, ReadyBlob, lock_ready_blob};
 pub use reclaim::{
     BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, register_job_handlers,
     schedule_blob_reclaim,
