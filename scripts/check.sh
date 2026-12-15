@@ -129,8 +129,8 @@ wasm_paths='^wasm/|^Cargo\.toml$|^crates/achilles-doc-codec/|^apps/web/src/gener
 wasm_target() { if [ -n "${CARGO_TARGET_DIR:-}" ]; then echo "$CARGO_TARGET_DIR/wasm"; else echo "$PWD/wasm/target"; fi; }
 wasm_full() {
   CARGO_TARGET_DIR="$(wasm_target)" cargo fmt --manifest-path wasm/Cargo.toml --all --check && \
-    CARGO_TARGET_DIR="$(wasm_target)" cargo clippy --locked --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings && \
-    CARGO_TARGET_DIR="$(wasm_target)" cargo test --locked --manifest-path wasm/Cargo.toml && \
+    CARGO_TARGET_DIR="$(wasm_target)" cargo clippy --quiet --locked --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings && \
+    CARGO_TARGET_DIR="$(wasm_target)" cargo test --quiet --locked --manifest-path wasm/Cargo.toml && \
     scripts/gen-wasm.sh --check
 }
 wasm_fast() { cargo fmt --manifest-path wasm/Cargo.toml --all --check; }

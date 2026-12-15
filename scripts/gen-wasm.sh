@@ -29,7 +29,7 @@ bin="$root/bin/wasm-bindgen"
 installed=""
 if [ -x "$bin" ]; then installed="$("$bin" --version 2>/dev/null || true)"; fi
 if [ "$installed" != "wasm-bindgen $version" ]; then
-  cargo install wasm-bindgen-cli --version "$version" --locked --root "$root"
+  cargo install --quiet wasm-bindgen-cli --version "$version" --locked --root "$root"
 fi
 
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -39,7 +39,18 @@ else
 fi
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-remaps="--remap-path-prefix=$repo=/achilles --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup"
+# Cargo hashes the absolute path of a path dependency outside the wasm workspace (crates/) into
+# crate metadata and symbol names, which --remap-path-prefix does not reach: a build from another
+# checkout path gave other bytes. Every machine builds through this one fixed path instead, under a
+# lock because two checkouts would race on the link.
+build_root=/tmp/achilles-wasm-build
+exec {build_lock}>"$build_root.lock"
+flock "$build_lock"
+if [ -e "$build_root" ] && [ ! -L "$build_root" ]; then
+  echo "gen-wasm: $build_root exists and is not a symbolic link; remove it" >&2; exit 1
+fi
+ln -sfn "$repo" "$build_root"
+remaps="--remap-path-prefix=$build_root=/achilles --remap-path-prefix=$repo=/achilles --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup"
 # Inherited flags (target-cpu and the like) would change the bytes, so only the remaps are passed.
 unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
 export RUSTFLAGS="$remaps"
@@ -47,8 +58,8 @@ export RUSTFLAGS="$remaps"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
-CARGO_TARGET_DIR="$wasm_target" cargo build \
-  --manifest-path wasm/Cargo.toml --release --locked --target wasm32-unknown-unknown
+CARGO_TARGET_DIR="$wasm_target" cargo build --quiet \
+  --manifest-path "$build_root/wasm/Cargo.toml" --release --locked --target wasm32-unknown-unknown
 "$bin" --target web --out-dir "$stage" --out-name doc_codec \
   "$wasm_target/wasm32-unknown-unknown/release/achilles_doc_codec_wasm.wasm"
 
@@ -80,6 +91,13 @@ if [ "$mode" = --check ]; then
   if [ "${#differ[@]}" -gt 0 ]; then
     echo "wasm: the committed WebAssembly output is stale; these files differ:"
     printf '  %s\n' "${differ[@]}"
+    # The toolchain and the fresh build, so a mismatch on another machine can be compared byte for byte.
+    echo "  built with $(rustc --version) and $("$bin" --version); fresh sha256:"
+    (cd "$stage" && sha256sum -- *) | sed 's/^/    /'
+    if [ -n "${CHECK_LOG_DIR:-}" ]; then
+      mkdir -p "$CHECK_LOG_DIR/wasm-fresh" && cp "$stage"/* "$CHECK_LOG_DIR/wasm-fresh/"
+      echo "  the fresh build is in $CHECK_LOG_DIR/wasm-fresh"
+    fi
     echo "Run scripts/gen-wasm.sh and commit the result."
     exit 1
   fi
