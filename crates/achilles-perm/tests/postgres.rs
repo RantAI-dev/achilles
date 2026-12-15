@@ -71,9 +71,7 @@ contract_suite!(Postgres::new();
     direct_tuple_grants,
     one_userset_hop_grants,
     userset_relation_must_match,
-    two_hops_are_not_followed,
     relations_do_not_imply_each_other,
-    object_subject_tuples_grant_nothing,
     other_org_tuples_never_count,
     subject_type_is_part_of_identity,
     list_objects_matches_check,
@@ -84,6 +82,20 @@ contract_suite!(Postgres::new();
     guest_direct_tuples_on_other_types_are_allowed,
     guest_cannot_be_written_on_org_or_team,
     guest_on_org_or_team_is_denied_on_read,
+    nested_usersets_are_followed,
+    nested_userset_relation_must_match,
+    parent_inherits_viewer_commenter_editor_only,
+    owner_and_non_inherited_relations_do_not_inherit_through_parent,
+    non_parent_object_subject_tuples_grant_nothing,
+    team_space_asset_and_group_chains,
+    canonical_workspace_ladder_works_within_depth_budget,
+    multi_level_parent_chain_inherits,
+    cycles_in_parent_userset_and_mixed_graphs_terminate,
+    depth_limit_is_exact_at_sixteen_edges,
+    parent_and_nested_userset_in_another_org_never_link,
+    guest_inherits_explicit_space_parent_but_never_usersets,
+    my_drive_has_zero_admin_bypass,
+    delete_revokes_parent_and_nested_group_access,
 );
 
 async fn count(db: &TestDb, sql: &'static str) -> i64 {
@@ -302,6 +314,49 @@ async fn guest_rows_inserted_by_hand_on_org_or_team_grant_nothing() {
             .await
             .unwrap()
     );
+    // Hand-inserted guest viewer rows on org/team/group must also never inherit across parent.
+    for (of_type, n) in [("org", 5_u128), ("team", 6), ("group", 7)] {
+        sqlx::query(
+            "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id) \
+             VALUES ($1, $2, $3, $4, 'viewer', 'guest', $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(org(1).as_uuid())
+        .bind(of_type)
+        .bind(id(n))
+        .bind(id(20))
+        .execute(&h.db.pool)
+        .await
+        .unwrap();
+        let child = obj("doc", 100 + n);
+        suite::Harness::write(
+            &h,
+            org(1),
+            &[suite::link(&child, "parent", &obj(of_type, n))],
+        )
+        .await
+        .unwrap();
+        assert!(
+            !h.svc
+                .check(org(1), &guest(20), &rel("viewer"), &child)
+                .await
+                .unwrap(),
+            "guest must not inherit through parent from {of_type}"
+        );
+    }
+    assert!(
+        h.svc
+            .list_objects(
+                org(1),
+                &guest(20),
+                &rel("viewer"),
+                &suite::object_type("doc")
+            )
+            .await
+            .unwrap()
+            .is_empty(),
+        "list_objects must not inherit through parent from org/team/group"
+    );
     h.finish().await;
 }
 
@@ -386,8 +441,8 @@ impl Lcg {
     }
 }
 
-const TYPES: [&str; 4] = ["org", "team", "channel", "doc"];
-const RELATIONS: [&str; 3] = ["member", "viewer", "parent"];
+const TYPES: [&str; 6] = ["org", "team", "group", "space", "channel", "doc"];
+const RELATIONS: [&str; 4] = ["member", "viewer", "editor", "parent"];
 const IDS: [u128; 3] = [1, 2, 3];
 const ORGS: [u128; 2] = [1, 2];
 
@@ -458,7 +513,7 @@ async fn assert_same_answers(pg: &Postgres, mem: &MemoryPermissionService, seed:
 #[tokio::test]
 async fn postgres_and_memory_agree_on_random_tuple_sets() {
     // Each seed has its own database and its own memory service, so the seeds run side by side.
-    let runs: Vec<_> = [1_u64, 7, 42, 1_000_003]
+    let runs: Vec<_> = [1_u64, 7, 42, 1_000_003, 9_999, 314_159]
         .into_iter()
         .map(|seed| tokio::spawn(agree_on_random_tuple_set(seed)))
         .collect();
@@ -474,7 +529,7 @@ async fn agree_on_random_tuple_set(seed: u64) {
     let mem = MemoryPermissionService::new();
     let mut rng = Lcg(seed);
     let mut written = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..70 {
         let o = org(ORGS[rng.next(ORGS.len())]);
         let tuple = random_tuple(&mut rng);
         let a = suite::Harness::write(&pg, o, std::slice::from_ref(&tuple)).await;
