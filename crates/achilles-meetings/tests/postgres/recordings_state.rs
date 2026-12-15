@@ -12,15 +12,17 @@ use achilles_meetings::recordings_for_test::{
     set_recorder_left, stop_active_recording_in_tx, to_failed, to_processing, to_ready,
     to_recording, to_stopping,
 };
-use achilles_meetings::{RecordingEndReason, RecordingStatus, register_outbox_handlers};
+use achilles_meetings::{
+    RecordingEndReason, RecordingStatus, RecordingWakes, register_outbox_handlers,
+};
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
 use crate::recordings_support::{
-    add_roster_with_all_states, create_recording_in_status, insert_ready_blob,
-    recording_status_and_reason, setup_live_meeting,
+    add_roster_with_all_states, create_recording_in_status, default_recording_config,
+    insert_ready_blob, make_recording_service, recording_status_and_reason, setup_live_meeting,
 };
 use crate::support::{caller, insert_member, insert_org};
 
@@ -659,6 +661,99 @@ async fn recording_changed_receivers_and_exact_payload_keys() {
         assert!(obj["endReason"].is_null());
         assert!(obj["startedAt"].as_str().unwrap().ends_with('Z'));
         assert!(obj["updatedAt"].as_str().unwrap().ends_with('Z'));
+    }
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn recording_deleted_reaches_session_readers_only() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, true).await;
+    let roster = add_roster_with_all_states(&db.pool, &fix).await;
+    let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let rec_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Ready,
+    )
+    .await;
+
+    let router = register_outbox_handlers(OutboxRouter::new()).unwrap();
+    let fanout = TestFanout::default();
+    while process_one_outbox_row(&db.pool, &router, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
+    fanout.take();
+
+    let svc = make_recording_service(
+        db.pool.clone(),
+        None,
+        &default_recording_config(),
+        RecordingWakes::new(None),
+    );
+    svc.delete(&host_c, fix.meeting_id, rec_id).await.unwrap();
+
+    // One aggregate row. The recording row is gone by delivery, so the session number travels in
+    // the payload and receivers resolve from it, the same as `meeting.recording_ready`.
+    let rows = sqlx::query(
+        "SELECT aggregate_type, delivery_mode, payload FROM outbox_events \
+         WHERE event_type = 'meeting.recording_deleted' AND payload->>'recordingId' = $1",
+    )
+    .bind(rec_id.hyphenated().to_string())
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].try_get::<String, _>("aggregate_type").unwrap(),
+        "meeting"
+    );
+    assert_eq!(
+        rows[0].try_get::<String, _>("delivery_mode").unwrap(),
+        "aggregate"
+    );
+    assert_eq!(
+        rows[0].try_get::<Value, _>("payload").unwrap(),
+        json!({
+            "meetingId": fix.meeting_id.hyphenated().to_string(),
+            "recordingId": rec_id.hyphenated().to_string(),
+            "sessionNumber": fix.session_number,
+        })
+    );
+
+    while process_one_outbox_row(&db.pool, &router, &fanout)
+        .await
+        .unwrap()
+        .progressed()
+    {}
+    let delivered: Vec<_> = fanout
+        .take()
+        .into_iter()
+        .filter(|(_, _, evt)| evt.event_type == "meeting.recording_deleted")
+        .collect();
+
+    // The host and the admitted person may list the session. Pending, waiting and rejected people
+    // may not, so they get nothing, even though they get `meeting.recording_changed`.
+    let recipients: BTreeSet<Uuid> = delivered.iter().map(|(_, u, _)| *u).collect();
+    assert_eq!(
+        recipients,
+        [fix.host_id, roster.admitted].into_iter().collect()
+    );
+    for (_, _, evt) in &delivered {
+        assert_eq!(
+            evt.data,
+            json!({
+                "meetingId": fix.meeting_id.hyphenated().to_string(),
+                "recordingId": rec_id.hyphenated().to_string(),
+            })
+        );
     }
 
     db.finish().await;

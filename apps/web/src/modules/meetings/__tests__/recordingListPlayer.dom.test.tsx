@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React, { useState } from 'react';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
+import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { AccessProvider, useAccess } from '../../../api/AccessProvider';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { MeetingRecordingResponse } from '../../../api/clients/meetingRecordings';
@@ -19,6 +20,7 @@ import { MeetingRecordingsPanel } from '../MeetingRecordingsPanel';
 import { MeetingSidePanel, MeetingSidePanelDrawer } from '../MeetingSidePanel';
 import { MeetingStage } from '../MeetingStage';
 import { DEFAULT_STAGE_VIEW } from '../stage/stageLayout';
+import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import type { MeetingSessionState, MeetingSessionPhase } from '../state/useMeetingSession';
 import {
   ALEX_ID,
@@ -82,7 +84,7 @@ function createFakeServer(recordings: MeetingRecordingResponse[], pageSize = 2):
   };
 }
 
-function createFakeRuntime(server: FakeRecordingServer): RuntimeHandle {
+function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandle['ws']): RuntimeHandle {
   const transport: Transport = {
     async request<T>(req: TransportRequest): Promise<T> {
       const [pathPart, queryPart] = req.path.split('?');
@@ -143,6 +145,7 @@ function createFakeRuntime(server: FakeRecordingServer): RuntimeHandle {
     return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
   };
   return {
+    ...(ws ? { ws } : {}),
     router: {
       auth: transport,
       forFeature: () => transport,
@@ -951,4 +954,89 @@ describe('recording buttons are named', () => {
     const root = view.container;
     expectEveryButtonNamed(root);
   }, 15000);
+});
+
+describe('recordings list drops a deleted recording live', () => {
+  function renderLiveList(server: FakeRecordingServer, fakeWs: ReturnType<typeof createFakeBrowserWs>) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={createFakeRuntime(server, fakeWs.ws)}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={MEETING_ID} isHost={false} viewerZone="UTC" showToast={() => {}} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  function deletedFrame(meetingId: string, recordingId: string) {
+    return {
+      type: 'event',
+      event: {
+        id: `ev-deleted-${recordingId}`,
+        type: 'meeting.recording_deleted',
+        occurredAt: T1,
+        tenantId: 'org-1',
+        data: { meetingId, recordingId },
+      },
+    };
+  }
+
+  it('drops the row from an open panel when meeting.recording_deleted arrives, without reopening it', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-kept', durationSeconds: 2524 }),
+        makeRecording({
+          id: 'rec-deleted',
+          durationSeconds: 61,
+          createdAt: '2026-12-14T16:00:00.000Z',
+          updatedAt: '2026-12-14T16:00:00.000Z',
+        }),
+      ],
+      10
+    );
+    const view = renderLiveList(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+
+    // The server deletes the row before it sends the event, so a refetch would not bring it back.
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-deleted');
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-deleted'));
+      await tick();
+    });
+
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+    expect(view.container.querySelector('li')?.textContent).toContain('42:04');
+  });
+
+  it('keeps every row when the deleted frame names another meeting', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-a' }),
+        makeRecording({
+          id: 'rec-b',
+          createdAt: '2026-12-14T16:00:00.000Z',
+          updatedAt: '2026-12-14T16:00:00.000Z',
+        }),
+      ],
+      10
+    );
+    const view = renderLiveList(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+
+    await act(async () => {
+      socket.receive(deletedFrame('meeting-other', 'rec-a'));
+      await tick();
+      await tick();
+    });
+    expect(view.container.querySelectorAll('li')).toHaveLength(2);
+  });
 });

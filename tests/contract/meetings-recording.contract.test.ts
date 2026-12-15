@@ -517,6 +517,62 @@ describeContract("meetings.recording", (target) => {
     }
   });
 
+  test("frames: recording_deleted reaches host and admitted, not lobby, denied or kicked people", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const toKick = await person(target(), "member", org.orgId);
+    const sockets: Socket[] = [];
+    const open = async (who: Person) => {
+      const socket = await connect(target(), who);
+      sockets.push(socket);
+      return socket;
+    };
+    const deletedFrames = (socket: Socket, recordingId: string) =>
+      socket.frames.filter((frame) => {
+        if (frame.type !== "event") return false;
+        const ev = frame.event as { type: string; data: { recordingId?: string } };
+        return ev.type === "meeting.recording_deleted" && ev.data.recordingId === recordingId;
+      });
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Deleted frames",
+      participantIds: [org.admin.userId, org.owner.userId, org.guest.userId, toKick.userId],
+      isLobbyEnabled: true,
+    });
+    try {
+      const hostSock = await open(host);
+      const adminSock = await open(org.admin);
+      const ownerSock = await open(org.owner);
+      const guestSock = await open(org.guest);
+      const kickedSock = await open(toKick);
+
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${org.admin.userId}/admit`);
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${toKick.userId}/admit`);
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${org.guest.userId}/deny`);
+      await postHostAction(target(), host, `/v1/meetings/${m1.id}/participants/${toKick.userId}/kick`);
+
+      const rec = await readyRecording(target(), host, m1.id, room1, org.orgId);
+      const gone = await deleteRec(target(), host, m1.id, rec.id);
+      expect(gone.status, await gone.text()).toBe(204);
+
+      for (const socket of [hostSock, adminSock]) {
+        const deleted = await nextMeetingEvent<{ meetingId: string; recordingId: string }>(socket, "meeting.recording_deleted", m1.id);
+        expect(Object.keys(deleted).sort()).toEqual(["meetingId", "recordingId"]);
+        expect(deleted.recordingId).toBe(rec.id);
+      }
+
+      // Frames on one socket arrive in order, so a settings frame sent after the delete proves
+      // that the lobby, denied and kicked sockets never got the delete frame.
+      await patchMeeting(target(), host, m1.id, { isChatEnabled: false });
+      for (const socket of [ownerSock, guestSock, kickedSock]) {
+        await nextMeetingEvent(socket, "meeting.settings_changed", m1.id);
+        expect(deletedFrames(socket, rec.id)).toHaveLength(0);
+      }
+    } finally {
+      for (const socket of sockets) socket.close();
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
   test("cross-meeting paths: download, stop and delete through another meeting are 404 and change nothing", async () => {
     const org = await orgWithRoles(target());
     const host = org.member;
