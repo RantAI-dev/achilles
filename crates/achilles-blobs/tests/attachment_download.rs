@@ -102,6 +102,26 @@ mod pg_suite {
                 Ok(())
             })
         }
+
+        fn put_with_content_disposition<'a>(
+            &'a self,
+            key: &'a str,
+            bytes: bytes::Bytes,
+            content_type: &'a str,
+            content_disposition: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async move {
+                self.objects.lock().unwrap().insert(
+                    key.to_owned(),
+                    FakeObject {
+                        bytes: bytes.to_vec(),
+                        content_type: Some(content_type.to_owned()),
+                        content_disposition: content_disposition.map(ToOwned::to_owned),
+                    },
+                );
+                Ok(())
+            })
+        }
     }
 
     async fn create_org(db: &TestDb, name: &str) -> Uuid {

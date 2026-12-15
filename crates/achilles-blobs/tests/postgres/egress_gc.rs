@@ -188,6 +188,22 @@ impl ObjectStore for AdversarialListStore {
         ObjectStore::put(&*self.inner, key, bytes, content_type)
     }
 
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+        content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        ObjectStore::put_with_content_disposition(
+            &*self.inner,
+            key,
+            bytes,
+            content_type,
+            content_disposition,
+        )
+    }
+
     fn list_prefix<'a>(
         &'a self,
         prefix: &'a str,
@@ -246,6 +262,22 @@ impl ObjectStore for CyclingTokenStore {
         content_type: &'a str,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         ObjectStore::put(&*self.inner, key, bytes, content_type)
+    }
+
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+        content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        ObjectStore::put_with_content_disposition(
+            &*self.inner,
+            key,
+            bytes,
+            content_type,
+            content_disposition,
+        )
     }
 
     fn list_prefix<'a>(

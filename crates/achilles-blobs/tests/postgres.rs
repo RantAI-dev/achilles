@@ -7,6 +7,8 @@
 mod create_ready;
 #[path = "postgres/egress_gc.rs"]
 mod egress_gc;
+#[path = "postgres/exports.rs"]
+mod exports;
 #[path = "postgres/guards.rs"]
 mod guards;
 #[path = "postgres/mime_guard.rs"]
@@ -23,9 +25,10 @@ use std::time::{Duration, Instant};
 
 use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_blobs::{
-    BlobError, BlobService, BlobStatus, BoxFuture, Caller, ContentDisposition, ListedObject,
-    ListedPage, MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject, ObjectStore, S3ObjectStore,
-    StoreError, VerifiedObject, content_disposition, staging_key,
+    BlobError, BlobService, BlobStatus, BoxFuture, Caller, ContentDisposition, EXPORT_PUT_LIMIT,
+    ExportGcDeps, ListedObject, ListedPage, MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject,
+    ObjectStore, S3ObjectStore, StoreError, VerifiedObject, content_disposition,
+    content_disposition_for, export_key, run_export_gc_loop, run_export_gc_once, staging_key,
 };
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
@@ -143,6 +146,10 @@ impl FakeStore {
             .insert(key.to_owned(), length);
     }
 
+    fn object(&self, key: &str) -> Option<FakeObject> {
+        self.state.lock().unwrap().objects.get(key).cloned()
+    }
+
     fn keys(&self) -> Vec<String> {
         let mut keys: Vec<String> = self.state.lock().unwrap().objects.keys().cloned().collect();
         keys.sort();
@@ -159,14 +166,15 @@ impl FakeStore {
     }
 }
 
-impl ObjectStore for FakeStore {
-    fn put<'a>(
-        &'a self,
-        key: &'a str,
+impl FakeStore {
+    async fn put_object(
+        &self,
+        key: &str,
         bytes: bytes::Bytes,
-        content_type: &'a str,
-    ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
+        content_type: &str,
+        content_disposition: Option<String>,
+    ) -> Result<(), StoreError> {
+        {
             let race = {
                 let mut g = self.state.lock().unwrap();
                 g.objects.insert(
@@ -174,7 +182,7 @@ impl ObjectStore for FakeStore {
                     FakeObject {
                         bytes: bytes.to_vec(),
                         content_type: Some(content_type.to_owned()),
-                        content_disposition: None,
+                        content_disposition,
                     },
                 );
                 g.put_race.take()
@@ -197,8 +205,34 @@ impl ObjectStore for FakeStore {
                 .await
                 .expect("insert the racing row");
             }
-            Ok(())
-        })
+        }
+        Ok(())
+    }
+}
+
+impl ObjectStore for FakeStore {
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: bytes::Bytes,
+        content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(self.put_object(key, bytes, content_type, None))
+    }
+
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: bytes::Bytes,
+        content_type: &'a str,
+        content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(self.put_object(
+            key,
+            bytes,
+            content_type,
+            content_disposition.map(ToOwned::to_owned),
+        ))
     }
 
     fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
@@ -375,6 +409,14 @@ impl Fixture {
     }
 
     async fn with_timeout(timeout: Duration) -> Self {
+        Self::with_config(timeout, 26_214_400).await
+    }
+
+    async fn with_max_size_bytes(max_size_bytes: u64) -> Self {
+        Self::with_config(Duration::from_secs(30), max_size_bytes).await
+    }
+
+    async fn with_config(timeout: Duration, max_size_bytes: u64) -> Self {
         let db = TestDb::new().await;
         let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
         let store = Arc::new(FakeStore::default());
@@ -392,7 +434,7 @@ impl Fixture {
                 timeout,
                 upload_ttl: Duration::from_secs(900),
                 download_ttl: Duration::from_secs(300),
-                max_size_bytes: 26_214_400,
+                max_size_bytes,
             },
         );
         Self {
