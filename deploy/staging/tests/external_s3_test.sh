@@ -503,10 +503,11 @@ store_file, port_file = sys.argv[1], sys.argv[2]
 with open(store_file, encoding="utf-8") as fh:
     seed = json.load(fh)
 store = {
-    k: (base64.b64decode(v["body"]), v["content_type"])
+    k: (base64.b64decode(v["body"]), v["content_type"], v.get("content_disposition", ""))
     for k, v in seed.get("objects", {}).items()
 }
 fail_put = seed.get("fail_put", "")
+forbid = bool(seed.get("forbid", False))
 
 
 def xml_escape(s):
@@ -523,6 +524,9 @@ class Handler(BaseHTTPRequestHandler):
         return "/".join(parts[1:]) if len(parts) > 1 else ""
 
     def do_GET(self):
+        if forbid:
+            self.send_error(403)
+            return
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         if "list-type" in query:
@@ -544,34 +548,47 @@ class Handler(BaseHTTPRequestHandler):
         if key not in store:
             self.send_error(404)
             return
-        data, ctype = store[key]
+        data, ctype, disp = store[key]
         self.send_response(200)
         self.send_header("Content-Type", ctype)
+        if disp:
+            self.send_header("Content-Disposition", disp)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_HEAD(self):
+        if forbid:
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         key = self.key_of()
         if key not in store:
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        data, ctype = store[key]
+        data, ctype, disp = store[key]
         self.send_response(200)
         self.send_header("Content-Type", ctype)
+        if disp:
+            self.send_header("Content-Disposition", disp)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
 
     def do_PUT(self):
+        if forbid:
+            self.send_error(403)
+            return
         key = self.key_of()
         if fail_put and key == fail_put:
             self.send_error(500)
             return
         length = int(self.headers.get("Content-Length", "0"))
         data = self.rfile.read(length) if length else b""
-        store[key] = (data, self.headers.get("Content-Type", "application/octet-stream"))
+        store[key] = (data, self.headers.get("Content-Type", "application/octet-stream"),
+                      self.headers.get("Content-Disposition", ""))
         self.send_response(200)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -592,7 +609,7 @@ start_s3_stubs() { # $1 = src seed json file, $2 = dst seed json file
   S3_PIDS="$S3_PIDS $!"
   local p
   for p in "$T/src.port" "$T/dst.port"; do
-    for _ in $(seq 1 50); do [ -s "$p" ] && break; sleep 0.1; done
+    for _ in $(seq 1 150); do [ -s "$p" ] && break; sleep 0.1; done
     [ -s "$p" ] || fail "stub server did not start ($p)"
   done
   SRC_PORT="$(cat "$T/src.port")"
@@ -631,14 +648,17 @@ ACHILLES_S3_ACCESS_KEY_ID=${APP_KEY_ID}
 ACHILLES_S3_SECRET_ACCESS_KEY=${APP_SECRET}
 EOF
 }
-dst_get() { # $1 = key, $2 = content-type header output file
-  python3 - "$DST_PORT" "$1" "$2" <<'PYEOF'
+dst_get() { # $1 = key, $2 = content-type file, $3 = content-disposition file (optional)
+  python3 - "$DST_PORT" "$1" "$2" "${3:-}" <<'PYEOF'
 import sys, urllib.parse, urllib.request
-port, key, ctype_file = sys.argv[1], sys.argv[2], sys.argv[3]
+port, key, ctype_file, disp_file = sys.argv[1:5]
 url = f"http://127.0.0.1:{port}/achilles/" + urllib.parse.quote(key, safe="/")
 with urllib.request.urlopen(url) as resp:
     with open(ctype_file, "w", encoding="utf-8") as fh:
         fh.write(resp.headers.get("Content-Type", ""))
+    if disp_file:
+        with open(disp_file, "w", encoding="utf-8") as fh:
+            fh.write(resp.headers.get("Content-Disposition", ""))
     sys.stdout.buffer.write(resp.read())
 PYEOF
 }
@@ -646,7 +666,7 @@ PYEOF
 setup "migrate copies every object with its content type and prints counts only"
 write_s3_stub
 migrate_env
-seed_json "$T/src.json" "{\"objects\": {$(obj "a.txt" "hello" "text/plain"), $(obj "dir/b.bin" "bindata" "application/octet-stream")}}"
+seed_json "$T/src.json" "{\"objects\": {\"a.txt\": {\"body\": \"$(printf 'hello' | base64 -w0)\", \"content_type\": \"text/plain\", \"content_disposition\": \"attachment; filename=\\\"a.txt\\\"\"}, $(obj "dir/b.bin" "bindata" "application/octet-stream")}}"
 seed_json "$T/dst.json" '{"objects": {}}'
 start_s3_stubs "$T/src.json" "$T/dst.json"
 run_migrate
@@ -657,8 +677,9 @@ out_lacks "dir/b.bin"
 out_lacks "hello"
 out_lacks "$R2_SECRET"
 out_lacks "$APP_SECRET"
-[ "$(dst_get "a.txt" "$T/ct1")" = hello ] || fail "a.txt body wrong at the destination"
+[ "$(dst_get "a.txt" "$T/ct1" "$T/disp1")" = hello ] || fail "a.txt body wrong at the destination"
 [ "$(cat "$T/ct1")" = "text/plain" ] || fail "a.txt content type wrong: $(cat "$T/ct1")"
+[ "$(cat "$T/disp1")" = 'attachment; filename="a.txt"' ] || fail "a.txt content disposition wrong: $(cat "$T/disp1")"
 [ "$(dst_get "dir/b.bin" "$T/ct2")" = bindata ] || fail "dir/b.bin body wrong at the destination"
 [ "$(cat "$T/ct2")" = "application/octet-stream" ] || fail "dir/b.bin content type wrong"
 teardown
@@ -685,7 +706,55 @@ start_s3_stubs "$T/src.json" "$T/dst.json"
 run_migrate
 expect_rc_nonzero
 out_has "total=1 copied=0 skipped=0 failed=1"
+out_has "phase=dest-put HTTP 500"
 out_lacks "a.txt"
+teardown
+
+setup "migrate rerun after a failed PUT copies only what is missing"
+write_s3_stub
+migrate_env
+seed_json "$T/src.json" "{\"objects\": {$(obj "a.txt" "hello" "text/plain"), $(obj "b.txt" "newbody" "text/plain")}}"
+seed_json "$T/dst.json" '{"objects": {}, "fail_put": "a.txt"}'
+start_s3_stubs "$T/src.json" "$T/dst.json"
+run_migrate
+expect_rc_nonzero
+out_has "total=2 copied=1 skipped=0 failed=1"
+stop_s3_stubs
+rm -f "$T/src.port" "$T/dst.port"
+seed_json "$T/dst.json" "{\"objects\": {$(obj "b.txt" "newbody" "text/plain")}}"
+start_s3_stubs "$T/src.json" "$T/dst.json"
+# Second run takes the destination from R2_S3_ENDPOINT alone (no ACHILLES_MIGRATE_* name).
+ACHILLES_MIGRATE_SRC_ENDPOINT="http://127.0.0.1:${SRC_PORT}" \
+  R2_S3_ENDPOINT="http://127.0.0.1:${DST_PORT}" \
+  ACHILLES_MIGRATE_SRC_BUCKET=achilles-staging \
+  ACHILLES_MIGRATE_DEST_BUCKET=achilles \
+  bash "$BIN/migrate-s3.sh" "$T/r2.keys" >"$T/out" 2>&1
+echo $? >"$T/rc"
+expect_rc 0
+out_has "total=2 copied=1 skipped=1 failed=0"
+[ "$(dst_get "a.txt" "$T/ct1")" = hello ] || fail "a.txt was not copied on the rerun"
+teardown
+
+setup "migrate aborts on a destination 403 before downloading anything"
+write_s3_stub
+migrate_env
+seed_json "$T/src.json" "{\"objects\": {$(obj "a.txt" "hello" "text/plain")}}"
+seed_json "$T/dst.json" '{"objects": {}, "forbid": True}'
+start_s3_stubs "$T/src.json" "$T/dst.json"
+run_migrate
+expect_rc_nonzero
+out_has "phase=dest-preflight HTTP 403"
+out_has "total=0 copied=0 skipped=0 failed=1"
+out_lacks "a.txt"
+teardown
+
+setup "migrate refuses a group-readable keys file"
+write_s3_stub
+migrate_env
+chmod 640 "$T/r2.keys"
+SRC_PORT=1 DST_PORT=1 run_migrate
+expect_rc_nonzero
+out_has "owner-only"
 teardown
 
 setup "migrate refuses after the switch to external S3"
