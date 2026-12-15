@@ -287,6 +287,21 @@ impl EventService {
             Some((false,)) => {}
         }
 
+        // Without rrule, a "following" or "all" edit also checks the occurrences its stored rule gives:
+        // the form sends no rule until its series has loaded, and a later clash must still be listed.
+        let stored_tail = match (&parsed_rule, edit_scope, exclude_event_id) {
+            (None, Some("following" | "all"), Some(series_id)) => {
+                super::room_series::stored_tail_spans(
+                    &mut conn,
+                    caller.org_id,
+                    caller.user_id,
+                    series_id,
+                    instance_start.as_deref(),
+                )
+                .await?
+            }
+            _ => Vec::new(),
+        };
         let (cand_starts, cand_ends): (Vec<String>, Vec<String>) = match &parsed_rule {
             Some((rule, start)) => super::rrule::expand(rule, start, None)
                 .into_iter()
@@ -297,10 +312,9 @@ impl EventService {
                     super::rrule::Occurrence::AllDay { .. } => None,
                 })
                 .unzip(),
-            None => (
-                vec![format_timestamp_ms(start_ts)],
-                vec![format_timestamp_ms(end_ts)],
-            ),
+            None => std::iter::once((format_timestamp_ms(start_ts), format_timestamp_ms(end_ts)))
+                .chain(stored_tail)
+                .unzip(),
         };
 
         let rows: Vec<ConflictRow> = sqlx::query_as(

@@ -58,6 +58,30 @@ function ignoredHolds(
   return (h) => owned(h) && h.key !== null && Date.parse(h.key) >= instanceMs!;
 }
 
+/**
+ * The stored occurrences a "following" or "all" edit replaces, for a check that leaves out rrule: the form
+ * sends no rule until its series has loaded. Empty unless the caller organizes a timed series master.
+ */
+function storedTailSpans(
+  excluded: CalendarEventRecord | undefined,
+  scope: AvailabilityScope | null,
+  instanceMs: number | null,
+): { startAtMs: number; endAtMs: number }[] {
+  if (!excluded || excluded.rrule === null || excluded.seriesId !== null || excluded.isAllDay) return [];
+  if (scope !== 'following' && scope !== 'all') return [];
+  if (excluded.startLocal === null || excluded.timeZone === null || excluded.durationMinutes === null) return [];
+  const start: SeriesStart = {
+    kind: 'timed',
+    startLocal: excluded.startLocal,
+    timeZone: excluded.timeZone,
+    durationMinutes: excluded.durationMinutes,
+  };
+  // The expansion counts from the stored start, so COUNT and UNTIL keep the series' own last date.
+  const parsed = parseRuleField(excluded.rrule, start, excluded.roomId !== null);
+  if (!parsed.ok) return [];
+  return occurrenceSpans(parsed.rule, start).filter((s) => scope === 'all' || s.startAtMs >= instanceMs!);
+}
+
 function encodeTimelineCursor(startAt: string, bookingId: string): string {
   const raw = `${startAt}|${bookingId}`;
   return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -210,7 +234,9 @@ export async function handleRoomAvailability(ctx: RequestContext): Promise<Respo
     }
   }
 
-  const spans = rule ? occurrenceSpans(rule, start) : [{ startAtMs: slot.startAtMs, endAtMs: slot.endAtMs }];
+  const spans = rule
+    ? occurrenceSpans(rule, start)
+    : [{ startAtMs: slot.startAtMs, endAtMs: slot.endAtMs }, ...storedTailSpans(excluded, scope, instanceMs)];
   const ignore = ignoredHolds(excluded, scope, instanceMs);
   const found = new Map<string, RoomHold>();
   for (const span of spans) {
