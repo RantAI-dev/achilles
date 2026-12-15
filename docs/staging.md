@@ -435,11 +435,24 @@ Recordings that already exist stay listable, playable, downloadable and deletabl
 (range 1 to 10995116277760 bytes, default 53687091200). Empty means the default. Recordings in
 `processing` and `ready` count toward the quota.
 
-Download names on the S3 origin (`:8444`): SeaweedFS 3.97 ignores the signed
-`response-content-disposition` query value, so Caddy sets the answer's `Content-Disposition` from
-that value for GET and HEAD requests whose value has the shape the server signs, only when
-SeaweedFS answers 200 or 206. The request reaches SeaweedFS unchanged, so presigned URLs still
-verify. Other answers keep SeaweedFS's own header or none.
+`ACHILLES_BLOB_MAX_SIZE_BYTES` in `staging.env` sets the largest single-upload blob the server
+accepts (range 1 to 104857600 bytes, default 26214400). Empty means the default; `compose.yaml`
+passes the value through, so staging can set 50 MiB (52428800) there until multipart uploads
+ship (W4-12m).
+
+Download headers on the S3 origin (`:8444`): SeaweedFS 3.97 ignores the signed
+`response-content-disposition` and `response-content-type` query values, so Caddy (the `:8444`
+site in `edge/Caddyfile`) sets the answer's `Content-Disposition` and `Content-Type` from those
+values for GET and HEAD requests, each header on its own and only when its value appears once
+and is valid (the disposition shape the server signs; a content type in the preview allowlist),
+and only when SeaweedFS answers 200 or 206. A repeated query parameter rejects that header, and
+each header otherwise keeps SeaweedFS's own value. Caddy also sets `Cache-Control: private,
+no-store` on 200 and 206 GET and HEAD answers (`OPTIONS` preflight caching is untouched) and adds
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` to every answer from the
+site. The request reaches SeaweedFS unchanged, so presigned URLs still verify. Any other answer
+(403, 404, 412, 416 and the like) gets no `Cache-Control` from Caddy and keeps the
+`Content-Disposition` and `Content-Type` that SeaweedFS sent, even when the request carries a valid
+rewrite value.
 
 Check it end to end with:
 
@@ -501,10 +514,32 @@ Settings → CORS policy), exactly:
 That list is the one `deploy/local/init-s3.sh` sets on the local SeaweedFS bucket, so both
 modes answer the app's upload preflight the same way.
 
-R2 is path-style compatible and honours `response-content-disposition` on presigned GETs, so
-the download name comes from the signed URL itself (`smoke-s3.sh` proves it); the Caddy
-`:8444` rewrite of that header is a SeaweedFS-only workaround and plays no part in external
-mode.
+R2 is path-style compatible and honours the signed `response-content-*` overrides on presigned
+GETs, so the download name and type come from the signed URL itself (`smoke-s3.sh` proves the
+name). The Caddy `:8444` rewrite is a SeaweedFS-only workaround and plays no part in external
+mode. The differences between the two are:
+
+- SeaweedFS 3.97 ignores the signed `response-content-disposition` and `response-content-type`
+  overrides (`deploy/local/tests/s3_content_disposition_check.sh` checks that), so a self-hosted
+  SeaweedFS deployment must be reached through Caddy's `:8444` site, which applies them at the
+  edge as described above. A bare SeaweedFS endpoint gets none of it. The local
+  `docker-compose.yml` publishes SeaweedFS directly on port 8333 with no Caddy in front, so local
+  downloads keep SeaweedFS's stored disposition and type, carry no `Cache-Control: private,
+  no-store`, and have no `nosniff` or `Referrer-Policy` headers. That is a local-development
+  caveat only; staging local mode always goes through `:8444`.
+- `Cache-Control: private, no-store` comes only from the `:8444` rewrite, on 200 and 206
+  answers. A direct R2 download gets no such header from this change, because nothing fronts the
+  R2 endpoint and this branch's download URLs do not sign `response-cache-control`.
+- The staging R2 hostname (`*.r2.cloudflarestorage.com`) cannot carry custom response headers,
+  so downloads served straight from it have no `X-Content-Type-Options: nosniff` and no
+  `Referrer-Policy: no-referrer`. Caddy cannot add them there, because in external mode nothing
+  fronts the R2 endpoint (`:8444` stays for local mode and has no upstream).
+- A production deployment on R2 therefore needs a custom domain in front of the bucket, not the
+  `*.r2.cloudflarestorage.com` hostname, with Cloudflare Transform Rules on that domain adding
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` to responses. Until then a
+  production R2 download differs from a SeaweedFS-behind-Caddy download by those two headers and
+  by `Cache-Control: private, no-store`. (The app origins already send `Referrer-Policy`: `:8443`
+  in `edge/Caddyfile` and the web container's `web.Caddyfile`.)
 
 ### Switch steps
 
