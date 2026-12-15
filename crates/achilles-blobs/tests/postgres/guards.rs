@@ -4,7 +4,8 @@
 //! `FOR SHARE` lock against a concurrent delete.
 
 use achilles_blobs::{
-    BLOB_RECLAIM_JOB, BlobQuotaGuard, BlobReclaimHandler, BlobScanHook, NoScan, lock_ready_blob,
+    BLOB_RECLAIM_JOB, BlobQuotaGuard, BlobReclaimHandler, BlobScanHook, NoQuota, NoScan,
+    lock_ready_blob,
 };
 use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
 
