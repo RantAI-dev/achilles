@@ -67,6 +67,12 @@ pub(super) async fn revalidate_documents(
     mut shutdown_rx: watch::Receiver<bool>,
     mut guard: RevalidatorGuard,
 ) {
+    // A zero interval would panic in `interval_at`; clamp it to 1 ms.
+    let revalidate_interval = if revalidate_interval.is_zero() {
+        Duration::from_millis(1)
+    } else {
+        revalidate_interval
+    };
     let mut interval = tokio::time::interval_at(
         tokio::time::Instant::now() + revalidate_interval,
         revalidate_interval,
@@ -174,12 +180,20 @@ fn apply_revalidation_result(
 ) {
     match result {
         Ok(fresh) => {
-            let mut state = registry.lock();
-            for sock in state.sockets.values_mut() {
-                if sock.kind == SocketKind::Document && sock.session_id == session_id {
-                    sock.org_id = fresh.org_id;
-                    sock.session_tx.send_replace(fresh.clone());
+            let senders: Vec<Arc<watch::Sender<SessionContext>>> = {
+                let mut state = registry.lock();
+                let mut senders = Vec::new();
+                for sock in state.sockets.values_mut() {
+                    if sock.kind == SocketKind::Document && sock.session_id == session_id {
+                        sock.org_id = fresh.org_id;
+                        senders.push(Arc::clone(&sock.session_tx));
+                    }
                 }
+                senders
+            };
+            // Send outside the lock: a watch send waits while a receiver holds a Ref.
+            for sender in &senders {
+                sender.send_replace(fresh.clone());
             }
         }
         Err(SessionCheckError::Inactive) => {
@@ -229,6 +243,26 @@ mod tests {
         // Armed current generation guard clears active_revalidator on drop (panic/abort/unpolled).
         let current = RevalidatorGuard::new(Arc::downgrade(&reg), 2);
         drop(current);
+        assert_eq!(reg.lock().active_revalidator, None);
+    }
+
+    #[tokio::test]
+    async fn zero_revalidate_interval_is_clamped_and_does_not_panic() {
+        let reg = SocketRegistry::new(RegistrySettings::default(), Arc::new(NoopSessions));
+        reg.lock().active_revalidator = Some(7);
+        let guard = RevalidatorGuard::new(Arc::downgrade(&reg), 7);
+        let task = tokio::spawn(revalidate_documents(
+            Arc::downgrade(&reg),
+            7,
+            Duration::ZERO,
+            reg.subscribe_shutdown(),
+            guard,
+        ));
+        // No document leases: the first clamped tick finds none and the task exits.
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("revalidator finishes")
+            .unwrap();
         assert_eq!(reg.lock().active_revalidator, None);
     }
 

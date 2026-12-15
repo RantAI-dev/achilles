@@ -71,8 +71,9 @@ pub(super) struct ActiveSocket {
     pub(super) session_id: Uuid,
     user_id: Uuid,
     pub(super) org_id: Uuid,
-    disconnect_tx: watch::Sender<bool>,
-    pub(super) session_tx: watch::Sender<SessionContext>,
+    disconnected: bool,
+    disconnect_tx: Arc<watch::Sender<bool>>,
+    pub(super) session_tx: Arc<watch::Sender<SessionContext>>,
 }
 
 pub(super) struct State {
@@ -162,7 +163,7 @@ impl SocketLease {
         let mut state = self.registry.lock();
         if let Some(sock) = state.sockets.get_mut(&self.id) {
             sock.org_id = session.org_id;
-            return *sock.disconnect_tx.borrow();
+            return sock.disconnected;
         }
         false
     }
@@ -284,8 +285,9 @@ impl SocketRegistry {
                 session_id: session.session_id,
                 user_id: session.user_id,
                 org_id: session.org_id,
-                disconnect_tx,
-                session_tx,
+                disconnected: false,
+                disconnect_tx: Arc::new(disconnect_tx),
+                session_tx: Arc::new(session_tx),
             },
         );
 
@@ -351,21 +353,31 @@ impl SocketRegistry {
 
     /// Signals every live lease belonging to `session_id` (of any kind) to disconnect.
     pub fn disconnect_session(&self, session_id: Uuid) {
-        let state = self.lock();
-        for sock in state.sockets.values() {
-            if sock.session_id == session_id {
-                let _ = sock.disconnect_tx.send(true);
-            }
-        }
+        self.disconnect_matching(|sock| sock.session_id == session_id);
     }
 
     /// Signals every live lease of `user_id` (in `org_id`, or all orgs if `None`) to disconnect.
     pub fn disconnect_user(&self, user_id: Uuid, org_id: Option<Uuid>) {
-        let state = self.lock();
-        for sock in state.sockets.values() {
-            if sock.user_id == user_id && org_id.is_none_or(|target| sock.org_id == target) {
-                let _ = sock.disconnect_tx.send(true);
+        self.disconnect_matching(|sock| {
+            sock.user_id == user_id && org_id.is_none_or(|target| sock.org_id == target)
+        });
+    }
+
+    fn disconnect_matching(&self, is_target: impl Fn(&ActiveSocket) -> bool) {
+        let senders: Vec<Arc<watch::Sender<bool>>> = {
+            let mut state = self.lock();
+            let mut senders = Vec::new();
+            for sock in state.sockets.values_mut() {
+                if is_target(sock) {
+                    sock.disconnected = true;
+                    senders.push(Arc::clone(&sock.disconnect_tx));
+                }
             }
+            senders
+        };
+        // Send outside the lock: a watch send waits while a receiver holds a Ref.
+        for sender in &senders {
+            let _ = sender.send(true);
         }
     }
 
@@ -373,13 +385,16 @@ impl SocketRegistry {
     ///
     /// Waits until every outstanding [`Admission`] and [`SocketLease`] drops, or `timeout` elapses.
     pub async fn shutdown(&self, timeout: Duration) {
-        {
+        let active_count = {
             let mut state = self.lock();
             state.shutting_down = true;
-            let _ = self.shutdown_tx.send(true);
-            if state.active_count == 0 {
-                return;
-            }
+            state.active_count
+        };
+        // Send outside the lock: a watch send waits while a receiver holds a Ref.
+        // `send_replace` stores the flag even when no receiver is alive.
+        self.shutdown_tx.send_replace(true);
+        if active_count == 0 {
+            return;
         }
         let _ = tokio::time::timeout(timeout, async {
             loop {
@@ -404,7 +419,7 @@ impl SocketRegistry {
     /// Returns `true` if [`SocketRegistry::shutdown`] has started.
     #[must_use]
     pub fn is_shutting_down(&self) -> bool {
-        *self.shutdown_tx.borrow()
+        self.lock().shutting_down
     }
 
     fn decrement_waiting(&self, ip: IpAddr) {
