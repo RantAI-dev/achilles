@@ -93,21 +93,41 @@ prune_repo_images() {
 }
 
 # True when container for service $1 holds ACHILLES_S3_ENDPOINT=$2. Only that one env key
-# is read out of the container; the full environment is never printed.
+# is read out of the container; the full environment is never printed. A trailing slash on
+# the container value is ignored (install.sh refuses one in staging.env, but a hand-edited
+# env or an older compose interpolation must not fail a correct apply over punctuation).
 verify_s3_endpoint() {
   local svc="$1" want="$2" cid got
   cid="$(stg_compose ps -q "$svc" 2>/dev/null | head -n1)"
   [ -n "$cid" ] || return 1
   got="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$cid" 2>/dev/null \
     | sed -n 's/^ACHILLES_S3_ENDPOINT=//p' | head -n1)"
+  while [ "${got%/}" != "$got" ]; do got="${got%/}"; done
   [ "$got" = "$want" ]
+}
+
+# True when the rendered egress.yaml already carries the endpoint and Egress S3 access
+# key staging.env now holds. The egress binary reads only egress.yaml, never its container
+# env, so its env proving nothing is expected here: the file is the proof. Neither value
+# is printed on a mismatch.
+verify_egress_yaml() {
+  local want_endpoint="$1" want_key egress_file got_endpoint got_key
+  want_key="$(env_val ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+  egress_file="$STG_ETC/egress.yaml"
+  command -v jq >/dev/null 2>&1 || return 1
+  [ -r "$egress_file" ] || return 1
+  got_endpoint="$(jq -r '.storage.s3.endpoint // ""' "$egress_file" 2>/dev/null)" || return 1
+  got_key="$(jq -r '.storage.s3.access_key // ""' "$egress_file" 2>/dev/null)" || return 1
+  while [ "${got_endpoint%/}" != "$got_endpoint" ]; do got_endpoint="${got_endpoint%/}"; done
+  [ "$got_endpoint" = "$want_endpoint" ] && [ "$got_key" = "$want_key" ]
 }
 
 # Applies the running release's compose.yaml and staging.env to the live stack without a
 # new deploy: a timer tick at the deployed sha does nothing, so switching S3 mode (or
 # rotating the R2 keys that egress.yaml holds) needs this explicit apply. Holds the lock
-# (caller took it), defers over live media sessions like a media-changing deploy, and
-# verifies afterwards that the server (and Egress, when on) hold the expected endpoint.
+# (caller took it), defers over live media sessions like a media-changing deploy (exit 75,
+# nothing applied), and verifies afterwards that the server container holds the expected
+# endpoint and, when Egress is on, that egress.yaml matches staging.env.
 reconcile_stack() {
   local release_sha reconcile_host reconcile_port want_endpoint changing sessions egress_on
   release_sha="$(stg_release_sha)"
@@ -123,7 +143,7 @@ reconcile_stack() {
     sessions="$(stg_live_media_sessions)"
     if [ "$sessions" = "unknown" ] || [ "$sessions" -gt 0 ]; then
       stg_log "reconcile deferred: applying would restart media over $sessions live media sessions; nothing was applied, re-run when sessions=0"
-      return 0
+      exit 75
     fi
   fi
 
@@ -152,10 +172,17 @@ reconcile_stack() {
   verify_s3_endpoint server "$want_endpoint" \
     || stg_die "reconcile: server container does not hold ACHILLES_S3_ENDPOINT=$want_endpoint; the apply did not take"
   if [ "$egress_on" -eq 1 ]; then
-    verify_s3_endpoint egress "$want_endpoint" \
-      || stg_die "reconcile: egress container does not hold ACHILLES_S3_ENDPOINT=$want_endpoint; the apply did not take"
+    verify_egress_yaml "$want_endpoint" \
+      || stg_die "reconcile: $STG_ETC/egress.yaml does not match staging.env (S3 endpoint or Egress access key); run install.sh to re-render egress.yaml, then reconcile again"
   fi
-  stg_media_wait_clear
+  # Clear the media-wait clock only when it was counting for this same release; a wait
+  # anchored to another sha belongs to a deploy of that sha and keeps its own clock.
+  local wait_rec wait_sha
+  wait_rec="$(stg_state_get media-wait-since)"
+  if [ -n "$wait_rec" ]; then
+    read -r _ wait_sha <<<"$wait_rec"
+    [ "$wait_sha" = "$release_sha" ] && stg_media_wait_clear
+  fi
   stg_log "reconciled $release_sha (ACHILLES_S3_ENDPOINT=$want_endpoint verified)"
 }
 

@@ -90,6 +90,9 @@ if [ -f "$STG_ENV_FILE" ]; then
   # External S3 needs the whole key pair, bucket, region and public endpoint in staging.env
   # (use-external-s3.sh writes them); refuse now, naming only the missing name, never a value.
   s3_endpoint_now="$(env_get ACHILLES_S3_ENDPOINT)"
+  case "$s3_endpoint_now" in
+    */) stg_die "invalid ACHILLES_S3_ENDPOINT in $STG_ENV_FILE: remove the trailing slash (use-external-s3.sh writes it without one)" ;;
+  esac
   s3_endpoint_now="${s3_endpoint_now%/}"
   if [ -n "$s3_endpoint_now" ] && [ "$s3_endpoint_now" != "http://seaweedfs:8333" ]; then
     external_s3=1
