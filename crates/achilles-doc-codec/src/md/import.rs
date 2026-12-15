@@ -218,6 +218,9 @@ impl Builder {
     }
 
     fn pop_mark(&mut self, kind: &str) {
+        if !self.images.is_empty() {
+            return;
+        }
         if let Some(Frame::Paragraph { marks, .. })
         | Some(Frame::Heading { marks, .. })
         | Some(Frame::TableCell { marks, .. }) = self.frames.last_mut()

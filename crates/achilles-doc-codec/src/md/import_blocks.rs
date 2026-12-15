@@ -327,7 +327,11 @@ pub(crate) fn strip_link_dest_controls(md: &str) -> String {
                 // Destination region: this line only, up to the first
                 // space, quote, newline, or closing paren.
                 let mut j = span_start;
-                while let Some(ch) = chars.get(j) {
+                let max_j = span_start.saturating_add(2048).min(chars.len());
+                while j < max_j {
+                    let Some(ch) = chars.get(j) else {
+                        break;
+                    };
                     if matches!(ch, ' ' | '"' | '\'' | ')' | '\n' | '\r') {
                         break;
                     }

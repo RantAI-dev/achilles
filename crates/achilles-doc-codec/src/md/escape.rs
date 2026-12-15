@@ -137,7 +137,7 @@ pub fn escape_title(s: &str) -> String {
 
 /// Renders the `(dest "title")` suffix of a Markdown link.
 pub fn link_destination(href: &str, title: Option<&str>) -> String {
-    let needs_angle = href.contains([' ', '(', ')', '\t', '\n']);
+    let needs_angle = href.contains([' ', '(', ')', '\t', '\n', '\\']);
     let mut dest = String::new();
     if needs_angle {
         dest.push('<');
@@ -293,7 +293,7 @@ fn emit_closer(open: &OpenMark, out: &mut String) {
 fn mention_render(node: &PmNode) -> String {
     let label = node.attrs.get("label").and_then(Value::as_str);
     match label {
-        Some(label) if !label.is_empty() => format!("@{label}"),
+        Some(label) if !label.is_empty() => format!("@{}", escape_text(label, &mut false)),
         _ => format!(
             "@{}",
             node.attrs.get("id").and_then(Value::as_str).unwrap_or("")
@@ -504,19 +504,17 @@ fn render_text_run(
             }
         }
         close_to(open, target, out);
-        if !lead_str.is_empty() {
-            *line_start = false;
+        if !*line_start && !lead_str.is_empty() {
+            out.push_str(&lead_str);
         }
-        out.push_str(&lead_str);
         return;
     }
     let open_keys: Vec<MarkKey> = open.iter().map(|o| o.key.clone()).collect();
     let common = common_prefix(&open_keys, desired);
     close_to(open, common, out);
-    if !lead_str.is_empty() {
-        *line_start = false;
+    if !*line_start && !lead_str.is_empty() {
+        out.push_str(&lead_str);
     }
-    out.push_str(&lead_str);
     for key in desired.get(common..).into_iter().flatten() {
         let opened = emit_opener(key, "", out);
         open.push(opened);
@@ -671,5 +669,103 @@ mod tests {
             };
         }
         assert_eq!(render_inline(&[inner], ctx), "leaf");
+    }
+
+    #[test]
+    fn mention_label_backslash_href_leading_spaces_image_alt_and_linear_link_scan() {
+        let mention = PmNode {
+            kind: "mention".to_string(),
+            attrs: BTreeMap::from([
+                (
+                    "id".to_string(),
+                    serde_json::json!("0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90"),
+                ),
+                (
+                    "label".to_string(),
+                    serde_json::json!("[x](https://evil.example)"),
+                ),
+                ("mentionSuggestionChar".to_string(), serde_json::json!("@")),
+            ]),
+            content: Vec::new(),
+            text: None,
+            marks: Vec::new(),
+        };
+        let md = render_inline(
+            &[mention],
+            InlineCtx {
+                hard_break_space: false,
+                line_start: true,
+            },
+        );
+        assert_eq!(md, "@\\[x\\](https://evil.example)");
+
+        let doc_back = crate::markdown_to_pm(&md).unwrap();
+        assert!(
+            doc_back
+                .content
+                .first()
+                .unwrap()
+                .content
+                .iter()
+                .all(|n| n.marks.is_empty())
+        );
+
+        let link_doc = PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![PmNode {
+                kind: "paragraph".to_string(),
+                attrs: BTreeMap::new(),
+                content: vec![text_node(
+                    "    indented",
+                    vec![PmMark {
+                        kind: "link".to_string(),
+                        attrs: BTreeMap::from([
+                            (
+                                "href".to_string(),
+                                serde_json::json!("https://x.example/a\\*b"),
+                            ),
+                            ("target".to_string(), serde_json::json!("_blank")),
+                            (
+                                "rel".to_string(),
+                                serde_json::json!("noopener noreferrer nofollow"),
+                            ),
+                            ("class".to_string(), serde_json::Value::Null),
+                            ("title".to_string(), serde_json::Value::Null),
+                        ]),
+                    }],
+                )],
+                text: None,
+                marks: Vec::new(),
+            }],
+            text: None,
+            marks: Vec::new(),
+        };
+        let exported = crate::pm_to_markdown(&link_doc).unwrap();
+        assert!(!exported.starts_with("    "));
+        let reparsed = crate::markdown_to_pm(&exported).unwrap();
+        let first_block = reparsed.content.first().unwrap();
+        assert_eq!(first_block.kind, "paragraph");
+        assert_eq!(
+            first_block
+                .content
+                .first()
+                .unwrap()
+                .marks
+                .first()
+                .unwrap()
+                .attrs
+                .get("href"),
+            Some(&serde_json::json!("https://x.example/a\\*b"))
+        );
+
+        let em =
+            crate::markdown_to_pm("*outer ![a *b* c](https://example.com/x.png) more*").unwrap();
+        let last = em.content.first().unwrap().content.last().unwrap();
+        assert_eq!(last.text.as_deref(), Some(" more"));
+        assert!(last.marks.iter().any(|m| m.kind == "italic"));
+
+        let many = "](".repeat(30_000);
+        let _ = crate::md::import_blocks::strip_link_dest_controls(&many);
     }
 }
