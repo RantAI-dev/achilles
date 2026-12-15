@@ -102,6 +102,19 @@ pub trait ObjectStore: Send + Sync {
         })
     }
 
+    /// Writes `bytes` to `key` with `content_type` and, when set, a stored
+    /// `Content-Disposition`. Stores that cannot send the disposition may ignore it and
+    /// fall back to [`ObjectStore::put`].
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+        _content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.put(key, bytes, content_type)
+    }
+
     /// Lists objects whose keys begin with `prefix`, using `continuation_token` for subsequent
     /// pages. Stores that do not support listing return an error.
     fn list_prefix<'a>(
@@ -255,6 +268,34 @@ impl S3ObjectStore {
             content_type,
             content_disposition,
         })
+    }
+
+    async fn put_inner(
+        &self,
+        key: &str,
+        bytes: Bytes,
+        content_type: &str,
+        content_disposition: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let path = self.object_path(key);
+        let length = bytes.len().to_string();
+        let mut headers: Vec<(&str, &str)> = vec![
+            ("content-type", content_type),
+            ("content-length", length.as_str()),
+        ];
+        if let Some(disposition) = content_disposition {
+            headers.push(("content-disposition", disposition));
+        }
+        let res = self
+            .send_signed_body(Method::PUT, &path, &[], &headers, bytes)
+            .await?;
+        let status = res.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        // The error body names the cause for the log; it is never returned to a client.
+        let _body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
+        Err(StoreError::Upstream(format!("PUT returned {status}")))
     }
 
     async fn send_signed(
@@ -422,29 +463,17 @@ impl ObjectStore for S3ObjectStore {
         bytes: Bytes,
         content_type: &'a str,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            let path = self.object_path(key);
-            let length = bytes.len().to_string();
-            let res = self
-                .send_signed_body(
-                    Method::PUT,
-                    &path,
-                    &[],
-                    &[
-                        ("content-type", content_type),
-                        ("content-length", length.as_str()),
-                    ],
-                    bytes,
-                )
-                .await?;
-            let status = res.status();
-            if status.is_success() {
-                return Ok(());
-            }
-            // The error body names the cause for the log; it is never returned to a client.
-            let _body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
-            Err(StoreError::Upstream(format!("PUT returned {status}")))
-        })
+        Box::pin(self.put_inner(key, bytes, content_type, None))
+    }
+
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+        content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(self.put_inner(key, bytes, content_type, content_disposition))
     }
 
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {

@@ -23,6 +23,7 @@ use crate::error::BlobError;
 use crate::guards::{BlobQuotaGuard, BlobScanHook, NoQuota, NoScan};
 use crate::image_dims;
 use crate::mime_policy;
+use crate::rate_limit::ExportLimiter;
 use crate::sigv4::{self, Credentials};
 use crate::sniff;
 use crate::store::{ObjectStore, StoreError};
@@ -30,6 +31,8 @@ use crate::validation::{self, ContentDisposition, content_disposition, content_d
 
 #[path = "service/download.rs"]
 mod download;
+#[path = "service/exports.rs"]
+mod exports;
 #[path = "service/quota_create.rs"]
 mod quota_create;
 #[path = "service/server_object.rs"]
@@ -38,6 +41,7 @@ mod server_object;
 mod trusted_write;
 
 pub use download::DownloadOptions;
+pub use exports::{EXPORT_DOWNLOAD_TTL, ExportObject, export_key};
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
     MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
@@ -183,6 +187,7 @@ pub struct BlobService {
     server_object_frame_idle_timeout: Duration,
     quota_guard: Arc<dyn BlobQuotaGuard>,
     scan_hook: Arc<dyn BlobScanHook>,
+    export_limiter: Arc<ExportLimiter>,
 }
 
 impl std::fmt::Debug for BlobService {
@@ -223,6 +228,7 @@ impl BlobService {
             server_object_frame_idle_timeout: SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
             quota_guard: Arc::new(NoQuota),
             scan_hook: Arc::new(NoScan),
+            export_limiter: Arc::new(ExportLimiter::new()),
         }
     }
 

@@ -26,6 +26,12 @@ pub enum BlobError {
     /// The organization's workspace storage quota is full.
     #[error("organization workspace storage limit reached")]
     StorageLimitReached,
+    /// The caller exceeded the ephemeral-export rate limit for this window.
+    #[error("export rate limit exceeded")]
+    RateLimited {
+        /// Seconds until the caller's current rate-limit window ends.
+        retry_after_seconds: u64,
+    },
     /// S3 returned an unexpected response or suffered a transport failure.
     #[error("object store failed: {0}")]
     Upstream(String),
@@ -47,6 +53,9 @@ impl From<BlobError> for ApiError {
             BlobError::Denied => Self::new(ErrorCode::PermissionDenied),
             BlobError::Conflict => Self::new(ErrorCode::Conflict),
             BlobError::StorageLimitReached => Self::new(ErrorCode::WorkspaceStorageLimitReached),
+            BlobError::RateLimited {
+                retry_after_seconds,
+            } => Self::new(ErrorCode::RateLimited).with_retry_after(retry_after_seconds),
             BlobError::Upstream(cause) => Self::new(ErrorCode::UpstreamFailed).with_cause(cause),
             BlobError::Timeout => Self::new(ErrorCode::Timeout),
             BlobError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
@@ -113,6 +122,14 @@ mod tests {
         assert_eq!(limit.code(), ErrorCode::WorkspaceStorageLimitReached);
         assert_eq!(limit.code().as_str(), "workspace_storage_limit_reached");
         assert_eq!(limit.status(), 409);
+
+        let limited = ApiError::from(BlobError::RateLimited {
+            retry_after_seconds: 42,
+        });
+        assert_eq!(limited.code(), ErrorCode::RateLimited);
+        assert_eq!(limited.code().as_str(), "rate_limited");
+        assert_eq!(limited.status(), 429);
+        assert_eq!(limited.retry_after(), Some(42));
 
         let upstream = ApiError::from(BlobError::Upstream("s3 returned 503".to_owned()));
         assert_eq!(upstream.code(), ErrorCode::UpstreamFailed);

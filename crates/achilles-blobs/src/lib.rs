@@ -3,9 +3,11 @@
 
 mod egress_gc;
 mod error;
+mod export_gc;
 pub mod guards;
 pub mod image_dims;
 pub mod mime_policy;
+mod rate_limit;
 mod reclaim;
 mod service;
 pub mod sigv4;
@@ -19,16 +21,23 @@ pub use egress_gc::{
     run_egress_gc_once_with_config,
 };
 pub use error::BlobError;
+pub use export_gc::{
+    EXPORT_GC_INTERVAL, EXPORT_GC_MIN_AGE, EXPORT_PREFIX, ExportGcConfig, ExportGcDeps,
+    ExportGcReport, run_export_gc_loop, run_export_gc_once, run_export_gc_once_with_config,
+};
 pub use guards::{BlobQuotaGuard, BlobScanHook, NoQuota, NoScan, ReadyBlob, lock_ready_blob};
+pub use rate_limit::{
+    EXPORT_DOWNLOAD_LIMIT, EXPORT_LIMIT_WINDOW, EXPORT_MAX_KEYS, EXPORT_PUT_LIMIT, ExportLimiter,
+};
 pub use reclaim::{
     BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, register_job_handlers,
     schedule_blob_reclaim,
 };
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadOptions,
-    DownloadTarget, MAX_SERVER_OBJECT_BYTES, NewBlob, NewServerObject, OwnedBlob,
-    SERVER_OBJECT_FRAME_IDLE_TIMEOUT, SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget,
-    VerifiedServerObject, final_key, staging_key,
+    DownloadTarget, EXPORT_DOWNLOAD_TTL, ExportObject, MAX_SERVER_OBJECT_BYTES, NewBlob,
+    NewServerObject, OwnedBlob, SERVER_OBJECT_FRAME_IDLE_TIMEOUT, SERVER_OBJECT_STREAM_TIMEOUT,
+    UploadTarget, VerifiedServerObject, export_key, final_key, staging_key,
 };
 pub use store::{
     BoxFuture, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError, VerifiedObject,
