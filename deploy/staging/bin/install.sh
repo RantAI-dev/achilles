@@ -487,6 +487,7 @@ if [ "$egress_enabled" = "true" ]; then
       eg_s3_secret="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
     fi
     eg_s3_endpoint="$(env_get ACHILLES_S3_ENDPOINT)"; eg_s3_endpoint="${eg_s3_endpoint:-http://seaweedfs:8333}"
+    while [ "${eg_s3_endpoint%/}" != "$eg_s3_endpoint" ]; do eg_s3_endpoint="${eg_s3_endpoint%/}"; done
     s3_region="$(env_get ACHILLES_S3_REGION)"; s3_region="${s3_region:-us-east-1}"
     s3_bucket="$(env_get ACHILLES_S3_BUCKET)"; s3_bucket="${s3_bucket:-achilles-staging}"
     eg_uid="$(env_get ACHILLES_EGRESS_UID)"; eg_uid="${eg_uid:-1001}"

@@ -12,7 +12,7 @@ REPO_ROOT="$(cd "$here/../../.." && pwd)"
 REAL_JQ="$(command -v jq)"
 REAL_INSTALL="$(command -v install)"
 
-R2_ENDPOINT="https://d115d6185074ecbb7c6c07aaefa1fec4.r2.cloudflarestorage.com"
+R2_ENDPOINT="https://<account-id>.r2.cloudflarestorage.com"
 APP_KEY_ID="appkey000000000000000000000000"
 APP_SECRET="appsecret0000000000000000000000000000000000000000000000"
 R2_KEY_ID="r2key0000000000000000000000000"
@@ -31,6 +31,7 @@ setup() {
   export ACHILLES_STAGING_BACKUPS="$T/backups" ACHILLES_STAGING_LOCK="$T/lock"
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   STUB_CORS=ok; STUB_DISP=ok
+  unset R2_S3_ENDPOINT
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" \
     "$T/home/repo/deploy/staging" "$T/home/state" "$T/stubbin"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"; : >"$FAKE_DIR/argv"
@@ -239,6 +240,17 @@ jq -e '
 secret_nowhere "$APP_SECRET"
 teardown
 
+install_setup "external install trims a trailing slash from the Egress endpoint"
+external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
+grep -v '^ACHILLES_S3_ENDPOINT=' "$T/etc/staging.env" >"$T/etc/staging.env.tmp"
+mv "$T/etc/staging.env.tmp" "$T/etc/staging.env"
+printf 'ACHILLES_S3_ENDPOINT=%s/\n' "$R2_ENDPOINT" >>"$T/etc/staging.env"
+run install.sh
+expect_rc 0
+[ "$(jq -r .storage.s3.endpoint "$T/etc/egress.yaml")" = "$R2_ENDPOINT" ] \
+  || fail "egress.yaml endpoint kept its trailing slash: $(jq -r .storage.s3.endpoint "$T/etc/egress.yaml")"
+teardown
+
 install_setup "external install defaults missing Egress S3 keys to the app key pair, once"
 external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
 run install.sh
@@ -288,7 +300,8 @@ keys_file() { # $1 = mode
   chmod "$1" "$T/r2.keys"
 }
 
-setup "use-external-s3 writes the six values, keeps other lines, backs up, and is idempotent"
+setup "use-external-s3 writes the six values, keeps other lines, backs up once, and is idempotent"
+export R2_S3_ENDPOINT="${R2_ENDPOINT}/"
 keys_file 600
 printf 'ACHILLES_S3_BUCKET=achilles-staging\nACHILLES_S3_REGION=us-east-1\nACHILLES_S3_PUBLIC_ENDPOINT=https://192.168.18.171:8444\nACHILLES_KEEP_ME=kept\n' \
   >>"$T/etc/staging.env"
@@ -306,20 +319,23 @@ for n in ACHILLES_S3_ENDPOINT ACHILLES_S3_PUBLIC_ENDPOINT ACHILLES_S3_BUCKET ACH
   ACHILLES_S3_ACCESS_KEY_ID ACHILLES_S3_SECRET_ACCESS_KEY; do
   [ "$(env_count "$n")" = 1 ] || fail "$n appears $(env_count "$n") times"
 done
-backups="$(ls "$T/etc"/staging.env.bak-* 2>/dev/null || true)"
-[ -n "$backups" ] || fail "no dated backup of staging.env"
-for b in $backups; do
-  [ "$(stat -c %a "$b")" = 600 ] || fail "backup $b mode is $(stat -c %a "$b"), want 600"
-  cmp -s "$b" "$T/env-before" || fail "backup $b does not hold the pre-switch env"
-done
+[ -f "$T/etc/staging.env.pre-external" ] || fail "no staging.env.pre-external backup"
+[ "$(stat -c %a "$T/etc/staging.env.pre-external")" = 600 ] \
+  || fail "pre-external backup mode is $(stat -c %a "$T/etc/staging.env.pre-external"), want 600"
+cmp -s "$T/etc/staging.env.pre-external" "$T/env-before" \
+  || fail "pre-external backup does not hold the pre-switch env"
+ls "$T/etc"/staging.env.bak-* >/dev/null 2>&1 && fail "a dated .bak backup still exists"
 out_lacks "$R2_SECRET"
 run_real use-external-s3.sh "$T/r2.keys"
 expect_rc 0
 [ "$(env_count ACHILLES_S3_ENDPOINT)" = 1 ] || fail "second run duplicated the endpoint line"
 [ "$(env_val ACHILLES_S3_SECRET_ACCESS_KEY)" = "$R2_SECRET" ] || fail "second run changed the secret"
+cmp -s "$T/etc/staging.env.pre-external" "$T/env-before" \
+  || fail "second run overwrote the pre-external backup"
 teardown
 
 setup "use-external-s3 updates existing Egress keys to the R2 pair"
+export R2_S3_ENDPOINT="$R2_ENDPOINT"
 keys_file 600
 printf 'ACHILLES_LIVEKIT_EGRESS_ENABLED=true\nACHILLES_EGRESS_S3_ACCESS_KEY_ID=oldeg00000000000000000000000000\nACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=%s\n' \
   "$OLD_EGRESS_SECRET" >>"$T/etc/staging.env"
@@ -331,16 +347,28 @@ out_lacks "$OLD_EGRESS_SECRET"
 teardown
 
 setup "use-external-s3 refuses a keys file without the secret and changes nothing"
+export R2_S3_ENDPOINT="$R2_ENDPOINT"
 printf 'R2_ACCESS_KEY_ID=%s\n' "$R2_KEY_ID" >"$T/r2.keys"; chmod 600 "$T/r2.keys"
 cp "$T/etc/staging.env" "$T/env-before"
 run_real use-external-s3.sh "$T/r2.keys"
 expect_rc_nonzero
 out_has "R2_SECRET_ACCESS_KEY"
 cmp -s "$T/env-before" "$T/etc/staging.env" || fail "staging.env changed although the helper refused"
-ls "$T/etc"/staging.env.bak-* >/dev/null 2>&1 && fail "a backup was taken although the helper refused"
+[ ! -e "$T/etc/staging.env.pre-external" ] || fail "a pre-external backup was taken although the helper refused"
+teardown
+
+setup "use-external-s3 refuses to run without R2_S3_ENDPOINT and changes nothing"
+unset R2_S3_ENDPOINT
+keys_file 600
+cp "$T/etc/staging.env" "$T/env-before"
+run_real use-external-s3.sh "$T/r2.keys"
+expect_rc_nonzero
+out_has "R2_S3_ENDPOINT is required"
+cmp -s "$T/env-before" "$T/etc/staging.env" || fail "staging.env changed although the helper refused"
 teardown
 
 setup "use-external-s3 refuses a group-readable keys file"
+export R2_S3_ENDPOINT="$R2_ENDPOINT"
 keys_file 640
 cp "$T/etc/staging.env" "$T/env-before"
 run_real use-external-s3.sh "$T/r2.keys"
