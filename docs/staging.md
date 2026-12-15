@@ -257,7 +257,7 @@ sudo systemctl start achilles-staging-backup.service       # back up and test no
 sudo /opt/achilles-staging/bin/backup.sh --test-only <dump> # test one file
 ```
 
-Uploaded files and meeting recordings (the SeaweedFS volume, including objects under `egress/`) are not included in the staging backup, and dumps stay on the VM's own disk.
+Uploaded files and meeting recordings (the SeaweedFS volume in local mode, or the external bucket in external mode, including objects under `egress/`) are not included in the staging backup, and dumps stay on the VM's own disk.
 Off-site copies come later.
 
 ## Restore
@@ -385,6 +385,10 @@ received").
      `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, and restart both `achilles-staging-livekit-1` and
      `achilles-staging-seaweedfs-1` (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`)
      so they reload the updated bind-mounted `livekit.yaml` and `seaweedfs-s3.json`.
+     In external S3 mode there is no `seaweedfs-s3.json` identity and no SeaweedFS container
+     to restart: `install.sh` renders `egress.yaml` with the external endpoint and the app
+     key pair instead (see "External S3 (Cloudflare R2)"), and step 3 is
+     `deploy.sh --reconcile`, which recreates Egress so it reloads the file.
   When enabled, `stg_compose` passes `--profile egress` to `docker compose`, starting `valkey` (uid
   `ACHILLES_VALKEY_UID` default `10004`, read-only root filesystem, `maxmemory 128mb`, `noeviction`)
   and `egress` (uid `ACHILLES_EGRESS_UID` default `1001:0`, `SIGINT` with a 90 s stop grace period).
@@ -394,8 +398,9 @@ received").
      `/etc/achilles-staging/valkey.conf` and `/etc/achilles-staging/egress.yaml`, and re-renders
      `livekit.yaml` without `redis` and `rtc.advertise_internal_ip`, and `seaweedfs-s3.json` without `achilles-staging-egress`.
   3. Confirm `sessions=0` with `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, then restart
-     `achilles-staging-livekit-1` and `achilles-staging-seaweedfs-1`
-     (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`).
+     `achilles-staging-livekit-1` and, in local S3 mode only, `achilles-staging-seaweedfs-1`
+     (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`; in
+     external S3 mode SeaweedFS is not running, and `deploy.sh --reconcile` takes its place).
   4. Remove the `egress` and `valkey` containers
      (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_compose_all_profiles rm -sf egress valkey'`,
      or let the next deploy's `stg_up` remove them; `recreate-network.sh` also tears them down via
@@ -480,26 +485,21 @@ for local mode; in external mode it has no upstream to resolve and nothing uses 
 
 | Value | Setting |
 | :--- | :--- |
-| `ACHILLES_S3_ENDPOINT` | `https://d115d6185074ecbb7c6c07aaefa1fec4.r2.cloudflarestorage.com` |
-| `ACHILLES_S3_PUBLIC_ENDPOINT` | `https://d115d6185074ecbb7c6c07aaefa1fec4.r2.cloudflarestorage.com` |
-| `ACHILLES_S3_BUCKET` | `achilles` |
-| `ACHILLES_S3_REGION` | `auto` |
+| `ACHILLES_S3_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` (the account's own R2 endpoint; the scripts take it from `R2_S3_ENDPOINT` and have no default) |
+| `ACHILLES_S3_PUBLIC_ENDPOINT` | Same endpoint by default (`R2_S3_PUBLIC_ENDPOINT` overrides it) |
+| `ACHILLES_S3_BUCKET` | `achilles` (`R2_S3_BUCKET` overrides it) |
+| `ACHILLES_S3_REGION` | `auto` (`R2_S3_REGION` overrides it) |
 
 The R2 key pair can read and write objects but cannot read or set bucket CORS, so the owner
 sets the CORS policy on the `achilles` bucket in the Cloudflare dashboard (R2 → bucket →
 Settings → CORS policy), exactly:
 
 ```json
-[
-  {
-    "AllowedOrigins": ["https://192.168.18.171:8443"],
-    "AllowedMethods": ["GET", "PUT", "HEAD"],
-    "AllowedHeaders": ["content-type", "content-md5", "x-amz-*"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
+[{"AllowedOrigins":["https://192.168.18.171:8443"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedHeaders":["content-type","content-disposition","range","x-amz-checksum-sha256"],"ExposeHeaders":["ETag","Accept-Ranges","Content-Range","Content-Length"],"MaxAgeSeconds":3600}]
 ```
+
+That list is the one `deploy/local/init-s3.sh` sets on the local SeaweedFS bucket, so both
+modes answer the app's upload preflight the same way.
 
 R2 is path-style compatible and honours `response-content-disposition` on presigned GETs, so
 the download name comes from the signed URL itself (`smoke-s3.sh` proves it); the Caddy
@@ -508,82 +508,156 @@ mode.
 
 ### Switch steps
 
-Run these on the VM as root, in a quiet window (`sessions=0` from
-`deploy.sh --media-status`). Nothing here prints a key.
+Run these on the VM as root. Nothing here prints a key. The order matters: objects
+uploaded between a bulk copy and the switch would otherwise be lost, so the app is
+stopped for a final catch-up copy before `staging.env` changes, and the switch is then
+applied explicitly, because the deploy timer at the already-deployed commit is a no-op
+(`deploy.sh` exits at "already at" when current and target match).
 
-1. Make sure the R2 keys file exists, root-only, with two lines, `R2_ACCESS_KEY_ID=...` and
-   `R2_SECRET_ACCESS_KEY=...` (mode 600). `use-external-s3.sh` and `migrate-s3.sh` refuse a
-   group- or world-readable keys file.
-2. Set the bucket CORS above in the Cloudflare dashboard.
-3. Copy the objects off SeaweedFS first, while `staging.env` still holds the local keys:
+1. Stop the deploy timer and confirm nothing is live; if `sessions` is not 0, stop here
+   and wait for a quiet window:
 
    ```bash
-   sudo /opt/achilles-staging/repo/deploy/staging/bin/migrate-s3.sh /root/r2.keys
+   sudo systemctl stop achilles-staging-deploy.timer
+   sudo /opt/achilles-staging/bin/deploy.sh --media-status
    ```
 
-   `migrate-s3.sh` runs on the host with `python3`, reads the source bucket
+2. Make sure the R2 keys file exists, root-only, with two lines, `R2_ACCESS_KEY_ID=...` and
+   `R2_SECRET_ACCESS_KEY=...` (mode 600). `use-external-s3.sh` and `migrate-s3.sh` refuse a
+   group- or world-readable keys file. Set the bucket CORS above in the Cloudflare
+   dashboard. The endpoint has no default in any script; pass the account's endpoint as
+   `R2_S3_ENDPOINT` on each command below (`R2_S3_PUBLIC_ENDPOINT`, `R2_S3_BUCKET` and
+   `R2_S3_REGION` override the public endpoint, bucket and region when they differ).
+3. Bulk-copy the objects off SeaweedFS while the app is still up (this catches almost
+   everything; step 5 catches the rest):
+
+   ```bash
+   sudo env R2_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com \
+     /opt/achilles-staging/repo/deploy/staging/bin/migrate-s3.sh /root/r2.keys
+   ```
+
+   `migrate-s3.sh` runs on the host with `python3 -I`, reads the source bucket
    (`achilles-staging`) through Caddy's `:8444` site, and writes every object to the external
-   bucket under the same key and content type. It prints counts only (never a key or object
-   contents) and exits non-zero on any failure. An object already present at the destination
-   with the same size is skipped, so re-running it after a failure only copies what is
+   bucket under the same key, content type and content disposition, spooling each copy
+   under `/var/tmp` after a free-space check. It first proves the destination keys with one
+   signed list (401/403 or any other non-200 there aborts before anything is downloaded),
+   treats only a 404 destination HEAD as missing, and gives every connection a 30 s socket
+   timeout. It prints counts only, plus the failing phase and HTTP status on errors (never a
+   key or object contents), and exits non-zero on any failure. An object already present at
+   the destination with the same size is skipped, so re-running it only copies what is
    missing. It refuses to run once `staging.env` already points at the external endpoint,
    because the local keys are gone by then.
-4. Switch `staging.env` (dated root-only backup `staging.env.bak-<time>` beside it first;
-   the switch is idempotent, and Egress keys, when present, are pointed at the same pair):
+4. Stop the server (and Egress, when it is on), so nothing writes during the catch-up, then
+   run the same `migrate-s3.sh` command again; it copies only what arrived since the bulk
+   pass:
 
    ```bash
-   sudo /opt/achilles-staging/repo/deploy/staging/bin/use-external-s3.sh /root/r2.keys
+   sudo bash -c '. /opt/achilles-staging/repo/deploy/staging/bin/lib.sh && stg_lock && stg_compose stop server'
+   sudo bash -c '. /opt/achilles-staging/repo/deploy/staging/bin/lib.sh && stg_lock && stg_compose stop egress'
+   sudo env R2_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com \
+     /opt/achilles-staging/repo/deploy/staging/bin/migrate-s3.sh /root/r2.keys
    ```
 
-   The endpoint, public endpoint, bucket, region and key pair above can be overridden for
-   another bucket with `R2_S3_ENDPOINT`, `R2_S3_PUBLIC_ENDPOINT`, `R2_S3_BUCKET` and
-   `R2_S3_REGION` in the caller's environment.
-5. Re-run the installer from the deployed checkout. In external mode it validates the key
+   The `egress` stop line is only for hosts with `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+5. Switch `staging.env`. The helper takes the staging lock and writes the env file in one
+   atomic pass; the first switch keeps the pre-switch copy at
+   `/etc/achilles-staging/staging.env.pre-external` (mode 600, never overwritten), and
+   Egress keys, when present or Egress is on, are pointed at the same pair:
+
+   ```bash
+   sudo env R2_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com \
+     /opt/achilles-staging/repo/deploy/staging/bin/use-external-s3.sh /root/r2.keys
+   ```
+6. Re-run the installer from the deployed checkout. In external mode it validates the key
    pair, bucket, region and public endpoint before touching anything (refusing with the
    missing name only), does not generate S3 or Egress S3 keys (Egress defaults to the app
    key pair) and does not render `seaweedfs-s3.json` or ensure the `seaweedfs-data` volume;
    when Egress is on it renders `egress.yaml` with the external endpoint, bucket and region.
-   Installing also puts the new `use-external-s3.sh` and `migrate-s3.sh` into `bin/`:
+   Installing also puts `use-external-s3.sh`, `migrate-s3.sh` and the updated `smoke-s3.sh`
+   into `bin/`:
 
    ```bash
    sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh
    ```
-
-6. Deploy, then smoke both modes' paths (the external one here):
+7. Apply the switch explicitly, then verify by eye that the running containers hold the
+   external endpoint (one env key only, never the full environment):
 
    ```bash
-   sudo systemctl start achilles-staging-deploy.service
+   sudo /opt/achilles-staging/bin/deploy.sh --reconcile
+   sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-server-1 | grep '^ACHILLES_S3_ENDPOINT='
+   sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-egress-1 | grep '^ACHILLES_S3_ENDPOINT='
+   ```
+
+   `deploy.sh --reconcile` runs `stg_up` for the running release (starting or removing
+   SeaweedFS with the new mode), force-recreates Egress when it is on (a change rendered
+   only into `egress.yaml` does not alter the compose hash), reloads Caddy, probes
+   `/ready`, and fails unless the server (and Egress) containers hold the expected
+   `ACHILLES_S3_ENDPOINT`. Over live media sessions it applies nothing and says so; re-run
+   it at `sessions=0`. The `egress` inspect line is only for hosts with Egress on, and must
+   show the same endpoint. Starting the deploy service alone would not apply any of this
+   at the deployed commit.
+8. Start the timer again and smoke the external path:
+
+   ```bash
+   sudo systemctl start achilles-staging-deploy.timer
    sudo /opt/achilles-staging/bin/smoke-s3.sh
    ```
 
    `smoke-s3.sh` signs PUT, GET and DELETE against the configured endpoint and checks a
-   CORS preflight (`OPTIONS`, app origin, `PUT`) and a presigned GET's
-   `Content-Disposition`. A preflight failure reads `CORS not set on the bucket`, which
-   means step 2 is missing. Removing `seaweedfs` is a media-service change, so the deploy
-   defers while meetings or recordings are live; the quiet window above avoids that, or use
-   `deploy.sh --now` knowingly. Database backups are unchanged, and R2 objects sit outside
-   the VM backup, as the SeaweedFS volume did.
+   CORS preflight (`OPTIONS`, app origin, `PUT` with the headers the app sends) and a
+   presigned GET's `Content-Disposition`. A preflight failure reads
+   `CORS not set on the bucket`, which means the dashboard CORS (step 2) is missing or
+   wrong. Database backups are unchanged, and R2 objects sit outside the VM backup, as the
+   SeaweedFS volume did.
+
+### Rotate the R2 keys
+
+Egress reads its keys from the rendered `egress.yaml`, not from `staging.env`, so rotating
+the key pair needs the same apply as a switch; changing `staging.env` alone leaves Egress
+on the old keys. In a quiet window (`sessions=0`, timer stopped as in step 1):
+
+1. Replace the values in the root-only keys file.
+2. Re-run `use-external-s3.sh` (already external, so no new `staging.env.pre-external`
+   copy is taken) and `install.sh`, which re-renders `egress.yaml` with the new keys.
+3. Run `deploy.sh --reconcile`: it recreates the server with the new env keys and
+   force-recreates Egress so it reloads `egress.yaml`. Its endpoint check passes
+   unchanged here (the endpoint did not move), so finish with the timer started and
+   `smoke-s3.sh`, whose signed PUT proves the new keys.
 
 ### Go back to SeaweedFS
 
-1. The switch back is one `staging.env` swap plus a deploy; do it in a quiet window.
-   Restore the pre-switch env from the dated backup
-   `use-external-s3.sh` took (`/etc/achilles-staging/staging.env.bak-<time>`, mode 600):
-   copy it back over `staging.env` and keep mode 600. That brings back the local keys,
-   bucket `achilles-staging` and region, and drops the external endpoint.
-2. Run `install.sh` again: local mode renders `seaweedfs-s3.json` (and the scoped Egress
-   identity, when Egress is on) and ensures the `seaweedfs-data` volume again.
-3. Deploy and smoke:
+Do this in a quiet window, in the same shape as the switch:
+
+1. Stop the deploy timer, confirm `sessions=0`, and stop the server (and Egress, when on)
+   with the commands in Switch step 4, so nothing writes to R2 while the env flips back.
+2. Restore the pre-switch env over `staging.env` and keep it mode 600. That brings back
+   the local keys, bucket `achilles-staging` and region, and drops the external endpoint:
 
    ```bash
-   sudo systemctl start achilles-staging-deploy.service
+   sudo cp /etc/achilles-staging/staging.env.pre-external /etc/achilles-staging/staging.env
+   sudo chmod 600 /etc/achilles-staging/staging.env
+   ```
+3. Run `install.sh` again: local mode renders `seaweedfs-s3.json` (and the scoped Egress
+   identity, when Egress is on) and ensures the `seaweedfs-data` volume again.
+4. Apply explicitly (a timer start at the deployed commit would do nothing) and verify
+   the running containers now hold `http://seaweedfs:8333`:
+
+   ```bash
+   sudo /opt/achilles-staging/bin/deploy.sh --reconcile
+   sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-server-1 | grep '^ACHILLES_S3_ENDPOINT='
+   sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-egress-1 | grep '^ACHILLES_S3_ENDPOINT='
+   ```
+5. Start the timer again and smoke:
+
+   ```bash
+   sudo systemctl start achilles-staging-deploy.timer
    sudo /opt/achilles-staging/bin/smoke-s3.sh
    ```
 
 Objects uploaded to R2 after the switch are not on SeaweedFS, and there is no reverse
-migration script; go back in a quiet window knowing that files written in external mode
-stay in R2 until someone copies them back by hand. Remove the R2 keys file from the VM when
-it is no longer needed.
+migration script; go back knowing that files written in external mode stay in R2 until
+someone copies them back by hand. Remove the R2 keys file from the VM when it is no longer
+needed.
 
 ## Changing the stack
 
