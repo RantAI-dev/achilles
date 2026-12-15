@@ -363,18 +363,9 @@ impl LiveMeetingAvailability for NoopLiveMeetingAvailability {
 #[allow(clippy::panic, clippy::unwrap_used, reason = "tests")]
 mod tests {
     use std::sync::Arc;
-    use std::task::{Context, Poll, Waker};
 
     use super::*;
-
-    /// Polls a future that never waits; the no-ops are ready at once, and core has no runtime.
-    fn ready<T>(mut fut: BoxFuture<'_, T>) -> T {
-        let mut cx = Context::from_waker(Waker::noop());
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("a no-op port future was pending"),
-        }
-    }
+    use crate::test_support::ready;
 
     #[test]
     fn the_noop_provisioner_is_unavailable_and_cancel_succeeds() {

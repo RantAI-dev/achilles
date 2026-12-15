@@ -79,19 +79,9 @@ impl<C: Send> TeamSpaceProvisioner<C> for NoopTeamSpaceProvisioner {
 #[cfg(test)]
 #[allow(clippy::panic, reason = "tests")]
 mod tests {
-    use std::task::{Context, Poll, Waker};
 
     use super::*;
-
-    /// Polls a future that never waits; the no-op is ready at once, and core has no runtime.
-    fn ready<T>(mut fut: BoxFuture<'_, T>) -> T {
-        let waker = Waker::noop();
-        let mut cx = Context::from_waker(waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("a no-op port future was pending"),
-        }
-    }
+    use crate::test_support::ready;
 
     #[test]
     fn noop_provisioner_creates_and_detaches_nothing() {
