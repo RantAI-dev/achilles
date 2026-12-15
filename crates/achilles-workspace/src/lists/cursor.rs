@@ -1,0 +1,94 @@
+//! Keyset cursors: base64url of a small JSON payload, generic over the sort-key type.
+
+use base64ct::{Base64UrlUnpadded, Encoding};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use uuid::Uuid;
+
+use crate::error::WorkspaceError;
+
+/// The cursor payload version every list cursor carries.
+pub const CURSOR_VERSION: u32 = 1;
+
+/// One keyset cursor: the last row's sort key (`k`) and id, page by page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct PageCursor<K> {
+    pub v: u32,
+    pub k: K,
+    pub id: Uuid,
+}
+
+fn invalid_cursor() -> WorkspaceError {
+    WorkspaceError::field("/cursor", "invalid", "Cursor is invalid.")
+}
+
+/// Encodes any JSON payload as unpadded base64url.
+pub fn encode_payload<T: Serialize>(payload: &T) -> Result<String, WorkspaceError> {
+    let json = serde_json::to_string(payload).map_err(|_| invalid_cursor())?;
+    Ok(Base64UrlUnpadded::encode_string(json.as_bytes()))
+}
+
+/// Decodes an unpadded base64url payload back to JSON of type `T`.
+pub fn decode_payload<T: DeserializeOwned>(raw: &str) -> Result<T, WorkspaceError> {
+    let bytes = Base64UrlUnpadded::decode_vec(raw).map_err(|_| invalid_cursor())?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())
+}
+
+/// Encodes one [`PageCursor`] for key type `K`.
+pub fn encode<K: Serialize>(cursor: &PageCursor<K>) -> Result<String, WorkspaceError> {
+    encode_payload(cursor)
+}
+
+/// Decodes one [`PageCursor`], rejecting any payload whose version is not
+/// [`CURSOR_VERSION`].
+pub fn decode<K: DeserializeOwned>(raw: &str) -> Result<PageCursor<K>, WorkspaceError> {
+    let cursor: PageCursor<K> = decode_payload(raw)?;
+    if cursor.v != CURSOR_VERSION {
+        return Err(invalid_cursor());
+    }
+    Ok(cursor)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_a_string_key() {
+        let cursor = PageCursor {
+            v: CURSOR_VERSION,
+            k: "Handbook".to_owned(),
+            id: Uuid::now_v7(),
+        };
+        let encoded = encode(&cursor).unwrap();
+        let decoded: PageCursor<String> = decode(&encoded).unwrap();
+        assert_eq!(decoded, cursor);
+    }
+
+    #[test]
+    fn round_trips_an_array_key() {
+        let cursor = PageCursor {
+            v: CURSOR_VERSION,
+            k: vec!["manager".to_owned(), "Ada Lovelace".to_owned()],
+            id: Uuid::now_v7(),
+        };
+        let encoded = encode(&cursor).unwrap();
+        let decoded: PageCursor<Vec<String>> = decode(&encoded).unwrap();
+        assert_eq!(decoded, cursor);
+    }
+
+    #[test]
+    fn rejects_garbage_and_foreign_versions() {
+        assert!(decode::<String>("!!!not-base64!!!").is_err());
+        let foreign = encode_payload(&PageCursor {
+            v: 99,
+            k: "x".to_owned(),
+            id: Uuid::now_v7(),
+        })
+        .unwrap();
+        assert!(decode::<String>(&foreign).is_err());
+        let not_json = Base64UrlUnpadded::encode_string(b"hello");
+        assert!(decode::<String>(&not_json).is_err());
+    }
+}
