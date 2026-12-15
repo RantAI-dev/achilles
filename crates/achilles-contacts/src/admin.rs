@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use achilles_auth::{AuthService, MembershipHook, NewInvite, OrgRole, PreparedInvite};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::caller::Caller;
@@ -39,6 +40,7 @@ pub struct OrgAdminService {
     pool: PgPool,
     auth: Arc<AuthService>,
     membership_hook: Arc<dyn MembershipHook>,
+    outbox_wake: Option<Arc<Notify>>,
 }
 
 impl std::fmt::Debug for OrgAdminService {
@@ -69,7 +71,15 @@ impl OrgAdminService {
             pool,
             auth,
             membership_hook,
+            outbox_wake: None,
         }
+    }
+
+    /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
     }
 
     /// Lists every membership of the caller's organization in ascending user id order.
@@ -134,6 +144,7 @@ impl OrgAdminService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         recheck_caller(&mut tx, caller).await?;
 
+        let audit = caller.audit_context()?;
         let prepared = self
             .auth
             .prepare_invite_with_id(
@@ -146,6 +157,7 @@ impl OrgAdminService {
                     role: input.role,
                     invited_by: Some(caller.user_id),
                 },
+                &audit,
             )
             .await?;
         let user_id = prepared.user_id;

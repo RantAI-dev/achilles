@@ -30,6 +30,9 @@ pub enum AuthError {
     /// The database failed. The driver error is carried for server logs only.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
+    /// Writing the invite's permission tuples failed. The cause is for the server log only.
+    #[error("permission error: {0}")]
+    Perm(#[from] achilles_perm::PermError),
 }
 
 impl AuthError {
@@ -60,6 +63,7 @@ impl From<AuthError> for ApiError {
             // 5xx responses always show the registry message; the cause is for the server log.
             AuthError::Mail(cause) => ApiError::new(ErrorCode::Internal).with_cause(cause),
             AuthError::Database(cause) => ApiError::new(ErrorCode::Internal).with_cause(cause),
+            AuthError::Perm(cause) => ApiError::new(ErrorCode::Internal).with_cause(cause),
         }
     }
 }

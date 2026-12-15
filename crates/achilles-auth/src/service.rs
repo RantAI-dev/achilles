@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
+use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_core::error::FieldError;
 use achilles_core::mail::{MailKind, MailMessage, MailTransport};
 
@@ -304,7 +305,8 @@ impl AuthService {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         invite: NewInvite,
     ) -> Result<PreparedInvite, AuthError> {
-        self.prepare_invite_with_id(tx, Uuid::now_v7(), invite)
+        let audit = invite_audit_context(invite.invited_by);
+        self.prepare_invite_with_id(tx, Uuid::now_v7(), invite, &audit)
             .await
     }
 
@@ -317,6 +319,7 @@ impl AuthService {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         user_id: Uuid,
         invite: NewInvite,
+        _audit: &AuditContext,
     ) -> Result<PreparedInvite, AuthError> {
         let (display_name, given_email, normalized) = validate_invite(&invite)?;
 
@@ -649,6 +652,17 @@ pub(crate) fn internal_failure(failure: password::PasswordFailure) -> AuthError 
     AuthError::Database(sqlx::Error::Configuration(
         failure.message().to_owned().into(),
     ))
+}
+
+/// The audit context for an invite's tuple writes: the inviter as a user actor, else System.
+fn invite_audit_context(invited_by: Option<Uuid>) -> AuditContext {
+    let actor = invited_by
+        .and_then(|id| Actor::new(ActorType::User, id).ok())
+        .unwrap_or_else(Actor::system);
+    AuditContext {
+        actor,
+        request_id: None,
+    }
 }
 
 fn email_taken_if_unique_violation(err: sqlx::Error) -> AuthError {

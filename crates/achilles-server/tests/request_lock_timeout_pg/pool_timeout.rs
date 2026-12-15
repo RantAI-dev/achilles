@@ -868,6 +868,10 @@ async fn accept_invite_rolls_back_atomically_when_load_me_fails() {
 
     let user_id = Uuid::now_v7();
     let mut tx = db.pool.begin().await.expect("begin invite tx");
+    let audit = achilles_audit::AuditContext {
+        actor: achilles_audit::Actor::system(),
+        request_id: None,
+    };
     let prepared = auth_svc
         .prepare_invite_with_id(
             &mut tx,
@@ -879,6 +883,7 @@ async fn accept_invite_rolls_back_atomically_when_load_me_fails() {
                 role: OrgRole::Member,
                 invited_by: Some(org.owner_id),
             },
+            &audit,
         )
         .await
         .expect("prepare invite");

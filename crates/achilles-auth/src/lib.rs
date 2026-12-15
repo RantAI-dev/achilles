@@ -10,6 +10,7 @@ mod invite_resend;
 mod log_only;
 mod membership;
 mod model;
+pub mod org_tuples;
 mod password;
 mod rate_limit;
 mod service;

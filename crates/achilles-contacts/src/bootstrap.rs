@@ -140,6 +140,10 @@ pub async fn create_org_with_owner(
         .execute(&mut **tx)
         .await?;
 
+    let audit = achilles_audit::AuditContext {
+        actor: Actor::system(),
+        request_id: None,
+    };
     let prepared = auth
         .prepare_invite_with_id(
             tx,
@@ -151,6 +155,7 @@ pub async fn create_org_with_owner(
                 role: OrgRole::Owner,
                 invited_by: None,
             },
+            &audit,
         )
         .await?;
 
