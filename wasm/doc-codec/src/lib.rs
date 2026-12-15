@@ -30,28 +30,16 @@ fn validate_doc_json(json: &str) -> Result<String, &'static str> {
 }
 
 #[wasm_bindgen(js_name = "markdownToPm")]
-#[allow(
-    unsafe_code,
-    reason = "wasm-bindgen's generated glue for this export is unsafe"
-)]
 pub fn markdown_to_pm_wasm(md: &str) -> Result<String, JsError> {
     markdown_to_pm_json(md).map_err(JsError::new)
 }
 
 #[wasm_bindgen(js_name = "pmToMarkdown")]
-#[allow(
-    unsafe_code,
-    reason = "wasm-bindgen's generated glue for this export is unsafe"
-)]
 pub fn pm_to_markdown_wasm(json: &str) -> Result<String, JsError> {
     pm_to_markdown_text(json).map_err(JsError::new)
 }
 
 #[wasm_bindgen(js_name = "validateDoc")]
-#[allow(
-    unsafe_code,
-    reason = "wasm-bindgen's generated glue for this export is unsafe"
-)]
 pub fn validate_doc_wasm(json: &str) -> Result<String, JsError> {
     validate_doc_json(json).map_err(JsError::new)
 }
