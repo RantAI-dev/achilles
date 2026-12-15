@@ -57,6 +57,11 @@ env_get() {
   sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
 }
 
+# External S3 mode (docs/staging.md, "External S3 (Cloudflare R2)"): staging.env sets an
+# ACHILLES_S3_ENDPOINT other than the local SeaweedFS URL. Unset means local mode, exactly
+# as before. Validated below, before any file is touched.
+external_s3=0
+
 # Validate ACHILLES_LIVEKIT_EGRESS_ENABLED before touching any directory or file.
 egress_enabled=""
 if [ -f "$STG_ENV_FILE" ]; then
@@ -81,6 +86,20 @@ if [ -f "$STG_ENV_FILE" ]; then
   wait_min="$(env_get ACHILLES_MEDIA_WAIT_MINUTES)"
   if [ -n "$wait_min" ]; then
     [[ "$wait_min" =~ ^(0|[1-9][0-9]{0,5})$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $wait_min"
+  fi
+  # External S3 needs the whole key pair, bucket, region and public endpoint in staging.env
+  # (use-external-s3.sh writes them); refuse now, naming only the missing name, never a value.
+  s3_endpoint_now="$(env_get ACHILLES_S3_ENDPOINT)"
+  s3_endpoint_now="${s3_endpoint_now%/}"
+  if [ -n "$s3_endpoint_now" ] && [ "$s3_endpoint_now" != "http://seaweedfs:8333" ]; then
+    external_s3=1
+    [[ "$s3_endpoint_now" =~ ^https?:// ]] \
+      || stg_die "invalid ACHILLES_S3_ENDPOINT in $STG_ENV_FILE: expected an http(s) endpoint (or unset for local SeaweedFS)"
+    for required_var in ACHILLES_S3_BUCKET ACHILLES_S3_REGION ACHILLES_S3_PUBLIC_ENDPOINT \
+      ACHILLES_S3_ACCESS_KEY_ID ACHILLES_S3_SECRET_ACCESS_KEY; do
+      [ -n "$(env_get "$required_var")" ] \
+        || stg_die "external S3 mode (ACHILLES_S3_ENDPOINT is set) requires $required_var in $STG_ENV_FILE; run use-external-s3.sh or add the line, then re-run install.sh"
+    done
   fi
 fi
 
@@ -173,8 +192,11 @@ ensure_env_defaults() {
           ACHILLES_LIVEKIT_UID) val="10003" ;;
           ACHILLES_VALKEY_PASSWORD) val="$(openssl rand -hex 32)" ;;
           ACHILLES_VALKEY_UID) val="10004" ;;
-          ACHILLES_EGRESS_S3_ACCESS_KEY_ID) val="$(openssl rand -hex 16)" ;;
-          ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY) val="$(openssl rand -hex 32)" ;;
+          # External S3 has no scoped Egress identity, so Egress defaults to the app keys.
+          ACHILLES_EGRESS_S3_ACCESS_KEY_ID)
+            if [ "$external_s3" -eq 1 ]; then val="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"; else val="$(openssl rand -hex 16)"; fi ;;
+          ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)
+            if [ "$external_s3" -eq 1 ]; then val="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"; else val="$(openssl rand -hex 32)"; fi ;;
           ACHILLES_EGRESS_UID) val="1001" ;;
         esac
         printf '%s=%s\n' "$name" "$val"
@@ -284,7 +306,14 @@ ensure_env_defaults
 
 # 4. Render seaweedfs-s3.json and livekit.yaml (plus valkey.conf and egress.yaml when enabled) from staging.env
 s3_cfg_file="$STG_ETC/seaweedfs-s3.json"
-if [ "$dry_run" -eq 1 ]; then
+if [ "$external_s3" -eq 1 ]; then
+  # No SeaweedFS runs in external mode, so its identities file is not rendered (or read).
+  if [ "$dry_run" -eq 1 ]; then
+    printf '[dry-run] skip rendering %s (external S3 configured in %s)\n' "$s3_cfg_file" "$STG_ENV_FILE"
+  else
+    stg_log "external S3 configured; not rendering $s3_cfg_file"
+  fi
+elif [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$s3_cfg_file" "$sw_uid" "$sw_uid" "$STG_ENV_FILE"
 else
   s3_key_id="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"
@@ -452,6 +481,12 @@ if [ "$egress_enabled" = "true" ]; then
     vk_pass="$(env_get ACHILLES_VALKEY_PASSWORD)"
     eg_s3_key_id="$(env_get ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
     eg_s3_secret="$(env_get ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)"
+    if [ "$external_s3" -eq 1 ]; then
+      # External mode has no scoped Egress identity: Egress uses the app key pair.
+      eg_s3_key_id="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"
+      eg_s3_secret="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
+    fi
+    eg_s3_endpoint="$(env_get ACHILLES_S3_ENDPOINT)"; eg_s3_endpoint="${eg_s3_endpoint:-http://seaweedfs:8333}"
     s3_region="$(env_get ACHILLES_S3_REGION)"; s3_region="${s3_region:-us-east-1}"
     s3_bucket="$(env_get ACHILLES_S3_BUCKET)"; s3_bucket="${s3_bucket:-achilles-staging}"
     eg_uid="$(env_get ACHILLES_EGRESS_UID)"; eg_uid="${eg_uid:-1001}"
@@ -473,6 +508,7 @@ if [ "$egress_enabled" = "true" ]; then
       # All secrets reach jq through its environment, never its argv (visible in ps).
       LK_KEY="$lk_key" LK_SECRET="$lk_secret" VK_PASS="$vk_pass" \
       EG_S3_KEY_ID="$eg_s3_key_id" EG_S3_SECRET="$eg_s3_secret" \
+      EG_S3_ENDPOINT="$eg_s3_endpoint" \
       S3_REGION="$s3_region" S3_BUCKET="$s3_bucket" \
       EG_CPUS="$eg_cpus" EG_THREADS="$eg_threads" EG_MAX_MEM="$eg_max_mem" \
       jq -n '{
@@ -492,7 +528,7 @@ if [ "$egress_enabled" = "true" ]; then
             access_key: env.EG_S3_KEY_ID,
             secret: env.EG_S3_SECRET,
             region: env.S3_REGION,
-            endpoint: "http://seaweedfs:8333",
+            endpoint: env.EG_S3_ENDPOINT,
             bucket: env.S3_BUCKET,
             force_path_style: true
           }
@@ -534,7 +570,15 @@ sw_image="$(stg_compose_service_image seaweedfs "$SRC_DIR/compose.yaml")"
 sw_image="${sw_image:-$SEAWEEDFS_IMAGE}"
 caddy_image="$(stg_compose_caddy_image "$SRC_DIR/compose.yaml")"
 caddy_uid="$(env_get ACHILLES_CADDY_UID)"; caddy_uid="${caddy_uid:-10001}"
-stg_ensure_owned_volume seaweedfs-data "${sw_uid}:${sw_uid}" "$sw_image" "$dry_run"
+if [ "$external_s3" -eq 1 ]; then
+  if [ "$dry_run" -eq 1 ]; then
+    printf '[dry-run] skip ensuring the seaweedfs-data volume (external S3)\n'
+  else
+    stg_log "external S3 configured; not ensuring the seaweedfs-data volume"
+  fi
+else
+  stg_ensure_owned_volume seaweedfs-data "${sw_uid}:${sw_uid}" "$sw_image" "$dry_run"
+fi
 stg_ensure_owned_volume caddy-data "${caddy_uid}:${caddy_uid}" "$caddy_image" "$dry_run"
 stg_ensure_owned_volume caddy-config "${caddy_uid}:${caddy_uid}" "$caddy_image" "$dry_run"
 
