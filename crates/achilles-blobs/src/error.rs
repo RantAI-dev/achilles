@@ -23,6 +23,9 @@ pub enum BlobError {
     /// Blob is in the wrong state, expired, or failed verification.
     #[error("blob state conflict")]
     Conflict,
+    /// The organization's workspace storage quota is full.
+    #[error("organization workspace storage limit reached")]
+    StorageLimitReached,
     /// S3 returned an unexpected response or suffered a transport failure.
     #[error("object store failed: {0}")]
     Upstream(String),
@@ -43,6 +46,7 @@ impl From<BlobError> for ApiError {
             BlobError::NotFound => Self::new(ErrorCode::NotFound),
             BlobError::Denied => Self::new(ErrorCode::PermissionDenied),
             BlobError::Conflict => Self::new(ErrorCode::Conflict),
+            BlobError::StorageLimitReached => Self::new(ErrorCode::WorkspaceStorageLimitReached),
             BlobError::Upstream(cause) => Self::new(ErrorCode::UpstreamFailed).with_cause(cause),
             BlobError::Timeout => Self::new(ErrorCode::Timeout),
             BlobError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
@@ -104,6 +108,11 @@ mod tests {
         let conflict = ApiError::from(BlobError::Conflict);
         assert_eq!(conflict.code(), ErrorCode::Conflict);
         assert_eq!(conflict.status(), 409);
+
+        let limit = ApiError::from(BlobError::StorageLimitReached);
+        assert_eq!(limit.code(), ErrorCode::WorkspaceStorageLimitReached);
+        assert_eq!(limit.code().as_str(), "workspace_storage_limit_reached");
+        assert_eq!(limit.status(), 409);
 
         let upstream = ApiError::from(BlobError::Upstream("s3 returned 503".to_owned()));
         assert_eq!(upstream.code(), ErrorCode::UpstreamFailed);

@@ -103,6 +103,7 @@ fn map_blob_error(err: BlobError) -> RecordingStoreError {
         // retrying up to the hash worker's attempt cap re-checks before giving up.
         BlobError::Conflict
         | BlobError::Denied
+        | BlobError::StorageLimitReached
         | BlobError::Upstream(_)
         | BlobError::Timeout
         | BlobError::Internal(_) => RecordingStoreError::Unavailable(err.to_string()),
