@@ -248,7 +248,12 @@ fn flatten_cell(node: &PmNode, opts: &MarkdownExportOptions) -> String {
         }
         "image" => match opts.image_mode {
             ImageExportMode::AltText => {
-                escape_text_fresh(attr_str(node, "alt").unwrap_or(""), false)
+                let cleaned: String = attr_str(node, "alt")
+                    .unwrap_or("")
+                    .chars()
+                    .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                    .collect();
+                escape_text_fresh(&cleaned, false)
             }
             ImageExportMode::BlobPath => {
                 let alt = attr_str(node, "alt").unwrap_or("");
@@ -452,5 +457,45 @@ mod tests {
         .expect("export");
         assert!(alt_md.contains("cat"), "alt md: {alt_md}");
         assert!(!alt_md.contains("/v1/blobs/"), "alt md: {alt_md}");
+
+        // Newlines in AltText image alt or mention label inside table cell stay single-line.
+        let mut nl_img = node("image", Vec::new());
+        nl_img.attrs.insert(
+            "src".to_string(),
+            Value::String(format!("/v1/blobs/{uuid}")),
+        );
+        nl_img
+            .attrs
+            .insert("alt".to_string(), Value::String("a\nb".to_string()));
+        let mut nl_mention = node("mention", Vec::new());
+        nl_mention
+            .attrs
+            .insert("id".to_string(), Value::String(uuid.to_string()));
+        nl_mention
+            .attrs
+            .insert("label".to_string(), Value::String("x\ny".to_string()));
+        nl_mention.attrs.insert(
+            "mentionSuggestionChar".to_string(),
+            Value::String("@".to_string()),
+        );
+        let mut c1 = node("tableCell", vec![nl_img]);
+        c1.attrs.insert("colspan".to_string(), Value::from(1));
+        c1.attrs.insert("rowspan".to_string(), Value::from(1));
+        let mut c2 = node("tableCell", vec![node("paragraph", vec![nl_mention])]);
+        c2.attrs.insert("colspan".to_string(), Value::from(1));
+        c2.attrs.insert("rowspan".to_string(), Value::from(1));
+        let mut nl_doc = node(
+            "doc",
+            vec![node("table", vec![node("tableRow", vec![c1, c2])])],
+        );
+        normalize_doc(&mut nl_doc);
+        let exported = pm_to_markdown_with_options(
+            &nl_doc,
+            MarkdownExportOptions {
+                image_mode: ImageExportMode::AltText,
+            },
+        )
+        .expect("export");
+        assert!(exported.contains("| a b | @x y |"), "exported: {exported}");
     }
 }

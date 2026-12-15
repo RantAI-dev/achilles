@@ -256,6 +256,13 @@ pub(crate) fn strip_link_dest_controls(md: &str) -> String {
                 && run_len >= fence_len
             {
                 fence = None;
+                for _ in 0..run_len {
+                    out.push(run_char);
+                }
+                i += run_len;
+                line_start = false;
+                indent = 0;
+                continue;
             }
             out.push(c);
             line_start = c == '\n';
@@ -465,5 +472,12 @@ mod tests {
         assert_eq!(crate::plain_text(&doc, usize::MAX), "");
         let serialized = serde_json::to_string(&doc).expect("serialize");
         assert!(!serialized.contains("ftp"), "{serialized}");
+    }
+
+    #[test]
+    fn closing_backtick_fence_does_not_disable_tab_stripping_afterwards() {
+        let md = "```\ncode\n```\n\n[a](JaVa\tScript:x)";
+        let doc = crate::markdown_to_pm(md).expect("parses cleanly");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "code\na");
     }
 }
