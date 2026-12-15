@@ -7,6 +7,7 @@
 :8080 {
 	root * /srv
 	encode zstd gzip
+	header Referrer-Policy "no-referrer"
 
 	route {
 		try_files {path} /index.html
