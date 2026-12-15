@@ -40,7 +40,9 @@ fi
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
 remaps="--remap-path-prefix=$repo=/achilles --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup"
-export RUSTFLAGS="${RUSTFLAGS:-} $remaps"
+# Inherited flags (target-cpu and the like) would change the bytes, so only the remaps are passed.
+unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+export RUSTFLAGS="$remaps"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
