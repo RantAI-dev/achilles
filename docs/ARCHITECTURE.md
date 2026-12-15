@@ -143,6 +143,7 @@ achilles/
 │   ├── achilles-workspace/         # Drive, Flat Spaces, My Drive privacy, Sharing, Guest Links [W4]
 │   ├── achilles-crdt/              # Y-Rust (yrs) real-time collaboration & snapshot compaction [W4]
 │   ├── achilles-docs/              # Docs helpers, relative-position comments & mentions [W4]
+│   ├── achilles-doc-codec/         # Pure Rust doc schema, validation, Markdown codec; also built to WASM from wasm/ [W4]
 │   ├── achilles-base/              # Unified Engine for Multi-Table Relational Base, Forms, Schema, Rollups & aggregate API [W6]
 │   ├── achilles-flow/              # Unified Workflow Engine: Automation Runner + Approvals State Machine [W6]
 │   ├── achilles-ai/                # Rig LLM Orchestrator, Permission-Aware RAG, Agents, AI Fields, AI Minutes [W7]
@@ -185,7 +186,7 @@ Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / 
 
 - **Kontrak Anti-Rework Lintas Wave (`achilles-perm`):**
   - **Interface & Skema Final di W1:** Trait `PermissionService` (`check(subject, relation, object)` dan `list_objects(subject, relation, object_type)`), daftar subject types **`user | guest | bot | agent`**, serta tabel tuple (sudah mendukung `subject_set` / userset) dikunci sejak **W1**.
-  - **Evaluator Bertahap Tanpa Ubah Caller:** Di W1–W3, internal `achilles-perm` menjalankan **evaluator flat/1-hop** (ringan untuk org, team, conversation, contact, calendar, meetings, calls, tasks, search, home). Di W4, evaluator internal diperluas ke **recursive/hierarchical traversal** (`team → space → asset`) **tanpa mengubah 1 baris pun signature trait atau kode caller** — dikunci oleh *contract test* yang sama, dan seluruh caller dilarang bypass via SQL JOIN langsung ke tabel membership.
+  - **Evaluator Bertahap Tanpa Ubah Caller:** Di W1–W3, internal `achilles-perm` menjalankan **evaluator flat/1-hop** (ringan untuk org, team, conversation, contact, calendar, meetings, calls). Di W4, evaluator internal diperluas ke **recursive/hierarchical traversal** (`team → space → asset`) **tanpa mengubah 1 baris pun signature trait atau kode caller** — dikunci oleh *contract test* yang sama, dan seluruh caller dilarang bypass via SQL JOIN langsung ke tabel membership.
   - **PolicyGate Hook sejak W1:** Trait `PolicyGate` (*pre-write* & *pre-share*) dipasang sejak W1 sebagai *no-op*, lalu diisi oleh `achilles-policy` (DLP & Dynamic Watermark) di W8 sehingga seluruh modul otomatis terlindungi tanpa refactor.
 - **Kontrak Fungsi Otorisasi Terpusat (`permissions.ts` → Rust `achilles-perm`):**
   1. **Spaces & Content:**
@@ -253,7 +254,7 @@ Achilles membangun **Chat Engine native di Rust** menggunakan pendekatan **Clean
 - **Multiplexing Topik pada 1 Koneksi WSS (W1 → W6):**
   - `user:{user_id}` → fan-out event chat (`message.new`, `message.updated`, `read.cursor`), `notify` fail-closed (W2), dan sinyal `resync`.
   - `screen:presence` → langganan *screen-scoped* untuk typing & status online.
-  - `crdt:{asset_id}` → binary frame Yjs/`yrs` untuk Docs, Slides, dan metadata Base (W4+).
+  - `crdt:{asset_id}` → binary frame Yjs/`yrs` untuk Docs, Sheets, Slides (W4+), dan metadata Base (W6+).
   - `base:{table_id}` → delta update baris/view Base secara real-time (W6+).
 
 ---
@@ -293,13 +294,13 @@ Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**) dengan batas crate tanpa 
 ### 4.6 Office Engines (`achilles-docs` [W4] & `achilles-office` [W4])
 1. **Docs (`achilles-docs` — W4):**
    - **Frontend:** Custom Block Editor di atas **Tiptap Core / ProseMirror (MIT)** + `Yjs`. Node kustom untuk *Slash Menu*, *Callout*, *Mermaid*, *Checklist (sync ke My Tasks via `TaskSource`)*, dan *Live Embed* (Sheets Chart & Base View lewat Track O setelah W6).
-   - **Backend (Rust):** `yrs` sync, komentar terikat *relative position* Yjs (tidak bergeser saat teks diedit), serta validasi skema dan konversi Markdown lewat `achilles-doc-codec` (crate Rust murni yang sama dikompilasi ke WebAssembly untuk browser); PDF lewat print stylesheet browser (`.docx` I/O di Track O).
+   - **Backend (Rust):** `yrs` sync, komentar terikat *relative position* Yjs (tidak bergeser saat teks diedit), serta validasi skema dan konversi Markdown lewat `achilles-doc-codec` (crate Rust murni yang sama dikompilasi ke WebAssembly untuk browser); PDF lewat print stylesheet browser; impor/ekspor `.docx` di `achilles-office` (W4).
 2. **Sheets (`achilles-office` — W4, `IronCalc` Pure Rust + WASM):**
    - **Frontend:** Custom **HTML5 Canvas Grid** (virtualized untuk ratusan ribu sel tanpa lag DOM) berkomunikasi dengan **`IronCalc` yang dikompilasi ke WebAssembly (WASM)** di dalam **Web Worker** — sehingga recalculation formula berjalan lokal secepat native tanpa memblokir UI thread.
    - **Backend (Rust):** Menjalankan crate **`IronCalc`** yang sama untuk validasi server-side, kolaborasi *cell delta sync*, *import/export `.xlsx`*, dan pembacaan data oleh **AI Copilot** (sehingga hasil formula di frontend & backend 100% identik!).
 3. **Slides (`achilles-office` — W4):**
    - **Frontend:** Scene-graph slide berbasis JSON + `Yjs` dirender di Canvas/SVG (mendukung snap/alignment, master slide, presenter mode, dan *live widget* chart dari Sheets/Base).
-   - **Backend (Rust):** Penyimpanan aset media, ekspor ke `.pptx` (OOXML zip generator di Rust) dan PDF.
+   - **Backend (Rust):** Penyimpanan aset media, impor (subset terdokumentasi) dan ekspor `.pptx` lewat crate OOXML Rust; PDF lewat print stylesheet browser.
 
 ---
 
