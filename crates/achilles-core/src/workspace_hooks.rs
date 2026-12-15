@@ -3,7 +3,7 @@
 //! and holders store `Arc<dyn X<PgConnection>>`.
 //!
 //! The canonical lock order is
-//! `teams -> workspace_assets -> workspace_spaces -> crdt head row -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
+//! `teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
 //! Every transaction touching more than one of these takes them in that order.
 
 use uuid::Uuid;
@@ -62,6 +62,8 @@ pub trait StorageQuotaContributor<C>: Send + Sync {
 /// Runs inside the purge transaction of one asset, after the caller locked
 /// the `workspace_assets` row `FOR UPDATE` and checked the legal hold, before
 /// that row is deleted and before the caller locks `workspace_org_storage`.
+/// A CRDT write that needs the asset row takes it first, with
+/// `lock_live_asset_shared` (`FOR SHARE`), before the head row.
 /// It deletes the implementation's own rows for the asset and schedules
 /// `blob.reclaim` for blobs it alone held; an error rolls back that asset's
 /// purge. Runs on the caller's connection inside the caller's transaction
