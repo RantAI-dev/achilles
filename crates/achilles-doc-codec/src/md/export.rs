@@ -213,7 +213,7 @@ fn render_list(node: &PmNode, opts: &MarkdownExportOptions) -> String {
     }
 }
 
-fn flatten_cell(node: &PmNode, _opts: &MarkdownExportOptions) -> String {
+fn flatten_cell(node: &PmNode, opts: &MarkdownExportOptions) -> String {
     match node.kind.as_str() {
         "paragraph" | "heading" => render_inline(
             &node.content,
@@ -246,12 +246,28 @@ fn flatten_cell(node: &PmNode, _opts: &MarkdownExportOptions) -> String {
                 },
             )
         }
-        "image" => escape_text_fresh(attr_str(node, "alt").unwrap_or(""), false),
+        "image" => match opts.image_mode {
+            ImageExportMode::AltText => {
+                escape_text_fresh(attr_str(node, "alt").unwrap_or(""), false)
+            }
+            ImageExportMode::BlobPath => {
+                let alt = attr_str(node, "alt").unwrap_or("");
+                let label = escape_alt(alt).replace('|', "\\|");
+                let src = attr_str(node, "src").unwrap_or("");
+                match attr_str(node, "title") {
+                    Some(title) if !title.is_empty() => {
+                        let title = escape_title(title).replace('|', "\\|");
+                        format!("![{label}]({src} \"{title}\")")
+                    }
+                    _ => format!("![{label}]({src})"),
+                }
+            }
+        },
         _ => {
             let parts: Vec<String> = node
                 .content
                 .iter()
-                .map(|child| flatten_cell(child, _opts))
+                .map(|child| flatten_cell(child, opts))
                 .filter(|part| !part.is_empty())
                 .collect();
             parts.join(" ")
@@ -304,13 +320,11 @@ fn render_table(node: &PmNode, opts: &MarkdownExportOptions) -> String {
             if occupied_until.len() < end as usize {
                 occupied_until.resize(end as usize, 0);
             }
-            for slot in occupied_until
-                .iter_mut()
-                .skip(col as usize)
-                .take(colspan as usize)
-            {
-                if *slot < until {
-                    *slot = until;
+            if let Some(slots) = occupied_until.get_mut(col as usize..end as usize) {
+                for slot in slots {
+                    if *slot < until {
+                        *slot = until;
+                    }
                 }
             }
             col = end;
@@ -369,8 +383,74 @@ fn render_table(node: &PmNode, opts: &MarkdownExportOptions) -> String {
     }
     separator.push('|');
     lines.push(separator);
-    for row in expanded.iter().skip(start_row) {
+    for row in expanded.get(start_row..).into_iter().flatten() {
         lines.push(render_row(row));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use super::pm_to_markdown_with_options;
+    use crate::validate::normalize_doc;
+    use crate::{ImageExportMode, MarkdownExportOptions, PmNode};
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    fn node(kind: &str, content: Vec<PmNode>) -> PmNode {
+        PmNode {
+            kind: kind.to_string(),
+            attrs: BTreeMap::new(),
+            content,
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn image_in_table_cell_honors_export_mode() {
+        let uuid = "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90";
+        let mut image = node("image", Vec::new());
+        image.attrs.insert(
+            "src".to_string(),
+            Value::String(format!("/v1/blobs/{uuid}")),
+        );
+        image
+            .attrs
+            .insert("alt".to_string(), Value::String("cat".to_string()));
+        let mut cell = node("tableCell", vec![image]);
+        cell.attrs.insert("colspan".to_string(), Value::from(1));
+        cell.attrs.insert("rowspan".to_string(), Value::from(1));
+        let mut doc = node(
+            "doc",
+            vec![node("table", vec![node("tableRow", vec![cell])])],
+        );
+        normalize_doc(&mut doc);
+        let blob_md = pm_to_markdown_with_options(
+            &doc,
+            MarkdownExportOptions {
+                image_mode: ImageExportMode::BlobPath,
+            },
+        )
+        .expect("export");
+        assert!(
+            blob_md.contains(&format!("![cat](/v1/blobs/{uuid})")),
+            "blob md: {blob_md}"
+        );
+        let alt_md = pm_to_markdown_with_options(
+            &doc,
+            MarkdownExportOptions {
+                image_mode: ImageExportMode::AltText,
+            },
+        )
+        .expect("export");
+        assert!(alt_md.contains("cat"), "alt md: {alt_md}");
+        assert!(!alt_md.contains("/v1/blobs/"), "alt md: {alt_md}");
+    }
 }

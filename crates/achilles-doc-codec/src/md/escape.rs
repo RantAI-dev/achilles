@@ -29,9 +29,13 @@ pub fn longest_backtick_run(s: &str) -> usize {
 }
 
 fn code_needs_pad(text: &str) -> bool {
-    text.ends_with('`')
-        || (text.starts_with(' ') && text.ends_with(' '))
+    // A leading backtick would merge into the opening fence, and
+    // leading/trailing spaces need padding so the parser's strip-one
+    // rule keeps them.
+    text.starts_with('`')
+        || text.ends_with('`')
         || (!text.is_empty() && text.chars().all(|c| c == ' '))
+        || (text.starts_with(' ') && text.ends_with(' ') && text.chars().any(|c| c != ' '))
 }
 
 fn entity_like(chars: &[char], amp_idx: usize) -> bool {
@@ -89,7 +93,7 @@ pub fn escape_text(s: &str, line_start: &mut bool) -> String {
             let punct = chars.get(j).copied();
             let after_ok = matches!(chars.get(j + 1), None | Some(' ' | '\t'));
             if matches!(punct, Some('.' | ')')) && after_ok {
-                for d in chars.iter().skip(i).take(j - i) {
+                for d in chars.get(i..j).into_iter().flatten() {
                     out.push(*d);
                 }
                 out.push('\\');
@@ -202,24 +206,32 @@ fn mark_key(mark: &PmMark) -> Option<MarkKey> {
     }
 }
 
-fn rank_of(key: &MarkKey) -> usize {
+fn key_kind(key: &MarkKey) -> &'static str {
     match key {
-        MarkKey::Link { .. } => 0,
-        MarkKey::Bold => 1,
-        MarkKey::Italic => 2,
-        MarkKey::Strike => 3,
-        MarkKey::Code => 4,
+        MarkKey::Link { .. } => "link",
+        MarkKey::Bold => "bold",
+        MarkKey::Italic => "italic",
+        MarkKey::Strike => "strike",
+        MarkKey::Code => "code",
     }
 }
 
+fn rank_of(key: &MarkKey, mark_order: &[String]) -> usize {
+    let kind = key_kind(key);
+    mark_order
+        .iter()
+        .position(|name| name.as_str() == kind)
+        .unwrap_or(usize::MAX)
+}
+
 /// Desired mark stack for a text node, in canonical `markOrder` (code wins).
-fn desired_keys(marks: &[PmMark]) -> Vec<MarkKey> {
+fn desired_keys(marks: &[PmMark], mark_order: &[String]) -> Vec<MarkKey> {
     let keys: Vec<MarkKey> = marks.iter().filter_map(mark_key).collect();
     if keys.contains(&MarkKey::Code) {
         return vec![MarkKey::Code];
     }
     let mut ordered = keys;
-    ordered.sort_by_key(rank_of);
+    ordered.sort_by_key(|key| rank_of(key, mark_order));
     ordered.dedup();
     ordered
 }
@@ -290,17 +302,22 @@ fn mention_render(node: &PmNode) -> String {
 }
 
 fn collect_plain_text(node: &PmNode, out: &mut String) {
-    match node.kind.as_str() {
-        "text" => {
-            if let Some(text) = &node.text {
-                out.push_str(text);
+    // Iterative heap walk: flattened unknown inline subtrees may nest
+    // arbitrarily deep in unvalidated input.
+    let mut stack: Vec<&PmNode> = vec![node];
+    while let Some(current) = stack.pop() {
+        match current.kind.as_str() {
+            "text" => {
+                if let Some(text) = &current.text {
+                    out.push_str(text);
+                }
             }
-        }
-        "hardBreak" => out.push(' '),
-        "mention" => out.push_str(&mention_render(node)),
-        _ => {
-            for child in &node.content {
-                collect_plain_text(child, out);
+            "hardBreak" => out.push(' '),
+            "mention" => out.push_str(&mention_render(current)),
+            _ => {
+                for child in current.content.iter().rev() {
+                    stack.push(child);
+                }
             }
         }
     }
@@ -310,6 +327,8 @@ fn collect_plain_text(node: &PmNode, out: &mut String) {
 /// open across adjacent text nodes sharing them, and leading/trailing
 /// whitespace of a run is emitted outside the marks that end at that run.
 pub fn render_inline(nodes: &[PmNode], ctx: InlineCtx) -> String {
+    let mark_order: Vec<String> =
+        crate::schema().map_or_else(|_| Vec::new(), |schema| schema.mark_order.clone());
     let mut out = String::new();
     let mut open: Vec<OpenMark> = Vec::new();
     let mut line_start = ctx.line_start;
@@ -327,9 +346,10 @@ pub fn render_inline(nodes: &[PmNode], ctx: InlineCtx) -> String {
                     .chars()
                     .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
                     .collect();
-                let desired = desired_keys(&node.marks);
+                let desired = desired_keys(&node.marks, &mark_order);
                 let is_code = desired.contains(&MarkKey::Code);
-                let next_desired = next_text_desired(nodes, idx);
+                let next_desired = next_text_desired(nodes, idx, &mark_order);
+                let next_significant = next_significant_desired(nodes, idx, &mark_order);
                 if is_code {
                     let open_keys: Vec<MarkKey> = open.iter().map(|o| o.key.clone()).collect();
                     let mut common = common_prefix(&open_keys, &desired);
@@ -344,7 +364,7 @@ pub fn render_inline(nodes: &[PmNode], ctx: InlineCtx) -> String {
                         }
                     }
                     close_to(&mut open, common, &mut out);
-                    for key in desired.iter().skip(common) {
+                    for key in desired.get(common..).into_iter().flatten() {
                         let opened = emit_opener(key, &text, &mut out);
                         open.push(opened);
                     }
@@ -357,6 +377,7 @@ pub fn render_inline(nodes: &[PmNode], ctx: InlineCtx) -> String {
                         &text,
                         &desired,
                         &next_desired,
+                        &next_significant,
                         &mut open,
                         &mut out,
                         &mut line_start,
@@ -364,8 +385,13 @@ pub fn render_inline(nodes: &[PmNode], ctx: InlineCtx) -> String {
                 }
             }
             "hardBreak" => {
-                // `idx` already points past this node.
-                if nodes.iter().skip(idx).all(|n| n.kind == "hardBreak") {
+                // `idx` already points past this node. A break followed
+                // only by more breaks or empty text is trailing.
+                let trailing = nodes.get(idx..).into_iter().flatten().all(|n| {
+                    n.kind == "hardBreak"
+                        || (n.kind == "text" && n.text.as_deref().unwrap_or("").is_empty())
+                });
+                if trailing {
                     continue;
                 }
                 close_to(&mut open, 0, &mut out);
@@ -398,15 +424,31 @@ pub fn render_inline(nodes: &[PmNode], ctx: InlineCtx) -> String {
     out
 }
 
-fn next_text_desired(nodes: &[PmNode], from: usize) -> Vec<MarkKey> {
-    for node in nodes.iter().skip(from) {
+fn next_text_desired(nodes: &[PmNode], from: usize, mark_order: &[String]) -> Vec<MarkKey> {
+    for node in nodes.get(from..).into_iter().flatten() {
         if node.kind == "text" {
             if node.text.as_deref().is_some_and(|t| !t.is_empty()) {
-                return desired_keys(&node.marks);
+                return desired_keys(&node.marks, mark_order);
             }
             continue;
         }
         return Vec::new();
+    }
+    Vec::new()
+}
+
+/// Desired marks of the next text run with non-whitespace content,
+/// looking past empty and whitespace-only text runs.
+fn next_significant_desired(nodes: &[PmNode], from: usize, mark_order: &[String]) -> Vec<MarkKey> {
+    for node in nodes.get(from..).into_iter().flatten() {
+        if node.kind != "text" {
+            return Vec::new();
+        }
+        let text = node.text.as_deref().unwrap_or("");
+        if text.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
+            continue;
+        }
+        return desired_keys(&node.marks, mark_order);
     }
     Vec::new()
 }
@@ -424,6 +466,7 @@ fn render_text_run(
     text: &str,
     desired: &[MarkKey],
     next_desired: &[MarkKey],
+    next_significant: &[MarkKey],
     open: &mut Vec<OpenMark>,
     out: &mut String,
     line_start: &mut bool,
@@ -443,13 +486,24 @@ fn render_text_run(
             _ => break,
         }
     }
-    let lead_str: String = chars.iter().take(lead).collect();
-    let trail_str: String = chars.iter().skip(trail).collect();
+    let lead_str: String = chars.get(..lead).into_iter().flatten().collect();
+    let trail_str: String = chars.get(trail..).into_iter().flatten().collect();
     if lead == trail {
-        // All-whitespace run: emitted inside the marks that stay open.
+        // All-whitespace run. Emphasis delimiters must never touch inner
+        // trailing whitespace (`**a **b` does not round-trip), so close
+        // emphasis marks that do not continue to the next significant run
+        // before emitting the whitespace; kept marks stay open.
         let open_keys: Vec<MarkKey> = open.iter().map(|o| o.key.clone()).collect();
         let common = common_prefix(&open_keys, desired);
-        close_to(open, common, out);
+        let mut target = common;
+        for (pos, key) in desired.iter().take(common).enumerate() {
+            let is_emphasis = matches!(key, MarkKey::Bold | MarkKey::Italic | MarkKey::Strike);
+            if is_emphasis && !next_significant.contains(key) {
+                target = pos;
+                break;
+            }
+        }
+        close_to(open, target, out);
         if !lead_str.is_empty() {
             *line_start = false;
         }
@@ -463,12 +517,12 @@ fn render_text_run(
         *line_start = false;
     }
     out.push_str(&lead_str);
-    for key in desired.iter().skip(common) {
+    for key in desired.get(common..).into_iter().flatten() {
         let opened = emit_opener(key, "", out);
         open.push(opened);
         *line_start = false;
     }
-    let core: String = chars.iter().skip(lead).take(trail - lead).collect();
+    let core: String = chars.get(lead..trail).into_iter().flatten().collect();
     out.push_str(&escape_text(&core, line_start));
     let keep = common_prefix(desired, next_desired);
     close_to(open, keep, out);
@@ -484,7 +538,7 @@ fn render_text_run(
 #[cfg(test)]
 #[allow(clippy::panic, clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use super::{InlineCtx, escape_text_fresh, render_inline};
+    use super::{InlineCtx, MarkKey, escape_text_fresh, rank_of, render_inline};
     use crate::{PmMark, PmNode};
     use std::collections::BTreeMap;
 
@@ -528,5 +582,94 @@ mod tests {
         assert_eq!(escape_text_fresh("a#b", true), "a#b");
         assert_eq!(escape_text_fresh("&amp;", false), "\\&amp;");
         assert_eq!(escape_text_fresh("a & b", false), "a & b");
+    }
+
+    fn hard_break() -> PmNode {
+        PmNode {
+            kind: "hardBreak".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn code_span_touching_backtick_is_space_padded() {
+        let ctx = InlineCtx {
+            hard_break_space: false,
+            line_start: false,
+        };
+        let leading = vec![text_node("`a", vec![mark("code")])];
+        assert_eq!(render_inline(&leading, ctx), "`` `a ``");
+        let trailing = vec![text_node("a`", vec![mark("code")])];
+        assert_eq!(render_inline(&trailing, ctx), "`` a` ``");
+    }
+
+    #[test]
+    fn whitespace_only_run_closes_emphasis_before_whitespace() {
+        let ctx = InlineCtx {
+            hard_break_space: false,
+            line_start: false,
+        };
+        let bold_case = vec![
+            text_node("a", vec![mark("bold")]),
+            text_node(" ", vec![mark("bold")]),
+            text_node("b", Vec::new()),
+        ];
+        assert_eq!(render_inline(&bold_case, ctx), "**a** b");
+        let italic_case = vec![
+            text_node("hi", vec![mark("italic")]),
+            text_node(" ", vec![mark("italic")]),
+            text_node("there", Vec::new()),
+        ];
+        assert_eq!(render_inline(&italic_case, ctx), "*hi* there");
+        let strike_case = vec![
+            text_node("a", vec![mark("strike")]),
+            text_node(" ", vec![mark("strike")]),
+            text_node("b", Vec::new()),
+        ];
+        assert_eq!(render_inline(&strike_case, ctx), "~~a~~ b");
+    }
+
+    #[test]
+    fn trailing_hard_break_before_empty_text_is_dropped() {
+        let ctx = InlineCtx {
+            hard_break_space: false,
+            line_start: false,
+        };
+        let nodes = vec![
+            text_node("a", Vec::new()),
+            hard_break(),
+            text_node("", Vec::new()),
+        ];
+        assert_eq!(render_inline(&nodes, ctx), "a");
+    }
+
+    #[test]
+    fn rank_follows_the_given_mark_order() {
+        let order = vec!["code".to_string(), "italic".to_string(), "bold".to_string()];
+        assert!(rank_of(&MarkKey::Code, &order) < rank_of(&MarkKey::Italic, &order));
+        assert!(rank_of(&MarkKey::Italic, &order) < rank_of(&MarkKey::Bold, &order));
+        assert_eq!(rank_of(&MarkKey::Strike, &order), usize::MAX);
+    }
+
+    #[test]
+    fn deep_flattened_inline_is_iterative() {
+        let ctx = InlineCtx {
+            hard_break_space: false,
+            line_start: false,
+        };
+        let mut inner = text_node("leaf", Vec::new());
+        for _ in 0..2_000 {
+            inner = PmNode {
+                kind: "unknownInline".to_string(),
+                attrs: BTreeMap::new(),
+                content: vec![inner],
+                text: None,
+                marks: Vec::new(),
+            };
+        }
+        assert_eq!(render_inline(&[inner], ctx), "leaf");
     }
 }

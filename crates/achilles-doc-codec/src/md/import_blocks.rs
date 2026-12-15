@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use pulldown_cmark::{Alignment, HeadingLevel};
 use serde_json::Value;
 
-use super::import::ListEntry;
-use crate::PmNode;
+use super::import::{ActiveMark, InlineItem, ListEntry};
+use crate::url::{parse_blob_ref, validate_url};
+use crate::{PmMark, PmNode};
 
 pub(crate) fn heading_level(level: HeadingLevel) -> u32 {
     match level {
@@ -90,6 +91,131 @@ pub(crate) fn build_list_blocks(
         .collect()
 }
 
+pub(crate) fn text_pnode(text: &str, marks: Vec<PmMark>) -> PmNode {
+    PmNode {
+        kind: "text".to_string(),
+        attrs: BTreeMap::new(),
+        content: Vec::new(),
+        text: Some(text.to_string()),
+        marks,
+    }
+}
+
+pub(crate) fn simple_pm(kind: &str) -> PmMark {
+    PmMark {
+        kind: kind.to_string(),
+        attrs: BTreeMap::new(),
+    }
+}
+
+pub(crate) fn link_pm(href: &str, title: Option<&str>) -> PmMark {
+    let mut attrs = BTreeMap::new();
+    attrs.insert("href".to_string(), Value::String(href.to_string()));
+    if let Some(title) = title
+        && !title.is_empty()
+    {
+        attrs.insert("title".to_string(), Value::String(title.to_string()));
+    }
+    PmMark {
+        kind: "link".to_string(),
+        attrs,
+    }
+}
+
+pub(crate) fn marks_to_pm(marks: &[ActiveMark], code: bool) -> Vec<PmMark> {
+    if code || marks.iter().any(|m| m.kind() == "code") {
+        return vec![simple_pm("code")];
+    }
+    marks
+        .iter()
+        .map(|mark| match mark {
+            ActiveMark::Simple(kind) => simple_pm(kind),
+            ActiveMark::Link { href, title } => link_pm(href, title.as_deref()),
+        })
+        .collect()
+}
+
+pub(crate) fn downgrade_image(
+    src: &str,
+    alt: &str,
+    title: Option<&str>,
+    marks: &[ActiveMark],
+) -> PmNode {
+    // A disallowed `src` is never echoed as text: only `alt` survives.
+    let url_ok = validate_url(src).is_ok();
+    let label = if url_ok && alt.is_empty() {
+        src.to_string()
+    } else {
+        alt.to_string()
+    };
+    let mut pm_marks = marks_to_pm(marks, false);
+    let has_link = pm_marks.iter().any(|m| m.kind == "link");
+    let has_code = pm_marks.iter().any(|m| m.kind == "code");
+    if url_ok && !has_link && !has_code {
+        pm_marks.push(link_pm(src, title));
+    }
+    text_pnode(&label, pm_marks)
+}
+
+pub(crate) fn promotion_image_node(src: &str, alt: &str, title: Option<&str>) -> PmNode {
+    let mut attrs = BTreeMap::new();
+    attrs.insert("src".to_string(), Value::String(src.to_string()));
+    if alt.is_empty() {
+        attrs.insert("alt".to_string(), Value::Null);
+    } else {
+        attrs.insert("alt".to_string(), Value::String(alt.to_string()));
+    }
+    match title {
+        Some(title) if !title.is_empty() => {
+            attrs.insert("title".to_string(), Value::String(title.to_string()));
+        }
+        _ => {
+            attrs.insert("title".to_string(), Value::Null);
+        }
+    }
+    PmNode {
+        kind: "image".to_string(),
+        attrs,
+        content: Vec::new(),
+        text: None,
+        marks: Vec::new(),
+    }
+}
+
+pub(crate) fn resolve_inline(items: Vec<InlineItem>) -> Vec<PmNode> {
+    let mut out: Vec<PmNode> = Vec::new();
+    for item in items {
+        match item {
+            InlineItem::Node(node) => out.push(node),
+            InlineItem::Img {
+                src,
+                alt,
+                title,
+                marks,
+            } => out.push(downgrade_image(&src, &alt, title.as_deref(), &marks)),
+        }
+    }
+    out
+}
+
+pub(crate) fn finalize_paragraph_node(items: Vec<InlineItem>) -> PmNode {
+    if items.len() == 1
+        && let Some(InlineItem::Img {
+            src, alt, title, ..
+        }) = items.first()
+        && parse_blob_ref(src).is_some()
+    {
+        return promotion_image_node(src, alt, title.as_deref());
+    }
+    PmNode {
+        kind: "paragraph".to_string(),
+        attrs: BTreeMap::new(),
+        content: resolve_inline(items),
+        text: None,
+        marks: Vec::new(),
+    }
+}
+
 fn fence_run(chars: &[char], start: usize) -> Option<(char, usize)> {
     let c = *chars.get(start)?;
     if c != '`' && c != '~' {
@@ -102,10 +228,13 @@ fn fence_run(chars: &[char], start: usize) -> Option<(char, usize)> {
     if n >= 3 { Some((c, n)) } else { None }
 }
 
-/// Strips tab/LF/CR inside inline link destinations (`](...)`) so that
-/// obfuscated destinations (`JaVa<TAB>Script:`) still parse as links and
-/// are then rejected by `validate_url`, per the WHATWG-aligned rules.
-/// Fenced code blocks and inline code spans are left untouched.
+/// Strips tabs inside single-line inline link destinations (`](...)`)
+/// so obfuscated destinations (`JaVa<TAB>Script:`, `/<TAB>/evil.com`)
+/// still parse as links and are then rejected by `validate_url`, per
+/// the WHATWG-aligned rules. Newlines are never touched (multi-line
+/// destinations keep their meaning), and fenced code blocks, indented
+/// code blocks, and inline code spans are left untouched. Only
+/// destinations containing `:` or starting with `/` are rewritten.
 pub(crate) fn strip_link_dest_controls(md: &str) -> String {
     let chars: Vec<char> = md.chars().collect();
     let mut out = String::with_capacity(md.len());
@@ -113,6 +242,8 @@ pub(crate) fn strip_link_dest_controls(md: &str) -> String {
     let mut fence: Option<(char, usize)> = None;
     let mut inline_code: Option<usize> = None;
     let mut line_start = true;
+    let mut indented = false;
+    let mut indent = 0usize;
     while i < chars.len() {
         let c = match chars.get(i) {
             Some(c) => *c,
@@ -128,20 +259,45 @@ pub(crate) fn strip_link_dest_controls(md: &str) -> String {
             }
             out.push(c);
             line_start = c == '\n';
+            indent = 0;
             i += 1;
             continue;
         }
-        if line_start
-            && inline_code.is_none()
-            && let Some(run) = fence_run(&chars, i)
-        {
-            fence = Some(run);
-            for _ in 0..run.1 {
-                out.push(run.0);
+        if indented {
+            out.push(c);
+            if c == '\n' {
+                indented = false;
+                line_start = true;
+                indent = 0;
             }
-            i += run.1;
-            line_start = false;
+            i += 1;
             continue;
+        }
+        if line_start && inline_code.is_none() {
+            if c == '\t' && indent == 0 {
+                indented = true;
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            if c == ' ' {
+                indent += 1;
+                if indent >= 4 {
+                    indented = true;
+                }
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            if let Some(run) = fence_run(&chars, i) {
+                fence = Some(run);
+                for _ in 0..run.1 {
+                    out.push(run.0);
+                }
+                i += run.1;
+                line_start = false;
+                continue;
+            }
         }
         if c == '`' {
             let mut n = 0usize;
@@ -166,55 +322,144 @@ pub(crate) fn strip_link_dest_controls(md: &str) -> String {
             && i > 0
             && !matches!(chars.get(i - 1), Some('\\'))
         {
-            // Find the matching close paren for the destination span.
             let span_start = i + 2;
-            let mut j = span_start;
-            let mut depth = 1i32;
-            while j < chars.len() && depth > 0 {
-                match chars.get(j) {
-                    Some('\\') => j += 2,
-                    Some('(') => {
-                        depth += 1;
-                        j += 1;
+            if !matches!(chars.get(span_start), Some('<')) {
+                // Destination region: this line only, up to the first
+                // space, quote, newline, or closing paren.
+                let mut j = span_start;
+                while let Some(ch) = chars.get(j) {
+                    if matches!(ch, ' ' | '"' | '\'' | ')' | '\n' | '\r') {
+                        break;
                     }
-                    Some(')') => {
-                        depth -= 1;
-                        j += 1;
+                    if *ch == '\\' {
+                        j += 2;
+                        continue;
                     }
-                    _ => j += 1,
+                    j += 1;
                 }
-            }
-            if depth == 0 && j > span_start {
-                let span: Vec<char> = chars
-                    .iter()
-                    .skip(span_start)
-                    .take(j - 1 - span_start)
-                    .copied()
-                    .collect();
-                let has_controls = span.iter().any(|x| matches!(x, '\t' | '\n' | '\r'));
-                let is_angle = span.first().is_some_and(|x| *x == '<');
-                if has_controls && !is_angle {
-                    out.push(']');
-                    out.push('(');
-                    for x in span {
-                        if !matches!(x, '\t' | '\n' | '\r') {
-                            out.push(x);
+                if let Some(dest) = chars.get(span_start..j) {
+                    let has_tab = dest.contains(&'\t');
+                    let suspicious = dest.contains(&':') || dest.first() == Some(&'/');
+                    if has_tab && suspicious {
+                        out.push(']');
+                        out.push('(');
+                        for ch in dest {
+                            if *ch != '\t' {
+                                out.push(*ch);
+                            }
                         }
+                        line_start = false;
+                        i = j;
+                        continue;
                     }
-                    out.push(')');
-                    line_start = false;
-                    i = j;
-                    continue;
                 }
             }
         }
         out.push(c);
         if c == '\n' {
             line_start = true;
+            indent = 0;
         } else if c != ' ' && c != '\t' {
             line_start = false;
         }
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use super::strip_link_dest_controls;
+    use crate::{CodecError, PmNode, ViolationKind};
+
+    fn kinds(doc: &PmNode) -> Vec<&str> {
+        doc.content.iter().map(|n| n.kind.as_str()).collect()
+    }
+
+    #[test]
+    fn strips_only_suspicious_single_line_tabs() {
+        assert_eq!(
+            strip_link_dest_controls("[a](JaVa\tScript:alert(1))"),
+            "[a](JaVaScript:alert(1))"
+        );
+        assert_eq!(
+            strip_link_dest_controls("[a](/\t/evil.com)"),
+            "[a](//evil.com)"
+        );
+        assert_eq!(strip_link_dest_controls("[a](foo\tbar)"), "[a](foo\tbar)");
+        assert_eq!(
+            strip_link_dest_controls("[a](https://example.com/a\tb)"),
+            "[a](https://example.com/ab)"
+        );
+    }
+
+    #[test]
+    fn never_strips_newlines_or_code_contexts() {
+        assert_eq!(strip_link_dest_controls("[a](x\ny)"), "[a](x\ny)");
+        assert_eq!(
+            strip_link_dest_controls("[text](https://example.com\n\"title\")"),
+            "[text](https://example.com\n\"title\")"
+        );
+        assert_eq!(strip_link_dest_controls("    [a](x\ty)"), "    [a](x\ty)");
+        assert_eq!(strip_link_dest_controls("\t[a](x\ty)"), "\t[a](x\ty)");
+        assert_eq!(
+            strip_link_dest_controls("```\n[a](JaVa\tScript:x)\n```"),
+            "```\n[a](JaVa\tScript:x)\n```"
+        );
+        assert_eq!(strip_link_dest_controls("`[a](x\ty)`"), "`[a](x\ty)`");
+    }
+
+    #[test]
+    fn marker_lines_abort_only_when_pathological() {
+        let deep = format!("{}x", "- ".repeat(40));
+        match crate::markdown_to_pm(&deep) {
+            Err(CodecError::Schema(violations)) => {
+                assert!(
+                    violations
+                        .0
+                        .iter()
+                        .any(|v| v.kind == ViolationKind::TooDeep),
+                    "expected TooDeep, got {violations:?}"
+                );
+            }
+            other => panic!("expected TooDeep schema error, got {other:?}"),
+        }
+        let dashes = "-".repeat(40);
+        let doc = crate::markdown_to_pm(&dashes).expect("40 dashes parse");
+        assert_eq!(kinds(&doc), vec!["horizontalRule"]);
+        let spaced = "- ".repeat(33);
+        let doc = crate::markdown_to_pm(&spaced).expect("33 spaced dashes parse");
+        assert_eq!(kinds(&doc), vec!["horizontalRule"]);
+        let fenced = format!("```\n{dashes}\n```");
+        let doc = crate::markdown_to_pm(&fenced).expect("fenced dashes parse");
+        assert_eq!(kinds(&doc), vec!["codeBlock"]);
+        let text = doc
+            .content
+            .first()
+            .and_then(|block| block.content.first())
+            .and_then(|text| text.text.clone())
+            .unwrap_or_default();
+        assert_eq!(text, dashes);
+    }
+
+    #[test]
+    fn downgraded_image_never_falls_back_to_src() {
+        let doc = crate::markdown_to_pm("![my alt](javascript:alert(1))")
+            .expect("invalid image src parses as text");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "my alt");
+        let serialized = serde_json::to_string(&doc).expect("serialize");
+        assert!(!serialized.contains("javascript"), "{serialized}");
+        assert!(!serialized.contains("link"), "{serialized}");
+        let doc = crate::markdown_to_pm("![](ftp://x.com/a.png)")
+            .expect("invalid image src parses as empty text");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "");
+        let serialized = serde_json::to_string(&doc).expect("serialize");
+        assert!(!serialized.contains("ftp"), "{serialized}");
+    }
 }
