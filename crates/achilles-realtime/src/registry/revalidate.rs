@@ -1,6 +1,6 @@
 //! Registry-level background revalidation for document socket leases.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -11,9 +11,8 @@ use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use crate::gateway::SessionCheckError;
+use crate::registry::pending_checks::PendingChecks;
 use crate::registry::{SocketKind, SocketRegistry};
-
-const MAX_CONCURRENT_REVALIDATIONS: usize = 16;
 
 /// Clears `active_revalidator` on drop when it still matches `gen_id` (panics, aborts, or
 /// futures dropped before their first poll).
@@ -79,6 +78,13 @@ pub(super) async fn revalidate_documents(
     );
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    // The tick schedule never waits for checks: ticks only queue work, and each finished
+    // check is applied as soon as it lands, so a hung check delays no other session.
+    let mut join_set: JoinSet<(Uuid, Result<SessionContext, SessionCheckError>)> = JoinSet::new();
+    let mut pending = PendingChecks::default();
+    // Task id to session id, so a panicked check still frees its session's in-flight slot.
+    let mut task_sessions: HashMap<tokio::task::Id, Uuid> = HashMap::new();
+
     loop {
         if *shutdown_rx.borrow() {
             clear_revalidator(&weak, gen_id, &mut guard);
@@ -91,6 +97,32 @@ pub(super) async fn revalidate_documents(
                     clear_revalidator(&weak, gen_id, &mut guard);
                     return;
                 }
+            }
+            joined = join_set.join_next_with_id(), if !join_set.is_empty() => {
+                let Some(registry) = weak.upgrade() else {
+                    guard.disarm();
+                    return;
+                };
+                if let Some(result) = joined {
+                    match result {
+                        Ok((task_id, (session_id, check_result))) => {
+                            task_sessions.remove(&task_id);
+                            pending.finish(session_id);
+                            apply_revalidation_result(&registry, session_id, check_result);
+                        }
+                        Err(err) => {
+                            if let Some(session_id) = task_sessions.remove(&err.id()) {
+                                pending.finish(session_id);
+                            }
+                        }
+                    }
+                }
+                start_queued_checks(
+                    &mut join_set,
+                    &mut pending,
+                    &mut task_sessions,
+                    &registry,
+                );
             }
             _ = interval.tick() => {
                 let Some(registry) = weak.upgrade() else {
@@ -121,55 +153,32 @@ pub(super) async fn revalidate_documents(
                     }
                     ids
                 };
-                if !sweep_sessions(&registry, session_ids, &mut shutdown_rx).await {
-                    clear_revalidator(&weak, gen_id, &mut guard);
-                    return;
-                }
-                interval.reset();
+                pending.offer(session_ids);
+                start_queued_checks(
+                    &mut join_set,
+                    &mut pending,
+                    &mut task_sessions,
+                    &registry,
+                );
             }
         }
     }
 }
 
-async fn sweep_sessions(
+/// Starts queued checks until every concurrency slot is taken or the queue is empty.
+fn start_queued_checks(
+    join_set: &mut JoinSet<(Uuid, Result<SessionContext, SessionCheckError>)>,
+    pending: &mut PendingChecks,
+    task_sessions: &mut HashMap<tokio::task::Id, Uuid>,
     registry: &Arc<SocketRegistry>,
-    session_ids: HashSet<Uuid>,
-    shutdown_rx: &mut watch::Receiver<bool>,
-) -> bool {
-    let mut pending = session_ids.into_iter();
-    let mut join_set = JoinSet::new();
-    for session_id in pending.by_ref().take(MAX_CONCURRENT_REVALIDATIONS) {
+) {
+    while let Some(session_id) = pending.start_next() {
         let reg = Arc::clone(registry);
-        join_set.spawn(async move {
-            let res = reg.check_session(session_id).await;
-            (session_id, res)
+        let handle = join_set.spawn(async move {
+            let result = reg.check_session(session_id).await;
+            (session_id, result)
         });
-    }
-
-    loop {
-        let joined = tokio::select! {
-            biased;
-            res = shutdown_rx.changed() => {
-                if res.is_err() || *shutdown_rx.borrow() {
-                    return false;
-                }
-                continue;
-            }
-            next = join_set.join_next() => next,
-        };
-        let Some(join_res) = joined else {
-            return true;
-        };
-        if let Some(session_id) = pending.next() {
-            let reg = Arc::clone(registry);
-            join_set.spawn(async move {
-                let res = reg.check_session(session_id).await;
-                (session_id, res)
-            });
-        }
-        if let Ok((session_id, check_res)) = join_res {
-            apply_revalidation_result(registry, session_id, check_res);
-        }
+        task_sessions.insert(handle.id(), session_id);
     }
 }
 
