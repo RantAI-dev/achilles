@@ -40,6 +40,62 @@ pub fn detect(prefix: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// Returns the file media type the first bytes of an object announce, or `None` for any other
+/// content.
+///
+/// Recognises the eleven storage types: the five [`detect`] types plus `image/gif`,
+/// `application/pdf`, `audio/mpeg`, `audio/ogg`, `audio/wav` and `application/zip`. Like
+/// [`detect`], only the first [`SNIFF_PREFIX_BYTES`] bytes of `prefix` count.
+#[must_use]
+pub fn detect_file(prefix: &[u8]) -> Option<&'static str> {
+    let head = prefix.get(..SNIFF_PREFIX_BYTES.min(prefix.len()))?;
+
+    if let Some(declared) = detect(head) {
+        return Some(declared);
+    }
+    // An `ftyp` box with a brand [`detect`] rejects never falls through to another rule.
+    if head.get(4..8) == Some(b"ftyp".as_slice()) {
+        return None;
+    }
+    if head.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if head.starts_with(b"OggS") {
+        return Some("audio/ogg");
+    }
+    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE".as_slice()) {
+        return Some("audio/wav");
+    }
+    if is_zip(head) {
+        return Some("application/zip");
+    }
+    if is_mpeg_audio(head) {
+        return Some("audio/mpeg");
+    }
+    None
+}
+
+fn is_zip(head: &[u8]) -> bool {
+    head.starts_with(&[b'P', b'K', 0x03, 0x04])
+        || head.starts_with(&[b'P', b'K', 0x05, 0x06])
+        || head.starts_with(&[b'P', b'K', 0x07, 0x08])
+}
+
+fn is_mpeg_audio(head: &[u8]) -> bool {
+    if head.starts_with(b"ID3") {
+        return true;
+    }
+    let (Some(&first), Some(&second)) = (head.get(0), head.get(1)) else {
+        return false;
+    };
+    // Frame sync: 0xFF then a byte whose top three bits are set, with a non-reserved layer.
+    // 0xD8 (JPEG SOI) fails the sync test already; the explicit check keeps that obvious.
+    first == 0xFF && second != 0xD8 && second & 0xE0 == 0xE0 && (second >> 1) & 0x03 != 0
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
