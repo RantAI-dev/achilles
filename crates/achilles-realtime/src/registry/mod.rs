@@ -1,6 +1,7 @@
 //! Shared socket admission, per-user/per-kind lease tracking, disconnect fan-out, and shutdown
 //! drain for gateway and document WebSockets.
 
+mod pending_checks;
 mod revalidate;
 
 use std::collections::HashMap;
