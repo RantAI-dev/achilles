@@ -1,18 +1,20 @@
-//! WebSocket gateway admission, socket registry, fan-out entry points, and graceful shutdown.
+//! WebSocket gateway admission, fan-out entry points, and graceful shutdown.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::SessionContext;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::BoxFuture;
 use crate::bus::{BusMessage, RealtimeBus, Topic};
 use crate::presence::PresenceTracker;
 use crate::protocol::{Event, PresenceStatus};
+pub use crate::registry::{Admission, AdmitError};
+use crate::registry::{RegistrySettings, SocketRegistry};
 use crate::socket::{self, Transport};
 use crate::ticket::TicketStore;
 
@@ -61,6 +63,7 @@ pub struct GatewaySettings {
     pub max_pending: usize,
     pub max_pending_per_ip: usize,
     pub max_sockets_per_user: usize,
+    pub max_document_sockets_per_user: usize,
     pub queue_capacity: usize,
     pub rate_window: Duration,
     pub rate_max_frames: usize,
@@ -82,6 +85,7 @@ impl Default for GatewaySettings {
             max_pending: 1_000,
             max_pending_per_ip: 20,
             max_sockets_per_user: 10,
+            max_document_sockets_per_user: 12,
             queue_capacity: 128,
             rate_window: Duration::from_secs(10),
             rate_max_frames: 30,
@@ -98,92 +102,14 @@ pub struct SocketContext {
     pub request_id: String,
 }
 
-/// Why [`Gateway::admit`] refused an upgrade before 101 Switching Protocols.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AdmitError {
-    /// Too many sockets are currently waiting for their `auth` frame (overall or from this IP).
-    Busy,
-    /// The gateway is shutting down.
-    ShuttingDown,
-}
-
-struct AdmissionState {
-    shutting_down: bool,
-    pending_total: usize,
-    pending_by_ip: HashMap<IpAddr, usize>,
-    active_count: usize,
-}
-
-struct ActiveSocket {
-    session_id: Uuid,
-    user_id: Uuid,
-    org_id: Uuid,
-    disconnect: watch::Sender<bool>,
-}
-
-struct RegistryState {
-    next_id: u64,
-    sockets: HashMap<u64, ActiveSocket>,
-    by_user: HashMap<Uuid, usize>,
-}
-
-/// RAII token returned by [`Gateway::admit`].
-///
-/// Tracks two lifetimes: the pre-auth waiting slot (released once `ready` or on drop) and the
-/// active count awaited by [`Gateway::shutdown`] (held until [`Gateway::run`] exits or this token
-/// is dropped).
-pub struct Admission {
-    gateway: Arc<Gateway>,
-    ip: IpAddr,
-    waiting_held: bool,
-}
-
-impl Admission {
-    pub(crate) fn release_waiting(&mut self) {
-        if self.waiting_held {
-            self.waiting_held = false;
-            self.gateway.decrement_waiting(self.ip);
-        }
-    }
-}
-
-impl Drop for Admission {
-    fn drop(&mut self) {
-        self.gateway.finish_admission(self.ip, self.waiting_held);
-        self.waiting_held = false;
-    }
-}
-
-pub(crate) struct ClaimedSlot {
-    gateway: Arc<Gateway>,
-    id: u64,
-    user_id: Uuid,
-}
-
-impl ClaimedSlot {
-    pub(crate) fn update_org_and_is_disconnected(&self, org_id: Uuid) -> bool {
-        self.gateway.update_claimed_org(self.id, org_id)
-    }
-}
-
-impl Drop for ClaimedSlot {
-    fn drop(&mut self) {
-        self.gateway.release_user_slot(self.id, self.user_id);
-    }
-}
-
 /// Coordinates WebSocket admission, socket execution, fan-out, presence, and shutdown.
 pub struct Gateway {
     pub(crate) settings: GatewaySettings,
     pub(crate) tickets: Arc<TicketStore>,
-    pub(crate) sessions: Arc<dyn SessionCheck>,
     pub(crate) visibility: Arc<dyn PresenceVisibility>,
     pub(crate) bus: Arc<dyn RealtimeBus>,
     pub(crate) presence: Arc<PresenceTracker>,
-    admission: Mutex<AdmissionState>,
-    registry: Mutex<RegistryState>,
-    shutdown_tx: watch::Sender<bool>,
-    all_done: Notify,
+    registry: Arc<SocketRegistry>,
 }
 
 impl Gateway {
@@ -196,28 +122,31 @@ impl Gateway {
         visibility: Arc<dyn PresenceVisibility>,
         bus: Arc<dyn RealtimeBus>,
     ) -> Arc<Self> {
-        let (shutdown_tx, _) = watch::channel(false);
+        let registry = SocketRegistry::new(
+            RegistrySettings {
+                max_pending: settings.max_pending,
+                max_pending_per_ip: settings.max_pending_per_ip,
+                max_gateway_per_user: settings.max_sockets_per_user,
+                max_document_per_user: settings.max_document_sockets_per_user,
+                revalidate_interval: settings.revalidate_interval,
+                dependency_timeout: settings.dependency_timeout,
+            },
+            sessions,
+        );
         Arc::new(Self {
             settings,
             tickets,
-            sessions,
             visibility,
             bus,
             presence: Arc::new(PresenceTracker::new()),
-            admission: Mutex::new(AdmissionState {
-                shutting_down: false,
-                pending_total: 0,
-                pending_by_ip: HashMap::new(),
-                active_count: 0,
-            }),
-            registry: Mutex::new(RegistryState {
-                next_id: 1,
-                sockets: HashMap::new(),
-                by_user: HashMap::new(),
-            }),
-            shutdown_tx,
-            all_done: Notify::new(),
+            registry,
         })
+    }
+
+    /// Returns the shared [`SocketRegistry`] backing this gateway.
+    #[must_use]
+    pub fn registry(&self) -> &Arc<SocketRegistry> {
+        &self.registry
     }
 
     /// `session_by_id`, bounded by `dependency_timeout`; running out of time is `Unavailable`.
@@ -225,12 +154,7 @@ impl Gateway {
         &self,
         session_id: Uuid,
     ) -> Result<SessionContext, SessionCheckError> {
-        tokio::time::timeout(
-            self.settings.dependency_timeout,
-            self.sessions.session_by_id(session_id),
-        )
-        .await
-        .unwrap_or(Err(SessionCheckError::Unavailable))
+        self.registry.check_session(session_id).await
     }
 
     /// `PresenceVisibility::visible`, bounded by `dependency_timeout`; running out of time is a
@@ -255,28 +179,7 @@ impl Gateway {
     /// Returns [`AdmitError::ShuttingDown`] if [`Gateway::shutdown`] has started, or
     /// [`AdmitError::Busy`] if `max_pending` or `max_pending_per_ip` is reached.
     pub fn admit(self: &Arc<Self>, ip: IpAddr) -> Result<Admission, AdmitError> {
-        let mut state = self.lock_admission();
-        if state.shutting_down {
-            return Err(AdmitError::ShuttingDown);
-        }
-        if self.settings.max_pending == 0
-            || self.settings.max_pending_per_ip == 0
-            || state.pending_total >= self.settings.max_pending
-        {
-            return Err(AdmitError::Busy);
-        }
-        let ip_count = state.pending_by_ip.get(&ip).copied().unwrap_or(0);
-        if ip_count >= self.settings.max_pending_per_ip {
-            return Err(AdmitError::Busy);
-        }
-        state.pending_total += 1;
-        *state.pending_by_ip.entry(ip).or_insert(0) += 1;
-        state.active_count += 1;
-        Ok(Admission {
-            gateway: Arc::clone(self),
-            ip,
-            waiting_held: true,
-        })
+        self.registry.admit(ip)
     }
 
     /// Runs the full WebSocket state machine for an admitted connection.
@@ -303,23 +206,13 @@ impl Gateway {
 
     /// Signals every claimed socket belonging to `session_id` to disconnect with 4401.
     pub fn disconnect_session(&self, session_id: Uuid) {
-        let registry = self.lock_registry();
-        for sock in registry.sockets.values() {
-            if sock.session_id == session_id {
-                let _ = sock.disconnect.send(true);
-            }
-        }
+        self.registry.disconnect_session(session_id);
     }
 
     /// Signals every claimed socket of `user_id` (in `org_id`, or all orgs if `None`) to
     /// disconnect with 4401.
     pub fn disconnect_user(&self, user_id: Uuid, org_id: Option<Uuid>) {
-        let registry = self.lock_registry();
-        for sock in registry.sockets.values() {
-            if sock.user_id == user_id && org_id.is_none_or(|target| sock.org_id == target) {
-                let _ = sock.disconnect.send(true);
-            }
-        }
+        self.registry.disconnect_user(user_id, org_id);
     }
 
     /// Returns the current presence status of `user_id`.
@@ -330,138 +223,26 @@ impl Gateway {
 
     /// Initiates graceful shutdown, refusing new admissions and closing all sockets with 1001.
     ///
-    /// Waits until all outstanding [`Admission`]s and socket tasks exit, or `timeout` elapses.
+    /// Waits until all outstanding [`Admission`]s and socket leases exit, or `timeout` elapses.
     pub async fn shutdown(&self, timeout: Duration) {
-        {
-            let mut state = self.lock_admission();
-            state.shutting_down = true;
-            let _ = self.shutdown_tx.send(true);
-            if state.active_count == 0 {
-                return;
-            }
-        }
-        let _ = tokio::time::timeout(timeout, async {
-            loop {
-                let notified = self.all_done.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                if self.lock_admission().active_count == 0 {
-                    break;
-                }
-                notified.await;
-            }
-        })
-        .await;
+        self.registry.shutdown(timeout).await;
     }
 
     pub(crate) fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
-        self.shutdown_tx.subscribe()
+        self.registry.subscribe_shutdown()
     }
 
     pub(crate) fn is_shutting_down(&self) -> bool {
-        *self.shutdown_tx.borrow()
-    }
-
-    pub(crate) fn claim_user_slot(
-        self: &Arc<Self>,
-        session: &SessionContext,
-    ) -> Option<(ClaimedSlot, watch::Receiver<bool>)> {
-        let mut registry = self.lock_registry();
-        let current = registry.by_user.get(&session.user_id).copied().unwrap_or(0);
-        if current >= self.settings.max_sockets_per_user {
-            return None;
-        }
-        let id = registry.next_id;
-        registry.next_id = registry.next_id.wrapping_add(1);
-        let (tx, rx) = watch::channel(false);
-        *registry.by_user.entry(session.user_id).or_insert(0) += 1;
-        registry.sockets.insert(
-            id,
-            ActiveSocket {
-                session_id: session.session_id,
-                user_id: session.user_id,
-                org_id: session.org_id,
-                disconnect: tx,
-            },
-        );
-        Some((
-            ClaimedSlot {
-                gateway: Arc::clone(self),
-                id,
-                user_id: session.user_id,
-            },
-            rx,
-        ))
-    }
-
-    fn update_claimed_org(&self, id: u64, org_id: Uuid) -> bool {
-        let mut registry = self.lock_registry();
-        if let Some(sock) = registry.sockets.get_mut(&id) {
-            sock.org_id = org_id;
-            return *sock.disconnect.borrow();
-        }
-        false
-    }
-
-    fn release_user_slot(&self, id: u64, user_id: Uuid) {
-        let mut registry = self.lock_registry();
-        registry.sockets.remove(&id);
-        if let Some(count) = registry.by_user.get_mut(&user_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                registry.by_user.remove(&user_id);
-            }
-        }
-    }
-
-    fn decrement_waiting(&self, ip: IpAddr) {
-        let mut state = self.lock_admission();
-        decrement_waiting_locked(&mut state, ip);
-    }
-
-    fn finish_admission(&self, ip: IpAddr, waiting_held: bool) {
-        let notify = {
-            let mut state = self.lock_admission();
-            if waiting_held {
-                decrement_waiting_locked(&mut state, ip);
-            }
-            state.active_count = state.active_count.saturating_sub(1);
-            state.active_count == 0
-        };
-        if notify {
-            self.all_done.notify_waiters();
-        }
-    }
-
-    fn lock_admission(&self) -> MutexGuard<'_, AdmissionState> {
-        match self.admission.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
-    }
-
-    fn lock_registry(&self) -> MutexGuard<'_, RegistryState> {
-        match self.registry.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
-    }
-}
-
-fn decrement_waiting_locked(state: &mut AdmissionState, ip: IpAddr) {
-    state.pending_total = state.pending_total.saturating_sub(1);
-    if let Some(count) = state.pending_by_ip.get_mut(&ip) {
-        *count = count.saturating_sub(1);
-        if *count == 0 {
-            state.pending_by_ip.remove(&ip);
-        }
+        self.registry.is_shutting_down()
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
+    use std::collections::HashMap;
     use std::net::Ipv4Addr;
+    use std::sync::Mutex;
     use std::time::SystemTime;
 
     use achilles_auth::OrgRole;

@@ -12,11 +12,12 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::bus::{BusMessage, BusSubscription, Lagged, Topic};
-use crate::gateway::{ClaimedSlot, Gateway, SessionCheckError, SocketContext};
+use crate::gateway::{Gateway, SessionCheckError, SocketContext};
 use crate::protocol::{
     CLOSE_GOING_AWAY, CLOSE_INVALID, CLOSE_TRY_AGAIN, CLOSE_UNAUTHENTICATED, MAX_WATCHED_USERS,
     PresenceEntry, PresenceStatus, ServerFrame,
 };
+use crate::registry::SocketLease;
 use crate::socket::queue::{OutboundQueue, QueuedFrame};
 use crate::socket::ready::SocketEndReason;
 use crate::socket::writer::{WriteStop, close_going_away, close_with_error, send_frame};
@@ -37,7 +38,7 @@ impl WatcherHandle {
 pub(crate) struct ControlContext<'a> {
     pub(crate) gateway: &'a Arc<Gateway>,
     pub(crate) ctx: &'a SocketContext,
-    pub(crate) claimed: &'a ClaimedSlot,
+    pub(crate) lease: &'a SocketLease,
     pub(crate) shutdown_rx: &'a mut watch::Receiver<bool>,
     pub(crate) disconnect_rx: &'a mut watch::Receiver<bool>,
 }
@@ -226,7 +227,7 @@ pub(crate) async fn revalidate_tick<T: Transport>(
     };
 
     *session = new_session;
-    if ctrl.claimed.update_org_and_is_disconnected(session.org_id) {
+    if ctrl.lease.update_session_and_is_disconnected(session) {
         queue.clear_and_close();
         close_with_error(
             transport,
