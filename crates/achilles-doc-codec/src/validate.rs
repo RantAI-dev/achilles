@@ -110,44 +110,14 @@ pub fn validate_fragment(parent: &str, depth: usize, nodes: &[PmNode]) -> Result
     if parent == "doc" && nodes.len() > schema.limits.max_top_level_block_nodes {
         push(&mut violations, vec![], ViolationKind::TooManyNodes);
     }
-    // Child membership for the fragment roots is preorder: report it
-    // before any descendant violations from the walk below.
-    let mut membership_failed = false;
-    match &parent_spec.content {
-        Some(_) => {
-            if let Some(allowed) = ctx.allowed.get(parent) {
-                for (idx, node) in nodes.iter().enumerate() {
-                    if !ctx.schema.nodes.contains_key(&node.kind) {
-                        membership_failed = true;
-                        break;
-                    }
-                    if !allowed.contains(&node.kind) {
-                        push(
-                            &mut violations,
-                            vec![idx],
-                            ViolationKind::ChildNotAllowed {
-                                parent: parent.to_string(),
-                            },
-                        );
-                        membership_failed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        None => {
-            if !nodes.is_empty() {
-                push(
-                    &mut violations,
-                    vec![0],
-                    ViolationKind::ChildNotAllowed {
-                        parent: parent.to_string(),
-                    },
-                );
-                membership_failed = true;
-            }
-        }
-    }
+    let membership_failed = match &parent_spec.content {
+        Some(_) => ctx.allowed.get(parent).is_some_and(|allowed| {
+            nodes
+                .iter()
+                .any(|n| !ctx.schema.nodes.contains_key(&n.kind) || !allowed.contains(&n.kind))
+        }),
+        None => !nodes.is_empty(),
+    };
     let roots: Vec<Frame<'_>> = nodes
         .iter()
         .enumerate()
@@ -222,11 +192,6 @@ fn run_walk(
             let kind = node.kind.clone();
             let path = frame.path.clone();
             let table_ctx = frame.table_ctx;
-            // Preorder: a disallowed child is reported before any
-            // violation inside that child.
-            if kind != "text" {
-                emit_membership(ctx, &kind, node, &path, violations);
-            }
             for (idx, child) in node.content.iter().enumerate().rev() {
                 let mut child_path = path.clone();
                 child_path.push(idx);
@@ -265,6 +230,29 @@ fn self_checks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
         push(violations, frame.path.clone(), ViolationKind::UnknownNode);
         return false;
     };
+    // Preorder membership: emit `ChildNotAllowed` at this node's own
+    // visit, strictly before its attrs/marks/descendants and after
+    // earlier siblings' subtrees.
+    if let Some(parent_kind) = &frame.parent
+        && let Some(parent_spec) = schema.nodes.get(parent_kind)
+    {
+        let disallowed = match &parent_spec.content {
+            Some(_) => ctx
+                .allowed
+                .get(parent_kind)
+                .is_some_and(|allowed| !allowed.contains(&node.kind)),
+            None => true,
+        };
+        if disallowed {
+            push(
+                violations,
+                frame.path.clone(),
+                ViolationKind::ChildNotAllowed {
+                    parent: parent_kind.clone(),
+                },
+            );
+        }
+    }
     // Structural misuse of text/marks/content/attrs fields.
     if node.kind == "text" {
         if node.text.is_none() {
@@ -493,53 +481,6 @@ fn check_marks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
     }
 }
 
-fn emit_membership(
-    ctx: &Ctx<'_>,
-    kind: &str,
-    node: &PmNode,
-    path: &[usize],
-    violations: &mut Vec<Violation>,
-) {
-    let Some(spec) = ctx.schema.nodes.get(kind) else {
-        return;
-    };
-    match &spec.content {
-        Some(_) => {
-            if let Some(allowed) = ctx.allowed.get(kind) {
-                for (idx, child) in node.content.iter().enumerate() {
-                    // Unknown kinds report `UnknownNode` at their own
-                    // visit; membership for them would only duplicate it.
-                    let known = ctx.schema.nodes.contains_key(&child.kind);
-                    if known && !allowed.contains(&child.kind) {
-                        let mut child_path = path.to_vec();
-                        child_path.push(idx);
-                        push(
-                            violations,
-                            child_path,
-                            ViolationKind::ChildNotAllowed {
-                                parent: kind.to_string(),
-                            },
-                        );
-                    }
-                }
-            }
-        }
-        None => {
-            if !node.content.is_empty() {
-                let mut child_path = path.to_vec();
-                child_path.push(0);
-                push(
-                    violations,
-                    child_path,
-                    ViolationKind::ChildNotAllowed {
-                        parent: kind.to_string(),
-                    },
-                );
-            }
-        }
-    }
-}
-
 fn content_check(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>) {
     let node = frame.node;
     if node.kind == "text" {
@@ -548,7 +489,7 @@ fn content_check(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violatio
     let Some(spec) = ctx.schema.nodes.get(&node.kind) else {
         return;
     };
-    // Child membership already ran preorder in `run_walk`; only the
+    // Child membership already ran preorder in `self_checks`; only the
     // sequence/cardinality match remains for this post-order pass.
     if spec.content.is_some()
         && let Some(expr) = ctx.exprs.get(&node.kind)
@@ -882,5 +823,53 @@ mod tests {
             mark.attrs.get("rel"),
             Some(&Value::String("noopener noreferrer nofollow".to_string()))
         );
+    }
+
+    #[test]
+    fn preorder_reports_earlier_sibling_descendant_before_later_sibling() {
+        let mut p_bad_mark = para();
+        p_bad_mark.content = vec![PmNode {
+            kind: "text".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: Some("x".to_string()),
+            marks: vec![PmMark {
+                kind: "nopeMark".to_string(),
+                attrs: BTreeMap::new(),
+            }],
+        }];
+        let list_item = PmNode {
+            kind: "listItem".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![p_bad_mark],
+            text: None,
+            marks: Vec::new(),
+        };
+        let doc = PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![PmNode {
+                kind: "bulletList".to_string(),
+                attrs: BTreeMap::new(),
+                content: vec![list_item, para()],
+                text: None,
+                marks: Vec::new(),
+            }],
+            text: None,
+            marks: Vec::new(),
+        };
+        let errs = validate_doc(&doc).expect_err("must fail");
+        assert_eq!(
+            errs.0.first().map(|v| &v.kind),
+            Some(&ViolationKind::UnknownMark)
+        );
+        assert_eq!(errs.0.first().map(|v| &v.path), Some(&vec![0, 0, 0, 0]));
+        assert_eq!(
+            errs.0.get(1).map(|v| &v.kind),
+            Some(&ViolationKind::ChildNotAllowed {
+                parent: "bulletList".to_string(),
+            })
+        );
+        assert_eq!(errs.0.get(1).map(|v| &v.path), Some(&vec![0, 1]));
     }
 }

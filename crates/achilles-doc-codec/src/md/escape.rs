@@ -290,10 +290,33 @@ fn emit_closer(open: &OpenMark, out: &mut String) {
     }
 }
 
+fn mention_raw(node: &PmNode) -> String {
+    let label = node.attrs.get("label").and_then(Value::as_str);
+    match label {
+        Some(label) if !label.is_empty() => {
+            let cleaned: String = label
+                .chars()
+                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                .collect();
+            format!("@{cleaned}")
+        }
+        _ => format!(
+            "@{}",
+            node.attrs.get("id").and_then(Value::as_str).unwrap_or("")
+        ),
+    }
+}
+
 fn mention_render(node: &PmNode) -> String {
     let label = node.attrs.get("label").and_then(Value::as_str);
     match label {
-        Some(label) if !label.is_empty() => format!("@{}", escape_text(label, &mut false)),
+        Some(label) if !label.is_empty() => {
+            let cleaned: String = label
+                .chars()
+                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                .collect();
+            format!("@{}", escape_text(&cleaned, &mut false))
+        }
         _ => format!(
             "@{}",
             node.attrs.get("id").and_then(Value::as_str).unwrap_or("")
@@ -313,7 +336,7 @@ fn collect_plain_text(node: &PmNode, out: &mut String) {
                 }
             }
             "hardBreak" => out.push(' '),
-            "mention" => out.push_str(&mention_render(current)),
+            "mention" => out.push_str(&mention_raw(current)),
             _ => {
                 for child in current.content.iter().rev() {
                     stack.push(child);
