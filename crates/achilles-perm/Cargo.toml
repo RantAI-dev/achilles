@@ -14,6 +14,7 @@ pg-tests = []
 [dependencies]
 achilles-audit.workspace = true
 achilles-core.workspace = true
+achilles-db.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
@@ -24,6 +25,10 @@ tokio.workspace = true
 
 [[test]]
 name = "postgres"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "revocation"
 required-features = ["pg-tests"]
 
 [lints]
