@@ -579,22 +579,24 @@ applied explicitly, because the deploy timer at the already-deployed commit is a
    ```bash
    sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh
    ```
-7. Apply the switch explicitly, then verify by eye that the running containers hold the
+7. Apply the switch explicitly, then verify by eye that the running server holds the
    external endpoint (one env key only, never the full environment):
 
    ```bash
    sudo /opt/achilles-staging/bin/deploy.sh --reconcile
    sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-server-1 | grep '^ACHILLES_S3_ENDPOINT='
-   sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-egress-1 | grep '^ACHILLES_S3_ENDPOINT='
    ```
 
    `deploy.sh --reconcile` runs `stg_up` for the running release (starting or removing
    SeaweedFS with the new mode), force-recreates Egress when it is on (a change rendered
    only into `egress.yaml` does not alter the compose hash), reloads Caddy, probes
-   `/ready`, and fails unless the server (and Egress) containers hold the expected
-   `ACHILLES_S3_ENDPOINT`. Over live media sessions it applies nothing and says so; re-run
-   it at `sessions=0`. The `egress` inspect line is only for hosts with Egress on, and must
-   show the same endpoint. Starting the deploy service alone would not apply any of this
+   `/ready`, and fails unless the server container holds the expected
+   `ACHILLES_S3_ENDPOINT`. For Egress the container env proves nothing, because the binary
+   reads only `egress.yaml`; reconcile instead compares `.s3.endpoint` and `.s3.access_key`
+   in `/etc/achilles-staging/egress.yaml` against `staging.env` (printing neither) and
+   fails, telling you to run `install.sh`, when they differ. Over live media sessions it
+   applies nothing, says so, and exits 75 (live session, nothing applied); re-run it at
+   `sessions=0`. Starting the deploy service alone would not apply any of this
    at the deployed commit.
 8. Start the timer again and smoke the external path:
 
@@ -620,9 +622,9 @@ on the old keys. In a quiet window (`sessions=0`, timer stopped as in step 1):
 2. Re-run `use-external-s3.sh` (already external, so no new `staging.env.pre-external`
    copy is taken) and `install.sh`, which re-renders `egress.yaml` with the new keys.
 3. Run `deploy.sh --reconcile`: it recreates the server with the new env keys and
-   force-recreates Egress so it reloads `egress.yaml`. Its endpoint check passes
-   unchanged here (the endpoint did not move), so finish with the timer started and
-   `smoke-s3.sh`, whose signed PUT proves the new keys.
+   force-recreates Egress so it reloads `egress.yaml`, and it verifies `egress.yaml`
+   carries the rotated access key (failing with "run install.sh" when it does not).
+   Finish with the timer started and `smoke-s3.sh`, whose signed PUT proves the new keys.
 
 ### Go back to SeaweedFS
 
@@ -631,21 +633,28 @@ Do this in a quiet window, in the same shape as the switch:
 1. Stop the deploy timer, confirm `sessions=0`, and stop the server (and Egress, when on)
    with the commands in Switch step 4, so nothing writes to R2 while the env flips back.
 2. Restore the pre-switch env over `staging.env` and keep it mode 600. That brings back
-   the local keys, bucket `achilles-staging` and region, and drops the external endpoint:
+   the local keys, bucket `achilles-staging` and region, and drops the external endpoint.
+   `staging.env.pre-external` is the state from the first switch, so any `staging.env`
+   change made since then (rotated LiveKit keys, a new `ACHILLES_WEB_ORIGIN`, and so on)
+   is lost by the restore and must be carried over by hand into the restored file. This
+   names-only diff (values blanked out) shows which names differ or exist on one side only:
 
    ```bash
+   sudo bash -c "diff <(sed 's/=.*/=/' /etc/achilles-staging/staging.env.pre-external) <(sed 's/=.*/=/' /etc/achilles-staging/staging.env)"
    sudo cp /etc/achilles-staging/staging.env.pre-external /etc/achilles-staging/staging.env
    sudo chmod 600 /etc/achilles-staging/staging.env
    ```
 3. Run `install.sh` again: local mode renders `seaweedfs-s3.json` (and the scoped Egress
    identity, when Egress is on) and ensures the `seaweedfs-data` volume again.
-4. Apply explicitly (a timer start at the deployed commit would do nothing) and verify
-   the running containers now hold `http://seaweedfs:8333`:
+4. Apply explicitly (a timer start at the deployed commit would do nothing; exit 75 from
+   `--reconcile` means a live session deferred it and nothing was applied, so re-run at
+   `sessions=0`) and verify
+   the running server now holds `http://seaweedfs:8333` (reconcile also checks
+   `egress.yaml` against `staging.env` when Egress is on, as in Switch step 7):
 
    ```bash
    sudo /opt/achilles-staging/bin/deploy.sh --reconcile
    sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-server-1 | grep '^ACHILLES_S3_ENDPOINT='
-   sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' achilles-staging-egress-1 | grep '^ACHILLES_S3_ENDPOINT='
    ```
 5. Start the timer again and smoke:
 
@@ -670,6 +679,16 @@ the systemd units change only when the owner runs `install.sh` again from `repo/
 ```bash
 sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh --start
 ```
+
+For the external-S3 change (W4-10) that install runs right after the merge, before the
+first timer deploy of the new commit. Until it does, the old `lib.sh` in `/opt/achilles-staging/bin/`
+drives Compose without `--profile seaweedfs`: the old media inspect then reports SeaweedFS
+absent from the target services while its container is still running, so timer deploys
+defer over any live session and SeaweedFS does not start on a fresh `up`; the new Egress
+environment values in `compose.yaml` also change Egress's config hash, so the first new
+deploy recreates Egress once (through the same media deferral). Running `install.sh` from
+the new checkout first installs the profile-aware scripts, after which deploys behave as
+described above.
 
 ## Changing the network
 
