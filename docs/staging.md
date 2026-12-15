@@ -527,9 +527,9 @@ mode. The differences between the two are:
   downloads keep SeaweedFS's stored disposition and type, carry no `Cache-Control: private,
   no-store`, and have no `nosniff` or `Referrer-Policy` headers. That is a local-development
   caveat only; staging local mode always goes through `:8444`.
-- `Cache-Control: private, no-store` comes only from the `:8444` rewrite, on 200 and 206
-  answers. A direct R2 download gets no such header from this change, because nothing fronts the
-  R2 endpoint and this branch's download URLs do not sign `response-cache-control`.
+- Every presigned download URL signs `response-cache-control=private, no-store`. R2 applies it
+  natively; SeaweedFS ignores it, so behind `:8444` Caddy sets `Cache-Control: private, no-store`
+  on 200 and 206 answers instead.
 - The staging R2 hostname (`*.r2.cloudflarestorage.com`) cannot carry custom response headers,
   so downloads served straight from it have no `X-Content-Type-Options: nosniff` and no
   `Referrer-Policy: no-referrer`. Caddy cannot add them there, because in external mode nothing
@@ -537,8 +537,8 @@ mode. The differences between the two are:
 - A production deployment on R2 therefore needs a custom domain in front of the bucket, not the
   `*.r2.cloudflarestorage.com` hostname, with Cloudflare Transform Rules on that domain adding
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` to responses. Until then a
-  production R2 download differs from a SeaweedFS-behind-Caddy download by those two headers and
-  by `Cache-Control: private, no-store`. (The app origins already send `Referrer-Policy`: `:8443`
+  production R2 download differs from a SeaweedFS-behind-Caddy download by those two headers.
+  (The app origins already send `Referrer-Policy`: `:8443`
   in `edge/Caddyfile` and the web container's `web.Caddyfile`.)
 
 ### Switch steps
