@@ -1,0 +1,91 @@
+{
+  "description": "Shared extractor cases (plain text, checklist items, blob refs, mentions) for achilles-doc-codec. Written by the lead before the build; do not edit to make tests pass.",
+  "cases": [
+    {
+      "name": "mixed document with headings mentions images tables and nested checklists with duplicate id",
+      "input": {
+        "type": "doc",
+        "content": [
+          { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "Launch Plan" }] },
+          {
+            "type": "paragraph",
+            "content": [
+              { "type": "text", "text": "Owner: " },
+              { "type": "mention", "attrs": { "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90", "label": "Alice", "mentionSuggestionChar": "@" } },
+              { "type": "text", "text": " and " },
+              { "type": "mention", "attrs": { "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d91", "label": null, "mentionSuggestionChar": "@" } }
+            ]
+          },
+          {
+            "type": "image",
+            "attrs": { "src": "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4aaa", "alt": "Architecture diagram", "title": null, "width": null, "height": null }
+          },
+          {
+            "type": "taskList",
+            "content": [
+              {
+                "type": "taskItem",
+                "attrs": { "checked": true, "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4001" },
+                "content": [
+                  { "type": "paragraph", "content": [{ "type": "text", "text": "Ship schema" }] },
+                  {
+                    "type": "taskList",
+                    "content": [
+                      {
+                        "type": "taskItem",
+                        "attrs": { "checked": false, "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4001" },
+                        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Copy pasted item" }] }]
+                      },
+                      {
+                        "type": "taskItem",
+                        "attrs": { "checked": false, "id": null },
+                        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Unassigned id item" }] }]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "content": [
+              {
+                "type": "tableRow",
+                "content": [
+                  { "type": "tableHeader", "attrs": { "colspan": 1, "rowspan": 1, "colwidth": null, "align": null }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "ColA" }] }] },
+                  { "type": "tableHeader", "attrs": { "colspan": 1, "rowspan": 1, "colwidth": null, "align": null }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "ColB" }] }] }
+                ]
+              },
+              {
+                "type": "tableRow",
+                "content": [
+                  { "type": "tableCell", "attrs": { "colspan": 1, "rowspan": 1, "colwidth": null, "align": null }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Val1" }] }] },
+                  { "type": "tableCell", "attrs": { "colspan": 1, "rowspan": 1, "colwidth": null, "align": null }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Val2" }] }] }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "codeBlock",
+            "attrs": { "language": "rust" },
+            "content": [{ "type": "text", "text": "fn ok() {}" }]
+          }
+        ]
+      },
+      "expect": {
+        "plainText": "Launch Plan\nOwner: @Alice and @0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d91\nArchitecture diagram\nShip schema\nCopy pasted item\nUnassigned id item\nColA ColB\nVal1 Val2\nfn ok() {}",
+        "checklist": [
+          { "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4001", "checked": true, "text": "Ship schema", "depth": 0, "duplicateId": false },
+          { "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4001", "checked": false, "text": "Copy pasted item", "depth": 1, "duplicateId": true },
+          { "id": null, "checked": false, "text": "Unassigned id item", "depth": 1, "duplicateId": false }
+        ],
+        "blobRefs": ["0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4aaa"],
+        "mentions": [
+          "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90",
+          "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d91"
+        ]
+      }
+    }
+  ]
+}

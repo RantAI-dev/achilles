@@ -1,0 +1,316 @@
+{
+  "description": "Shared ProseMirror document validation and URL allowlist cases for achilles-doc-codec. Written by the lead before the build; do not edit to make tests pass.",
+  "urlCases": [
+    { "name": "https url", "url": "https://example.com/path?a=1#top", "ok": true },
+    { "name": "http uppercase scheme", "url": "HTTP://example.com", "ok": true },
+    { "name": "mailto", "url": "mailto:alice@example.com", "ok": true },
+    { "name": "tel", "url": "tel:+628123456789", "ok": true },
+    { "name": "root relative", "url": "/docs/123", "ok": true },
+    { "name": "fragment", "url": "#section-2", "ok": true },
+    { "name": "leading and trailing space trimmed", "url": "  https://example.com  ", "ok": true },
+    { "name": "javascript rejected", "url": "javascript:alert(1)", "ok": false },
+    { "name": "tab obfuscated javascript rejected", "url": "JaVa\tScript:alert(1)", "ok": false },
+    { "name": "newline obfuscated javascript rejected", "url": "java\nscript:alert(1)", "ok": false },
+    { "name": "data uri rejected", "url": "data:text/html,<script>alert(1)</script>", "ok": false },
+    { "name": "vbscript rejected", "url": "vbscript:msgbox(1)", "ok": false },
+    { "name": "file uri rejected", "url": "file:///etc/passwd", "ok": false },
+    { "name": "ftp rejected", "url": "ftp://example.com/a", "ok": false },
+    { "name": "bare domain without scheme rejected", "url": "example.com", "ok": false },
+    { "name": "protocol relative double slash rejected", "url": "//evil.com/x", "ok": false },
+    { "name": "root relative backslash rejected", "url": "/\\evil.com", "ok": false },
+    { "name": "root relative tab then slash rejected", "url": "/\t/evil.com", "ok": false },
+    { "name": "root relative tab then backslash rejected", "url": "/\t\\evil.com", "ok": false },
+    { "name": "leading double backslash rejected", "url": "\\\\evil.com", "ok": false },
+    { "name": "embedded C0 control rejected", "url": "https://example.com/\u0007bell", "ok": false },
+    { "name": "empty string rejected", "url": "", "ok": false }
+  ],
+  "cases": [
+    {
+      "name": "valid minimal doc",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "paragraph" }]
+      },
+      "expect": { "ok": true }
+    },
+    {
+      "name": "unknown node rejected",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "scriptTag" }]
+      },
+      "expect": { "ok": false, "violation": { "path": [0], "type": "unknown_node" } }
+    },
+    {
+      "name": "unknown mark rejected",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [{ "type": "text", "text": "x", "marks": [{ "type": "blink" }] }]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "unknown_mark" } }
+    },
+    {
+      "name": "unknown attr rejected",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "heading", "attrs": { "level": 1, "extra": true } }]
+      },
+      "expect": { "ok": false, "violation": { "path": [0], "type": "unknown_attr", "attr": "extra" } }
+    },
+    {
+      "name": "heading level out of enum rejected",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "heading", "attrs": { "level": 7 } }]
+      },
+      "expect": { "ok": false, "violation": { "path": [0], "type": "bad_attr", "attr": "level" } }
+    },
+    {
+      "name": "heading float level rejected in strict JSON",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "heading", "attrs": { "level": 2.0 } }]
+      },
+      "expect": { "ok": false, "violation": { "path": [0], "type": "bad_attr", "attr": "level" } }
+    },
+    {
+      "name": "missing required mention id rejected",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [{ "type": "mention", "attrs": { "label": "Alice" } }]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "missing_attr", "attr": "id" } }
+    },
+    {
+      "name": "uppercase uuid in mention id rejected",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [{ "type": "mention", "attrs": { "id": "0193B2C4-7A1E-7C3F-9D2A-5E8F1B6C4D90", "label": "Alice", "mentionSuggestionChar": "@" } }]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "bad_attr", "attr": "id" } }
+    },
+    {
+      "name": "uppercase uuid in taskItem id rejected",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "taskList",
+            "content": [
+              {
+                "type": "taskItem",
+                "attrs": { "checked": false, "id": "0193B2C4-7A1E-7C3F-9D2A-5E8F1B6C4D90" },
+                "content": [{ "type": "paragraph" }]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "bad_attr", "attr": "id" } }
+    },
+    {
+      "name": "child not allowed in parent rejected",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "heading", "attrs": { "level": 1 } }] }]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "child_not_allowed", "parent": "paragraph" } }
+    },
+    {
+      "name": "listItem missing leading paragraph fails content expression",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "bulletList",
+            "content": [
+              {
+                "type": "listItem",
+                "content": [{ "type": "heading", "attrs": { "level": 2 } }]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "content_mismatch", "parent": "listItem" } }
+    },
+    {
+      "name": "mark inside codeBlock rejected",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "codeBlock",
+            "attrs": { "language": "rust" },
+            "content": [{ "type": "text", "text": "let x = 1;", "marks": [{ "type": "bold" }] }]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "mark_not_allowed" } }
+    },
+    {
+      "name": "code mark excludes bold in full validation",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [{ "type": "text", "text": "x", "marks": [{ "type": "bold" }, { "type": "code" }] }]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "mark_excluded" } }
+    },
+    {
+      "name": "disallowed link href rejected",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "x",
+                "marks": [{ "type": "link", "attrs": { "href": "/\\evil.com", "target": "_blank", "rel": "noopener noreferrer nofollow", "class": null, "title": null } }]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0], "type": "url_not_allowed" } }
+    },
+    {
+      "name": "external image src rejected as bad_blob_ref",
+      "input": {
+        "type": "doc",
+        "content": [{ "type": "image", "attrs": { "src": "https://evil.example/tracker.png" } }]
+      },
+      "expect": { "ok": false, "violation": { "path": [0], "type": "bad_blob_ref" } }
+    },
+    {
+      "name": "colwidth allows zero as unset column",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "table",
+            "content": [
+              {
+                "type": "tableRow",
+                "content": [
+                  {
+                    "type": "tableCell",
+                    "attrs": { "colspan": 2, "rowspan": 1, "colwidth": [0, 120], "align": null },
+                    "content": [{ "type": "paragraph" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": true }
+    },
+    {
+      "name": "colwidth length mismatch with colspan rejected in full validation",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "table",
+            "content": [
+              {
+                "type": "tableRow",
+                "content": [
+                  {
+                    "type": "tableCell",
+                    "attrs": { "colspan": 2, "rowspan": 1, "colwidth": [120], "align": null },
+                    "content": [{ "type": "paragraph" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0, 0], "type": "bad_attr", "attr": "colwidth" } }
+    },
+    {
+      "name": "rowspan exceeding remaining table rows rejected in full validation",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "table",
+            "content": [
+              {
+                "type": "tableRow",
+                "content": [
+                  {
+                    "type": "tableCell",
+                    "attrs": { "colspan": 1, "rowspan": 3, "colwidth": null, "align": null },
+                    "content": [{ "type": "paragraph" }]
+                  }
+                ]
+              },
+              {
+                "type": "tableRow",
+                "content": [
+                  {
+                    "type": "tableCell",
+                    "attrs": { "colspan": 1, "rowspan": 1, "colwidth": null, "align": null },
+                    "content": [{ "type": "paragraph" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": false, "violation": { "path": [0, 0, 0], "type": "bad_attr", "attr": "rowspan" } }
+    },
+    {
+      "name": "overlapping rowspan and colspan inside small bounds allowed for fixTables",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "table",
+            "content": [
+              {
+                "type": "tableRow",
+                "content": [
+                  { "type": "tableCell", "attrs": { "colspan": 1, "rowspan": 1, "colwidth": null, "align": null }, "content": [{ "type": "paragraph" }] },
+                  { "type": "tableCell", "attrs": { "colspan": 1, "rowspan": 2, "colwidth": null, "align": null }, "content": [{ "type": "paragraph" }] }
+                ]
+              },
+              {
+                "type": "tableRow",
+                "content": [
+                  { "type": "tableCell", "attrs": { "colspan": 2, "rowspan": 1, "colwidth": null, "align": null }, "content": [{ "type": "paragraph" }] }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "ok": true }
+    }
+  ]
+}

@@ -1,0 +1,483 @@
+{
+  "version": 1,
+  "rootFragment": "default",
+  "topNode": "doc",
+  "tiptap": {
+    "versions": {
+      "@tiptap/core": "3.35.2",
+      "@tiptap/starter-kit": "3.35.2",
+      "@tiptap/extension-list": "3.35.2",
+      "@tiptap/extension-table": "3.35.2",
+      "@tiptap/extension-mention": "3.35.2",
+      "@tiptap/extension-image": "3.35.2",
+      "@tiptap/extensions": "3.35.2",
+      "@tiptap/extension-collaboration": "3.35.2",
+      "@tiptap/y-tiptap": "3.3.2"
+    },
+    "parityFields": {
+      "node": ["content", "group", "isInline", "isLeaf", "marks", "attrs.*.default"],
+      "mark": ["excludes", "inclusive", "attrs.*.default"]
+    },
+    "extensionsWithoutSchema": [
+      "placeholder",
+      "dropcursor",
+      "gapcursor",
+      "trailingNode",
+      "listKeymap",
+      "collaboration"
+    ],
+    "disabledExtensions": ["undoRedo"],
+    "extensionConfig": {
+      "taskItem": { "nested": true },
+      "image": { "inline": false, "allowBase64": false, "resize": false }
+    }
+  },
+  "markOrder": ["link", "bold", "italic", "strike", "underline", "code"],
+  "limits": {
+    "maxImportBytes": 524288,
+    "maxDepth": 32,
+    "maxNodes": 100000,
+    "maxNodesLocal": 200000,
+    "maxTopLevelBlockNodes": 20000,
+    "maxTopLevelBlockNodesLocal": 40000,
+    "maxTextblockBytes": 65536,
+    "maxTextblockBytesLocal": 131072,
+    "maxTableRows": 500,
+    "maxTableRowsLocal": 1000,
+    "maxTableCols": 50,
+    "maxTableColsLocal": 100
+  },
+  "urls": {
+    "schemes": ["http", "https", "mailto", "tel"],
+    "allowRelativeSlash": true,
+    "disallowProtocolRelative": true,
+    "disallowBackslashAfterSlash": true,
+    "allowFragment": true,
+    "maxBytes": 2048
+  },
+  "blobRef": {
+    "prefix": "/v1/blobs/",
+    "uuidFormat": "lowercase-hyphenated"
+  },
+  "yjs": {
+    "library": "@tiptap/y-tiptap",
+    "rootFragment": "default",
+    "elementName": "nodeType",
+    "attrsAsElementAttributes": true,
+    "nullAttrsOmitted": true,
+    "textRunsAre": "XmlText",
+    "marksAsFormatAttributes": true,
+    "markValueIsAttrsObject": true,
+    "allowHashedMarkKeys": false,
+    "forbiddenFormatKeys": ["ychange"],
+    "embedsInText": "reject",
+    "inlineAtomsAre": "XmlElementSiblingsOfXmlText",
+    "acceptIntegralF64ForInt": true
+  },
+  "nodes": {
+    "doc": {
+      "content": "block+",
+      "group": null,
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "paragraph": {
+      "content": "inline*",
+      "group": "block",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "text": {
+      "content": null,
+      "group": "inline",
+      "isInline": true,
+      "isLeaf": true,
+      "marks": null,
+      "attrs": {}
+    },
+    "heading": {
+      "content": "inline*",
+      "group": "block",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {
+        "level": {
+          "origin": "tiptap",
+          "default": 1,
+          "type": "int",
+          "nullable": false,
+          "enum": [1, 2, 3, 4, 5, 6]
+        }
+      }
+    },
+    "blockquote": {
+      "content": "block+",
+      "group": "block",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "bulletList": {
+      "content": "listItem+",
+      "group": "block list",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "orderedList": {
+      "content": "listItem+",
+      "group": "block list",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {
+        "start": {
+          "origin": "tiptap",
+          "default": 1,
+          "type": "int",
+          "nullable": false,
+          "min": 1,
+          "max": 1000000
+        },
+        "type": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "enum": ["1", "a", "A", "i", "I"]
+        }
+      }
+    },
+    "listItem": {
+      "content": "paragraph block*",
+      "group": null,
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "taskList": {
+      "content": "taskItem+",
+      "group": "block list",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "taskItem": {
+      "content": "paragraph block*",
+      "group": null,
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {
+        "checked": {
+          "origin": "tiptap",
+          "default": false,
+          "type": "bool",
+          "nullable": false
+        },
+        "id": {
+          "origin": "achilles",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "format": "uuid",
+          "maxLen": 36
+        }
+      }
+    },
+    "codeBlock": {
+      "content": "text*",
+      "group": "block",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": "",
+      "attrs": {
+        "language": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "format": "lang",
+          "maxLen": 32
+        }
+      }
+    },
+    "horizontalRule": {
+      "content": null,
+      "group": "block",
+      "isInline": false,
+      "isLeaf": true,
+      "marks": null,
+      "attrs": {}
+    },
+    "hardBreak": {
+      "content": null,
+      "group": "inline",
+      "isInline": true,
+      "isLeaf": true,
+      "marks": null,
+      "attrs": {}
+    },
+    "table": {
+      "content": "tableRow+",
+      "group": "block",
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "tableRow": {
+      "content": "(tableCell | tableHeader)*",
+      "group": null,
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {}
+    },
+    "tableHeader": {
+      "content": "block+",
+      "group": null,
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {
+        "colspan": {
+          "origin": "tiptap",
+          "default": 1,
+          "type": "int",
+          "nullable": false,
+          "min": 1,
+          "max": 50
+        },
+        "rowspan": {
+          "origin": "tiptap",
+          "default": 1,
+          "type": "int",
+          "nullable": false,
+          "min": 1,
+          "max": 500
+        },
+        "colwidth": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "intArray",
+          "nullable": true,
+          "allowZero": true,
+          "min": 10,
+          "max": 4000,
+          "localMaxFloat": 100000.0,
+          "lengthEqualsAttr": "colspan"
+        },
+        "align": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "enum": ["left", "center", "right"]
+        }
+      }
+    },
+    "tableCell": {
+      "content": "block+",
+      "group": null,
+      "isInline": false,
+      "isLeaf": false,
+      "marks": null,
+      "attrs": {
+        "colspan": {
+          "origin": "tiptap",
+          "default": 1,
+          "type": "int",
+          "nullable": false,
+          "min": 1,
+          "max": 50
+        },
+        "rowspan": {
+          "origin": "tiptap",
+          "default": 1,
+          "type": "int",
+          "nullable": false,
+          "min": 1,
+          "max": 500
+        },
+        "colwidth": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "intArray",
+          "nullable": true,
+          "allowZero": true,
+          "min": 10,
+          "max": 4000,
+          "localMaxFloat": 100000.0,
+          "lengthEqualsAttr": "colspan"
+        },
+        "align": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "enum": ["left", "center", "right"]
+        }
+      }
+    },
+    "mention": {
+      "content": null,
+      "group": "inline",
+      "isInline": true,
+      "isLeaf": true,
+      "marks": null,
+      "attrs": {
+        "id": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": false,
+          "format": "uuid",
+          "maxLen": 36
+        },
+        "label": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "maxLen": 256
+        },
+        "mentionSuggestionChar": {
+          "origin": "tiptap",
+          "default": "@",
+          "type": "string",
+          "nullable": false,
+          "enum": ["@"]
+        }
+      }
+    },
+    "image": {
+      "content": null,
+      "group": "block",
+      "isInline": false,
+      "isLeaf": true,
+      "marks": null,
+      "attrs": {
+        "src": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": false,
+          "format": "blobSrc",
+          "maxLen": 64
+        },
+        "alt": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "maxLen": 1024
+        },
+        "title": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "maxLen": 1024
+        },
+        "width": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "int",
+          "nullable": true,
+          "min": 1,
+          "max": 10000,
+          "localMaxFloat": 100000.0
+        },
+        "height": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "int",
+          "nullable": true,
+          "min": 1,
+          "max": 10000,
+          "localMaxFloat": 100000.0
+        }
+      }
+    }
+  },
+  "marks": {
+    "link": {
+      "excludes": null,
+      "inclusive": true,
+      "attrs": {
+        "href": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": false,
+          "format": "url",
+          "maxLen": 2048
+        },
+        "target": {
+          "origin": "tiptap",
+          "default": "_blank",
+          "type": "string",
+          "nullable": true,
+          "enum": ["_blank"]
+        },
+        "rel": {
+          "origin": "tiptap",
+          "default": "noopener noreferrer nofollow",
+          "type": "string",
+          "nullable": true,
+          "enum": ["noopener noreferrer nofollow"],
+          "serverForce": "noopener noreferrer nofollow"
+        },
+        "class": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "enum": []
+        },
+        "title": {
+          "origin": "tiptap",
+          "default": null,
+          "type": "string",
+          "nullable": true,
+          "maxLen": 1024
+        }
+      }
+    },
+    "bold": {
+      "excludes": null,
+      "inclusive": true,
+      "attrs": {}
+    },
+    "italic": {
+      "excludes": null,
+      "inclusive": true,
+      "attrs": {}
+    },
+    "strike": {
+      "excludes": null,
+      "inclusive": true,
+      "attrs": {}
+    },
+    "underline": {
+      "excludes": null,
+      "inclusive": true,
+      "attrs": {}
+    },
+    "code": {
+      "excludes": "_",
+      "inclusive": true,
+      "attrs": {}
+    }
+  }
+}
