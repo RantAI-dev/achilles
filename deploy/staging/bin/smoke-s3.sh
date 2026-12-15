@@ -138,7 +138,7 @@ disposition="attachment; filename=\"smoke.txt\"; filename*=UTF-8''smoke.txt"
 presigned_url="$(SMOKE_S3_BASE="$s3_base" SMOKE_BUCKET="$bucket" SMOKE_KEY="$key" \
   SMOKE_REGION="$region" SMOKE_ACCESS_KEY_ID="$access_key" \
   SMOKE_SECRET_ACCESS_KEY="$secret_key" SMOKE_DISPOSITION="$disposition" \
-  python3 - <<'PY' 2>/dev/null
+  python3 -I - <<'PY' 2>/dev/null
 import hashlib, hmac, os, urllib.parse
 from datetime import datetime, timezone
 
