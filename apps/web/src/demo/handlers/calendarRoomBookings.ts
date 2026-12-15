@@ -1,6 +1,6 @@
 import { type CalendarEventRecord, requireCalendarCaller } from '../calendarStore';
 import { findHoldConflicts, type RoomHold, roomHolds } from '../calendarHolds';
-import type { Rule, SeriesStart } from '../../lib/rrule';
+import { parseRule, type Rule, type SeriesStart } from '../../lib/rrule';
 import { formatIsoInstant } from '../../lib/rrule/date';
 import {
   intervalsOverlap,
@@ -76,8 +76,9 @@ function storedTailSpans(
     timeZone: excluded.timeZone,
     durationMinutes: excluded.durationMinutes,
   };
-  // The expansion counts from the stored start, so COUNT and UNTIL keep the series' own last date.
-  const parsed = parseRuleField(excluded.rrule, start, excluded.roomId !== null);
+  // The expansion counts from the stored start, so COUNT and UNTIL keep the series' own last date. The
+  // 'stored' mode skips the input caps, as the server's parse_stored_rule does, so both doors expand the same dates.
+  const parsed = parseRule(excluded.rrule, start, excluded.roomId !== null, 'stored');
   if (!parsed.ok) return [];
   return occurrenceSpans(parsed.rule, start).filter((s) => scope === 'all' || s.startAtMs >= instanceMs!);
 }

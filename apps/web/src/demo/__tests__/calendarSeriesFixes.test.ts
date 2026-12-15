@@ -214,6 +214,30 @@ describe('demo recurrence parity fixes', () => {
     expect(all.conflicts.map((c) => c.startAt)).toEqual(['2027-01-11T03:30:00.000Z', '2027-01-25T03:30:00.000Z']);
   });
 
+  test('a stored rule past the input caps still lists its clash, as the server does', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const cookie = await login(fetch, ALEX.email);
+    // Input takes COUNT up to 500, but a stored series may hold more, so the rule is raised to 501 behind the API.
+    const master = await createSeries(fetch, cookie, { ...timed('2027-01-04T10:00:00'), rrule: 'FREQ=WEEKLY;COUNT=500' });
+    store.calendar.events.get(master.id)!.rrule = 'FREQ=WEEKLY;COUNT=501';
+    // The 501st occurrence is 500 weeks after the first, a Monday at 10:00 in Jakarta (03:00 UTC, the same day).
+    const lastDay = new Date(Date.UTC(2027, 0, 4 + 500 * 7)).toISOString().slice(0, 10);
+    const otherCookie = await login(fetch, JORDAN.email);
+    expect((await call(fetch, otherCookie, 'POST', '/v1/calendar/events', { title: 'Year end review', roomId: ROOM_ID, ...timed(`${lastDay}T10:30:00`, 30) })).status).toBe(201);
+
+    const { isAllDay: _isAllDay, ...slot } = timed('2027-01-04T10:00:00');
+    const all = (await (
+      await call(fetch, cookie, 'POST', '/v1/calendar/rooms/availability', {
+        roomId: ROOM_ID,
+        ...slot,
+        excludeEventId: master.id,
+        editScope: 'all',
+      })
+    ).json()) as { conflicts: { startAt: string }[] };
+    expect(all.conflicts.map((c) => c.startAt)).toEqual([`${lastDay}T03:30:00.000Z`]);
+  });
+
   test('the room timeline pages a series one occurrence at a time without the event id in its cursor', async () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, { browserSession: false });
