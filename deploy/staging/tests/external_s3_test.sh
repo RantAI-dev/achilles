@@ -240,15 +240,15 @@ jq -e '
 secret_nowhere "$APP_SECRET"
 teardown
 
-install_setup "external install trims a trailing slash from the Egress endpoint"
+install_setup "external install refuses a trailing slash in ACHILLES_S3_ENDPOINT"
 external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
 grep -v '^ACHILLES_S3_ENDPOINT=' "$T/etc/staging.env" >"$T/etc/staging.env.tmp"
 mv "$T/etc/staging.env.tmp" "$T/etc/staging.env"
 printf 'ACHILLES_S3_ENDPOINT=%s/\n' "$R2_ENDPOINT" >>"$T/etc/staging.env"
 run install.sh
-expect_rc 0
-[ "$(jq -r .storage.s3.endpoint "$T/etc/egress.yaml")" = "$R2_ENDPOINT" ] \
-  || fail "egress.yaml endpoint kept its trailing slash: $(jq -r .storage.s3.endpoint "$T/etc/egress.yaml")"
+expect_rc_nonzero
+out_has "trailing slash"
+[ ! -e "$T/etc/egress.yaml" ] || fail "egress.yaml rendered although install refused the endpoint"
 teardown
 
 install_setup "external install defaults missing Egress S3 keys to the app key pair, once"
@@ -801,11 +801,19 @@ reconcile_stub() {
 #!/usr/bin/env bash
 printf '%s\n' "docker $*" >>"$FAKE_DIR/docker-argv"
 case " $* " in
+  *"service=livekit"*) [ -f "$FAKE_DIR/livekit-running" ] && echo fake-livekit ;;
+  *"State.Running"*) printf 'true healthy\n' ;;
   *" ps -q caddy "*) echo fake-caddy ;;
   *" ps -q server "*) echo fake-server ;;
   *" ps -q egress "*) echo fake-egress ;;
   *" inspect "*)
-    ep="${STUB_INSPECT_ENDPOINT:-}"
+    # Egress answers from egress.yaml (what the binary reads), the server from staging.env.
+    cid="${*: -1}"
+    ep=""
+    if [ "$cid" = "fake-egress" ] && [ -r "${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/egress.yaml" ]; then
+      ep="$(jq -r '.storage.s3.endpoint // ""' "${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/egress.yaml" 2>/dev/null)"
+    fi
+    if [ -z "$ep" ]; then ep="${STUB_INSPECT_ENDPOINT:-}"; fi
     if [ -z "$ep" ]; then
       ep="$(sed -n 's/^ACHILLES_S3_ENDPOINT=//p' "${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/staging.env" | head -n1)"
       ep="${ep:-http://seaweedfs:8333}"
@@ -831,6 +839,14 @@ run_reconcile() {
   PATH="$T/stubbin:$PATH" ACHILLES_PROBE_TIMEOUT_SECONDS=4 \
     bash "$BIN/deploy.sh" --reconcile >"$T/out" 2>&1
   echo $? >"$T/rc"
+}
+egress_env_lines() {
+  printf 'ACHILLES_EGRESS_S3_ACCESS_KEY_ID=%s\nACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=%s\n' \
+    "$APP_KEY_ID" "$APP_SECRET" >>"$T/etc/staging.env"
+}
+egress_yaml_fixture() { # $1 = endpoint the rendered egress.yaml carries
+  jq -n --arg ep "$1" --arg key "$APP_KEY_ID" \
+    '{storage: {s3: {endpoint: $ep, access_key: $key}}}' >"$T/etc/egress.yaml"
 }
 
 setup "switch to external and back: reconcile applies both modes, back restores the SeaweedFS profile"
@@ -872,10 +888,36 @@ teardown
 setup "reconcile recreates egress so rotated keys rendered into egress.yaml reload"
 reconcile_stub
 external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
+egress_env_lines
+egress_yaml_fixture "$R2_ENDPOINT"
 run_reconcile
 expect_rc 0
 argv_has "--force-recreate --no-deps egress"
-argv_has "ps -q egress"
+teardown
+
+setup "reconcile fails when egress.yaml still points at SeaweedFS, without printing values"
+reconcile_stub
+external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
+egress_env_lines
+egress_yaml_fixture "http://seaweedfs:8333"
+run_reconcile
+expect_rc_nonzero
+out_has "does not match staging.env"
+out_has "run install.sh"
+out_lacks "$APP_KEY_ID"
+out_lacks "$APP_SECRET"
+teardown
+
+setup "reconcile exits 75 and applies nothing while a media session is live"
+reconcile_stub
+external_env "ACHILLES_LIVEKIT_EGRESS_ENABLED=true"
+egress_env_lines
+egress_yaml_fixture "$R2_ENDPOINT"
+: >"$FAKE_DIR/livekit-running"
+run_reconcile
+expect_rc 75
+out_has "reconcile deferred"
+grep -qF "up -d" "$FAKE_DIR/docker-argv" && fail "deferred reconcile applied changes: $(cat "$FAKE_DIR/docker-argv")"
 teardown
 
 setup "timer tick at the deployed sha with today's local staging.env changes nothing"
