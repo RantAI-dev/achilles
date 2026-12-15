@@ -121,7 +121,9 @@ contract_after=rust
 
 # The wasm/ workspace wraps shared crates (first achilles-doc-codec) for the browser; its output is
 # committed under apps/web/src/generated/ and scripts/gen-wasm.sh --check fails when it is stale.
-wasm_paths='^wasm/|^crates/achilles-doc-codec/|^apps/web/src/generated/|^scripts/gen-wasm\.sh$|^rust-toolchain\.toml$'
+# The root Cargo.toml is in the list because the wrapped crates take their dependency versions and
+# features from it.
+wasm_paths='^wasm/|^Cargo\.toml$|^crates/achilles-doc-codec/|^apps/web/src/generated/|^scripts/gen-wasm\.sh$|^rust-toolchain\.toml$'
 # The wasm workspace builds into its own directory, the one scripts/gen-wasm.sh also uses, so its
 # artifacts never mix with the root workspace's.
 wasm_target() { if [ -n "${CARGO_TARGET_DIR:-}" ]; then echo "$CARGO_TARGET_DIR/wasm"; else echo "$PWD/wasm/target"; fi; }
