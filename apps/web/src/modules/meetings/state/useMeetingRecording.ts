@@ -14,6 +14,7 @@ import {
   getEffectiveActiveRecording,
   getLatestUnexpectedRecordingEnd,
   getRecordingStateVersion,
+  nextRecordingClockSeq,
   recordRecordingChange,
   subscribeRecordingState,
   type EffectiveActiveRecording,
@@ -53,7 +54,7 @@ export function useMeetingRecording({
   const onUnexpectedEndRef = useRef(onUnexpectedEnd);
   onUnexpectedEndRef.current = onUnexpectedEnd;
 
-  const livekitStartedAtRef = useRef<{ key: string; startedAt: string } | null>(null);
+  const livekitStartedAtRef = useRef<{ key: string; startedAt: string; atMs: number; seq: number } | null>(null);
   const notifiedUnexpectedRef = useRef<Set<string>>(new Set());
   const propDetailRef = useRef<PropDetailTracker<MeetingDetail>>({
     key: '',
@@ -66,9 +67,14 @@ export function useMeetingRecording({
 
   if (livekitRecording && meetingKey) {
     if (livekitStartedAtRef.current?.key !== meetingKey) {
+      // Stamp the rise on the shared recording clock so reconcile can tell a server
+      // answer received after the rise from one the flag simply lagged behind.
+      const atMs = Date.now();
       livekitStartedAtRef.current = {
         key: meetingKey,
-        startedAt: new Date().toISOString(),
+        startedAt: new Date(atMs).toISOString(),
+        atMs,
+        seq: nextRecordingClockSeq(),
       };
     }
   } else {
@@ -86,7 +92,10 @@ export function useMeetingRecording({
     sessionEpoch,
     livekitRecording,
     livekitStartedAtRef.current?.startedAt ?? null,
-    detailFetched
+    detailFetched,
+    livekitStartedAtRef.current
+      ? { atMs: livekitStartedAtRef.current.atMs, seq: livekitStartedAtRef.current.seq }
+      : null
   );
 
   const unexpectedEntry =
