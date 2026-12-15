@@ -602,8 +602,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   client reads recording state from the meeting payload, realtime events, and LiveKit's room recording
   flag. Start, stop, and delete are audited.
 - **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
-  `activeRecording` on meeting and join responses; events `meeting.recording_changed` and
-  `meeting.recording_ready`. Off by default unless `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+  `activeRecording` on meeting and join responses; events `meeting.recording_changed`,
+  `meeting.recording_ready` and `meeting.recording_deleted`. The deleted event carries `meetingId` and
+  `recordingId` and goes to the session readers, the same people who can list the recording. Off by
+  default unless `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
 - **Web.** Record button for the host (under "More" on small screens), recordings in a side panel and on
   the ended meeting view, player in a dialog, and `processing` / `failed` states. The demo door plays
   a small bundled sample video.
