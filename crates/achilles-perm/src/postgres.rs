@@ -200,7 +200,11 @@ const LIST_RECURSIVE_SQL: &str = "WITH RECURSIVE held(object_type, object_id, re
     ORDER BY object_id";
 
 /// Shallow recursive `list_objects`: like [`LIST_RECURSIVE_SQL`] except a `parent` step never
-/// leaves a node of the listed type (`$2`).
+/// leaves a node of the listed type (`$2`). The seed keeps only rows that can reach the listed
+/// type: a node of that type, a node with an inherited relation (the only relation a `parent`
+/// step propagates), or a collection node (`org`, `team`, `group`) whose usersets expand toward
+/// it. Without the seed filter the walk emits every direct tuple of the subject (the A17 fixture
+/// gives the member 1,000 owned assets), so the bound the shallow query exists for cannot hold.
 /// Parameters: `$1..$5` as above, `$6=inherited_relations, $7=max_depth`.
 #[doc(hidden)]
 pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, object_id, relation, depth) AS (\
@@ -210,6 +214,8 @@ pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, o
           AND t.subject_type = $4 \
           AND t.subject_id = $5 \
           AND t.subject_relation IS NULL \
+          AND (t.object_type = $2 OR t.relation = ANY($6) \
+               OR t.object_type IN ('org', 'team', 'group')) \
         UNION \
         SELECT next.object_type, next.object_id, next.relation, h.depth + 1 \
         FROM held h \
@@ -343,6 +349,55 @@ impl PermissionService for PgPermissionService {
                     }
                 }
                 ReadPath::Recursive => sqlx::query_scalar(LIST_RECURSIVE_SQL)
+                    .bind(org.as_uuid())
+                    .bind(object_type.as_str())
+                    .bind(relation.as_str())
+                    .bind(subject.kind().as_str())
+                    .bind(subject.id())
+                    .bind(policy::INHERITED_RELATIONS)
+                    .bind(policy::MAX_DEPTH_I32)
+                    .fetch_all(&self.pool)
+                    .await
+                    .map_err(|err| PermError::Storage(err.to_string())),
+            }
+        })
+    }
+
+    fn list_objects_shallow<'a>(
+        &'a self,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object_type: &'a ObjectType,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
+        Box::pin(async move {
+            match policy::read_path(subject, object_type) {
+                ReadPath::Deny => Ok(Vec::new()),
+                ReadPath::DirectAndParent => {
+                    if !policy::is_inherited(relation) {
+                        sqlx::query_scalar(LIST_DIRECT_SQL)
+                            .bind(org.as_uuid())
+                            .bind(object_type.as_str())
+                            .bind(relation.as_str())
+                            .bind(subject.kind().as_str())
+                            .bind(subject.id())
+                            .fetch_all(&self.pool)
+                            .await
+                            .map_err(|err| PermError::Storage(err.to_string()))
+                    } else {
+                        sqlx::query_scalar(LIST_GUEST_PARENT_SHALLOW_SQL)
+                            .bind(org.as_uuid())
+                            .bind(object_type.as_str())
+                            .bind(relation.as_str())
+                            .bind(subject.kind().as_str())
+                            .bind(subject.id())
+                            .bind(policy::MAX_DEPTH_I32)
+                            .fetch_all(&self.pool)
+                            .await
+                            .map_err(|err| PermError::Storage(err.to_string()))
+                    }
+                }
+                ReadPath::Recursive => sqlx::query_scalar(LIST_RECURSIVE_SHALLOW_SQL)
                     .bind(org.as_uuid())
                     .bind(object_type.as_str())
                     .bind(relation.as_str())
