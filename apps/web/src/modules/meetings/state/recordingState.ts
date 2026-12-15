@@ -309,6 +309,8 @@ export function markDetailFetchSucceeded(epoch: number, meetingId: string): void
     key,
     started ? { ...started, fromFetchStart: true } : { atMs: Date.now(), seq: nextRecordingClockSeq() }
   );
+  // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
+  notify();
 }
 
 export function markDetailSetData(epoch: number, meetingId: string): void {
@@ -388,7 +390,7 @@ export function reconcileActiveRecording({
     // can report recording, so a server answer newer than the rise with no active
     // recording is conclusive: suppress the fallback. No rose stamp (the consent
     // callers) keeps today's behaviour.
-    // Accepted: a terminal entry before the rise leaves REC on until the next poll (~5 s); a lost second starting frame in one flag period can hide REC until the next poll.
+    // Accepted: a terminal entry before the rise leaves REC on until the next poll (about 5 s); a lost second starting frame in one flag period can hide REC until the next poll.
     const serverSpokeAfterRose =
       (wsEntry != null &&
         !isActiveRecordingStatus(wsEntry.status) &&
