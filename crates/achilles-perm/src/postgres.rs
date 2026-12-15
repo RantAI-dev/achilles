@@ -131,6 +131,37 @@ const LIST_GUEST_PARENT_SQL: &str = "WITH RECURSIVE held(object_type, object_id,
     WHERE object_type = $2 \
     ORDER BY object_id";
 
+/// Shallow guest `parent`-only `list_objects`: like [`LIST_GUEST_PARENT_SQL`] except a `parent`
+/// step never leaves a node of the listed type (`$2`).
+/// Parameters: `$1..$5` as above, `$6=max_depth`.
+#[doc(hidden)]
+pub const LIST_GUEST_PARENT_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, object_id, depth) AS (\
+        SELECT t.object_type, t.object_id, 0 \
+        FROM permission_tuples t \
+        WHERE t.org_id = $1 \
+          AND t.relation = $3 \
+          AND t.subject_type = $4 \
+          AND t.subject_id = $5 \
+          AND t.subject_relation IS NULL \
+          AND t.object_type NOT IN ('org', 'team', 'group') \
+        UNION \
+        SELECT t.object_type, t.object_id, h.depth + 1 \
+        FROM held h \
+        JOIN permission_tuples t \
+          ON t.org_id = $1 \
+         AND t.subject_type = h.object_type \
+         AND t.subject_id = h.object_id \
+         AND t.relation = 'parent' \
+         AND h.object_type <> $2 \
+         AND t.subject_relation IS NULL \
+         AND t.object_type NOT IN ('org', 'team', 'group') \
+        WHERE h.depth < $6\
+    ) \
+    SELECT DISTINCT object_id \
+    FROM held \
+    WHERE object_type = $2 \
+    ORDER BY object_id";
+
 /// Recursive `list_objects` over usersets and `parent` edges (for `INHERITED_RELATIONS`) up to
 /// `max_depth`.
 /// Parameters: `$1..$5` as above, `$6=inherited_relations, $7=max_depth`.
@@ -160,6 +191,45 @@ const LIST_RECURSIVE_SQL: &str = "WITH RECURSIVE held(object_type, object_id, re
               AND t.subject_id = h.object_id \
               AND t.subject_relation IS NULL \
               AND t.relation = 'parent'\
+        ) next \
+        WHERE h.depth < $7\
+    ) \
+    SELECT DISTINCT object_id \
+    FROM held \
+    WHERE object_type = $2 AND relation = $3 \
+    ORDER BY object_id";
+
+/// Shallow recursive `list_objects`: like [`LIST_RECURSIVE_SQL`] except a `parent` step never
+/// leaves a node of the listed type (`$2`).
+/// Parameters: `$1..$5` as above, `$6=inherited_relations, $7=max_depth`.
+#[doc(hidden)]
+pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, object_id, relation, depth) AS (\
+        SELECT t.object_type, t.object_id, t.relation, 0 \
+        FROM permission_tuples t \
+        WHERE t.org_id = $1 \
+          AND t.subject_type = $4 \
+          AND t.subject_id = $5 \
+          AND t.subject_relation IS NULL \
+        UNION \
+        SELECT next.object_type, next.object_id, next.relation, h.depth + 1 \
+        FROM held h \
+        CROSS JOIN LATERAL (\
+            SELECT t.object_type, t.object_id, t.relation \
+            FROM permission_tuples t \
+            WHERE t.org_id = $1 \
+              AND t.subject_type = h.object_type \
+              AND t.subject_id = h.object_id \
+              AND t.subject_relation = h.relation \
+            UNION ALL \
+            SELECT t.object_type, t.object_id, h.relation \
+            FROM permission_tuples t \
+            WHERE h.relation = ANY($6) \
+              AND t.org_id = $1 \
+              AND t.subject_type = h.object_type \
+              AND t.subject_id = h.object_id \
+              AND t.subject_relation IS NULL \
+              AND t.relation = 'parent' \
+              AND h.object_type <> $2\
         ) next \
         WHERE h.depth < $7\
     ) \

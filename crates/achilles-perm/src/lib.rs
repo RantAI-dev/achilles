@@ -20,6 +20,8 @@ mod writer;
 pub use error::PermError;
 pub use memory::MemoryPermissionService;
 pub use postgres::PgPermissionService;
+#[doc(hidden)]
+pub use postgres::{LIST_GUEST_PARENT_SHALLOW_SQL, LIST_RECURSIVE_SHALLOW_SQL};
 pub use service::{BoxFuture, PermissionService, require};
 pub use types::{
     ObjectRef, ObjectType, OrgId, Relation, Subject, SubjectType, Tuple, TupleSubject, Userset,

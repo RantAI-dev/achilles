@@ -31,6 +31,19 @@ pub trait PermissionService: Send + Sync {
         relation: &'a Relation,
         object_type: &'a ObjectType,
     ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>>;
+
+    /// Like `list_objects`, except a `parent` step never leaves a node of `object_type`. Equal to
+    /// `list_objects` when objects of that type never have a `parent` child of the same type, which
+    /// holds for Spaces (flat).
+    fn list_objects_shallow<'a>(
+        &'a self,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object_type: &'a ObjectType,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
+        self.list_objects(org, subject, relation, object_type)
+    }
 }
 
 /// `Ok(())` only when `check` is true; `Err(PermError::Denied)` when it is false, and the store's
