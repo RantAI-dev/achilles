@@ -6,6 +6,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::access::{find_readable_recording, list_readable_recordings};
+use super::events::emit_recording_deleted;
 use super::service::RecordingService;
 use super::transitions::lock_recording_for_meeting;
 use super::types::{MeetingRecording, RecordingStatus};
@@ -250,6 +251,15 @@ impl RecordingService {
                     "sessionNumber": row.session_number,
                 }),
             },
+        )
+        .await?;
+
+        emit_recording_deleted(
+            &mut tx,
+            org_id,
+            meeting_id,
+            recording_id,
+            row.session_number,
         )
         .await?;
 

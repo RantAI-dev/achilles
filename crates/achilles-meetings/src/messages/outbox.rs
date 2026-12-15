@@ -93,6 +93,9 @@ async fn meeting_deliveries(
         "meeting.recording_ready" => {
             crate::recordings::events::deliver_recording_ready(conn, row).await
         }
+        "meeting.recording_deleted" => {
+            crate::recordings::events::deliver_recording_deleted(conn, row).await
+        }
         _ => Err(OutboxError::Handler(format!(
             "unsupported event type: {}",
             row.event_type

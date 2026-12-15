@@ -126,6 +126,30 @@ export function publishMeetingRecordingReady(
   }
 }
 
+/**
+ * `meeting.recording_deleted` only to participants who may read the recording's session now, the
+ * same audience as `meeting.recording_ready`. The frame carries the two ids and no recording body.
+ */
+export function publishMeetingRecordingDeleted(
+  store: DemoStore,
+  meeting: MeetingRecord,
+  recording: MeetingRecordingRecord
+): void {
+  const eventId = randomUuid();
+  const occurredAt = store.nowIso();
+  const data = { meetingId: meeting.id, recordingId: recording.id };
+  for (const p of meeting.participants) {
+    if (!canReadMeetingSession(store, meeting, p, recording.sessionNumber)) continue;
+    store.eventBus.publishToUser(p.orgId, p.userId, {
+      id: eventId,
+      type: 'meeting.recording_deleted',
+      occurredAt,
+      tenantId: p.orgId,
+      data,
+    });
+  }
+}
+
 /** `meeting.message_created` to every participant who may read `message.sessionNumber` at delivery. */
 export function publishMeetingMessageCreated(
   store: DemoStore,
