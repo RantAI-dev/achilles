@@ -119,6 +119,20 @@ contract_late() { scripts/contract.sh --phase suite; }
 # whose lock makes cargo run one at a time anyway, so this costs little wall clock.
 contract_after=rust
 
+# The wasm/ workspace wraps shared crates (first achilles-doc-codec) for the browser; its output is
+# committed under apps/web/src/generated/ and scripts/gen-wasm.sh --check fails when it is stale.
+wasm_paths='^wasm/|^crates/achilles-doc-codec/|^apps/web/src/generated/|^scripts/gen-wasm\.sh$|^rust-toolchain\.toml$'
+# The wasm workspace builds into its own directory, the one scripts/gen-wasm.sh also uses, so its
+# artifacts never mix with the root workspace's.
+wasm_target() { if [ -n "${CARGO_TARGET_DIR:-}" ]; then echo "$CARGO_TARGET_DIR/wasm"; else echo "$PWD/wasm/target"; fi; }
+wasm_full() {
+  CARGO_TARGET_DIR="$(wasm_target)" cargo fmt --manifest-path wasm/Cargo.toml --all --check && \
+    CARGO_TARGET_DIR="$(wasm_target)" cargo clippy --locked --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings && \
+    CARGO_TARGET_DIR="$(wasm_target)" cargo test --locked --manifest-path wasm/Cargo.toml && \
+    scripts/gen-wasm.sh --check
+}
+wasm_fast() { cargo fmt --manifest-path wasm/Cargo.toml --all --check; }
+
 # deploy/ holds the staging stack, its shell tests and the local S3 setup. Its tests run against fake
 # docker, git and curl, so they need no daemon. Compose files are only parsed, with placeholder values
 # for the variables that stop `docker compose config` (the staging stack names them with :?).
@@ -155,7 +169,7 @@ deploy_full() {
 }
 deploy_fast() { echo "check: deploy skipped (staged mode)"; }
 
-PARTS=(web rust contract deploy)
+PARTS=(web rust contract deploy wasm)
 
 # A changed file here can affect every part, so --changed runs all of them.
 ALL_PATHS='^scripts/|^\.github/|^\.agents/|^\.githooks/|^\.env\.example$|(^|/)Dockerfile|^compose|^migrations/'
@@ -250,7 +264,7 @@ trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 # checkout rebuilds the crates that read CARGO_MANIFEST_DIR (scripts/lib/target-dir.sh). Two gates
 # in one target directory overwrite each other's achilles-server binary while tests run it.
 gate_lock=""
-if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract)\  ]]; then
+if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract|wasm)\  ]]; then
   # shellcheck source=scripts/lib/target-dir.sh
   . scripts/lib/target-dir.sh
   target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
