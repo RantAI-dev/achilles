@@ -1229,8 +1229,8 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
     );
     let blob_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, status, storage_key, expires_at, uploaded_at) \
-         VALUES ($1, $2, $3, 4096, 'video/mp4', 'recording.mp4', 'ready', $4, now() + interval '1 day', now())",
+        "INSERT INTO blobs (id, org_id, sha256, size, content_type, detected_type, filename, status, storage_key, expires_at, uploaded_at) \
+         VALUES ($1, $2, $3, 4096, 'video/mp4', 'video/mp4', 'recording.mp4', 'ready', $4, now() + interval '1 day', now())",
     )
     .bind(blob_id)
     .bind(org_id)
