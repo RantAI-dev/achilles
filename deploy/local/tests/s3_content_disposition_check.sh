@@ -4,9 +4,10 @@
 # Starts a real SeaweedFS (image and arguments from docker-compose.yml) and a real Caddy (the
 # image pinned in deploy/staging/compose.yaml, running the global block plus the S3 site block
 # extracted from the real Caddyfile), uploads objects, and checks presigned-URL downloads through
-# Caddy. Every 200 below also proves Caddy forwarded path, query and Host unchanged, because the
-# SigV4 signature covers all three. Needs docker, curl and python3. Not named *_test.sh: the gate
-# runs those without a Docker daemon, and this check needs one.
+# Caddy, including the content-type, cache-control and security-header rewrites and a raw
+# multipart object. Every 200 below also proves Caddy forwarded path, query and Host unchanged,
+# because the SigV4 signature covers all three. Needs docker, curl and python3. Not named
+# *_test.sh: the gate runs those without a Docker daemon, and this check needs one.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -115,6 +116,29 @@ hdr_has() {
   grep -qiF -- "$2" <<<"$lines"
 }
 
+expect_cache_private() {
+  hdr_value "Cache-Control"
+  expect_eq "Cache-Control count" "1" "$hdr_count"
+  expect_eq "Cache-Control" "private, no-store" "$hdr_first"
+}
+
+expect_no_cache_private() {
+  local cc_lines
+  cc_lines="$(grep -i '^Cache-Control:' "$hdr_file" || true)"
+  if grep -qiF -- "private, no-store" <<<"$cc_lines"; then
+    problems="${problems:+$problems; }Cache-Control is private, no-store"
+  fi
+}
+
+expect_security_headers() {
+  hdr_value "X-Content-Type-Options"
+  expect_eq "X-Content-Type-Options count" "1" "$hdr_count"
+  expect_eq "X-Content-Type-Options" "nosniff" "$hdr_first"
+  hdr_value "Referrer-Policy"
+  expect_eq "Referrer-Policy count" "1" "$hdr_count"
+  expect_eq "Referrer-Policy" "no-referrer" "$hdr_first"
+}
+
 auth_config() {
   printf 'user = "%s:%s"\n' "$access_key" "$secret_key"
 }
@@ -137,11 +161,11 @@ grep -qF '"server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json",
 extract_s3_block() {
   awk '
     BEGIN { depth = 0; printing = 0; found = 0 }
-    /^https:\/\/\{\$ACHILLES_STAGING_HOST\}:8444 \{/ { printing = 1; found = 1 }
+    /^https:\/\/[{]\$ACHILLES_STAGING_HOST[}]:8444 [{]/ { printing = 1; found = 1 }
     printing {
       print
-      opens = gsub(/\{/, "{")
-      closes = gsub(/\}/, "}")
+      opens = gsub(/[{]/, "{")
+      closes = gsub(/[}]/, "}")
       depth += opens - closes
       if (depth == 0) exit
     }
@@ -149,7 +173,7 @@ extract_s3_block() {
   ' "$caddyfile_src"
 }
 extract_global_block() {
-  awk '/^\{$/ { printing = 1 } printing { print } printing && /^\}$/ { exit }' "$caddyfile_src"
+  awk '/^[{]$/ { printing = 1 } printing { print } printing && /^[}]$/ { exit }' "$caddyfile_src"
 }
 caddyfile_test="$tmpdir/Caddyfile.check"
 {
@@ -287,16 +311,45 @@ upload() {
 upload "$payload_file" "check/obj.mp4"
 upload "$big_file" "check/big.mp4"
 
+# Typed upload with known upstream headers, for the content-type rewrite cases below.
+upload_typed() {
+  local src="$1" key="$2" ctype="$3" cdisp="$4" status
+  status="$(auth_config | curl -sS -K - --aws-sigv4 "aws:amz:$s3_region:s3" \
+    -X PUT --data-binary @"$src" -H "Content-Type: $ctype" -H "Content-Disposition: $cdisp" \
+    -o /dev/null -w '%{http_code}' "$sw_base/$bucket/$key")"
+  [ "$status" = "200" ] || die "upload of $key failed with HTTP $status"
+}
+upload_typed "$payload_file" "check/typed.mp4" "video/mp4" 'inline; filename="typed.mp4"'
+
 # Expected disposition strings, as content_disposition_for builds them (see its unit test).
 fancy_attachment="attachment; filename=\"Q4 _Board_ r_sum_ _1_.mp4\"; filename*=UTF-8''Q4%20%22Board%22%20r%C3%A9sum%C3%A9%20%281%29.mp4"
 fancy_inline="inline; filename=\"Q4 _Board_ r_sum_ _1_.mp4\"; filename*=UTF-8''Q4%20%22Board%22%20r%C3%A9sum%C3%A9%20%281%29.mp4"
 simple_attachment="attachment; filename=\"a b.mp4\"; filename*=UTF-8''a%20b.mp4"
 upstream_obj_cd="inline; filename=\"obj.mp4\""
 obj_path="/$bucket/check/obj.mp4"
+typed_path="/$bucket/check/typed.mp4"
+upstream_typed_cd='inline; filename="typed.mp4"'
 
 fetch_url() {
   curl -sk -D "$hdr_file" -o "$body_file" -w '%{http_code}' "$1"
 }
+
+# Premise of the edge rewrite: SeaweedFS answers its stored type and disposition and ignores the
+# signed overrides. If it ever honours them, this fails and the rewrite and docs need a review.
+presign_sw() {
+  local method="$1" path="$2"
+  shift 2
+  python3 "$tmpdir/presign.py" "$method" "127.0.0.1:$sw_port" "$path" "$@"
+}
+sw_url="$(presign_sw GET "$typed_path" "response-content-disposition=$simple_attachment" "response-content-type=image/png")"
+sw_url="${sw_url/https:/http:}"
+status="$(curl -s -D "$hdr_file" -o /dev/null -w '%{http_code}' "$sw_url")"
+hdr_value "Content-Type"
+expect_eq "SeaweedFS status" "200" "$status"
+expect_eq "SeaweedFS Content-Type" "video/mp4" "$hdr_first"
+hdr_value "Content-Disposition"
+expect_eq "SeaweedFS Content-Disposition" "$upstream_typed_cd" "$hdr_first"
+finish_check "SeaweedFS 3.97 ignores the signed content type and disposition overrides"
 
 url="$(presign GET "$obj_path" "response-content-disposition=$fancy_attachment")"
 status="$(fetch_url "$url")"
@@ -305,6 +358,8 @@ expect_eq "status" "200" "$status"
 expect_eq "Content-Disposition count" "1" "$hdr_count"
 expect_eq "Content-Disposition" "$fancy_attachment" "$hdr_first"
 cmp -s "$body_file" "$payload_file" || problems="${problems:+$problems; }body differs from upload"
+expect_cache_private
+expect_security_headers
 finish_check "attachment with quotes, spaces and non-ASCII filename"
 
 url="$(presign GET "$obj_path" "response-content-disposition=$fancy_inline")"
@@ -333,6 +388,8 @@ hdr_value "Content-Range"
 expect_eq "Content-Range" "bytes 10-19/30" "$hdr_first"
 dd if="$payload_file" of="$tmpdir/slice.bin" bs=1 skip=10 count=10 status=none 2>/dev/null
 cmp -s "$body_file" "$tmpdir/slice.bin" || problems="${problems:+$problems; }range body differs from payload slice"
+expect_cache_private
+expect_security_headers
 finish_check "range request streams 206 with Content-Range"
 
 url="$(presign HEAD "$obj_path" "response-content-disposition=$fancy_attachment")"
@@ -344,6 +401,7 @@ hdr_value "ETag"
 obj_etag="$hdr_first"
 hdr_value "Content-Length"
 expect_eq "Content-Length" "30" "$hdr_first"
+expect_cache_private
 finish_check "HEAD carries the disposition and length"
 
 url="$(presign GET "$obj_path" "response-content-disposition=$simple_attachment")"
@@ -374,6 +432,8 @@ status="$(fetch_url "$tampered")"
 hdr_value "Content-Disposition"
 expect_eq "status" "403" "$status"
 expect_eq "Content-Disposition count" "0" "$hdr_count"
+expect_no_cache_private
+expect_security_headers
 finish_check "tampered signature is 403 without the header"
 
 url="$(presign GET "/$bucket/check/missing.mp4" "response-content-disposition=$simple_attachment")"
@@ -381,6 +441,8 @@ status="$(fetch_url "$url")"
 hdr_value "Content-Disposition"
 expect_eq "status" "404" "$status"
 expect_eq "Content-Disposition count" "0" "$hdr_count"
+expect_no_cache_private
+expect_security_headers
 finish_check "missing object is 404 without the header"
 
 url="$(presign GET "$obj_path")"
@@ -388,6 +450,8 @@ status="$(fetch_url "$url")"
 hdr_value "Content-Disposition"
 expect_eq "status" "200" "$status"
 expect_eq "Content-Disposition" "$upstream_obj_cd" "$hdr_first"
+expect_cache_private
+expect_security_headers
 finish_check "no disposition value keeps the upstream header"
 
 evil=$'attachment; filename="a\r\nInjected: x.mp4"; filename*=UTF-8\'\'a.mp4'
@@ -423,6 +487,8 @@ status="$(curl -sk -X PUT --data-binary @"$payload_file" -D "$hdr_file" -o "$bod
 hdr_value "Content-Disposition"
 expect_eq "status" "200" "$status"
 expect_eq "Content-Disposition count" "0" "$hdr_count"
+expect_no_cache_private
+expect_security_headers
 finish_check "PUT gets no added header"
 
 status="$(curl -sk -X OPTIONS -D "$hdr_file" -o /dev/null -w '%{http_code}' \
@@ -439,7 +505,128 @@ for exposed in ETag Accept-Ranges Content-Range Content-Length; do
   hdr_has "Access-Control-Expose-Headers" "$exposed" \
     || problems="${problems:+$problems; }Access-Control-Expose-Headers lacks $exposed"
 done
+expect_no_cache_private
+expect_security_headers
 finish_check "CORS preflight allows range and exposes range headers"
+
+url="$(presign GET "$typed_path" "response-content-disposition=$simple_attachment" "response-content-type=image/png")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition count" "1" "$hdr_count"
+expect_eq "Content-Disposition" "$simple_attachment" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type count" "1" "$hdr_count"
+expect_eq "Content-Type" "image/png" "$hdr_first"
+expect_cache_private
+expect_security_headers
+cmp -s "$body_file" "$payload_file" || problems="${problems:+$problems; }body differs from upload"
+finish_check "allowlisted content type and disposition rewrite together"
+
+url="$(presign GET "$typed_path" "response-content-disposition=$simple_attachment")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition" "$simple_attachment" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type" "video/mp4" "$hdr_first"
+expect_cache_private
+finish_check "disposition rewrite leaves the upstream content type"
+
+url="$(presign GET "$typed_path" "response-content-type=image/png")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition" "$upstream_typed_cd" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type" "image/png" "$hdr_first"
+expect_cache_private
+finish_check "content type rewrite leaves the upstream disposition"
+
+url="$(presign GET "$typed_path" "response-content-disposition=$simple_attachment" "response-content-type=text/html")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition" "$simple_attachment" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type" "video/mp4" "$hdr_first"
+expect_cache_private
+finish_check "non-allowlisted content type is not applied"
+
+url="$(presign GET "$typed_path" "response-content-disposition=$simple_attachment" "response-content-type=image/png" "response-content-type=image/png")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition" "$simple_attachment" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type" "video/mp4" "$hdr_first"
+finish_check "repeated content type is rejected, disposition still rewrites"
+
+url="$(presign GET "$typed_path" "response-content-disposition=$simple_attachment" "response-content-disposition=$simple_attachment" "response-content-type=image/png")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition" "$upstream_typed_cd" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type" "image/png" "$hdr_first"
+finish_check "repeated disposition is rejected, content type still rewrites"
+
+# Raw S3 multipart object, signed by this script with header auth direct to SeaweedFS (like the
+# single PUTs above); the assertions below read it back through Caddy like every other case.
+multi_key="check/multi.mp4"
+multi_path="/$bucket/$multi_key"
+create_out="$(auth_config | curl -sS -K - --aws-sigv4 "aws:amz:$s3_region:s3" -X POST \
+  -H "Content-Type: video/mp4" -H 'Content-Disposition: inline; filename="multi.mp4"' \
+  "$sw_base/$bucket/$multi_key?uploads")" || die "CreateMultipartUpload failed"
+upload_id="$(printf '%s' "$create_out" | sed -n 's/.*<UploadId>\([^<]*\)<\/UploadId>.*/\1/p')"
+[ -n "$upload_id" ] || die "CreateMultipartUpload gave no UploadId: $create_out"
+# S3 requires every part but the last to be at least 5 MiB, so part 1 is exactly 5 MiB.
+part1_file="$tmpdir/part1.bin"
+python3 -c 'import sys; sys.stdout.buffer.write(bytes(range(256)) * 20480)' >"$part1_file"
+part_etag() {
+  local n="$1" src="$2" etag status
+  status="$(auth_config | curl -sS -K - --aws-sigv4 "aws:amz:$s3_region:s3" -X PUT \
+    --data-binary @"$src" -D "$hdr_file" -o /dev/null -w '%{http_code}' \
+    "$sw_base/$bucket/$multi_key?partNumber=$n&uploadId=$upload_id")"
+  [ "$status" = "200" ] || die "UploadPart $n failed with HTTP $status"
+  hdr_value "ETag"
+  etag="$hdr_first"
+  [ -n "$etag" ] || die "UploadPart $n gave no ETag"
+  printf '%s' "$etag"
+}
+etag1="$(part_etag 1 "$part1_file")"
+etag2="$(part_etag 2 "$payload_file")"
+printf '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>%s</ETag></Part><Part><PartNumber>2</PartNumber><ETag>%s</ETag></Part></CompleteMultipartUpload>' "$etag1" "$etag2" >"$tmpdir/complete.xml"
+complete_out="$(auth_config | curl -sS -K - --aws-sigv4 "aws:amz:$s3_region:s3" -X POST \
+  --data-binary @"$tmpdir/complete.xml" -H "Content-Type: application/xml" \
+  "$sw_base/$bucket/$multi_key?uploadId=$upload_id")" || die "CompleteMultipartUpload failed"
+grep -q '<Error>' <<<"$complete_out" && die "CompleteMultipartUpload answered an error: $complete_out"
+grep -q '<CompleteMultipartUploadResult' <<<"$complete_out" || die "CompleteMultipartUpload gave no result: $complete_out"
+cat "$part1_file" "$payload_file" >"$tmpdir/multi-expected.bin"
+
+url="$(presign GET "$multi_path" "response-content-disposition=$fancy_attachment" "response-content-type=image/png")"
+status="$(fetch_url "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition count" "1" "$hdr_count"
+expect_eq "Content-Disposition" "$fancy_attachment" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type count" "1" "$hdr_count"
+expect_eq "Content-Type" "image/png" "$hdr_first"
+expect_cache_private
+expect_security_headers
+cmp -s "$body_file" "$tmpdir/multi-expected.bin" || problems="${problems:+$problems; }multipart body differs from its parts"
+finish_check "multipart object rewrites disposition and content type through Caddy"
+
+url="$(presign HEAD "$multi_path" "response-content-disposition=$simple_attachment")"
+status="$(curl -sk --head -D "$hdr_file" -o /dev/null -w '%{http_code}' "$url")"
+hdr_value "Content-Disposition"
+expect_eq "status" "200" "$status"
+expect_eq "Content-Disposition" "$simple_attachment" "$hdr_first"
+hdr_value "Content-Type"
+expect_eq "Content-Type" "video/mp4" "$hdr_first"
+expect_cache_private
+finish_check "multipart HEAD keeps upstream type with rewritten disposition"
 
 # Error log case: with SeaweedFS stopped, Caddy answers 502 and http.log.error writes the
 # request URI. The signature and credential query values must not reach the log, while the

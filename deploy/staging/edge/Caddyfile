@@ -53,46 +53,110 @@ https://{$ACHILLES_STAGING_HOST}:8443 {
 
 # S3 public origin: the request goes to SeaweedFS unchanged (path, query and Host), so SigV4
 # presigned URLs verify there. SeaweedFS 3.97 ignores the signed response-content-disposition
-# query value and answers with its own Content-Disposition, so for a GET or HEAD whose decoded
-# value matches the shape below, the answer's header is set from that value, but only on a 200
-# or 206 object answer. The pattern checks the shape only: the ASCII name and the encoded name
-# are separate groups, so a value whose names differ passes here although the server
-# (content_disposition_for in achilles-blobs) never signs it. No quote, semicolon or control
-# character can pass the pattern, and a 200 still needs the server's signature. The upstream
-# header is deleted in header_down so the copied answer carries one disposition; other answers
-# keep the upstream header (restored from rp.header) or none. Access logs stay off here because
-# presigned URLs carry credentials in query strings; the error log writes the request URI
-# through the filtered default logger (global log block), without the signature or credential.
+# and response-content-type query values, so on GET and HEAD answers Caddy sets Content-Disposition
+# and Content-Type from those values, each on its own, and sets Cache-Control to private, no-store
+# on 200 and 206 answers. A value counts only when its parameter appears once in the raw query
+# (the repeated-name check in each matcher) and has the shape the server signs (disposition) or
+# is in the preview allowlist (content type). An absent, repeated or invalid value leaves that
+# header as SeaweedFS sent it. Each matcher tests one condition: on Caddy 2.11.9 a vars_regexp
+# with two keys did not require both to match (checked with a probe), so the two checks are
+# nested handle blocks. header_down removes SeaweedFS's copy of each header a block rewrites,
+# because a header directive in handle_response appends to a value already present (checked with
+# a probe). On answers other than 200 and 206, copy_response_headers restores exactly the headers
+# that block removed, so error answers keep SeaweedFS's own values. Cache-Control is never
+# removed, and SeaweedFS sends none on objects. The site-level header directives add nosniff and
+# Referrer-Policy to every answer, including errors and the OPTIONS preflight, whose caching stays
+# as SeaweedFS sends it (PUT and the other methods pass through the plain proxy). The disposition
+# pattern checks shape only: the ASCII name and the encoded name are separate groups, so a value
+# whose names differ passes here although the server (content_disposition_for in achilles-blobs)
+# never signs it. No quote, semicolon or control character can pass the pattern, and a 200 still
+# needs the server's signature. Access logs stay off here because presigned URLs carry
+# credentials in query strings; the error log writes the request URI through the filtered
+# default logger (global log block), without the signature or credential.
 https://{$ACHILLES_STAGING_HOST}:8444 {
 	tls internal
+	header X-Content-Type-Options nosniff
+	header Referrer-Policy no-referrer
 
-	@s3_disposition {
+	@s3_cd_ok {
 		method GET HEAD
 		vars_regexp {http.request.uri.query.response-content-disposition} "^(inline|attachment); filename=\"[A-Za-z0-9._ -]+\"; filename[*]=UTF-8''(([A-Za-z0-9!#$&+.^_`|~-])|(%[0-9A-F][0-9A-F]))+$"
+		not vars_regexp {http.request.uri.query} "(^|&)response-content-disposition=[^&]*&.*response-content-disposition=|(^|&)response-content-disposition(&|$)"
 	}
+	@s3_ct_ok {
+		method GET HEAD
+		vars_regexp {http.request.uri.query.response-content-type} "^(application/octet-stream|application/pdf|image/jpeg|image/png|image/webp|image/gif|video/mp4|video/webm|audio/mpeg|audio/ogg|audio/wav)$"
+		not vars_regexp {http.request.uri.query} "(^|&)response-content-type=[^&]*&.*response-content-type=|(^|&)response-content-type(&|$)"
+	}
+	@s3_read method GET HEAD
 
-	handle @s3_disposition {
+	handle @s3_cd_ok {
+		handle @s3_ct_ok {
+			reverse_proxy seaweedfs:8333 {
+				header_down -Content-Disposition
+				header_down -Content-Type
+				@ok_both status 200 206
+				handle_response @ok_both {
+					header Content-Disposition "{http.request.uri.query.response-content-disposition}"
+					header Content-Type "{http.request.uri.query.response-content-type}"
+					header Cache-Control "private, no-store"
+					copy_response
+				}
+				handle_response {
+					copy_response_headers {
+						include Content-Disposition Content-Type
+					}
+					copy_response
+				}
+			}
+		}
+		handle {
+			reverse_proxy seaweedfs:8333 {
+				header_down -Content-Disposition
+				@ok_disp status 200 206
+				handle_response @ok_disp {
+					header Content-Disposition "{http.request.uri.query.response-content-disposition}"
+					header Cache-Control "private, no-store"
+					copy_response
+				}
+				handle_response {
+					copy_response_headers {
+						include Content-Disposition
+					}
+					copy_response
+				}
+			}
+		}
+	}
+	handle @s3_ct_ok {
 		reverse_proxy seaweedfs:8333 {
-			header_down -Content-Disposition
-
-			@s3_disposition_ok status 200 206
-			handle_response @s3_disposition_ok {
-				header Content-Disposition "{http.regexp.s3_disposition.0}"
+			header_down -Content-Type
+			@ok_ctype status 200 206
+			handle_response @ok_ctype {
+				header Content-Type "{http.request.uri.query.response-content-type}"
+				header Cache-Control "private, no-store"
 				copy_response
 			}
-
-			@s3_disposition_has header Content-Disposition *
-			handle_response @s3_disposition_has {
-				header Content-Disposition "{rp.header.Content-Disposition}"
+			handle_response {
+				copy_response_headers {
+					include Content-Type
+				}
 				copy_response
 			}
-
+		}
+	}
+	handle @s3_read {
+		reverse_proxy seaweedfs:8333 {
+			@ok_read status 200 206
+			handle_response @ok_read {
+				header Cache-Control "private, no-store"
+				copy_response
+			}
 			handle_response {
 				copy_response
 			}
 		}
 	}
-
 	handle {
 		reverse_proxy seaweedfs:8333
 	}
