@@ -23,13 +23,18 @@ the first owner account. The design is in W1-10's pull request.
 2. When `ci` passes, `.github/workflows/staging-images.yml` builds two images from that commit and
    pushes them to GitHub Container Registry with the tag `sha-<commit>`:
    `ghcr.io/rantai-dev/achilles-server` (root `Dockerfile`) and `ghcr.io/rantai-dev/achilles-web`
-   (Caddy with the `VITE_API_MODE=api`, `VITE_HYBRID_DEMO=false` build). It then moves the
+   (non-root Caddy on `:8080` with `read_only: true`, serving the `VITE_API_MODE=api`,
+   `VITE_HYBRID_DEMO=false` bundle using `deploy/staging/web.Caddyfile`). It then moves the
    `staging` tag on both, but only if the commit is still the tip of `main`.
 3. Every 3 minutes `achilles-staging-deploy.timer` on the VM runs `deploy.sh`. It reads the commit
    from the `staging` server image's `org.opencontainers.image.revision` label. When the commit is
    new and descends from the deployed one, it fetches that commit into `repo/`, pulls both
-   `sha-<commit>` images, dumps the database to `pre-deploy-<time>-<commit>.dump`, runs
-   `achilles-server migrate`, restarts the stack, and checks `/ready` and `/` through Caddy.
+   `sha-<commit>` images, checks whether any running media service would restart (deferring while
+   live meetings or recordings are active; see "Live-media deploys and edge reloads"), dumps the
+   database to `pre-deploy-<time>-<commit>.dump`, validates `deploy/staging/edge/Caddyfile` offline,
+   runs `achilles-server migrate`, updates the stack (`caddy` stays up on routine app commits),
+   reloads `edge/Caddyfile` via Caddy's local admin socket (`127.0.0.1:2019`), and checks `/ready`
+   and `/` through Caddy.
 
 GitHub never connects to the VM. The VM pulls with a read-only registry login.
 
@@ -43,6 +48,53 @@ environment) and never an invite link (only the running server sends mail).
 Every scripted `docker compose run` gets `</dev/null`: `compose run` hands its stdin to the
 container, so a script run from a terminal or a pipe would otherwise pass that input to `migrate` or
 `bootstrap`.
+
+### Live-media deploys and edge reloads
+
+Edge TLS and routing run in a dedicated `caddy` container (`caddy:2.11.9-alpine` pinned by `@sha256`
+digest in `compose.yaml`, with no `depends_on`, mounting `./edge` to `/etc/caddy`), separate from
+the `web` SPA container (`achilles-web`).
+
+- **Routine app deploys (`server`, `web`, `edge/Caddyfile` reload):** `caddy` keeps its container ID
+  and open connections. `deploy.sh` validates `deploy/staging/edge/Caddyfile` offline before
+  `migrate`, recreates only `server` and `web`, and runs `caddy reload` over `127.0.0.1:2019`
+  (`lb_try_duration 20s` bridges brief upstream restarts; `stream_close_delay` allows `4h` on
+  `/rtc` and `1h` on `/v1/*`). Live meetings and Egress recordings keep running with zero audio gap.
+- **Media-changing deploys (`caddy`, `livekit`, `egress`, `valkey`, `seaweedfs`):** before dumping or
+  migrating, `deploy.sh` inspects each running media service's `com.docker.compose.config-hash`
+  against the target commit's `compose.yaml` without mutating `repo/` or `state/release.env`. If a
+  running media service would restart or be removed while LiveKit has active participants or
+  active/ending Egress jobs (or `unknown` if LiveKit Twirp cannot be reached), `deploy.sh` records
+  `state/media-wait-since` (`<epoch> <current-sha>`) and defers (`state/last-deploy` ends in
+  `deferred-media`) up to `ACHILLES_MEDIA_WAIT_MINUTES` in `staging.env` (default `120`; `0`
+  disables waiting). Once the window expires, the deploy proceeds with a warning and records
+  `ok media-wait-timeout`.
+- **Operator commands:**
+  - `sudo /opt/achilles-staging/bin/deploy.sh --media-status` — prints live media session count
+    (`sessions=...`) and any changing media services with running vs target config hashes without
+    modifying state.
+  - `sudo /opt/achilles-staging/bin/deploy.sh --now` — overrides live media deferral and clears
+    `media-wait-since`.
+- **Transition rollout:** the commit that introduces this split changes `caddy`, `livekit`, and
+  `seaweedfs` definitions in `compose.yaml` (digest pinning, `./edge` directory mount, and `web`
+  split), so its first deploy performs a one-time transition recreate of those containers. Merge it
+  during a quiet window, then run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`
+  (which validates `ACHILLES_MEDIA_WAIT_MINUTES`, checks `python3` and `jq`, and ensures `caddy-data`
+  and `caddy-config` are owned by `10001:10001`).
+- **Troubleshooting:**
+  - *Docker Compose upgrades:* upgrading Docker Compose on the VM can change computed
+    `com.docker.compose.config-hash` values across services; the next deploy defers while meetings
+    are active and converges once quiet or on `--now`.
+  - *`staging.env` edits:* editing environment values consumed by media services changes their target
+    config hash and triggers media-wait deferral on the next deploy tick.
+  - *Later app commits during deferral:* while a media-changing commit is deferred, subsequent
+    commits on `main` also carry that target `compose.yaml` difference and wait on the same
+    `media-wait-since` window anchored to `current-sha` until meetings clear, `--now` is run, or
+    the timeout expires.
+  - *Stale `./edge` bind mount after a failed pre-split rollback:* if `caddy` is left on an older
+    single-file bind mount or stale inode where `/etc/caddy/Caddyfile` is unreadable, `stg_edge_reload`
+    logs a stale bind mount warning without failing the deploy; recreate `caddy` manually when
+    `sessions=0`.
 
 ## First install
 
@@ -329,7 +381,8 @@ received").
      owner `10004:10004`) and `/etc/achilles-staging/egress.yaml` (mode `600`, owner `1001:0`).
   3. Start `valkey` and `egress` (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_lock && stg_up -d --wait'`,
      or wait for the next deploy; `stg_lock` keeps the manual start from racing the
-     `achilles-staging-deploy.timer`, matching `deploy.sh`) and restart both `achilles-staging-livekit-1` and
+     `achilles-staging-deploy.timer`, matching `deploy.sh`), confirm `sessions=0` with
+     `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, and restart both `achilles-staging-livekit-1` and
      `achilles-staging-seaweedfs-1` (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`)
      so they reload the updated bind-mounted `livekit.yaml` and `seaweedfs-s3.json`.
   When enabled, `stg_compose` passes `--profile egress` to `docker compose`, starting `valkey` (uid
@@ -340,7 +393,8 @@ received").
   2. Run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`: removes any stale
      `/etc/achilles-staging/valkey.conf` and `/etc/achilles-staging/egress.yaml`, and re-renders
      `livekit.yaml` without `redis` and `rtc.advertise_internal_ip`, and `seaweedfs-s3.json` without `achilles-staging-egress`.
-  3. Restart `achilles-staging-livekit-1` and `achilles-staging-seaweedfs-1`
+  3. Confirm `sessions=0` with `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, then restart
+     `achilles-staging-livekit-1` and `achilles-staging-seaweedfs-1`
      (`sudo docker restart achilles-staging-livekit-1 achilles-staging-seaweedfs-1`).
   4. Remove the `egress` and `valkey` containers
      (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_compose_all_profiles rm -sf egress valkey'`,
@@ -357,7 +411,8 @@ received").
   histograms, read through a `prometheus_port` turned on for the run only). `backup.sh` ran during
   the recording, took 9 s, exited 0 and left no audio gap. A staging deploy during the same
   recording recreated the server and Caddy and left an 8.6 s audio gap and 2.22% dropped frames in
-  the file; deploy outside meeting hours, or see W3-130.
+  the file; splitting edge `caddy` from `web` and deferring media-service restarts (see
+  "Live-media deploys and edge reloads") prevents that gap on routine app deploys.
 - **Rollback guard:** `rollback.sh` refuses to roll back to a commit prior to Egress support while
   `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`. Disable Egress with the steps above first, then run
   `rollback.sh`.
@@ -388,7 +443,7 @@ sudo /opt/achilles-staging/bin/smoke-livekit.sh
 ```
 
 The script and the firewall unit without `ExecStop` reach the VM only when `install.sh` runs again
-from `repo/` (see "Changing the stack"); `compose.yaml` and the `Caddyfile` arrive with the deploy.
+from `repo/` (see "Changing the stack"); `compose.yaml` and `edge/Caddyfile` arrive with the deploy.
 If `livekit.yaml` is missing, the LiveKit container does not start and the deploy fails at `up`;
 run `install.sh` to render it.
 
@@ -404,13 +459,14 @@ file, never a command line. The clients run on the VM itself, so the smoke does 
 about 20 seconds after the clients leave.
 
 To change a LiveKit setting, change `install.sh` and run it again (see below); `compose.yaml` only
-mounts the file. A changed `livekit.yaml` takes effect after
-`sudo docker restart achilles-staging-livekit-1`.
+mounts the file. Confirm `sessions=0` via `deploy.sh --media-status`; a changed `livekit.yaml`
+takes effect after `sudo docker restart achilles-staging-livekit-1`.
 
 ## Changing the stack
 
-`compose.yaml`, `Caddyfile` and `deploy/local/init-s3.sh` are read from the deployed commit, so a
-change to them reaches staging with the next deploy. A change to the network in `compose.yaml` is the
+`compose.yaml`, `edge/Caddyfile` and `deploy/local/init-s3.sh` are read from the deployed commit, so a
+change to them reaches staging with the next deploy (`web.Caddyfile` is baked into `achilles-web`).
+A change to the network in `compose.yaml` is the
 exception: it needs a `down` first (see "Changing the network"). The scripts in `/opt/achilles-staging/bin/` and
 the systemd units change only when the owner runs `install.sh` again from `repo/`:
 
@@ -514,8 +570,9 @@ sudo /opt/achilles-staging/repo/deploy/staging/bin/recreate-network.sh --dry-run
 The preview lists `MISMATCH` lines (no `ip_range`, LiveKit at `.240`, PostgreSQL at `.2`) and the
 `down` it would run.
 
-**5. Nothing else may run.** Step 0 stopped the timer, and the script takes the deploy lock. Do not
-start a deploy, rollback, restore or backup by hand until step 8 is done.
+**5. Nothing else may run.** Step 0 stopped the timer, and the script takes the deploy lock. Confirm
+`sessions=0` with `sudo /opt/achilles-staging/bin/deploy.sh --media-status` before taking the stack
+down, and do not start a deploy, rollback, restore or backup by hand until step 8 is done.
 
 **6. Take the stack down (downtime starts).**
 

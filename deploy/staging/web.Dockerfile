@@ -18,7 +18,7 @@ ENV VITE_API_MODE=api \
 # Build script invokes `node scripts/sync-docs.mjs`; `--bun` runs it on Bun without Node.
 RUN cd apps/web && bun --bun run build
 
-# Runtime: non-root Caddy serving the static SPA and reverse-proxying API/S3 in staging.
+# Runtime: non-root Caddy serving the static SPA behind the edge proxy in staging.
 FROM caddy:2.11.9-alpine AS runtime
 
 # Keep Caddy's state out of the upstream VOLUME /data and /config so the non-root user owns it.
@@ -31,6 +31,7 @@ RUN addgroup -S -g 10001 caddy \
     && chown -R 10001:10001 /var/lib/caddy
 
 COPY --from=builder /src/apps/web/dist /srv
+COPY deploy/staging/web.Caddyfile /etc/caddy/Caddyfile
 
 USER 10001:10001
-EXPOSE 8443 8444
+EXPOSE 8080

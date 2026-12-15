@@ -3,10 +3,12 @@
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=media.sh
+. "$(dirname "$0")/media.sh"
 
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SYSTEMD_DIR="${ACHILLES_SYSTEMD_DIR:-/etc/systemd/system}"
-SEAWEEDFS_IMAGE="chrislusf/seaweedfs:3.97"
+SEAWEEDFS_IMAGE="chrislusf/seaweedfs:3.97@sha256:bb05d66d2963b1cc48073190781c3dd29e2c4c88a2ae2986bf58e38c86d89c6e"
 
 dry_run=0
 start_deploy=0
@@ -45,6 +47,11 @@ done
 
 [ "$dry_run" -eq 1 ] || [ "$(id -u)" -eq 0 ] || stg_die "install.sh must run as root (pass --dry-run to preview without root)"
 
+if [ "$dry_run" -eq 0 ]; then
+  command -v python3 >/dev/null 2>&1 || stg_die "python3 is required for staging scripts"
+  command -v jq >/dev/null 2>&1 || stg_die "jq is required for staging scripts"
+fi
+
 env_get() {
   [ -r "$STG_ENV_FILE" ] || return 0
   sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
@@ -71,6 +78,10 @@ if [ -f "$STG_ENV_FILE" ]; then
         { [[ "$egress_val" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v v="$egress_val" 'BEGIN { exit !(v > 0) }'; } || stg_die "invalid $egress_var in $STG_ENV_FILE: $egress_val" ;;
     esac
   done
+  wait_min="$(env_get ACHILLES_MEDIA_WAIT_MINUTES)"
+  if [ -n "$wait_min" ]; then
+    [[ "$wait_min" =~ ^[0-9]+$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $wait_min"
+  fi
 fi
 
 format_https_origin() {
@@ -518,27 +529,14 @@ else
   done
 fi
 
-# 5. Pre-create SeaweedFS data volume and chown to ACHILLES_SEAWEEDFS_UID
-sw_vol="${STG_PROJECT}_seaweedfs-data"
-if [ "$dry_run" -eq 1 ]; then
-  printf '[dry-run] ensure docker volume %s with labels com.docker.compose.project=%s com.docker.compose.volume=seaweedfs-data\n' \
-    "$sw_vol" "$STG_PROJECT"
-  printf '[dry-run] chown -R %s:%s /data && chmod 700 /data inside %s as root\n' \
-    "$sw_uid" "$sw_uid" "$SEAWEEDFS_IMAGE"
-else
-  if ! docker volume inspect "$sw_vol" >/dev/null 2>&1; then
-    docker volume create \
-      --label "com.docker.compose.project=${STG_PROJECT}" \
-      --label "com.docker.compose.volume=seaweedfs-data" \
-      "$sw_vol" >/dev/null
-    stg_log "created volume $sw_vol"
-  else
-    stg_log "volume $sw_vol already exists"
-  fi
-  docker run --rm --user 0:0 --entrypoint /bin/sh -v "${sw_vol}:/data" "$SEAWEEDFS_IMAGE" \
-    -c "chown -R ${sw_uid}:${sw_uid} /data && chmod 700 /data"
-  stg_log "set ownership ${sw_uid}:${sw_uid} mode 700 on volume $sw_vol"
-fi
+# 5. Pre-create SeaweedFS and Caddy volumes with required non-root ownership
+sw_image="$(stg_compose_service_image seaweedfs "$SRC_DIR/compose.yaml")"
+sw_image="${sw_image:-$SEAWEEDFS_IMAGE}"
+caddy_image="$(stg_compose_caddy_image "$SRC_DIR/compose.yaml")"
+caddy_uid="$(env_get ACHILLES_CADDY_UID)"; caddy_uid="${caddy_uid:-10001}"
+stg_ensure_owned_volume seaweedfs-data "${sw_uid}:${sw_uid}" "$sw_image" "$dry_run"
+stg_ensure_owned_volume caddy-data "${caddy_uid}:${caddy_uid}" "$caddy_image" "$dry_run"
+stg_ensure_owned_volume caddy-config "${caddy_uid}:${caddy_uid}" "$caddy_image" "$dry_run"
 
 # 6. Install scripts from current repo's deploy/staging/bin/, then the units that run them. Every
 # step that can fail on bad config (staging.env, the rendered files, the volume) has already run, so

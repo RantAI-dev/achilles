@@ -3,6 +3,8 @@
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=media.sh
+. "$(dirname "$0")/media.sh"
 
 env_val() {
   [ -f "$STG_ENV_FILE" ] || return 0
@@ -24,17 +26,25 @@ up_postgres() {
   [ -n "$id" ] && stg_container_has_dns_name postgres "$id"
 }
 
+restore_checkout_and_release() {
+  local sha="$1"
+  [ -n "$sha" ] || return 0
+  stg_release_set "$sha"
+  git -C "$STG_REPO" checkout --detach "$sha" >/dev/null 2>&1 || true
+}
+
 restore_pre_migrate() {
   local sha="$1"
   if [ -n "$sha" ]; then
-    stg_release_set "$sha"
-    git -C "$STG_REPO" checkout --detach "$sha" >/dev/null 2>&1 || true
+    restore_checkout_and_release "$sha"
     stg_up -d --wait --remove-orphans || true
+    stg_edge_reload || true
   fi
 }
 
 mark_failed() {
   local sha="$1" reason="$2"
+  stg_media_wait_clear
   stg_state_set failed-sha "$sha"
   stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $sha $reason"
 }
@@ -82,26 +92,65 @@ prune_repo_images() {
   done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "$repo" 2>/dev/null || true)
 }
 
+now_override=0
+media_status=0
 case "${1:-}" in
   "") ;;
   --retry)
-    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin]"
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
     stg_lock
     stg_state_clear failed-sha
+    stg_media_wait_clear
     stg_log "cleared failed-sha"
     exit 0
     ;;
   --unpin)
-    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin]"
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
     stg_lock
     stg_state_clear pinned
+    stg_media_wait_clear
     stg_log "cleared pinned"
     exit 0
     ;;
+  --now)
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    now_override=1
+    ;;
+  --media-status)
+    [ $# -eq 1 ] || stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
+    media_status=1
+    ;;
   *)
-    stg_die "usage: deploy.sh [--retry|--unpin]"
+    stg_die "usage: deploy.sh [--retry|--unpin|--now|--media-status]"
     ;;
 esac
+
+if [ "$media_status" -eq 1 ]; then
+  sessions="$(stg_live_media_sessions)"
+  current_sha="$(stg_state_get current-sha)"
+  docker pull "$STG_SERVER_IMAGE:$STG_MOVING_TAG" >/dev/null 2>&1 || true
+  target_sha="$(docker image inspect --format "{{ index .Config.Labels \"$STG_REVISION_LABEL\" }}" "$STG_SERVER_IMAGE:$STG_MOVING_TAG" 2>/dev/null | tr -d '[:space:]')"
+  if ! [[ "$target_sha" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
+    target_sha="$current_sha"
+  fi
+  printf 'sessions=%s current=%s target=%s\n' "$sessions" "${current_sha:-none}" "${target_sha:-none}"
+  if [ -n "$target_sha" ] && [ -d "$STG_REPO/.git" ]; then
+    if ! git -C "$STG_REPO" cat-file -e "${target_sha}^{commit}" 2>/dev/null; then
+      git -C "$STG_REPO" fetch --prune origin >/dev/null 2>&1 || true
+      git -C "$STG_REPO" cat-file -e "${target_sha}^{commit}" 2>/dev/null \
+        || git -C "$STG_REPO" fetch origin "$target_sha" >/dev/null 2>&1 || true
+    fi
+    if git -C "$STG_REPO" cat-file -e "${target_sha}^{commit}" 2>/dev/null; then
+      diff_out="$(stg_media_services_diff "$target_sha")"
+      if [ -n "$diff_out" ]; then
+        printf '%s\n' "$diff_out"
+      else
+        printf 'changing=none\n'
+      fi
+    fi
+  fi
+  exit 0
+fi
 
 if ! stg_lock --try; then
   stg_log "lock busy; skipping tick"
@@ -117,6 +166,9 @@ staging_host="$(env_val ACHILLES_STAGING_HOST)"
 app_port="$(env_val ACHILLES_APP_PORT)"
 app_port="${app_port:-8443}"
 [ -n "$staging_host" ] || stg_die "ACHILLES_STAGING_HOST is not set in $STG_ENV_FILE"
+max_wait="$(env_val ACHILLES_MEDIA_WAIT_MINUTES)"
+max_wait="${max_wait:-120}"
+[[ "$max_wait" =~ ^[0-9]+$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $max_wait"
 
 stg_log "checking $STG_SERVER_IMAGE:$STG_MOVING_TAG"
 if ! docker pull "$STG_SERVER_IMAGE:$STG_MOVING_TAG" >/dev/null; then
@@ -160,7 +212,44 @@ fi
 docker pull "$STG_SERVER_IMAGE:sha-$target_sha" >/dev/null || stg_die "failed to pull $STG_SERVER_IMAGE:sha-$target_sha"
 docker pull "$STG_WEB_IMAGE:sha-$target_sha" >/dev/null || stg_die "failed to pull $STG_WEB_IMAGE:sha-$target_sha"
 
+media_wait_timed_out=0
 if [ -n "$current_sha" ]; then
+  if [ "$now_override" -eq 0 ] && [ "$max_wait" -gt 0 ]; then
+    changing="$(stg_media_services_changing "$target_sha")"
+    if [ -n "$changing" ]; then
+      sessions="$(stg_live_media_sessions)"
+      if [ "$sessions" = "unknown" ] || [ "$sessions" -gt 0 ]; then
+        now_epoch="$(date -u +%s)"
+        wait_rec="$(stg_state_get media-wait-since)"
+        start_epoch=""
+        wait_sha=""
+        if [ -n "$wait_rec" ]; then
+          read -r start_epoch wait_sha _ <<<"$wait_rec"
+        fi
+        if ! [[ "$start_epoch" =~ ^[0-9]+$ ]] || [ "$wait_sha" != "$current_sha" ]; then
+          start_epoch="$now_epoch"
+          stg_state_set media-wait-since "$start_epoch $current_sha"
+        fi
+        elapsed_sec=$((now_epoch - start_epoch))
+        if [ "$elapsed_sec" -lt $((max_wait * 60)) ]; then
+          elapsed_min=$((elapsed_sec / 60))
+          changing_line="$(printf '%s' "$changing" | tr '\n' ' ' | sed 's/ *$//')"
+          stg_log "deferring $target_sha: $changing_line would restart; $sessions live media sessions; waited $elapsed_min of $max_wait min"
+          stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $target_sha deferred-media"
+          exit 0
+        fi
+        media_wait_timed_out=1
+        stg_log "warning: deploying $target_sha over $sessions live media sessions after $max_wait min"
+      else
+        stg_media_wait_clear
+      fi
+    else
+      stg_media_wait_clear
+    fi
+  else
+    stg_media_wait_clear
+  fi
+
   stg_release_set "$current_sha"
   git -C "$STG_REPO" checkout --detach "$current_sha" >/dev/null 2>&1 || stg_die "failed to checkout $current_sha"
   if ! up_postgres; then
@@ -180,6 +269,12 @@ stg_release_set "$target_sha"
 if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
   restore_pre_migrate "$current_sha"
   stg_die "failed to checkout $target_sha"
+fi
+
+if ! stg_validate_caddyfile "$staging_host"; then
+  restore_checkout_and_release "$current_sha"
+  mark_failed "$target_sha" "fail-caddyfile"
+  stg_die "Caddyfile validation failed for $target_sha"
 fi
 
 if ! up_postgres; then
@@ -206,6 +301,11 @@ if ! stg_up -d --wait --remove-orphans; then
   stg_die "compose up failed for $target_sha"
 fi
 
+if ! stg_edge_reload; then
+  mark_failed "$target_sha" "fail-reload"
+  stg_die "caddy reload failed for $target_sha"
+fi
+
 probe_tmp="$(mktemp -d)"
 trap 'rm -rf "${probe_tmp:-}"' EXIT
 ca_file="$probe_tmp/caddy-root.crt"
@@ -221,7 +321,12 @@ if [ -n "$current_sha" ]; then
 fi
 stg_state_set current-sha "$target_sha"
 stg_state_clear failed-sha
-stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $target_sha ok"
+stg_media_wait_clear
+if [ "$media_wait_timed_out" -eq 1 ]; then
+  stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $target_sha ok media-wait-timeout"
+else
+  stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $target_sha ok"
+fi
 
 prune_repo_images "$STG_SERVER_IMAGE" "$target_sha" "$current_sha"
 prune_repo_images "$STG_WEB_IMAGE" "$target_sha" "$current_sha"
