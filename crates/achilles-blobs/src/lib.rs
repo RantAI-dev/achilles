@@ -3,6 +3,8 @@
 
 mod egress_gc;
 mod error;
+pub mod image_dims;
+pub mod mime_policy;
 mod reclaim;
 mod service;
 pub mod sigv4;
