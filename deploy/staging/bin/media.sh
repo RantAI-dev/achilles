@@ -241,12 +241,12 @@ stg_edge_reload() {
   cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
     --filter="label=com.docker.compose.service=caddy" 2>/dev/null | head -n1)"
   [ -n "$cid" ] || return 0
-  stg_compose exec -T caddy wget -q -O /dev/null http://127.0.0.1:2019/config/ >/dev/null 2>&1 || return 0
-  if ! stg_compose exec -T caddy test -r /etc/caddy/Caddyfile >/dev/null 2>&1; then
+  stg_compose exec -T caddy wget -q -O /dev/null http://127.0.0.1:2019/config/ </dev/null >/dev/null 2>&1 || return 0
+  if ! stg_compose exec -T caddy test -r /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1; then
     stg_log "caddy /etc/caddy/Caddyfile is unreadable (stale bind mount after rollback); recreate caddy when no meeting is live"
     return 0
   fi
-  stg_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
+  stg_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1
 }
 
 # Creates a Compose-labeled volume if absent and chowns /data to owner (uid:gid) mode 700.
