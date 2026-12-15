@@ -351,7 +351,13 @@ received").
   20 minutes, the load sent from another machine. No audio gap of 100 ms or more, 0.36% of frames
   dropped (limit 2%), API p99 14.9 ms, no swap and no OOM kill. The machine used 65% of its CPU on
   average and 83% at most, the recorder about two CPUs. One recording at a time fits, so the machine
-  stays at 4 CPU. Jitter and a backup during a recording were not measured there.
+  stays at 4 CPU.
+- **Measured** on 15 December 2026, a 10 minute run of the same load: p95 jitter at most 10 ms for
+  audio in both directions and for incoming video, at most 30 ms for outgoing video (LiveKit's own
+  histograms, read through a `prometheus_port` turned on for the run only). `backup.sh` ran during
+  the recording, took 9 s, exited 0 and left no audio gap. A staging deploy during the same
+  recording recreated the server and Caddy and left an 8.6 s audio gap and 2.22% dropped frames in
+  the file; deploy outside meeting hours, or see W3-130.
 - **Rollback guard:** `rollback.sh` refuses to roll back to a commit prior to Egress support while
   `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`. Disable Egress with the steps above first, then run
   `rollback.sh`.
