@@ -33,7 +33,9 @@ pub struct TeamSpaceRequest<'a> {
 pub trait TeamSpaceProvisioner<C>: Send + Sync {
     /// Creates the team's Space and its permission tuples after the team
     /// row and team tuples exist, returning the Space id, or `None` when no
-    /// Workspace is wired.
+    /// Workspace is wired. Idempotent: when the team already has a Space it
+    /// creates nothing and returns that Space's id, so a backfill delivered
+    /// twice or `autoSpace` turned on again never makes a second Space.
     fn create_team_space<'a>(
         &'a self,
         conn: &'a mut C,
