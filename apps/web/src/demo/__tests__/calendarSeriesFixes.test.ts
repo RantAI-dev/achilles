@@ -178,6 +178,42 @@ describe('demo recurrence parity fixes', () => {
     expect(master18.conflicts.map((c) => c.startAt)).toEqual([K[2]]);
   });
 
+  test('room availability without rrule uses the stored rule for following and all checks, limited to the remaining tail', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const cookie = await login(fetch, ALEX.email);
+    const master = await createSeries(fetch, cookie, { ...timed('2027-01-04T10:00:00'), rrule: 'FREQ=WEEKLY;COUNT=6' });
+    const otherCookie = await login(fetch, JORDAN.email);
+    // One blocker before the tail (Jan 11), one inside it (Jan 25) and one past the series end (Feb 15).
+    expect((await call(fetch, otherCookie, 'POST', '/v1/calendar/events', { title: 'Team review', roomId: ROOM_ID, ...timed('2027-01-11T10:30:00', 30) })).status).toBe(201);
+    expect((await call(fetch, otherCookie, 'POST', '/v1/calendar/events', { title: 'Board meeting', roomId: ROOM_ID, ...timed('2027-01-25T10:30:00', 30) })).status).toBe(201);
+    expect((await call(fetch, otherCookie, 'POST', '/v1/calendar/events', { title: 'Later meeting', roomId: ROOM_ID, ...timed('2027-02-15T10:30:00', 30) })).status).toBe(201);
+
+    const { isAllDay: _isAllDay, ...slot } = timed('2027-01-18T10:00:00');
+    const following = (await (
+      await call(fetch, cookie, 'POST', '/v1/calendar/rooms/availability', {
+        roomId: ROOM_ID,
+        ...slot,
+        excludeEventId: master.id,
+        editScope: 'following',
+        instanceStart: K[2],
+      })
+    ).json()) as { isAvailable: boolean; conflicts: { startAt: string }[] };
+    expect(following.isAvailable).toBe(false);
+    expect(following.conflicts.map((c) => c.startAt)).toEqual(['2027-01-25T03:30:00.000Z']);
+
+    const { isAllDay: _isAllDayAll, ...slotAll } = timed('2027-01-04T10:00:00');
+    const all = (await (
+      await call(fetch, cookie, 'POST', '/v1/calendar/rooms/availability', {
+        roomId: ROOM_ID,
+        ...slotAll,
+        excludeEventId: master.id,
+        editScope: 'all',
+      })
+    ).json()) as { isAvailable: boolean; conflicts: { startAt: string }[] };
+    expect(all.conflicts.map((c) => c.startAt)).toEqual(['2027-01-11T03:30:00.000Z', '2027-01-25T03:30:00.000Z']);
+  });
+
   test('the room timeline pages a series one occurrence at a time without the event id in its cursor', async () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, { browserSession: false });
