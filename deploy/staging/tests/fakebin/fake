@@ -127,7 +127,7 @@ fake_docker_ps() {
   local svc_filter="" fmt="" quiet=0 skip="" a id svc hash out f1 f2 f3
   for a in "$@"; do
     case "$skip" in
-      filter) case "$a" in label=com.docker.compose.service=*) svc_filter="${a#*=}" ;; esac; skip=""; continue ;;
+      filter) case "$a" in label=com.docker.compose.service=*) svc_filter="${a##*=}" ;; esac; skip=""; continue ;;
       format) fmt="$a"; skip=""; continue ;;
     esac
     case "$a" in

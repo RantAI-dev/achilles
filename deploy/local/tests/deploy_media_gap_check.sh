@@ -98,7 +98,6 @@ export ACHILLES_REGISTRY="local/$PREFIX"
 # shellcheck source=../../staging/bin/lib.sh
 . "$STG_SRC/bin/lib.sh"
 # shellcheck source=../../staging/bin/media.sh
-# shellcheck disable=SC1091
 . "$STG_SRC/bin/media.sh"
 
 cleanup() {
@@ -257,7 +256,8 @@ ACHILLES_LAN_IFACE=lo
 ACHILLES_SEAWEEDFS_UID=${uid}
 ACHILLES_LIVEKIT_UID=${uid}
 ACHILLES_VALKEY_UID=${uid}
-ACHILLES_EGRESS_UID=${uid}
+# livekit/egress:v1.15.0 requires uid 1001 to write under /home/egress (0750 1001:0).
+ACHILLES_EGRESS_UID=1001
 ACHILLES_LIVEKIT_API_KEY=${LK_KEY}
 ACHILLES_LIVEKIT_API_SECRET=${LK_SECRET}
 ACHILLES_VALKEY_PASSWORD=${VK_PASS}
@@ -274,9 +274,11 @@ EOF
       '{port:7880,rtc:{node_ip:"127.0.0.1",advertise_internal_ip:true,use_external_ip:false,tcp_port:7881,udp_port:7882},keys:{($k):$s},webhook:{api_key:$k,urls:["http://server:8080/internal/webhooks/livekit"]},redis:{address:"valkey:6379",password:$vp}}' \
       >"$STG_ETC/livekit.yaml"
     jq -n --arg k "$LK_KEY" --arg s "$LK_SECRET" --arg vp "$VK_PASS" --arg ea "$EG_AK" --arg es "$EG_SK" --arg b "$S3_BUCKET" --arg r "$S3_REGION" \
-      '{api_key:$k,api_secret:$s,ws_url:"ws://livekit:7880",insecure:true,health_port:9090,disallow_local_storage:true,video_encoder_threads:2,redis:{address:"valkey:6379",password:$vp},storage:{s3:{access_key:$ea,secret:$es,region:$r,endpoint:"http://seaweedfs:8333",bucket:$b,force_path_style:true}}}' \
+      '{api_key:$k,api_secret:$s,ws_url:"ws://livekit:7880",insecure:true,health_port:9090,disallow_local_storage:true,video_encoder_threads:2,redis:{address:"valkey:6379",password:$vp},storage:{s3:{access_key:$ea,secret:$es,region:$r,endpoint:"http://seaweedfs:8333",bucket:$b,force_path_style:true}},cpu_cost:{room_composite_cpu_cost:2.0,web_cpu_cost:2.0,memory_source:"cgroup",max_memory:2.0,memory_cost:0}}' \
       >"$STG_ETC/egress.yaml"
-    chmod 600 "$STG_ETC/seaweedfs-s3.json" "$STG_ETC/valkey.conf" "$STG_ETC/livekit.yaml" "$STG_ETC/egress.yaml"
+    chmod 600 "$STG_ETC/seaweedfs-s3.json" "$STG_ETC/valkey.conf" "$STG_ETC/livekit.yaml"
+    # World-readable inside the 0700 WORKDIR so egress uid 1001 can read its bind-mounted config.
+    chmod 644 "$STG_ETC/egress.yaml"
     printf 'LIVEKIT_URL=https://127.0.0.1:%s\nLIVEKIT_API_KEY=%s\nLIVEKIT_API_SECRET=%s\n' \
       "$APP_PORT" "$LK_KEY" "$LK_SECRET" >"$WORKDIR/lk-cli.env"
   )
@@ -367,7 +369,7 @@ stg_compose cp "caddy:$STG_CADDY_ROOT_IN_CONTAINER" "$WORKDIR/root.crt" || die "
 chmod 644 "$WORKDIR/root.crt"
 mkdir -p "$WORKDIR/media"; chmod 755 "$WORKDIR/media"
 cp "$WORKDIR/root.crt" "$WORKDIR/media/root.crt"
-tone_dur=$((120 + ITERATIONS * 12))
+tone_dur=$((120 + ITERATIONS * 25))
 ffmpeg -nostdin -hide_banner -loglevel error -y \
   -f lavfi -i "sine=f=440:r=48000:d=${tone_dur}" \
   -c:a libopus -b:a 64k -vbr off "$WORKDIR/media/tone.ogg" || die "tone generation failed"
@@ -447,7 +449,10 @@ python3 -B "$HELPER_PY" wait-egress --livekit-url "$LK_URL" --egress-id "$eg_id"
   --states EGRESS_COMPLETE --timeout 60 >/dev/null || die "egress did not complete"
 docker rm -fv "${PREFIX}-pub" >/dev/null 2>&1 || true
 
-wait_until "stg_live_media_sessions == 0" 20 test "$(stg_live_media_sessions)" = "0"
+media_sessions_zero() {
+  [ "$(stg_live_media_sessions)" = "0" ]
+}
+wait_until "stg_live_media_sessions == 0" 30 media_sessions_zero
 ok "stg_live_media_sessions returned 0 after room and egress ended"
 
 download_and_silencedetect "egress/gap-check/happy.mp4" "$WORKDIR/happy.mp4" "$WORKDIR/happy-sil.txt" \
@@ -490,7 +495,7 @@ if [ "$SKIP_NEGATIVE" -eq 0 ]; then
     --states EGRESS_ACTIVE --timeout 60 >/dev/null || die "negative egress did not become active"
   sleep 2
   stg_compose up -d --wait --force-recreate caddy >/dev/null 2>&1 || die "forced caddy recreate failed"
-  sleep 3
+  sleep 10
   python3 -B "$HELPER_PY" stop-egress --livekit-url "$LK_URL" --egress-id "$eg_neg" >/dev/null || die "neg stop-egress failed"
   python3 -B "$HELPER_PY" wait-egress --livekit-url "$LK_URL" --egress-id "$eg_neg" \
     --states EGRESS_COMPLETE --timeout 60 >/dev/null || die "neg egress did not complete"
