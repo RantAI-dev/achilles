@@ -789,3 +789,39 @@ async fn six_a_blocked_shutdown_send_does_not_hold_the_registry() {
     shutdown.await.unwrap();
     assert!(registry.is_shutting_down());
 }
+
+// Behaviour 8 with a hung neighbour: one session's check that hangs until its timeout does not delay
+// the next check of any other session; every tick checks each session that has no check in flight.
+#[tokio::test]
+async fn eight_a_hung_check_does_not_delay_the_next_tick_for_other_sessions() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = registry_with(sessions.clone(), ms(200)); // checks are cut only after 5 s
+    let stuck = member(Uuid::now_v7());
+    let me = member(Uuid::now_v7());
+    sessions.inner.add(&stuck);
+    sessions.inner.add(&me);
+    sessions.hanging.lock().unwrap().insert(stuck.session_id);
+    let (_a1, _stuck_lease) = document(&registry, &stuck);
+    let (_a2, lease) = document(&registry, &me);
+    let mut ticks = lease.session_rx();
+    ticks.borrow_and_update();
+    let first = tokio::time::timeout(ms(2_000), ticks.changed()).await;
+    assert!(
+        matches!(first, Ok(Ok(()))),
+        "my session is checked on the first tick"
+    );
+
+    let revoked_at = std::time::Instant::now();
+    sessions.inner.revoke(me.session_id);
+    let mut rx = lease.disconnect_rx();
+    assert!(
+        becomes_true(&mut rx, ms(700)).await,
+        "closed on the next tick, not after the stuck check's 5 s timeout"
+    );
+    assert!(revoked_at.elapsed() < ms(700));
+    let stuck_checks = sessions.calls_for(stuck.session_id);
+    assert_eq!(
+        stuck_checks, 1,
+        "a session with a check in flight is not checked again"
+    );
+}
