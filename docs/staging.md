@@ -346,6 +346,12 @@ received").
      (`sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_compose_all_profiles rm -sf egress valkey'`,
      or let the next deploy's `stg_up` remove them; `recreate-network.sh` also tears them down via
      `stg_compose_all_profiles down --remove-orphans`).
+- **Measured** on 14 December 2026 on this machine (4 CPU, 8 GB) with `deploy/measure-recording.sh`:
+  a 60 minute 720p recording, four cameras and a 1080p shared screen, a second meeting in the last
+  20 minutes, the load sent from another machine. No audio gap of 100 ms or more, 0.36% of frames
+  dropped (limit 2%), API p99 14.9 ms, no swap and no OOM kill. The machine used 65% of its CPU on
+  average and 83% at most, the recorder about two CPUs. One recording at a time fits, so the machine
+  stays at 4 CPU. Jitter and a backup during a recording were not measured there.
 - **Rollback guard:** `rollback.sh` refuses to roll back to a commit prior to Egress support while
   `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`. Disable Egress with the steps above first, then run
   `rollback.sh`.
