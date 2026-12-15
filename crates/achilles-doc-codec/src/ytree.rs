@@ -787,4 +787,41 @@ mod tests {
         assert_eq!(repairs.dropped_nodes, 1);
         validate_doc(&pm).expect("projected doc must validate");
     }
+
+    #[test]
+    fn projection_never_emits_empty_text_or_duplicate_marks() {
+        let nodes = vec![paragraph(vec![YNode::Text {
+            runs: vec![
+                YRun {
+                    text: String::new(),
+                    format: BTreeMap::new(),
+                },
+                YRun {
+                    text: "x".to_string(),
+                    format: BTreeMap::from([
+                        ("bold".to_string(), YAny::Map(BTreeMap::new())),
+                        ("italic".to_string(), YAny::Map(BTreeMap::new())),
+                    ]),
+                },
+            ],
+        }])];
+        let (pm, _repairs) = y_to_pm(&nodes).expect("projection");
+        let texts: Vec<_> = pm
+            .content
+            .iter()
+            .flat_map(|block| block.content.iter())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .all(|t| t.text.as_deref().is_some_and(|s| !s.is_empty())),
+            "{texts:?}"
+        );
+        for text in &texts {
+            let kinds: Vec<&str> = text.marks.iter().map(|m| m.kind.as_str()).collect();
+            let unique: std::collections::BTreeSet<&str> = kinds.iter().copied().collect();
+            assert_eq!(unique.len(), kinds.len(), "duplicate marks in {kinds:?}");
+        }
+        validate_doc(&pm).expect("projected doc must validate");
+    }
 }

@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use super::import_blocks::{
-    alignment_name, build_list_blocks, finalize_paragraph_node, heading_level, marks_to_pm,
-    promotion_image_node, resolve_inline, strip_link_dest_controls, text_pnode,
+    MAX_ATTR_BYTES, alignment_name, build_list_blocks, finalize_paragraph_node, heading_level,
+    marks_to_pm, promotion_image_node, resolve_inline, strip_link_dest_controls, text_pnode,
+    truncate_utf8,
 };
 use serde_json::Value;
 
@@ -317,7 +318,7 @@ impl Builder {
         self.bump_node()?;
         self.inline_push(InlineItem::Img {
             src: capture.dest,
-            alt: capture.alt,
+            alt: truncate_utf8(&capture.alt, MAX_ATTR_BYTES),
             title: capture.title,
             marks: capture.marks,
         });
@@ -504,7 +505,7 @@ impl Builder {
                     let title = if title.is_empty() {
                         None
                     } else {
-                        Some(title.to_string())
+                        Some(truncate_utf8(&title, MAX_ATTR_BYTES))
                     };
                     self.push_mark(ActiveMark::Link {
                         href: dest_url.to_string(),
@@ -524,7 +525,7 @@ impl Builder {
                     title: if title.is_empty() {
                         None
                     } else {
-                        Some(title.to_string())
+                        Some(truncate_utf8(&title, MAX_ATTR_BYTES))
                     },
                     alt: String::new(),
                     marks,
@@ -873,4 +874,63 @@ pub fn markdown_to_pm(md: &str) -> Result<PmNode, CodecError> {
     normalize_doc(&mut doc);
     validate_doc(&doc).map_err(CodecError::Schema)?;
     Ok(doc)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use crate::PmNode;
+    use crate::validate::validate_doc;
+    use serde_json::Value;
+
+    fn all_nodes(node: &PmNode) -> Vec<&PmNode> {
+        let mut out = vec![node];
+        for child in &node.content {
+            out.extend(all_nodes(child));
+        }
+        out
+    }
+
+    #[test]
+    fn over_long_link_title_and_image_alt_title_import_truncated() {
+        // "a" then 1,000 two-byte characters: 2,001 bytes, so byte 1,024 splits a character.
+        let long = format!("a{}", "é".repeat(1_000));
+        let blob = "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90";
+        let md = format!(
+            "[link](https://example.com \"{long}\")\n\n\
+             ![{long}](https://example.com/x.png \"{long}\")\n\n\
+             ![{long}]({blob} \"{long}\")"
+        );
+        let doc = crate::markdown_to_pm(&md)
+            .expect("over-long attributes truncate instead of failing the import");
+        validate_doc(&doc).expect("truncated document validates");
+        let mut title_lengths: Vec<usize> = Vec::new();
+        let mut image_alt_lengths: Vec<usize> = Vec::new();
+        for node in all_nodes(&doc) {
+            for mark in &node.marks {
+                if let Some(Value::String(title)) = mark.attrs.get("title") {
+                    title_lengths.push(title.len());
+                }
+            }
+            if node.kind == "image" {
+                if let Some(Value::String(alt)) = node.attrs.get("alt") {
+                    image_alt_lengths.push(alt.len());
+                }
+                if let Some(Value::String(title)) = node.attrs.get("title") {
+                    title_lengths.push(title.len());
+                }
+            }
+        }
+        assert!(
+            title_lengths.iter().all(|len| *len <= 1_024),
+            "{title_lengths:?}"
+        );
+        assert!(title_lengths.contains(&1_023), "{title_lengths:?}");
+        assert_eq!(image_alt_lengths, vec![1_023]);
+    }
 }
