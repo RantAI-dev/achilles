@@ -26,12 +26,25 @@ struct YFrame<'a> {
     parent: Option<String>,
 }
 
+/// Projected ProseMirror `text` node count of one `YNode::Text`: one per
+/// non-empty run (an all-empty text still projects to nothing, but counts
+/// as one so budgets stay conservative).
+fn y_text_node_count(runs: &[YRun]) -> usize {
+    runs.iter()
+        .filter(|run| !run.text.is_empty())
+        .count()
+        .max(1)
+}
+
 /// Computes node and top-level block counters for a Yjs root fragment.
 pub fn y_stats(root_children: &[YNode]) -> YStats {
     let mut nodes = 0usize;
     let mut stack: Vec<&YNode> = root_children.iter().collect();
     while let Some(node) = stack.pop() {
-        nodes += 1;
+        nodes += match node {
+            YNode::Text { runs } => y_text_node_count(runs),
+            _ => 1,
+        };
         if let YNode::Element { children, .. } = node {
             stack.extend(children.iter());
         }
@@ -51,12 +64,13 @@ fn run_y_walk(
     let mut count = 0usize;
     let mut stack: Vec<YFrame<'_>> = roots.into_iter().rev().collect();
     while let Some(frame) = stack.pop() {
-        count += 1;
         match frame.node {
             YNode::Embed => {
+                count += 1;
                 push(violations, frame.path.clone(), ViolationKind::EmbedInText);
             }
             YNode::Text { runs } => {
+                count += y_text_node_count(runs);
                 check_y_text(
                     schema,
                     allowed,
@@ -71,6 +85,7 @@ fn run_y_walk(
                 attrs,
                 children,
             } => {
+                count += 1;
                 if !y_element_checks(schema, allowed, &frame, name, attrs, children, violations) {
                     continue;
                 }
@@ -476,6 +491,12 @@ fn convert_runs(
                         }
                     }
                     None => {
+                        // Non-nullable with a null default (`link.href`)
+                        // can never be filled: drop the mark.
+                        if !attr_spec.nullable && attr_spec.default.is_null() {
+                            drop_mark = true;
+                            break;
+                        }
                         repaired_map.insert(attr_name.clone(), Cv::from_value(&attr_spec.default));
                     }
                 }
@@ -562,6 +583,12 @@ fn convert_y(
                         }
                     }
                     None => {
+                        // Non-nullable with a null default (`mention.id`,
+                        // `image.src`) can never be filled: drop the node.
+                        if !attr_spec.nullable && attr_spec.default.is_null() {
+                            repairs.dropped_nodes += 1;
+                            return Vec::new();
+                        }
                         repaired_map.insert(attr_name.clone(), Cv::from_value(&attr_spec.default));
                     }
                 }
@@ -678,4 +705,86 @@ pub fn y_to_pm(root_children: &[YNode]) -> Result<(PmNode, Repairs), CodecError>
     };
     normalize_doc(&mut doc);
     Ok((doc, repairs))
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use super::{validate_y_fragment, y_stats, y_to_pm};
+    use crate::validate::validate_doc;
+    use crate::{ViolationKind, YAny, YNode, YRun};
+    use std::collections::BTreeMap;
+
+    fn paragraph(children: Vec<YNode>) -> YNode {
+        YNode::Element {
+            name: "paragraph".to_string(),
+            attrs: BTreeMap::new(),
+            children,
+        }
+    }
+
+    #[test]
+    fn text_runs_count_toward_node_budget() {
+        let make_para = || {
+            paragraph(vec![YNode::Text {
+                runs: (0..131_072)
+                    .map(|i| YRun {
+                        text: if i % 2 == 0 { "a" } else { "b" }.to_string(),
+                        format: BTreeMap::new(),
+                    })
+                    .collect(),
+            }])
+        };
+        let nodes = vec![make_para(), make_para()];
+        assert_eq!(y_stats(&nodes).nodes, 2 + 262_144);
+        let err = validate_y_fragment(&nodes).unwrap_err();
+        assert!(
+            err.0.iter().any(|v| v.kind == ViolationKind::TooManyNodes),
+            "expected TooManyNodes, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn mention_without_id_is_dropped_in_projection() {
+        let nodes = vec![paragraph(vec![YNode::Element {
+            name: "mention".to_string(),
+            attrs: BTreeMap::from([("label".to_string(), YAny::String("Alice".to_string()))]),
+            children: Vec::new(),
+        }])];
+        let (pm, repairs) = y_to_pm(&nodes).expect("projection");
+        assert_eq!(repairs.dropped_nodes, 1);
+        validate_doc(&pm).expect("projected doc must validate");
+        assert_eq!(crate::plain_text(&pm, usize::MAX), "");
+    }
+
+    #[test]
+    fn link_mark_without_href_is_dropped_in_projection() {
+        let nodes = vec![paragraph(vec![YNode::Text {
+            runs: vec![YRun {
+                text: "hi".to_string(),
+                format: BTreeMap::from([("link".to_string(), YAny::Map(BTreeMap::new()))]),
+            }],
+        }])];
+        let (pm, repairs) = y_to_pm(&nodes).expect("projection");
+        assert_eq!(repairs.dropped_marks, 1);
+        validate_doc(&pm).expect("projected doc must validate");
+        assert_eq!(crate::plain_text(&pm, usize::MAX), "hi");
+    }
+
+    #[test]
+    fn image_without_src_is_dropped_in_projection() {
+        let nodes = vec![YNode::Element {
+            name: "image".to_string(),
+            attrs: BTreeMap::from([("alt".to_string(), YAny::String("x".to_string()))]),
+            children: Vec::new(),
+        }];
+        let (pm, repairs) = y_to_pm(&nodes).expect("projection");
+        assert_eq!(repairs.dropped_nodes, 1);
+        validate_doc(&pm).expect("projected doc must validate");
+    }
 }

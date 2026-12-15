@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::content_expr::{self, allowed_map};
 use crate::cv::{Cv, Drop, repair_attr, truncate_bytes};
 use crate::table_map::repair_table_pm;
-use crate::url::{parse_blob_ref, validate_url};
+use crate::url::{is_lowercase_uuid, parse_blob_ref, validate_url};
 use crate::validate::normalize_doc;
 use crate::{PmMark, PmNode, Repairs, Schema, schema as load_schema};
 
@@ -31,15 +31,18 @@ fn count_nodes(root: &PmNode) -> usize {
 
 /// Truncates excess top-level blocks and total nodes past the `Full` limits.
 pub fn enforce_limits(children: &mut Vec<PmNode>, schema: &Schema, repairs: &mut Repairs) {
-    let mut total: usize = children.iter().map(count_nodes).sum();
+    // `validate_doc` counts the root `doc` node itself, so descendants
+    // get a budget of `max_nodes - 1` under a document root.
+    let mut total: usize = 1 + children.iter().map(count_nodes).sum::<usize>();
     while !children.is_empty()
         && (children.len() > schema.limits.max_top_level_block_nodes
             || total > schema.limits.max_nodes)
     {
         match children.pop() {
             Some(last) => {
-                total = total.saturating_sub(count_nodes(&last));
-                repairs.truncated_nodes += 1;
+                let dropped = count_nodes(&last);
+                total = total.saturating_sub(dropped);
+                repairs.truncated_nodes += dropped;
             }
             None => break,
         }
@@ -126,6 +129,12 @@ fn clean_marks(
                     }
                 }
                 None => {
+                    // A non-nullable attr whose default is null (e.g.
+                    // `link.href`) can never be filled: drop the mark.
+                    if !attr_spec.nullable && attr_spec.default.is_null() {
+                        drop_mark = true;
+                        break;
+                    }
                     repaired_map.insert(attr_name.clone(), Cv::from_value(&attr_spec.default));
                 }
             }
@@ -151,7 +160,7 @@ fn clean_marks(
     out
 }
 
-fn convert_external_image(node: &PmNode, repairs: &mut Repairs) -> PmNode {
+fn convert_external_image(node: &PmNode, limit: usize, repairs: &mut Repairs) -> PmNode {
     repairs.dropped_nodes += 1;
     let src = node
         .attrs
@@ -180,13 +189,17 @@ fn convert_external_image(node: &PmNode, repairs: &mut Repairs) -> PmNode {
         text: Some(label),
         marks,
     };
-    PmNode {
+    let mut out = PmNode {
         kind: "paragraph".to_string(),
         attrs: BTreeMap::new(),
         content: vec![text],
         text: None,
         marks: Vec::new(),
-    }
+    };
+    // The converted paragraph is a textblock: a huge `alt` must still
+    // respect `maxTextblockBytes` or the result fails `validate_doc`.
+    truncate_textblock(&mut out.content, limit, repairs);
+    out
 }
 
 fn sanitize_node(
@@ -210,7 +223,35 @@ fn sanitize_node(
         && let Some(src) = node.attrs.get("src").and_then(|v| v.as_str())
         && parse_blob_ref(src).is_none()
     {
-        return Some(convert_external_image(node, repairs));
+        return Some(convert_external_image(
+            node,
+            schema.limits.max_textblock_bytes,
+            repairs,
+        ));
+    }
+    // A mention without a valid `id` aliases to `@<label>` text (or is
+    // dropped when it has no label), matching the editor's rendering.
+    if node.kind == "mention" {
+        let valid_id = node
+            .attrs
+            .get("id")
+            .and_then(|v| v.as_str())
+            .is_some_and(is_lowercase_uuid);
+        if !valid_id {
+            repairs.dropped_nodes += 1;
+            let label = node
+                .attrs
+                .get("label")
+                .and_then(|v| v.as_str())
+                .filter(|label| !label.is_empty());
+            return label.map(|label| PmNode {
+                kind: "text".to_string(),
+                attrs: BTreeMap::new(),
+                content: Vec::new(),
+                text: Some(format!("@{label}")),
+                marks: Vec::new(),
+            });
+        }
     }
     if node.kind == "text" {
         if !node.attrs.is_empty() {
@@ -261,6 +302,12 @@ fn sanitize_node(
                 }
             }
             None => {
+                // Non-nullable with a null default (`image.src`) can
+                // never be filled: the node itself must be dropped.
+                if !attr_spec.nullable && attr_spec.default.is_null() {
+                    repairs.dropped_nodes += 1;
+                    return None;
+                }
                 repaired_map.insert(attr_name.clone(), Cv::from_value(&attr_spec.default));
             }
         }
@@ -459,4 +506,133 @@ pub fn sanitize_fragment(parent: &str, depth: usize, nodes: &mut Vec<PmNode>) ->
     }
     *nodes = out;
     repairs
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use super::{enforce_limits, sanitize_pm};
+    use crate::validate::validate_doc;
+    use crate::{PmMark, PmNode, Repairs};
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    fn node(kind: &str, content: Vec<PmNode>) -> PmNode {
+        PmNode {
+            kind: kind.to_string(),
+            attrs: BTreeMap::new(),
+            content,
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    fn text_node(text: &str, marks: Vec<PmMark>) -> PmNode {
+        PmNode {
+            kind: "text".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: Some(text.to_string()),
+            marks,
+        }
+    }
+
+    fn doc(children: Vec<PmNode>) -> PmNode {
+        node("doc", children)
+    }
+
+    #[test]
+    fn external_image_huge_alt_is_truncated() {
+        let mut image = node("image", Vec::new());
+        image.attrs.insert(
+            "src".to_string(),
+            Value::String("https://example.com/big.png".to_string()),
+        );
+        image
+            .attrs
+            .insert("alt".to_string(), Value::String("a".repeat(70_000)));
+        let mut doc = doc(vec![image]);
+        let repairs = sanitize_pm(&mut doc);
+        assert!(repairs.truncated_text >= 1, "repairs {repairs:?}");
+        validate_doc(&doc).expect("sanitized doc must validate");
+        assert!(crate::plain_text(&doc, usize::MAX).len() <= 65_536);
+    }
+
+    #[test]
+    fn enforce_limits_counts_root_doc_node() {
+        let hard_break = PmNode {
+            kind: "hardBreak".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: None,
+            marks: Vec::new(),
+        };
+        // 99,999 hardBreaks + the paragraph = 100,000 descendants; with
+        // the root `doc` counted that is 100,001 nodes, over the cap.
+        let mut children = vec![node("paragraph", vec![hard_break; 99_999])];
+        let schema = crate::schema().expect("schema");
+        let mut repairs = Repairs::default();
+        enforce_limits(&mut children, schema, &mut repairs);
+        assert_eq!(repairs.truncated_nodes, 100_000);
+        assert!(children.is_empty());
+    }
+
+    #[test]
+    fn link_mark_without_href_is_dropped() {
+        let mut doc = doc(vec![node(
+            "paragraph",
+            vec![text_node(
+                "hi",
+                vec![PmMark {
+                    kind: "link".to_string(),
+                    attrs: BTreeMap::new(),
+                }],
+            )],
+        )]);
+        let repairs = sanitize_pm(&mut doc);
+        assert_eq!(repairs.dropped_marks, 1);
+        validate_doc(&doc).expect("sanitized doc must validate");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "hi");
+    }
+
+    #[test]
+    fn mention_without_id_becomes_label_text() {
+        let mut mention = node("mention", Vec::new());
+        mention
+            .attrs
+            .insert("label".to_string(), Value::String("Alice".to_string()));
+        let mut doc = doc(vec![node("paragraph", vec![mention])]);
+        sanitize_pm(&mut doc);
+        validate_doc(&doc).expect("sanitized doc must validate");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "@Alice");
+    }
+
+    #[test]
+    fn mention_without_id_or_label_is_dropped() {
+        let mention = node("mention", Vec::new());
+        let mut doc = doc(vec![node(
+            "paragraph",
+            vec![mention, text_node("x", Vec::new())],
+        )]);
+        sanitize_pm(&mut doc);
+        validate_doc(&doc).expect("sanitized doc must validate");
+        assert_eq!(crate::plain_text(&doc, usize::MAX), "x");
+    }
+
+    #[test]
+    fn image_without_src_is_dropped() {
+        let mut image = node("image", Vec::new());
+        image
+            .attrs
+            .insert("alt".to_string(), Value::String("x".to_string()));
+        let mut doc = doc(vec![image]);
+        let repairs = sanitize_pm(&mut doc);
+        assert!(repairs.dropped_nodes >= 1, "repairs {repairs:?}");
+        validate_doc(&doc).expect("sanitized doc must validate");
+    }
 }

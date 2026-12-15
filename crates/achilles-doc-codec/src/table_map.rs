@@ -43,13 +43,11 @@ pub fn map_width(cells_by_row: &[Vec<(i64, i64)>], cap: i64) -> i64 {
             if occupied_until.len() < needed {
                 occupied_until.resize(needed, 0);
             }
-            for slot in occupied_until
-                .iter_mut()
-                .skip(col as usize)
-                .take(cs as usize)
-            {
-                if *slot < until {
-                    *slot = until;
+            if let Some(slots) = occupied_until.get_mut(col as usize..end as usize) {
+                for slot in slots {
+                    if *slot < until {
+                        *slot = until;
+                    }
                 }
             }
             col = end;
@@ -125,13 +123,11 @@ pub fn repair_table_pm(table: &mut PmNode, repairs: &mut Repairs, max_rows: usiz
             if occupied_until.len() < needed {
                 occupied_until.resize(needed, 0);
             }
-            for slot in occupied_until
-                .iter_mut()
-                .skip(col as usize)
-                .take(colspan as usize)
-            {
-                if *slot < until {
-                    *slot = until;
+            if let Some(slots) = occupied_until.get_mut(col as usize..(col + colspan) as usize) {
+                for slot in slots {
+                    if *slot < until {
+                        *slot = until;
+                    }
                 }
             }
             col += colspan;

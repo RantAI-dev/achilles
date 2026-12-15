@@ -107,6 +107,47 @@ pub fn validate_fragment(parent: &str, depth: usize, nodes: &[PmNode]) -> Result
         push(&mut violations, vec![], ViolationKind::UnknownNode);
         return finish(violations);
     };
+    if parent == "doc" && nodes.len() > schema.limits.max_top_level_block_nodes {
+        push(&mut violations, vec![], ViolationKind::TooManyNodes);
+    }
+    // Child membership for the fragment roots is preorder: report it
+    // before any descendant violations from the walk below.
+    let mut membership_failed = false;
+    match &parent_spec.content {
+        Some(_) => {
+            if let Some(allowed) = ctx.allowed.get(parent) {
+                for (idx, node) in nodes.iter().enumerate() {
+                    if !ctx.schema.nodes.contains_key(&node.kind) {
+                        membership_failed = true;
+                        break;
+                    }
+                    if !allowed.contains(&node.kind) {
+                        push(
+                            &mut violations,
+                            vec![idx],
+                            ViolationKind::ChildNotAllowed {
+                                parent: parent.to_string(),
+                            },
+                        );
+                        membership_failed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        None => {
+            if !nodes.is_empty() {
+                push(
+                    &mut violations,
+                    vec![0],
+                    ViolationKind::ChildNotAllowed {
+                        parent: parent.to_string(),
+                    },
+                );
+                membership_failed = true;
+            }
+        }
+    }
     let roots: Vec<Frame<'_>> = nodes
         .iter()
         .enumerate()
@@ -122,48 +163,20 @@ pub fn validate_fragment(parent: &str, depth: usize, nodes: &[PmNode]) -> Result
     let counter = &mut 0usize;
     let emitted = &mut false;
     run_walk(&ctx, roots, &mut violations, counter, emitted);
-    // Child membership and sequence for the fragment roots themselves.
-    match &parent_spec.content {
-        Some(_) => {
-            let allowed = ctx.allowed.get(parent);
-            let mut membership_failed = false;
-            for (idx, node) in nodes.iter().enumerate() {
-                let ok = allowed.is_some_and(|set| set.contains(&node.kind));
-                if !ok {
-                    push(
-                        &mut violations,
-                        vec![idx],
-                        ViolationKind::ChildNotAllowed {
-                            parent: parent.to_string(),
-                        },
-                    );
-                    membership_failed = true;
-                    break;
-                }
-            }
-            if !membership_failed && let Some(expr) = ctx.exprs.get(parent) {
-                let kinds: Vec<&str> = nodes.iter().map(|n| n.kind.as_str()).collect();
-                if !content_expr::matches(schema, expr, &kinds) {
-                    push(
-                        &mut violations,
-                        vec![],
-                        ViolationKind::ContentMismatch {
-                            parent: parent.to_string(),
-                        },
-                    );
-                }
-            }
-        }
-        None => {
-            if !nodes.is_empty() {
-                push(
-                    &mut violations,
-                    vec![0],
-                    ViolationKind::ChildNotAllowed {
-                        parent: parent.to_string(),
-                    },
-                );
-            }
+    // Sequence for the fragment roots themselves (membership ran above).
+    if parent_spec.content.is_some()
+        && !membership_failed
+        && let Some(expr) = ctx.exprs.get(parent)
+    {
+        let kinds: Vec<&str> = nodes.iter().map(|n| n.kind.as_str()).collect();
+        if !content_expr::matches(schema, expr, &kinds) {
+            push(
+                &mut violations,
+                vec![],
+                ViolationKind::ContentMismatch {
+                    parent: parent.to_string(),
+                },
+            );
         }
     }
     finish(violations)
@@ -209,6 +222,11 @@ fn run_walk(
             let kind = node.kind.clone();
             let path = frame.path.clone();
             let table_ctx = frame.table_ctx;
+            // Preorder: a disallowed child is reported before any
+            // violation inside that child.
+            if kind != "text" {
+                emit_membership(ctx, &kind, node, &path, violations);
+            }
             for (idx, child) in node.content.iter().enumerate().rev() {
                 let mut child_path = path.clone();
                 child_path.push(idx);
@@ -296,12 +314,20 @@ fn self_checks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
             );
         }
     }
-    // Attributes.
-    let siblings: BTreeMap<String, Cv> = node
+    // Attributes. Presence is judged on the attrs actually present;
+    // cross-attr checks additionally see schema defaults for omitted
+    // attrs (e.g. `colwidth` length vs default `colspan` 1).
+    let present: BTreeMap<String, Cv> = node
         .attrs
         .iter()
         .map(|(k, v)| (k.clone(), Cv::from_value(v)))
         .collect();
+    let mut siblings = present.clone();
+    for (name, attr_spec) in &spec.attrs {
+        siblings
+            .entry(name.clone())
+            .or_insert_with(|| Cv::from_value(&attr_spec.default));
+    }
     for name in node.attrs.keys() {
         if !spec.attrs.contains_key(name) {
             push(
@@ -312,7 +338,7 @@ fn self_checks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
         }
     }
     for (name, attr_spec) in &spec.attrs {
-        let present = siblings.get(name);
+        let present = present.get(name);
         match present {
             Some(value) => {
                 if let Some(kind) = check_attr(attr_spec, name, value, &siblings, Strictness::Full)
@@ -336,7 +362,7 @@ fn self_checks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
         && let Some((row_idx, total)) = frame.table_ctx
         && let Some(rowspan) = pm_int(node, "rowspan")
         && rowspan >= 1
-        && row_idx as i64 + rowspan > total as i64
+        && (row_idx as i64).saturating_add(rowspan) > total as i64
     {
         push(
             violations,
@@ -408,11 +434,17 @@ fn check_marks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
             push(violations, frame.path.clone(), ViolationKind::UnknownMark);
             continue;
         };
-        let siblings: BTreeMap<String, Cv> = mark
+        let present: BTreeMap<String, Cv> = mark
             .attrs
             .iter()
             .map(|(k, v)| (k.clone(), Cv::from_value(v)))
             .collect();
+        let mut siblings = present.clone();
+        for (name, attr_spec) in &mark_spec.attrs {
+            siblings
+                .entry(name.clone())
+                .or_insert_with(|| Cv::from_value(&attr_spec.default));
+        }
         for name in mark.attrs.keys() {
             if !mark_spec.attrs.contains_key(name) {
                 push(
@@ -423,7 +455,7 @@ fn check_marks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
             }
         }
         for (name, attr_spec) in &mark_spec.attrs {
-            match siblings.get(name) {
+            match present.get(name) {
                 Some(value) => {
                     if let Some(kind) =
                         check_attr(attr_spec, name, value, &siblings, Strictness::Full)
@@ -461,6 +493,53 @@ fn check_marks(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>
     }
 }
 
+fn emit_membership(
+    ctx: &Ctx<'_>,
+    kind: &str,
+    node: &PmNode,
+    path: &[usize],
+    violations: &mut Vec<Violation>,
+) {
+    let Some(spec) = ctx.schema.nodes.get(kind) else {
+        return;
+    };
+    match &spec.content {
+        Some(_) => {
+            if let Some(allowed) = ctx.allowed.get(kind) {
+                for (idx, child) in node.content.iter().enumerate() {
+                    // Unknown kinds report `UnknownNode` at their own
+                    // visit; membership for them would only duplicate it.
+                    let known = ctx.schema.nodes.contains_key(&child.kind);
+                    if known && !allowed.contains(&child.kind) {
+                        let mut child_path = path.to_vec();
+                        child_path.push(idx);
+                        push(
+                            violations,
+                            child_path,
+                            ViolationKind::ChildNotAllowed {
+                                parent: kind.to_string(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        None => {
+            if !node.content.is_empty() {
+                let mut child_path = path.to_vec();
+                child_path.push(0);
+                push(
+                    violations,
+                    child_path,
+                    ViolationKind::ChildNotAllowed {
+                        parent: kind.to_string(),
+                    },
+                );
+            }
+        }
+    }
+}
+
 fn content_check(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violation>) {
     let node = frame.node;
     if node.kind == "text" {
@@ -469,71 +548,53 @@ fn content_check(ctx: &Ctx<'_>, frame: &Frame<'_>, violations: &mut Vec<Violatio
     let Some(spec) = ctx.schema.nodes.get(&node.kind) else {
         return;
     };
-    match &spec.content {
-        Some(_) => {
-            let allowed = ctx.allowed.get(&node.kind);
-            let mut bad_child: Option<usize> = None;
-            for (idx, child) in node.content.iter().enumerate() {
-                let ok = allowed.is_some_and(|set| set.contains(&child.kind));
-                if !ok {
-                    bad_child = Some(idx);
-                    break;
-                }
-            }
-            if let Some(idx) = bad_child {
-                let mut path = frame.path.clone();
-                path.push(idx);
-                push(
-                    violations,
-                    path,
-                    ViolationKind::ChildNotAllowed {
-                        parent: node.kind.clone(),
-                    },
-                );
-                return;
-            }
-            if let Some(expr) = ctx.exprs.get(&node.kind) {
-                let kinds: Vec<&str> = node.content.iter().map(|c| c.kind.as_str()).collect();
-                if !content_expr::matches(ctx.schema, expr, &kinds) {
-                    push(
-                        violations,
-                        frame.path.clone(),
-                        ViolationKind::ContentMismatch {
-                            parent: node.kind.clone(),
-                        },
-                    );
-                }
-            }
-        }
-        None => {
-            if !node.content.is_empty() {
-                let mut path = frame.path.clone();
-                path.push(0);
-                push(
-                    violations,
-                    path,
-                    ViolationKind::ChildNotAllowed {
-                        parent: node.kind.clone(),
-                    },
-                );
-            }
+    // Child membership already ran preorder in `run_walk`; only the
+    // sequence/cardinality match remains for this post-order pass.
+    if spec.content.is_some()
+        && let Some(expr) = ctx.exprs.get(&node.kind)
+    {
+        let kinds: Vec<&str> = node.content.iter().map(|c| c.kind.as_str()).collect();
+        if !content_expr::matches(ctx.schema, expr, &kinds) {
+            push(
+                violations,
+                frame.path.clone(),
+                ViolationKind::ContentMismatch {
+                    parent: node.kind.clone(),
+                },
+            );
         }
     }
 }
 
 /// Fills schema defaults, forces `link.rel`, merges adjacent equal-mark
 /// text nodes (dropping empty ones), and sorts marks by `markOrder`.
+/// Iterative heap worklists: unvalidated manually-built trees can be
+/// arbitrarily deep without overflowing the call stack.
 pub fn normalize_doc(doc: &mut PmNode) {
     let Ok(schema) = load_schema() else {
         return;
     };
-    normalize_node(doc, schema, 0);
+    fill_pass(doc, schema);
+    merge_pass(doc);
 }
 
-fn normalize_node(node: &mut PmNode, schema: &Schema, depth: usize) {
-    if depth > 128 {
-        return;
+fn fill_pass(root: &mut PmNode, schema: &Schema) {
+    let mut stack: Vec<&mut PmNode> = vec![root];
+    while let Some(node) = stack.pop() {
+        apply_node_defaults(node, schema);
+        stack.extend(node.content.iter_mut());
     }
+}
+
+fn merge_pass(root: &mut PmNode) {
+    let mut stack: Vec<&mut PmNode> = vec![root];
+    while let Some(node) = stack.pop() {
+        merge_children(node);
+        stack.extend(node.content.iter_mut());
+    }
+}
+
+fn apply_node_defaults(node: &mut PmNode, schema: &Schema) {
     if let Some(spec) = schema.nodes.get(&node.kind) {
         let defaults: Vec<(String, Value)> = spec
             .attrs
@@ -589,9 +650,9 @@ fn normalize_node(node: &mut PmNode, schema: &Schema, depth: usize) {
                 .unwrap_or(usize::MAX)
         });
     }
-    for child in &mut node.content {
-        normalize_node(child, schema, depth + 1);
-    }
+}
+
+fn merge_children(node: &mut PmNode) {
     if node.kind != "text" {
         let mut merged: Vec<PmNode> = Vec::with_capacity(node.content.len());
         for mut child in std::mem::take(&mut node.content) {
@@ -616,5 +677,210 @@ fn normalize_node(node: &mut PmNode, schema: &Schema, depth: usize) {
             merged.push(child);
         }
         node.content = merged;
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests"
+)]
+mod tests {
+    use super::{normalize_doc, validate_doc, validate_fragment};
+    use crate::{PmMark, PmNode, ViolationKind};
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    fn para() -> PmNode {
+        PmNode {
+            kind: "paragraph".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    fn cell_with(rowspan: i64, extra: BTreeMap<String, Value>) -> PmNode {
+        let mut attrs = BTreeMap::from([
+            ("rowspan".to_string(), Value::from(rowspan)),
+            ("align".to_string(), Value::Null),
+        ]);
+        attrs.extend(extra);
+        PmNode {
+            kind: "tableCell".to_string(),
+            attrs,
+            content: vec![para()],
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    fn table_doc(rows: Vec<PmNode>) -> PmNode {
+        PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![PmNode {
+                kind: "table".to_string(),
+                attrs: BTreeMap::new(),
+                content: rows,
+                text: None,
+                marks: Vec::new(),
+            }],
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    fn row(cells: Vec<PmNode>) -> PmNode {
+        PmNode {
+            kind: "tableRow".to_string(),
+            attrs: BTreeMap::new(),
+            content: cells,
+            text: None,
+            marks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rowspan_i64_max_does_not_overflow() {
+        let doc = table_doc(vec![
+            row(vec![cell_with(1, BTreeMap::new())]),
+            row(vec![cell_with(i64::MAX, BTreeMap::new())]),
+        ]);
+        let err = validate_doc(&doc).unwrap_err();
+        assert!(
+            err.0.iter().any(|v| v.kind
+                == ViolationKind::BadAttr {
+                    attr: "rowspan".to_string()
+                }),
+            "expected rowspan BadAttr, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn colwidth_length_checked_against_default_colspan() {
+        // `colspan` omitted: its schema default is 1, so a two-entry
+        // `colwidth` must fail even before `normalize_doc` fills it in.
+        let cell = cell_with(
+            1,
+            BTreeMap::from([(
+                "colwidth".to_string(),
+                Value::Array(vec![Value::from(100), Value::from(200)]),
+            )]),
+        );
+        let doc = table_doc(vec![row(vec![cell])]);
+        let err = validate_doc(&doc).unwrap_err();
+        assert!(
+            err.0.iter().any(|v| v.kind
+                == ViolationKind::BadAttr {
+                    attr: "colwidth".to_string()
+                }),
+            "expected colwidth BadAttr, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn fragment_doc_parent_enforces_top_level_cap() {
+        let nodes = vec![para(); 20_001];
+        let err = validate_fragment("doc", 1, &nodes).unwrap_err();
+        assert!(
+            err.0.iter().any(|v| v.kind == ViolationKind::TooManyNodes),
+            "expected TooManyNodes, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn child_not_allowed_precedes_descendant_violations() {
+        let bad_text = PmNode {
+            kind: "text".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: Some("x".to_string()),
+            marks: vec![PmMark {
+                kind: "nopeMark".to_string(),
+                attrs: BTreeMap::new(),
+            }],
+        };
+        let table = PmNode {
+            kind: "table".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![bad_text],
+            text: None,
+            marks: Vec::new(),
+        };
+        let mut paragraph = para();
+        paragraph.content = vec![table];
+        let doc = PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![paragraph],
+            text: None,
+            marks: Vec::new(),
+        };
+        let err = validate_doc(&doc).unwrap_err();
+        let first = err.0.first().expect("first violation");
+        assert_eq!(first.path, vec![0, 0]);
+        assert_eq!(
+            first.kind,
+            ViolationKind::ChildNotAllowed {
+                parent: "paragraph".to_string()
+            }
+        );
+        assert!(
+            err.0.iter().any(|v| v.kind == ViolationKind::UnknownMark),
+            "expected later UnknownMark, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn normalize_deep_tree_applies_defaults_iteratively() {
+        let link_mark = PmMark {
+            kind: "link".to_string(),
+            attrs: BTreeMap::from([(
+                "href".to_string(),
+                Value::String("https://example.com".to_string()),
+            )]),
+        };
+        let mut inner = para();
+        inner.content = vec![PmNode {
+            kind: "text".to_string(),
+            attrs: BTreeMap::new(),
+            content: Vec::new(),
+            text: Some("deep".to_string()),
+            marks: vec![link_mark],
+        }];
+        for _ in 0..300 {
+            inner = PmNode {
+                kind: "blockquote".to_string(),
+                attrs: BTreeMap::new(),
+                content: vec![inner],
+                text: None,
+                marks: Vec::new(),
+            };
+        }
+        let mut doc = PmNode {
+            kind: "doc".to_string(),
+            attrs: BTreeMap::new(),
+            content: vec![inner],
+            text: None,
+            marks: Vec::new(),
+        };
+        normalize_doc(&mut doc);
+        let mut node: &PmNode = &doc;
+        while let Some(child) = node.content.first() {
+            node = child;
+            if node.kind == "text" {
+                break;
+            }
+        }
+        assert_eq!(node.kind, "text");
+        let mark = node.marks.first().expect("link mark");
+        assert_eq!(
+            mark.attrs.get("rel"),
+            Some(&Value::String("noopener noreferrer nofollow".to_string()))
+        );
     }
 }
