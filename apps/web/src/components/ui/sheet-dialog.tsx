@@ -86,20 +86,48 @@ export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, d
   return <PhoneSheet title={title} description={description} action={action} error={error} finalFocus={finalFocus}>{children}</PhoneSheet>;
 };
 
+/** The open sheets, oldest first, each with the control focus returns to when it closes. */
+interface OpenSheet {
+  sheet: Element | null;
+  opener: Element | null;
+}
+const openSheets: OpenSheet[] = [];
+
+function dropSheet(entry: OpenSheet | null): void {
+  const at = entry ? openSheets.indexOf(entry) : -1;
+  if (at >= 0) openSheets.splice(at, 1);
+}
+
 const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, error, finalFocus, children }) => {
   const keyboard = useKeyboardInset();
   const opener = useRef<Element | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const mine = useRef<OpenSheet | null>(null);
+  // A sheet that unmounts without closing (its page went away) must not hand its opener on.
+  useEffect(() => () => dropSheet(mine.current), []);
   return (
     <Drawer.Portal>
       <Drawer.Overlay className="fixed inset-0 z-50 bg-black/40" />
       <Drawer.Content
         onPointerDownOutside={ignoreTapsAbove}
         // These sheets open from state, with no trigger for the drawer to hand focus back to.
+        ref={content}
         onOpenAutoFocus={() => {
-          opener.current = document.activeElement;
+          const active = document.activeElement;
+          // New group from inside New chat: that sheet and its button go away, so this one takes its
+          // opener. By now focus may already have left the closing sheet for the body.
+          const host = active?.closest('[data-vaul-drawer]');
+          const from = openSheets.find((s) => s.sheet === host) ?? (active === document.body || !active ? openSheets.at(-1) : undefined);
+          opener.current = from ? from.opener : active;
+          mine.current = { sheet: content.current, opener: opener.current };
+          openSheets.push(mine.current);
         }}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
+          dropSheet(mine.current);
+          mine.current = null;
+          // The sheet that replaced this one has focus and hands it back itself.
+          if (openSheets.length > 0) return;
           const chosen = typeof finalFocus === 'function' ? finalFocus('keyboard') : null;
           if (chosen instanceof HTMLElement) {
             chosen.focus({ preventScroll: true });
