@@ -472,7 +472,9 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
 
 ## Recording (optional)
 
-- **Method.** LiveKit `RoomComposite` Egress with the built-in `speaker` template, writing a single MP4
+- **Method.** LiveKit `RoomComposite` Egress with the Achilles recording template
+  (`apps/web/recording-template.html`, loaded from `ACHILLES_RECORDING_TEMPLATE_URL`) in its `speaker`
+  layout, writing a single MP4
   (H.264 video, AAC audio) at 1280x720, 20 fps and 1.2 Mbps (roughly 570 MB per hour). This is the
   P0 target measured locally on a 4 CPU / 8 GB cap: 24 fps at 1.5 Mbps with a 2.0 CPU limit throttled
   Egress heavily (22.5%), while 20 fps at 1.2 Mbps with 2.5 CPUs and a continuous 1080p scrolling
