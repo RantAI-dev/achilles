@@ -40,6 +40,7 @@ export const ERROR_CODES = {
   recording_not_active: { status: 409, message: "This recording is no longer running." },
   workspace_storage_limit_reached: { status: 409, message: "Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space." },
   asset_trashed: { status: 409, message: "This file is in Trash. Restore it before you change it." },
+  share_recipient_not_found: { status: 404, message: "No active person or group in this organization matches that. Check the email address or group and try again." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
