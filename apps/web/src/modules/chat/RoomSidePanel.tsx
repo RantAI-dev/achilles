@@ -165,6 +165,8 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
         <PinnedPanel
           pins={pins.pins}
           loading={pins.loading}
+          failed={pins.failed}
+          onRetry={pins.retry}
           hasMore={pins.hasMore}
           onLoadMore={pins.loadMore}
           onJump={jump}
