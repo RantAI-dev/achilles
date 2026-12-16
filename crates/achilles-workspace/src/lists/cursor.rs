@@ -52,6 +52,33 @@ fn has_nul(value: &serde_json::Value) -> bool {
     }
 }
 
+/// One asset-list cursor: the sort it was minted for (`s`), the canonical filters it was
+/// minted under (`f`), the last row's sort key (`k`) and id. A replay under another sort
+/// or other filters is a `400` on `/cursor`, checked by the list query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct AssetCursor<K> {
+    pub v: u32,
+    pub s: String,
+    pub f: String,
+    pub k: K,
+    pub id: Uuid,
+}
+
+/// Encodes one [`AssetCursor`].
+pub fn encode_asset<K: Serialize>(cursor: &AssetCursor<K>) -> Result<String, WorkspaceError> {
+    encode_payload(cursor)
+}
+
+/// Decodes one [`AssetCursor`], rejecting any payload whose version is not
+/// [`CURSOR_VERSION`].
+pub fn decode_asset<K: DeserializeOwned>(raw: &str) -> Result<AssetCursor<K>, WorkspaceError> {
+    let cursor: AssetCursor<K> = decode_payload(raw)?;
+    if cursor.v != CURSOR_VERSION {
+        return Err(invalid_cursor());
+    }
+    Ok(cursor)
+}
+
 /// Encodes one [`PageCursor`] for key type `K`.
 pub fn encode<K: Serialize>(cursor: &PageCursor<K>) -> Result<String, WorkspaceError> {
     encode_payload(cursor)
