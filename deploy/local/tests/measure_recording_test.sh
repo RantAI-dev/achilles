@@ -2015,7 +2015,9 @@ FAKECURL2
     die() { echo "die: $*" >&2; exit 1; }
     # shellcheck disable=SC2329 # invoked by the eval-defined wait_until and wait_for_room
     sleep() { printf '%s\n' "$*" >>"$dir/sleep.log"; command sleep 0.05; }
-    eval "$(sed -n -e '/^wait_until() {/,/^}/p' -e '/^room_ready() {/,/^}/p' -e '/^wait_for_room() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+    # shellcheck source=../../staging/bin/lib.sh
+    . "$REPO_ROOT/deploy/staging/bin/lib.sh"
+    eval "$(sed -n -e '/^wait_until() {/,/^}/p' -e '/^room_ready() {/,/^}/p' -e '/^room_listed() {/,/^}/p' -e '/^wait_for_room() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
     wait_for_room "measure-room1-test"
   ) >/dev/null 2>"$dir/wait.err" || sub_rc=$?
   assert_eq "$sub_rc" "0" "wait_for_room exit: $(cat "$dir/wait.err")"
@@ -2026,6 +2028,142 @@ FAKECURL2
   grep -Fxq -- "-K" "$dir/curl.argv" || fail "curl must read its config (and the JWT header) from stdin via -K -"
   assert_contains "$(cat "$dir/curl.stdin")" 'header = "Authorization: Bearer fake-jwt-123"'
   grep -Fxq -- "3" "$dir/sleep.log" || fail "wait_for_room must sleep 3 after the room is ready"
+}
+
+# --- bash -x: no secret reaches stdout or stderr -----------------------------------------------------
+# Each run executes the real script under `bash -x`, in a clean environment, with fake tools first on
+# PATH: docker, ffmpeg, curl and jq answer just enough for the run to reach the step under test, and
+# python3 is the real one except that it records each token the local stack mints. Nothing reaches a
+# server: the Egress start fails to connect, and the fake docker starts nothing.
+
+REAL_PYTHON="$(command -v python3)"
+XT_LK_KEY="APIFAKE-mrt-1a2b"; XT_LK_SECRET="FAKELKSECRET-mrt-3c4d"
+XT_S3_KEY="FAKES3KEY-mrt-5e6f"; XT_S3_SECRET="FAKES3SECRET-mrt-7a8b"
+XT_EG_KEY="FAKEEGKEY-mrt-9c0d"; XT_EG_SECRET="FAKEEGSECRET-mrt-1e2f"
+XT_FB="$TMPDIR_TEST/xtrace-fakebin"
+XT_OUT="$TMPDIR_TEST/xtrace.out"; XT_ERR="$TMPDIR_TEST/xtrace.err"
+XT_RC="$TMPDIR_TEST/xtrace.rc"; XT_GENERATED="$TMPDIR_TEST/xtrace.generated"
+
+xtrace_fakes() {
+  mkdir -p "$XT_FB"
+  cat >"$XT_FB/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in port) echo "127.0.0.1:9999" ;; esac
+exit 0
+EOF
+  cat >"$XT_FB/ffmpeg" <<'EOF'
+#!/usr/bin/env bash
+for last; do :; done
+head -c 4096 /dev/zero >"$last"
+EOF
+  cat >"$XT_FB/curl" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+case " $* " in *" -w "*) printf '200' ;; *) echo '{"rooms":[]}' ;; esac
+EOF
+  cat >"$XT_FB/jq" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+EOF
+  cat >"$XT_FB/python3" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *token_hex*) out="\$("$REAL_PYTHON" "\$@")" || exit \$?; printf '%s\n' "\$out" >>"$XT_GENERATED"; printf '%s\n' "\$out" ;;
+  *) exec "$REAL_PYTHON" "\$@" ;;
+esac
+EOF
+  chmod +x "$XT_FB"/*
+}
+
+# Runs the script under bash -x in a clean environment. NAME=value operands before `--` are its
+# environment; the rest are its arguments. stdout and stderr go to separate files, because the trace is
+# on stderr. The exit code goes to XT_RC.
+xtrace_run() {
+  local env_args=()
+  while [ "$1" != -- ]; do env_args+=("$1"); shift; done
+  shift
+  : >"$XT_GENERATED"
+  env -i PATH="$XT_FB:/usr/bin:/bin" HOME="$TMPDIR_TEST" XT_GENERATED="$XT_GENERATED" "${env_args[@]}" \
+    timeout 120 bash -x "$SCRIPT" "$@" >"$XT_OUT" 2>"$XT_ERR"
+  echo $? >"$XT_RC"
+}
+
+# No fake secret and no minted token may appear on stdout or stderr. The label names what leaked.
+xtrace_secrets_absent() {
+  local pair value
+  for pair in "LIVEKIT_API_KEY:$XT_LK_KEY" "LIVEKIT_API_SECRET:$XT_LK_SECRET" \
+    "S3_ACCESS_KEY_ID:$XT_S3_KEY" "S3_SECRET_ACCESS_KEY:$XT_S3_SECRET" \
+    "EGRESS_S3_ACCESS_KEY_ID:$XT_EG_KEY" "EGRESS_S3_SECRET_ACCESS_KEY:$XT_EG_SECRET"; do
+    grep -qF -- "${pair#*:}" "$XT_OUT" "$XT_ERR" && fail "${pair%%:*} reached stdout or stderr"
+  done
+  while IFS= read -r value; do
+    [ -n "$value" ] || continue
+    grep -qF -- "$value" "$XT_OUT" "$XT_ERR" && fail "a token minted by the local stack reached stdout or stderr"
+  done <"$XT_GENERATED"
+  return 0
+}
+
+# The run got past the step: a call on the trace proves the secret reads before it ran.
+xtrace_reached() {
+  grep -Eq -- "$1" "$XT_ERR" || fail "the run did not reach '$1' on the trace: $(tail -n 2 "$XT_ERR")"
+  return 0
+}
+
+xtrace_no_jwt() {
+  grep -qE 'eyJ[A-Za-z0-9_-]{8,}' "$XT_OUT" "$XT_ERR" && fail "a LiveKit JWT reached stdout or stderr"
+  return 0
+}
+
+# The Egress start runs with xtrace off, so the trace stops at the log line before it. The helper's own
+# error proves the start ran with the keys: it cannot reach LiveKit at the fake URL.
+xtrace_reached_egress() {
+  xtrace_reached 'starting RoomComposite Egress'
+  grep -q 'measure_recording.py error' "$XT_ERR" || fail "the Egress helper did not run"
+  return 0
+}
+
+case_xtrace_dry_run_env_file() {
+  local envf="$TMPDIR_TEST/xtrace-dry.env"
+  printf 'ACHILLES_LIVEKIT_API_KEY=%s\nACHILLES_LIVEKIT_API_SECRET=%s\nACHILLES_S3_ACCESS_KEY_ID=%s\nACHILLES_S3_SECRET_ACCESS_KEY=%s\nACHILLES_EGRESS_S3_ACCESS_KEY_ID=%s\nACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=%s\n' \
+    "$XT_LK_KEY" "$XT_LK_SECRET" "$XT_S3_KEY" "$XT_S3_SECRET" "$XT_EG_KEY" "$XT_EG_SECRET" >"$envf"
+  xtrace_run -- --dry-run --mode target --livekit-url https://lk.example:8443 \
+    --s3-endpoint https://s3.example:8444 --s3-bucket achilles-stg --env-file "$envf"
+  assert_eq "$(cat "$XT_RC")" "0" "dry-run exit code"
+  xtrace_reached '^\+ S3_REGION='
+  xtrace_secrets_absent
+}
+
+case_xtrace_target_run_keeps_secrets_out() {
+  xtrace_fakes
+  xtrace_run "ACHILLES_LIVEKIT_API_KEY=$XT_LK_KEY" "ACHILLES_LIVEKIT_API_SECRET=$XT_LK_SECRET" \
+    "ACHILLES_S3_ACCESS_KEY_ID=$XT_S3_KEY" "ACHILLES_S3_SECRET_ACCESS_KEY=$XT_S3_SECRET" \
+    "ACHILLES_EGRESS_S3_ACCESS_KEY_ID=$XT_EG_KEY" "ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=$XT_EG_SECRET" \
+    -- --mode target --livekit-url http://127.0.0.1:9 --s3-endpoint http://127.0.0.1:9 \
+    --s3-bucket achilles-stg --duration 5s --no-room2 --no-backup
+  xtrace_reached_egress
+  xtrace_secrets_absent
+  xtrace_no_jwt
+}
+
+case_xtrace_target_run_env_file_keeps_secrets_out() {
+  local envf="$TMPDIR_TEST/xtrace-target.env"
+  printf 'ACHILLES_LIVEKIT_API_KEY=%s\nACHILLES_LIVEKIT_API_SECRET=%s\nACHILLES_S3_ACCESS_KEY_ID=%s\nACHILLES_S3_SECRET_ACCESS_KEY=%s\nACHILLES_EGRESS_S3_ACCESS_KEY_ID=%s\nACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=%s\n' \
+    "$XT_LK_KEY" "$XT_LK_SECRET" "$XT_S3_KEY" "$XT_S3_SECRET" "$XT_EG_KEY" "$XT_EG_SECRET" >"$envf"
+  xtrace_fakes
+  xtrace_run -- --mode target --livekit-url http://127.0.0.1:9 --s3-endpoint http://127.0.0.1:9 \
+    --s3-bucket achilles-stg --duration 5s --no-room2 --no-backup --env-file "$envf"
+  xtrace_reached_egress
+  xtrace_secrets_absent
+  xtrace_no_jwt
+}
+
+case_xtrace_local_run_keeps_minted_tokens_out() {
+  xtrace_fakes
+  xtrace_run -- --mode local --duration 5s --no-room2 --no-backup
+  xtrace_reached 'write_local_configs'
+  xtrace_reached 'curl_s3_auth'
+  [ -s "$XT_GENERATED" ] || fail "the local stack minted no tokens, so the run did not reach write_local_configs"
+  xtrace_secrets_absent
 }
 
 run_case "help flag" case_help
@@ -2059,6 +2197,10 @@ run_case "prefix collision" case_prefix_collision
 run_case "collect loadtest exit codes" case_collect_loadtest
 run_case "wait for room participants" case_wait_for_room
 run_case "screen share fps follows recording fps" case_screen_share_fps
+run_case "xtrace: dry-run env file" case_xtrace_dry_run_env_file
+run_case "xtrace: target run from the environment" case_xtrace_target_run_keeps_secrets_out
+run_case "xtrace: target run from an env file" case_xtrace_target_run_env_file_keeps_secrets_out
+run_case "xtrace: local run keeps minted tokens out" case_xtrace_local_run_keeps_minted_tokens_out
 
 echo "measure_recording_test: ${passed} passed, ${skipped} skipped, ${failures} failed"
 [ "$failures" -eq 0 ]
