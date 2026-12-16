@@ -322,7 +322,7 @@ async fn a_previous_named_snapshot_is_kept_with_its_pins_when_a_merge_follows() 
 }
 
 #[tokio::test]
-async fn reclaim_is_scheduled_only_for_old_working_pins_that_no_snapshot_keeps() {
+async fn reclaim_is_scheduled_for_each_old_working_pin_the_new_snapshot_drops() {
     let (db, org, asset) = doc_asset().await;
     let store = store(&db.pool);
     let kept = support::blob(&db.pool, org, 100).await;
@@ -356,7 +356,7 @@ async fn reclaim_is_scheduled_only_for_old_working_pins_that_no_snapshot_keeps()
 }
 
 #[tokio::test]
-async fn a_blob_another_snapshot_still_pins_gets_no_reclaim_job() {
+async fn a_dropped_blob_another_snapshot_still_pins_gets_a_reclaim_job() {
     let (db, org, asset) = doc_asset().await;
     let store = store(&db.pool);
     let blob = support::blob(&db.pool, org, 100).await;
@@ -372,10 +372,12 @@ async fn a_blob_another_snapshot_still_pins_gets_no_reclaim_job() {
     append(&store, org, asset, 1, &[writer.blob_remove("pic")]).await;
     store.compact(asset, CompactKind::Working).await.unwrap();
 
+    // The job goes out even though `other` still pins the blob: no pin check runs, because a
+    // check under READ COMMITTED can race. The pin FK keeps a pinned blob through `blob.reclaim`.
     assert!(pins_of(&db.pool, other).await.contains(&blob));
-    assert!(
-        reclaim_blobs(&db.pool, org).await.is_empty(),
-        "another snapshot pins the blob"
+    assert_eq!(
+        reclaim_blobs(&db.pool, org).await,
+        BTreeSet::from([blob.to_string()])
     );
     db.finish().await;
 }
