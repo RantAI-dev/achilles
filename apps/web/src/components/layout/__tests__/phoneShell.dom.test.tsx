@@ -61,7 +61,7 @@ describe('phone shell', () => {
     expect(within(tabBar() as HTMLElement).queryByRole('button', { name: 'Search' }) === null).toBe(true);
     expect(screen.getByRole('heading', { level: 1, name: 'Calendar' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open Copilot' }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Copilot' }) === null).toBe(true);
   });
 
   it('keeps the desktop rail and breadcrumb, with no tab bar, above the phone width', () => {
