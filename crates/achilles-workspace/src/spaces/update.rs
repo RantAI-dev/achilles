@@ -152,6 +152,12 @@ impl WorkspaceService {
         let new_visibility = input.visibility.unwrap_or(row.visibility);
         let new_team_id = match input.team_id {
             Some(team_id) => team_id,
+            // Leaving `team` visibility without a teamId clears the team.
+            None if row.visibility == SpaceVisibility::Team
+                && new_visibility != SpaceVisibility::Team =>
+            {
+                None
+            }
             None => row.team_id,
         };
         let visibility_changed = new_visibility != row.visibility;
