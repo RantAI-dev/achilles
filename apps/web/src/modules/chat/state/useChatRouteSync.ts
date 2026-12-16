@@ -48,6 +48,9 @@ export function useChatRouteSync({ appMode, activeModule }: ChatRouteSyncArgs): 
   // Set only by setSystemConversation: the next chatNav change came from the URL or a validation, not a user action.
   const origin = useRef<'user' | 'system'>('user');
   const lastId = useRef<string | null>(chatNav.getSnapshot().activeConversationId);
+  // Rooms this session left, closed or lost. On a phone, Details sits on its own history entry above the
+  // room's, so one Back after the room goes away lands on the room's old address: that is no news to the user.
+  const leftRooms = useRef(new Set<string>());
 
   const pathChatId = useCallback(
     () => pending.current ?? chatNav.getSnapshot().activeConversationId,
@@ -59,6 +62,7 @@ export function useChatRouteSync({ appMode, activeModule }: ChatRouteSyncArgs): 
     const onNavChanged = () => {
       const id = chatNav.getSnapshot().activeConversationId;
       if (id === lastId.current) return;
+      if (id === null && lastId.current !== null) leftRooms.current.add(lastId.current);
       lastId.current = id;
       const source = origin.current;
       origin.current = 'user';
@@ -90,12 +94,13 @@ export function useChatRouteSync({ appMode, activeModule }: ChatRouteSyncArgs): 
 
     // The id is not a member as far as we can tell: show the list with one message and drop the room from the URL.
     const rejectPending = () => {
+      const quiet = pending.current != null && leftRooms.current.has(pending.current);
       pending.current = null;
       setSystemConversation(null);
       if (window.location.pathname !== CHAT_LIST_PATH) {
         window.history.replaceState(null, '', CHAT_LIST_PATH);
       }
-      toast(UNAVAILABLE_CONVERSATION_MESSAGE);
+      if (!quiet) toast(UNAVAILABLE_CONVERSATION_MESSAGE);
     };
 
     const tryApply = () => {
