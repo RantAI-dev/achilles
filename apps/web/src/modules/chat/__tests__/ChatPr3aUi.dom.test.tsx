@@ -288,6 +288,44 @@ describe('MentionPicker & Composer mentions', () => {
   });
 });
 
+describe('Composer mention formatting', () => {
+  it('draws picked mentions in their message colours while typing, and drops one that is edited away', async () => {
+    const user = userEvent.setup();
+    const { container } = wrap(
+      <Composer conversation={makeConv()} mentionCandidates={CANDIDATES} canMentionAll onSend={async () => {}} />
+    );
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    const marks = () =>
+      Array.from(container.querySelectorAll('[data-composer-mention]')).map((el) => [
+        el.textContent,
+        el.className.includes('text-mention-self-text') ? 'self' : 'link',
+      ]);
+
+    expect(marks()).toEqual([]);
+    expect(input.className).toContain('text-foreground');
+
+    await user.type(input, '@');
+    await screen.findByRole('listbox');
+    await user.keyboard('{Enter}');
+    await user.type(input, '@Jor');
+    await screen.findByRole('listbox');
+    await user.keyboard('{Enter}');
+    await user.type(input, 'nice work');
+
+    expect(marks()).toEqual([
+      ['@all', 'self'],
+      ['@Jordan Lee', 'link'],
+    ]);
+    // The mirror draws the letters; the textarea keeps only the caret.
+    expect(input.className).toContain('text-transparent');
+
+    await user.clear(input);
+    await user.type(input, '@Jordan nice work');
+    expect(marks()).toEqual([]);
+    expect(input.className).toContain('text-foreground');
+  });
+});
+
 describe('MessageText mention highlights', () => {
   it('highlights listed mentions with a stronger style for the viewer and @all, ignoring unlisted @names', () => {
     const nameOf = (id: string) =>
