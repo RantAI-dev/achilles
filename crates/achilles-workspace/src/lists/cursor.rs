@@ -162,10 +162,11 @@ pub fn is_rfc3339(raw: &str) -> bool {
     let Some(offset) = zone.strip_prefix(['+', '-']) else {
         return false;
     };
+    // PostgreSQL refuses an offset of 16 hours or more, so such a cursor would fail as a 500.
     match offset.split_once(':') {
         Some((oh, om)) => matches!(
             (fixed_digits(oh, 2), fixed_digits(om, 2)),
-            (Some(h), Some(m)) if h <= 23 && m <= 59
+            (Some(h), Some(m)) if h <= 15 && m <= 59
         ),
         None => false,
     }
@@ -271,6 +272,8 @@ mod tests {
             "2026-12-16T10:00:60Z",
             "2026-12-16T10:00:00.Z",
             "2026-12-16T10:00:00+7:00",
+            "2026-12-16T10:00:00+16:00",
+            "9999-12-31T23:59:59+23:59",
             "0000-01-01T00:00:00Z",
         ] {
             assert!(!is_rfc3339(bad), "{bad} is not RFC 3339");
