@@ -8,13 +8,14 @@ import { ReactionPicker } from './ReactionPicker';
 
 /**
  * Beside the hovered bubble, in the empty space of the row, aligned with its top edge (Lark style),
- * so it overlaps no bubble. Below `lg` the row has too little free space for the bar, so it sits in the
- * hovered bubble's own top-right corner instead. It never sits on the bubble above (W2-21).
+ * so it overlaps no bubble. Below `lg`, or in a timeline narrower than 720px (Details open on a
+ * laptop), the row has too little free space for the bar, so it sits in the hovered bubble's own
+ * top-right corner instead and the bubble keeps its full width. It never sits on the bubble above (W2-21).
  */
 function placementClass(isSelf: boolean): string {
   return isSelf
-    ? 'top-1 right-1 lg:top-0 lg:right-full lg:mr-1.5'
-    : 'top-1 right-1 lg:top-0 lg:left-full lg:ml-1.5';
+    ? 'top-1 right-1 lg:@min-[720px]/timeline:top-0 lg:@min-[720px]/timeline:right-full lg:@min-[720px]/timeline:mr-1.5'
+    : 'top-1 right-1 lg:@min-[720px]/timeline:top-0 lg:@min-[720px]/timeline:left-full lg:@min-[720px]/timeline:ml-1.5';
 }
 
 export interface MessageHoverToolbarProps {
