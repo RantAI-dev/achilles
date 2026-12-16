@@ -5,9 +5,9 @@
 
 use achilles_blobs::{
     BLOB_RECLAIM_JOB, BlobQuotaGuard, BlobReclaimHandler, BlobScanHook, NoQuota, NoScan,
-    lock_ready_blob,
+    lock_ready_blob, register_job_handlers_with_quota_guard,
 };
-use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
+use achilles_db::jobs::{DueJob, JobContext, JobError, JobRegistry, ScheduledJobHandler};
 
 use super::*;
 
@@ -29,6 +29,7 @@ struct GuardCall {
 struct RecordingGuard {
     calls: Arc<Mutex<Vec<GuardCall>>>,
     fail_reserve_limit: bool,
+    fail_extend: bool,
     write_release_marker: bool,
 }
 
@@ -127,7 +128,11 @@ impl BlobQuotaGuard for RecordingGuard {
                 size_bytes: None,
                 ttl_secs: None,
             });
-            Ok(())
+            if self.fail_extend {
+                Err(BlobError::Internal("quota extend failed".to_owned()))
+            } else {
+                Ok(())
+            }
         })
     }
 }
@@ -676,6 +681,184 @@ async fn lock_ready_blob_share_lock_waits_a_concurrent_delete() {
         blob_count(&f, blob_id).await,
         0,
         "delete lands after commit"
+    );
+    f.finish().await;
+}
+
+/// A quota guard whose release fails with an error that aborts the transaction.
+struct AbortingRelease;
+
+impl BlobQuotaGuard for AbortingRelease {
+    fn reserve<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+        _size_bytes: i64,
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            // Division by zero aborts the transaction until its savepoint is rolled back.
+            sqlx::query("SELECT 1/0").execute(&mut *conn).await?;
+            Ok(())
+        })
+    }
+
+    fn extend<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn reclaim_job(org_id: Uuid, blob_id: Uuid) -> DueJob {
+    DueJob {
+        id: Uuid::now_v7(),
+        org_id,
+        kind: BLOB_RECLAIM_JOB.to_owned(),
+        dedupe_key: None,
+        payload: serde_json::json!({ "blobId": blob_id }),
+        run_at_ms: 0,
+        attempts: 0,
+    }
+}
+
+#[tokio::test]
+async fn complete_removes_the_final_object_when_the_quota_extend_fails() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let guard = RecordingGuard {
+        fail_extend: true,
+        ..RecordingGuard::default()
+    };
+    let service = service_with(&f, Arc::new(guard.clone()), Arc::new(NoScan));
+
+    let created = service
+        .create(&me, new_blob("notes.txt", "text/plain", b"hello"))
+        .await
+        .unwrap();
+    let id = created.blob.id;
+    f.store.put(
+        &staging_key(org_id, id),
+        b"hello",
+        "text/plain",
+        "notes.txt",
+    );
+
+    let result = service.complete(&me, id).await;
+    assert!(matches!(&result, Err(BlobError::Internal(_))), "{result:?}");
+    assert_eq!(guard.of_kind("extend").len(), 1, "{:?}", guard.calls());
+
+    let status: String = sqlx::query_scalar("SELECT status FROM blobs WHERE id = $1")
+        .bind(id)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        status, "pending",
+        "the rolled back transaction leaves it pending"
+    );
+    let final_prefix = format!("blobs/{org_id}/{id}/");
+    let deleted = f.store.deletes();
+    assert_eq!(
+        deleted
+            .iter()
+            .filter(|key| key.starts_with(&final_prefix))
+            .count(),
+        1,
+        "the final object was copied and then deleted: {deleted:?}"
+    );
+    let left: Vec<String> = f
+        .store
+        .keys()
+        .into_iter()
+        .filter(|key| key.starts_with(&final_prefix))
+        .collect();
+    assert!(left.is_empty(), "no final object remains: {left:?}");
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn reclaim_release_failure_retries_and_keeps_the_row_and_object() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let blob_id = insert_blob_row(&f, org_id, user_id, "ready").await;
+    let key = format!("blobs/{org_id}/{blob_id}/attempt");
+    f.store.put(&key, b"bytes", "image/png", "x.png");
+    let handler =
+        BlobReclaimHandler::new(f.store.clone()).with_quota_guard(Arc::new(AbortingRelease));
+    let job = reclaim_job(org_id, blob_id);
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let outcome = handler.run(&mut tx, &job, &JobContext { now_ms: 0 }).await;
+    assert!(matches!(outcome, Err(JobError::Retry(_))), "{outcome:?}");
+    // The savepoint rollback must leave the transaction usable, so the caller can still commit.
+    let visible: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE id = $1")
+        .bind(blob_id)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("the transaction is usable after the savepoint rollback");
+    assert_eq!(visible, 1, "the row is still visible in the transaction");
+    tx.commit().await.unwrap();
+
+    assert_eq!(blob_count(&f, blob_id).await, 1, "the row stays");
+    assert_eq!(f.store.keys(), vec![key], "the object stays");
+    assert!(
+        f.store.deletes().is_empty(),
+        "nothing is deleted: {:?}",
+        f.store.deletes()
+    );
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_handler_registered_with_a_quota_guard_releases_through_it() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let blob_id = insert_blob_row(&f, org_id, user_id, "ready").await;
+    let key = format!("blobs/{org_id}/{blob_id}/attempt");
+    f.store.put(&key, b"bytes", "image/png", "x.png");
+
+    let guard = RecordingGuard::default();
+    let registry = register_job_handlers_with_quota_guard(
+        JobRegistry::new(),
+        f.store.clone(),
+        Arc::new(guard.clone()),
+    )
+    .unwrap();
+    let handler = registry
+        .handler(BLOB_RECLAIM_JOB)
+        .expect("the reclaim handler is registered");
+    let job = reclaim_job(org_id, blob_id);
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    handler
+        .run(&mut tx, &job, &JobContext { now_ms: 0 })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(guard.of_kind("release").len(), 1, "{:?}", guard.calls());
+    assert_eq!(
+        blob_count(&f, blob_id).await,
+        0,
+        "the unreferenced row is deleted"
     );
     f.finish().await;
 }
