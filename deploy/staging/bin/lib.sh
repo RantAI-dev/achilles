@@ -71,6 +71,9 @@ stg_release_set() {
 # the first match, CR removed, nothing when the file is missing. A quoted empty value ("" or '')
 # counts as empty, the same as unset. Callers never print it.
 env_get() {
+  # The body below traces the value under bash -x; env_get always runs in a command
+  # substitution, so the subshell drops the trace state and no restore is needed.
+  { set +x; } 2>/dev/null
   local v file="${2:-$STG_ENV_FILE}"
   [ -r "$file" ] || return 0
   v="$(sed -n "s/^${1}=//p" "$file" | head -n1 | tr -d '\r')"
