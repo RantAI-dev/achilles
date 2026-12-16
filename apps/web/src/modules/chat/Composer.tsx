@@ -124,7 +124,7 @@ export const Composer: React.FC<ComposerProps> = ({
     [draft, caretPos]
   );
 
-  const mirror = useComposerMentionMirror(draft, pickedMentions, pickedAll && canMentionAll, pickedGroups);
+  const mirror = useComposerMentionMirror(draft, pickedMentions, pickedAll && canMentionAll, pickedGroups, inputRef);
 
   // Groups are fetched only once an `@` is open, and never for guests, who cannot list them.
   const mentionGroups = useMentionGroups(!isGuest && mentionTrigger !== null);
