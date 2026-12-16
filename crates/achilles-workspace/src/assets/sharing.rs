@@ -258,6 +258,7 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
         let subject = read::subject_of(&stored.subject_type, stored.subject_id)?;
+        let previous = AssetRole::parse(&stored.role);
         set_principal_role(&mut tx, &ctx, asset_id, subject, Some(role)).await?;
         caller
             .audit(
@@ -274,6 +275,18 @@ impl WorkspaceService {
                 }),
             )
             .await?;
+        // A PATCH has no `notify` field, so a raised role always notifies (Behaviour 12).
+        if is_new_or_raised(previous, role) {
+            write_asset_shared(
+                &mut tx,
+                caller.org_id,
+                asset_id,
+                subject,
+                role,
+                caller.user_id,
+            )
+            .await?;
+        }
         let updated = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
             .await?
             .ok_or_else(read::missing_row)?;
