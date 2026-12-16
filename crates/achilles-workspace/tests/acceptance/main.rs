@@ -18,6 +18,7 @@ mod assets;
 mod lists;
 mod org_tuples;
 mod sharing;
+mod sharing_notify;
 mod spaces;
 mod support;
 mod team_space;
