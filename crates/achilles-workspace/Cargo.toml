@@ -26,5 +26,15 @@ thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
+[[test]]
+name = "acceptance"
+path = "tests/acceptance/main.rs"
+required-features = ["pg-tests"]
+
+# No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
+[[test]]
+name = "tuples_golden"
+path = "tests/acceptance/tuples_golden.rs"
+
 [lints]
 workspace = true
