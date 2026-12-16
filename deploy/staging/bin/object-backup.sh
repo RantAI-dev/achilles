@@ -311,6 +311,18 @@ class Bucket:
         length = headers.get("content-length", "")
         return int(length) if length.isdigit() else None
 
+    def object_meta(self, key):
+        """Content-Type and Content-Disposition of an object, as headers for a request that creates a copy."""
+        status, headers, _ = self.request("HEAD", key=key, phase="dst-head")
+        if status != 200:
+            raise Fail("dst-head", f"HTTP {status}")
+        extra = []
+        if headers.get("content-type"):
+            extra.append(f"Content-Type: {headers['content-type']}")
+        if headers.get("content-disposition"):
+            extra.append(f"Content-Disposition: {headers['content-disposition']}")
+        return extra
+
     def _mp_create(self, key, extra, phase):
         status, _, body = self.request("POST", key=key, query={"uploads": ""}, extra=extra, phase=phase)
         if status != 200: raise Fail(phase, f"HTTP {status}")
@@ -400,7 +412,8 @@ class Bucket:
 
     def _copy_multipart(self, src_key, dst_key, size):
         source = self.copy_source(src_key)
-        upload_id = self._mp_create(dst_key, ["x-amz-metadata-directive: COPY"], "copy-mp-create")
+        # CopyObject keeps the source's metadata by default; a multipart copy takes it from the create request.
+        upload_id = self._mp_create(dst_key, self.object_meta(src_key), "copy-mp-create")
         parts = []
         try:
             part_size = part_size_for(size)
