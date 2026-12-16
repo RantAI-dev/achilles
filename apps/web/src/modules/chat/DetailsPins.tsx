@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Message } from '../../api/clients/chat';
+import { voiceSeconds } from '../../lib/voiceMessage';
 import { formatConversationListTime } from './chatHelpers';
 import { attachmentSnippet } from './state/quoteReply';
 import { VoicePreview } from './VoicePreview';
@@ -20,6 +21,11 @@ interface DetailsPinsProps {
 }
 
 /** The newest pinned messages in the Details panel; nothing when the room has none. */
+/** Only a voice message is worded by its attachment here; every other attachment stays "Attachment". */
+function pinnedVoiceSnippet(attachments: readonly { contentType: string; filename: string }[]): string {
+  return attachments.length === 1 && voiceSeconds(attachments[0]) !== null ? attachmentSnippet(attachments) : '';
+}
+
 export const DetailsPins: React.FC<DetailsPinsProps> = ({
   pins,
   nameOf,
@@ -65,7 +71,7 @@ export const DetailsPins: React.FC<DetailsPinsProps> = ({
                 {nameOf(pin.senderId)} · {formatConversationListTime(pin.createdAt, timeZone)}
               </span>
               <span className="mt-0.5 line-clamp-3 text-[13.5px] break-words text-foreground">
-                {pin.body.trim() || <VoicePreview text={attachmentSnippet(pin.attachments) || 'Attachment'} />}
+                {pin.body.trim() || <VoicePreview text={pinnedVoiceSnippet(pin.attachments) || 'Attachment'} />}
               </span>
             </button>
           </li>

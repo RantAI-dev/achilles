@@ -16,6 +16,7 @@ import { EmptyRoomPane } from './EmptyRoomPane';
 import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
 import { BuzzBanner } from './BuzzBanner';
+import { listAttachmentPreview } from '../../lib/notifications/messagePreview';
 import { RoomSidePanel } from './RoomSidePanel';
 import { useRoomBuzz } from './useRoomBuzz';
 import type { ComposerMentions } from './mentionBuzzTypes';
@@ -357,6 +358,10 @@ export const ChatModule: React.FC = () => {
                     void roomBuzz.acknowledge(messageId);
                   }}
                   onAcknowledge={roomBuzz.acknowledge}
+                  attachmentPreviewOf={(messageId) => {
+                    const m = messageLogQuery.data?.messages.find((x) => x.id === messageId);
+                    return m ? listAttachmentPreview(m.body, m.attachments) : null;
+                  }}
                 />
               </div>
               <MessageList

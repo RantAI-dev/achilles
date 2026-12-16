@@ -4,7 +4,8 @@
  */
 const FILENAME = /^Voice message (\d{1,3})\.([0-5]\d)\.[a-z0-9]{2,5}$/;
 /** The server words a message without text as "Sent a file: <filename>". */
-const PREVIEW = /Sent a file: (Voice message \d{1,3}\.[0-5]\d\.[a-z0-9]{2,5})$/;
+/** Only at the start of the text or right after a "Label: " prefix, never in the middle of a sentence. */
+const PREVIEW = /(^|: )Sent a file: (Voice message \d{1,3}\.[0-5]\d\.[a-z0-9]{2,5})$/;
 
 export function formatVoiceTime(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
@@ -24,8 +25,8 @@ export function voiceSeconds(attachment: { filename: string; contentType: string
 
 /** "Sent a file: Voice message 0.14.m4a" as people read it: "Voice message · 0:14". Other text is unchanged. */
 export function readablePreview(text: string): string {
-  return text.replace(PREVIEW, (_, filename: string) => {
+  return text.replace(PREVIEW, (_, lead: string, filename: string) => {
     const match = FILENAME.exec(filename)!;
-    return `Voice message · ${formatVoiceTime(Number(match[1]) * 60 + Number(match[2]))}`;
+    return `${lead}Voice message · ${formatVoiceTime(Number(match[1]) * 60 + Number(match[2]))}`;
   });
 }
