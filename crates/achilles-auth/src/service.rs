@@ -319,7 +319,7 @@ impl AuthService {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         user_id: Uuid,
         invite: NewInvite,
-        _audit: &AuditContext,
+        audit: &AuditContext,
     ) -> Result<PreparedInvite, AuthError> {
         let (display_name, given_email, normalized) = validate_invite(&invite)?;
 
@@ -357,6 +357,11 @@ impl AuthService {
             .bind(invite.role.as_str())
             .execute(&mut **tx)
             .await?;
+        // The org tuples ride in the invite transaction, so a membership never exists
+        // without the graph edges its role implies (and vice versa).
+        let org = achilles_perm::OrgId::new(invite.org_id)?;
+        let tuples = crate::org_tuples::org_role_tuples(invite.org_id, user_id, invite.role)?;
+        achilles_perm::PgTupleWriter::write(&mut **tx, org, audit, &tuples).await?;
         sqlx::query(
             "INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at, created_by) \
              VALUES ($1, $2, 'invite', $3, now() + ($4 * interval '1 second'), $5)",
