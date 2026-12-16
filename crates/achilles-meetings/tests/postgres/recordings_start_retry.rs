@@ -333,3 +333,296 @@ async fn a_webhook_failure_before_active_waits_for_the_retry_instead_of_ending_t
         Some("EG_hook_retry")
     );
 }
+
+/// A job as LiveKit lists it when it carries the recording's storage key.
+fn job_with_key(egress_id: &str, room: &str, status: EgressStatus, key: &str) -> EgressJob {
+    EgressJob {
+        egress_id: egress_id.to_owned(),
+        room_name: room.to_owned(),
+        requested_key: Some(key.to_owned()),
+        status,
+        file: None,
+    }
+}
+
+#[tokio::test]
+async fn a_failed_first_job_found_only_by_its_key_is_retried_not_left_starting() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+    let deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    let key = storage_key_of(fix.org_id, rec);
+    // The server stopped before it saved the egress id, so the row names no job.
+    sqlx::query("UPDATE meeting_recordings SET egress_id = NULL WHERE id = $1")
+        .bind(rec)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job_with_key(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+        &key,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    fake.push_start_answer(Ok(job("EG_retry", &fix.room_name, EgressStatus::Starting)));
+    reconcile_once(&deps).await.unwrap();
+
+    assert_eq!(
+        egress_id_of(&db.pool, rec).await.as_deref(),
+        Some("EG_retry")
+    );
+    assert!(retry_is_recorded(&db.pool, rec).await);
+    assert_eq!(
+        starts_and_stops(&fake),
+        vec![EgressCall::Start {
+            room: fix.room_name.clone(),
+            storage_key: key.clone(),
+        }]
+    );
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_retry",
+        &fix.room_name,
+        EgressStatus::Active,
+    )]));
+    fake.push_has_recorder_answer(Ok(true));
+    reconcile_once(&deps).await.unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (RecordingStatus::Recording, None)
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_answer_is_recorded_even_when_the_pass_is_cancelled_mid_call() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(job("EG_retry", &fix.room_name, EgressStatus::Starting)));
+    let pass_deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
+    gate.wait_entered().await;
+
+    // The pass is cancelled while the retry's start is in flight: a shutdown or a dropped request.
+    pass.abort();
+    gate.release();
+
+    // The start still completes and records its answer on its own.
+    let mut bound = None;
+    for _ in 0..100 {
+        bound = egress_id_of(&db.pool, rec).await;
+        if bound.as_deref() == Some("EG_retry") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(bound.as_deref(), Some("EG_retry"));
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_claimed_before_a_crash_ends_start_failed_without_a_second_start() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+    let deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    // The retry was claimed, and then the server crashed before it issued the start.
+    sqlx::query("UPDATE meeting_recordings SET start_retry_started_at = now() WHERE id = $1")
+        .bind(rec)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    reconcile_once(&deps).await.unwrap();
+
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (
+            RecordingStatus::Failed,
+            Some(RecordingEndReason::StartFailed)
+        )
+    );
+    assert!(starts_and_stops(&fake).is_empty());
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_ambiguous_retry_stops_the_recording_and_a_late_file_from_its_job_becomes_an_orphan_key()
+{
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+    let deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    let key = storage_key_of(fix.org_id, rec);
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    fake.push_start_answer(Err(MediaError::Timeout));
+    reconcile_once(&deps).await.unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (
+            RecordingStatus::Stopping,
+            Some(RecordingEndReason::StartTimeout)
+        )
+    );
+
+    // The timed-out start did create a job, EG_late. Nothing names it yet, and it finishes with
+    // a file under the recording's storage key.
+    let late_ended = serde_json::to_vec(&json!({
+        "id": "evt_late_file",
+        "event": "egress_ended",
+        "egressInfo": {
+            "egressId": "EG_late",
+            "roomName": fix.room_name,
+            "status": "EGRESS_COMPLETE",
+            "roomComposite": { "fileOutputs": [{ "filepath": key }] },
+            "fileResults": [{
+                "filename": key,
+                "location": "https://s3.local/late.mp4",
+                "size": 2048,
+                "duration": "1000000000"
+            }]
+        }
+    }))
+    .unwrap();
+    apply_livekit_webhook_event(&db.pool, &late_ended)
+        .await
+        .unwrap();
+
+    let orphans: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM meeting_recording_orphan_keys WHERE storage_key = $1",
+    )
+    .bind(&key)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(orphans, 1);
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (
+            RecordingStatus::Stopping,
+            Some(RecordingEndReason::StartTimeout)
+        )
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_host_stop_during_the_retry_stops_the_new_job() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(job("EG_retry", &fix.room_name, EgressStatus::Starting)));
+    let pass_deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
+    gate.wait_entered().await;
+
+    // The host stops the recording while the retry's start is in flight.
+    svc.stop(&host, fix.meeting_id, rec).await.unwrap();
+    gate.release();
+    pass.await.unwrap().unwrap();
+
+    let calls = starts_and_stops(&fake);
+    assert!(
+        calls.contains(&EgressCall::Stop {
+            egress_id: "EG_retry".to_owned(),
+        }),
+        "the new job must be stopped, got {calls:?}"
+    );
+
+    db.finish().await;
+}

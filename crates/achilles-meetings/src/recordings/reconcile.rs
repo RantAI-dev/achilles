@@ -430,7 +430,13 @@ async fn apply_active_decision(
             }
         }
         StatusAction::StartFailed => {
-            if let Some(failed) = locked.row.egress_id.as_deref() {
+            // The row names the failed job, or the id this pass has just bound for it.
+            let failed = locked
+                .row
+                .egress_id
+                .clone()
+                .or_else(|| action.bind_egress_id.clone());
+            if let Some(failed) = failed.as_deref() {
                 if locked.row.start_retry_started_at_ms.is_none() {
                     if claim_start_retry(&mut tx, locked.row.id, failed).await? {
                         applied.updated = true;
