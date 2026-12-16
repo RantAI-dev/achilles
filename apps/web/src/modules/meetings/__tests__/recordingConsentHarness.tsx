@@ -1,0 +1,371 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render } from '@testing-library/react';
+import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
+import { AccessProvider } from '../../../api/AccessProvider';
+import type { JoinMeetingResponse, MeetingDetail } from '../../../api/clients/meetings';
+import type {
+  ActiveRecordingResponse,
+  MeetingRecordingResponse,
+  WithActiveRecording,
+} from '../../../api/clients/meetingRecordings';
+import { ApiError } from '../../../api/errors';
+import type { Transport, TransportRequest } from '../../../api/http';
+import type {
+  MediaConnectOptions,
+  MediaSession,
+  MediaSessionAdapter,
+  MediaSessionSnapshot,
+} from '../../../api/media/mediaSession';
+import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
+import { API_ONLY } from '../../../auth/__tests__/fakeServer';
+import { MeetingRosterSync } from '../state/MeetingRosterSync';
+import { useMeetingRecording } from '../state/useMeetingRecording';
+import { useMeetingSession } from '../state/useMeetingSession';
+
+export const USER_ID = 'user-1';
+export const HOST_ID = 'host-1';
+export const MEETING_ID = 'meeting-1';
+export const T1 = '2026-12-14T10:00:00.000Z';
+export const T2 = '2026-12-14T10:01:00.000Z';
+
+export function makeMeeting(overrides: Partial<WithActiveRecording<MeetingDetail>> = {}): WithActiveRecording<MeetingDetail> {
+  return {
+    id: MEETING_ID, kind: 'instant', status: 'live', title: 'Weekly Sync', hostId: HOST_ID,
+    calendarEventId: null, conversationId: null, isChatEnabled: true, isLobbyEnabled: false,
+    isLocked: false, startedAt: T1, endedAt: null, endReason: null, createdAt: T1, updatedAt: T1,
+    participants: [
+      { userId: HOST_ID, role: 'host', admissionState: 'admitted', isConnected: true, participantId: 'participant-host-1' },
+      { userId: USER_ID, role: 'participant', admissionState: 'admitted', isConnected: false, participantId: 'participant-user-1' },
+    ],
+    activeRecording: null,
+    ...overrides,
+  };
+}
+
+export function makeActiveRec(id = 'rec-1', status: ActiveRecordingResponse['status'] = 'recording', updatedAt = T2): ActiveRecordingResponse {
+  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt };
+}
+
+export function wsRec(
+  id: string,
+  recordingId: string,
+  status: MeetingRecordingResponse['status'],
+  updatedAt = T2,
+  opts: {
+    startedAt?: string;
+    endedAt?: string | null;
+    endReason?: MeetingRecordingResponse['endReason'];
+    sessionNumber?: number;
+  } = {}
+) {
+  return {
+    type: 'event',
+    event: {
+      id,
+      type: 'meeting.recording_changed',
+      occurredAt: updatedAt,
+      tenantId: 'org-1',
+      data: {
+        meetingId: MEETING_ID,
+        recordingId,
+        sessionNumber: opts.sessionNumber ?? 1,
+        status,
+        startedBy: HOST_ID,
+        startedAt: opts.startedAt ?? T2,
+        endedAt: opts.endedAt ?? null,
+        endReason: opts.endReason ?? null,
+        updatedAt,
+      },
+    },
+  };
+}
+
+class FakeMediaSession implements MediaSession {
+  micCalls: boolean[] = [];
+  camCalls: boolean[] = [];
+  screenCalls: boolean[] = [];
+  leaveCalls = 0;
+  refuseMicOnEnable = false;
+  micHold: Promise<void> | null = null;
+  callOrder: string[] = [];
+  private listeners = new Set<() => void>();
+  private snap: MediaSessionSnapshot;
+
+  constructor(options: MediaConnectOptions, initialRecording = false) {
+    const consented = options.isRecordingConsented
+      ? (options.isRecordingConsented as (r?: boolean) => boolean)(initialRecording)
+      : !initialRecording;
+    const autoPublish = !(options.suppressAutoPublishIfRecording && !consented);
+    this.snap = {
+      connection: 'connected',
+      participants: [
+        {
+          identity: options.identity,
+          userId: options.userId,
+          isLocal: true,
+          micOn: autoPublish ? options.micOn : false,
+          cameraOn: autoPublish ? options.cameraOn : false,
+          screenSharing: false,
+          screenShareAudioOn: false,
+          isSpeaking: false,
+          handRaised: false,
+        },
+      ],
+      reactions: [],
+      mutedByHost: false,
+      disconnectReason: null,
+      isRecording: initialRecording,
+      reconnectEpoch: 0,
+    };
+  }
+
+  getSnapshot(): MediaSessionSnapshot {
+    return this.snap;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  emitPatch(patch: Partial<MediaSessionSnapshot>, localPatch?: Partial<MediaSessionSnapshot['participants'][0]>): void {
+    const nextParticipants = localPatch
+      ? this.snap.participants.map((p) => (p.isLocal ? { ...p, ...localPatch } : p))
+      : this.snap.participants;
+    this.snap = {
+      ...this.snap,
+      ...patch,
+      participants: nextParticipants,
+    };
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+
+  async setMicrophone(on: boolean): Promise<void> {
+    this.callOrder.push(`mic:${on}`);
+    this.micCalls.push(on);
+    if (on && this.micHold) await this.micHold;
+    this.emitPatch({}, { micOn: on && this.refuseMicOnEnable ? false : on });
+  }
+  async setCamera(on: boolean): Promise<void> {
+    this.callOrder.push(`cam:${on}`); this.camCalls.push(on); this.emitPatch({}, { cameraOn: on });
+  }
+  async setScreenShare(on: boolean): Promise<void> {
+    this.callOrder.push(`screen:${on}`); this.screenCalls.push(on); this.emitPatch({}, { screenSharing: on });
+  }
+
+  async setHandRaised(): Promise<void> {}
+  async sendReaction(): Promise<void> {}
+  attach(): () => void {
+    return () => {};
+  }
+
+  async leave(): Promise<void> {
+    this.callOrder.push('leave');
+    this.leaveCalls += 1;
+  }
+}
+
+interface HarnessOptions {
+  meeting: WithActiveRecording<MeetingDetail>;
+  currentUserId?: string;
+  isHost?: boolean;
+  onJoin?: (callNumber: number) => WithActiveRecording<JoinMeetingResponse> | Promise<WithActiveRecording<JoinMeetingResponse>>;
+  onGetMeeting?: () => WithActiveRecording<MeetingDetail> | Promise<WithActiveRecording<MeetingDetail>>;
+  onStartRecording?: () => MeetingRecordingResponse | Promise<MeetingRecordingResponse>;
+  onConnect?: (opts: MediaConnectOptions) => void | Promise<void>;
+  initialMediaRecording?: boolean | (() => boolean);
+  onUnexpectedEnd?: (msg: string) => void;
+}
+
+export function createHarness(opts: HarnessOptions) {
+  let joinCalls = 0;
+  let connectCalls: MediaConnectOptions[] = [];
+  let sessions: FakeMediaSession[] = [];
+  const fakeWs = createFakeBrowserWs();
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  const transport: Transport = {
+    async request<T>(req: TransportRequest): Promise<T> {
+      if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/join`) {
+        joinCalls += 1;
+        if (opts.onJoin) {
+          return (await opts.onJoin(joinCalls)) as T;
+        }
+        return {
+          serverUrl: 'wss://livekit.local',
+          token: `tok-${joinCalls}`,
+          identity: 'user-1-id',
+          activeRecording: null,
+        } as T;
+      }
+      if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/recordings`) {
+        if (opts.onStartRecording) {
+          return (await opts.onStartRecording()) as T;
+        }
+        return {
+          id: 'rec-host-own',
+          meetingId: MEETING_ID,
+          sessionNumber: 1,
+          status: 'recording',
+          startedBy: HOST_ID,
+          startedAt: T2,
+          endedAt: null,
+          endReason: null,
+          durationSeconds: null,
+          sizeBytes: null,
+          contentType: 'video/mp4',
+          createdAt: T2,
+          updatedAt: T2,
+        } as T;
+      }
+      if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) {
+        if (opts.onGetMeeting) return (await opts.onGetMeeting()) as T;
+        return currentMeeting as T;
+      }
+      if (req.method === 'GET' && req.path.startsWith(`/v1/meetings/${MEETING_ID}/recordings`)) {
+        return { data: [], nextCursor: null } as T;
+      }
+      throw new ApiError({ status: 404, code: 'not_found', message: `Unhandled ${req.method} ${req.path}` });
+    },
+  };
+
+  const mediaAdapter: MediaSessionAdapter = {
+    async connect(connectOpts) {
+      connectCalls.push(connectOpts);
+      if (opts.onConnect) await opts.onConnect(connectOpts);
+      const recInit = typeof opts.initialMediaRecording === 'function' ? opts.initialMediaRecording() : opts.initialMediaRecording;
+      const sess = new FakeMediaSession(connectOpts, recInit ?? false);
+      sessions.push(sess);
+      return sess;
+    },
+  };
+
+  const runtime: RuntimeHandle = {
+    ws: fakeWs.ws,
+    router: {
+      auth: transport,
+      forFeature: () => transport,
+      external: () => async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }),
+    },
+    setActingUser: () => {},
+    resetDemo: () => {},
+    mediaAdapter: () => mediaAdapter,
+  };
+
+  function Probe({
+    meeting,
+    userId,
+    isHost,
+    onUnexpectedEnd,
+  }: {
+    meeting: WithActiveRecording<MeetingDetail>;
+    userId: string;
+    isHost: boolean;
+    onUnexpectedEnd?: (msg: string) => void;
+  }) {
+    const sess = useMeetingSession(meeting, userId);
+    const rec = useMeetingRecording({
+      meeting,
+      snapshot: sess.snapshot,
+      isHost,
+      onUnexpectedEnd,
+    });
+    const local = sess.snapshot?.participants.find((p) => p.isLocal);
+    return (
+      <div>
+        <MeetingRosterSync />
+        <span data-testid="phase">{sess.phase}</span>
+        <span data-testid="error">{sess.errorMessage ?? ''}</span>
+        <span data-testid="prompt-reason">{sess.consentPrompt?.reason ?? 'none'}</span>
+        <span data-testid="prompt-id">{sess.consentPrompt?.recordingId ?? 'null'}</span>
+        <span data-testid="prompt-mic">{String(sess.consentPrompt?.willEnableMic ?? false)}</span>
+        <span data-testid="prompt-cam">{String(sess.consentPrompt?.willEnableCamera ?? false)}</span>
+        <span data-testid="prompt-screen">{String(sess.consentPrompt?.screenShareStopped ?? false)}</span>
+        <span data-testid="local-mic">{String(local?.micOn ?? false)}</span>
+        <span data-testid="local-cam">{String(local?.cameraOn ?? false)}</span>
+        <span data-testid="local-screen">{String(local?.screenSharing ?? false)}</span>
+        <span data-testid="effective-active">{String(rec.effectiveRecording.isActive)}</span>
+        <span data-testid="effective-id">{rec.effectiveRecording.recordingId ?? 'null'}</span>
+        <button type="button" onClick={() => void sess.join({ micOn: true, cameraOn: true })}>
+          Join
+        </button>
+        <button type="button" onClick={() => void sess.acceptConsent()}>
+          Stay
+        </button>
+        <button type="button" onClick={() => void sess.declineConsent()}>
+          LeaveConsent
+        </button>
+        <button type="button" onClick={() => void sess.leave()}>
+          LeaveRoom
+        </button>
+        <button type="button" onClick={() => void rec.startRecording().catch(() => {})}>
+          StartRec
+        </button>
+      </div>
+    );
+  }
+
+  let currentMeeting = opts.meeting;
+  const userId = opts.currentUserId ?? USER_ID;
+  const isHost = opts.isHost ?? false;
+
+  const socketPromise = fakeWs.connectAndOpen();
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+          <Probe
+            meeting={currentMeeting}
+            userId={userId}
+            isHost={isHost}
+            onUnexpectedEnd={opts.onUnexpectedEnd}
+          />
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>
+  );
+
+  return {
+    qc,
+    getJoinCalls: () => joinCalls,
+    getConnectCalls: () => connectCalls,
+    getLastSession: () => sessions[sessions.length - 1] ?? null,
+    getSessions: () => sessions,
+    rerenderMeeting(next: WithActiveRecording<MeetingDetail>) {
+      currentMeeting = next;
+      view.rerender(
+        <QueryClientProvider client={qc}>
+          <RuntimeProvider runtime={runtime}>
+            <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+              <Probe
+                meeting={currentMeeting}
+                userId={userId}
+                isHost={isHost}
+                onUnexpectedEnd={opts.onUnexpectedEnd}
+              />
+            </AccessProvider>
+          </RuntimeProvider>
+        </QueryClientProvider>
+      );
+    },
+    async receiveWs(frame: unknown) {
+      const sock = await socketPromise;
+      await act(async () => {
+        sock.receive(frame);
+        await tick();
+      });
+    },
+    async openSocket() {
+      return socketPromise;
+    },
+    stop() {
+      view.unmount();
+      fakeWs.ws.disconnect();
+    },
+  };
+}
+
