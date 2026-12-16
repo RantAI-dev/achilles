@@ -100,10 +100,9 @@ pub(crate) async fn handle_egress_event(
     }
 
     // A start this row gave up on (an ambiguous or refused retry) may still have produced a job
-    // that nothing names. Its file under this recording's key is an orphan. The orphan drain drops
-    // that entry without deleting the file while a row still has the key, so the daily egress_gc
-    // sweep deletes the file once no row owns the key: 24 hours after a failed row ends
-    // (`PgActiveEgressKeys`). W4-17 covers the drain's cleanup.
+    // that nothing names. Its file under this recording's key is an orphan. The orphan drain deletes
+    // the file once no row owns the key (`recording_owned_keys`), which happens 24 hours after a
+    // failed row ends. `egress_gc` applies the same rule.
     if is_ended_event
         && job.finished_file().is_some()
         && locked.row.storage_key == requested_key

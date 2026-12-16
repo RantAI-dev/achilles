@@ -6,6 +6,7 @@ pub(crate) mod events;
 pub(crate) mod finish;
 mod hash_worker;
 mod library;
+mod ownership;
 mod reconcile;
 mod service;
 mod start_retry;
@@ -18,6 +19,7 @@ pub use hash_worker::{
     HashOutcome, RecordingHashDeps, drain_orphan_recording_keys, hash_once,
     run_recording_hash_worker,
 };
+pub use ownership::recording_owned_keys;
 pub use reconcile::{
     ReconcileReport, RecordingReconcileDeps, reconcile_once, run_recording_reconcile,
 };
