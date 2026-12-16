@@ -235,9 +235,13 @@ async fn a17_shallow_space_listing_reaches_no_asset_row() {
         tuples.push(direct(asset(a), "owner", stranger));
         tuples.push(parent(asset(a), spaces[i % spaces.len()]));
     }
-    // 1,000 assets the member owns in My Drive.
-    for _ in 0..1_000 {
-        tuples.push(direct(asset(Uuid::now_v7()), "owner", member));
+    // 5,000 assets the member owns in My Drive, with the tuples production writes for an owner
+    // in My Drive (`asset_owner_tuples`): owner, editor, commenter and viewer.
+    for _ in 0..5_000 {
+        let a = Uuid::now_v7();
+        for name in ["owner", "editor", "commenter", "viewer"] {
+            tuples.push(direct(asset(a), name, member));
+        }
     }
     for chunk in tuples.chunks(2_000) {
         write(&db, org, chunk).await;
