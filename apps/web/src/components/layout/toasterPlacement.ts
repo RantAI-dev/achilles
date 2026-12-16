@@ -1,7 +1,7 @@
 /**
  * Where app toasts appear: top left, just inside the content panel (below the 48px top bar and
- * right of the 60px rail). Under 600px index.css moves them to the bottom, above the composer,
- * because a full-width top toast would cover the open conversation's header and back button.
+ * right of the 60px rail). On a phone they stay at the top, under the floating round buttons
+ * (index.css adds the safe area), clear of the tab bar, composer and New chat button below.
  *
  * Top right sat on the page header's actions (Home's "Do not disturb" and "New"); bottom right
  * floated above the composer and read as neither here nor there. The top-left corner of the panel

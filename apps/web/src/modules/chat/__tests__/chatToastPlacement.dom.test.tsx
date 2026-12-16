@@ -22,35 +22,15 @@ describe('toast placement', () => {
     expect(region?.getAttribute('data-y-position')).toBe('top');
   });
 
-  // W2-24: under 600px a top toast covers the open conversation's header, so the app stylesheet
-  // flips top-positioned toasts to the bottom, above the composer. The offset tracks the
-  // composer's live height (`--composer-height`, published by useComposerHeight and covered in
-  // Composer.dom.test.tsx), plus a 16px gap; pages without a composer get 16px.
-  it('on small screens toasts sit at the bottom, above the composer', async () => {
+  // On a phone toasts stay at the top, under the floating round buttons: the tab bar, composer and
+  // New chat / Compose all sit at the bottom, and a bottom toast covered them. Sonner's mobile
+  // offset has no safe area, so the app stylesheet sets the top with it.
+  it('on small screens toasts sit at the top, below the floating buttons and the safe area', () => {
     const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
-    expect(css).toContain('@media (max-width: 600px)');
-    expect(css).toContain("[data-y-position='top'][data-x-position]");
-    expect(css).toContain(
-      "[data-sonner-toaster] [data-sonner-toast][data-y-position='top']"
-    );
-    expect(css).toContain('calc(var(--composer-height, 0px) + 16px)');
-    expect(css).toContain('--lift-amount: calc(var(--lift) * var(--gap))');
-    expect(css).toContain('--y: translateY(100%)');
-
-    render(<Toaster {...TOASTER_PLACEMENT} />);
-    act(() => {
-      toast.success('This conversation isn’t available.');
-    });
-    await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
-    expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull();
-  });
-
-  // A toast spans the screen at the bottom, where New chat and Compose float: it moves up while one is on the page.
-  it('on small screens a toast clears the floating New chat and Compose buttons', () => {
-    const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
-    expect(css).toContain('body:has([data-phone-tabbar]):has([data-phone-fab]) [data-sonner-toaster]');
-    for (const file of ['../ChatSidebarSection.tsx', '../../mail/MailModule.tsx']) {
-      expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toContain('data-phone-fab=""');
-    }
+    const phone = css.slice(css.indexOf('@media (max-width: 600px)'));
+    expect(phone).toContain("[data-sonner-toaster][data-y-position='top'][data-x-position]");
+    expect(phone).toContain('top: calc(env(safe-area-inset-top) + 60px)');
+    expect(css).not.toContain('--y: translateY(100%)');
+    expect(TOASTER_PLACEMENT.position).toBe('top-left');
   });
 });
