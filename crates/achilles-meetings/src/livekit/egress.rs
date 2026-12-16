@@ -271,6 +271,8 @@ pub struct LiveKitEgressPlane {
     twirp: TwirpClient,
     start_timeout: Duration,
     rpc_timeout: Duration,
+    /// Page Egress loads in place of its built-in template, sent as `custom_base_url`.
+    template_url: Option<String>,
 }
 
 impl fmt::Debug for LiveKitEgressPlane {
@@ -298,7 +300,16 @@ impl LiveKitEgressPlane {
             twirp: TwirpClient::new(url, keys)?,
             start_timeout,
             rpc_timeout,
+            template_url: None,
         })
+    }
+
+    /// Sets the page Egress loads in place of its built-in template. `None` leaves
+    /// `custom_base_url` out of the start request.
+    #[must_use]
+    pub fn with_template_url(mut self, template_url: Option<String>) -> Self {
+        self.template_url = template_url;
+        self
     }
 }
 
@@ -309,7 +320,7 @@ impl EgressPlane for LiveKitEgressPlane {
         storage_key: &'a str,
     ) -> BoxFuture<'a, Result<EgressJob, MediaError>> {
         Box::pin(async move {
-            let body = json!({
+            let mut body = json!({
                 "room_name": room,
                 "layout": "speaker",
                 "audio_only": false,
@@ -329,6 +340,9 @@ impl EgressPlane for LiveKitEgressPlane {
                     "disable_manifest": true,
                 }],
             });
+            if let (Some(template_url), Some(fields)) = (&self.template_url, body.as_object_mut()) {
+                fields.insert("custom_base_url".to_owned(), json!(template_url));
+            }
             let info: EgressInfoWire = self
                 .twirp
                 .post_twirp_json(
@@ -1057,6 +1071,48 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn start_sends_custom_base_url_only_when_a_template_url_is_set() {
+        let (url, captured) = start_stub(|req| match req.path.as_str() {
+            "/twirp/livekit.Egress/StartRoomCompositeEgress" => ok_json(json!({
+                "egressId": "EG_template_1",
+                "roomName": "m_456",
+                "status": "EGRESS_STARTING"
+            })),
+            other => panic!("unexpected path: {other}"),
+        })
+        .await;
+        let keys = test_keys();
+
+        let with_template = LiveKitEgressPlane::new(&url, keys.clone())
+            .unwrap()
+            .with_template_url(Some("http://web:8080/recording-template.html".to_owned()));
+        with_template
+            .start("m_456", "egress/o/t.mp4")
+            .await
+            .unwrap();
+
+        let without_template = LiveKitEgressPlane::new(&url, keys).unwrap();
+        without_template
+            .start("m_456", "egress/o/t.mp4")
+            .await
+            .unwrap();
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(
+            reqs[0].body["custom_base_url"],
+            json!("http://web:8080/recording-template.html")
+        );
+        assert_eq!(reqs[0].body["layout"], json!("speaker"));
+        assert!(
+            reqs[1].body.get("custom_base_url").is_none(),
+            "an unset template URL must not send custom_base_url: {}",
+            reqs[1].body
+        );
+        assert_eq!(reqs[1].body["layout"], json!("speaker"));
     }
 
     #[tokio::test]
