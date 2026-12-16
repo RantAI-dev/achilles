@@ -41,7 +41,11 @@ export function advanceLivekitRun(
   const reconnectBumped = recEpoch > tracker.prevReconnectEpoch;
   if (isRec && (!tracker.prevRecording || reconnectBumped)) tracker.runId += 1;
   // The rise is stamped on the shared clock, so a server terminal state received after it can end the run.
-  if (isRec && !tracker.prevRecording) {
+  // A fall clears the stamp: with LiveKit not recording there is no current rise to compare against.
+  if (!isRec) {
+    tracker.roseAtMs = null;
+    tracker.roseSeq = null;
+  } else if (!tracker.prevRecording) {
     tracker.roseAtMs = Date.now();
     tracker.roseSeq = nextRecordingClockSeq();
   }
