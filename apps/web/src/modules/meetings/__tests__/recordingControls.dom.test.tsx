@@ -582,7 +582,7 @@ describe('refused start and unexpected end toasts', () => {
     ).toBe('Fallback server message.');
   }, 30000);
 
-  it('the host hears plain-word unexpected ends (egress_lost, then max_duration) exactly once each', async () => {
+  it('the host hears plain-word unexpected ends (egress_lost, max_duration, start_failed) exactly once each', async () => {
     resetRecordingConsent();
     const notices: string[] = [];
     const transport: Transport = {
@@ -662,6 +662,12 @@ describe('refused start and unexpected end toasts', () => {
     await receive(failedFrame('ev-3', 'rec-max', 'max_duration', '2026-12-14T11:05:00.000Z', '2026-12-14T10:05:00.000Z'));
     await waitFor(() => expect(notices).toHaveLength(2));
     expect(notices[1]).toContain('maximum recording duration');
+
+    // A recorder that never started is not a recorder that left the meeting.
+    await receive(failedFrame('ev-4', 'rec-start', 'start_failed', '2026-12-14T12:05:00.000Z', '2026-12-14T12:00:00.000Z'));
+    await waitFor(() => expect(notices).toHaveLength(3));
+    expect(notices[2]).toContain('could not start');
+    expect(notices[2]).not.toContain('left the meeting');
 
     resetRecordingConsent();
     fakeWs.ws.disconnect();

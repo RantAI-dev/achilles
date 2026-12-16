@@ -335,6 +335,8 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     expect(formatUnexpectedRecordingEnd('processing', 'max_size')).toContain('maximum file size');
     expect(formatUnexpectedRecordingEnd('failed', 'egress_interrupted')).toContain('interrupted');
     expect(formatUnexpectedRecordingEnd('failed', 'start_timeout')).toContain('in time');
+    expect(formatUnexpectedRecordingEnd('failed', 'start_failed')).toContain('could not start');
+    expect(formatUnexpectedRecordingEnd('failed', 'start_failed')).not.toContain('left the meeting');
     expect(formatUnexpectedRecordingEnd('failed', 'processing_failed')).toContain('processing');
     expect(formatUnexpectedRecordingEnd('processing', 'host_stopped')).toBeNull();
     expect(formatUnexpectedRecordingEnd('processing', 'meeting_ended')).toBeNull();
