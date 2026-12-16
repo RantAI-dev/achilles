@@ -307,9 +307,12 @@ prep_volumes() {
 
 curl_s3_auth() {
   local esc_id esc_sk
+  # The access key and secret are read and printed with xtrace off (lib.sh), so bash -x prints neither.
+  stg_xtrace_off
   esc_id="$(printf '%s' "$S3_AK" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   esc_sk="$(printf '%s' "$S3_SK" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf 'user = "%s:%s"\n' "$esc_id" "$esc_sk"
+  stg_xtrace_restore
 }
 
 livekit_ip() {
