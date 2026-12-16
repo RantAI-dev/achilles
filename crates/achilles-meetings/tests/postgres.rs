@@ -76,6 +76,8 @@ mod recordings_races;
 mod recordings_reconcile;
 #[path = "postgres/recordings_reconcile_ops.rs"]
 mod recordings_reconcile_ops;
+#[path = "postgres/recordings_start_retry.rs"]
+mod recordings_start_retry;
 #[path = "postgres/recordings_state.rs"]
 mod recordings_state;
 #[path = "postgres/recordings_support.rs"]

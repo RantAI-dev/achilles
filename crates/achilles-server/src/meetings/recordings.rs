@@ -81,6 +81,7 @@ pub(crate) enum RecordingEndReason {
     EgressInterrupted,
     EgressLost,
     StartTimeout,
+    StartFailed,
     ProcessingFailed,
 }
 
@@ -94,6 +95,7 @@ impl From<DomainEndReason> for RecordingEndReason {
             DomainEndReason::EgressInterrupted => Self::EgressInterrupted,
             DomainEndReason::EgressLost => Self::EgressLost,
             DomainEndReason::StartTimeout => Self::StartTimeout,
+            DomainEndReason::StartFailed => Self::StartFailed,
             DomainEndReason::ProcessingFailed => Self::ProcessingFailed,
         }
     }
