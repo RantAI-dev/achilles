@@ -331,12 +331,21 @@ async fn classify_space(conn: &mut PgConnection, spec: &SpaceSpec) -> Result<Spa
     Ok(SpaceAction::Skip)
 }
 
+/// Whether a team-Space asset must wait: its team has no default Space to hold it.
+fn waits_for_team_space(spec: &AssetSpec, team_space_id: Option<Uuid>) -> bool {
+    spec.space == AssetSpaceRef::Team && team_space_id.is_none()
+}
+
 async fn classify_asset(
     conn: &mut PgConnection,
     spec: &AssetSpec,
     specs: &Specs,
     team_space_id: Option<Uuid>,
 ) -> Result<AssetAction, String> {
+    // Seeded before the team had a default Space: its team assets cannot be written yet.
+    if waits_for_team_space(spec, team_space_id) {
+        return Ok(AssetAction::Skip);
+    }
     let existing = sqlx::query_as::<_, (Uuid, String, String, Uuid, Option<Uuid>)>(
         "SELECT org_id, kind, title, owner_id, space_id \
          FROM workspace_assets WHERE id = $1",
@@ -549,4 +558,38 @@ async fn create_asset(
         .map_err(|err| err.to_string())?;
     tx.commit().await.map_err(|err| err.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    fn team_asset() -> AssetSpec {
+        AssetSpec {
+            id: Uuid::nil(),
+            org_id: Uuid::nil(),
+            kind: AssetKind::File,
+            title: "Team handbook",
+            owner_id: Uuid::nil(),
+            space: AssetSpaceRef::Team,
+        }
+    }
+
+    #[test]
+    fn a_team_space_asset_waits_while_its_team_has_no_default_space() {
+        assert!(waits_for_team_space(&team_asset(), None));
+    }
+
+    #[test]
+    fn a_team_space_asset_is_written_once_its_team_has_a_default_space() {
+        assert!(!waits_for_team_space(&team_asset(), Some(Uuid::nil())));
+    }
+
+    #[test]
+    fn an_asset_outside_the_team_space_never_waits() {
+        let mut spec = team_asset();
+        spec.space = AssetSpaceRef::Company;
+        assert!(!waits_for_team_space(&spec, None));
+    }
 }
