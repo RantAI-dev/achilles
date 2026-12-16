@@ -285,8 +285,12 @@ async fn run_locked_pass(
                     }
                 }
                 if let Some(retry) = applied.start_retry {
-                    match issue_start_retry(deps, retry).await {
-                        Ok(()) => {}
+                    match issue_start_retry(deps, retry, shutdown.as_deref().cloned()).await {
+                        Ok(stop_failed) => {
+                            if stop_failed {
+                                report.active_errors += 1;
+                            }
+                        }
                         Err(err) => {
                             tracing::warn!(
                                 recording_id = %cand.id,
@@ -449,30 +453,40 @@ async fn apply_active_decision(
 }
 
 /// Issues a claimed start retry, records its answer, and stops the new job when the row no longer
-/// wants it. The task does all three, so a dropped pass cannot leave an unwanted job running; the
-/// pass only waits for the task.
+/// wants it. The task does all three, so a dropped pass cannot leave an unwanted job running. The
+/// pass waits for the task. A shutdown does not interrupt the start, but it ends the stop of an
+/// unwanted job; the stray sweep stops that job once its recording is no longer active. Returns
+/// `true` when the stop of an unwanted job failed.
 async fn issue_start_retry(
     deps: &RecordingReconcileDeps,
     retry: StartRetry,
-) -> Result<(), MeetingError> {
+    shutdown: Option<watch::Receiver<bool>>,
+) -> Result<bool, MeetingError> {
     let egress = Arc::clone(&deps.egress);
     let pool = deps.pool.clone();
     let wakes = deps.wakes.clone();
     let task = tokio::spawn(async move {
+        let mut shutdown = shutdown;
         let started = egress.start(&retry.room_name, &retry.storage_key).await;
         let unwanted =
             finish_start_retry(&pool, &wakes, &retry, classify_start_result(started)).await?;
-        if let Some(stop_id) = unwanted
-            && let Err(err) = egress.stop(&stop_id).await
-        {
-            tracing::warn!(
-                recording_id = %retry.recording_id,
-                egress_id = %stop_id,
-                error = %err,
-                "recording reconcile stop of an unwanted retry failed"
-            );
+        let Some(stop_id) = unwanted else {
+            return Ok(false);
+        };
+        match run_livekit(shutdown.as_mut(), egress.stop(&stop_id)).await {
+            ControlFlow::Continue(Ok(())) => Ok(false),
+            ControlFlow::Continue(Err(err)) => {
+                tracing::warn!(
+                    recording_id = %retry.recording_id,
+                    egress_id = %stop_id,
+                    error = %err,
+                    "recording reconcile stop of an unwanted retry failed"
+                );
+                Ok(true)
+            }
+            // A shutdown ends the stop here. The stray sweep stops the job later.
+            ControlFlow::Break(()) => Ok(false),
         }
-        Ok(())
     });
     task.await
         .map_err(|err| MeetingError::Internal(format!("start retry task failed: {err}")))?

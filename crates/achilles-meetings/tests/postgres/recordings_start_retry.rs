@@ -442,9 +442,9 @@ async fn a_retry_answer_is_recorded_even_when_the_pass_is_cancelled_mid_call() {
     let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
     gate.wait_entered().await;
 
-    // Production never drops a pass on purpose: a shutdown returns from the pass at its next
-    // Egress call. This drops the future anyway, so the answer must not depend on the pass staying
-    // alive.
+    // Production never drops a pass on purpose. A shutdown does not cut the retry's start short:
+    // the pass waits for the task that records the answer. This drops the future anyway, so the
+    // answer must not depend on the pass staying alive.
     pass.abort();
     gate.release();
 
