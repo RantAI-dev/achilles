@@ -334,7 +334,7 @@ export const ChatModule: React.FC = () => {
       ) : (
         <RoomArchivedProvider archived={isArchived}>
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
-            <div inert={roomCovered} className="group/room flex flex-1 min-w-0 flex-col">
+            <div inert={roomCovered} data-composer-scope className="group/room flex flex-1 min-w-0 flex-col">
               <ConversationHeader
                 {...roomActionsFor(activeConversation)}
                 onBack={handleCloseRoom}

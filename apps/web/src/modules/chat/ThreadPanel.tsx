@@ -222,6 +222,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   return (
     <aside
       aria-label="Thread"
+      data-composer-scope
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className="flex h-full flex-col outline-none"
@@ -388,8 +389,9 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             </>
           )}
         </div>
-        {/* The button's own row under the list. It appears only when the reader is scrolled away
-            from the bottom, so shrinking the scroller from below never moves the content in view. */}
+        {/* On a phone the button floats over the composer; elsewhere it has a row under the list. It
+            appears only when the reader is scrolled away from the bottom, so shrinking the scroller from
+            below never moves the content in view. */}
         {threadScroll.showJumpToLatest && (
           <div className={cn('flex h-10 shrink-0 items-center justify-center', PHONE_JUMP)}>
             <JumpToLatestButton onClick={threadScroll.jumpToLatest} />
