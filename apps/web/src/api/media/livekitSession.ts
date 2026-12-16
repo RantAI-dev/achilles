@@ -39,7 +39,7 @@ const encoder = new TextEncoder();
 export function createLiveKitAdapter(): MediaSessionAdapter {
   return {
     async connect(options): Promise<MediaSession> {
-      const lk = await import('livekit-client');
+      const lk = await loadLiveKitClient();
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false });
       let stopPageLeave = () => {};
 
@@ -531,4 +531,14 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       };
     },
   };
+}
+
+export type LiveKitClient = typeof import('livekit-client');
+
+/**
+ * Loads livekit-client on first use, so it stays out of the main bundle. Every load goes through here:
+ * src/api/__tests__/livekitImport.test.ts allows the dynamic import in this file only.
+ */
+export function loadLiveKitClient(): Promise<LiveKitClient> {
+  return import('livekit-client');
 }
