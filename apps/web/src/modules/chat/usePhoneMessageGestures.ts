@@ -8,14 +8,14 @@ const REPLY_PX = 52;
 const EDGE_PX = 24;
 
 interface GestureOptions {
-  enabled: boolean;
-  /** `pressed` while a finger is still down on the message, so false for a mouse's right click. */
-  onHold: (pressed: boolean) => void;
+  /** `pressed` while a finger is still down on the message, so false for a mouse's right click. Absent where there is nothing to open: the message then does not shrink under a hold. */
+  onHold?: (pressed: boolean) => void;
   /** Absent where replying is not offered, and the message then does not move. */
   onSwipeReply?: () => void;
 }
 
-const bubbleIn = (frame: HTMLElement) => frame.querySelector<HTMLElement>('[data-testid="message-bubble"]');
+/** The bubble a message's gestures move; PhoneMessageActions lifts a copy of it. */
+export const bubbleIn = (frame: HTMLElement) => frame.querySelector<HTMLElement>('[data-testid="message-bubble"]');
 const isControl = (target: EventTarget | null) =>
   target instanceof Element && target.closest('input, textarea, select, audio, video, [role="slider"]') !== null;
 
@@ -24,7 +24,7 @@ const isControl = (target: EventTarget | null) =>
  * follows the finger by direct style writes, with no render per move. `frame` holds the bubble and a
  * `[data-reply-hint]` icon.
  */
-export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: GestureOptions) {
+export function usePhoneMessageGestures({ onHold, onSwipeReply }: GestureOptions) {
   const frameRef = useRef<HTMLDivElement>(null);
   const options = useRef({ onHold, onSwipeReply });
   useEffect(() => {
@@ -33,7 +33,7 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
 
   useEffect(() => {
     const frame = frameRef.current;
-    if (!enabled || !frame) return;
+    if (!frame) return;
     let pointer: number | null = null;
     let startX = 0;
     let startY = 0;
@@ -66,8 +66,21 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
       }
     };
 
+    // A second finger anywhere is a pinch or a stray touch, not this gesture. Listens only during one.
+    let stopWatching: (() => void) | null = null;
+    const abort = () => {
+      stopWatching?.();
+      stopWatching = null;
+      if (pointer === null) return;
+      if (axis === 'x') frame.releasePointerCapture?.(pointer);
+      settle();
+      axis = null;
+    };
+
     const onDown = (e: PointerEvent) => {
       mouse = e.pointerType === 'mouse';
+      // A second finger belongs to no gesture; the first one's is dropped by the listener below.
+      if (!e.isPrimary) return;
       // The page behind an open menu can miss the lift, so a held press never blocks the next one.
       if (mouse || (pointer !== null && !held) || isControl(e.target)) return;
       pointer = e.pointerId;
@@ -78,13 +91,20 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
       held = false;
       const bubble = bubbleIn(frame);
       if (!bubble || !(e.target instanceof Node) || !bubble.contains(e.target)) return;
+      const watch = (other: PointerEvent) => {
+        if (other.pointerId !== pointer) abort();
+      };
+      stopWatching?.();
+      window.addEventListener('pointerdown', watch, true);
+      stopWatching = () => window.removeEventListener('pointerdown', watch, true);
+      if (!options.current.onHold) return;
       bubble.style.transition = 'scale 160ms cubic-bezier(0.23, 1, 0.32, 1)';
       press(true);
       timer = setTimeout(() => {
         held = true;
         press(false);
         navigator.vibrate?.(8);
-        options.current.onHold(true);
+        options.current.onHold?.(true);
       }, HOLD_MS);
     };
 
@@ -123,12 +143,17 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
 
     const onUp = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
+      stopWatching?.();
+      stopWatching = null;
       const replies = axis === 'x' && pull >= REPLY_PX;
       settle();
       if (replies) options.current.onSwipeReply?.();
     };
     const onCancel = (e: PointerEvent) => {
-      if (e.pointerId === pointer) settle();
+      if (e.pointerId !== pointer) return;
+      stopWatching?.();
+      stopWatching = null;
+      settle();
     };
     // The lift after a hold or a pull is not a tap on the link or file under the finger.
     const onClick = (e: MouseEvent) => {
@@ -143,7 +168,7 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
     // Android opens its own menu on a long press; a mouse in a narrow window gets the actions instead.
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
-      if (mouse) options.current.onHold(false);
+      if (mouse) options.current.onHold?.(false);
     };
 
     frame.addEventListener('pointerdown', onDown);
@@ -153,6 +178,7 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
     frame.addEventListener('click', onClick, true);
     frame.addEventListener('contextmenu', onContextMenu);
     return () => {
+      stopWatching?.();
       settle();
       frame.removeEventListener('pointerdown', onDown);
       frame.removeEventListener('pointermove', onMove);
@@ -161,7 +187,7 @@ export function usePhoneMessageGestures({ enabled, onHold, onSwipeReply }: Gestu
       frame.removeEventListener('click', onClick, true);
       frame.removeEventListener('contextmenu', onContextMenu);
     };
-  }, [enabled]);
+  }, []);
 
   return frameRef;
 }

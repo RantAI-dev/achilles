@@ -1,11 +1,12 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Copy, MessageSquareText, Pin, PinOff, Plus, Reply, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import type { MessageMenuActions } from './MessageContextMenu';
 import { QUICK_REACTIONS, REACTION_SET } from './reactionSet';
-import { usePhoneMessageGestures } from './usePhoneMessageGestures';
+import { bubbleIn, usePhoneMessageGestures } from './usePhoneMessageGestures';
 
 const EDGE = 12;
 const GAP = 10;
@@ -49,7 +50,9 @@ export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
   ].filter((row) => !!row);
   const hasActions = rows.length > 0 || Boolean(onReact);
 
-  const bubble = () => frameRef.current?.querySelector<HTMLElement>('[data-testid="message-bubble"]') ?? null;
+  // One function for the life of the message: the lifted copy is rebuilt when this changes.
+  const bubble = useCallback(() => (frameRef.current ? bubbleIn(frameRef.current) : null), []);
+  const actionsButton = useRef<HTMLButtonElement>(null);
   const show = (byTouch: boolean) => {
     const source = bubble();
     if (!source || !hasActions) return;
@@ -66,12 +69,14 @@ export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
     setPressed(byTouch);
     setOpen(true);
   };
-  const frameRef = usePhoneMessageGestures({ enabled: true, onHold: show, onSwipeReply: onReply });
+  const frameRef = usePhoneMessageGestures({ onHold: hasActions ? (byTouch) => show(byTouch) : undefined, onSwipeReply: onReply });
 
   const close = (run?: () => void) => {
     setOpen(false);
     run?.();
   };
+  // Back closes the menu, not the room.
+  usePhoneBack(open, () => setOpen(false));
 
   return (
     <>
@@ -83,7 +88,8 @@ export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
           show(false);
         }}
         className={cn(
-          'relative flex w-full min-w-0 touch-pan-y pointer-coarse:select-none [-webkit-touch-callout:none]',
+          // Pinching stays the browser's, as in a swipe row.
+          'relative flex w-full min-w-0 [touch-action:pan-y_pinch-zoom] pointer-coarse:select-none [-webkit-touch-callout:none]',
           isSelf ? 'justify-end' : 'justify-start',
           open && '[&_[data-testid=message-bubble]]:opacity-0'
         )}
@@ -98,7 +104,12 @@ export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
         {children}
         {/* Holding has no equivalent for a screen reader, so the same menu has a button there. */}
         {hasActions && (
-          <button type="button" onClick={() => show(false)} className="sr-only">
+          <button
+            ref={actionsButton}
+            type="button"
+            onClick={() => show(false)}
+            className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:right-1 focus-visible:top-1 focus-visible:z-10 focus-visible:rounded-full focus-visible:bg-popover focus-visible:px-2.5 focus-visible:py-1 focus-visible:text-xs focus-visible:shadow-(--bar-shadow)"
+          >
             Message actions
           </button>
         )}
@@ -110,6 +121,8 @@ export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
             aria-label="Message actions"
             // Opened by a finger, focus would only draw a ring; a keyboard needs it inside.
             initialFocus={!pressed}
+            // Back to the message's own button, so the next Tab continues from there.
+            finalFocus={() => (pressed ? false : actionsButton.current)}
             className="group fixed inset-0 z-50 select-none outline-none transition-opacity duration-200 [-webkit-touch-callout:none]"
           >
             {from && (
