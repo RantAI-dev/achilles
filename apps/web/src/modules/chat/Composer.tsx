@@ -15,6 +15,7 @@ import { sendVoice } from './state/voiceOutbox';
 import { canRecordVoice, useRecorder, useVoiceRecorder } from './state/voiceRecorder';
 import { NewPollDialog } from './NewPollDialog';
 import { useIsPhone } from '../../lib/phone';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { cn } from '../../lib/cn';
 import { PHONE_GLASS } from './phoneRoom';
 import { formatFileSize } from './chatHelpers';
@@ -380,10 +381,11 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const isPhone = useIsPhone();
-  // On a phone the details, the pinned list and a thread are pages over the room: its composer stays
-  // mounted underneath, so a hands-free recording is stopped into review, not left running unseen.
+  // Below 1024px the details, the pinned list and a thread cover the room: its composer stays mounted
+  // underneath, so a hands-free recording is stopped into review, not left running unseen.
+  const docked = useMediaQuery('(min-width: 1024px)');
   const { groupInfoOpen, pinsOpen, openThreadRootId } = useChatNav();
-  const covered = isPhone && (groupInfoOpen || pinsOpen || (threadRootId === null && openThreadRootId !== null));
+  const covered = (isPhone || !docked) && (groupInfoOpen || pinsOpen || (threadRootId === null && openThreadRootId !== null));
   useEffect(() => {
     if (covered) void recorder.review();
   }, [covered, recorder]);
