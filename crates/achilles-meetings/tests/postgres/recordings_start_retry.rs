@@ -6,6 +6,9 @@
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
+use achilles_meetings::recordings_for_test::{
+    ReconcileTimings, run_recording_reconcile_with_timings,
+};
 use achilles_meetings::{
     EgressJob, EgressPlane, EgressStatus, MediaError, RecordingEndReason, RecordingStatus,
     RecordingWakes, apply_livekit_webhook_event, reconcile_once,
@@ -681,6 +684,112 @@ async fn a_retry_job_the_host_stopped_is_stopped_even_when_the_pass_is_dropped()
         calls.contains(&stop),
         "the unwanted retry job must be stopped without the pass, got {calls:?}"
     );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_stop_of_an_unwanted_retry_job_counts_as_a_pass_error() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(job("EG_retry", &fix.room_name, EgressStatus::Starting)));
+    let pass_deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
+    gate.wait_entered().await;
+
+    // The host stops the recording while the retry's start is in flight, so its job is unwanted.
+    svc.stop(&host, fix.meeting_id, rec).await.unwrap();
+    // Queued after the host's stop, so the host's own Egress call does not take this answer.
+    fake.push_stop_answer(Err(MediaError::Upstream(500)));
+    gate.release();
+
+    let report = pass.await.unwrap().unwrap();
+    assert_eq!(
+        report.active_errors, 1,
+        "a failed stop of the unwanted job is an error of the pass"
+    );
+    assert!(
+        starts_and_stops(&fake).contains(&EgressCall::Stop {
+            egress_id: "EG_retry".to_owned(),
+        }),
+        "the unwanted job must be stopped"
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_shutdown_ends_the_stop_of_an_unwanted_retry_job_instead_of_waiting_for_it() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    let mut start_gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(job("EG_retry", &fix.room_name, EgressStatus::Starting)));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let timings = ReconcileTimings {
+        poll_interval: std::time::Duration::from_secs(60),
+        stray_sweep_interval: std::time::Duration::from_secs(60),
+    };
+    let pass_deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    let pass = tokio::spawn(async move {
+        run_recording_reconcile_with_timings(pass_deps, timings, shutdown_rx).await;
+    });
+    start_gate.wait_entered().await;
+
+    // The host stops the recording while the retry's start is in flight, so its job is unwanted.
+    svc.stop(&host, fix.meeting_id, rec).await.unwrap();
+    // Nothing releases this stop, so only a shutdown can end the pass.
+    let mut stop_gate = fake.push_stop_gate();
+    start_gate.release();
+    tokio::time::timeout(std::time::Duration::from_secs(5), stop_gate.wait_entered())
+        .await
+        .expect("the unwanted job's stop must be called");
+
+    shutdown_tx.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), pass)
+        .await
+        .expect("a shutdown must end the stop of the unwanted job instead of waiting for it")
+        .unwrap();
 
     db.finish().await;
 }
