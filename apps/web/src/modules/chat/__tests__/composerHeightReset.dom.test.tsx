@@ -61,4 +61,28 @@ describe('composerHeights reset', () => {
     });
     expect(document.documentElement.style.getPropertyValue('--composer-height')).toBe('');
   });
+
+  it('gives each panel its own composer height, and the document the tallest', () => {
+    const heights = new Map<string, number>([['room', 200], ['thread', 70]]);
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const height = heights.get(this.dataset.name ?? '') ?? 0;
+      return { height, width: 390, top: 0, left: 0, right: 390, bottom: height, x: 0, y: 0, toJSON: () => {} } as DOMRect;
+    };
+    function Composer({ name }: { name: string }) {
+      const ref = useComposerHeight();
+      return <form ref={ref} data-name={name} />;
+    }
+    const { container } = render(
+      <>
+        <div data-composer-scope data-testid="room"><Composer name="room" /></div>
+        <aside data-composer-scope data-testid="thread"><Composer name="thread" /></aside>
+      </>
+    );
+    const room = container.querySelector<HTMLElement>('[data-testid="room"]')!;
+    const thread = container.querySelector<HTMLElement>('[data-testid="thread"]')!;
+    expect(room.style.getPropertyValue('--composer-height')).toBe('200px');
+    expect(thread.style.getPropertyValue('--composer-height')).toBe('70px');
+    // Toasts clear the tallest one.
+    expect(document.documentElement.style.getPropertyValue('--composer-height')).toBe('200px');
+  });
 });

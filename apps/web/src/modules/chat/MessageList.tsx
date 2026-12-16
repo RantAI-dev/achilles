@@ -277,8 +277,9 @@ export const MessageList: React.FC<MessageListProps> = ({
           </div>
         )}
       </div>
-      {/* The button's own row under the list. It appears only when the reader is scrolled away
-          from the bottom, so shrinking the scroller from below never moves the content in view. */}
+      {/* On a phone the button floats over the composer; elsewhere it has a row under the list. It
+          appears only when the reader is scrolled away from the bottom, so shrinking the scroller from
+          below never moves the content in view. */}
       {timelineScroll.showJumpToLatest && (
         <div className={cn('flex h-10 shrink-0 items-center justify-center', PHONE_JUMP)}>
           <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />

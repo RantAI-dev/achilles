@@ -369,7 +369,7 @@ export const Composer: React.FC<ComposerProps> = ({
         />
 
         {limitNote && (
-          <p role="alert" className="mb-2 px-1 text-xs text-amber-700 dark:text-amber-300">
+          <p role="alert" className="mb-2 px-1 text-xs text-amber-700 dark:text-amber-300 max-md:w-fit max-md:rounded-md max-md:bg-background max-md:py-0.5">
             {limitNote}
           </p>
         )}
