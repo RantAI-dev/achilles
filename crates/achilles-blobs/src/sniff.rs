@@ -88,12 +88,21 @@ fn is_mpeg_audio(head: &[u8]) -> bool {
     if head.starts_with(b"ID3") {
         return true;
     }
-    let (Some(&first), Some(&second)) = (head.first(), head.get(1)) else {
+    let (Some(&first), Some(&second), Some(&third)) = (head.first(), head.get(1), head.get(2))
+    else {
         return false;
     };
-    // Frame sync: 0xFF then a byte whose top three bits are set, with a non-reserved layer.
-    // 0xD8 (JPEG SOI) fails the sync test already; the explicit check keeps that obvious.
-    first == 0xFF && second != 0xD8 && second & 0xE0 == 0xE0 && (second >> 1) & 0x03 != 0
+    // Frame sync: 0xFF, top three bits set, a non-reserved version, Layer II or III (Layer I is
+    // excluded so a UTF-16LE byte order mark, FF FE, is never audio), then a valid bitrate and
+    // sampling rate. 0xD8 (JPEG SOI) fails the sync test already; the check keeps that obvious.
+    let layer = (second >> 1) & 0x03;
+    first == 0xFF
+        && second != 0xD8
+        && second & 0xE0 == 0xE0
+        && (second >> 3) & 0x03 != 0b01
+        && (layer == 0b01 || layer == 0b10)
+        && third >> 4 != 0x0F
+        && (third >> 2) & 0x03 != 0b11
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
