@@ -88,6 +88,8 @@ const pendingHostStarts = new Map<string, number>();
 const monotonicRecordings = new Map<string, MonotonicRecordingEntry>();
 const latestUnexpectedEnds = new Map<string, MonotonicRecordingEntry>();
 const terminalEventSeqs = new Map<string, number>();
+// Recording ids the server reported in a non-active state. A recording id never becomes active again.
+const endedRecordingKeys = new Set<string>();
 const inFlightDetailFetches = new Map<string, DetailFetchStamp>();
 const lastDetailFetches = new Map<string, DetailFetchStamp>();
 const listeners = new Set<() => void>();
@@ -135,6 +137,7 @@ export function resetRecordingConsent(): void {
   monotonicRecordings.clear();
   latestUnexpectedEnds.clear();
   terminalEventSeqs.clear();
+  endedRecordingKeys.clear();
   inFlightDetailFetches.clear();
   lastDetailFetches.clear();
   notify();
@@ -253,8 +256,14 @@ export function recordRecordingChange(
   };
   const existing = monotonicRecordings.get(key);
   let unexpectedRecorded = false;
+  let endedRecorded = false;
 
   if (!isActiveRecordingStatus(candidate.status)) {
+    const endedKey = endedRecordingKey(epoch, frame.meetingId, candidate.id);
+    if (!endedRecordingKeys.has(endedKey)) {
+      endedRecordingKeys.add(endedKey);
+      endedRecorded = true;
+    }
     if (!existing || !isActiveRecordingStatus(existing.status) || existing.id === candidate.id) {
       terminalEventSeqs.set(key, (terminalEventSeqs.get(key) ?? 0) + 1);
     }
@@ -268,7 +277,7 @@ export function recordRecordingChange(
   }
 
   if (existing && !isRecordingUpdateAtLeastAsNew(candidate, existing)) {
-    if (unexpectedRecorded) notify();
+    if (unexpectedRecorded || endedRecorded) notify();
     return false;
   }
   monotonicRecordings.set(key, candidate);
@@ -292,6 +301,15 @@ export function getLatestUnexpectedRecordingEnd(
 
 export function getTerminalRecordingSeq(epoch: number, meetingId: string): number {
   return terminalEventSeqs.get(trackerKey(epoch, meetingId)) ?? 0;
+}
+
+function endedRecordingKey(epoch: number, meetingId: string, recordingId: string): string {
+  return `${trackerKey(epoch, meetingId)}|${recordingId}`;
+}
+
+// True once the server has reported this recording in a non-active state, even if LiveKit still reports isRecording.
+export function hasRecordingEnded(epoch: number, meetingId: string, recordingId: string): boolean {
+  return endedRecordingKeys.has(endedRecordingKey(epoch, meetingId, recordingId));
 }
 
 export function markDetailFetchStarted(epoch: number, meetingId: string): void {
