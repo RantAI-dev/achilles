@@ -1,6 +1,6 @@
 //! Pure decision logic for the recording comparing task (`decide`).
 
-use super::finish::valid_egress_id;
+use super::finish::{is_start_failure, valid_egress_id};
 use super::transitions::{ReasonRule, RecordingRow};
 use super::types::{RecordingEndReason, RecordingStatus};
 use crate::egress::{EgressJob, EgressStatus};
@@ -101,6 +101,11 @@ fn elapsed_ms(observed_at_ms: i64, since_ms: i64) -> i64 {
     observed_at_ms.saturating_sub(since_ms)
 }
 
+/// When the start being timed began: the retry's start once one was issued, else the recording's.
+fn start_clock_ms(row: &RecordingRow) -> i64 {
+    row.start_retry_started_at_ms.unwrap_or(row.started_at_ms)
+}
+
 fn lost_reason_for(row: &RecordingRow) -> RecordingEndReason {
     if row.end_reason == Some(RecordingEndReason::StartTimeout) {
         RecordingEndReason::StartTimeout
@@ -179,6 +184,18 @@ pub(crate) fn decide(
     if let JobLookup::Matched(job) = lookup
         && job.status.is_terminal()
     {
+        if is_start_failure(row, job) {
+            // Without a bound egress id there is no start to retry or fail yet: the host's start
+            // answer binds it first, and the next pass acts on the bound row.
+            return Action {
+                status: if row.egress_id.is_some() {
+                    StatusAction::StartFailed
+                } else {
+                    StatusAction::None
+                },
+                ..Action::noop()
+            };
+        }
         if row.status.is_active() || row.status == RecordingStatus::Failed {
             return Action {
                 bind_egress_id: None,
@@ -283,7 +300,8 @@ pub(crate) fn decide(
                         status: StatusAction::ApplyJob(job.clone()),
                         stop_egress_id: None,
                     }
-                } else if elapsed_ms(obs.observed_at_ms, row.started_at_ms) > STARTING_TIMEOUT_MS {
+                } else if elapsed_ms(obs.observed_at_ms, start_clock_ms(row)) > STARTING_TIMEOUT_MS
+                {
                     Action {
                         bind_egress_id,
                         recorder_left: recorder_clear_only(row, obs),
@@ -376,14 +394,14 @@ pub(crate) fn decide(
     match row.status {
         RecordingStatus::Starting => {
             // Rule 3 (`list_room` had no job) and Rule 6 (`list_room` failed).
-            let status = if elapsed_ms(obs.observed_at_ms, row.started_at_ms) > STARTING_TIMEOUT_MS
-            {
-                StatusAction::ToStopping {
-                    reason: RecordingEndReason::StartTimeout,
-                }
-            } else {
-                StatusAction::None
-            };
+            let status =
+                if elapsed_ms(obs.observed_at_ms, start_clock_ms(row)) > STARTING_TIMEOUT_MS {
+                    StatusAction::ToStopping {
+                        reason: RecordingEndReason::StartTimeout,
+                    }
+                } else {
+                    StatusAction::None
+                };
             let stop_egress_id = if !list_room_ok && !matches!(status, StatusAction::None) {
                 row.egress_id.clone()
             } else {

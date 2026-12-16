@@ -12,11 +12,13 @@ use uuid::Uuid;
 
 use super::decide::{Observation, RecorderLeftAction, StatusAction, decide};
 use super::finish::{apply_job, parse_recording_key, valid_egress_id};
-use super::service::RecordingWakes;
+use super::service::{RecordingWakes, classify_start_result};
+use super::start_retry::{StartRetry, finish_start_retry};
 use super::transitions::{
-    bind_egress_id, clear_recorder_left, lock_recording, set_recorder_left, to_failed, to_stopping,
+    ReasonRule, bind_egress_id, claim_start_retry, clear_recorder_left, lock_recording,
+    set_recorder_left, to_failed, to_stopping,
 };
-use super::types::RecordingStatus;
+use super::types::{RecordingEndReason, RecordingStatus};
 use crate::egress::EgressPlane;
 use crate::error::MeetingError;
 
@@ -82,6 +84,8 @@ struct AppliedDecision {
     wake_hash: bool,
     wake_outbox: bool,
     stop_egress_id: Option<String>,
+    /// A start retry this pass claimed; it is issued after the transaction commits.
+    start_retry: Option<StartRetry>,
 }
 
 /// Runs the recording comparing loop until `shutdown` becomes `true`.
@@ -280,6 +284,37 @@ async fn run_locked_pass(
                         }
                     }
                 }
+                if let Some(retry) = applied.start_retry {
+                    match issue_start_retry(deps, retry, shutdown.as_deref_mut()).await {
+                        ControlFlow::Break(()) => return Ok(PassOutcome::Shutdown),
+                        ControlFlow::Continue(Ok(None)) => {}
+                        ControlFlow::Continue(Ok(Some(stop_id))) => {
+                            match run_livekit(shutdown.as_deref_mut(), deps.egress.stop(&stop_id))
+                                .await
+                            {
+                                ControlFlow::Break(()) => return Ok(PassOutcome::Shutdown),
+                                ControlFlow::Continue(Ok(())) => {}
+                                ControlFlow::Continue(Err(err)) => {
+                                    tracing::warn!(
+                                        recording_id = %cand.id,
+                                        egress_id = %stop_id,
+                                        error = %err,
+                                        "recording reconcile stop of an unwanted retry failed"
+                                    );
+                                    report.active_errors += 1;
+                                }
+                            }
+                        }
+                        ControlFlow::Continue(Err(err)) => {
+                            tracing::warn!(
+                                recording_id = %cand.id,
+                                error = %err,
+                                "recording reconcile start retry failed"
+                            );
+                            report.active_errors += 1;
+                        }
+                    }
+                }
             }
             Err(err) => {
                 tracing::warn!(
@@ -394,12 +429,61 @@ async fn apply_active_decision(
                 applied.wake_outbox = true;
             }
         }
-        // Placeholder until the retry lands in the next commit.
-        StatusAction::StartFailed => {}
+        StatusAction::StartFailed => {
+            if let Some(failed) = locked.row.egress_id.as_deref() {
+                if locked.row.start_retry_started_at_ms.is_none() {
+                    if claim_start_retry(&mut tx, locked.row.id, failed).await? {
+                        applied.updated = true;
+                        applied.start_retry = Some(StartRetry {
+                            recording_id: locked.row.id,
+                            room_name: locked.row.livekit_room_name.clone(),
+                            storage_key: locked.row.storage_key.clone(),
+                            failed_egress_id: failed.to_owned(),
+                        });
+                    }
+                } else if to_failed(
+                    &mut tx,
+                    locked.row.id,
+                    RecordingEndReason::StartFailed,
+                    ReasonRule::KeepFirst,
+                )
+                .await?
+                {
+                    applied.updated = true;
+                    applied.wake_outbox = true;
+                }
+            }
+        }
     }
 
     tx.commit().await?;
     Ok(applied)
+}
+
+/// Issues a claimed start retry and records its answer. `Ok(Some(id))` names a job to stop.
+async fn issue_start_retry(
+    deps: &RecordingReconcileDeps,
+    retry: StartRetry,
+    mut shutdown: Option<&mut watch::Receiver<bool>>,
+) -> ControlFlow<(), Result<Option<String>, MeetingError>> {
+    let started = match run_livekit(
+        shutdown.as_deref_mut(),
+        deps.egress.start(&retry.room_name, &retry.storage_key),
+    )
+    .await
+    {
+        ControlFlow::Break(()) => return ControlFlow::Break(()),
+        ControlFlow::Continue(res) => res,
+    };
+    ControlFlow::Continue(
+        finish_start_retry(
+            &deps.pool,
+            &deps.wakes,
+            &retry,
+            classify_start_result(started),
+        )
+        .await,
+    )
 }
 
 async fn run_stray_sweep(
