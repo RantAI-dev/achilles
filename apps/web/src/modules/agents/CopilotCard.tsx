@@ -14,7 +14,6 @@ export const CopilotCard: React.FC = () => {
     <button
       type="button"
       onClick={() => setCopilotOpen(true)}
-      aria-label="Open Copilot"
       aria-expanded={copilotOpen}
       className="mb-4 flex w-full items-center gap-3 rounded-lg border border-border bg-card p-4 text-left outline-none transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.98] active:bg-hover motion-reduce:transition-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
     >
