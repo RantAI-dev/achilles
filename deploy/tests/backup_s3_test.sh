@@ -105,7 +105,7 @@ b9	o1	ready	blobs/o/zz
 SQL
 }
 
-run_bk() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+run_bk() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 run_obj() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/object-backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 
 # One object in the source ("src") or destination ("dst") stub: side key body [content-type] [cd].
@@ -424,7 +424,8 @@ run_obj; expect_rc 0
 [ "$(side_ct dst egress/o/r.mp4)" = video/mp4 ] || fail "egress content type lost: '$(side_ct dst egress/o/r.mp4)'"
 [ "$(side_cd dst egress/o/r.mp4)" = 'attachment; filename="r.mp4"' ] || fail "egress content disposition lost"
 [ -z "$(side_size dst blobs/o/gone)" ] || fail "deleted blobs/o/gone is still in the live copy"
-side_keys dst | grep -Eq '^(uploads|exports)/' && fail "uploads/ or exports/ reached the copy"
+side_keys dst >"$T/dst-keys.txt"
+grep -Eq '^(uploads|exports)/' "$T/dst-keys.txt" && fail "uploads/ or exports/ reached the copy"
 out_has "object-backup: copied=3"
 teardown
 

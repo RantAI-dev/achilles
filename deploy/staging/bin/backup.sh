@@ -132,6 +132,11 @@ write_status() {
   stg_state_set last-backup "$status"
 }
 
+# The object copy's own status (W4-11). Written only when the copy is configured.
+write_object_status() {
+  stg_state_set last-object-backup "$(printf 'time=%s\nresult=%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1")"
+}
+
 mode="backup"
 test_dump=""
 if [ "${1:-}" = "--test-only" ]; then
@@ -165,6 +170,19 @@ if ! stg_pg_dump "$dump_file" </dev/null; then
   stg_die "pg_dump failed"
 fi
 
+# Copies blobs/ and egress/ to the second bucket right after the dump, when ACHILLES_BACKUP_S3_* is
+# set (docs/staging.md, "Backups and the restore test"). A failed copy does not skip the PostgreSQL
+# restore test; the run fails at the end instead.
+object_failed=0
+if stg_object_backup_enabled; then
+  if "$(dirname "$0")/object-backup.sh"; then
+    write_object_status "ok"
+  else
+    object_failed=1
+    write_object_status "fail"
+  fi
+fi
+
 if ! run_restore_test "$dump_file"; then
   write_status "$dump_file" "fail-restore-test"
   stg_die "restore test failed for $dump_file"
@@ -173,3 +191,6 @@ fi
 write_status "$dump_file" "ok" "$RESTORE_ROW_COUNTS"
 prune_retention "$dump_file"
 stg_log "backup and restore test passed: $dump_file"
+if [ "$object_failed" -eq 1 ]; then
+  stg_die "object backup failed; the PostgreSQL backup above passed (see last-object-backup)"
+fi
