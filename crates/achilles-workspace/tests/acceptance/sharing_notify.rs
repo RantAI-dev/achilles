@@ -457,3 +457,106 @@ async fn b12_a_refused_grant_writes_no_row_because_the_row_shares_its_transactio
     );
     env.finish().await;
 }
+
+#[tokio::test]
+async fn b12_a_patch_that_raises_a_role_writes_one_row_carrying_the_new_role() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let (mira, mira_email) = named(&env, OrgRole::Member, "mira").await;
+    let asset = new_doc(&env, &owner, "Q3 plan").await;
+
+    // The grant starts as a viewer with notify false, so only the PATCH can write a row.
+    let granted = share(
+        &env,
+        &owner,
+        asset.id,
+        GrantTarget::Email(mira_email),
+        AssetRole::Viewer,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        shared_rows(env.pool(), asset.id).await.len(),
+        0,
+        "the notify false grant wrote no row"
+    );
+
+    // PATCH has no notify field: a raise always notifies.
+    env.ws
+        .update_grant(
+            &env.caller(&owner),
+            asset.id,
+            granted.grant.id,
+            AssetRole::Editor,
+        )
+        .await
+        .unwrap();
+
+    let rows = shared_rows(env.pool(), asset.id).await;
+    assert_eq!(rows.len(), 1, "a PATCH that raises the role writes one row");
+    assert_eq!(rows[0].org_id, Some(env.org));
+    assert_eq!(rows[0].delivery_mode, "consumer_only");
+    assert_eq!(rows[0].target_user_id, Some(mira.id));
+    assert_eq!(
+        rows[0].payload,
+        json!({
+            "assetId": asset.id,
+            "subjectType": "user",
+            "subjectId": mira.id,
+            "role": "editor",
+            "sharedBy": owner.id,
+        })
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b12_a_patch_that_lowers_or_keeps_a_role_writes_no_row() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let (_mira, mira_email) = named(&env, OrgRole::Member, "mira").await;
+    let asset = new_doc(&env, &owner, "Q3 plan").await;
+
+    let granted = share(
+        &env,
+        &owner,
+        asset.id,
+        GrantTarget::Email(mira_email),
+        AssetRole::Editor,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        shared_rows(env.pool(), asset.id).await.len(),
+        1,
+        "the new grant wrote its row first"
+    );
+
+    env.ws
+        .update_grant(
+            &env.caller(&owner),
+            asset.id,
+            granted.grant.id,
+            AssetRole::Viewer,
+        )
+        .await
+        .unwrap();
+    env.ws
+        .update_grant(
+            &env.caller(&owner),
+            asset.id,
+            granted.grant.id,
+            AssetRole::Viewer,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        shared_rows(env.pool(), asset.id).await.len(),
+        1,
+        "a PATCH that lowers or keeps the role writes no row"
+    );
+    env.finish().await;
+}
