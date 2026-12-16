@@ -2,10 +2,13 @@
 //! PostgreSQL, with a gap-free `seq` per asset generation, size-aware compaction and checkpoints,
 //! blob pins, and the quota and purge hooks. The crate has no HTTP or WebSocket route.
 
+mod append;
+mod codec;
 mod config;
 mod error;
 mod extract;
 mod hooks;
+mod read;
 mod snapshot;
 mod state;
 mod store;

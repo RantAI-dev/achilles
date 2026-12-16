@@ -1,6 +1,7 @@
 //! The two hooks other crates call: the storage quota contributor and the asset purge hook. Both
-//! run on the caller's connection, inside the caller's transaction. Their bodies land in slice A.
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice A")]
+//! run on the caller's connection, inside the caller's transaction, and neither begins or commits.
+
+use std::collections::BTreeSet;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::meetings::BoxFuture;
@@ -8,13 +9,32 @@ use achilles_core::workspace_hooks::{AssetPurgeHook, StorageHookError, StorageQu
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+const HOOK: &str = "crdt";
+
+/// Snapshot bytes of the org (every kind and backend) plus each distinct pinned blob once. The
+/// reads take no row lock, so a caller may run this while it holds the org's head rows.
+const USED_BYTES_SQL: &str = "SELECT \
+     (SELECT COALESCE(SUM(s.size_bytes), 0) FROM crdt_snapshots s WHERE s.org_id = $1)::bigint \
+     + (SELECT COALESCE(SUM(b.size), 0) FROM blobs b WHERE b.org_id = $1 AND EXISTS \
+         (SELECT 1 FROM crdt_snapshot_blob_pins p WHERE p.org_id = b.org_id AND p.blob_id = b.id))::bigint";
+
+const DELETE_HEAD_SQL: &str = "DELETE FROM crdt_heads WHERE org_id = $1 AND asset_id = $2";
+
+const DELETE_PINS_SQL: &str = "DELETE FROM crdt_snapshot_blob_pins \
+     WHERE org_id = $1 AND asset_id = $2 RETURNING blob_id";
+
+const DELETE_SNAPSHOTS_SQL: &str = "DELETE FROM crdt_snapshots WHERE org_id = $1 AND asset_id = $2";
+
+const BLOB_PINNED_SQL: &str =
+    "SELECT EXISTS (SELECT 1 FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2)";
+
 /// The CRDT share of the org storage quota: snapshot bytes plus the distinct pinned blob bytes.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CrdtQuotaContributor;
 
 impl StorageQuotaContributor<PgConnection> for CrdtQuotaContributor {
     fn name(&self) -> &'static str {
-        "crdt"
+        HOOK
     }
 
     fn used_bytes<'a>(
@@ -22,7 +42,18 @@ impl StorageQuotaContributor<PgConnection> for CrdtQuotaContributor {
         conn: &'a mut PgConnection,
         org_id: Uuid,
     ) -> BoxFuture<'a, Result<u64, StorageHookError>> {
-        todo!()
+        Box::pin(async move {
+            let used: i64 = sqlx::query_scalar(USED_BYTES_SQL)
+                .bind(org_id)
+                .fetch_one(conn)
+                .await
+                .map_err(hook_failure)?;
+            u64::try_from(used).map_err(|_| StorageHookError {
+                hook: HOOK,
+                message: "negative byte total".to_owned(),
+                is_retryable: false,
+            })
+        })
     }
 }
 
@@ -33,7 +64,7 @@ pub struct CrdtPurgeHook;
 
 impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
     fn name(&self) -> &'static str {
-        "crdt"
+        HOOK
     }
 
     fn purge_asset<'a>(
@@ -41,8 +72,57 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
         conn: &'a mut PgConnection,
         org_id: Uuid,
         asset_id: Uuid,
-        kind: AssetKind,
+        // Every kind has CRDT rows when it is a CRDT asset, so the purge runs for all of them.
+        _kind: AssetKind,
     ) -> BoxFuture<'a, Result<(), StorageHookError>> {
-        todo!()
+        Box::pin(async move { purge(conn, org_id, asset_id).await.map_err(hook_failure) })
+    }
+}
+
+/// The order matters. The head goes first, so its updates cascade and the snapshot pointer no
+/// longer blocks the snapshot delete. The pins go before the snapshots, and their blobs are then
+/// checked against what the org still pins.
+async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(DELETE_HEAD_SQL)
+        .bind(org_id)
+        .bind(asset_id)
+        .execute(&mut *conn)
+        .await?;
+    let pinned: Vec<Uuid> = sqlx::query_scalar(DELETE_PINS_SQL)
+        .bind(org_id)
+        .bind(asset_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    sqlx::query(DELETE_SNAPSHOTS_SQL)
+        .bind(org_id)
+        .bind(asset_id)
+        .execute(&mut *conn)
+        .await?;
+
+    let candidates: BTreeSet<Uuid> = pinned.into_iter().collect();
+    for blob_id in candidates {
+        let still_pinned: bool = sqlx::query_scalar(BLOB_PINNED_SQL)
+            .bind(org_id)
+            .bind(blob_id)
+            .fetch_one(&mut *conn)
+            .await?;
+        if !still_pinned {
+            achilles_blobs::schedule_blob_reclaim(&mut *conn, org_id, blob_id).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Maps a database error of a hook to the hook's error. A deadlock, a serialization failure or a
+/// lock timeout is retryable, so the caller may run the transaction again.
+pub(crate) fn hook_failure(err: sqlx::Error) -> StorageHookError {
+    let is_retryable = err
+        .as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| matches!(code.as_ref(), "40P01" | "40001" | "55P03"));
+    StorageHookError {
+        hook: HOOK,
+        message: err.to_string(),
+        is_retryable,
     }
 }
