@@ -127,6 +127,7 @@ export const ComposerSendButton: React.FC<ComposerSendButtonProps> = ({ mic, can
       size="iconSm"
       aria-label={label}
       title={label}
+      data-composer-send
       disabled={!mic && !recording && !canSend}
       // Keeps the text field, and with it the phone's keyboard, as it is.
       onMouseDown={(e) => {

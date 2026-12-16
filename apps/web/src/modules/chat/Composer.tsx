@@ -2,12 +2,15 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Smile, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation, Message } from '../../api/clients/chat';
-import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
+import { useChatQueryClient } from '../../api/queries/chatKeys';
+import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { ComposerAddMenu } from './ComposerAddMenu';
 import { ComposerSendButton, deleteRecording } from './ComposerSendButton';
 import { VoiceLockHint, VoiceProblem, VoiceTrashButton } from './VoiceRecorderParts';
 import { VoiceRecordingBar } from './VoiceRecordingBar';
+import { useChatNav } from './state/chatNav';
+import { discardFailedSends } from './state/discardFailed';
 import { sendVoice } from './state/voiceOutbox';
 import { canRecordVoice, useRecorder, useVoiceRecorder } from './state/voiceRecorder';
 import { NewPollDialog } from './NewPollDialog';
@@ -352,6 +355,8 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const recorder = useVoiceRecorder(draftKey);
+  const chatClient = useChatQueryClient();
+  const epoch = useSessionEpoch();
   const voicePhase = useRecorder(recorder, (r) => r.phase);
   const voiceProblem = useRecorder(recorder, (r) => r.problem);
   const recording = voicePhase !== 'idle';
@@ -367,12 +372,22 @@ export const Composer: React.FC<ComposerProps> = ({
       take,
       deps: uploadDeps,
       keepFailed: threadRootId !== null,
+      // A thread keeps a failed message in its outbox; the room must not offer a second Retry for it.
+      release: (blobId) => discardFailedSends(chatClient, epoch, conversation.id, blobId),
       send: (blobId) =>
         replyToMessageId !== null ? onSend('', [blobId], undefined, replyToMessageId) : onSend('', [blobId]),
     });
   };
 
   const isPhone = useIsPhone();
+  // On a phone the details, the pinned list and a thread are pages over the room: its composer stays
+  // mounted underneath, so a hands-free recording is stopped into review, not left running unseen.
+  const { groupInfoOpen, pinsOpen, openThreadRootId } = useChatNav();
+  const covered = isPhone && (groupInfoOpen || pinsOpen || (threadRootId === null && openThreadRootId !== null));
+  useEffect(() => {
+    if (covered) void recorder.review();
+  }, [covered, recorder]);
+
   const placeholder =
     placeholderOverride ??
     (threadRootId ? 'Reply in thread' : 'Message');
@@ -412,7 +427,13 @@ export const Composer: React.FC<ComposerProps> = ({
             className="hidden"
           />
           {handsFree ? (
-            <VoiceTrashButton onDelete={() => deleteRecording(recorder)} />
+            <VoiceTrashButton
+              onDelete={() => {
+                deleteRecording(recorder);
+                // The button leaves with the recording; focus goes to the mic that takes its place.
+                composerRef.current?.querySelector<HTMLElement>('[data-composer-send]')?.focus();
+              }}
+            />
           ) : (
             // While the mic is held the field takes this button's room, without a jump.
             <div
