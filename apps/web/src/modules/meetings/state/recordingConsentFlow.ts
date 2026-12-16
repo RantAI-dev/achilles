@@ -237,7 +237,10 @@ export function evaluateConnectedRecording(params: {
   const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording, null, detailFetched);
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
-  if (!effective.isActive) return { nextLivekitToken, nextPrompt: openPrompt };
+  // A live_start prompt consents to a running recording; once it ends there is nothing left to consent to.
+  if (!effective.isActive) {
+    return { nextLivekitToken, nextPrompt: openPrompt?.reason === 'live_start' ? null : openPrompt };
+  }
   if (openPrompt !== null) {
     const nextPrompt =
       openPrompt.recordingId === null && effective.recordingId !== null
