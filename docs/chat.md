@@ -1302,3 +1302,22 @@ A toast no longer covers the composer at the bottom of a conversation.
 - Presence (the coloured dot and "N available") shows only when the org can use the `presence` feature
   (`canAccess('presence')`). With it switched off, the header's second line keeps the member count, and no
   dot appears on the header avatar or in Details. Avatars in the timeline never carry a dot.
+
+### Folders and the filter line
+
+Client only. Folders live in `localStorage` per person (`achilles.chat.folders.v1.<userId>`,
+`state/chatFolders.ts`); nobody else sees them and the server knows nothing of them.
+
+- The line under the search holds the filters (All, Unread, Groups, DMs), then the person's folders in the
+  order they were made (`ChatFilterRow.tsx`). One chip is chosen at a time; a folder lists its chats with no
+  filter on top.
+- The line never wraps. `fitChips` keeps the chosen chip, fills the rest in order, and moves what does not
+  fit into a ⌄ More menu at the end (filters, then folders, then New folder). When everything fits, the line
+  ends in + (New folder) instead. It measures again when the sidebar's width changes or a folder is added,
+  removed or renamed.
+- A folder name is 1 to 20 characters and a folder needs at least one chat. The chosen folder's chip carries
+  a pencil that opens Edit folder.
+- Deleting a folder takes no confirm: the chats stay, only the grouping goes. The toast offers Undo, which
+  puts the folder back in its place.
+- After Create or Save, focus lands on that folder's chip; after Delete, on the line's last control (More,
+  or +).

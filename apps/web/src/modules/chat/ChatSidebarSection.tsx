@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Globe, MessageSquarePlus, SquarePen, UsersRound } from 'lucide-react';
 import { buttonVariants } from '../../components/ui/button';
@@ -17,7 +17,7 @@ import {
   type ChatFilter,
 } from './chatHelpers';
 import { ChatListNotice } from './ChatListNotice';
-import { ChatFilterRow } from './ChatFilterRow';
+import { ChatFilterRow, chipFocusTarget } from './ChatFilterRow';
 import { ChatFolderDialog } from './ChatFolderDialog';
 import { useChatFolders, type ChatFolder } from './state/chatFolders';
 import { chatNav, useChatNav } from './state/chatNav';
@@ -36,6 +36,9 @@ export const ChatSidebarSection: React.FC = () => {
   const [folderId, setFolderId] = useState<string | null>(null);
   // A folder deleted here or in another tab falls back to the plain filter.
   const activeFolder = folders.find((f) => f.id === folderId) ?? null;
+  const filtersRef = useRef<HTMLDivElement>(null);
+  // Set when a dialog saves or deletes, read once when it closes; null keeps Base UI's default.
+  const focusAfterFolder = useRef<string | null>(null);
   const [folderDialog, setFolderDialog] = useState<{ open: boolean; folder: ChatFolder | null }>({
     open: false,
     folder: null,
@@ -72,7 +75,7 @@ export const ChatSidebarSection: React.FC = () => {
     <div className="flex flex-col h-full overflow-hidden">
       <h2 className="sr-only">Messenger</h2>
 
-      <div className="shrink-0 space-y-2 p-2">
+      <div ref={filtersRef} className="shrink-0 space-y-2 p-2">
         <div className="flex items-center gap-1">
           <SearchInput
             size="sm"
@@ -143,6 +146,16 @@ export const ChatSidebarSection: React.FC = () => {
           // A saved folder opens with every one of its chats, not only the ones the filter left.
           setChatFilter('all');
           setFolderId(id);
+          focusAfterFolder.current = `folder:${id}`;
+        }}
+        onDeleted={() => {
+          focusAfterFolder.current = 'end';
+        }}
+        finalFocus={() => {
+          const key = focusAfterFolder.current;
+          focusAfterFolder.current = null;
+          // The deleted folder's pencil, or a menu item, opened the dialog and is gone.
+          return key ? (chipFocusTarget(filtersRef.current, key) ?? true) : true;
         }}
         onOpenChange={(open) => setFolderDialog((prev) => ({ ...prev, open }))}
       />
