@@ -38,7 +38,8 @@ async fn abandon(
 }
 
 /// Promotes the `working` head to `checkpoint` (plan item 24). When the snapshot is no longer
-/// `working`, the head only loses its `dirty_since`, so it leaves the worker's queue.
+/// `working`, the head only loses its `dirty_since`, so it leaves the worker's queue. When the pins
+/// are incomplete, the same transaction re-pins the snapshot (plan item 25a).
 async fn promote(store: &CrdtStore, plan: PromotePlan) -> Result<CompactOutcome, CrdtError> {
     let mut tx = begin_request(&store.pool).await?;
     if !steps::lock_asset(&mut tx, plan.org_id, plan.asset_id).await? {
@@ -63,6 +64,17 @@ async fn promote(store: &CrdtStore, plan: PromotePlan) -> Result<CompactOutcome,
             steps::clear_dirty(&mut tx, plan.org_id, plan.asset_id).await?;
             CompactOutcome::NothingToDo
         };
+    if let Some(blob_ids) = &plan.repin {
+        repin_steps(
+            &mut tx,
+            store,
+            plan.org_id,
+            plan.asset_id,
+            plan.snapshot_id,
+            blob_ids,
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(outcome)
 }
@@ -185,22 +197,34 @@ async fn repin(store: &CrdtStore, plan: RepinPlan) -> Result<CompactOutcome, Crd
     if !head.reads(plan.generation, plan.compacted_seq, Some(plan.snapshot_id)) {
         return abandon(tx, CompactOutcome::Conflicted).await;
     }
+    repin_steps(&mut tx, store, org, asset, plan.snapshot_id, &plan.blob_ids).await?;
+    tx.commit().await?;
+    Ok(CompactOutcome::NothingToDo)
+}
 
-    let existing = pins::pinned_blobs(&mut tx, org, plan.snapshot_id).await?;
-    let missing: BTreeSet<Uuid> = plan.blob_ids.difference(&existing).copied().collect();
-    let states = pins::classify(&mut tx, org, &missing).await?;
+/// Pins the ready blobs of `blob_ids` that snapshot `snapshot_id` does not pin yet, then records on
+/// the head whether a blob is still pending (plan item 25a).
+async fn repin_steps(
+    tx: &mut Transaction<'static, Postgres>,
+    store: &CrdtStore,
+    org: Uuid,
+    asset: Uuid,
+    snapshot_id: Uuid,
+    blob_ids: &BTreeSet<Uuid>,
+) -> Result<(), CrdtError> {
+    let existing = pins::pinned_blobs(tx, org, snapshot_id).await?;
+    let missing: BTreeSet<Uuid> = blob_ids.difference(&existing).copied().collect();
+    let states = pins::classify(tx, org, &missing).await?;
     pins::release_and_pin(
-        &mut tx,
+        tx,
         store.releaser.as_ref(),
         org,
         asset,
-        plan.snapshot_id,
+        snapshot_id,
         &states.ready,
     )
     .await?;
-    steps::set_pins_incomplete(&mut tx, org, asset, states.pending).await?;
-    tx.commit().await?;
-    Ok(CompactOutcome::NothingToDo)
+    steps::set_pins_incomplete(tx, org, asset, states.pending).await
 }
 
 /// The snapshot `previous` when it is `working`, `None` when it is kept (`checkpoint` or `named`).

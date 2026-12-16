@@ -70,7 +70,8 @@ pub enum Prepared {
     /// Nothing to write. The outcome is what the commit returns.
     Nothing(CompactOutcome),
     /// A promotion of the `working` head to `checkpoint`, or a checkpoint of a head that is already
-    /// `checkpoint` or `named`, which only clears `dirty_since`.
+    /// `checkpoint` or `named`, which only clears `dirty_since`. With incomplete pins, a promotion
+    /// also re-pins the snapshot.
     Promote(PromotePlan),
     /// A merge of the pending updates into a new snapshot.
     Merge(MergePlan),
@@ -110,7 +111,8 @@ pub struct MergePlan {
 }
 
 /// A promotion of the snapshot `snapshot_id`, prepared with no pending update. The commit promotes
-/// it only if it is `working`; otherwise it clears `dirty_since` and returns `NothingToDo`.
+/// it only if it is `working`; otherwise it clears `dirty_since` and returns `NothingToDo`. When the
+/// head's pins are incomplete, the same commit also re-pins the snapshot (plan item 25a).
 #[derive(Debug)]
 pub struct PromotePlan {
     org_id: Uuid,
@@ -119,6 +121,8 @@ pub struct PromotePlan {
     generation: i64,
     compacted_seq: i64,
     snapshot_id: Uuid,
+    /// The blob ids the snapshot references, when the head's pins are incomplete. `None` otherwise.
+    repin: Option<BTreeSet<Uuid>>,
 }
 
 /// A repin of the current snapshot `snapshot_id`, prepared for a head with `pins_incomplete` and no
