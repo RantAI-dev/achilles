@@ -1,10 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { Globe, MessageSquarePlus, Pencil, Plus, SquarePen, UsersRound } from 'lucide-react';
+import { Globe, MessageSquarePlus, SquarePen, UsersRound } from 'lucide-react';
 import { buttonVariants } from '../../components/ui/button';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { SearchInput } from '../../components/ui/SearchInput';
-import { cn } from '../../lib/cn';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAchilles } from '../../store/AchillesContext';
@@ -18,23 +17,12 @@ import {
   type ChatFilter,
 } from './chatHelpers';
 import { ChatListNotice } from './ChatListNotice';
+import { ChatFilterRow } from './ChatFilterRow';
 import { ChatFolderDialog } from './ChatFolderDialog';
 import { useChatFolders, type ChatFolder } from './state/chatFolders';
 import { chatNav, useChatNav } from './state/chatNav';
 import { resolveIanaTimeZone } from './state/messageGroups';
 import { useConversations } from './state/useChat';
-
-const FILTERS: ReadonlyArray<{ value: ChatFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'unread', label: 'Unread' },
-  { value: 'groups', label: 'Groups' },
-  { value: 'dms', label: 'DMs' },
-];
-
-const CHIP_CLASS =
-  'h-7 cursor-pointer rounded-lg px-2 text-[13px] font-medium transition-colors duration-150 max-md:h-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
-const CHIP_ON = 'bg-muted text-foreground';
-const CHIP_OFF = 'text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground';
 
 export const ChatSidebarSection: React.FC = () => {
   const { currentUser, users } = useAchilles();
@@ -128,64 +116,21 @@ export const ChatSidebarSection: React.FC = () => {
           </Menu.Root>
         </div>
 
-        <div role="group" aria-label="Filter conversations" className="flex flex-wrap gap-x-px gap-y-0.5 max-md:gap-x-0.5">
-          {FILTERS.map((f) => {
-            const on = !activeFolder && chatFilter === f.value;
-            return (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={on}
-                onClick={() => {
-                  setFolderId(null);
-                  setChatFilter(f.value);
-                }}
-                className={cn(CHIP_CLASS, on ? CHIP_ON : CHIP_OFF)}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-          {folders.map((folder) => {
-            const on = activeFolder?.id === folder.id;
-            return (
-              <span key={folder.id} className={cn('inline-flex min-w-0 rounded-lg transition-colors duration-150', on && 'bg-muted')}>
-                <button
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => {
-                    setChatFilter('all');
-                    setFolderId(folder.id);
-                  }}
-                  className={cn(CHIP_CLASS, 'min-w-0 truncate', on ? 'pr-1 text-foreground max-md:pr-1' : CHIP_OFF)}
-                >
-                  {folder.name}
-                </button>
-                {on && (
-                  <button
-                    type="button"
-                    aria-label={`Edit folder ${folder.name}`}
-                    title="Edit folder"
-                    onClick={() => setFolderDialog({ open: true, folder })}
-                    className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-10 max-md:w-8"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </span>
-            );
-          })}
-          <Tooltip content="New folder">
-            <button
-              type="button"
-              aria-label="New folder"
-              onClick={() => setFolderDialog({ open: true, folder: null })}
-              className={cn(CHIP_CLASS, CHIP_OFF, 'inline-flex w-7 items-center justify-center px-0 max-md:w-10 max-md:px-0')}
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        </div>
+        <ChatFilterRow
+          filter={chatFilter}
+          folders={folders}
+          activeFolder={activeFolder}
+          onFilter={(value) => {
+            setFolderId(null);
+            setChatFilter(value);
+          }}
+          onFolder={(id) => {
+            setChatFilter('all');
+            setFolderId(id);
+          }}
+          onEditFolder={(folder) => setFolderDialog({ open: true, folder })}
+          onNewFolder={() => setFolderDialog({ open: true, folder: null })}
+        />
       </div>
 
       <ChatFolderDialog
