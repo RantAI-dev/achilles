@@ -14,8 +14,8 @@ import { ReactionPicker } from './ReactionPicker';
  */
 function placementClass(isSelf: boolean): string {
   return isSelf
-    ? 'top-1 right-1 lg:@min-[720px]/timeline:top-0 lg:@min-[720px]/timeline:right-full lg:@min-[720px]/timeline:mr-1.5'
-    : 'top-1 right-1 lg:@min-[720px]/timeline:top-0 lg:@min-[720px]/timeline:left-full lg:@min-[720px]/timeline:ml-1.5';
+    ? 'top-1 right-1 lg:@min-[720px]/timeline:top-0 lg:@min-[720px]/timeline:right-full lg:@min-[720px]/timeline:pr-1.5'
+    : 'top-1 right-1 lg:@min-[720px]/timeline:top-0 lg:@min-[720px]/timeline:left-full lg:@min-[720px]/timeline:pl-1.5';
 }
 
 export interface MessageHoverToolbarProps {
@@ -70,9 +70,12 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
     : 'opacity-0 pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/bubble:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-hover/bubble:pointer-events-auto group-focus-within/bubble:opacity-100 group-focus-within/bubble:pointer-events-auto';
 
   return (
+    // The gap beside the bubble is padding, not margin, so the pointer stays inside the bubble's
+    // hover on its way to the bar instead of losing it in the gap.
     <div
-      className={`absolute z-10 inline-flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-sm transition-opacity duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${visibilityClass} ${placementClass(isSelf)}`}
+      className={`absolute z-10 w-max transition-opacity duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${visibilityClass} ${placementClass(isSelf)}`}
     >
+      <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-sm">
       {showReactions && (
         <ReactionPicker
           open={pickerOpen}
@@ -146,6 +149,7 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
           </button>
         </Tooltip>
       )}
+      </div>
     </div>
   );
 };
