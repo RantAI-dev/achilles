@@ -112,6 +112,8 @@ body {
   position: absolute;
   left: 12px;
   bottom: 10px;
+  /* border-box so the 8 px side padding counts inside the 24 px inset and a long name stays in the tile. */
+  box-sizing: border-box;
   max-width: calc(100% - 24px);
   overflow: hidden;
   padding: 2px 8px;
