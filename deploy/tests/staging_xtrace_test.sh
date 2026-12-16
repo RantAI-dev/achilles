@@ -297,7 +297,7 @@ teardown
 setup "local init-s3 keeps the S3 secret out of the trace"
 run_cmd env S3_ENDPOINT=http://127.0.0.1:9 ACHILLES_S3_ACCESS_KEY_ID="$S3_KEY" \
   ACHILLES_S3_SECRET_ACCESS_KEY="$S3_SECRET" sh -x "$REPO_ROOT/deploy/local/init-s3.sh"
-traced; reached '^\++ curl_auth_config( |$)'; secrets_absent
+traced; reached '^\++ curl_auth_config( |$)'; reached '^\++ curl -sS '; secrets_absent
 teardown
 
 # --- invite-links.sh (prints the unused links by design: stdout may carry them, the trace may not) --

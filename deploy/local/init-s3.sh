@@ -87,6 +87,7 @@ cors_status="$(curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
 ${auth_config}
 CONFIG
 )"
+unset esc_id esc_secret auth_config
 
 case "$cors_status" in
   200|204)
