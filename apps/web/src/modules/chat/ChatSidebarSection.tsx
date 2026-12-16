@@ -194,7 +194,11 @@ export const ChatSidebarSection: React.FC = () => {
         userId={currentUser.id}
         conversations={conversations}
         usersById={usersById}
-        onSaved={setFolderId}
+        onSaved={(id) => {
+          // A saved folder opens with every one of its chats, not only the ones the filter left.
+          setChatFilter('all');
+          setFolderId(id);
+        }}
         onOpenChange={(open) => setFolderDialog((prev) => ({ ...prev, open }))}
       />
 

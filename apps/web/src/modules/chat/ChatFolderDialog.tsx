@@ -109,7 +109,15 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
                 Conversations
                 {pickedIds.length > 0 && <span className="text-muted-foreground"> · {pickedIds.length} selected</span>}
               </p>
-              <SearchInput value={search} onChange={setSearch} placeholder="Search conversations" />
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search conversations"
+                // Enter here searches; saving the folder mid-search would close the dialog.
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault();
+                }}
+              />
             </div>
           </div>
 
