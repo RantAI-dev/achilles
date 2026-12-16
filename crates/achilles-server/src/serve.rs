@@ -109,6 +109,18 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             "LiveKit media plane configuration is incomplete; meetings disabled"
         );
     }
+    if config.recording.egress_enabled
+        && config.recording_template_url.is_none()
+        && config
+            .media
+            .as_ref()
+            .is_some_and(|media| media.mode == MediaPlaneMode::LiveKit)
+    {
+        tracing::warn!(
+            "ACHILLES_RECORDING_TEMPLATE_URL is unset, so recordings of rooms with no published \
+             media will time out"
+        );
+    }
     let (media, egress, public_url, webhook_verifier) = match &config.media {
         Some(media_cfg) => {
             let (plane, egress): (Arc<dyn MediaPlane>, Arc<dyn EgressPlane>) = match media_cfg.mode
@@ -122,7 +134,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     })?;
                     (
                         Arc::new(LiveKitMediaPlane::new(url, keys.clone())?),
-                        Arc::new(LiveKitEgressPlane::new(url, keys)?),
+                        Arc::new(
+                            LiveKitEgressPlane::new(url, keys)?
+                                .with_template_url(config.recording_template_url.clone()),
+                        ),
                     )
                 }
                 MediaPlaneMode::Noop => (
