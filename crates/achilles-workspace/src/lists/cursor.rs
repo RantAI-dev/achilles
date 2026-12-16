@@ -31,11 +31,25 @@ pub fn encode_payload<T: Serialize>(payload: &T) -> Result<String, WorkspaceErro
 /// Decodes an unpadded base64url payload back to JSON of type `T`.
 pub fn decode_payload<T: DeserializeOwned>(raw: &str) -> Result<T, WorkspaceError> {
     let bytes = Base64UrlUnpadded::decode_vec(raw).map_err(|_| invalid_cursor())?;
-    // PostgreSQL text cannot hold NUL, so a key with one would fail in the query as a 500.
-    if bytes.windows(6).any(|w| w == br"\u0000") {
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())?;
+    // PostgreSQL text cannot hold NUL, so a key with one would fail in the query as a 500. The
+    // check reads decoded strings: a title with a backslash and `u0000` as text is valid JSON.
+    if has_nul(&value) {
         return Err(invalid_cursor());
     }
-    serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())
+    serde_json::from_value(value).map_err(|_| invalid_cursor())
+}
+
+/// Whether any string in `value`, an object key included, holds a NUL character.
+fn has_nul(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => text.contains('\0'),
+        serde_json::Value::Array(items) => items.iter().any(has_nul),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(key, field)| key.contains('\0') || has_nul(field)),
+        _ => false,
+    }
 }
 
 /// Encodes one [`PageCursor`] for key type `K`.
@@ -79,6 +93,30 @@ mod tests {
         let encoded = encode(&cursor).unwrap();
         let decoded: PageCursor<String> = decode(&encoded).unwrap();
         assert_eq!(decoded, cursor);
+    }
+
+    #[test]
+    fn round_trips_a_key_with_literal_backslash_u0000_text() {
+        // The title `a\u0000b` (a backslash, not a NUL) is JSON `"a\\u0000b"`: no NUL to refuse.
+        let cursor = PageCursor {
+            v: CURSOR_VERSION,
+            k: r"a\u0000b".to_owned(),
+            id: Uuid::now_v7(),
+        };
+        let encoded = encode(&cursor).unwrap();
+        let decoded: PageCursor<String> = decode(&encoded).unwrap();
+        assert_eq!(decoded, cursor);
+    }
+
+    #[test]
+    fn rejects_a_nul_byte_inside_an_array_key() {
+        let cursor = PageCursor {
+            v: CURSOR_VERSION,
+            k: vec!["manager".to_owned(), "a\0b".to_owned()],
+            id: Uuid::now_v7(),
+        };
+        let encoded = encode(&cursor).unwrap();
+        assert!(decode::<Vec<String>>(&encoded).is_err());
     }
 
     #[test]
