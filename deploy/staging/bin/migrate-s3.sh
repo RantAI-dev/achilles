@@ -49,6 +49,7 @@ fi
 
 src_bucket="$(env_get ACHILLES_S3_BUCKET)"; src_bucket="${src_bucket:-achilles-staging}"
 src_region="$(env_get ACHILLES_S3_REGION)"; src_region="${src_region:-us-east-1}"
+stg_xtrace_off
 src_key_id="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"
 src_secret="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
 [ -n "$src_key_id" ] || stg_die "ACHILLES_S3_ACCESS_KEY_ID is unset in $STG_ENV_FILE"
@@ -58,6 +59,7 @@ dest_key_id="$(env_get R2_ACCESS_KEY_ID "$keys_file")"
 dest_secret="$(env_get R2_SECRET_ACCESS_KEY "$keys_file")"
 [ -n "$dest_key_id" ] || stg_die "R2_ACCESS_KEY_ID is missing in $keys_file"
 [ -n "$dest_secret" ] || stg_die "R2_SECRET_ACCESS_KEY is missing in $keys_file"
+stg_xtrace_restore
 
 staging_host="$(env_get ACHILLES_STAGING_HOST)"
 s3_port="$(env_get ACHILLES_S3_PORT)"; s3_port="${s3_port:-8444}"
@@ -95,6 +97,7 @@ case "$src_endpoint" in
     ;;
 esac
 
+stg_xtrace_off
 export MIGRATE_SRC_ENDPOINT="$src_endpoint" MIGRATE_SRC_BUCKET="$src_bucket" \
   MIGRATE_SRC_REGION="$src_region" MIGRATE_SRC_ACCESS_KEY_ID="$src_key_id" \
   MIGRATE_SRC_SECRET_ACCESS_KEY="$src_secret" MIGRATE_SRC_CA="$src_ca" \
@@ -455,4 +458,5 @@ sys.exit(main())
 PYEOF
 rc=$?
 set -e
+stg_xtrace_restore
 exit "$rc"

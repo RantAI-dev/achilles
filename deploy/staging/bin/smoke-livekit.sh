@@ -14,12 +14,14 @@ LK_SMOKE_SECONDS="${ACHILLES_LK_SMOKE_SECONDS:-10}"
 
 host="$(env_get ACHILLES_STAGING_HOST)"
 app_port="$(env_get ACHILLES_APP_PORT)"; app_port="${app_port:-8443}"
+stg_xtrace_off
 api_key="$(env_get ACHILLES_LIVEKIT_API_KEY)"
 api_secret="$(env_get ACHILLES_LIVEKIT_API_SECRET)"
 
 [ -n "$host" ] || stg_die "ACHILLES_STAGING_HOST is unset in $STG_ENV_FILE"
 [ -n "$api_key" ] || stg_die "ACHILLES_LIVEKIT_API_KEY is unset in $STG_ENV_FILE"
 [ -n "$api_secret" ] || stg_die "ACHILLES_LIVEKIT_API_SECRET is unset in $STG_ENV_FILE"
+stg_xtrace_restore
 
 tmpdir="$(mktemp -d)"
 cli_name="achilles-smoke-livekit-$$"
@@ -37,11 +39,13 @@ chmod 644 "$cert_file"
 
 # The key and secret reach the CLI through an env file in this root-only temp directory, never
 # through an argv (readable by any local user from /proc/<pid>/cmdline).
+stg_xtrace_off
 (
   umask 077
   printf 'LIVEKIT_URL=https://%s:%s\nLIVEKIT_API_KEY=%s\nLIVEKIT_API_SECRET=%s\n' \
     "$host" "$app_port" "$api_key" "$api_secret" >"$tmpdir/lk.env"
 )
+stg_xtrace_restore
 
 docker image inspect "$LK_CLI_IMAGE" >/dev/null 2>&1 || docker pull -q "$LK_CLI_IMAGE" >/dev/null \
   || stg_die "failed to pull $LK_CLI_IMAGE"

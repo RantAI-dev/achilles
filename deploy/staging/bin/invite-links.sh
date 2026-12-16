@@ -21,6 +21,9 @@ esac
 
 # Saved lines precede the live log; the pairs below are deduplicated, so a delivery still present
 # in both sources stays one link.
+# The links are secrets: they reach stdout only, and xtrace stays off from here to the last print.
+# The script ends there, so the caller's trace state needs no restore.
+stg_xtrace_off
 server_log="$(
   cat "$STG_MAIL_LINKS" 2>/dev/null || true
   stg_compose logs server

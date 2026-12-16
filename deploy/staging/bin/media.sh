@@ -122,37 +122,12 @@ stg_media_services_diff() {
   stg_media_services_inspect "$1" diff
 }
 
-# Prints total active LiveKit participants plus active/ending Egress jobs, or "unknown" on error.
-# Reads LiveKit credentials directly from $STG_ENV_FILE inside python3 and sends the JWT via
-# curl -K - stdin so no secret or token ever rides a process argv.
-stg_live_media_sessions() {
-  local cid state running health twirp_url lk_ip jwt rooms_json room_sessions egress_json egress_sessions
-  cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-    --filter="label=com.docker.compose.service=livekit" 2>/dev/null | head -n1)"
-  if [ -z "$cid" ]; then
-    printf '0\n'
-    return 0
-  fi
-
-  state="$(docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || true)"
-  if [ -z "$state" ]; then
-    printf 'unknown\n'
-    return 0
-  fi
-  read -r running health <<<"$state"
-  if [ "$running" != "true" ] || [ "$health" = "unhealthy" ]; then
-    printf '0\n'
-    return 0
-  fi
-
-  twirp_url="${ACHILLES_LIVEKIT_TWIRP_URL:-}"
-  if [ -z "$twirp_url" ]; then
-    lk_ip="$(docker inspect --format "{{with index .NetworkSettings.Networks \"$STG_NETWORK\"}}{{.IPAddress}}{{end}}" "$cid" 2>/dev/null || true)"
-    lk_ip="${lk_ip:-10.203.71.11}"
-    twirp_url="http://${lk_ip}:7880"
-  fi
-  twirp_url="${twirp_url%/}"
-
+# One Twirp POST to LiveKit with a short-lived token minted from the key and secret in $STG_ENV_FILE;
+# prints the response body. The token is a bearer credential. The function body is a subshell, so
+# its xtrace-off cannot leak into the caller, and bash -x prints neither token nor key.
+stg_livekit_twirp() (
+  local service_path="$1" body="$2" twirp_url="$3" jwt
+  stg_xtrace_off
   jwt="$(STG_ENV_FILE="$STG_ENV_FILE" python3 - <<'PY' 2>/dev/null
 import base64, hashlib, hmac, json, os, time
 
@@ -187,15 +162,45 @@ signing_input = f"{header}.{payload}".encode("ascii")
 sig = b64url(hmac.new(api_secret.encode("utf-8"), signing_input, hashlib.sha256).digest())
 print(f"{header}.{payload}.{sig}")
 PY
-)" || {
+)" || return 1
+  [ -n "$jwt" ] || return 1
+  printf 'header = "Authorization: Bearer %s"\n' "$jwt" \
+    | curl -fsS --max-time 5 -H "Content-Type: application/json" -d "$body" -K - \
+      "${twirp_url}/twirp/livekit.${service_path}" 2>/dev/null
+)
+
+# Prints total active LiveKit participants plus active/ending Egress jobs, or "unknown" on error.
+# Reads LiveKit credentials directly from $STG_ENV_FILE inside python3 and sends the JWT via
+# curl -K - stdin so no secret or token ever rides a process argv.
+stg_live_media_sessions() {
+  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions
+  cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
+    --filter="label=com.docker.compose.service=livekit" 2>/dev/null | head -n1)"
+  if [ -z "$cid" ]; then
+    printf '0\n'
+    return 0
+  fi
+
+  state="$(docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || true)"
+  if [ -z "$state" ]; then
     printf 'unknown\n'
     return 0
-  }
-  [ -n "$jwt" ] || { printf 'unknown\n'; return 0; }
+  fi
+  read -r running health <<<"$state"
+  if [ "$running" != "true" ] || [ "$health" = "unhealthy" ]; then
+    printf '0\n'
+    return 0
+  fi
 
-  rooms_json="$(printf 'header = "Authorization: Bearer %s"\n' "$jwt" \
-    | curl -fsS --max-time 5 -H "Content-Type: application/json" -d '{}' -K - \
-      "${twirp_url}/twirp/livekit.RoomService/ListRooms" 2>/dev/null)" || {
+  twirp_url="${ACHILLES_LIVEKIT_TWIRP_URL:-}"
+  if [ -z "$twirp_url" ]; then
+    lk_ip="$(docker inspect --format "{{with index .NetworkSettings.Networks \"$STG_NETWORK\"}}{{.IPAddress}}{{end}}" "$cid" 2>/dev/null || true)"
+    lk_ip="${lk_ip:-10.203.71.11}"
+    twirp_url="http://${lk_ip}:7880"
+  fi
+  twirp_url="${twirp_url%/}"
+
+  rooms_json="$(stg_livekit_twirp RoomService/ListRooms '{}' "$twirp_url")" || {
     printf 'unknown\n'
     return 0
   }
@@ -208,9 +213,7 @@ PY
 
   egress_sessions=0
   if stg_egress_enabled; then
-    egress_json="$(printf 'header = "Authorization: Bearer %s"\n' "$jwt" \
-      | curl -fsS --max-time 5 -H "Content-Type: application/json" -d '{"active":true}' -K - \
-        "${twirp_url}/twirp/livekit.Egress/ListEgress" 2>/dev/null)" || {
+    egress_json="$(stg_livekit_twirp Egress/ListEgress '{"active":true}' "$twirp_url")" || {
       printf 'unknown\n'
       return 0
     }

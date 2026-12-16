@@ -106,15 +106,19 @@ verify_s3_endpoint() {
 # env, so its env proving nothing is expected here: the file is the proof. Neither value
 # is printed on a mismatch.
 verify_egress_yaml() {
-  local want_endpoint="$1" want_key egress_file got_endpoint got_key
-  want_key="$(env_get ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+  local want_endpoint="$1" want_key egress_file got_endpoint got_key rc=0
   egress_file="$STG_ETC/egress.yaml"
   command -v jq >/dev/null 2>&1 || return 1
   [ -r "$egress_file" ] || return 1
-  got_endpoint="$(jq -r '.storage.s3.endpoint // ""' "$egress_file" 2>/dev/null)" || return 1
-  got_key="$(jq -r '.storage.s3.access_key // ""' "$egress_file" 2>/dev/null)" || return 1
+  # The key stays out of the trace: bash -x prints every assignment and comparison with its value.
+  stg_xtrace_off
+  want_key="$(env_get ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+  got_endpoint="$(jq -r '.storage.s3.endpoint // ""' "$egress_file" 2>/dev/null)" || rc=1
+  got_key="$(jq -r '.storage.s3.access_key // ""' "$egress_file" 2>/dev/null)" || rc=1
   while [ "${got_endpoint%/}" != "$got_endpoint" ]; do got_endpoint="${got_endpoint%/}"; done
-  [ "$got_endpoint" = "$want_endpoint" ] && [ "$got_key" = "$want_key" ]
+  [ "$rc" -eq 0 ] && [ "$got_endpoint" = "$want_endpoint" ] && [ "$got_key" = "$want_key" ] || rc=1
+  stg_xtrace_restore
+  return "$rc"
 }
 
 # Applies the running release's compose.yaml and staging.env to the live stack without a

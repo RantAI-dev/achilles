@@ -14,6 +14,7 @@ app_port="$(env_get ACHILLES_APP_PORT)"; app_port="${app_port:-8443}"
 s3_port="$(env_get ACHILLES_S3_PORT)"; s3_port="${s3_port:-8444}"
 bucket="$(env_get ACHILLES_S3_BUCKET)"; bucket="${bucket:-achilles-staging}"
 region="$(env_get ACHILLES_S3_REGION)"; region="${region:-us-east-1}"
+stg_xtrace_off
 access_key="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"
 secret_key="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
 endpoint_env="$(env_get ACHILLES_S3_ENDPOINT)"; endpoint_env="${endpoint_env%/}"
@@ -22,6 +23,7 @@ public_endpoint="$(env_get ACHILLES_S3_PUBLIC_ENDPOINT)"; public_endpoint="${pub
 [ -n "$host" ] || stg_die "ACHILLES_STAGING_HOST is unset in $STG_ENV_FILE"
 [ -n "$access_key" ] || stg_die "ACHILLES_S3_ACCESS_KEY_ID is unset in $STG_ENV_FILE"
 [ -n "$secret_key" ] || stg_die "ACHILLES_S3_SECRET_ACCESS_KEY is unset in $STG_ENV_FILE"
+stg_xtrace_restore
 
 app_origin="https://${host}:${app_port}"
 web_origin="$(env_get ACHILLES_WEB_ORIGIN)"
@@ -43,9 +45,11 @@ deleted=0
 
 curl_auth_config() {
   local esc_id esc_secret
+  stg_xtrace_off
   esc_id="$(printf '%s' "$access_key" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   esc_secret="$(printf '%s' "$secret_key" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf 'user = "%s:%s"\n' "$esc_id" "$esc_secret"
+  stg_xtrace_restore
 }
 
 cacert_args=()
@@ -131,6 +135,7 @@ stg_log "cors preflight ok: PUT from $app_origin"
 # exactly that Content-Disposition (Caddy sets it for SeaweedFS, which ignores the signed
 # value; R2 honours it itself).
 disposition="attachment; filename=\"smoke.txt\"; filename*=UTF-8''smoke.txt"
+stg_xtrace_off
 presigned_url="$(SMOKE_S3_BASE="$s3_base" SMOKE_BUCKET="$bucket" SMOKE_KEY="$key" \
   SMOKE_REGION="$region" SMOKE_ACCESS_KEY_ID="$access_key" \
   SMOKE_SECRET_ACCESS_KEY="$secret_key" SMOKE_DISPOSITION="$disposition" \
@@ -195,6 +200,7 @@ disp_headers="$tmpdir/disposition.headers"
 presigned_esc="$(printf '%s' "$presigned_url" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 printf 'url = "%s"\n' "$presigned_esc" | curl -fsS "${cacert_args[@]}" -D "$disp_headers" -o /dev/null -K - \
   || stg_die "presigned GET failed"
+stg_xtrace_restore
 got_disposition="$(tr -d '\r' <"$disp_headers" | awk 'tolower($1) == "content-disposition:" { sub(/^[^:]*:[[:space:]]*/, ""); print; exit }')"
 [ "$got_disposition" = "$disposition" ] \
   || stg_die "presigned GET Content-Disposition mismatch: got '$got_disposition', want signed value"

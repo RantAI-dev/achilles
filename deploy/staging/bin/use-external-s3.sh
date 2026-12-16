@@ -53,10 +53,12 @@ if [ -n "$mode" ]; then
   esac
 fi
 
+stg_xtrace_off
 r2_key_id="$(env_get R2_ACCESS_KEY_ID "$keys_file")"
 r2_secret="$(env_get R2_SECRET_ACCESS_KEY "$keys_file")"
 [ -n "$r2_key_id" ] || stg_die "R2_ACCESS_KEY_ID is missing in $keys_file"
 [ -n "$r2_secret" ] || stg_die "R2_SECRET_ACCESS_KEY is missing in $keys_file"
+stg_xtrace_restore
 
 # Rotating keys on an already-external env must not silently reset bucket, region or the
 # public endpoint to defaults: an unset override keeps the value staging.env already has.
@@ -117,6 +119,7 @@ fi
 # local user could read them from /proc) into one temp file, then a single mv switches
 # staging.env. The first line of a name is replaced and later duplicates dropped.
 tmp_file="$STG_ENV_FILE.tmp"
+stg_xtrace_off
 (
   umask 077
   V_ENDPOINT="$endpoint" V_PUBLIC="$public_endpoint" V_BUCKET="$bucket" \
@@ -155,6 +158,7 @@ tmp_file="$STG_ENV_FILE.tmp"
   [ "$(id -u)" -eq 0 ] && chown root:root "$tmp_file" || true
   mv -f "$tmp_file" "$STG_ENV_FILE"
 )
+stg_xtrace_restore
 
 stg_log "external S3 configured in $STG_ENV_FILE (endpoint, public endpoint, bucket, region, key pair)"
 stg_log "next: run install.sh, then deploy.sh --reconcile, verify ACHILLES_S3_ENDPOINT on the server (and egress) containers, start achilles-staging-deploy.timer, then smoke-s3.sh (docs/staging.md, External S3 (Cloudflare R2))"

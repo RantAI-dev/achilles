@@ -78,6 +78,19 @@ env_get() {
   printf '%s' "$v"
 }
 
+# bash -x prints every command and assignment with its expanded value, so a secret is read, checked
+# and used with xtrace off. stg_xtrace_off turns it off and records whether it was on;
+# stg_xtrace_restore turns it back on only then. The record is one variable, so pair each off with
+# the next restore and never nest them. A function that only runs in a command substitution can
+# skip the restore: the subshell takes its trace state with it.
+stg_xtrace_off() {
+  case "$-" in *x*) STG_XTRACE_WAS_ON=1 ;; *) STG_XTRACE_WAS_ON=0 ;; esac
+  { set +x; } 2>/dev/null
+}
+stg_xtrace_restore() {
+  if [ "${STG_XTRACE_WAS_ON:-0}" -eq 1 ]; then set -x; fi
+}
+
 # The ACHILLES_S3_ENDPOINT value in $STG_ENV_FILE (empty when unset or no file).
 stg_s3_endpoint() {
   [ -r "$STG_ENV_FILE" ] || return 0

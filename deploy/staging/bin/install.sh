@@ -162,6 +162,7 @@ ensure_env_defaults() {
     fi
     stg_die "$STG_ENV_FILE is missing or unreadable"
   fi
+  stg_xtrace_off
   for name in "${names[@]}"; do
     if grep -q -- "^${name}=" "$STG_ENV_FILE"; then
       val="$(env_get "$name")"
@@ -170,11 +171,13 @@ ensure_env_defaults() {
       missing+=("$name")
     fi
   done
+  stg_xtrace_restore
   [ "${#missing[@]}" -gt 0 ] || return 0
   if [ "$dry_run" -eq 1 ]; then
     printf '[dry-run] append missing env vars to %s: %s\n' "$STG_ENV_FILE" "${missing[*]}"
     return 0
   fi
+  stg_xtrace_off
   (
     umask 077
     {
@@ -204,6 +207,7 @@ ensure_env_defaults() {
     chown root:root "$STG_ENV_FILE.tmp"
     mv -f "$STG_ENV_FILE.tmp" "$STG_ENV_FILE"
   )
+  stg_xtrace_restore
   stg_log "appended missing env vars to $STG_ENV_FILE (${missing[*]})"
 }
 
@@ -272,6 +276,7 @@ else
     printf '[dry-run] write %s (600, root:root) with generated secrets and host=%s lan_iface=%s lan_cidr=%s web_origin=%s s3_public_endpoint=%s\n' \
       "$STG_ENV_FILE" "$host" "$lan_iface" "$lan_cidr" "$web_origin" "$s3_public_endpoint"
   else
+    stg_xtrace_off
     pg_pass="$(openssl rand -hex 32)"
     s3_key_id="$(openssl rand -hex 16)"
     s3_secret="$(openssl rand -hex 32)"
@@ -296,6 +301,7 @@ EOF
       chown root:root "$STG_ENV_FILE.tmp"
       mv -f "$STG_ENV_FILE.tmp" "$STG_ENV_FILE"
     )
+    stg_xtrace_restore
     stg_log "wrote $STG_ENV_FILE (600, host=$host, lan_iface=$lan_iface, lan_cidr=$lan_cidr)"
   fi
 fi
@@ -314,6 +320,7 @@ if [ "$external_s3" -eq 1 ]; then
 elif [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$s3_cfg_file" "$sw_uid" "$sw_uid" "$STG_ENV_FILE"
 else
+  stg_xtrace_off
   s3_key_id="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"
   s3_secret="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
   sw_uid="$(env_get ACHILLES_SEAWEEDFS_UID)"; sw_uid="${sw_uid:-10002}"
@@ -369,6 +376,7 @@ else
     chown "${sw_uid}:${sw_uid}" "$s3_cfg_file.tmp"
     mv -f "$s3_cfg_file.tmp" "$s3_cfg_file"
   )
+  stg_xtrace_restore
   stg_log "rendered $s3_cfg_file (600, owner ${sw_uid}:${sw_uid})"
 fi
 
@@ -376,6 +384,7 @@ lk_cfg_file="$STG_ETC/livekit.yaml"
 if [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$lk_cfg_file" "$lk_uid" "$lk_uid" "$STG_ENV_FILE"
 else
+  stg_xtrace_off
   lk_host="$(env_get ACHILLES_STAGING_HOST)"
   lk_key="$(env_get ACHILLES_LIVEKIT_API_KEY)"
   lk_secret="$(env_get ACHILLES_LIVEKIT_API_SECRET)"
@@ -438,6 +447,7 @@ else
     chown "${lk_uid}:${lk_uid}" "$lk_cfg_file.tmp"
     mv -f "$lk_cfg_file.tmp" "$lk_cfg_file"
   )
+  stg_xtrace_restore
   stg_log "rendered $lk_cfg_file (600, owner ${lk_uid}:${lk_uid})"
 fi
 
@@ -446,6 +456,7 @@ if [ "$egress_enabled" = "true" ]; then
   if [ "$dry_run" -eq 1 ]; then
     printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$vk_cfg_file" "$vk_uid" "$vk_uid" "$STG_ENV_FILE"
   else
+    stg_xtrace_off
     vk_pass="$(env_get ACHILLES_VALKEY_PASSWORD)"
     vk_uid="$(env_get ACHILLES_VALKEY_UID)"; vk_uid="${vk_uid:-10004}"
     [ -n "$vk_pass" ] || stg_die "ACHILLES_VALKEY_PASSWORD missing in $STG_ENV_FILE"
@@ -467,6 +478,7 @@ if [ "$egress_enabled" = "true" ]; then
       chown "${vk_uid}:${vk_uid}" "$vk_cfg_file.tmp"
       mv -f "$vk_cfg_file.tmp" "$vk_cfg_file"
     )
+    stg_xtrace_restore
     stg_log "rendered $vk_cfg_file (600, owner ${vk_uid}:${vk_uid})"
   fi
 
@@ -474,6 +486,7 @@ if [ "$egress_enabled" = "true" ]; then
   if [ "$dry_run" -eq 1 ]; then
     printf '[dry-run] render %s (600, owner %s:0) from %s\n' "$eg_cfg_file" "$eg_uid" "$STG_ENV_FILE"
   else
+    stg_xtrace_off
     lk_key="$(env_get ACHILLES_LIVEKIT_API_KEY)"
     lk_secret="$(env_get ACHILLES_LIVEKIT_API_SECRET)"
     vk_pass="$(env_get ACHILLES_VALKEY_PASSWORD)"
@@ -554,6 +567,7 @@ if [ "$egress_enabled" = "true" ]; then
       chown "${eg_uid}:0" "$eg_cfg_file.tmp"
       mv -f "$eg_cfg_file.tmp" "$eg_cfg_file"
     )
+    stg_xtrace_restore
     stg_log "rendered $eg_cfg_file (600, owner ${eg_uid}:0)"
   fi
 else
