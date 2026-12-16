@@ -31,6 +31,10 @@ pub fn encode_payload<T: Serialize>(payload: &T) -> Result<String, WorkspaceErro
 /// Decodes an unpadded base64url payload back to JSON of type `T`.
 pub fn decode_payload<T: DeserializeOwned>(raw: &str) -> Result<T, WorkspaceError> {
     let bytes = Base64UrlUnpadded::decode_vec(raw).map_err(|_| invalid_cursor())?;
+    // PostgreSQL text cannot hold NUL, so a key with one would fail in the query as a 500.
+    if bytes.windows(6).any(|w| w == br"\u0000") {
+        return Err(invalid_cursor());
+    }
     serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())
 }
 
@@ -53,6 +57,17 @@ pub fn decode<K: DeserializeOwned>(raw: &str) -> Result<PageCursor<K>, Workspace
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_a_nul_byte_in_the_key() {
+        let cursor = PageCursor {
+            v: CURSOR_VERSION,
+            k: "a\0b".to_owned(),
+            id: Uuid::now_v7(),
+        };
+        let encoded = encode(&cursor).unwrap();
+        assert!(decode::<String>(&encoded).is_err());
+    }
 
     #[test]
     fn round_trips_a_string_key() {
