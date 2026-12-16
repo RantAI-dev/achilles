@@ -24,10 +24,11 @@ STUB_PIDS=""
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
 
 setup() {
-  case_name="$1"; case_ok=1; TLS_SRC=0; LOCAL=0
+  case_name="$1"; case_ok=1; TLS_SRC=0; LOCAL=0; SRC_DELAY=0
   T="$(mktemp -d)"
   export FAKE_DIR="$T/fake" ACHILLES_STAGING_HOME="$T/home" ACHILLES_STAGING_ETC="$T/etc"
   export ACHILLES_STAGING_BACKUPS="$T/backups" ACHILLES_STAGING_LOCK="$T/lock"
+  export ACHILLES_STAGING_OBJECT_LOCK="$T/object-lock"
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/deploy/staging" "$T/home/state" "$T/spool"
   : >"$FAKE_DIR/log"; : >"$T/objs.tsv"; : >"$T/fails.txt"
@@ -107,6 +108,9 @@ SQL
 
 run_bk() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 run_obj() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/object-backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+# The same runs under bash -x: the trace goes to the same output file the secret checks read.
+run_obj_x() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash -x "$BIN/object-backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+run_bk_x() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash -x "$BIN/backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 
 # One object in the source ("src") or destination ("dst") stub: side key body [content-type] [cd].
 obj() {
@@ -117,7 +121,7 @@ fail_on() { printf '%s %s %s\n' "$1" "$2" "$3" >>"$T/fails.txt"; }
 
 write_stub() {
   cat >"$T/s3stub.py" <<'PYEOF'
-import base64, hashlib, hmac, json, os, sys, urllib.parse
+import base64, hashlib, hmac, json, os, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 
@@ -127,6 +131,7 @@ with open(seed_path, encoding="utf-8") as fh:
 creds = seed["creds"]
 bucket = seed["bucket"]
 page = int(seed.get("page_size", 2))
+delay_get = float(seed.get("delay_get", 0))
 objects = {k: dict(v) for k, v in seed["objects"].items()}
 fails = [tuple(line.split(" ", 2)) for line in seed.get("fails", [])]
 LOG = os.path.join(work, name + ".log")
@@ -242,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             op = self.command
         self.log_op(op, key)
+        if op == "GET" and delay_get:
+            time.sleep(delay_get)
         if any(m == op and k in ("*", key) for m, k in fails):
             self.error(500, "InternalError")
             return
@@ -322,6 +329,7 @@ tls = os.environ.get("TLS_SRC") == "1"
 seeds = {
     "src": {"bucket": "achilles-staging", "creds": {src_key: src_secret},
             "objects": objects["src"], "fails": fails["src"],
+            "delay_get": float(os.environ.get("SRC_DELAY", "0")),
             "tls": {"cert": os.path.join(work, "caddy-root.crt"), "key": os.path.join(work, "key.pem")} if tls else None},
     "dst": {"bucket": "achilles-backup", "creds": {dst_key: dst_secret},
             "objects": objects["dst"], "fails": fails["dst"], "tls": None},
@@ -336,7 +344,7 @@ PYEOF
 start_stubs() {
   write_stub
   SRC_KEY="$SRC_KEY" SRC_SECRET="$SRC_SECRET" DST_KEY="$DST_KEY" DST_SECRET="$DST_SECRET" \
-    TLS_SRC="${TLS_SRC:-0}" python3 -I "$T/mkseed.py" "$T" || { fail "could not build stub seeds"; return 1; }
+    TLS_SRC="${TLS_SRC:-0}" SRC_DELAY="${SRC_DELAY:-0}" python3 -I "$T/mkseed.py" "$T" || { fail "could not build stub seeds"; return 1; }
   python3 -I "$T/s3stub.py" "$T" src "$T/seed-src.json" &
   STUB_PIDS="$STUB_PIDS $!"
   python3 -I "$T/s3stub.py" "$T" dst "$T/seed-dst.json" &
@@ -583,6 +591,150 @@ teardown
 setup "the restore check refuses to run without the copy configured"
 run_obj --verify; expect_nonzero
 out_has ACHILLES_BACKUP_S3_ENDPOINT
+teardown
+
+# --- lock, time cap, empty prefix, credentials -----------------------------------------------
+
+setup "the object copy runs with the staging lock released, so a deploy is not held up by it"
+obj src blobs/o/a "AAAA" image/webp
+SRC_DELAY=4
+start_stubs
+s3_env
+PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/backup.sh" >"$T/out" 2>&1 &
+bk_pid=$!
+for _ in $(seq 1 150); do grep -q '^GET blobs/o/a$' "$T/src.log" 2>/dev/null && break; sleep 0.1; done
+flock -n "$T/lock" true || fail "the staging lock is still held while the object copy runs"
+wait "$bk_pid"; echo $? >"$T/rc"
+expect_rc 0
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "the object copy did not finish after the lock check"
+teardown
+
+setup "a copy that runs past ACHILLES_BACKUP_OBJECT_TIMEOUT is stopped, and the PostgreSQL backup stays ok"
+obj src blobs/o/a "AAAA" image/webp
+SRC_DELAY=30
+start_stubs
+s3_env
+echo 'ACHILLES_BACKUP_OBJECT_TIMEOUT=2s' >>"$T/etc/staging.env"
+run_bk; expect_nonzero
+out_has "time cap"
+grep -q '^result=fail$' "$T/home/state/last-object-backup" 2>/dev/null || fail "last-object-backup does not record fail after the cap"
+grep -q '^result=ok$' "$T/home/state/last-backup" 2>/dev/null || fail "the PostgreSQL backup did not record ok"
+[ -n "$(ls "$T/backups"/achilles-*.dump 2>/dev/null)" ] || fail "the dump was not kept"
+teardown
+
+setup "an ACHILLES_BACKUP_OBJECT_TIMEOUT that is not a duration stops the copy before it starts"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+echo 'ACHILLES_BACKUP_OBJECT_TIMEOUT=soon' >>"$T/etc/staging.env"
+run_bk; expect_nonzero
+out_has "ACHILLES_BACKUP_OBJECT_TIMEOUT must be"
+[ -z "$(side_size dst blobs/o/a)" ] || fail "the copy ran with an invalid time cap"
+teardown
+
+setup "a second object copy exits at once while another one holds the object lock"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+flock "$T/object-lock" sleep 3 &
+holder=$!
+for _ in $(seq 1 50); do flock -n "$T/object-lock" true 2>/dev/null || break; sleep 0.1; done
+run_obj; expect_nonzero
+out_has "another object backup is running"
+[ ! -e "$T/curl-argv" ] || fail "a second copy started while the first held the lock"
+wait "$holder"
+teardown
+
+setup "an empty egress/ fails the run and keeps the copy's recordings when no escape hatch is given"
+obj src blobs/o/a "AAAA" image/webp
+obj dst egress/o/r.mp4 "MOVIE" video/mp4
+start_stubs
+s3_env
+run_obj; expect_nonzero
+[ -n "$(side_size dst egress/o/r.mp4)" ] || fail "an empty egress/ listing removed the copy's recordings"
+out_has "failed=1"
+teardown
+
+setup "--allow-empty-prefix egress moves the copy's recordings to trash, once, and the next run is clean"
+obj src blobs/o/a "AAAA" image/webp
+obj dst egress/o/r.mp4 "MOVIE" video/mp4
+start_stubs
+s3_env
+run_obj --allow-empty-prefix egress; expect_rc 0
+[ -z "$(side_size dst egress/o/r.mp4)" ] || fail "the recording is still in the live copy"
+[ "$(side_size dst "trash/$today/egress/o/r.mp4")" = 5 ] || fail "the recording was not moved to today's trash folder"
+out_has "trashed=1"
+: >"$T/dst.log"
+run_obj; expect_rc 0
+[ "$(log_count '^(PUT|COPY|DELETE) ' dst)" = 0 ] || fail "the run after the escape hatch changed the copy"
+teardown
+
+setup "--allow-empty-prefix blobs does not let an empty egress/ move recordings"
+obj src blobs/o/a "AAAA" image/webp
+obj dst egress/o/r.mp4 "MOVIE" video/mp4
+start_stubs
+s3_env
+run_obj --allow-empty-prefix blobs; expect_nonzero
+[ -n "$(side_size dst egress/o/r.mp4)" ] || fail "--allow-empty-prefix blobs moved an egress object"
+teardown
+
+setup "an unknown, missing or misplaced --allow-empty-prefix is refused before anything runs"
+run_obj --allow-empty-prefix uploads; expect_rc 2
+run_obj --allow-empty-prefix; expect_rc 2
+run_obj --verify --allow-empty-prefix egress; expect_rc 2
+[ ! -e "$T/curl-argv" ] || fail "curl ran after a refused argument"
+teardown
+
+setup "a quoted empty destination is unset: with every key quoted empty the copy is switched off"
+cat >"$T/etc/staging.env" <<'ENV'
+ACHILLES_BACKUP_S3_ENDPOINT=""
+ACHILLES_BACKUP_S3_BUCKET=''
+ACHILLES_BACKUP_S3_REGION=""
+ACHILLES_BACKUP_S3_ACCESS_KEY_ID=""
+ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY=""
+ENV
+run_bk; expect_rc 0
+[ ! -e "$T/curl-argv" ] || fail "the copy ran with every destination key quoted empty"
+teardown
+
+setup "a quoted empty bucket among set keys fails the copy and names the bucket"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+sed -i 's/^ACHILLES_BACKUP_S3_BUCKET=.*/ACHILLES_BACKUP_S3_BUCKET=""/' "$T/etc/staging.env"
+run_obj; expect_nonzero
+out_has ACHILLES_BACKUP_S3_BUCKET
+teardown
+
+setup "env_get reads a value and treats a quoted empty value as empty"
+cat >"$T/etc/staging.env" <<'ENV'
+QUOTED_DOUBLE=""
+QUOTED_SINGLE=''
+PLAIN=abc
+ENV
+got="$(bash -c '. "$1"; printf "[%s][%s][%s][%s]" "$(env_get QUOTED_DOUBLE)" "$(env_get QUOTED_SINGLE)" "$(env_get PLAIN)" "$(env_get MISSING)"' _ "$BIN/lib.sh")"
+[ "$got" = "[][][abc][]" ] || fail "env_get returned $got, want [][][abc][]"
+teardown
+
+setup "bash -x keeps the copy's credentials out of the trace, and restores the trace afterwards"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+run_obj_x; expect_rc 0
+grep -q '^+' "$T/out" || fail "bash -x printed no trace"
+grep -qxF '+ set -e' "$T/out" || fail "xtrace was not restored after the python call"
+secret_nowhere "$SRC_SECRET"
+secret_nowhere "$DST_SECRET"
+teardown
+
+setup "bash -x keeps the backup's credentials out of the trace"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+run_bk_x; expect_rc 0
+grep -q '^+' "$T/out" || fail "bash -x printed no trace"
+secret_nowhere "$SRC_SECRET"
+secret_nowhere "$DST_SECRET"
 teardown
 
 echo "backup_s3_test: $passed passed, $failures failed"

@@ -7,6 +7,9 @@ STG_HOME="${ACHILLES_STAGING_HOME:-/opt/achilles-staging}"
 STG_ETC="${ACHILLES_STAGING_ETC:-/etc/achilles-staging}"
 STG_BACKUPS="${ACHILLES_STAGING_BACKUPS:-/var/backups/achilles-staging}"
 STG_LOCK="${ACHILLES_STAGING_LOCK:-/run/lock/achilles-staging.lock}"
+# One object copy at a time (object-backup.sh). Separate from STG_LOCK, which backup.sh releases
+# before the copy, so a deploy never waits for a copy that may run for hours.
+STG_OBJECT_LOCK="${ACHILLES_STAGING_OBJECT_LOCK:-/run/lock/achilles-staging-object.lock}"
 STG_REGISTRY="${ACHILLES_REGISTRY:-ghcr.io/rantai-dev}"
 STG_PROJECT="${ACHILLES_COMPOSE_PROJECT:-achilles-staging}"
 STG_REPO_URL="${ACHILLES_REPO_URL:-https://github.com/RantAI-dev/achilles.git}"
@@ -62,6 +65,16 @@ stg_release_sha() {
 stg_release_set() {
   mkdir -p "$STG_STATE"
   printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$1" >"$STG_RELEASE_FILE.tmp" && mv -f "$STG_RELEASE_FILE.tmp" "$STG_RELEASE_FILE"
+}
+
+# The value of KEY in $STG_ENV_FILE: the first match, CR removed, nothing when the file is missing.
+# A quoted empty value ("" or '') counts as empty, the same as unset. Callers never print it.
+env_get() {
+  local v
+  [ -r "$STG_ENV_FILE" ] || return 0
+  v="$(sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r')"
+  case "$v" in '""'|"''") v="" ;; esac
+  printf '%s' "$v"
 }
 
 # The ACHILLES_S3_ENDPOINT value in $STG_ENV_FILE (empty when unset or no file).
@@ -196,10 +209,11 @@ stg_up() {
 
 # True when any ACHILLES_BACKUP_S3_* variable has a value in $STG_ENV_FILE (W4-11). Nothing set
 # means the S3 object backup is off and backup.sh skips it. A partly set destination is not a skip:
-# object-backup.sh fails and names the variable that is missing.
+# object-backup.sh fails and names the variable that is missing. An empty or quoted empty value ("" or
+# '') is unset. grep reads the file itself, so under bash -x no value reaches the trace.
 stg_object_backup_enabled() {
   [ -r "$STG_ENV_FILE" ] || return 1
-  grep -Eq '^ACHILLES_BACKUP_S3_[A-Z_]+=[^[:space:]]' "$STG_ENV_FILE"
+  grep -Eq "^ACHILLES_BACKUP_S3_[A-Z_]+=([^[:space:]\"']|\"[^\"]|'[^'])" "$STG_ENV_FILE"
 }
 
 # Writes a custom-format dump of the live database to $1, over the postgres container's local

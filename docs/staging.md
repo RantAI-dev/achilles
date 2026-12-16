@@ -262,7 +262,7 @@ Dumps stay on the VM's own disk. The object copy below is the only copy of files
 
 ### Object copy to a second bucket (W4-11)
 
-Uploaded files and meeting recordings live in the staging bucket: the SeaweedFS volume in local mode, the external bucket in external mode. Right after the dump, `backup.sh` copies that bucket's `blobs/` and `egress/` prefixes to a second S3-compatible bucket, when the destination is set in `staging.env`. `uploads/` (uploads still in progress) and `exports/` are not copied.
+Uploaded files and meeting recordings live in the staging bucket: the SeaweedFS volume in local mode, the external bucket in external mode. After the dump and its restore test, `backup.sh` copies that bucket's `blobs/` and `egress/` prefixes to a second S3-compatible bucket, when the destination is set in `staging.env`. The copy runs with the staging lock released, so a deploy never waits for it. `uploads/` (uploads still in progress) and `exports/` are not copied.
 
 | `staging.env` key | Meaning |
 | :--- | :--- |
@@ -272,16 +272,32 @@ Uploaded files and meeting recordings live in the staging bucket: the SeaweedFS 
 | `ACHILLES_BACKUP_S3_ACCESS_KEY_ID` | Key ID with access to the destination bucket only |
 | `ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY` | Secret for that key. Never printed. |
 
-The owner picks the destination; no value is set by default. With all five unset, the copy is skipped and the backup runs exactly as before. Once any one is set, all five are required: a partly set destination fails the copy and the backup service, and the message names the missing key. The source is read with the existing `ACHILLES_S3_*` values, through Caddy's CA in local mode.
+The owner picks the destination; no value is set by default. With all five unset, or set to an empty value such as `ACHILLES_BACKUP_S3_BUCKET=""`, the copy is skipped and the backup runs exactly as before. Once any one has a value, all five are required: a partly set destination fails the copy and the backup service, and the message names the missing key. The source is read with the existing `ACHILLES_S3_*` values, through Caddy's CA in local mode. The credentials are read with tracing off, so `bash -x` does not print them.
 
 What each daily run does:
 
 - A key already in the destination with the same size is skipped. A new or changed object is downloaded to `/var/tmp` (`ACHILLES_BACKUP_TMPDIR` overrides it), uploaded with its content type and content disposition, and checked by size.
 - A deleted object, or the old version of a replaced object, is copied server side to `trash/<UTC date>/<key>` and then removed from the live copy. The old version is copied before the new one overwrites it.
 - A trash folder more than 15 days old is deleted. A deletion is filed by the next daily run, at most a day later, so a deleted object stays at least 15 days. That outlives the 14-day PostgreSQL dumps, which may still name it. R2 has no bucket versioning, so this trash folder is the only place the copy keeps a deleted object.
-- A failed listing of either bucket changes nothing. An empty source prefix under a non-empty copy moves nothing to trash and fails the run. A failed object fails the run, the rest still copy, and the next run retries it.
+- A failed listing of either bucket changes nothing. An empty source prefix under a non-empty copy moves nothing to trash and fails the run; the escape hatch below is the way out. A failed object fails the run, the rest still copy, and the next run retries it.
 
 The backup service fails when the copy fails, after the dump and its restore test have run. `last-object-backup` in the state directory holds `result=ok` or `result=fail`.
+
+`ACHILLES_BACKUP_OBJECT_TIMEOUT` caps one copy run. It takes a number of seconds, or a number followed by `s`, `m`, `h` or `d` (`12h`, for example). Unset, the cap is `6h`. A run that reaches the cap stops, `last-object-backup` records `result=fail`, and the PostgreSQL backup stays ok. No object is left half-written, and the next daily run skips what already landed.
+
+The first run is the long one. It copies every object the copy does not have yet, recordings included, in one go. Its duration depends on the size of the staging bucket and on the link between the VM and both buckets, and it can pass the cap. When it does, the next daily run continues from where the first stopped. To finish the first copy sooner, set a larger cap in `staging.env` for those days (for example `ACHILLES_BACKUP_OBJECT_TIMEOUT=24h`), then set it back or delete the line.
+
+Two copies cannot overlap. A copy that starts while another one runs exits at once with `another object backup is running`, so an operator run during the timer's run does nothing.
+
+An empty source prefix is sometimes intended: every recording was deleted at the source on purpose, for example. The run keeps failing until the copy has no objects under that prefix, because the copy still holds them. Check the source first, then run the copy once by hand and name the prefix:
+
+```bash
+sudo /opt/achilles-staging/bin/object-backup.sh --allow-empty-prefix egress
+```
+
+That run moves the copy's objects under the named prefix to `trash/<date>/`, where the 15-day rule applies to them. The next daily run finds nothing to move under that prefix, so it runs clean while the source stays empty. The flag takes `blobs` or `egress`, works for one run only, and cannot be combined with `--verify`. It does not bypass a failed listing, which still changes nothing.
+
+To check the copy against the dumps:
 
 ```bash
 sudo /opt/achilles-staging/bin/object-backup.sh --verify  # check the copy against the last 14 days of dumps

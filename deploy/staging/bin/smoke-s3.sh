@@ -9,10 +9,6 @@ set -euo pipefail
 [ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
 command -v python3 >/dev/null 2>&1 || stg_die "python3 is required for the presigned-GET probe"
 
-env_get() {
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
-}
-
 host="$(env_get ACHILLES_STAGING_HOST)"
 app_port="$(env_get ACHILLES_APP_PORT)"; app_port="${app_port:-8443}"
 s3_port="$(env_get ACHILLES_S3_PORT)"; s3_port="${s3_port:-8444}"
