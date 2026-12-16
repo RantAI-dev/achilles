@@ -202,9 +202,13 @@ pub fn asset_view(
     } else {
         owner
     };
-    let can_share = if owner {
+    // A guest never shares, not even their own asset: the directory shows a guest only
+    // themselves, so a guest's email lookup would reveal who is a member (W4-2b, decision 4).
+    let can_share = if ctx.caller_is_guest {
+        false
+    } else if owner {
         true
-    } else if ctx.caller_is_guest || space_id.is_none() {
+    } else if space_id.is_none() {
         false
     } else if in_private_space {
         in_manager_space
