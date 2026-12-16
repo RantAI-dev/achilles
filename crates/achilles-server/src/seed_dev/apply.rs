@@ -69,6 +69,7 @@ pub(super) async fn execute(
     invite_non_owners(&org_admin, &auth, fixtures, plan, &owners_by_org, &client).await?;
     apply_managers(&org_admin, fixtures, plan, &owners_by_org).await?;
     create_teams(pool, fixtures, plan, &owners_by_org).await?;
+    super::fixtures_workspace::apply_workspace(pool, fixtures, &plan.workspace).await?;
     apply_contacts(pool, fixtures, plan).await?;
     apply_chat(pool, fixtures, plan).await?;
     apply_meetings(pool, fixtures, plan).await?;
@@ -190,7 +191,8 @@ async fn create_teams(
     owners_by_org: &HashMap<Uuid, &UserSpec>,
 ) -> Result<(), String> {
     let perm = Arc::new(PgPermissionService::new(pool.clone()));
-    let service = TeamService::new(pool.clone(), perm);
+    let service = TeamService::new(pool.clone(), perm)
+        .with_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()));
     for (team, &action) in fixtures.teams.iter().zip(plan.teams.iter()) {
         if action != TeamAction::Create {
             continue;
@@ -206,7 +208,7 @@ async fn create_teams(
                     description: team.description.clone(),
                     lead_id: team.lead_id.to_string(),
                     member_ids: team.member_ids.iter().map(Uuid::to_string).collect(),
-                    auto_space: false,
+                    auto_space: team.auto_space,
                 },
             )
             .await
