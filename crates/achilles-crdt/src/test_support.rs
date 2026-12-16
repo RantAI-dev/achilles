@@ -14,7 +14,7 @@ pub async fn bump_generation_for_test(
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Option<i64>, CrdtError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = achilles_db::begin_request(pool).await?;
     let head: Option<(i64, i64)> = sqlx::query_as(
         "SELECT last_seq, compacted_seq FROM crdt_heads \
          WHERE org_id = $1 AND asset_id = $2 FOR UPDATE",
