@@ -27,6 +27,7 @@ pub(crate) use calendar_source::CalendarNotificationSource;
 pub(crate) use calls_source::CallsNotificationSource;
 pub(crate) use chat_source::ChatNotificationSource;
 pub(crate) use publisher::GatewayNotificationPublisher;
+pub(crate) use workspace_source::WorkspaceNotificationSource;
 
 /// Constructs the workspace [`achilles_notify::NotificationSource`] for integration tests.
 #[must_use]
