@@ -6,8 +6,9 @@
 -- assets -> blobs), so concurrent transactions and deletes cannot deadlock against this DDL.
 LOCK TABLE organizations, workspace_assets, blobs IN SHARE ROW EXCLUSIVE MODE;
 
--- Every CRDT table has its own organizations foreign key with ON DELETE CASCADE. PostgreSQL runs
--- the NO ACTION checks of a cascaded delete at the end of the outer statement. A table reached only
+-- Every CRDT table except crdt_updates has its own organizations foreign key with ON DELETE
+-- CASCADE. PostgreSQL runs the NO ACTION checks of a cascaded delete at the end of the outer
+-- statement. A table reached only
 -- through a second table would have its NO ACTION check run before its own rows were removed, and
 -- DELETE FROM organizations would fail with 23503. So every table here cascades from the
 -- organization itself, at the first level.
@@ -62,7 +63,8 @@ CREATE INDEX idx_crdt_snapshots_org_id_asset_id_created_at
     ON crdt_snapshots (org_id, asset_id, created_at DESC, id DESC);
 
 -- A snapshot's content identity never changes once written. Only metadata moves: kind strictly
--- forward (working, checkpoint, named) and the storage backend and key on tiering.
+-- forward (working, checkpoint, named), and the storage key is set once, on the pg -> s3 move. A
+-- key is never cleared or replaced, so a key queued as an orphan is never reused.
 CREATE FUNCTION crdt_snapshots_guard_update() RETURNS trigger
 LANGUAGE plpgsql
 AS $$
@@ -73,6 +75,9 @@ BEGIN
        ROW(OLD.id, OLD.org_id, OLD.asset_id, OLD.generation, OLD.compacted_seq, OLD.size_bytes,
            OLD.sha256, OLD.compression, OLD.created_at) THEN
         RAISE EXCEPTION 'crdt_snapshots content is immutable' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.storage_key IS NOT NULL AND NEW.storage_key IS DISTINCT FROM OLD.storage_key THEN
+        RAISE EXCEPTION 'crdt_snapshots storage key is set once' USING ERRCODE = 'check_violation';
     END IF;
     IF (CASE NEW.kind WHEN 'working' THEN 0 WHEN 'checkpoint' THEN 1 ELSE 2 END)
        < (CASE OLD.kind WHEN 'working' THEN 0 WHEN 'checkpoint' THEN 1 ELSE 2 END) THEN
@@ -87,9 +92,9 @@ CREATE TRIGGER trg_crdt_snapshots_immutable
     FOR EACH ROW
     EXECUTE FUNCTION crdt_snapshots_guard_update();
 
--- Object-store keys whose snapshot row disappeared or moved to another key. No foreign key, so a
--- delete never blocks and the rows survive an organization cascade. A later worker deletes the
--- objects; until then this table is the only record of them.
+-- Object-store keys whose snapshot row was deleted while it held a key. No foreign key, so a delete
+-- never blocks and the rows survive an organization cascade. A later worker deletes the objects;
+-- until then this table is the only record of them.
 CREATE TABLE crdt_snapshot_orphan_keys (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id uuid NOT NULL,
@@ -118,12 +123,6 @@ CREATE TRIGGER trg_crdt_snapshots_orphan_key_on_delete
     WHEN (OLD.storage_key IS NOT NULL)
     EXECUTE FUNCTION crdt_snapshots_queue_orphan_key();
 
-CREATE TRIGGER trg_crdt_snapshots_orphan_key_on_update
-    AFTER UPDATE OF storage_key ON crdt_snapshots
-    FOR EACH ROW
-    WHEN (OLD.storage_key IS NOT NULL AND OLD.storage_key IS DISTINCT FROM NEW.storage_key)
-    EXECUTE FUNCTION crdt_snapshots_queue_orphan_key();
-
 -- One head per asset: the last seq, the compaction state and the queue columns the worker polls.
 -- Fill factor 80 and a lower vacuum threshold keep the frequent head updates HOT.
 CREATE TABLE crdt_heads (
@@ -143,6 +142,8 @@ CREATE TABLE crdt_heads (
     last_checkpoint_at timestamptz NULL,
     compaction_failures integer NOT NULL DEFAULT 0,
     next_compaction_at timestamptz NULL,
+    -- The last compaction skipped a referenced blob that was still pending, so the worker re-pins.
+    pins_incomplete boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_crdt_heads_org_id_asset_id UNIQUE (org_id, asset_id),
@@ -180,11 +181,17 @@ CREATE INDEX idx_crdt_heads_dirty_since
     ON crdt_heads (dirty_since)
     WHERE dirty_since IS NOT NULL;
 
+CREATE INDEX idx_crdt_heads_pins_incomplete
+    ON crdt_heads (asset_id)
+    WHERE pins_incomplete;
+
 -- Yjs updates, one row each, gap-free per (asset, generation) by seq. Append-only: a compaction
 -- deletes the rows it merged, and nothing updates them.
 CREATE TABLE crdt_updates (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    -- No organizations foreign key: the rows cascade from crdt_heads at the second level. That is
+    -- safe because nothing references crdt_updates with a NO ACTION key that would run early.
+    org_id uuid NOT NULL,
     asset_id uuid NOT NULL,
     generation bigint NOT NULL,
     seq bigint NOT NULL,
