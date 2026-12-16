@@ -1062,3 +1062,212 @@ async fn b11_a_guest_is_never_reached_by_a_group_grant() {
     );
     env.finish().await;
 }
+
+// Behaviour 12: nobody grants themselves. A grant whose subject is the caller is refused with
+// `share_self_grant`; leaving one's own grant and grants to a group the caller is in stay allowed.
+
+#[tokio::test]
+async fn b12_a_space_editor_may_not_grant_themselves() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let mut edit = new_space("Shared drafts", SpaceVisibility::Company);
+    edit.default_access = Some(DefaultAccess::Edit);
+    let edit_space = create_space(&env, &owner, edit).await;
+    let (mira, mira_email) = named(&env, OrgRole::Member, "mira").await;
+    let asset = new_doc(&env, &owner, "Edit draft", Some(edit_space.id)).await;
+
+    assert!(
+        matches!(
+            share(
+                &env,
+                &mira,
+                asset.id,
+                GrantTarget::Email(mira_email),
+                AssetRole::Viewer
+            )
+            .await,
+            Err(WorkspaceError::ShareSelfGrant)
+        ),
+        "a Space editor may not grant access to their own email"
+    );
+    assert_eq!(
+        grant_rows(env.pool(), asset.id).await,
+        0,
+        "the refused grant wrote no grant row"
+    );
+    assert_eq!(
+        audited(env.pool(), "workspace.asset_shared", asset.id).await,
+        0,
+        "the refused grant wrote no workspace.asset_shared row"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b12_a_space_editor_may_not_raise_their_own_grant() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let mut edit = new_space("Shared drafts", SpaceVisibility::Company);
+    edit.default_access = Some(DefaultAccess::Edit);
+    let edit_space = create_space(&env, &owner, edit).await;
+    let (mira, mira_email) = named(&env, OrgRole::Member, "mira").await;
+    let asset = new_doc(&env, &owner, "Edit draft", Some(edit_space.id)).await;
+    let mira_grant = share(
+        &env,
+        &owner,
+        asset.id,
+        GrantTarget::Email(mira_email.clone()),
+        AssetRole::Viewer,
+    )
+    .await
+    .unwrap();
+    let mira_caller = env.caller(&mira);
+
+    assert!(
+        matches!(
+            env.ws
+                .update_grant(
+                    &mira_caller,
+                    asset.id,
+                    mira_grant.grant.id,
+                    AssetRole::Editor
+                )
+                .await,
+            Err(WorkspaceError::ShareSelfGrant)
+        ),
+        "a Space editor may not raise their own grant"
+    );
+    assert!(
+        matches!(
+            share(
+                &env,
+                &mira,
+                asset.id,
+                GrantTarget::Email(mira_email),
+                AssetRole::Editor
+            )
+            .await,
+            Err(WorkspaceError::ShareSelfGrant)
+        ),
+        "a Space editor may not set their own role through a repeat grant"
+    );
+    let grants = env
+        .ws
+        .list_grants(&env.caller(&owner), asset.id, 50, None)
+        .await
+        .unwrap();
+    assert_eq!(grants.data.len(), 1, "the refused writes changed no grant");
+    assert_eq!(
+        grants.data[0].role,
+        AssetRole::Viewer,
+        "her grant stays a viewer"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b12_a_grant_to_a_group_that_includes_the_caller_is_allowed() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let mut edit = new_space("Shared drafts", SpaceVisibility::Company);
+    edit.default_access = Some(DefaultAccess::Edit);
+    let edit_space = create_space(&env, &owner, edit).await;
+    let (mira, _) = named(&env, OrgRole::Member, "mira").await;
+    let asset = new_doc(&env, &owner, "Edit draft", Some(edit_space.id)).await;
+    let crew = group(
+        &env,
+        env.org,
+        &owner,
+        "Launch crew",
+        std::slice::from_ref(&mira),
+    )
+    .await;
+
+    let written = env
+        .ws
+        .create_grant(
+            &env.caller(&mira),
+            asset.id,
+            CreateGrant {
+                target: GrantTarget::Group(crew),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(written.created, "a group grant is new");
+    assert_eq!(written.grant.subject.subject_type, GrantSubjectType::Group);
+    assert_eq!(written.grant.role, AssetRole::Viewer);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b12_a_grant_from_someone_else_outlives_space_membership() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let (mira, mira_email) = named(&env, OrgRole::Member, "mira").await;
+    let mut input = new_space("Leadership", SpaceVisibility::Private);
+    input.member_ids = vec![mira.id];
+    let leadership = create_space(&env, &owner, input).await;
+    let asset = new_doc(&env, &owner, "Board notes", Some(leadership.id)).await;
+    share(
+        &env,
+        &owner,
+        asset.id,
+        GrantTarget::Email(mira_email),
+        AssetRole::Viewer,
+    )
+    .await
+    .unwrap();
+
+    env.ws
+        .remove_space_member(&env.caller(&owner), leadership.id, mira.id)
+        .await
+        .unwrap();
+    assert!(
+        check(&env, &mira, "viewer", &asset_ref(asset.id)).await,
+        "the grant the owner made still lets her view the asset"
+    );
+    let view = env
+        .ws
+        .get_asset(&env.caller(&mira), asset.id)
+        .await
+        .unwrap();
+    assert!(
+        !view.access.can_share,
+        "she may not share an asset she only holds a viewer grant on"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b12_a_space_editor_may_still_leave_their_own_grant() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let mut edit = new_space("Shared drafts", SpaceVisibility::Company);
+    edit.default_access = Some(DefaultAccess::Edit);
+    let edit_space = create_space(&env, &owner, edit).await;
+    let (mira, mira_email) = named(&env, OrgRole::Member, "mira").await;
+    let asset = new_doc(&env, &owner, "Edit draft", Some(edit_space.id)).await;
+    let mira_grant = share(
+        &env,
+        &owner,
+        asset.id,
+        GrantTarget::Email(mira_email),
+        AssetRole::Viewer,
+    )
+    .await
+    .unwrap();
+
+    env.ws
+        .delete_grant(&env.caller(&mira), asset.id, mira_grant.grant.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        grant_rows(env.pool(), asset.id).await,
+        0,
+        "a Space editor left their own grant"
+    );
+    env.finish().await;
+}

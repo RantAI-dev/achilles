@@ -12,6 +12,7 @@ import { type Asset, syncOrgTuples } from "./workspace-fixtures.ts";
 
 const ASSETS = "/v1/workspace/assets";
 const GROUPS = "/v1/user-groups";
+const SPACES = "/v1/workspace/spaces";
 
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
 setDefaultTimeout(30_000);
@@ -283,5 +284,34 @@ describeContract("workspace-sharing", (target) => {
       200,
     );
     expect(shared.data.map((asset) => asset.id)).toContain(doc.id);
+  });
+
+  test("Behaviour 12: a grant that names the caller is 409 share_self_grant, on a new grant and on a PATCH of their own grant", async () => {
+    const org = await orgWithRoles(target());
+    const mira = await person(target(), "member", org.orgId);
+    await syncOrgTuples(org.orgId);
+    // A company Space whose default is edit: a member is an editor there, so may share.
+    const space = await json<{ id: string }>(
+      await api(target(), "POST", SPACES, {
+        cookie: org.owner.cookie,
+        body: { name: "Shared drafts", visibility: "company", defaultAccess: "edit" },
+      }),
+      201,
+    );
+    const doc = await json<Asset>(
+      await api(target(), "POST", ASSETS, {
+        cookie: org.owner.cookie,
+        body: { kind: "doc", title: "Edit draft", spaceId: space.id },
+      }),
+      201,
+    );
+
+    await expectErrorEnvelope(await postGrant(mira, doc.id, { email: mira.email, role: "viewer" }), "share_self_grant");
+
+    const miraGrant = await json<AssetGrant>(await postGrant(org.owner, doc.id, { email: mira.email, role: "viewer" }), 201);
+    await expectErrorEnvelope(
+      await api(target(), "PATCH", grantsPath(doc.id, `/${miraGrant.id}`), { cookie: mira.cookie, body: { role: "editor" } }),
+      "share_self_grant",
+    );
   });
 });
