@@ -231,6 +231,8 @@ PY
   git -C "$STG_REPO" checkout -q --detach "$SHA_A"
 
   local uid; uid="$(id -u)"
+  # The generated secrets and the files that carry them are made and written with xtrace off (lib.sh).
+  stg_xtrace_off
   PG_PASS="$(openssl rand -hex 16)"
   S3_AK="$(openssl rand -hex 12)"; S3_SK="$(openssl rand -hex 24)"
   EG_AK="$(openssl rand -hex 12)"; EG_SK="$(openssl rand -hex 24)"
@@ -283,6 +285,7 @@ EOF
       "$APP_PORT" "$LK_KEY" "$LK_SECRET" >"$WORKDIR/lk-cli.env"
   )
   export LIVEKIT_API_KEY="$LK_KEY" LIVEKIT_API_SECRET="$LK_SECRET"
+  stg_xtrace_restore
 }
 
 prep_volumes() {
