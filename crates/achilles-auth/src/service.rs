@@ -361,7 +361,7 @@ impl AuthService {
         // without the graph edges its role implies (and vice versa).
         let org = achilles_perm::OrgId::new(invite.org_id)?;
         let tuples = crate::org_tuples::org_role_tuples(invite.org_id, user_id, invite.role)?;
-        achilles_perm::PgTupleWriter::write(&mut **tx, org, audit, &tuples).await?;
+        achilles_perm::PgTupleWriter::write(tx, org, audit, &tuples).await?;
         sqlx::query(
             "INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at, created_by) \
              VALUES ($1, $2, 'invite', $3, now() + ($4 * interval '1 second'), $5)",
