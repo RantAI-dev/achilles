@@ -1,0 +1,37 @@
+[package]
+name = "achilles-crdt"
+description = "CRDT document storage for Workspace assets: Yjs updates, zstd snapshots, compaction, blob pins, and the quota and purge hooks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Helpers for other crates' PostgreSQL tests (bump_generation_for_test).
+test-support = []
+# PostgreSQL acceptance tests. scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = ["test-support"]
+
+[dependencies]
+achilles-blobs.workspace = true
+achilles-core.workspace = true
+achilles-db.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+zstd.workspace = true
+
+[[test]]
+name = "acceptance"
+path = "tests/acceptance/main.rs"
+required-features = ["pg-tests"]
+
+[lints]
+workspace = true

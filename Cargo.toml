@@ -16,6 +16,7 @@ achilles-blobs = { path = "crates/achilles-blobs" }
 achilles-calendar = { path = "crates/achilles-calendar" }
 achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
+achilles-crdt = { path = "crates/achilles-crdt" }
 achilles-db = { path = "crates/achilles-db" }
 achilles-doc-codec = { path = "crates/achilles-doc-codec" }
 achilles-meetings = { path = "crates/achilles-meetings" }
@@ -56,6 +57,10 @@ unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std", "serde"] }
 webpki-roots = "1.0.12"
+# Server only (achilles-crdt): the Yjs v1 update codec. The sync and weak features are not used.
+yrs = { version = "0.28.2", default-features = false }
+# Server only (achilles-crdt): zstd snapshots. The bulk API needs no feature beyond the defaults off.
+zstd = { version = "0.14.5", default-features = false }
 
 # The contract suite (scripts/contract.sh) builds the server in the dev profile, and each login
 # attempt burns one argon2id verify. Unoptimized argon2 is ~3x slower, which pushes the suite past

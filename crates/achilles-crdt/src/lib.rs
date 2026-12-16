@@ -1,0 +1,24 @@
+//! CRDT document storage for Workspace assets (W4-3a). Yjs updates and zstd snapshots live in
+//! PostgreSQL, with a gap-free `seq` per asset generation, size-aware compaction and checkpoints,
+//! blob pins, and the quota and purge hooks. The crate has no HTTP or WebSocket route.
+
+mod config;
+mod error;
+mod extract;
+mod hooks;
+mod snapshot;
+mod state;
+mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
+pub use config::{CompactionPolicy, CrdtConfig};
+pub use error::CrdtError;
+pub use extract::{CompactionExtractor, ExtractError, ExtractedContent};
+pub use hooks::{CrdtPurgeHook, CrdtQuotaContributor};
+pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
+pub use state::{DocState, StoredUpdate, UpdateAck};
+pub use store::CrdtStore;
+
+/// The generation of a new head. Only a restore (W4-3b) bumps it.
+pub const INITIAL_GENERATION: i64 = 1;
