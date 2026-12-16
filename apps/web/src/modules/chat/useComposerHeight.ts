@@ -26,7 +26,7 @@ registerStoreReset(resetComposerHeights);
 
 /**
  * Returns a ref for the composer element and publishes its live height as `--composer-height` on
- * the document root. The mobile toast dock (index.css) offsets by
+ * the document root, and on the nearest `[data-composer-scope]` panel too. The mobile toast dock (index.css) offsets by
  * `calc(var(--composer-height, 0px) + 16px)`, so pages without a composer get 16px. Removed on
  * unmount.
  */
@@ -38,9 +38,14 @@ export function useComposerHeight<T extends HTMLElement = HTMLFormElement>() {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const key = token.current;
+    // The panel this composer belongs to (a room, a thread) reads its own height from this property, so a
+    // long draft in one does not move the end of the other. Without one, the document's value is all there is.
+    const scope = el.closest<HTMLElement>('[data-composer-scope]');
     const publish = () => {
-      composerHeights.set(key, Math.round(el.getBoundingClientRect().height));
+      const height = Math.round(el.getBoundingClientRect().height);
+      composerHeights.set(key, height);
       publishComposerHeight();
+      scope?.style.setProperty('--composer-height', `${height}px`);
     };
     publish();
     const observer = new ResizeObserver(publish);
@@ -49,6 +54,7 @@ export function useComposerHeight<T extends HTMLElement = HTMLFormElement>() {
       observer.disconnect();
       composerHeights.delete(key);
       publishComposerHeight();
+      scope?.style.removeProperty('--composer-height');
     };
   }, []);
 
