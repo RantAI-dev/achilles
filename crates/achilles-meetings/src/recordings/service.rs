@@ -476,7 +476,11 @@ async fn finish_start_after_tx1(
                 match locked.row.status {
                     RecordingStatus::Starting => {
                         if locked.meeting_is_live_in_room {
-                            if job.status == EgressStatus::Active {
+                            // Once the first start failed, or its retry is claimed, the first
+                            // job's answer must not activate the recording.
+                            if job.status == EgressStatus::Active
+                                && !locked.row.first_start_superseded()
+                            {
                                 changed = to_recording(&mut tx, recording_id).await?;
                             }
                         } else {
