@@ -378,6 +378,25 @@ run_cmd env S3_AK="$S3_KEY" S3_SK="$S3_SECRET" S3_REGION=us-east-1 S3_PORT=9 S3_
 traced; reached '^\+ curl_s3_auth'; secrets_absent
 teardown
 
+# The check's room wait signs a LiveKit JWT and sends it in an Authorization header. The case cuts
+# room_has_participant out of the check and runs it with the fake LiveKit keys; the curl stub answers
+# only a request that carries a Bearer JWT, and one room with a participant.
+setup "local media gap check's room lookup keeps the LiveKit JWT out of the trace"
+stub curl <<'EOF'
+#!/usr/bin/env bash
+cfg="$(cat)"
+case "$cfg" in *'Authorization: Bearer eyJ'*) ;; *) exit 22 ;; esac
+printf '{"rooms":[{"name":"gap-room","num_participants":1}]}\n'
+EOF
+# shellcheck disable=SC2016 # $1 to $4 are expanded by the bash -c child, so the single quotes are intended
+run_cmd env LIVEKIT_API_KEY="$LK_KEY" LIVEKIT_API_SECRET="$LK_SECRET" \
+  bash -x -c '. "$3"; HELPER_PY="$4"; eval "$(sed -n -e "/^room_has_participant() {/,/^}/p" -e "/^room_lists_participant() {/,/^}/p" "$1")"; room_has_participant "$2" gap-room' \
+  _ "$REPO_ROOT/deploy/local/tests/deploy_media_gap_check.sh" http://127.0.0.1:9 "$BIN/lib.sh" "$REPO_ROOT/deploy/lib/measure_recording.py"
+traced; reached '^\+ room_has_participant'; secrets_absent
+[ "$(cat "$T/rc")" = 0 ] || fail "the room lookup did not find the participant: $(tail -n 2 "$T/err")"
+grep -qE 'eyJ[A-Za-z0-9_-]{8,}' "$T/out" "$T/err" && fail "a LiveKit JWT reached stdout or stderr"
+teardown
+
 if [ "$(sha256sum <"$FAKE")" != "$FAKE_SHA" ]; then
   echo "FAIL the protected fake changed during the run: $FAKE"
   failures=$((failures + 1))
