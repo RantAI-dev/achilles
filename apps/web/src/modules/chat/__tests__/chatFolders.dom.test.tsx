@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -9,7 +9,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { createDemoRuntime } from '../../../demo';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { resetAllStores } from '../../../store/resetRegistry';
-import { fitChips } from '../ChatFilterRow';
+import { ChatFilterRow, fitChips, moreLabel } from '../ChatFilterRow';
 import { ChatFolderDialog } from '../ChatFolderDialog';
 import { ChatSidebarSection } from '../ChatSidebarSection';
 import { ChatSyncProvider } from '../state/useChat';
@@ -153,6 +153,24 @@ describe('chat folders in the sidebar', () => {
     expect(screen.getByRole('button', { name: /General/ })).toBeTruthy();
   });
 
+  it('puts focus on the new folder after Create and on the line\'s end after Delete', async () => {
+    const user = userEvent.setup();
+    renderSidebar();
+    await screen.findByRole('button', { name: /General/ });
+
+    await user.click(screen.getByRole('button', { name: 'New folder' }));
+    await user.type(screen.getByLabelText('Name'), 'Launch');
+    await user.click(screen.getByRole('checkbox', { name: /General/ }));
+    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await waitFor(() => expect(document.activeElement).toBe(chip('Launch')));
+
+    // The pencil that opened the dialog goes with the folder, so focus needs a new home.
+    await user.click(screen.getByRole('button', { name: 'Edit folder Launch' }));
+    await user.click(screen.getByRole('button', { name: /Delete/ }));
+    await waitFor(() => expect(document.activeElement).toBe(chip('New folder')));
+    expect(readFolders(usersFixture[0].id)).toEqual([]);
+  });
+
   it('keeps the dialog open when Enter is pressed in the conversation search', async () => {
     const user = userEvent.setup();
     const saved: string[] = [];
@@ -204,5 +222,57 @@ describe('filter chips on one line', () => {
   it('counts the gap between chips', () => {
     expect(fitChips(200, widths([50]), 10, 0)).toEqual([0, 1, 2]);
     expect(fitChips(200, widths([50]), 0, 0)).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe('filter chips after a rename', () => {
+  // Chips measure 10 px a letter plus 20 px of padding; the line is 340 px wide.
+  const realOffset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+  const realClient = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return (this.textContent ?? '').length * 10 + 20;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 340 });
+  });
+  afterEach(() => {
+    cleanup();
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    if (realOffset) Object.defineProperty(proto, 'offsetWidth', realOffset);
+    else delete proto.offsetWidth;
+    if (realClient) Object.defineProperty(proto, 'clientWidth', realClient);
+    else delete proto.clientWidth;
+  });
+
+  const row = (name: string) => (
+    <TooltipProvider>
+      <ChatFilterRow
+        filter="all"
+        folders={[{ id: 'f-1', name, conversationIds: ['c-1'] }]}
+        activeFolder={null}
+        onFilter={() => {}}
+        onFolder={() => {}}
+        onEditFolder={() => {}}
+        onNewFolder={() => {}}
+      />
+    </TooltipProvider>
+  );
+
+  it('measures again when a folder is renamed, so a longer name moves behind More', () => {
+    const { rerender } = render(row('Ops'));
+    const line = () => within(screen.getByRole('group', { name: 'Filter conversations' }));
+    expect(line().getByRole('button', { name: 'Ops' })).toBeTruthy();
+
+    rerender(row('Operations team'));
+    expect(line().queryByRole('button', { name: 'Operations team' })).toBeNull();
+    expect(line().getByRole('button', { name: 'More: 1 folder' })).toBeTruthy();
+  });
+
+  it('names what More holds', () => {
+    expect(moreLabel(2, 0)).toBe('More: 2 filters');
+    expect(moreLabel(1, 3)).toBe('More: 1 filter and 3 folders');
   });
 });

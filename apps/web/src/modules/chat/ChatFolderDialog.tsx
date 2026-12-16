@@ -3,7 +3,7 @@ import { Check } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Conversation } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { Dialog, DialogContent, type DialogContentProps } from '../../components/ui/dialog';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -21,6 +21,9 @@ interface ChatFolderDialogProps {
   conversations: readonly Conversation[];
   usersById: Map<string, UserProfile>;
   onSaved: (folderId: string) => void;
+  onDeleted?: () => void;
+  /** Where focus lands on close: the saved folder's chip, or the line's end after a delete. */
+  finalFocus?: DialogContentProps['finalFocus'];
   onOpenChange: (open: boolean) => void;
 }
 
@@ -32,6 +35,8 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
   conversations,
   usersById,
   onSaved,
+  onDeleted,
+  finalFocus,
   onOpenChange,
 }) => {
   const [name, setName] = useState('');
@@ -74,6 +79,7 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
   const handleDelete = () => {
     if (!folder) return;
     const at = removeFolder(userId, folder.id);
+    onDeleted?.();
     onOpenChange(false);
     toast.success(`Folder "${folder.name}" deleted`, {
       action: { label: 'Undo', onClick: () => saveFolder(userId, folder, at) },
@@ -86,6 +92,7 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
         title={folder ? 'Edit folder' : 'New folder'}
         description="Only you see your folders."
         className="flex h-[min(82dvh,600px)] max-w-md flex-col overflow-hidden p-0"
+        finalFocus={finalFocus}
       >
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="shrink-0 space-y-4 px-5 pb-2 pt-4">
