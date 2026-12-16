@@ -12,6 +12,7 @@ use crate::error::ContactsError;
 use crate::members::{
     MembershipStatus, find as find_membership, find_for_update as find_membership_for_update,
 };
+use crate::org_tuples::{revoke_org_tuples, write_org_tuples};
 use crate::page::{Page, PageRequest};
 
 /// One member of an organization as the admin API returns them.
@@ -80,6 +81,12 @@ impl OrgAdminService {
     pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
         self.outbox_wake = Some(wake);
         self
+    }
+
+    fn wake_outbox(&self) {
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
+        }
     }
 
     /// Lists every membership of the caller's organization in ascending user id order.
@@ -253,6 +260,18 @@ impl OrgAdminService {
             .revoke_org_sessions(&mut tx, target_user_id, caller.org_id)
             .await?;
 
+        // The org tuples go with the membership, in this transaction; each deleted
+        // tuple emits its permission.revoked outbox row for the post-commit wake.
+        let audit_ctx = caller.audit_context()?;
+        revoke_org_tuples(
+            &mut *tx,
+            caller.org_id,
+            target_user_id,
+            target.role,
+            &audit_ctx,
+        )
+        .await?;
+
         caller
             .audit(
                 &mut tx,
@@ -273,6 +292,7 @@ impl OrgAdminService {
         let user = fetch_admin_user(&mut *tx, caller.org_id, target_user_id).await?;
         tx.commit().await?;
         self.membership_hook.committed();
+        self.wake_outbox();
         Ok(user)
     }
 
@@ -314,6 +334,16 @@ impl OrgAdminService {
             return Err(ContactsError::Conflict("This member is not deactivated."));
         }
 
+        let audit_ctx = caller.audit_context()?;
+        write_org_tuples(
+            &mut *tx,
+            caller.org_id,
+            target_user_id,
+            target.role,
+            &audit_ctx,
+        )
+        .await?;
+
         caller
             .audit(
                 &mut tx,
@@ -334,6 +364,7 @@ impl OrgAdminService {
         let user = fetch_admin_user(&mut *tx, caller.org_id, target_user_id).await?;
         tx.commit().await?;
         self.membership_hook.committed();
+        self.wake_outbox();
         Ok(user)
     }
 
