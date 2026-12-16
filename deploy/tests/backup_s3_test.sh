@@ -642,13 +642,15 @@ teardown
 setup "a large replaced object is kept in trash with a multipart copy"
 export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
 obj src blobs/o/b "NEW!" image/png
-obj dst blobs/o/b "0123456789" image/png
+obj dst blobs/o/b "0123456789" image/png 'inline; filename="b.png"'
 start_stubs
 s3_env
 run_obj; expect_rc 0
 unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
 [ "$(side_size dst "trash/$today/blobs/o/b")" = 10 ] || fail "the old large version is not in today's trash folder"
 [ "$(side_body dst "trash/$today/blobs/o/b")" = 0123456789 ] || fail "the trashed large object's parts did not assemble to its body"
+[ "$(side_ct dst "trash/$today/blobs/o/b")" = image/png ] || fail "the trashed large object lost its content type: '$(side_ct dst "trash/$today/blobs/o/b")'"
+[ "$(side_cd dst "trash/$today/blobs/o/b")" = 'inline; filename="b.png"' ] || fail "the trashed large object lost its content disposition"
 [ "$(side_body dst blobs/o/b)" = "NEW!" ] || fail "the replacement object was not copied"
 [ "$(log_count '^UPLOADPARTCOPY ' dst)" = 3 ] || fail "expected three copied parts for the trash copy, log: $(cat "$T/dst.log")"
 [ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the trash multipart copy was not completed"
