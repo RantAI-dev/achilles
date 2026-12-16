@@ -33,5 +33,9 @@ name = "acceptance"
 path = "tests/acceptance/main.rs"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "policy"
+path = "tests/policy.rs"
+
 [lints]
 workspace = true
