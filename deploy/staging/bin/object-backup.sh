@@ -106,9 +106,7 @@ fi
 
 # Credentials. xtrace (bash -x) prints the arguments and values of every command, so it stays off from
 # the first credential read to the end of the python call. The caller's trace state comes back after.
-xtrace_was_on=0
-case "$-" in *x*) xtrace_was_on=1 ;; esac
-{ set +x; } 2>/dev/null
+stg_xtrace_off
 for name in ACHILLES_BACKUP_S3_ACCESS_KEY_ID ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY; do
   [ -n "$(env_get "$name")" ] \
     || stg_die "$name is unset in $STG_ENV_FILE: the S3 object backup needs all five ACHILLES_BACKUP_S3_* variables"
@@ -594,6 +592,6 @@ def main():
 sys.exit(main())
 PYEOF
 rc=$?
-[ "$xtrace_was_on" -eq 0 ] || set -x
+stg_xtrace_restore
 set -e
 [ "$rc" -eq 0 ] || exit "$rc"
