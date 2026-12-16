@@ -1,0 +1,588 @@
+#!/usr/bin/env bash
+# Acceptance tests for the S3 object backup (W4-11): the zstd PostgreSQL dump, the opt-in copy of
+# blobs/ and egress/ that backup.sh runs after pg_dump, and the restore check
+# (object-backup.sh --verify). Two stub S3 servers on 127.0.0.1 check every request's SigV4
+# signature and payload hash. The PostgreSQL steps use the protected fake docker in
+# deploy/staging/tests/fakebin, read-only. No real network.
+#
+#   deploy/tests/backup_s3_test.sh             exit 0 when every case passes
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$here/../.." && pwd)"
+BIN="$REPO_ROOT/deploy/staging/bin"
+FAKE_DOCKER="$REPO_ROOT/deploy/staging/tests/fakebin/fake"
+REAL_CURL="$(command -v curl)"
+B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+SRC_KEY="SRCKEY0000000000000000"
+SRC_SECRET="SRCSECRET000000000000000000000000000000000"
+DST_KEY="DSTKEY0000000000000000"
+DST_SECRET="DSTSECRET000000000000000000000000000000000"
+today="$(date -u +%F)"
+
+failures=0; passed=0; case_name=""; case_ok=1
+STUB_PIDS=""
+fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+
+setup() {
+  case_name="$1"; case_ok=1; TLS_SRC=0; LOCAL=0
+  T="$(mktemp -d)"
+  export FAKE_DIR="$T/fake" ACHILLES_STAGING_HOME="$T/home" ACHILLES_STAGING_ETC="$T/etc"
+  export ACHILLES_STAGING_BACKUPS="$T/backups" ACHILLES_STAGING_LOCK="$T/lock"
+  export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
+  mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/deploy/staging" "$T/home/state" "$T/spool"
+  : >"$FAKE_DIR/log"; : >"$T/objs.tsv"; : >"$T/fails.txt"
+  : >"$T/etc/staging.env"; : >"$T/home/repo/deploy/staging/compose.yaml"
+  printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$B" >"$T/home/state/release.env"
+  echo FAKEDUMP >"$T/dump"
+  write_wrappers
+}
+teardown() {
+  local pid
+  for pid in $STUB_PIDS; do kill "$pid" 2>/dev/null || true; done
+  STUB_PIDS=""
+  [ "$case_ok" -eq 1 ] && passed=$((passed + 1))
+  rm -rf "$T"
+}
+expect_rc() { [ "$(cat "$T/rc")" = "$1" ] || fail "exit $(cat "$T/rc"), want $1; output: $(tail -4 "$T/out")"; }
+expect_nonzero() { [ "$(cat "$T/rc")" != 0 ] || fail "exit 0, want non-zero; output: $(tail -4 "$T/out")"; }
+out_has() { grep -qF -- "$1" "$T/out" || fail "output lacks '$1': $(tail -4 "$T/out")"; }
+out_lacks() { ! grep -qF -- "$1" "$T/out" || fail "output contains '$1'"; }
+secret_nowhere() {
+  local secret="$1" f
+  for f in "$T/out" "$T/curl-argv" "$T/docker-argv" "$T/src.log" "$T/dst.log"; do
+    [ -f "$f" ] || continue
+    grep -qF -- "$secret" "$f" && fail "secret leaked into ${f##*/}"
+  done
+}
+
+# Wrappers in front of the fake docker and the real curl: they log argv (never a secret, because
+# curl reads its credentials from stdin) and answer the caddy CA and restore-data calls.
+write_wrappers() {
+  # The fake answers to the name it is run by, so it is reached through a link named docker.
+  mkdir -p "$T/real" && ln -sf "$FAKE_DOCKER" "$T/real/docker"
+  cat >"$T/fakebin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$T/docker-argv"
+case "\$*" in
+  *" ps -q caddy")
+    echo caddy-cid; exit 0 ;;
+  cp\ *)
+    cp "$T/caddy-root.crt" "\${*: -1}"; exit 0 ;;
+  *" pg_restore "*" -f -")
+    input="\$(cat)"
+    case "\$input" in
+      *FAKEDUMP-OLD*) cat "$T/restore-old.sql" ;;
+      *) cat "$T/restore-recent.sql" ;;
+    esac
+    exit 0 ;;
+esac
+exec "$T/real/docker" "\$@"
+EOF
+  cat >"$T/fakebin/curl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$T/curl-argv"
+exec "$REAL_CURL" "\$@"
+EOF
+  chmod +x "$T/fakebin/docker" "$T/fakebin/curl"
+  cat >"$T/restore-recent.sql" <<'SQL'
+--
+-- fixture: PostgreSQL data for a dump from the last 14 days
+--
+COPY public.blobs (id, org_id, status, storage_key) FROM stdin;
+b1	o1	ready	blobs/o/a
+b2	o1	pending	\N
+b3	o1	ready	blobs/o/b
+\.
+
+COPY public.meeting_recordings (id, org_id, storage_key) FROM stdin;
+r1	o1	egress/o/r.mp4
+\.
+SQL
+  cat >"$T/restore-old.sql" <<'SQL'
+COPY public.blobs (id, org_id, status, storage_key) FROM stdin;
+b9	o1	ready	blobs/o/zz
+\.
+SQL
+}
+
+run_bk() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+run_obj() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/object-backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+
+# One object in the source ("src") or destination ("dst") stub: side key body [content-type] [cd].
+obj() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$(printf '%s' "$3" | base64 -w0)" "${4:-application/octet-stream}" "${5:-}" >>"$T/objs.tsv"
+}
+# Makes the stub on one side answer HTTP 500 to METHOD on key ("*" for any key; LIST for a listing).
+fail_on() { printf '%s %s %s\n' "$1" "$2" "$3" >>"$T/fails.txt"; }
+
+write_stub() {
+  cat >"$T/s3stub.py" <<'PYEOF'
+import base64, hashlib, hmac, json, os, sys, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape
+
+work, name, seed_path = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(seed_path, encoding="utf-8") as fh:
+    seed = json.load(fh)
+creds = seed["creds"]
+bucket = seed["bucket"]
+page = int(seed.get("page_size", 2))
+objects = {k: dict(v) for k, v in seed["objects"].items()}
+fails = [tuple(line.split(" ", 2)) for line in seed.get("fails", [])]
+LOG = os.path.join(work, name + ".log")
+STATE = os.path.join(work, name + ".state.json")
+
+
+def save_state():
+    out = {k: {"size": len(base64.b64decode(v["body"])), "body": v["body"],
+               "ct": v["ct"], "cd": v["cd"]} for k, v in objects.items()}
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(out, fh)
+    os.replace(tmp, STATE)
+
+
+def sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def hmac_sha256(key, msg):
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def signature_ok(method, raw_path, raw_query, headers):
+    auth = headers.get("authorization", "")
+    prefix = "AWS4-HMAC-SHA256 "
+    if not auth.startswith(prefix):
+        return False
+    fields = {}
+    for part in auth[len(prefix):].split(","):
+        k, _, v = part.strip().partition("=")
+        fields[k] = v
+    try:
+        access, date, region, service, term = fields["Credential"].split("/")
+    except (KeyError, ValueError):
+        return False
+    if access not in creds:
+        return False
+    signed = fields.get("SignedHeaders", "").split(";")
+    canon_headers = "".join(f"{h}:{' '.join(headers.get(h, '').split())}\n" for h in signed)
+    query = "&".join(sorted(raw_query.split("&"))) if raw_query else ""
+    payload = headers.get("x-amz-content-sha256", "")
+    canonical = "\n".join([method, raw_path, query, canon_headers, ";".join(signed), payload])
+    scope = f"{date}/{region}/{service}/{term}"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", headers.get("x-amz-date", ""), scope,
+                         sha256_hex(canonical.encode("utf-8"))])
+    k = hmac_sha256(("AWS4" + creds[access]).encode("utf-8"), date)
+    for part in (region, service, term):
+        k = hmac_sha256(k, part)
+    expected = hmac.new(k, to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, fields.get("Signature", ""))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def log_op(self, op, key):
+        with open(LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"{op} {key or '-'}\n")
+
+    def reply(self, status, body=b"", headers=None):
+        self.send_response(status)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def error(self, status, code):
+        body = f'<?xml version="1.0"?><Error><Code>{code}</Code></Error>'.encode()
+        self.reply(status, body, {"Content-Type": "application/xml"})
+
+    def list_objects(self, query):
+        prefix = query.get("prefix", [""])[0]
+        start = int(query.get("continuation-token", ["0"])[0])
+        keys = sorted(k for k in objects if k.startswith(prefix))
+        chunk = keys[start:start + page]
+        more = start + page < len(keys)
+        items = "".join(
+            f"<Contents><Key>{escape(k)}</Key><Size>{len(base64.b64decode(objects[k]['body']))}</Size></Contents>"
+            for k in chunk)
+        tail = f"<NextContinuationToken>{start + page}</NextContinuationToken>" if more else ""
+        xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+               '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+               f"<Name>{bucket}</Name><Prefix>{escape(prefix)}</Prefix>"
+               f"<KeyCount>{len(chunk)}</KeyCount>"
+               f"<IsTruncated>{'true' if more else 'false'}</IsTruncated>{tail}{items}"
+               "</ListBucketResult>")
+        self.reply(200, xml.encode(), {"Content-Type": "application/xml"})
+
+    def handle_request(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        parts = urllib.parse.urlsplit(self.path)
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        if not signature_ok(self.command, parts.path, parts.query, headers):
+            self.log_op("AUTHFAIL", "")
+            self.error(403, "SignatureDoesNotMatch")
+            return
+        segs = parts.path.split("/")[1:]
+        req_bucket = urllib.parse.unquote(segs[0]) if segs else ""
+        key = urllib.parse.unquote("/".join(segs[1:])) if len(segs) > 1 else ""
+        query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+        if req_bucket != bucket:
+            self.error(404, "NoSuchBucket")
+            return
+        if self.command == "GET" and not key:
+            op = "LIST"
+        elif self.command == "PUT" and "x-amz-copy-source" in headers:
+            op = "COPY"
+        else:
+            op = self.command
+        self.log_op(op, key)
+        if any(m == op and k in ("*", key) for m, k in fails):
+            self.error(500, "InternalError")
+            return
+        if op == "LIST":
+            self.list_objects(query)
+            return
+        if op in ("GET", "HEAD"):
+            if key not in objects:
+                self.reply(404) if op == "HEAD" else self.error(404, "NoSuchKey")
+                return
+            obj = objects[key]
+            hdrs = {"Content-Type": obj["ct"]}
+            if obj["cd"]:
+                hdrs["Content-Disposition"] = obj["cd"]
+            self.reply(200, base64.b64decode(obj["body"]), hdrs)
+            return
+        if op == "PUT":
+            payload = headers.get("x-amz-content-sha256", "")
+            if payload != "UNSIGNED-PAYLOAD" and payload != sha256_hex(body):
+                self.error(400, "XAmzContentSHA256Mismatch")
+                return
+            objects[key] = {"body": base64.b64encode(body).decode(),
+                            "ct": headers.get("content-type", "application/octet-stream"),
+                            "cd": headers.get("content-disposition", "")}
+            save_state()
+            self.reply(200)
+            return
+        if op == "COPY":
+            src = urllib.parse.unquote(headers["x-amz-copy-source"]).lstrip("/")
+            src_bucket, _, src_key = src.partition("/")
+            if src_bucket != bucket or src_key not in objects:
+                self.error(404, "NoSuchKey")
+                return
+            objects[key] = dict(objects[src_key])
+            save_state()
+            self.reply(200, b'<?xml version="1.0"?><CopyObjectResult><ETag>"c"</ETag></CopyObjectResult>',
+                       {"Content-Type": "application/xml"})
+            return
+        if op == "DELETE":
+            objects.pop(key, None)
+            save_state()
+            self.reply(204)
+            return
+        self.error(405, "MethodNotAllowed")
+
+    do_GET = do_HEAD = do_PUT = do_DELETE = handle_request
+
+
+save_state()
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.daemon_threads = True
+if seed.get("tls"):
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(seed["tls"]["cert"], seed["tls"]["key"])
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+with open(os.path.join(work, name + ".port"), "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PYEOF
+  cat >"$T/mkseed.py" <<'PYEOF'
+import json, os, sys
+work = sys.argv[1]
+src_key, src_secret = os.environ["SRC_KEY"], os.environ["SRC_SECRET"]
+dst_key, dst_secret = os.environ["DST_KEY"], os.environ["DST_SECRET"]
+objects = {"src": {}, "dst": {}}
+with open(os.path.join(work, "objs.tsv"), encoding="utf-8") as fh:
+    for line in fh:
+        side, key, body, ct, cd = line.rstrip("\n").split("\t")
+        objects[side][key] = {"body": body, "ct": ct, "cd": cd}
+fails = {"src": [], "dst": []}
+with open(os.path.join(work, "fails.txt"), encoding="utf-8") as fh:
+    for line in fh:
+        if line.strip():
+            side, rest = line.split(" ", 1)
+            fails[side].append(rest.strip())
+tls = os.environ.get("TLS_SRC") == "1"
+seeds = {
+    "src": {"bucket": "achilles-staging", "creds": {src_key: src_secret},
+            "objects": objects["src"], "fails": fails["src"],
+            "tls": {"cert": os.path.join(work, "caddy-root.crt"), "key": os.path.join(work, "key.pem")} if tls else None},
+    "dst": {"bucket": "achilles-backup", "creds": {dst_key: dst_secret},
+            "objects": objects["dst"], "fails": fails["dst"], "tls": None},
+}
+for side, seed in seeds.items():
+    with open(os.path.join(work, f"seed-{side}.json"), "w", encoding="utf-8") as fh:
+        json.dump(seed, fh)
+PYEOF
+}
+
+# Starts the source and destination stubs from objs.tsv and fails.txt, and records their ports.
+start_stubs() {
+  write_stub
+  SRC_KEY="$SRC_KEY" SRC_SECRET="$SRC_SECRET" DST_KEY="$DST_KEY" DST_SECRET="$DST_SECRET" \
+    TLS_SRC="${TLS_SRC:-0}" python3 -I "$T/mkseed.py" "$T" || { fail "could not build stub seeds"; return 1; }
+  python3 -I "$T/s3stub.py" "$T" src "$T/seed-src.json" &
+  STUB_PIDS="$STUB_PIDS $!"
+  python3 -I "$T/s3stub.py" "$T" dst "$T/seed-dst.json" &
+  STUB_PIDS="$STUB_PIDS $!"
+  local p
+  for p in "$T/src.port" "$T/dst.port"; do
+    for _ in $(seq 1 150); do [ -s "$p" ] && break; sleep 0.1; done
+    [ -s "$p" ] || { fail "stub did not start ($p)"; return 1; }
+  done
+  SRC_PORT="$(cat "$T/src.port")"; DST_PORT="$(cat "$T/dst.port")"
+}
+
+# staging.env with the source (external mode unless LOCAL=1) and the destination configured.
+s3_env() {
+  local src_endpoint="http://127.0.0.1:${SRC_PORT}"
+  if [ "${LOCAL:-0}" = 1 ]; then src_endpoint="http://seaweedfs:8333"; fi
+  cat >"$T/etc/staging.env" <<EOF
+ACHILLES_STAGING_HOST=127.0.0.1
+ACHILLES_S3_PORT=${SRC_PORT}
+ACHILLES_S3_ENDPOINT=${src_endpoint}
+ACHILLES_S3_BUCKET=achilles-staging
+ACHILLES_S3_REGION=us-east-1
+ACHILLES_S3_ACCESS_KEY_ID=${SRC_KEY}
+ACHILLES_S3_SECRET_ACCESS_KEY=${SRC_SECRET}
+ACHILLES_BACKUP_S3_ENDPOINT=http://127.0.0.1:${DST_PORT}
+ACHILLES_BACKUP_S3_BUCKET=achilles-backup
+ACHILLES_BACKUP_S3_REGION=us-east-1
+ACHILLES_BACKUP_S3_ACCESS_KEY_ID=${DST_KEY}
+ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY=${DST_SECRET}
+EOF
+}
+
+# Stub state: the size of a key in a side's bucket ("" when absent), its body, and its key list.
+side_size() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s[sys.argv[2]]["size"] if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
+side_body() { python3 -I -c 'import json,sys,base64; s=json.load(open(sys.argv[1])); print(base64.b64decode(s[sys.argv[2]]["body"]).decode() if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
+side_ct() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s[sys.argv[2]]["ct"] if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
+side_cd() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s[sys.argv[2]]["cd"] if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
+side_keys() { python3 -I -c 'import json,sys; [print(k) for k in sorted(json.load(open(sys.argv[1])))]' "$T/$1.state.json"; }
+# Lines of the stub's request log, one per request: "OP key".
+log_count() { local n; n="$(grep -c -E -- "$1" "$T/$2.log" 2>/dev/null)"; echo "${n:-0}"; }
+
+# --- PostgreSQL dump -------------------------------------------------------------------------
+
+setup "the daily PostgreSQL dump is written with zstd compression"
+run_bk; expect_rc 0
+grep -qF 'pg_dump -Fc --compress=zstd:1' "$T/docker-argv" \
+  || fail "pg_dump is not run with -Fc --compress=zstd:1: $(grep pg_dump "$T/docker-argv" | tail -1)"
+grep -q 'gzip' "$T/docker-argv" && fail "a gzip option reached docker"
+[ -n "$(ls "$T/backups"/achilles-*.dump 2>/dev/null)" ] || fail "no daily dump in $T/backups"
+teardown
+
+# --- opt-in ----------------------------------------------------------------------------------
+
+setup "without the S3 backup variables the object copy is skipped and the backup passes"
+run_bk; expect_rc 0
+[ ! -e "$T/curl-argv" ] || fail "curl ran while the S3 backup variables are unset"
+[ ! -e "$T/home/state/last-object-backup" ] || fail "object backup state written while unset"
+teardown
+
+setup "a partly set destination fails the run, names the missing variable and prints no secret"
+printf 'ACHILLES_BACKUP_S3_ENDPOINT=http://127.0.0.1:9\nACHILLES_BACKUP_S3_ACCESS_KEY_ID=%s\nACHILLES_BACKUP_S3_SECRET_ACCESS_KEY=%s\n' \
+  "$DST_KEY" "$DST_SECRET" >"$T/etc/staging.env"
+run_bk; expect_nonzero
+out_has ACHILLES_BACKUP_S3_BUCKET
+secret_nowhere "$DST_SECRET"
+teardown
+
+# --- copy ------------------------------------------------------------------------------------
+
+setup "a first run copies blobs/ and egress/, keeps content types, and skips uploads/ and exports/"
+obj src blobs/o/a "AAAA" image/webp
+obj src blobs/o/b "BBBBBBBB" image/png
+obj src egress/o/r.mp4 "MOVIE" video/mp4 'attachment; filename="r.mp4"'
+obj src uploads/o/u "UPLOAD"
+obj src exports/o/x "EXPORT"
+obj dst blobs/o/gone "GONE" image/webp
+obj dst blobs/o/b "old" image/png
+start_stubs
+s3_env
+run_obj; expect_rc 0
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "blobs/o/a not copied (size '$(side_size dst blobs/o/a)')"
+[ "$(side_body dst blobs/o/a)" = AAAA ] || fail "blobs/o/a body differs"
+[ "$(side_size dst blobs/o/b)" = 8 ] || fail "changed blobs/o/b not replaced (size '$(side_size dst blobs/o/b)')"
+[ "$(side_size dst egress/o/r.mp4)" = 5 ] || fail "egress/o/r.mp4 not copied"
+[ "$(side_ct dst egress/o/r.mp4)" = video/mp4 ] || fail "egress content type lost: '$(side_ct dst egress/o/r.mp4)'"
+[ "$(side_cd dst egress/o/r.mp4)" = 'attachment; filename="r.mp4"' ] || fail "egress content disposition lost"
+[ -z "$(side_size dst blobs/o/gone)" ] || fail "deleted blobs/o/gone is still in the live copy"
+side_keys dst | grep -Eq '^(uploads|exports)/' && fail "uploads/ or exports/ reached the copy"
+out_has "object-backup: copied=3"
+teardown
+
+setup "a deleted object moves to a dated trash folder, and a changed object keeps its old version there"
+obj src blobs/o/a "AAAA" image/webp
+obj dst blobs/o/gone "GONE" image/webp
+obj dst blobs/o/b "old" image/png
+obj src blobs/o/b "BBBBBBBB" image/png
+start_stubs
+s3_env
+run_obj; expect_rc 0
+[ "$(side_size dst "trash/$today/blobs/o/gone")" = 4 ] || fail "deleted object not in today's trash folder"
+[ "$(side_body dst "trash/$today/blobs/o/gone")" = GONE ] || fail "trashed body differs"
+[ "$(side_size dst "trash/$today/blobs/o/b")" = 3 ] || fail "old version of a changed object not kept in trash"
+teardown
+
+setup "a second run copies nothing it already has"
+obj src blobs/o/a "AAAA" image/webp
+obj src egress/o/r.mp4 "MOVIE" video/mp4
+start_stubs
+s3_env
+run_obj; expect_rc 0
+: >"$T/src.log"; : >"$T/dst.log"
+run_obj; expect_rc 0
+[ "$(log_count '^GET ' src)" = 0 ] || fail "second run downloaded objects it already had"
+[ "$(log_count '^(PUT|COPY|DELETE) ' dst)" = 0 ] || fail "second run wrote to the copy"
+out_has "copied=0"
+teardown
+
+setup "trash folders more than 15 days old are pruned and newer ones are kept"
+old16="$(date -u -d '16 days ago' +%F)"; old15="$(date -u -d '15 days ago' +%F)"; old1="$(date -u -d '1 day ago' +%F)"
+obj src blobs/o/a "AAAA" image/webp
+obj dst blobs/o/a "AAAA" image/webp
+obj dst "trash/$old16/blobs/o/expired" "x" image/webp
+obj dst "trash/$old15/blobs/o/kept15" "x" image/webp
+obj dst "trash/$old1/blobs/o/kept1" "x" image/webp
+obj dst "trash/notes.txt" "x" text/plain
+start_stubs
+s3_env
+run_obj; expect_rc 0
+[ -z "$(side_size dst "trash/$old16/blobs/o/expired")" ] || fail "a trash folder 16 days old was not pruned"
+[ -n "$(side_size dst "trash/$old15/blobs/o/kept15")" ] || fail "a trash folder 15 days old was pruned too early"
+[ -n "$(side_size dst "trash/$old1/blobs/o/kept1")" ] || fail "a recent trash folder was pruned"
+[ -n "$(side_size dst trash/notes.txt)" ] || fail "a trash key outside the dated layout was deleted"
+teardown
+
+setup "a failed source listing deletes nothing from the copy"
+obj src blobs/o/a "AAAA" image/webp
+obj dst blobs/o/a "AAAA" image/webp
+obj dst blobs/o/gone "GONE" image/webp
+fail_on src LIST '*'
+start_stubs
+s3_env
+run_obj; expect_nonzero
+[ -n "$(side_size dst blobs/o/gone)" ] || fail "the copy lost a key after the source listing failed"
+[ "$(log_count '^(DELETE|COPY) ' dst)" = 0 ] || fail "the copy was changed after the source listing failed"
+teardown
+
+setup "one object that fails to copy fails the run and the rest still copy and trash"
+obj src blobs/o/a "AAAA" image/webp
+obj src blobs/o/b "BBBBBBBB" image/png
+obj dst blobs/o/gone "GONE" image/webp
+fail_on src GET blobs/o/a
+start_stubs
+s3_env
+run_obj; expect_nonzero
+out_has "failed=1"
+[ "$(side_size dst blobs/o/b)" = 8 ] || fail "the other object was not copied after one failed"
+[ -n "$(side_size dst "trash/$today/blobs/o/gone")" ] || fail "the deleted object was not trashed after one failed"
+teardown
+
+setup "an empty source never empties the copy"
+obj src egress/o/r.mp4 "MOVIE" video/mp4
+obj dst blobs/o/gone "GONE" image/webp
+start_stubs
+s3_env
+run_obj; expect_nonzero
+[ -n "$(side_size dst blobs/o/gone)" ] || fail "an empty blobs/ listing removed the copy's blobs"
+teardown
+
+setup "the copy never prints a secret and passes credentials on stdin, not argv"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+run_obj; expect_rc 0
+[ -f "$T/curl-argv" ] || fail "curl was not used"
+secret_nowhere "$SRC_SECRET"
+secret_nowhere "$DST_SECRET"
+teardown
+
+setup "a local-mode source is read through Caddy's CA on the staging host"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/key.pem" -out "$T/caddy-root.crt" -days 2 \
+  -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" >/dev/null 2>&1 || fail "openssl could not make a test CA"
+obj src blobs/o/a "AAAA" image/webp
+TLS_SRC=1
+start_stubs
+LOCAL=1; s3_env; unset LOCAL
+run_obj; expect_rc 0
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "local-mode source not copied"
+grep -q -- '--cacert' "$T/curl-argv" || fail "local-mode source is not trusted through the Caddy CA"
+teardown
+
+# --- backup.sh wiring ------------------------------------------------------------------------
+
+setup "backup.sh runs the copy after the dump and records an ok object backup"
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+run_bk; expect_rc 0
+grep -q '^result=ok$' "$T/home/state/last-object-backup" 2>/dev/null || fail "last-object-backup is not ok"
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "backup.sh did not copy the object"
+teardown
+
+setup "a failed copy fails the backup after the PostgreSQL backup is written"
+obj src blobs/o/a "AAAA" image/webp
+fail_on src LIST '*'
+start_stubs
+s3_env
+run_bk; expect_nonzero
+grep -q '^result=ok$' "$T/home/state/last-backup" 2>/dev/null || fail "the PostgreSQL backup did not record ok"
+grep -q '^result=fail$' "$T/home/state/last-object-backup" 2>/dev/null || fail "last-object-backup does not record fail"
+[ -n "$(ls "$T/backups"/achilles-*.dump 2>/dev/null)" ] || fail "the dump was not kept"
+teardown
+
+# --- restore check ---------------------------------------------------------------------------
+
+setup "every object named in a dump from the last 14 days exists in the copy, live or in trash"
+printf 'FAKEDUMP-RECENT\n' >"$T/recent.dump"
+printf 'FAKEDUMP-OLD\n' >"$T/old.dump"
+mkdir -p "$T/backups"
+cp "$T/recent.dump" "$T/backups/achilles-20261215T023000Z.dump"
+cp "$T/old.dump" "$T/backups/achilles-20261201T023000Z.dump"
+touch -d '20 days ago' "$T/backups/achilles-20261201T023000Z.dump"
+obj dst blobs/o/a "AAAA" image/webp
+obj dst egress/o/r.mp4 "MOVIE" video/mp4
+obj dst "trash/$(date -u -d '3 days ago' +%F)/blobs/o/b" "BBBBBBBB" image/png
+start_stubs
+s3_env
+run_obj --verify; expect_rc 0
+out_has "keys=3"
+out_has "missing=0"
+teardown
+
+setup "a referenced object missing from the copy fails the restore check"
+mkdir -p "$T/backups"
+printf 'FAKEDUMP-RECENT\n' >"$T/backups/achilles-20261215T023000Z.dump"
+obj dst blobs/o/a "AAAA" image/webp
+obj dst blobs/o/b "BBBBBBBB" image/png
+start_stubs
+s3_env
+run_obj --verify; expect_nonzero
+out_has "missing=1"
+teardown
+
+setup "the restore check refuses to run without the copy configured"
+run_obj --verify; expect_nonzero
+out_has ACHILLES_BACKUP_S3_ENDPOINT
+teardown
+
+echo "backup_s3_test: $passed passed, $failures failed"
+[ "$failures" -eq 0 ]
