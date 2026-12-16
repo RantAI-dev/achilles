@@ -1,44 +1,228 @@
 //! Pure functions from Space and asset rows to permission tuples, and the tuple diff every
 //! Space write applies.
 
-#![expect(
-    clippy::todo,
-    unused_variables,
-    reason = "bodies land in slice B and C"
-)]
-
-use achilles_perm::{Subject, Tuple};
+use achilles_perm::{
+    ObjectRef, ObjectType, Relation, Subject, SubjectType, Tuple, TupleSubject, Userset,
+};
 use uuid::Uuid;
 
 use crate::assets::grants::{AssetRole, GrantSubject};
-use crate::spaces::SpaceState;
+use crate::spaces::{DefaultAccess, SpaceMemberRole, SpaceState, SpaceVisibility};
+
+// The names below are compile-time constants of the permission model, so a constructor failure
+// (a nil id, say) can only mean the input id was invalid; the helpers drop that one tuple, which
+// denies by omission instead of failing the whole write.
+
+fn obj_ref(kind: &str, id: Uuid) -> Option<ObjectRef> {
+    ObjectRef::new(ObjectType::new(kind).ok()?, id).ok()
+}
+
+fn relation(name: &str) -> Option<Relation> {
+    Relation::new(name).ok()
+}
+
+fn userset_tuple(
+    object: &ObjectRef,
+    name: &str,
+    kind: &str,
+    id: Uuid,
+    subject_relation: &str,
+) -> Option<Tuple> {
+    Some(Tuple {
+        object: object.clone(),
+        relation: relation(name)?,
+        subject: TupleSubject::Userset(Userset {
+            object: obj_ref(kind, id)?,
+            relation: relation(subject_relation)?,
+        }),
+    })
+}
+
+fn principal_tuple(object: &ObjectRef, name: &str, subject: &Subject) -> Option<Tuple> {
+    Some(Tuple {
+        object: object.clone(),
+        relation: relation(name)?,
+        subject: TupleSubject::Subject(subject.clone()),
+    })
+}
+
+fn user_tuple(object: &ObjectRef, name: &str, user_id: Uuid) -> Option<Tuple> {
+    principal_tuple(
+        object,
+        name,
+        &Subject::new(SubjectType::User, user_id).ok()?,
+    )
+}
+
+fn add(tuples: &mut Vec<Tuple>, tuple: Option<Tuple>) {
+    if let Some(tuple) = tuple {
+        tuples.push(tuple);
+    }
+}
 
 /// The full tuple set of one Space: the ladder, the member source and the implicit
 /// managers for its visibility, and one manager tuple per `manager` member row.
 pub fn space_tuples(state: &SpaceState) -> Vec<Tuple> {
-    todo!()
+    let Some(space) = obj_ref("space", state.space_id) else {
+        return Vec::new();
+    };
+    let mut tuples = Vec::new();
+    add(
+        &mut tuples,
+        userset_tuple(&space, "editor", "space", state.space_id, "manager"),
+    );
+    add(
+        &mut tuples,
+        userset_tuple(&space, "commenter", "space", state.space_id, "editor"),
+    );
+    add(
+        &mut tuples,
+        userset_tuple(&space, "viewer", "space", state.space_id, "commenter"),
+    );
+    add(
+        &mut tuples,
+        userset_tuple(&space, "viewer", "space", state.space_id, "member"),
+    );
+    if state.default_access == DefaultAccess::Edit {
+        add(
+            &mut tuples,
+            userset_tuple(&space, "editor", "space", state.space_id, "member"),
+        );
+    }
+    match state.visibility {
+        SpaceVisibility::Company => {
+            add(
+                &mut tuples,
+                userset_tuple(&space, "member", "org", state.org_id, "member"),
+            );
+            add(
+                &mut tuples,
+                userset_tuple(&space, "manager", "org", state.org_id, "admin"),
+            );
+            add(
+                &mut tuples,
+                userset_tuple(&space, "manager", "org", state.org_id, "owner"),
+            );
+        }
+        SpaceVisibility::Team => {
+            if let Some(team_id) = state.team_id {
+                add(
+                    &mut tuples,
+                    userset_tuple(&space, "member", "team", team_id, "member"),
+                );
+                add(
+                    &mut tuples,
+                    userset_tuple(&space, "manager", "team", team_id, "lead"),
+                );
+            }
+            add(
+                &mut tuples,
+                userset_tuple(&space, "manager", "org", state.org_id, "admin"),
+            );
+            add(
+                &mut tuples,
+                userset_tuple(&space, "manager", "org", state.org_id, "owner"),
+            );
+        }
+        SpaceVisibility::Private => {
+            for member in &state.members {
+                if member.role == SpaceMemberRole::Member {
+                    add(&mut tuples, user_tuple(&space, "member", member.user_id));
+                    if member.org_admin {
+                        add(&mut tuples, user_tuple(&space, "manager", member.user_id));
+                    }
+                }
+            }
+        }
+    }
+    for member in &state.members {
+        if member.role == SpaceMemberRole::Manager {
+            add(&mut tuples, user_tuple(&space, "manager", member.user_id));
+        }
+    }
+    tuples
 }
 
 /// The owner's tuples on one asset: four relations in My Drive (`owner`, `editor`,
 /// `commenter`, `viewer`), three in a Space plus the `parent` tuple.
 pub fn asset_owner_tuples(
-    org_id: Uuid,
+    _org_id: Uuid,
     asset_id: Uuid,
     owner: &Subject,
     space_id: Option<Uuid>,
 ) -> Vec<Tuple> {
-    todo!()
+    let Some(asset) = obj_ref("asset", asset_id) else {
+        return Vec::new();
+    };
+    let mut tuples = Vec::new();
+    // The owner's `editor` tuple exists only in My Drive: in a Space, editing comes from
+    // the Space through the `parent` tuple.
+    let relations: &[&str] = if space_id.is_some() {
+        &["owner", "commenter", "viewer"]
+    } else {
+        &["owner", "editor", "commenter", "viewer"]
+    };
+    for name in relations {
+        add(&mut tuples, principal_tuple(&asset, name, owner));
+    }
+    if let Some(space_id) = space_id
+        && let (Some(space), Some(parent)) = (obj_ref("space", space_id), relation("parent"))
+    {
+        tuples.push(Tuple {
+            object: asset,
+            relation: parent,
+            subject: TupleSubject::Object(space),
+        });
+    }
+    tuples
 }
 
 /// The tuples of one direct grant: the explicit relation set for a `user`/`guest` subject,
 /// or one userset tuple for a `group`/`team` subject.
 pub fn grant_tuples(
-    org_id: Uuid,
+    _org_id: Uuid,
     asset_id: Uuid,
     subject: &GrantSubject,
     role: AssetRole,
 ) -> Vec<Tuple> {
-    todo!()
+    let Some(asset) = obj_ref("asset", asset_id) else {
+        return Vec::new();
+    };
+    match *subject {
+        GrantSubject::User(_) | GrantSubject::Guest(_) => {
+            let Some(principal) = subject.principal() else {
+                return Vec::new();
+            };
+            // A guest principal never expands usersets, so the grant writes the explicit
+            // relation set for the role instead of one ladder edge.
+            let relations: &[&str] = match role {
+                AssetRole::Editor => &["editor", "commenter", "viewer"],
+                AssetRole::Commenter => &["commenter", "viewer"],
+                AssetRole::Viewer => &["viewer"],
+            };
+            let mut tuples = Vec::new();
+            for name in relations {
+                add(&mut tuples, principal_tuple(&asset, name, &principal));
+            }
+            tuples
+        }
+        GrantSubject::Group(id) => {
+            let mut tuples = Vec::new();
+            add(
+                &mut tuples,
+                userset_tuple(&asset, role.as_str(), "group", id, "member"),
+            );
+            tuples
+        }
+        GrantSubject::Team(id) => {
+            let mut tuples = Vec::new();
+            add(
+                &mut tuples,
+                userset_tuple(&asset, role.as_str(), "team", id, "member"),
+            );
+            tuples
+        }
+    }
 }
 
 /// `(new - old, old - new)`, each side in first-seen order without duplicates: what a
