@@ -66,6 +66,7 @@ pub enum RecordingEndReason {
     EgressInterrupted,
     EgressLost,
     StartTimeout,
+    StartFailed,
     ProcessingFailed,
 }
 
@@ -80,6 +81,7 @@ impl RecordingEndReason {
             Self::EgressInterrupted => "egress_interrupted",
             Self::EgressLost => "egress_lost",
             Self::StartTimeout => "start_timeout",
+            Self::StartFailed => "start_failed",
             Self::ProcessingFailed => "processing_failed",
         }
     }
@@ -94,6 +96,7 @@ impl RecordingEndReason {
             "egress_interrupted" => Some(Self::EgressInterrupted),
             "egress_lost" => Some(Self::EgressLost),
             "start_timeout" => Some(Self::StartTimeout),
+            "start_failed" => Some(Self::StartFailed),
             "processing_failed" => Some(Self::ProcessingFailed),
             _ => None,
         }
@@ -201,6 +204,7 @@ mod tests {
             RecordingEndReason::EgressInterrupted,
             RecordingEndReason::EgressLost,
             RecordingEndReason::StartTimeout,
+            RecordingEndReason::StartFailed,
             RecordingEndReason::ProcessingFailed,
         ] {
             assert_eq!(RecordingEndReason::parse(reason.as_str()), Some(reason));

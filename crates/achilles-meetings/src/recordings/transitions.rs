@@ -28,6 +28,8 @@ pub struct RecordingRow {
     pub started_by: Option<Uuid>,
     pub started_at_ms: i64,
     pub stop_requested_at_ms: Option<i64>,
+    /// When the one start retry was issued; `None` while the first start is the only one.
+    pub start_retry_started_at_ms: Option<i64>,
     pub recorder_left_at_ms: Option<i64>,
     pub ended_at_ms: Option<i64>,
     pub end_reason: Option<RecordingEndReason>,
@@ -111,6 +113,7 @@ const RECORDING_ROW_COLS: &str = "\
     started_by, \
     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
     trunc(extract(epoch FROM stop_requested_at) * 1000)::bigint AS stop_requested_at_ms, \
+    trunc(extract(epoch FROM start_retry_started_at) * 1000)::bigint AS start_retry_started_at_ms, \
     trunc(extract(epoch FROM recorder_left_at) * 1000)::bigint AS recorder_left_at_ms, \
     trunc(extract(epoch FROM ended_at) * 1000)::bigint AS ended_at_ms, \
     end_reason, duration_seconds, size_bytes, blob_id, processing_attempts, \
@@ -144,6 +147,7 @@ fn parse_recording_row(row: &PgRow) -> Result<RecordingRow, MeetingError> {
         started_by: row.try_get("started_by")?,
         started_at_ms: row.try_get("started_at_ms")?,
         stop_requested_at_ms: row.try_get("stop_requested_at_ms")?,
+        start_retry_started_at_ms: row.try_get("start_retry_started_at_ms")?,
         recorder_left_at_ms: row.try_get("recorder_left_at_ms")?,
         ended_at_ms: row.try_get("ended_at_ms")?,
         end_reason,
