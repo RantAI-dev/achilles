@@ -18,8 +18,32 @@ export function fitPeaks(levels: ArrayLike<number>, count = VOICE_BARS): number[
   return bars.map((bar) => Math.max(QUIET, bar / loudest));
 }
 
+/**
+ * A waveform is drawn from the real sound only for a message up to this size and length: decoding
+ * a file takes a lot of memory (15 minutes is about 80 MB of samples), so a longer one keeps the
+ * flat bars until it is played.
+ */
+export const PEAKS_MAX_BYTES = 2 * 1024 * 1024;
+export const PEAKS_MAX_SECONDS = 5 * 60;
+
 const known = new Map<string, number[]>();
-registerStoreReset(() => known.clear());
+/** Messages whose sound could not be fetched or decoded; asking again would fail the same way. */
+const failed = new Set<string>();
+registerStoreReset(() => {
+  known.clear();
+  failed.clear();
+});
+
+/** Whether the message's bytes are worth fetching and decoding just for its waveform. */
+export function canDrawPeaks(blobId: string, sizeBytes: number, seconds: number): boolean {
+  return (
+    !known.has(blobId) && !failed.has(blobId) && sizeBytes <= PEAKS_MAX_BYTES && seconds <= PEAKS_MAX_SECONDS
+  );
+}
+
+export function markPeaksFailed(blobId: string): void {
+  failed.add(blobId);
+}
 
 /** The recorder measured these while recording, so the sender's own bubble is never flat first. */
 export function rememberPeaks(blobId: string, peaks: number[]): void {
@@ -36,7 +60,7 @@ async function readPeaks(url: string): Promise<number[]> {
 export function useVoicePeaks(blobId: string, url: string | undefined): number[] | null {
   const [, refresh] = useState(0);
   const peaks = known.get(blobId) ?? null;
-  const missing = peaks === null;
+  const missing = peaks === null && !failed.has(blobId);
   useEffect(() => {
     if (!url || !missing || typeof OfflineAudioContext === 'undefined') return;
     let live = true;
@@ -46,7 +70,9 @@ export function useVoicePeaks(blobId: string, url: string | undefined): number[]
         known.set(blobId, next);
         refresh((n) => n + 1);
       },
-      () => undefined
+      () => {
+        failed.add(blobId);
+      }
     );
     return () => {
       live = false;
