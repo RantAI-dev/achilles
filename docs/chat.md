@@ -1294,8 +1294,11 @@ A toast no longer covers the composer at the bottom of a conversation.
   "Show all pinned" (more than 3) or "Manage pinned" opens the **Pins page** (`PinnedPanel.tsx`), whose
   Back button returns to Details.
 - Details, the Pins page and a thread share one column, the **dock** (`RoomDock.tsx`). Only one of them is
-  open at a time. From 768 px the dock pushes the room aside (340 px wide, 240 ms); below 768 px it
-  covers the room and Back closes it. Escape closes the dock before the room, and focus returns to the
+  open at a time. From 1024 px the dock pushes the room aside (340 px wide, 240 ms); below 1024 px it
+  covers the room, the room behind it is `inert` (no focus, no taps) and Back closes it. Escape closes the dock before the room, and focus returns to the
   control that opened it.
 - When the pinned list cannot load, Details and the Pins page both say so and offer Try again. A failed
   load never reads as "No pinned messages".
+- Presence (the coloured dot and "N available") shows only when the org can use the `presence` feature
+  (`canAccess('presence')`). With it switched off, the header's second line keeps the member count, and no
+  dot appears on the header avatar or in Details. Avatars in the timeline never carry a dot.

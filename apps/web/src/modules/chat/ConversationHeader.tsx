@@ -79,7 +79,8 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   const peerProfile =
     conversation.kind === 'channel' ? null : buildPeerUserProfile(conversation, usersById);
   const { canAccess } = useAccess();
-  const statusLine = roomStatusLine(conversation, membersLoaded ? members : [], usersById, canAccess('presence'));
+  const showPresence = canAccess('presence');
+  const statusLine = roomStatusLine(conversation, membersLoaded ? members : [], usersById, showPresence);
   const showLeaveMenu = Boolean(onLeave) && conversation.kind === 'channel';
   const archived = conversation.archivedAt !== null;
   const showArchiveItem = canArchive && conversation.kind === 'channel';
@@ -88,7 +89,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
     conversation.kind === 'channel' ? (
       <GroupAvatar name={title} id={conversation.id} size="md" />
     ) : peerProfile ? (
-      <UserAvatar user={peerProfile} size="md" showPresence />
+      <UserAvatar user={peerProfile} size="md" showPresence={showPresence} />
     ) : null;
 
   const successors = currentUserId ? eligibleSuccessors(members, currentUserId) : [];
