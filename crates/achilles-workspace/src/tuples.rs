@@ -177,8 +177,19 @@ pub fn asset_owner_tuples(
     tuples
 }
 
-/// The tuples of one direct grant: the explicit relation set for a `user`/`guest` subject,
-/// or one userset tuple for a `group`/`team` subject.
+/// The relations a grant of `role` gives. Permission relations do not imply each other, so a
+/// grant writes every relation its role gives, `editor` included `commenter` and `viewer`.
+const fn role_relations(role: AssetRole) -> &'static [&'static str] {
+    match role {
+        AssetRole::Editor => &["editor", "commenter", "viewer"],
+        AssetRole::Commenter => &["commenter", "viewer"],
+        AssetRole::Viewer => &["viewer"],
+    }
+}
+
+/// The tuples of one direct grant. A `user` or `guest` subject gets the explicit relation set
+/// of the role. A `group` or `team` subject gets the same set as usersets `<kind>:<id>#member`,
+/// so a group editor also passes `viewer` and `commenter` checks (W4-2b, decision 1).
 pub fn grant_tuples(
     _org_id: Uuid,
     asset_id: Uuid,
@@ -188,41 +199,35 @@ pub fn grant_tuples(
     let Some(asset) = obj_ref("asset", asset_id) else {
         return Vec::new();
     };
+    let mut tuples = Vec::new();
     match *subject {
         GrantSubject::User(_) | GrantSubject::Guest(_) => {
             let Some(principal) = subject.principal() else {
                 return Vec::new();
             };
-            // A guest principal never expands usersets, so the grant writes the explicit
-            // relation set for the role instead of one ladder edge.
-            let relations: &[&str] = match role {
-                AssetRole::Editor => &["editor", "commenter", "viewer"],
-                AssetRole::Commenter => &["commenter", "viewer"],
-                AssetRole::Viewer => &["viewer"],
-            };
-            let mut tuples = Vec::new();
-            for name in relations {
+            // A guest principal never expands usersets, so the grant names the principal itself.
+            for name in role_relations(role) {
                 add(&mut tuples, principal_tuple(&asset, name, &principal));
             }
-            tuples
         }
         GrantSubject::Group(id) => {
-            let mut tuples = Vec::new();
-            add(
-                &mut tuples,
-                userset_tuple(&asset, role.as_str(), "group", id, "member"),
-            );
-            tuples
+            for name in role_relations(role) {
+                add(
+                    &mut tuples,
+                    userset_tuple(&asset, name, "group", id, "member"),
+                );
+            }
         }
         GrantSubject::Team(id) => {
-            let mut tuples = Vec::new();
-            add(
-                &mut tuples,
-                userset_tuple(&asset, role.as_str(), "team", id, "member"),
-            );
-            tuples
+            for name in role_relations(role) {
+                add(
+                    &mut tuples,
+                    userset_tuple(&asset, name, "team", id, "member"),
+                );
+            }
         }
     }
+    tuples
 }
 
 /// `(new - old, old - new)`, each side in first-seen order without duplicates: what a

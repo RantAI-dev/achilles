@@ -1,14 +1,22 @@
 //! Direct grants on one asset over HTTP: list, create, change and remove (W4-2b, PR A).
 //!
-//! Contract only: each body returns an error until the implementation lands. The acceptance tests
-//! in `tests/acceptance/sharing.rs` define what each method must do. The one writer of
-//! `workspace_asset_grants` stays `assets::grants::set_principal_role`.
+//! The one writer of `workspace_asset_grants` stays `assets::grants::set_principal_role`. Every
+//! method judges the caller first: a guest is refused before the asset is read, a viewer who
+//! cannot share gets `403`, and a grant never exceeds the caller's own role. The reads live in
+//! `sharing/read.rs`.
 
+mod read;
+
+use achilles_contacts::sharees::{group_summary, resolve_sharee};
+use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::WorkspaceService;
-use crate::assets::grants::AssetRole;
-use crate::caller::WorkspaceCaller;
+use crate::assets::grants::{AssetRole, GrantSubject, set_principal_role};
+use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_live_asset};
+use crate::assets::view::{AssetAccessRole, AssetView, load_view};
+use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 
 /// Who a grant names, as the API shows it.
@@ -82,15 +90,60 @@ pub struct GrantList {
     pub next_cursor: Option<String>,
 }
 
-/// The stand-in error of the contract. A database-class error that no test expects, so a test
-/// that reaches a stub fails on its own assertion.
-fn not_built() -> WorkspaceError {
-    WorkspaceError::Database(sqlx::Error::Protocol(
-        "asset sharing is not built yet".to_owned(),
-    ))
+/// The highest role the caller may grant on the asset. A grant never exceeds the caller's own
+/// role, and the owner counts as an editor. Refused with `403` unless the caller may share.
+fn grant_ceiling(view: &AssetView) -> Result<AssetRole, WorkspaceError> {
+    if !view.access.can_share {
+        return Err(WorkspaceError::PermissionDenied);
+    }
+    Ok(match view.access.role {
+        AssetAccessRole::Owner | AssetAccessRole::Editor => AssetRole::Editor,
+        AssetAccessRole::Commenter => AssetRole::Commenter,
+        AssetAccessRole::Viewer => AssetRole::Viewer,
+    })
+}
+
+/// The grant subject an email or group names. An email resolves to a `guest` for a guest and a
+/// `user` otherwise; every unresolved recipient is the same `404`.
+async fn resolve_target(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    target: &GrantTarget,
+) -> Result<GrantSubject, WorkspaceError> {
+    match target {
+        GrantTarget::Email(email) => {
+            let sharee = resolve_sharee(conn, org_id, email)
+                .await?
+                .ok_or(WorkspaceError::ShareRecipientNotFound)?;
+            Ok(if sharee.is_guest {
+                GrantSubject::Guest(sharee.user_id)
+            } else {
+                GrantSubject::User(sharee.user_id)
+            })
+        }
+        GrantTarget::Group(group_id) => {
+            group_summary(conn, org_id, *group_id)
+                .await?
+                .ok_or(WorkspaceError::ShareRecipientNotFound)?;
+            Ok(GrantSubject::Group(*group_id))
+        }
+    }
 }
 
 impl WorkspaceService {
+    /// `NotFound` unless the caller may view the asset: the check runs before any row is read.
+    async fn require_viewable(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+    ) -> Result<(), WorkspaceError> {
+        if self.check_asset(caller, asset_id, "viewer").await? {
+            Ok(())
+        } else {
+            Err(WorkspaceError::NotFound)
+        }
+    }
+
     /// Lists the direct grants on one asset the caller may share: `canShare` only.
     pub async fn list_grants(
         &self,
@@ -99,8 +152,18 @@ impl WorkspaceService {
         limit: i64,
         cursor: Option<&str>,
     ) -> Result<GrantList, WorkspaceError> {
-        let _ = (self, caller, asset_id, limit, cursor);
-        Err(not_built())
+        caller.require_not_guest()?;
+        self.require_viewable(caller, asset_id).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        grant_ceiling(&view)?;
+        let page = read::page(&mut tx, caller.org_id, asset_id, limit, cursor).await?;
+        tx.commit().await?;
+        Ok(page)
     }
 
     /// Grants `input.role` on one asset to the email's person or to the group, or sets the role
@@ -111,8 +174,48 @@ impl WorkspaceService {
         asset_id: Uuid,
         input: CreateGrant,
     ) -> Result<GrantWrite, WorkspaceError> {
-        let _ = (self, caller, asset_id, input);
-        Err(not_built())
+        caller.require_not_guest()?;
+        self.require_viewable(caller, asset_id).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        let ceiling = grant_ceiling(&view)?;
+        let subject = resolve_target(&mut tx, caller.org_id, &input.target).await?;
+        if input.role > ceiling {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let existing = read::by_subject(&mut tx, caller.org_id, asset_id, subject).await?;
+        set_principal_role(&mut tx, &ctx, asset_id, subject, Some(input.role)).await?;
+        let stored = read::by_subject(&mut tx, caller.org_id, asset_id, subject)
+            .await?
+            .ok_or_else(read::missing_row)?;
+        let action = if existing.is_some() {
+            "workspace.asset_share_changed"
+        } else {
+            "workspace.asset_shared"
+        };
+        caller
+            .audit(
+                &mut tx,
+                action,
+                "asset",
+                asset_id,
+                json!({
+                    "grantId": stored.id,
+                    "subjectType": subject.subject_type(),
+                    "subjectId": subject.subject_id(),
+                    "role": input.role.as_str(),
+                }),
+            )
+            .await?;
+        let grant = read::describe_one(&mut tx, caller.org_id, stored).await?;
+        tx.commit().await?;
+        self.wake_outbox();
+        Ok(GrantWrite {
+            grant,
+            created: existing.is_none(),
+        })
     }
 
     /// Sets the role of one grant on the asset.
@@ -123,18 +226,85 @@ impl WorkspaceService {
         grant_id: Uuid,
         role: AssetRole,
     ) -> Result<AssetGrant, WorkspaceError> {
-        let _ = (self, caller, asset_id, grant_id, role);
-        Err(not_built())
+        caller.require_not_guest()?;
+        self.require_viewable(caller, asset_id).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        let ceiling = grant_ceiling(&view)?;
+        let stored = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        if role > ceiling {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let subject = read::subject_of(&stored.subject_type, stored.subject_id)?;
+        set_principal_role(&mut tx, &ctx, asset_id, subject, Some(role)).await?;
+        caller
+            .audit(
+                &mut tx,
+                "workspace.asset_share_changed",
+                "asset",
+                asset_id,
+                json!({
+                    "grantId": grant_id,
+                    "subjectType": stored.subject_type,
+                    "subjectId": stored.subject_id,
+                    "from": stored.role,
+                    "to": role.as_str(),
+                }),
+            )
+            .await?;
+        let updated = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
+            .await?
+            .ok_or_else(read::missing_row)?;
+        let grant = read::describe_one(&mut tx, caller.org_id, updated).await?;
+        tx.commit().await?;
+        self.wake_outbox();
+        Ok(grant)
     }
 
-    /// Removes one grant on the asset. A grantee may remove their own user grant.
+    /// Removes one grant on the asset. A grantee may remove their own user grant, which is
+    /// leaving the asset; a guest may remove nothing.
     pub async fn delete_grant(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
         grant_id: Uuid,
     ) -> Result<(), WorkspaceError> {
-        let _ = (self, caller, asset_id, grant_id);
-        Err(not_built())
+        caller.require_not_guest()?;
+        self.require_viewable(caller, asset_id).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        let stored = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let is_own_user_grant =
+            stored.subject_type == "user" && stored.subject_id == caller.user_id;
+        if !view.access.can_share && !is_own_user_grant {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let subject = read::subject_of(&stored.subject_type, stored.subject_id)?;
+        set_principal_role(&mut tx, &ctx, asset_id, subject, None).await?;
+        caller
+            .audit(
+                &mut tx,
+                "workspace.asset_unshared",
+                "asset",
+                asset_id,
+                json!({
+                    "grantId": grant_id,
+                    "subjectType": stored.subject_type,
+                    "subjectId": stored.subject_id,
+                    "role": stored.role,
+                }),
+            )
+            .await?;
+        tx.commit().await?;
+        self.wake_outbox();
+        Ok(())
     }
 }
