@@ -1,7 +1,5 @@
 //! Asset lists: My Drive, shared with me, starred and one Space, each in its own module.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice D")]
-
 pub mod cursor;
 pub mod my_drive;
 pub mod query;
@@ -12,7 +10,9 @@ pub mod starred;
 use crate::WorkspaceService;
 use crate::assets::AssetView;
 pub use crate::assets::principals::principals;
-use crate::caller::WorkspaceCaller;
+use crate::assets::row::{AssetRowLock, fetch_asset_row};
+use crate::assets::view::load_view;
+use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 pub use query::{AssetListQuery, AssetSort, AssetSortKey, View};
 
@@ -32,7 +32,16 @@ impl WorkspaceService {
         query: &AssetListQuery,
         cursor: Option<&str>,
     ) -> Result<AssetPage, WorkspaceError> {
-        todo!()
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let page = match query.view {
+            View::MyDrive => my_drive::list(&mut tx, &ctx, query, cursor).await?,
+            View::SharedWithMe => shared_with_me::list(&mut tx, &ctx, query, cursor).await?,
+            View::Starred => starred::list(&mut tx, &ctx, query, cursor).await?,
+            View::Space => space::list(&mut tx, &ctx, query, cursor).await?,
+        };
+        tx.commit().await?;
+        Ok(page)
     }
 
     /// Fetches one asset the caller can view, trashed or not.
@@ -41,6 +50,16 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         asset_id: uuid::Uuid,
     ) -> Result<AssetView, WorkspaceError> {
-        todo!()
+        if !self.check_asset(caller, asset_id, "viewer").await? {
+            return Err(WorkspaceError::NotFound);
+        }
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        tx.commit().await?;
+        Ok(view)
     }
 }
