@@ -464,10 +464,10 @@ async fn apply_active_decision(
 async fn issue_start_retry(
     deps: &RecordingReconcileDeps,
     retry: StartRetry,
-    mut shutdown: Option<&mut watch::Receiver<bool>>,
+    shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> ControlFlow<(), Result<Option<String>, MeetingError>> {
     let started = match run_livekit(
-        shutdown.as_deref_mut(),
+        shutdown,
         deps.egress.start(&retry.room_name, &retry.storage_key),
     )
     .await
