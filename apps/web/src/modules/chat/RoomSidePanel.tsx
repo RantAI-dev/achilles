@@ -65,6 +65,15 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   const pins = usePins(conversation.id, (pinsOpen || groupInfoOpen) && !openThreadRootId);
   const archived = useRoomArchived();
 
+  // A phone shows the panel over the whole room, so a jump from it closes the panel to show the message.
+  const jump = useCallback(
+    (messageId: string) => {
+      onJump(messageId);
+      if (!window.matchMedia?.('(min-width: 768px)').matches) chatNav.closeSidePanel();
+    },
+    [onJump]
+  );
+
   // The thread composer's reply bar (W2-17): per thread, cleared on a switch, kept on a failed send.
   const [replyTarget, setReplyTarget] = useState<QuoteReplyTarget | null>(null);
   useEffect(() => {
@@ -93,7 +102,10 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   );
 
   return (
-    <RoomDock open={openThreadRootId !== null || groupInfoOpen || pinsOpen}>
+    <RoomDock
+      open={openThreadRootId !== null || groupInfoOpen || pinsOpen}
+      contentKey={openThreadRootId ? `thread:${openThreadRootId}` : groupInfoOpen ? 'details' : 'pins'}
+    >
       {openThreadRootId ? (
         <ThreadPanel
           conversationId={conversation.id}
@@ -144,8 +156,10 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
           onClose={() => chatNav.setGroupInfoOpen(false)}
           pins={pins.pins}
           timeZone={timeZone}
-          onJump={onJump}
+          onJump={jump}
           onShowAllPins={() => chatNav.setPinsOpen(true)}
+          pinsFailed={pins.failed}
+          onRetryPins={pins.retry}
         />
       ) : (
         <PinnedPanel
@@ -153,7 +167,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
           loading={pins.loading}
           hasMore={pins.hasMore}
           onLoadMore={pins.loadMore}
-          onJump={onJump}
+          onJump={jump}
           onUnpin={isGuest ? undefined : (messageId) => onTogglePin(messageId, true)}
           canUnpin={!isGuest}
           onClose={() => chatNav.setPinsOpen(false)}

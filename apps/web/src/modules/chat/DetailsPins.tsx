@@ -10,12 +10,43 @@ interface DetailsPinsProps {
   timeZone: string;
   onJump?: (messageId: string) => void;
   onShowAll?: () => void;
-  /** Guests only read the pins, so a short list has nothing more for them. */
+  /** Guests only read the pins, and an archived room's pins cannot change, so a short list has nothing more. */
   canManage: boolean;
+  /** The pins could not be loaded; shown instead of an empty section, with a retry. */
+  failed?: boolean;
+  onRetry?: () => void;
 }
 
 /** The newest pinned messages in the Details panel; nothing when the room has none. */
-export const DetailsPins: React.FC<DetailsPinsProps> = ({ pins, nameOf, timeZone, onJump, onShowAll, canManage }) => {
+export const DetailsPins: React.FC<DetailsPinsProps> = ({
+  pins,
+  nameOf,
+  timeZone,
+  onJump,
+  onShowAll,
+  canManage,
+  failed = false,
+  onRetry,
+}) => {
+  if (failed && pins.length === 0) {
+    return (
+      <section>
+        <h3 className="mb-1.5 text-[13px] font-medium text-muted-foreground">Pinned</h3>
+        <p role="status" className="text-[13.5px] text-muted-foreground">
+          Couldn't load the pinned messages.{' '}
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="cursor-pointer rounded font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              Try again
+            </button>
+          )}
+        </p>
+      </section>
+    );
+  }
   if (pins.length === 0) return null;
   return (
     <section>

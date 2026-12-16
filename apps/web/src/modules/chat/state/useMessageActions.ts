@@ -326,6 +326,9 @@ export interface UsePinsResult {
   pins: Message[];
   loading: boolean;
   hasMore: boolean;
+  /** The first page failed; `retry` asks again. */
+  failed: boolean;
+  retry(): void;
   loadMore(): void;
 }
 
@@ -386,6 +389,8 @@ export function usePins(conversationId: string, open: boolean): UsePinsResult {
     pins: pinsQuery.data?.pins ?? [],
     loading: pinsQuery.isLoading || loadingMore,
     hasMore: Boolean(pinsQuery.data?.nextCursor),
+    failed: pinsQuery.isError,
+    retry: () => void pinsQuery.refetch(),
     loadMore,
   };
 }
