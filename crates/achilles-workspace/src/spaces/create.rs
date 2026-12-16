@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use super::{
     CreateSpace, DefaultAccess, Space, SpaceIcon, SpaceMemberRole, SpaceMemberState, SpaceState,
-    SpaceVisibility, derived_access, fetch_space, map_team_fk, require_eligible, to_space,
-    valid_description, valid_name,
+    SpaceVisibility, check_team_names_team_space, derived_access, fetch_space, map_team_fk,
+    require_eligible, to_space, valid_description, valid_name,
 };
 use crate::WorkspaceService;
 use crate::caller::WorkspaceCaller;
@@ -40,6 +40,7 @@ impl WorkspaceService {
                 "A team Space needs a team.",
             ));
         }
+        check_team_names_team_space(input.visibility, input.team_id)?;
         if !input.member_ids.is_empty() && input.visibility != SpaceVisibility::Private {
             return Err(WorkspaceError::field(
                 "/memberIds",

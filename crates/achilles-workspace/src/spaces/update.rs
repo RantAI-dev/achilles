@@ -1,25 +1,36 @@
 //! Reading and patching Spaces, and listing the Spaces a caller can view.
 
 use achilles_contacts::Page;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::{
     SPACE_LIST_ASC_SQL, SPACE_LIST_DESC_SQL, Space, SpaceAccess, SpaceAccessRole, SpaceMemberRole,
     SpaceMemberState, SpaceRowTuple, SpaceVisibility, UpdateSpace, apply_space_tuples,
-    derived_access, fetch_member_states, fetch_space, map_team_fk, parse_limit, space_row_of,
-    space_state, to_space, valid_description, valid_name,
+    check_team_names_team_space, derived_access, fetch_member_states, fetch_space, map_team_fk,
+    parse_limit, space_row_of, space_state, to_space, valid_description, valid_name,
 };
 use crate::WorkspaceService;
 use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
-use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode};
+use crate::lists::cursor::{CURSOR_VERSION, decode_payload, encode_payload};
 use crate::settings::read_policy;
 use crate::tuples::space_tuples;
 
+/// One Space list cursor: the sort it was minted for (`s`), and the last row's name (`k`) and
+/// id. A replay under another sort is a `400` on `/cursor`.
+#[derive(Serialize, Deserialize)]
+struct SpaceListCursor {
+    v: u32,
+    s: String,
+    k: String,
+    id: Uuid,
+}
+
 impl WorkspaceService {
     /// Lists the Spaces the caller can view, ordered by name (or reverse name), paged by
-    /// the `{"v":1,"k":"<name>","id":"<uuid>"}` cursor.
+    /// the `{"v":1,"s":"name","k":"<name>","id":"<uuid>"}` cursor.
     pub async fn list_spaces(
         &self,
         caller: &WorkspaceCaller,
@@ -39,9 +50,20 @@ impl WorkspaceService {
                 ));
             }
         };
-        let after: Option<PageCursor<String>> = match cursor {
+        let sort_name = if descending { "-name" } else { "name" };
+        let after: Option<SpaceListCursor> = match cursor {
             None => None,
-            Some(raw) => Some(decode(raw)?),
+            Some(raw) => {
+                let page: SpaceListCursor = decode_payload(raw)?;
+                if page.v != CURSOR_VERSION || page.s != sort_name {
+                    return Err(WorkspaceError::field(
+                        "/cursor",
+                        "invalid",
+                        "Cursor is invalid.",
+                    ));
+                }
+                Some(page)
+            }
         };
         let viewable = self.list_space_ids(caller, "viewer").await?;
         let managers = self.list_space_ids(caller, "manager").await?;
@@ -74,8 +96,9 @@ impl WorkspaceService {
         let next_cursor = if rows.len() > page_len {
             rows.truncate(page_len);
             rows.last().map(|row| {
-                encode(&PageCursor {
+                encode_payload(&SpaceListCursor {
                     v: CURSOR_VERSION,
+                    s: sort_name.to_owned(),
                     k: row.name.clone(),
                     id: row.id,
                 })
@@ -89,7 +112,7 @@ impl WorkspaceService {
             .map(|row| {
                 to_space(
                     row,
-                    Self::access_from_lists(row.id, &managers, &editors, &viewable),
+                    Self::access_from_lists(row.id, &managers, &editors),
                     guest,
                 )
             })
@@ -175,13 +198,7 @@ impl WorkspaceService {
                     "A team Space needs a team.",
                 ));
             }
-            if new_team_id.is_some() && new_visibility != SpaceVisibility::Team {
-                return Err(WorkspaceError::field(
-                    "/teamId",
-                    "invalid",
-                    "Only a team Space names a team.",
-                ));
-            }
+            check_team_names_team_space(new_visibility, new_team_id)?;
         }
         if visibility_changed || team_changed {
             let policy = read_policy(&mut *tx, caller.org_id).await?;

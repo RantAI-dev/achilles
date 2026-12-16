@@ -494,8 +494,8 @@ pub(crate) fn valid_description(raw: &str) -> Result<String, WorkspaceError> {
 }
 
 /// The `limit` query value: default 50, lowered to 100 above that, an error at zero,
-/// negative or non-numeric.
-pub(crate) fn parse_limit(limit: Option<&str>) -> Result<i64, WorkspaceError> {
+/// negative or non-numeric. The server's list routes share this rule.
+pub fn parse_limit(limit: Option<&str>) -> Result<i64, WorkspaceError> {
     match limit {
         None => Ok(50),
         Some(raw) => match raw.trim().parse::<i64>() {
@@ -508,6 +508,21 @@ pub(crate) fn parse_limit(limit: Option<&str>) -> Result<i64, WorkspaceError> {
             )),
         },
     }
+}
+
+/// Only a team Space names a team: the rule the create and the PATCH share.
+pub(crate) fn check_team_names_team_space(
+    visibility: SpaceVisibility,
+    team_id: Option<Uuid>,
+) -> Result<(), WorkspaceError> {
+    if team_id.is_some() && visibility != SpaceVisibility::Team {
+        return Err(WorkspaceError::field(
+            "/teamId",
+            "invalid",
+            "Only a team Space names a team.",
+        ));
+    }
+    Ok(())
 }
 
 /// The caller's access to a Space whose tuples this same transaction just rewrote, derived
@@ -524,9 +539,10 @@ pub(crate) fn derived_access(
     let manager = row.is_some_and(|m| m.role == SpaceMemberRole::Manager)
         || (state.visibility == SpaceVisibility::Private && row.is_some_and(|m| m.org_admin))
         || (state.visibility == SpaceVisibility::Company && caller.is_org_admin())
+        // The tuples make org owners and admins managers of every team Space, including one
+        // whose team was deleted (team_id NULL).
         || (state.visibility == SpaceVisibility::Team
-            && state.team_id.is_some()
-            && (caller.is_org_admin() || team_lead));
+            && (caller.is_org_admin() || (state.team_id.is_some() && team_lead)));
     let member_standing = match state.visibility {
         SpaceVisibility::Company => !caller.is_guest(),
         SpaceVisibility::Team => state.team_id.is_some() && team_member,
@@ -596,12 +612,12 @@ impl WorkspaceService {
             .await?)
     }
 
-    /// The caller's access to one Space from its three shallow lists.
+    /// The caller's access to one Space from its manager and editor shallow lists; a Space in
+    /// neither is a viewer's.
     pub(crate) fn access_from_lists(
         space_id: Uuid,
         managers: &[Uuid],
         editors: &[Uuid],
-        _viewers: &[Uuid],
     ) -> SpaceAccess {
         let role = if managers.contains(&space_id) {
             SpaceAccessRole::Manager
