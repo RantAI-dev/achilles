@@ -204,9 +204,7 @@ pub fn asset_view(
     };
     let can_share = if owner {
         true
-    } else if ctx.caller_is_guest {
-        false
-    } else if space_id.is_none() {
+    } else if ctx.caller_is_guest || space_id.is_none() {
         false
     } else if in_private_space {
         in_manager_space
@@ -266,12 +264,15 @@ pub(crate) async fn grant_role_for(
         .fetch_optional(&mut *conn)
         .await?;
         if let Some(role) = stored.as_deref().and_then(AssetRole::parse) {
-            let better = match (best, role) {
-                (None, _) => true,
-                (Some(AssetRole::Viewer), AssetRole::Editor | AssetRole::Commenter) => true,
-                (Some(AssetRole::Commenter), AssetRole::Editor) => true,
-                _ => false,
-            };
+            let better = matches!(
+                (best, role),
+                (None, _)
+                    | (
+                        Some(AssetRole::Viewer),
+                        AssetRole::Editor | AssetRole::Commenter
+                    )
+                    | (Some(AssetRole::Commenter), AssetRole::Editor)
+            );
             if better {
                 best = Some(role);
             }

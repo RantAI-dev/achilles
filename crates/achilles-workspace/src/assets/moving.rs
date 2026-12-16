@@ -70,11 +70,7 @@ impl WorkspaceService {
         let is_owner = row.owner_id == caller.user_id;
         // Source end: a guest moves only their own assets; a My Drive asset moves only
         // for its owner; a Space asset needs editor on its Space (owning is not enough).
-        if caller.is_guest() {
-            if !is_owner {
-                return Err(WorkspaceError::PermissionDenied);
-            }
-        } else if row.space_id.is_none() {
+        if caller.is_guest() || row.space_id.is_none() {
             if !is_owner {
                 return Err(WorkspaceError::PermissionDenied);
             }
