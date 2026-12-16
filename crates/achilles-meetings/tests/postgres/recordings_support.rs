@@ -12,8 +12,8 @@ use achilles_meetings::recordings_for_test::{
 };
 use achilles_meetings::{
     AdmissionState, BoxFuture, CreateMeetingInput, EgressJob, EgressPlane, EgressStatus,
-    MediaError, MediaPlane, MeetingError, MeetingService, RecordingEndReason, RecordingService,
-    RecordingStatus, RecordingWakes,
+    MediaError, MediaPlane, MeetingError, MeetingService, RecordingEndReason,
+    RecordingReconcileDeps, RecordingService, RecordingStatus, RecordingWakes,
 };
 use achilles_perm::PgPermissionService;
 use sqlx::{PgPool, Row};
@@ -507,4 +507,28 @@ pub async fn recording_status_and_reason(
         RecordingStatus::parse(&status_raw).unwrap(),
         reason_raw.as_deref().and_then(RecordingEndReason::parse),
     )
+}
+
+/// The egress id bound to a recording, or `None` while none is bound.
+pub async fn egress_id_of(pool: &PgPool, recording_id: Uuid) -> Option<String> {
+    sqlx::query_scalar("SELECT egress_id FROM meeting_recordings WHERE id = $1")
+        .bind(recording_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Reconcile dependencies over the fake plane, for `reconcile_once` in tests.
+pub fn make_reconcile_deps(
+    pool: PgPool,
+    fake: &Arc<FakeEgressPlane>,
+    enabled: bool,
+    wakes: RecordingWakes,
+) -> RecordingReconcileDeps {
+    RecordingReconcileDeps {
+        pool,
+        egress: Arc::clone(fake) as Arc<dyn EgressPlane>,
+        enabled,
+        wakes,
+    }
 }
