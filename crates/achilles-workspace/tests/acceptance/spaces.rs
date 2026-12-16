@@ -141,6 +141,47 @@ async fn a2_team_space_follows_team_membership_and_the_team_lead() {
 }
 
 #[tokio::test]
+async fn a2_leaving_team_visibility_clears_the_team() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let lead = env.person(OrgRole::Member).await;
+    let teammate = env.person(OrgRole::Member).await;
+    let team = create_team(&env, &owner, &lead, &[teammate], false).await;
+
+    let mut input = new_space("Platform", SpaceVisibility::Team);
+    input.team_id = Some(team.id);
+    let space = create_space(&env, &owner, input).await;
+    assert!(
+        check(&env, &teammate, "viewer", &space_ref(space.id)).await,
+        "precondition: a team member views the team Space"
+    );
+
+    // Leaving `team` visibility with no teamId in the PATCH clears the team rather than refusing.
+    let updated = env
+        .ws
+        .update_space(
+            &env.caller(&owner),
+            space.id,
+            UpdateSpace {
+                visibility: Some(SpaceVisibility::Company),
+                ..UpdateSpace::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.visibility, SpaceVisibility::Company);
+    assert_eq!(updated.team_id, None, "the Space names no team any more");
+    let stored: Option<Uuid> =
+        sqlx::query_scalar("SELECT team_id FROM workspace_spaces WHERE id = $1")
+            .bind(space.id)
+            .fetch_one(env.pool())
+            .await
+            .unwrap();
+    assert_eq!(stored, None, "the stored row names no team");
+    env.finish().await;
+}
+
+#[tokio::test]
 async fn a3_private_space_hides_from_unlisted_org_admins_and_removal_denies_at_once() {
     let env = Env::new().await;
     let owner = env.person(OrgRole::Owner).await;
