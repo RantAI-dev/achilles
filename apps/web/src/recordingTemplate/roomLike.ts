@@ -1,6 +1,5 @@
 // The part of livekit-client's Room that the recording page uses. A fake room in the tests implements
-// it. The live Room is not wired here: src/api/__tests__/livekitImport.test.ts allows a value import of
-// livekit-client from one loader file only, so this folder imports nothing from the package as a value.
+// it, and liveRoom.ts adapts the real Room to it. This folder never imports livekit-client as a value.
 
 export type TrackKindName = 'audio' | 'video';
 export type TrackSourceName = 'camera' | 'microphone' | 'screen_share' | 'screen_share_audio' | 'unknown';
