@@ -99,7 +99,44 @@ pub(crate) async fn handle_egress_event(
         });
     }
 
+    // A start this row gave up on (an ambiguous or refused retry) may still have produced a job
+    // that nothing names. Its file under this recording's key is an orphan, to be cleaned up.
+    if is_ended_event
+        && job.finished_file().is_some()
+        && locked.row.storage_key == requested_key
+        && locked.row.egress_id.as_deref() != Some(egress_id)
+        && abandoned_start(&locked.row)
+    {
+        sqlx::query(
+            "INSERT INTO meeting_recording_orphan_keys (storage_key) \
+             VALUES ($1) \
+             ON CONFLICT (storage_key) DO NOTHING",
+        )
+        .bind(requested_key)
+        .execute(&mut *tx)
+        .await?;
+        return Ok(RecordingWebhookEffect {
+            wake_reconcile: false,
+            wake_hash: true,
+        });
+    }
+
     Ok(RecordingWebhookEffect::default())
+}
+
+/// Whether the row ended, or is ending, as a start it gave up on. Its own job never produces a
+/// file once it failed to start, so any file under its key belongs to another job.
+fn abandoned_start(row: &super::transitions::RecordingRow) -> bool {
+    matches!(
+        row.status,
+        super::types::RecordingStatus::Stopping | super::types::RecordingStatus::Failed
+    ) && matches!(
+        row.end_reason,
+        Some(
+            super::types::RecordingEndReason::StartTimeout
+                | super::types::RecordingEndReason::StartFailed
+        )
+    )
 }
 
 /// Applies a recorder `participant_joined` event: clears `recorder_left_at` on the active row that
