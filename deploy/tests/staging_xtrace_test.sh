@@ -248,6 +248,7 @@ case "${!#}" in
 esac
 exit 0
 EOF
+# shellcheck disable=SC2016 # $1 is expanded by the bash -c child, so the single quotes are intended
 run_cmd bash -x -c '. "$1/lib.sh"; . "$1/media.sh"; stg_live_media_sessions' _ "$BIN"
 traced; reached '^\++ stg_live_media_sessions( |$)'; secrets_absent
 grep -qE 'eyJ[A-Za-z0-9_-]{8,}' "$T/out" "$T/err" && fail "a LiveKit JWT reached the output or the trace"
