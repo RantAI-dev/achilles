@@ -151,10 +151,14 @@ TRASH_RE = re.compile(r"^trash/(\d{4}-\d{2}-\d{2})/(.+)$")
 DUMP_COPY_RE = re.compile(r"^COPY public\.(blobs|meeting_recordings) \((.*)\) FROM stdin;$")
 TMP = os.environ["OB_TMP"]
 # One PUT or CopyObject request holds at most 5 GiB (S3 and R2), so larger objects go through a
-# multipart upload or copy. Threshold and part size are env-overridable only for tests.
+# multipart upload or copy. The threshold and part size are env-overridable only for tests, and the
+# override is clamped: the threshold to the 5 GiB cap, the part size to S3's 5 MiB..5 GiB range.
 SINGLE_LIMIT = 5 * 1024 ** 3
 MAX_PARTS = 10000
-MIN_PART_SIZE = 5 * 1024 ** 2
+MIB = 1024 ** 2
+MIN_PART_SIZE = 5 * MIB
+# 64 MiB parts: a 50 GiB recording takes about 800 requests, not 10,240 at the 5 MiB minimum.
+DEFAULT_PART_SIZE = 64 * MIB
 
 
 def env_int_or_none(name):
@@ -165,17 +169,17 @@ def env_int_or_none(name):
         return None
 
 
-MULTIPART_THRESHOLD = env_int_or_none("OB_MULTIPART_THRESHOLD") or SINGLE_LIMIT
+MULTIPART_THRESHOLD = min(env_int_or_none("OB_MULTIPART_THRESHOLD") or SINGLE_LIMIT, SINGLE_LIMIT)
 MULTIPART_PART_SIZE = env_int_or_none("OB_MULTIPART_PART_SIZE")
 
 
 def part_size_for(size):
-    if MULTIPART_PART_SIZE is not None:
-        return MULTIPART_PART_SIZE
-    # Grow the part so even a 5 TiB object fits the 10,000-part limit: ceil(size / 10000), at
-    # least S3's 5 MiB minimum, rounded up to a whole MiB.
-    needed = -(-size // MAX_PARTS)
-    return max(MIN_PART_SIZE, -(-needed // (1024 * 1024)) * (1024 * 1024))
+    base = DEFAULT_PART_SIZE if MULTIPART_PART_SIZE is None else MULTIPART_PART_SIZE
+    # Grow the part so the object fits the 10,000-part limit (ceil(size / 10000)), round up to a
+    # whole MiB, then keep S3's part sizes. Even a 5 TiB object stays within 10,000 parts.
+    part = max(base, -(-size // MAX_PARTS))
+    part = -(-part // MIB) * MIB
+    return min(max(part, MIN_PART_SIZE), SINGLE_LIMIT)
 
 
 def log(text):
