@@ -42,7 +42,7 @@ fn principal_tuple(object: &ObjectRef, name: &str, subject: &Subject) -> Option<
     Some(Tuple {
         object: object.clone(),
         relation: relation(name)?,
-        subject: TupleSubject::Subject(subject.clone()),
+        subject: TupleSubject::Subject(*subject),
     })
 }
 
