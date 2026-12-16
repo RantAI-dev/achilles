@@ -14,6 +14,8 @@
 #[path = "../../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+mod assets;
+mod lists;
 mod spaces;
 #[allow(dead_code, reason = "helpers for suites added in later commits")]
 mod support;
