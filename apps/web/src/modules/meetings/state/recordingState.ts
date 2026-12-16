@@ -476,6 +476,8 @@ export function formatUnexpectedRecordingEnd(
       return 'Recording stopped unexpectedly because the recorder left the meeting.';
     case 'start_timeout':
       return 'Recording could not start in time and was cancelled.';
+    case 'start_failed':
+      return 'The recorder could not start, so no recording was saved. Start a new recording to try again.';
     case 'processing_failed':
       return 'Recording stopped, and processing the video file failed.';
     case 'host_stopped':

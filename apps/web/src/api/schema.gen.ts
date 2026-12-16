@@ -3434,7 +3434,7 @@ export interface components {
          * @description Reason a meeting recording stopped or failed.
          * @enum {string}
          */
-        RecordingEndReason: "host_stopped" | "meeting_ended" | "max_duration" | "max_size" | "egress_interrupted" | "egress_lost" | "start_timeout" | "processing_failed";
+        RecordingEndReason: "host_stopped" | "meeting_ended" | "max_duration" | "max_size" | "egress_interrupted" | "egress_lost" | "start_timeout" | "start_failed" | "processing_failed";
         /**
          * @description Lifecycle status of a meeting recording.
          * @enum {string}
