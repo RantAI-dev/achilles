@@ -336,6 +336,7 @@ class Bucket:
 
     def object_meta(self, key):
         """Content-Type and Content-Disposition of an object, as headers for a request that creates a copy."""
+        # Only these two: the backup writes only these two headers on upload (put_file), so a copy has no others.
         status, headers, _ = self.request("HEAD", key=key, phase="dst-head")
         if status != 200:
             raise Fail("dst-head", f"HTTP {status}")
