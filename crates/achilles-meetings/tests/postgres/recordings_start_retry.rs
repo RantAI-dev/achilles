@@ -439,7 +439,9 @@ async fn a_retry_answer_is_recorded_even_when_the_pass_is_cancelled_mid_call() {
     let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
     gate.wait_entered().await;
 
-    // The pass is cancelled while the retry's start is in flight: a shutdown or a dropped request.
+    // Production never drops a pass on purpose: a shutdown returns from the pass at its next
+    // Egress call. This drops the future anyway, so the answer must not depend on the pass staying
+    // alive.
     pass.abort();
     gate.release();
 
@@ -622,6 +624,62 @@ async fn a_host_stop_during_the_retry_stops_the_new_job() {
             egress_id: "EG_retry".to_owned(),
         }),
         "the new job must be stopped, got {calls:?}"
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_job_the_host_stopped_is_stopped_even_when_the_pass_is_dropped() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(job("EG_retry", &fix.room_name, EgressStatus::Starting)));
+    let pass_deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
+    gate.wait_entered().await;
+
+    // The host stops the recording while the retry's start is in flight, then the pass is dropped.
+    svc.stop(&host, fix.meeting_id, rec).await.unwrap();
+    pass.abort();
+    gate.release();
+
+    // The retry's job is one the row no longer wants, so the retry itself stops it.
+    let stop = EgressCall::Stop {
+        egress_id: "EG_retry".to_owned(),
+    };
+    // `starts_and_stops` drains the log, so the polls accumulate what they see.
+    let mut calls = Vec::new();
+    for _ in 0..100 {
+        calls.extend(starts_and_stops(&fake));
+        if calls.contains(&stop) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        calls.contains(&stop),
+        "the unwanted retry job must be stopped without the pass, got {calls:?}"
     );
 
     db.finish().await;
