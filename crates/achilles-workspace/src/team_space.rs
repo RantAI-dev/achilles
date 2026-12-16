@@ -107,12 +107,13 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
     ) -> BoxFuture<'a, Result<Option<Uuid>, TeamSpaceError>> {
         Box::pin(async move {
             let org = OrgId::new(req.org_id).map_err(|_| failure("invalid org id", false))?;
-            // Idempotent: a team that already has a Space keeps it, so a backfill
-            // delivered twice or a re-enabled toggle never makes a second one. Callers
-            // hold the team row lock, so the check and the insert cannot race.
+            // Idempotent: a team that already has its default Space keeps it, so a backfill
+            // delivered twice or a re-enabled toggle never makes a second one. A hand-made
+            // team Space is not the default and is never adopted. Callers hold the team row
+            // lock, so the check and the insert cannot race.
             let existing: Option<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM workspace_spaces WHERE org_id = $1 AND team_id = $2 \
-                 ORDER BY id ASC LIMIT 1",
+                 AND is_team_default ORDER BY id ASC LIMIT 1",
             )
             .bind(req.org_id)
             .bind(req.team_id)
