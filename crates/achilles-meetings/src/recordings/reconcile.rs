@@ -285,10 +285,9 @@ async fn run_locked_pass(
                     }
                 }
                 if let Some(retry) = applied.start_retry {
-                    match issue_start_retry(deps, retry, shutdown.as_deref_mut()).await {
-                        ControlFlow::Break(()) => return Ok(PassOutcome::Shutdown),
-                        ControlFlow::Continue(Ok(None)) => {}
-                        ControlFlow::Continue(Ok(Some(stop_id))) => {
+                    match issue_start_retry(deps, retry).await {
+                        Ok(None) => {}
+                        Ok(Some(stop_id)) => {
                             match run_livekit(shutdown.as_deref_mut(), deps.egress.stop(&stop_id))
                                 .await
                             {
@@ -305,7 +304,7 @@ async fn run_locked_pass(
                                 }
                             }
                         }
-                        ControlFlow::Continue(Err(err)) => {
+                        Err(err) => {
                             tracing::warn!(
                                 recording_id = %cand.id,
                                 error = %err,
@@ -466,30 +465,22 @@ async fn apply_active_decision(
     Ok(applied)
 }
 
-/// Issues a claimed start retry and records its answer. `Ok(Some(id))` names a job to stop.
+/// Issues a claimed start retry and records its answer. The start runs in its own task, as the
+/// host's start does, so a shutdown or a cancelled pass cannot lose the answer: the task records
+/// it, and the pass only waits for the task. `Ok(Some(id))` names a job to stop.
 async fn issue_start_retry(
     deps: &RecordingReconcileDeps,
     retry: StartRetry,
-    shutdown: Option<&mut watch::Receiver<bool>>,
-) -> ControlFlow<(), Result<Option<String>, MeetingError>> {
-    let started = match run_livekit(
-        shutdown,
-        deps.egress.start(&retry.room_name, &retry.storage_key),
-    )
-    .await
-    {
-        ControlFlow::Break(()) => return ControlFlow::Break(()),
-        ControlFlow::Continue(res) => res,
-    };
-    ControlFlow::Continue(
-        finish_start_retry(
-            &deps.pool,
-            &deps.wakes,
-            &retry,
-            classify_start_result(started),
-        )
-        .await,
-    )
+) -> Result<Option<String>, MeetingError> {
+    let egress = Arc::clone(&deps.egress);
+    let pool = deps.pool.clone();
+    let wakes = deps.wakes.clone();
+    let task = tokio::spawn(async move {
+        let started = egress.start(&retry.room_name, &retry.storage_key).await;
+        finish_start_retry(&pool, &wakes, &retry, classify_start_result(started)).await
+    });
+    task.await
+        .map_err(|err| MeetingError::Internal(format!("start retry task failed: {err}")))?
 }
 
 async fn run_stray_sweep(
