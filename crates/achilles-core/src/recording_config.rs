@@ -1,11 +1,14 @@
 //! Meeting recording settings (`ACHILLES_LIVEKIT_EGRESS_ENABLED`,
-//! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`), part of [`crate::config::Config`].
+//! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`, `ACHILLES_RECORDING_TEMPLATE_URL`), part of
+//! [`crate::config::Config`].
 
-use crate::config::{ConfigError, MediaConfig, S3Config, parse_u64_range};
+use crate::config::{ConfigError, MediaConfig, S3Config, parse_origin, parse_u64_range};
 
 const VAR_EGRESS_ENABLED: &str = "ACHILLES_LIVEKIT_EGRESS_ENABLED";
 const VAR_ORG_QUOTA_BYTES: &str = "ACHILLES_RECORDING_ORG_QUOTA_BYTES";
+const VAR_TEMPLATE_URL: &str = "ACHILLES_RECORDING_TEMPLATE_URL";
 
+const TEMPLATE_URL_MAX_BYTES: usize = 2048;
 const ORG_QUOTA_BYTES_MIN: u64 = 1;
 const ORG_QUOTA_BYTES_MAX: u64 = 10_995_116_277_760;
 const DEFAULT_ORG_QUOTA_BYTES: u64 = 53_687_091_200;
@@ -75,6 +78,48 @@ pub(crate) fn parse(
         egress_enabled,
         org_quota_bytes,
     })
+}
+
+/// Parses `ACHILLES_RECORDING_TEMPLATE_URL`, the page Egress loads for a recording.
+/// Empty means unset. The value is stored as given, after validation.
+pub(crate) fn parse_template_url(
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<String>, ConfigError> {
+    let Some(raw) = non_empty(VAR_TEMPLATE_URL) else {
+        return Ok(None);
+    };
+    validate_template_url(&raw)?;
+    Ok(Some(raw))
+}
+
+fn validate_template_url(raw: &str) -> Result<(), ConfigError> {
+    let invalid = || {
+        ConfigError::new(
+            VAR_TEMPLATE_URL,
+            "must be an absolute http or https URL with a host and no user information, \
+             query or fragment",
+        )
+    };
+    if raw.len() > TEMPLATE_URL_MAX_BYTES {
+        return Err(ConfigError::new(
+            VAR_TEMPLATE_URL,
+            "must be at most 2048 bytes",
+        ));
+    }
+    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) || raw.contains(['?', '#']) {
+        return Err(invalid());
+    }
+    let (scheme, rest) = raw.split_once("://").ok_or_else(invalid)?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return Err(invalid());
+    }
+    // The path is not part of the origin. parse_origin checks the host, the port and the absence of
+    // user information in the authority alone.
+    let authority = rest
+        .split_once('/')
+        .map_or(rest, |(authority, _)| authority);
+    parse_origin(&format!("{scheme}://{authority}"), VAR_TEMPLATE_URL).map_err(|_| invalid())?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -199,5 +244,76 @@ mod tests {
             assert_eq!(err.variable(), VAR_ORG_QUOTA_BYTES, "input: {bad}");
             assert!(!err.to_string().contains(bad));
         }
+    }
+
+    #[test]
+    fn template_url_unset_and_empty_mean_none() {
+        assert_eq!(load(&[]).unwrap().recording_template_url, None);
+        let empty = load(&[("ACHILLES_RECORDING_TEMPLATE_URL", "")]).unwrap();
+        assert_eq!(empty.recording_template_url, None);
+    }
+
+    #[test]
+    fn template_url_accepts_absolute_http_and_https_within_the_limit() {
+        for valid in [
+            "http://web:8080/recording-template.html",
+            "https://meet.example.com/recording-template.html",
+            "http://host.docker.internal:5174/recording-template.html",
+            "http://[::1]:8080/recording-template.html",
+            "HTTPS://Meet.Example.com/recording-template.html",
+            "http://web:8080",
+        ] {
+            let cfg = load(&[("ACHILLES_RECORDING_TEMPLATE_URL", valid)]).unwrap();
+            assert_eq!(
+                cfg.recording_template_url.as_deref(),
+                Some(valid),
+                "input: {valid}"
+            );
+        }
+
+        let at_limit = format!(
+            "http://web:8080/{}",
+            "a".repeat(2048 - "http://web:8080/".len())
+        );
+        assert_eq!(at_limit.len(), 2048);
+        let cfg = load(&[("ACHILLES_RECORDING_TEMPLATE_URL", at_limit.as_str())]).unwrap();
+        assert_eq!(
+            cfg.recording_template_url.as_deref(),
+            Some(at_limit.as_str())
+        );
+    }
+
+    #[test]
+    fn template_url_rejects_each_invalid_shape_and_names_only_the_variable() {
+        let too_long = format!(
+            "http://web:8080/{}",
+            "a".repeat(2049 - "http://web:8080/".len())
+        );
+        assert_eq!(too_long.len(), 2049);
+        let assert_rejected = |bad: &str| {
+            let err = load(&[("ACHILLES_RECORDING_TEMPLATE_URL", bad)]).unwrap_err();
+            assert_eq!(err.variable(), VAR_TEMPLATE_URL, "input: {bad}");
+            assert!(
+                !err.to_string().contains(bad),
+                "the value is echoed for {bad}"
+            );
+        };
+        for bad in [
+            "ftp://x/",
+            "recording-template.html",
+            "/recording-template.html",
+            "http:///recording-template.html",
+            "https://",
+            "http://web:8080/r.html?a=1",
+            "http://web:8080/r.html#x",
+            "http://u:p@web:8080/r.html",
+            "http://web:0/r.html",
+            "https://web:65536/r.html",
+            "http://web:8080/r .html",
+            "http://web:8080/r\n.html",
+        ] {
+            assert_rejected(bad);
+        }
+        assert_rejected(&too_long);
     }
 }
