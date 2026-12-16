@@ -4,7 +4,13 @@ pub mod create;
 pub mod members;
 pub mod update;
 
+use achilles_perm::{ObjectRef, ObjectType, PgTupleWriter, Relation, Tuple};
+use sqlx::PgConnection;
 use uuid::Uuid;
+
+use crate::WorkspaceService;
+use crate::caller::WorkspaceCaller;
+use crate::error::WorkspaceError;
 
 /// Who can see a Space by being an org or team member (or by explicit private membership).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,4 +234,406 @@ pub struct UpdateSpace {
     pub default_access: Option<DefaultAccess>,
     pub visibility: Option<SpaceVisibility>,
     pub team_id: Option<Option<Uuid>>,
+}
+
+/// One row of `workspace_spaces` as the service reads it, timestamps preformatted.
+#[derive(Clone, Debug)]
+pub(crate) struct SpaceRow {
+    pub org_id: Uuid,
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub visibility: SpaceVisibility,
+    pub default_access: DefaultAccess,
+    pub team_id: Option<Uuid>,
+    pub is_team_default: bool,
+    pub icon: SpaceIcon,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub(crate) type SpaceRowTuple = (
+    Uuid,
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    Option<Uuid>,
+    bool,
+    String,
+    String,
+    String,
+);
+
+pub(crate) fn space_row_of(row: SpaceRowTuple) -> SpaceRow {
+    // The CHECK constraints make an unknown stored word unreachable; fall back to the
+    // least-privilege reading (company, view, book) rather than failing the read.
+    SpaceRow {
+        org_id: row.0,
+        id: row.1,
+        name: row.2,
+        description: row.3,
+        visibility: SpaceVisibility::parse(&row.4).unwrap_or(SpaceVisibility::Company),
+        default_access: DefaultAccess::parse(&row.5).unwrap_or(DefaultAccess::View),
+        team_id: row.6,
+        is_team_default: row.7,
+        icon: SpaceIcon::parse(&row.8).unwrap_or(SpaceIcon::Book),
+        created_at: row.9,
+        updated_at: row.10,
+    }
+}
+
+/// The `workspace_spaces` columns every Space read returns, in `SpaceRowTuple` order; a
+/// macro so the three reads below share one literal spelling.
+macro_rules! space_columns {
+    () => {
+        "org_id, id, name, description, visibility, default_access, team_id, \
+         is_team_default, icon, \
+         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at"
+    };
+}
+
+const SPACE_SELECT: &str = concat!(
+    "SELECT ",
+    space_columns!(),
+    " FROM workspace_spaces WHERE org_id = $1 AND id = $2"
+);
+
+const SPACE_SELECT_LOCKED: &str = concat!(
+    "SELECT ",
+    space_columns!(),
+    " FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE"
+);
+
+pub(crate) const SPACE_LIST_ASC_SQL: &str = concat!(
+    "SELECT ",
+    space_columns!(),
+    " FROM workspace_spaces \
+     WHERE org_id = $1 AND id = ANY($2) \
+       AND ($3::text IS NULL OR (name, id) > ($3::text, $4::uuid)) \
+     ORDER BY name ASC, id ASC LIMIT $5"
+);
+
+pub(crate) const SPACE_LIST_DESC_SQL: &str = concat!(
+    "SELECT ",
+    space_columns!(),
+    " FROM workspace_spaces \
+     WHERE org_id = $1 AND id = ANY($2) \
+       AND ($3::text IS NULL OR (name, id) < ($3::text, $4::uuid)) \
+     ORDER BY name DESC, id DESC LIMIT $5"
+);
+
+/// One Space row in one org, optionally locked `FOR NO KEY UPDATE` until the caller's
+/// transaction ends (the lock every Space mutation takes).
+pub(crate) async fn fetch_space<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    space_id: Uuid,
+    lock: bool,
+) -> Result<Option<SpaceRow>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let row: Option<SpaceRowTuple> = if lock {
+        sqlx::query_as::<_, SpaceRowTuple>(SPACE_SELECT_LOCKED)
+            .bind(org_id)
+            .bind(space_id)
+            .fetch_optional(executor)
+            .await?
+    } else {
+        sqlx::query_as::<_, SpaceRowTuple>(SPACE_SELECT)
+            .bind(org_id)
+            .bind(space_id)
+            .fetch_optional(executor)
+            .await?
+    };
+    Ok(row.map(space_row_of))
+}
+
+/// The Space's member rows in `user_id` order, as `space_tuples` reads them.
+pub(crate) async fn fetch_member_states<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    space_id: Uuid,
+) -> Result<Vec<SpaceMemberState>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT user_id, role, org_admin FROM workspace_space_members \
+         WHERE org_id = $1 AND space_id = $2 ORDER BY user_id ASC",
+    )
+    .bind(org_id)
+    .bind(space_id)
+    .fetch_all(executor)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user_id, role, org_admin)| SpaceMemberState {
+            user_id,
+            role: SpaceMemberRole::parse(&role).unwrap_or(SpaceMemberRole::Member),
+            org_admin,
+        })
+        .collect())
+}
+
+pub(crate) fn space_state(row: &SpaceRow, members: Vec<SpaceMemberState>) -> SpaceState {
+    SpaceState {
+        org_id: row.org_id,
+        space_id: row.id,
+        visibility: row.visibility,
+        default_access: row.default_access,
+        team_id: row.team_id,
+        members,
+    }
+}
+
+/// The API view of one row. A guest caller never sees `teamId`.
+pub(crate) fn to_space(row: &SpaceRow, access: SpaceAccess, guest: bool) -> Space {
+    Space {
+        id: row.id,
+        name: row.name.clone(),
+        description: row.description.clone(),
+        visibility: row.visibility,
+        default_access: row.default_access,
+        team_id: if guest { None } else { row.team_id },
+        icon: row.icon,
+        created_at: row.created_at.clone(),
+        updated_at: row.updated_at.clone(),
+        access,
+    }
+}
+
+pub(crate) fn team_object(team_id: Uuid) -> Result<ObjectRef, WorkspaceError> {
+    Ok(ObjectRef::new(ObjectType::new("team")?, team_id)?)
+}
+
+/// A foreign-key failure on the Space's team becomes a field error on `/teamId`; any other
+/// database error keeps its cause for the server log.
+pub(crate) fn map_team_fk(err: sqlx::Error) -> WorkspaceError {
+    match &err {
+        sqlx::Error::Database(db)
+            if db.code().as_deref() == Some("23503")
+                && db.constraint() == Some("fk_workspace_spaces_team") =>
+        {
+            WorkspaceError::field("/teamId", "invalid", "That team does not exist.")
+        }
+        _ => WorkspaceError::Database(err),
+    }
+}
+
+/// Writes `new - old` and deletes `old - new` through the tuple writer. Returns whether any
+/// tuple was deleted, which is when the caller wakes the outbox after commit (the writer's
+/// post-commit contract).
+pub(crate) async fn apply_space_tuples(
+    conn: &mut PgConnection,
+    caller: &WorkspaceCaller,
+    old: &[Tuple],
+    new: &[Tuple],
+) -> Result<bool, WorkspaceError> {
+    let (to_write, to_delete) = crate::tuples::diff(old, new);
+    let org = caller.org()?;
+    let ctx = caller.audit_context()?;
+    if !to_write.is_empty() {
+        PgTupleWriter::write(conn, org, &ctx, &to_write).await?;
+    }
+    if !to_delete.is_empty() {
+        PgTupleWriter::delete(conn, org, &ctx, &to_delete).await?;
+    }
+    Ok(!to_delete.is_empty())
+}
+
+/// The eligibility lookup Space create and member writes share: found in this org, not a
+/// guest, not deactivated (invited allowed). Anything else is a field error on `field`.
+pub(crate) async fn require_eligible<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    user_id: Uuid,
+    field: &str,
+    message: &str,
+) -> Result<achilles_contacts::Membership, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let membership = achilles_contacts::find_membership(executor, org_id, user_id).await?;
+    match membership {
+        Some(found)
+            if found.role != achilles_auth::OrgRole::Guest
+                && found.status != achilles_contacts::MembershipStatus::Deactivated =>
+        {
+            Ok(found)
+        }
+        _ => Err(WorkspaceError::field(field, "invalid", message)),
+    }
+}
+
+pub(crate) fn valid_name(raw: &str) -> Result<String, WorkspaceError> {
+    let name = raw.trim();
+    let length = name.chars().count();
+    if length == 0 || length > 120 || name.chars().any(char::is_control) {
+        return Err(WorkspaceError::field(
+            "/name",
+            "invalid",
+            "Name must be between 1 and 120 characters.",
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+pub(crate) fn valid_description(raw: &str) -> Result<String, WorkspaceError> {
+    if raw.chars().count() > 1000 {
+        return Err(WorkspaceError::field(
+            "/description",
+            "invalid",
+            "Description must be at most 1000 characters.",
+        ));
+    }
+    Ok(raw.to_owned())
+}
+
+/// The `limit` query value: default 50, lowered to 100 above that, an error at zero,
+/// negative or non-numeric.
+pub(crate) fn parse_limit(limit: Option<&str>) -> Result<i64, WorkspaceError> {
+    match limit {
+        None => Ok(50),
+        Some(raw) => match raw.trim().parse::<i64>() {
+            Ok(n) if n >= 1 => Ok(n.min(100)),
+            Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Ok(100),
+            _ => Err(WorkspaceError::field(
+                "/limit",
+                "invalid",
+                "Use a whole number of at least 1.",
+            )),
+        },
+    }
+}
+
+/// The caller's access to a Space whose tuples this same transaction just rewrote, derived
+/// from the new state and the caller's committed standing (org role, team lead/member)
+/// instead of a permission read that cannot see the uncommitted tuples. `team_lead` and
+/// `team_member` are the caller's standing on `state.team_id`.
+pub(crate) fn derived_access(
+    state: &SpaceState,
+    caller: &WorkspaceCaller,
+    team_lead: bool,
+    team_member: bool,
+) -> SpaceAccess {
+    let row = state.members.iter().find(|m| m.user_id == caller.user_id);
+    let manager = row.is_some_and(|m| m.role == SpaceMemberRole::Manager)
+        || (state.visibility == SpaceVisibility::Private && row.is_some_and(|m| m.org_admin))
+        || (state.visibility == SpaceVisibility::Company && caller.is_org_admin())
+        || (state.visibility == SpaceVisibility::Team
+            && state.team_id.is_some()
+            && (caller.is_org_admin() || team_lead));
+    let member_standing = match state.visibility {
+        SpaceVisibility::Company => !caller.is_guest(),
+        SpaceVisibility::Team => state.team_id.is_some() && team_member,
+        SpaceVisibility::Private => row.is_some(),
+    };
+    let role = if manager {
+        SpaceAccessRole::Manager
+    } else if member_standing && state.default_access == DefaultAccess::Edit {
+        SpaceAccessRole::Editor
+    } else {
+        SpaceAccessRole::Viewer
+    };
+    SpaceAccess {
+        role,
+        can_manage: role == SpaceAccessRole::Manager,
+        can_create_assets: role != SpaceAccessRole::Viewer,
+    }
+}
+
+impl WorkspaceService {
+    pub(crate) fn space_object(&self, space_id: Uuid) -> Result<ObjectRef, WorkspaceError> {
+        Ok(ObjectRef::new(ObjectType::new("space")?, space_id)?)
+    }
+
+    /// Whether `caller` holds `relation` on one Space, through committed tuples.
+    pub(crate) async fn check_space(
+        &self,
+        caller: &WorkspaceCaller,
+        space_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object = self.space_object(space_id)?;
+        Ok(self
+            .perm
+            .check(caller.org()?, &caller.subject()?, &relation, &object)
+            .await?)
+    }
+
+    /// Whether `caller` is the lead (or a member) of `team_id`, through committed tuples.
+    pub(crate) async fn check_team(
+        &self,
+        caller: &WorkspaceCaller,
+        team_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object = team_object(team_id)?;
+        Ok(self
+            .perm
+            .check(caller.org()?, &caller.subject()?, &relation, &object)
+            .await?)
+    }
+
+    /// The Spaces `caller` holds `relation_name` on, shallow: a `parent` step never leaves
+    /// a Space, so asset rows under a Space are never visited.
+    pub(crate) async fn list_space_ids(
+        &self,
+        caller: &WorkspaceCaller,
+        relation_name: &str,
+    ) -> Result<Vec<Uuid>, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object_type = ObjectType::new("space")?;
+        Ok(self
+            .perm
+            .list_objects_shallow(caller.org()?, &caller.subject()?, &relation, &object_type)
+            .await?)
+    }
+
+    /// The caller's access to one Space from its three shallow lists.
+    pub(crate) fn access_from_lists(
+        space_id: Uuid,
+        managers: &[Uuid],
+        editors: &[Uuid],
+        _viewers: &[Uuid],
+    ) -> SpaceAccess {
+        let role = if managers.contains(&space_id) {
+            SpaceAccessRole::Manager
+        } else if editors.contains(&space_id) {
+            SpaceAccessRole::Editor
+        } else {
+            SpaceAccessRole::Viewer
+        };
+        SpaceAccess {
+            role,
+            can_manage: role == SpaceAccessRole::Manager,
+            can_create_assets: role != SpaceAccessRole::Viewer,
+        }
+    }
+
+    /// The caller's access to one committed Space, from three checks.
+    pub(crate) async fn space_access(
+        &self,
+        caller: &WorkspaceCaller,
+        space_id: Uuid,
+    ) -> Result<SpaceAccess, WorkspaceError> {
+        let role = if self.check_space(caller, space_id, "manager").await? {
+            SpaceAccessRole::Manager
+        } else if self.check_space(caller, space_id, "editor").await? {
+            SpaceAccessRole::Editor
+        } else {
+            SpaceAccessRole::Viewer
+        };
+        Ok(SpaceAccess {
+            role,
+            can_manage: role == SpaceAccessRole::Manager,
+            can_create_assets: role != SpaceAccessRole::Viewer,
+        })
+    }
 }
