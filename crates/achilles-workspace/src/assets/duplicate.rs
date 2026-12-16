@@ -23,12 +23,13 @@ impl WorkspaceService {
         asset_id: Uuid,
         title: Option<String>,
     ) -> Result<AssetView, WorkspaceError> {
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
-        let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
+        // Viewer before the live lock: a trashed asset the caller cannot view is 404, not 409.
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
         }
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
         let Some(hook) = self.hooks.duplicate_hook_for(source.kind) else {
             return Err(WorkspaceError::Conflict(
                 "This type of file cannot be copied yet.",

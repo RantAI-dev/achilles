@@ -61,12 +61,13 @@ impl WorkspaceService {
         asset_id: Uuid,
         space_id: Option<Uuid>,
     ) -> Result<AssetView, WorkspaceError> {
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
-        let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        // Viewer before the live lock: a trashed asset the caller cannot view is 404, not 409.
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
         }
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
         let is_owner = row.owner_id == caller.user_id;
         // Source end: a guest moves only their own assets; a My Drive asset moves only
         // for its owner; a Space asset needs editor on its Space (owning is not enough).
