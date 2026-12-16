@@ -6,6 +6,7 @@
 
 mod assets;
 mod settings;
+mod sharing;
 mod spaces;
 
 use achilles_contacts::Caller;
@@ -30,6 +31,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(settings::router())
         .merge(spaces::router())
         .merge(assets::router())
+        .merge(sharing::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -39,6 +41,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = settings::SettingsDoc::openapi();
     doc.merge(spaces::SpacesDoc::openapi());
     doc.merge(assets::AssetsDoc::openapi());
+    doc.merge(sharing::SharingDoc::openapi());
     doc
 }
 
