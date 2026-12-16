@@ -48,11 +48,12 @@ impl WorkspaceService {
         };
         let (after_rank, after_name, after_id) = match &after {
             Some(page) => {
-                if page.k.len() != 2 || (page.k[0] != "manager" && page.k[0] != "member") {
-                    return Err(invalid_cursor());
-                }
-                let rank = if page.k[0] == "manager" { 0_i32 } else { 1 };
-                (Some(rank), Some(page.k[1].clone()), Some(page.id))
+                let (rank, name) = match page.k.as_slice() {
+                    [role, name] if role == "manager" => (0_i32, name),
+                    [role, name] if role == "member" => (1_i32, name),
+                    _ => return Err(invalid_cursor()),
+                };
+                (Some(rank), Some(name.clone()), Some(page.id))
             }
             None => (None, None, None),
         };
@@ -217,13 +218,11 @@ impl WorkspaceService {
         space_id: Uuid,
         user_id: Uuid,
     ) -> Result<(), WorkspaceError> {
-        if caller.user_id != user_id {
-            if !self.check_space(caller, space_id, "manager").await? {
-                if self.check_space(caller, space_id, "viewer").await? {
-                    return Err(WorkspaceError::PermissionDenied);
-                }
-                return Err(WorkspaceError::NotFound);
+        if caller.user_id != user_id && !self.check_space(caller, space_id, "manager").await? {
+            if self.check_space(caller, space_id, "viewer").await? {
+                return Err(WorkspaceError::PermissionDenied);
             }
+            return Err(WorkspaceError::NotFound);
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
