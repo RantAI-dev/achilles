@@ -116,7 +116,7 @@ pub(crate) struct AssetGrantPageResponse {
 }
 
 /// A grant role from the body: `viewer`, `commenter` or `editor`.
-fn parse_role(raw: Option<&str>) -> Result<AssetRole, WorkspaceError> {
+pub(super) fn parse_role(raw: Option<&str>) -> Result<AssetRole, WorkspaceError> {
     raw.and_then(AssetRole::parse)
         .ok_or_else(|| field_error("/role", "Role must be viewer, commenter or editor."))
 }

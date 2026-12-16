@@ -6,6 +6,7 @@
 
 mod assets;
 mod settings;
+mod share_links;
 mod sharing;
 mod spaces;
 
@@ -32,6 +33,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(spaces::router())
         .merge(assets::router())
         .merge(sharing::router())
+        .merge(share_links::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -42,6 +44,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(spaces::SpacesDoc::openapi());
     doc.merge(assets::AssetsDoc::openapi());
     doc.merge(sharing::SharingDoc::openapi());
+    doc.merge(share_links::ShareLinksDoc::openapi());
     doc
 }
 
