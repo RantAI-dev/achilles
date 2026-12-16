@@ -30,6 +30,9 @@ pub struct RecordingRow {
     pub stop_requested_at_ms: Option<i64>,
     /// When the one start retry was issued; `None` while the first start is the only one.
     pub start_retry_started_at_ms: Option<i64>,
+    /// The egress id of the first job once it failed before the recording became active. A start
+    /// answer or a job for that id must not make the recording active.
+    pub start_failed_egress_id: Option<String>,
     pub recorder_left_at_ms: Option<i64>,
     pub ended_at_ms: Option<i64>,
     pub end_reason: Option<RecordingEndReason>,
@@ -44,6 +47,13 @@ pub struct RecordingRow {
 }
 
 impl RecordingRow {
+    /// Whether the first start has failed or its retry is claimed. A start answer for the first job
+    /// must not activate the recording from then on.
+    #[must_use]
+    pub fn first_start_superseded(&self) -> bool {
+        self.start_failed_egress_id.is_some() || self.start_retry_started_at_ms.is_some()
+    }
+
     /// Converts this row to the frozen API/event `MeetingRecording` shape.
     #[must_use]
     pub fn to_meeting_recording(&self) -> MeetingRecording {
@@ -114,6 +124,7 @@ const RECORDING_ROW_COLS: &str = "\
     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
     trunc(extract(epoch FROM stop_requested_at) * 1000)::bigint AS stop_requested_at_ms, \
     trunc(extract(epoch FROM start_retry_started_at) * 1000)::bigint AS start_retry_started_at_ms, \
+    start_failed_egress_id, \
     trunc(extract(epoch FROM recorder_left_at) * 1000)::bigint AS recorder_left_at_ms, \
     trunc(extract(epoch FROM ended_at) * 1000)::bigint AS ended_at_ms, \
     end_reason, duration_seconds, size_bytes, blob_id, processing_attempts, \
@@ -148,6 +159,7 @@ fn parse_recording_row(row: &PgRow) -> Result<RecordingRow, MeetingError> {
         started_at_ms: row.try_get("started_at_ms")?,
         stop_requested_at_ms: row.try_get("stop_requested_at_ms")?,
         start_retry_started_at_ms: row.try_get("start_retry_started_at_ms")?,
+        start_failed_egress_id: row.try_get("start_failed_egress_id")?,
         recorder_left_at_ms: row.try_get("recorder_left_at_ms")?,
         ended_at_ms: row.try_get("ended_at_ms")?,
         end_reason,
@@ -428,11 +440,35 @@ pub(crate) async fn claim_start_retry(
 ) -> Result<bool, MeetingError> {
     let res = sqlx::query(
         "UPDATE meeting_recordings \
-         SET start_retry_started_at = now(), updated_at = now() \
+         SET start_retry_started_at = now(), \
+             start_failed_egress_id = COALESCE(start_failed_egress_id, $2), \
+             updated_at = now() \
          WHERE id = $1 \
            AND status = 'starting' \
            AND start_retry_started_at IS NULL \
            AND egress_id = $2",
+    )
+    .bind(recording_id)
+    .bind(failed_egress_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Records that the row's bound job failed before it became active. Precondition: caller holds the
+/// `meeting_recordings` row `FOR UPDATE`.
+pub(crate) async fn mark_start_failed(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    failed_egress_id: &str,
+) -> Result<bool, MeetingError> {
+    let res = sqlx::query(
+        "UPDATE meeting_recordings \
+         SET start_failed_egress_id = $2, updated_at = now() \
+         WHERE id = $1 \
+           AND status = 'starting' \
+           AND egress_id = $2 \
+           AND start_failed_egress_id IS NULL",
     )
     .bind(recording_id)
     .bind(failed_egress_id)
