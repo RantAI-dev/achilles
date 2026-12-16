@@ -132,7 +132,9 @@ const LIST_GUEST_PARENT_SQL: &str = "WITH RECURSIVE held(object_type, object_id,
     ORDER BY object_id";
 
 /// Shallow guest `parent`-only `list_objects`: like [`LIST_GUEST_PARENT_SQL`] except a `parent`
-/// step never leaves a node of the listed type (`$2`).
+/// step never leaves a node of the listed type (`$2`). The seed keeps a row of the listed type,
+/// or any row when the listed type has a parent step (the seed guard in
+/// [`LIST_RECURSIVE_SHALLOW_SQL`] explains why).
 /// Parameters: `$1..$5` as above, `$6=max_depth`.
 #[doc(hidden)]
 pub const LIST_GUEST_PARENT_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, object_id, depth) AS (\
@@ -144,6 +146,9 @@ pub const LIST_GUEST_PARENT_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type
           AND t.subject_id = $5 \
           AND t.subject_relation IS NULL \
           AND t.object_type NOT IN ('org', 'team', 'group') \
+          AND (t.object_type = $2 OR EXISTS (\
+              SELECT 1 FROM permission_tuples p \
+              WHERE p.org_id = $1 AND p.object_type = $2 AND p.relation = 'parent')) \
         UNION \
         SELECT t.object_type, t.object_id, h.depth + 1 \
         FROM held h \
@@ -201,10 +206,12 @@ const LIST_RECURSIVE_SQL: &str = "WITH RECURSIVE held(object_type, object_id, re
 
 /// Shallow recursive `list_objects`: like [`LIST_RECURSIVE_SQL`] except a `parent` step never
 /// leaves a node of the listed type (`$2`). The seed keeps only rows that can reach the listed
-/// type: a node of that type, a node with an inherited relation (the only relation a `parent`
-/// step propagates), or a collection node (`org`, `team`, `group`) whose usersets expand toward
-/// it. Without the seed filter the walk emits every direct tuple of the subject (the A17 fixture
-/// gives the member 1,000 owned assets), so the bound the shallow query exists for cannot hold.
+/// type: a node of that type, or a collection node (`org`, `team`, `group`) whose usersets expand
+/// toward it. A node with an inherited relation (the only relation a `parent` step propagates)
+/// seeds the walk only when the listed type has a parent step in this org, because only a parent
+/// tuple of the listed type can carry such a node to it. Spaces have none, so a Space listing
+/// seeds no asset row: without this guard every direct tuple of an owner (owner, editor,
+/// commenter, viewer on each of 5,000 owned assets) enters the walk.
 /// Parameters: `$1..$5` as above, `$6=inherited_relations, $7=max_depth`.
 #[doc(hidden)]
 pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, object_id, relation, depth) AS (\
@@ -214,8 +221,10 @@ pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, o
           AND t.subject_type = $4 \
           AND t.subject_id = $5 \
           AND t.subject_relation IS NULL \
-          AND (t.object_type = $2 OR t.relation = ANY($6) \
-               OR t.object_type IN ('org', 'team', 'group')) \
+          AND (t.object_type = $2 OR t.object_type IN ('org', 'team', 'group') \
+               OR (t.relation = ANY($6) AND EXISTS (\
+                   SELECT 1 FROM permission_tuples p \
+                   WHERE p.org_id = $1 AND p.object_type = $2 AND p.relation = 'parent'))) \
         UNION \
         SELECT next.object_type, next.object_id, next.relation, h.depth + 1 \
         FROM held h \
