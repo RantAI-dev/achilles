@@ -1,43 +1,58 @@
 #!/usr/bin/env bash
 # Copies the staging bucket's blobs/ and egress/ prefixes to a second S3-compatible bucket (W4-11).
-# backup.sh runs the copy right after pg_dump when a line ACHILLES_BACKUP_S3_* is set in staging.env
-# (docs/staging.md, "Backups and the restore test").
+# backup.sh runs the copy after its PostgreSQL work when a line ACHILLES_BACKUP_S3_* with a value is set
+# in staging.env (docs/staging.md, "Backups and the restore test").
 #
-#   object-backup.sh            copy: new and changed objects, trash for deleted and replaced ones,
-#                               then prune trash
-#   object-backup.sh --verify   restore check: every blob and recording key named in a daily
-#                               PostgreSQL dump from the last 14 days exists in the copy, live or in trash
+#   object-backup.sh                              copy: new and changed objects, trash for deleted and
+#                                                 replaced ones, then prune trash
+#   object-backup.sh --allow-empty-prefix blobs   the same, and an empty source prefix may move the copy's
+#   object-backup.sh --allow-empty-prefix egress  objects under it to trash for this run only
+#   object-backup.sh --verify                     restore check: every blob and recording key named in a
+#                                                 daily PostgreSQL dump from the last 14 days exists in the
+#                                                 copy, live or in trash
 #
 # Layout in the destination bucket: a key under blobs/ or egress/ has the same name as in the source.
 # An object that the source deletes or replaces moves to trash/<UTC date of the run>/<key> first, and
 # a trash folder more than 15 days old is deleted. Output carries counts only: never a key, a URL or a
 # secret. The S3 requests run through curl --aws-sigv4, as smoke-s3.sh does; credentials reach curl on
-# stdin, never on its command line.
+# stdin, never on its command line. The credentials are read with xtrace off, so bash -x prints none.
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-usage() { echo "usage: object-backup.sh [--verify]" >&2; }
+usage() { echo "usage: object-backup.sh [--verify] [--allow-empty-prefix blobs|egress]..." >&2; }
 mode="copy"
-case "${1:-}" in
-  "") ;;
-  --verify) mode="verify" ;;
-  -h|--help) usage; exit 0 ;;
-  *) usage; exit 2 ;;
-esac
-[ "$#" -le 1 ] || { usage; exit 2; }
+allow_empty=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --verify) mode="verify" ;;
+    --allow-empty-prefix)
+      case "${2:-}" in
+        blobs|egress) allow_empty="$allow_empty ${2}" ;;
+        *) usage; exit 2 ;;
+      esac
+      shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage; exit 2 ;;
+  esac
+  shift
+done
+if [ "$mode" = verify ] && [ -n "$allow_empty" ]; then usage; exit 2; fi
 
 [ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
 command -v python3 >/dev/null 2>&1 || stg_die "python3 is required for the object backup"
 command -v curl >/dev/null 2>&1 || stg_die "curl is required for the object backup"
 
-env_get() {
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
-}
+if [ "$mode" = copy ]; then
+  # One copy at a time. backup.sh runs it daily, and an operator run must not overlap it. The copy runs
+  # without the staging lock, so this lock is the guard against a second copy.
+  mkdir -p "$(dirname "$STG_OBJECT_LOCK")"
+  exec 8>"$STG_OBJECT_LOCK"
+  flock -n 8 || stg_die "another object backup is running (it holds $STG_OBJECT_LOCK)"
+fi
 
-# The destination: every variable is required, so a partly set destination fails here and names it.
-for name in ACHILLES_BACKUP_S3_ENDPOINT ACHILLES_BACKUP_S3_BUCKET ACHILLES_BACKUP_S3_REGION \
-  ACHILLES_BACKUP_S3_ACCESS_KEY_ID ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY; do
+# The destination settings that are not credentials. The credentials are checked in the block below.
+for name in ACHILLES_BACKUP_S3_ENDPOINT ACHILLES_BACKUP_S3_BUCKET ACHILLES_BACKUP_S3_REGION; do
   [ -n "$(env_get "$name")" ] \
     || stg_die "$name is unset in $STG_ENV_FILE: the S3 object backup needs all five ACHILLES_BACKUP_S3_* variables"
 done
@@ -49,7 +64,7 @@ esac
 
 src_endpoint=""
 if [ "$mode" = copy ]; then
-  for name in ACHILLES_S3_BUCKET ACHILLES_S3_REGION ACHILLES_S3_ACCESS_KEY_ID ACHILLES_S3_SECRET_ACCESS_KEY; do
+  for name in ACHILLES_S3_BUCKET ACHILLES_S3_REGION; do
     [ -n "$(env_get "$name")" ] || stg_die "$name is unset in $STG_ENV_FILE; the source bucket is read with it"
   done
   # External mode (R2) reaches the bucket at its endpoint. Local mode reaches SeaweedFS through Caddy's
@@ -89,8 +104,24 @@ if [ "$mode" = verify ]; then
   done < <(find "$STG_BACKUPS" -maxdepth 1 -type f -name 'achilles-*.dump' -mmin -20160 | sort)
 fi
 
+# Credentials. xtrace (bash -x) prints the arguments and values of every command, so it stays off from
+# the first credential read to the end of the python call. The caller's trace state comes back after.
+xtrace_was_on=0
+case "$-" in *x*) xtrace_was_on=1 ;; esac
+{ set +x; } 2>/dev/null
+for name in ACHILLES_BACKUP_S3_ACCESS_KEY_ID ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY; do
+  [ -n "$(env_get "$name")" ] \
+    || stg_die "$name is unset in $STG_ENV_FILE: the S3 object backup needs all five ACHILLES_BACKUP_S3_* variables"
+done
+if [ "$mode" = copy ]; then
+  for name in ACHILLES_S3_ACCESS_KEY_ID ACHILLES_S3_SECRET_ACCESS_KEY; do
+    [ -n "$(env_get "$name")" ] || stg_die "$name is unset in $STG_ENV_FILE; the source bucket is read with it"
+  done
+fi
+
 set +e
 OB_MODE="$mode" OB_TMP="$tmpdir" OB_DUMPS="$dump_count" OB_SRC_CA="$src_ca" \
+  OB_ALLOW_EMPTY="$allow_empty" \
   OB_SRC_ENDPOINT="$src_endpoint" OB_SRC_BUCKET="$(env_get ACHILLES_S3_BUCKET)" \
   OB_SRC_REGION="$(env_get ACHILLES_S3_REGION)" OB_SRC_KEY_ID="$(env_get ACHILLES_S3_ACCESS_KEY_ID)" \
   OB_SRC_SECRET="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)" \
@@ -110,6 +141,7 @@ import xml.etree.ElementTree as ET
 
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 PREFIXES = ("blobs/", "egress/")
+ALLOW_EMPTY = {p + "/" for p in os.environ.get("OB_ALLOW_EMPTY", "").split()}
 TRASH = "trash/"
 RETAIN_DAYS = 15
 TODAY = datetime.datetime.now(datetime.timezone.utc).date()
@@ -313,13 +345,20 @@ def run_copy(src, dst):
         return counts
 
     # An empty source prefix under a non-empty copy means a wrong bucket or a lost listing: the copy
-    # keeps its objects, and the run fails so the operator sees it.
+    # keeps its objects, and the run fails so the operator sees it. --allow-empty-prefix lets one run
+    # move that prefix to trash, for a source the operator has checked on purpose.
     blocked = set()
     for prefix in PREFIXES:
-        if not any(k.startswith(prefix) for k in src_keys) and any(k.startswith(prefix) for k in dst_keys):
-            blocked.add(prefix)
-            counts["failed"] += 1
-            log(f"source has no keys under {prefix} while the copy has some: nothing under {prefix} was moved")
+        if any(k.startswith(prefix) for k in src_keys):
+            continue
+        if not any(k.startswith(prefix) for k in dst_keys):
+            continue
+        if prefix in ALLOW_EMPTY:
+            log(f"source has no keys under {prefix}: allowed for this run, the copy's {prefix} objects go to trash")
+            continue
+        blocked.add(prefix)
+        counts["failed"] += 1
+        log(f"source has no keys under {prefix} while the copy has some: nothing under {prefix} was moved")
 
     spool = os.path.join(TMP, "spool.bin")
     for key in sorted(src_keys):
@@ -427,5 +466,6 @@ def main():
 sys.exit(main())
 PYEOF
 rc=$?
+[ "$xtrace_was_on" -eq 0 ] || set -x
 set -e
 [ "$rc" -eq 0 ] || exit "$rc"

@@ -137,6 +137,24 @@ write_object_status() {
   stg_state_set last-object-backup "$(printf 'time=%s\nresult=%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1")"
 }
 
+# Runs object-backup.sh under a time cap. ACHILLES_BACKUP_OBJECT_TIMEOUT in staging.env (default 6h)
+# takes a number with an optional s, m, h or d, as timeout(1) does. A stopped copy keeps what it moved:
+# each object lands whole or not at all, and the next daily run skips what is already there.
+run_object_copy() {
+  local cap rc=0
+  cap="$(env_get ACHILLES_BACKUP_OBJECT_TIMEOUT)"
+  cap="${cap:-6h}"
+  if ! [[ "$cap" =~ ^[0-9]+[smhd]?$ ]]; then
+    stg_log "ACHILLES_BACKUP_OBJECT_TIMEOUT must be a number of seconds, or a number followed by s, m, h or d"
+    return 1
+  fi
+  timeout --kill-after=60 "$cap" "$(dirname "$0")/object-backup.sh" || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    stg_log "object backup stopped at its time cap ($cap); the copy keeps what it moved and the next daily run continues"
+  fi
+  return "$rc"
+}
+
 mode="backup"
 test_dump=""
 if [ "${1:-}" = "--test-only" ]; then
@@ -170,12 +188,27 @@ if ! stg_pg_dump "$dump_file" </dev/null; then
   stg_die "pg_dump failed"
 fi
 
-# Copies blobs/ and egress/ to the second bucket right after the dump, when ACHILLES_BACKUP_S3_* is
-# set (docs/staging.md, "Backups and the restore test"). A failed copy does not skip the PostgreSQL
-# restore test; the run fails at the end instead.
+# The restore test and the prune stay under the staging lock: the test uses one fixed container name,
+# and deploy.sh must not run beside it.
+restore_failed=0
+if ! run_restore_test "$dump_file"; then
+  restore_failed=1
+  write_status "$dump_file" "fail-restore-test"
+  stg_log "restore test failed for $dump_file"
+else
+  write_status "$dump_file" "ok" "$RESTORE_ROW_COUNTS"
+  prune_retention "$dump_file"
+  stg_log "backup and restore test passed: $dump_file"
+fi
+
+# The object copy (W4-11, docs/staging.md, "Backups and the restore test") runs with the lock released.
+# The first run can take hours, and deploy.sh waits on this lock for at most
+# ACHILLES_STAGING_LOCK_WAIT_SECONDS (default 3600). The copy does not depend on the dump, so it also
+# runs after a failed restore test, as it did before the lock was released.
+exec 9>&-
 object_failed=0
 if stg_object_backup_enabled; then
-  if "$(dirname "$0")/object-backup.sh"; then
+  if run_object_copy; then
     write_object_status "ok"
   else
     object_failed=1
@@ -183,14 +216,9 @@ if stg_object_backup_enabled; then
   fi
 fi
 
-if ! run_restore_test "$dump_file"; then
-  write_status "$dump_file" "fail-restore-test"
+if [ "$restore_failed" -eq 1 ]; then
   stg_die "restore test failed for $dump_file"
 fi
-
-write_status "$dump_file" "ok" "$RESTORE_ROW_COUNTS"
-prune_retention "$dump_file"
-stg_log "backup and restore test passed: $dump_file"
 if [ "$object_failed" -eq 1 ]; then
   stg_die "object backup failed; the PostgreSQL backup above passed (see last-object-backup)"
 fi
