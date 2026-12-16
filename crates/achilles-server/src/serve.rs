@@ -494,7 +494,10 @@ pub(crate) fn server_capabilities(
 /// Registers every aggregate outbox handler for the server's dispatcher.
 fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
     let router = achilles_message::register_outbox_handlers(OutboxRouter::new())?;
-    achilles_meetings::register_outbox_handlers(router)
+    let router = achilles_meetings::register_outbox_handlers(router)?;
+    router.register(Arc::new(
+        achilles_workspace::share_links::ShareLinkOutboxHandler,
+    ))
 }
 
 #[cfg(test)]
@@ -503,10 +506,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn outbox_router_registers_conversation_and_meeting_handlers() {
+    fn outbox_router_registers_conversation_meeting_and_share_link_handlers() {
         let router = build_outbox_router().unwrap();
         assert!(router.handler("conversation").is_some());
         assert!(router.handler("meeting").is_some());
+        assert!(router.handler("workspace_share_link").is_some());
     }
 
     #[test]
