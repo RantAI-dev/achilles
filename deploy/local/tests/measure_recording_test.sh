@@ -2088,14 +2088,15 @@ EOF
 
 # Runs the script under bash -x in a clean environment. NAME=value operands before `--` are its
 # environment; the rest are its arguments. stdout and stderr go to separate files, because the trace is
-# on stderr. The exit code goes to XT_RC.
+# on stderr. The exit code goes to XT_RC. stdin is /dev/null: the curl stub reads its stdin, and an
+# inherited pipe that stays open would block it until the timeout.
 xtrace_run() {
   local env_args=()
   while [ "$1" != -- ]; do env_args+=("$1"); shift; done
   shift
   : >"$XT_GENERATED"
   env -i PATH="$XT_FB:/usr/bin:/bin" HOME="$TMPDIR_TEST" XT_GENERATED="$XT_GENERATED" "${env_args[@]}" \
-    timeout 120 bash -x "$SCRIPT" "$@" >"$XT_OUT" 2>"$XT_ERR"
+    timeout 120 bash -x "$SCRIPT" "$@" </dev/null >"$XT_OUT" 2>"$XT_ERR"
   echo $? >"$XT_RC"
 }
 
