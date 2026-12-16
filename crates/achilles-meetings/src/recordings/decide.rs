@@ -192,6 +192,18 @@ pub(crate) fn decide(
             } else {
                 None
             };
+            // A meeting that is no longer live gets no new start. The row ends the way a starting
+            // row does when its meeting is gone.
+            if !meeting_is_live_in_room {
+                return Action {
+                    bind_egress_id,
+                    recorder_left: recorder_clear_only(row, obs),
+                    status: StatusAction::ToStopping {
+                        reason: RecordingEndReason::MeetingEnded,
+                    },
+                    stop_egress_id: None,
+                };
+            }
             return Action {
                 bind_egress_id,
                 status: StatusAction::StartFailed,
