@@ -523,6 +523,13 @@ input[type='number']::-webkit-outer-spin-button {
     bottom: calc(var(--composer-height, 0px) + max(env(safe-area-inset-bottom), 12px) + 80px);
   }
 
+  /* A page with a floating button of its own (New chat, Compose) keeps the toast above it: the toast
+     is as wide as the screen, and the button is what the reader is most likely to tap next. The
+     button is 44px tall and sits just above the tab bar, so the toast moves up by that much plus a gap. */
+  body:has([data-phone-tabbar]):has([data-phone-fab]) [data-sonner-toaster][data-y-position='top'][data-x-position] {
+    bottom: calc(var(--composer-height, 0px) + max(env(safe-area-inset-bottom), 12px) + 80px + 44px);
+  }
+
   [data-sonner-toaster] [data-sonner-toast][data-y-position='top'] {
     top: auto;
     bottom: 0;

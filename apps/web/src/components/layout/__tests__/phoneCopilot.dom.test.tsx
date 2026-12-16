@@ -173,6 +173,20 @@ describe('phone Copilot and Search', () => {
     await waitFor(() => expect(document.activeElement === search).toBe(true));
   });
 
+  it('closes the chat search on browser back, and stays in Chat', async () => {
+    setPhone(true);
+    mountShell('/chat');
+    fireEvent.click(await screen.findByRole('button', { name: 'Search chats' }, { timeout: 4000 }));
+    await screen.findByRole('button', { name: 'Cancel' });
+    // The search's own history entry is added after the first effects.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    act(() => window.history.back());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' }) === null).toBe(true));
+    expect(app.activeModule).toBe('chat');
+  });
+
   it('searches mail without access to the app-wide search', () => {
     setPhone(true);
     const modules = MODULES.filter((id) => id !== 'search');

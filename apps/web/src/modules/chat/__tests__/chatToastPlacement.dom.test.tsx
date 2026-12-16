@@ -44,4 +44,13 @@ describe('toast placement', () => {
     await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
     expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull();
   });
+
+  // A toast spans the screen at the bottom, where New chat and Compose float: it moves up while one is on the page.
+  it('on small screens a toast clears the floating New chat and Compose buttons', () => {
+    const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
+    expect(css).toContain('body:has([data-phone-tabbar]):has([data-phone-fab]) [data-sonner-toaster]');
+    for (const file of ['../ChatSidebarSection.tsx', '../../mail/MailModule.tsx']) {
+      expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toContain('data-phone-fab=""');
+    }
+  });
 });
