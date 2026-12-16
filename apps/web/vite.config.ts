@@ -52,6 +52,8 @@ function demoBoundary(includeDemo: boolean): Plugin {
     // `@/` mirrors the tsconfig path so components added by the shadcn CLI resolve.
     resolve: { alias: { '@': path.join(root, 'src') } },
     server: {
+      // Egress runs in Docker and fetches the recording template from the host, which sends this Host header.
+      allowedHosts: ['host.docker.internal'],
       proxy: {
         '/v1': {
           target: 'http://localhost:8080',
