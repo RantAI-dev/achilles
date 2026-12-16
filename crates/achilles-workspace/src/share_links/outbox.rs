@@ -1,28 +1,101 @@
-//! The `share_link.revoked` aggregate handler (W4-2b, PR C, decision 10): an `aggregate` outbox row
-//! reaches `user:{id}` for every user with a use row for the link, and no one else. It is
+//! The `share_link.revoked` outbox row and its aggregate handler (W4-2b, PR C, decision 10). An
+//! `aggregate` row reaches `user:{id}` for every user with a use row for the link, and no one else.
+//! The row carries the link id, the asset id and the reason, never the token. The handler is
 //! registered in `achilles-server` next to the message and meetings handlers.
 
 use achilles_db::BoxFuture;
-use achilles_db::outbox::{ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxError};
+use achilles_db::outbox::{
+    ClaimedOutboxRow, Delivery, DeliveryMode, NewOutboxEvent, OutboxAggregateHandler, OutboxError,
+    insert_outbox_event,
+};
+use serde_json::json;
 use sqlx::PgConnection;
+use uuid::Uuid;
 
-/// Routes the `workspace_share_link` aggregate rows.
+use crate::error::WorkspaceError;
+
+/// The event type the clients listen for.
+pub(super) const REVOKED_EVENT: &str = "share_link.revoked";
+/// The aggregate type the handler routes by.
+const AGGREGATE_TYPE: &str = "workspace_share_link";
+
+/// A revoke: the link is gone for everyone.
+pub(super) const REASON_REVOKED: &str = "revoked";
+/// A change that lowered the role: open tabs must reload their access.
+pub(super) const REASON_ROLE_LOWERED: &str = "role_lowered";
+/// A change that moved the expiry earlier, or gave a link without one an expiry.
+pub(super) const REASON_EXPIRY_SHORTENED: &str = "expiry_shortened";
+
+/// Writes one `share_link.revoked` row on `conn`, the caller's transaction. The caller wakes the
+/// dispatcher after its commit.
+pub(super) async fn write_revoked(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    asset_id: Uuid,
+    link_id: Uuid,
+    reason: &'static str,
+) -> Result<(), WorkspaceError> {
+    insert_outbox_event(
+        conn,
+        &NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: Some(org_id),
+            event_type: REVOKED_EVENT.to_owned(),
+            aggregate_type: AGGREGATE_TYPE.to_owned(),
+            aggregate_id: link_id,
+            delivery_mode: DeliveryMode::Aggregate,
+            target: None,
+            payload: json!({
+                "shareLinkId": link_id,
+                "assetId": asset_id,
+                "reason": reason,
+            }),
+        },
+    )
+    .await
+    .map_err(|err| match err {
+        OutboxError::Db(db) => WorkspaceError::Database(db),
+        other => WorkspaceError::Database(sqlx::Error::Protocol(other.to_string())),
+    })
+}
+
+/// Routes the `workspace_share_link` aggregate rows to the users who opened the link.
 pub struct ShareLinkOutboxHandler;
 
 impl OutboxAggregateHandler for ShareLinkOutboxHandler {
     fn aggregate_type(&self) -> &'static str {
-        "workspace_share_link"
+        AGGREGATE_TYPE
     }
 
     fn deliveries<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
-        _row: &'a ClaimedOutboxRow,
+        conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
     ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
-        Box::pin(async {
-            Err(OutboxError::Handler(
-                "share link deliveries are not implemented yet".to_owned(),
-            ))
-        })
+        Box::pin(async move { recipients(conn, row).await })
     }
+}
+
+/// One delivery per user with a use row for the link, in the row's org, each carrying the payload.
+async fn recipients(
+    conn: &mut PgConnection,
+    row: &ClaimedOutboxRow,
+) -> Result<Vec<Delivery>, OutboxError> {
+    let org_id = row.org_id.ok_or(OutboxError::InvalidEvent(
+        "a share link event names its organization",
+    ))?;
+    let users: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM workspace_share_link_uses WHERE link_id = $1 ORDER BY user_id",
+    )
+    .bind(row.aggregate_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(users
+        .into_iter()
+        .map(|user_id| Delivery {
+            org_id,
+            user_id,
+            data: row.payload.clone(),
+        })
+        .collect())
 }

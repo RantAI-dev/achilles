@@ -1,15 +1,18 @@
 //! Share links on one asset (W4-2b, PR C): a token that signed-in members of the org open at
 //! `/share/:token`. A link gives a role; it never writes a grant or a tuple.
 //!
-//! Contract only: the bodies return an error until the implementation lands. The access check
-//! (`access.rs`) decides whether a link opens; the `share_link.revoked` handler (`outbox.rs`) names
-//! the users a revoke reaches.
+//! The access check (`access.rs`) decides whether a link opens; the `share_link.revoked` handler
+//! (`outbox.rs`) names the users a revoke reaches. The creator's standing (`standing.rs`) and the
+//! `expiresAt` rule (`expiry.rs`) are shared by create, change and open.
 
 pub mod access;
 mod create;
+mod expiry;
 mod list;
 mod outbox;
+mod read;
 mod revoke;
+mod standing;
 mod update;
 
 use uuid::Uuid;
@@ -18,7 +21,13 @@ pub use access::{LinkAccess, OpenedShareLink, link_access, link_access_by_id};
 pub use outbox::ShareLinkOutboxHandler;
 
 use crate::assets::grants::AssetRole;
-use crate::error::WorkspaceError;
+
+/// Most live links one asset may have. A link is live while it is neither revoked nor expired.
+pub(crate) const MAX_LIVE_LINKS: i64 = 20;
+
+/// The `conflict` message of the live-link cap.
+pub(crate) const LIVE_LINKS_FULL: &str =
+    "The asset already has 20 live share links. Revoke one or let one expire first.";
 
 /// Who may open a link: members of the org, or members and registered guests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,12 +115,4 @@ pub struct UpdateShareLink {
 pub struct ShareLinkList {
     pub data: Vec<ShareLink>,
     pub next_cursor: Option<String>,
-}
-
-/// The error every stub returns. No test accepts it as an outcome, so a stub fails each test on
-/// its first assertion.
-pub(crate) fn not_yet() -> WorkspaceError {
-    WorkspaceError::Database(sqlx::Error::Protocol(
-        "share links are not implemented yet".to_owned(),
-    ))
 }

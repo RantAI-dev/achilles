@@ -106,7 +106,7 @@ impl AssetAccessRole {
         }
     }
 
-    const fn rank(self) -> u8 {
+    pub(crate) const fn rank(self) -> u8 {
         match self {
             Self::Viewer => 0,
             Self::Commenter => 1,
@@ -291,6 +291,19 @@ pub(crate) async fn is_starred(
     .fetch_one(&mut *conn)
     .await?;
     Ok(starred)
+}
+
+/// Builds one asset's view for `subject`, another person than the request's caller, with the
+/// request's permission service and hooks. The creator re-check of a share link (W4-2b, decision 9)
+/// asks what the link's creator may do now, so the grants, Space listings and principals are theirs.
+pub(crate) async fn load_view_as(
+    conn: &mut PgConnection,
+    ctx: &WorkspaceContext<'_>,
+    subject: &crate::caller::WorkspaceCaller,
+    row: &AssetRow,
+) -> Result<AssetView, WorkspaceError> {
+    let as_subject = WorkspaceContext::new(subject, ctx.perm, ctx.hooks);
+    load_view(conn, &as_subject, row).await
 }
 
 /// Builds one asset's view inside the caller's transaction, before commit: the request
