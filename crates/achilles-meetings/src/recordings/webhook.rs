@@ -105,7 +105,7 @@ pub(crate) async fn handle_egress_event(
         && job.finished_file().is_some()
         && locked.row.storage_key == requested_key
         && locked.row.egress_id.as_deref() != Some(egress_id)
-        && abandoned_start(&locked.row)
+        && (abandoned_start(&locked.row) || retry_pending_after_failed_first(&locked.row))
     {
         sqlx::query(
             "INSERT INTO meeting_recording_orphan_keys (storage_key) \
@@ -137,6 +137,17 @@ fn abandoned_start(row: &super::transitions::RecordingRow) -> bool {
                 | super::types::RecordingEndReason::StartFailed
         )
     )
+}
+
+/// Whether the row is still starting on a first job that failed, and its retry is claimed but not
+/// answered. The retry's own job may be the unnamed one: a late answer can bind it, or leave it
+/// unnamed. The bound job must still be the failed one, so a retry already bound to a new job
+/// does not match.
+fn retry_pending_after_failed_first(row: &super::transitions::RecordingRow) -> bool {
+    row.status == super::types::RecordingStatus::Starting
+        && row.start_retry_started_at_ms.is_some()
+        && row.start_failed_egress_id.is_some()
+        && row.start_failed_egress_id == row.egress_id
 }
 
 /// Applies a recorder `participant_joined` event: clears `recorder_left_at` on the active row that

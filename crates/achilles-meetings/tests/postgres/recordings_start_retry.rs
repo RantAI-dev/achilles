@@ -733,3 +733,115 @@ async fn a_first_start_failure_after_the_meeting_ended_ends_start_failed_in_one_
 
     db.finish().await;
 }
+
+/// The `egress_ended` webhook of a job nothing names yet, with a finished file under `key`.
+fn late_ended_with_file(room: &str, key: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "id": "evt_late_file",
+        "event": "egress_ended",
+        "egressInfo": {
+            "egressId": "EG_late",
+            "roomName": room,
+            "status": "EGRESS_COMPLETE",
+            "roomComposite": { "fileOutputs": [{ "filepath": key }] },
+            "fileResults": [{
+                "filename": key,
+                "location": "https://s3.local/late.mp4",
+                "size": 2048,
+                "duration": "1000000000"
+            }]
+        }
+    }))
+    .unwrap()
+}
+
+async fn orphan_keys_for(pool: &sqlx::PgPool, key: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM meeting_recording_orphan_keys WHERE storage_key = $1")
+        .bind(key)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_late_file_from_the_retry_while_the_row_is_still_starting_becomes_an_orphan_key() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    let key = storage_key_of(fix.org_id, rec);
+    fake.take_calls();
+
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    // The retry's start times out. Its job exists, but the timeout is not recorded yet.
+    let mut gate = fake.push_start_gate();
+    fake.push_start_answer(Err(MediaError::Timeout));
+    let pass_deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    let pass = tokio::spawn(async move { reconcile_once(&pass_deps).await });
+    gate.wait_entered().await;
+
+    // The retry's job finishes with a file while the row is still starting on the failed first job.
+    apply_livekit_webhook_event(&db.pool, &late_ended_with_file(&fix.room_name, &key))
+        .await
+        .unwrap();
+    gate.release();
+    pass.await.unwrap().unwrap();
+
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (
+            RecordingStatus::Stopping,
+            Some(RecordingEndReason::StartTimeout)
+        )
+    );
+    assert_eq!(orphan_keys_for(&db.pool, &key).await, 1);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_file_from_an_unnamed_job_while_the_first_start_is_still_live_is_not_orphaned() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    let key = storage_key_of(fix.org_id, rec);
+
+    // The first job has not failed, so no retry is claimed and the row may still bind this job.
+    apply_livekit_webhook_event(&db.pool, &late_ended_with_file(&fix.room_name, &key))
+        .await
+        .unwrap();
+
+    assert_eq!(orphan_keys_for(&db.pool, &key).await, 0);
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (RecordingStatus::Starting, None)
+    );
+
+    db.finish().await;
+}
