@@ -11,6 +11,7 @@ pub mod error;
 pub mod hooks;
 pub mod lists;
 pub mod settings;
+pub mod share_links;
 pub mod spaces;
 pub mod team_space;
 pub mod tuples;
