@@ -45,7 +45,11 @@ export const VoiceRecordingBar: React.FC<{ recorder: VoiceRecorder; phase: Voice
             type="button"
             aria-label="Stop and listen"
             title="Stop and listen"
-            onClick={() => void recorder.review()}
+            onClick={(e) => {
+              // The button leaves with the recording; focus goes on to the player that takes its place.
+              const form = e.currentTarget.closest('form');
+              void recorder.review().then(() => form?.querySelector<HTMLElement>('[data-voice-play]')?.focus());
+            }}
             className={cn(ICON, 'relative after:absolute after:-inset-1')}
           >
             <span className="size-3.5 rounded-[4px] bg-badge" />
@@ -101,6 +105,7 @@ const VoiceReview: React.FC<{ recorder: VoiceRecorder }> = ({ recorder }) => {
       <button
         type="button"
         aria-label={playing ? 'Pause' : 'Play'}
+        data-voice-play
         onClick={() => {
           const audio = audioRef.current;
           if (playing) audio?.pause();

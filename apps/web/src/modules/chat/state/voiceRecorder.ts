@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { toast } from 'sonner';
 import { voiceFilename } from '../../../lib/voiceMessage';
 import { fitPeaks } from './voicePeaks';
 import { stopVoice } from './voicePlayer';
@@ -247,7 +248,15 @@ export class VoiceRecorder {
 /** One recorder for one composer; leaving `scope` (the room or the thread) drops the recording. */
 export function useVoiceRecorder(scope: string): VoiceRecorder {
   const [recorder] = useState(() => new VoiceRecorder());
-  useEffect(() => () => recorder.cancel(), [recorder, scope]);
+  useEffect(
+    () => () => {
+      // Leaving drops what was said, so say so, as every other way of deleting it does.
+      const kept = recorder.phase === 'locked' || recorder.phase === 'review';
+      recorder.cancel();
+      if (kept) toast('Recording deleted', { duration: 1800 });
+    },
+    [recorder, scope]
+  );
   return recorder;
 }
 

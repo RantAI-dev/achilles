@@ -5,7 +5,15 @@ import { AccessProvider } from '../../../api/AccessProvider';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { Toaster } from 'sonner';
+import { ApiError } from '../../../api/errors';
+import { chatKeys } from '../../../api/queries/chatKeys';
+import type { WsTransport } from '../../../api/ws';
 import { Composer } from '../Composer';
+import { createChatSync } from '../state/chatSync';
+import { chatNav, resetChatNav } from '../state/chatNav';
+import type { MessageLog } from '../state/messageLog';
+import { asPhone } from './asPhone';
 import { OutgoingVoices } from '../OutgoingVoiceBubble';
 import { useVoiceOutbox } from '../state/voiceOutbox';
 
@@ -91,6 +99,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  act(() => resetChatNav());
   resetAllStores();
   globalThis.MediaRecorder = before.recorder;
   setDevices(before.devices);
@@ -223,5 +232,129 @@ describe('recording a voice message', () => {
     await waitFor(() => expect(track.live).toBe(false));
     expect(mic()).toBeTruthy();
     expect(sends).toEqual([]);
+  });
+});
+
+describe('a recording and the pages over its room on a phone', () => {
+  let restore = () => {};
+  beforeEach(() => {
+    restore = asPhone();
+  });
+  afterEach(() => restore());
+
+  it.each([
+    ['the details', () => chatNav.setGroupInfoOpen(true)],
+    ['the pinned messages', () => chatNav.setPinsOpen(true)],
+    ['a thread', () => chatNav.setOpenThread('r1')],
+  ])('stops into review, keeping the take, when %s cover the room', async (_, cover) => {
+    mount();
+    fireEvent.click(mic(), { detail: 0 });
+    await screen.findByRole('button', { name: 'Stop and listen' });
+    act(() => cover());
+    await screen.findByRole('group', { name: 'Voice message, not sent yet' });
+    expect(track.live).toBe(false);
+    expect(sends).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Send voice message' }));
+    await waitFor(() => expect(sends).toHaveLength(1));
+  });
+
+  it('leaves a recording alone when nothing covers the room', async () => {
+    mount();
+    fireEvent.click(mic(), { detail: 0 });
+    await screen.findByRole('button', { name: 'Stop and listen' });
+    await wait(50);
+    expect(track.live).toBe(true);
+  });
+});
+
+describe('where focus goes when the recording controls leave', () => {
+  it('moves to the microphone after Delete recording', async () => {
+    mount();
+    fireEvent.click(mic(), { detail: 0 });
+    const trash = await screen.findByRole('button', { name: 'Delete recording' });
+    trash.focus();
+    fireEvent.click(trash);
+    expect(document.activeElement).toBe(mic());
+  });
+
+  it('moves to the player after Stop and listen', async () => {
+    mount();
+    fireEvent.click(mic(), { detail: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop and listen' }));
+    await screen.findByRole('group', { name: 'Voice message, not sent yet' });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Play' })));
+  });
+});
+
+describe('leaving the room with a take', () => {
+  it('says "Recording deleted", as every other way of deleting it does', async () => {
+    const { open } = mount();
+    render(<Toaster />);
+    fireEvent.click(mic(), { detail: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop and listen' }));
+    await screen.findByRole('group', { name: 'Voice message, not sent yet' });
+    open('c2');
+    expect(await screen.findByText('Recording deleted')).toBeTruthy();
+  });
+});
+
+describe('a voice reply in a thread', () => {
+  const ws: WsTransport = {
+    connect() {},
+    disconnect() {},
+    send() {},
+    onFrame: () => () => {},
+    onResync: () => () => {},
+    state: () => 'idle',
+  };
+
+  it('goes through the real send, and a refusal leaves one Try again that sends it once', async () => {
+    const qc = new QueryClient();
+    const posts: unknown[] = [];
+    let answer: 'refuse' | 'accept' = 'refuse';
+    const chat: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        // Only the sends count; the catch-up read after a send is not part of this story.
+        if (req.method !== 'POST') throw new ApiError({ status: 404, code: 'not_found', message: 'unused' });
+        posts.push(req.body);
+        if (answer === 'refuse') throw new ApiError({ status: 403, code: 'permission_denied', message: 'no' });
+        return {
+          id: 'm-1', conversationId: 'c1', seq: 1, senderId: 'me', kind: 'text', body: '',
+          attachments: [{ blobId: 'v-1', filename: 'Voice message 0.01.m4a', contentType: 'audio/mp4', sizeBytes: 1 }],
+          createdAt: '2026-12-04T08:30:00.000Z', threadRootId: 'r1', replyCount: 0, lastReplyAt: null, reactions: [],
+          pinnedAt: null, pinnedBy: null, mentionUserIds: [], hasMentionAll: false, buzzedAt: null, rev: 0,
+        } as unknown as T;
+      },
+    };
+    const sync = createChatSync({ transport: chat, ws, queryClient: qc, epoch: 0, selfUserId: 'me', retryDelaysMs: [] });
+    const scope = 'c1:thread:r1';
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+            <Outbox scope={scope} />
+            <Composer
+              conversation={{ id: 'c1', kind: 'channel', name: 'Room' } as never}
+              threadRootId="r1"
+              onSend={(body, ids, _mentions, reply) => sync.send('c1', body, ids, 'r1', undefined, reply)}
+            />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    fireEvent.click(mic(), { detail: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Send voice message' }));
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    const log = () => qc.getQueryData<MessageLog>(chatKeys.messages(0, 'c1'));
+    expect(posts).toEqual([{ body: '', attachmentIds: ['v-1'], threadRootId: 'r1' }]);
+    // The room's timeline holds no failed copy with a Retry of its own.
+    expect(log()?.pending).toEqual([]);
+
+    answer = 'accept';
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByTestId('outgoing-voice')).toBeNull());
+    expect(posts).toHaveLength(2);
+    expect(log()?.pending).toEqual([]);
+    expect(log()?.messages).toHaveLength(1);
   });
 });
