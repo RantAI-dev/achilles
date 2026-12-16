@@ -25,9 +25,6 @@ const DELETE_PINS_SQL: &str = "DELETE FROM crdt_snapshot_blob_pins \
 
 const DELETE_SNAPSHOTS_SQL: &str = "DELETE FROM crdt_snapshots WHERE org_id = $1 AND asset_id = $2";
 
-const BLOB_PINNED_SQL: &str =
-    "SELECT EXISTS (SELECT 1 FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2)";
-
 /// The CRDT share of the org storage quota: snapshot bytes plus the distinct pinned blob bytes.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CrdtQuotaContributor;
@@ -80,8 +77,8 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
 }
 
 /// The order matters. The head goes first, so its updates cascade and the snapshot pointer no
-/// longer blocks the snapshot delete. The pins go before the snapshots, and their blobs are then
-/// checked against what the org still pins.
+/// longer blocks the snapshot delete. The pins go before the snapshots, so their blob ids come
+/// back for `blob.reclaim`.
 async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(DELETE_HEAD_SQL)
         .bind(org_id)
@@ -99,16 +96,12 @@ async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<
         .execute(&mut *conn)
         .await?;
 
-    let candidates: BTreeSet<Uuid> = pinned.into_iter().collect();
-    for blob_id in candidates {
-        let still_pinned: bool = sqlx::query_scalar(BLOB_PINNED_SQL)
-            .bind(org_id)
-            .bind(blob_id)
-            .fetch_one(&mut *conn)
-            .await?;
-        if !still_pinned {
-            achilles_blobs::schedule_blob_reclaim(&mut *conn, org_id, blob_id).await?;
-        }
+    // Every removed pin gets a job, even if another snapshot still pins the blob: under READ
+    // COMMITTED two concurrent purges would each still see the other's pin and neither would
+    // schedule one. The job keeps a blob that is still referenced (the pin FK raises 23503).
+    let removed: BTreeSet<Uuid> = pinned.into_iter().collect();
+    for blob_id in removed {
+        achilles_blobs::schedule_blob_reclaim(&mut *conn, org_id, blob_id).await?;
     }
     Ok(())
 }
