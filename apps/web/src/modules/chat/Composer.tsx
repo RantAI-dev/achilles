@@ -9,6 +9,7 @@ import { NewPollDialog } from './NewPollDialog';
 import { formatFileSize } from './chatHelpers';
 import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
+import { COMPOSER_TEXT, ComposerMentionMirror, useComposerMentionMirror } from './ComposerMentionMirror';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
 import { ReactionPicker } from './ReactionPicker';
 import { isEnterToSend } from '../../lib/enterToSend';
@@ -122,6 +123,8 @@ export const Composer: React.FC<ComposerProps> = ({
     () => findMentionTrigger(draft, caretPos ?? draft.length),
     [draft, caretPos]
   );
+
+  const mirror = useComposerMentionMirror(draft, pickedMentions, pickedAll && canMentionAll, pickedGroups);
 
   // Groups are fetched only once an `@` is open, and never for guests, who cannot list them.
   const mentionGroups = useMentionGroups(!isGuest && mentionTrigger !== null);
@@ -439,6 +442,8 @@ export const Composer: React.FC<ComposerProps> = ({
 
             <div className="flex items-end gap-1 pl-2">
               {/* 16 px on phones: iOS zooms the page into any smaller field. */}
+              <div className="relative min-w-0 flex-1">
+              {mirror.ranges.length > 0 && <ComposerMentionMirror ref={mirror.ref} text={draft} ranges={mirror.ranges} />}
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -453,8 +458,13 @@ export const Composer: React.FC<ComposerProps> = ({
                 aria-activedescendant={
                   pickerOpen && clampedActive >= 0 ? `${listboxId}-opt-${clampedActive}` : undefined
                 }
-                className="block h-8 max-md:h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-sm leading-5 max-md:text-base max-md:leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none"
+                onScroll={mirror.onScroll}
+                className={`relative block h-8 max-md:h-9 w-full resize-none bg-transparent focus:outline-none placeholder:text-muted-foreground ${COMPOSER_TEXT} ${
+                  // The mirror behind draws the letters; the textarea keeps the caret and selection.
+                  mirror.ranges.length > 0 ? 'text-transparent caret-foreground' : 'text-foreground'
+                }`}
               />
+              </div>
               <ReactionPicker
                 align="end"
                 onSelect={insertEmoji}
