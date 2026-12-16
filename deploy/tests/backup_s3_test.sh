@@ -695,12 +695,223 @@ aborts = []
 bucket._mp_abort = lambda key, upload_id: aborts.append(upload_id)
 try:
     bucket._put_multipart("blobs/o/a", sys.argv[2], 12 * 1024 ** 2, [])
-except OSError:
-    pass
+except ns["Fail"] as exc:
+    if exc.phase != "dst-mp-part":
+        raise SystemExit(f"the local error was reported as phase {exc.phase}")
 else:
     raise SystemExit("the failed part did not raise")
 if aborts != ["UP1"]:
     raise SystemExit(f"the upload was not aborted: {aborts}")
+PYEOF
+teardown
+
+setup "a part is streamed to disk in reads of at most 1 MiB, and the parts add up to the object"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+big 12582912 >"$T/part-src.bin"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" "$T/part-src.bin" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "parts are not streamed: $(tail -n 3 "$T/out")"
+import sys
+real_open = open
+reads = []
+
+
+class Spy:
+    def __init__(self, fh):
+        self.fh = fh
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fh.close()
+
+    def read(self, size=-1):
+        reads.append(size)
+        return self.fh.read(size)
+
+
+def spy_open(path, mode="r", *args, **kwargs):
+    fh = real_open(path, mode, *args, **kwargs)
+    return Spy(fh) if path == sys.argv[2] else fh
+
+
+ns = {}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+ns["open"] = spy_open
+ns["MULTIPART_PART_SIZE"] = 5 * 1024 ** 2
+bucket = ns["Bucket"]("DST")
+sent = []
+
+
+def request(method, key=None, query=None, payload=None, out=None, upload=None, extra=(), phase="request"):
+    if phase == "dst-mp-part":
+        with real_open(upload, "rb") as fh:
+            sent.append(fh.read())
+    return 200, {"etag": '"e%d"' % len(sent)}, bucket.empty
+
+
+bucket.request = request
+bucket._mp_create = lambda key, extra, phase: "UP1"
+bucket._mp_complete = lambda key, upload_id, parts, phase: None
+bucket._mp_abort = lambda key, upload_id: None
+bucket._put_multipart("blobs/o/big", sys.argv[2], 12582912, [])
+with real_open(sys.argv[2], "rb") as fh:
+    source = fh.read()
+if [len(part) for part in sent] != [5 * 1024 ** 2, 5 * 1024 ** 2, 2 * 1024 ** 2]:
+    raise SystemExit(f"the parts are {[len(part) for part in sent]} bytes")
+if b"".join(sent) != source:
+    raise SystemExit("the parts do not add up to the object")
+if not reads or max(reads) > 1024 ** 2:
+    raise SystemExit(f"a read asked for {max(reads) if reads else 0} bytes")
+PYEOF
+teardown
+
+setup "the spool free-space check counts the part as well as the object"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" "$T" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "the free-space check ignores the part: $(tail -n 3 "$T/out")"
+import sys, types
+MiB = 1024 ** 2
+ns = {}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+ns["MULTIPART_THRESHOLD"] = 8 * MiB
+ns["MULTIPART_PART_SIZE"] = 5 * MiB
+size = 12 * MiB
+free = {"bytes": size + 5 * MiB - 1}
+ns["shutil"] = types.SimpleNamespace(disk_usage=lambda path: types.SimpleNamespace(free=free["bytes"]))
+
+
+class Src:
+    fetched = 0
+
+    def get_to(self, key, path):
+        self.fetched += 1
+        with open(path, "wb") as fh:
+            fh.truncate(size)
+        return {}
+
+
+class Dst:
+    def copy_within(self, *args, **kwargs):
+        raise SystemExit("a trash copy was made")
+
+    def put_file(self, key, path, content_type, content_disposition):
+        pass
+
+    def head_size(self, key):
+        return size
+
+
+src = Src()
+spool = sys.argv[2] + "/spool.bin"
+try:
+    ns["copy_one"](src, Dst(), "blobs/o/big", size, None, spool)
+except ns["Fail"] as exc:
+    if exc.phase != "spool":
+        raise SystemExit(f"a short spool was reported as phase {exc.phase}")
+else:
+    raise SystemExit("a spool with no room for the part was accepted")
+if src.fetched:
+    raise SystemExit("the object was downloaded before the space check failed")
+free["bytes"] = size + 5 * MiB
+ns["copy_one"](src, Dst(), "blobs/o/big", size, None, spool)
+if src.fetched != 1:
+    raise SystemExit("a spool with room for the object and its part was refused")
+PYEOF
+teardown
+
+setup "a local error in one part fails that object, aborts its upload, and the other objects still copy"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "a local error stops the run: $(tail -n 3 "$T/out")"
+import os, sys
+MiB = 1024 ** 2
+ns = {}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+ns["MULTIPART_THRESHOLD"] = 8 * MiB
+ns["MULTIPART_PART_SIZE"] = 5 * MiB
+sizes = {"blobs/o/big": 12 * MiB, "blobs/o/small": 4}
+stored, calls, aborts = {}, [], []
+
+
+class Src:
+    def list_prefix(self, prefix):
+        return {k: v for k, v in sizes.items() if k.startswith(prefix)}
+
+    def get_to(self, key, path):
+        with open(path, "wb") as fh:
+            fh.truncate(sizes[key])
+        return {"content-type": "image/png"}
+
+
+dst = ns["Bucket"]("DST")
+
+
+def request(method, key=None, query=None, payload=None, out=None, upload=None, extra=(), phase="request"):
+    calls.append(phase)
+    if phase == "dst-mp-part" and calls.count("dst-mp-part") == 2:
+        raise OSError("simulated local error")
+    if method == "PUT" and not query:
+        stored[key] = os.path.getsize(upload)
+    return 200, {"etag": '"e%d"' % len(calls)}, dst.empty
+
+
+dst.request = request
+dst._mp_create = lambda key, extra, phase: "UP1"
+dst._mp_abort = lambda key, upload_id: aborts.append(upload_id)
+dst.head_size = lambda key: stored.get(key)
+dst.list_prefix = lambda prefix: {}
+counts = ns["run_copy"](Src(), dst)
+if counts["failed"] != 1 or counts["copied"] != 1:
+    raise SystemExit(f"the counts are {counts}")
+if aborts != ["UP1"]:
+    raise SystemExit(f"the upload was not aborted: {aborts}")
+if stored != {"blobs/o/small": 4}:
+    raise SystemExit(f"the copy holds {sorted(stored)}")
+PYEOF
+teardown
+
+setup "a local error in one UploadPartCopy fails that copy with a Fail, and aborts it"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" "$T" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "a local error in a copy part escapes: $(tail -n 3 "$T/out")"
+import os, sys
+MiB = 1024 ** 2
+ns = {}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+ns["MULTIPART_PART_SIZE"] = 5 * MiB
+bucket = ns["Bucket"]("DST")
+calls, aborts = [], []
+
+
+def request(method, key=None, query=None, payload=None, out=None, upload=None, extra=(), phase="request"):
+    if method == "HEAD":
+        return 200, {"content-type": "image/png"}, bucket.empty
+    calls.append(phase)
+    if phase == "copy-part" and calls.count("copy-part") == 2:
+        raise OSError("simulated local error")
+    path = os.path.join(sys.argv[2], "copy-response.bin")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write('<CopyPartResult><ETag>"e%d"</ETag></CopyPartResult>' % len(calls))
+    return 200, {}, path
+
+
+bucket.request = request
+bucket._mp_create = lambda key, extra, phase: "UP2"
+bucket._mp_abort = lambda key, upload_id: aborts.append(upload_id)
+try:
+    bucket._copy_multipart("blobs/o/b", "trash/x/blobs/o/b", 12 * MiB)
+except ns["Fail"] as exc:
+    if exc.phase != "copy-part":
+        raise SystemExit(f"the local error was reported as phase {exc.phase}")
+else:
+    raise SystemExit("the failed copy part did not raise")
+if aborts != ["UP2"]:
+    raise SystemExit(f"the copy was not aborted: {aborts}")
 PYEOF
 teardown
 

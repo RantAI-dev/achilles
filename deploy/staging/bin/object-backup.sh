@@ -157,6 +157,7 @@ SINGLE_LIMIT = 5 * 1024 ** 3
 MAX_PARTS = 10000
 MIB = 1024 ** 2
 MIN_PART_SIZE = 5 * MIB
+COPY_CHUNK = MIB  # a part is streamed to part.bin in reads of this size, never held whole in memory
 # 64 MiB parts: a 50 GiB recording takes about 800 requests, not 10,240 at the 5 MiB minimum.
 DEFAULT_PART_SIZE = 64 * MIB
 
@@ -208,6 +209,21 @@ def sha256_file(path):
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+class Limited:
+    """Reads at most limit bytes of fh, so shutil.copyfileobj copies one part and not the rest of the object."""
+
+    def __init__(self, fh, limit):
+        self.fh = fh
+        self.left = limit
+
+    def read(self, size=-1):
+        if size is None or size < 0 or size > self.left:
+            size = self.left
+        data = self.fh.read(size)
+        self.left -= len(data)
+        return data
 
 
 def parse_headers(path):
@@ -384,15 +400,7 @@ class Bucket:
                 while offset < size:
                     number += 1
                     length = min(part_size, size - offset)
-                    with open(part_path, "wb") as out:
-                        out.write(fh.read(length))
-                    status, headers, _ = self.request(
-                        "PUT", key=key, query={"partNumber": str(number), "uploadId": upload_id},
-                        payload=sha256_file(part_path), upload=part_path, phase="dst-mp-part")
-                    if status != 200:
-                        raise Fail("dst-mp-part", f"HTTP {status}")
-                    etag = headers.get("etag", "")
-                    if not etag: raise Fail("dst-mp-part", "missing ETag")
+                    etag = self._upload_part(key, upload_id, number, fh, length, part_path)
                     parts.append((number, etag))
                     offset += length
             self._mp_complete(key, upload_id, parts, "dst-mp-complete")
@@ -400,6 +408,25 @@ class Bucket:
             # Any failure, not only an HTTP one, aborts the upload so no unfinished parts stay behind.
             self._mp_abort(key, upload_id)
             raise
+
+    def _upload_part(self, key, upload_id, number, source, length, part_path):
+        """Streams the next length bytes of source into part_path, uploads them, and returns the ETag."""
+        try:
+            with open(part_path, "wb") as out:
+                shutil.copyfileobj(Limited(source, length), out, COPY_CHUNK)
+            if os.path.getsize(part_path) != length:
+                raise Fail("dst-mp-part", "short read of the spooled object")
+            status, headers, _ = self.request(
+                "PUT", key=key, query={"partNumber": str(number), "uploadId": upload_id},
+                payload=sha256_file(part_path), upload=part_path, phase="dst-mp-part")
+        except OSError as exc:
+            # A local error fails this object only: the caller aborts the upload and the run goes on.
+            raise Fail("dst-mp-part", f"io-error errno={exc.errno}")
+        if status != 200:
+            raise Fail("dst-mp-part", f"HTTP {status}")
+        etag = headers.get("etag", "")
+        if not etag: raise Fail("dst-mp-part", "missing ETag")
+        return etag
 
     def copy_source(self, src_key):
         return "/" + urllib.parse.quote(self.bucket, safe="") + "/" + urllib.parse.quote(src_key, safe="/")
@@ -429,13 +456,16 @@ class Bucket:
             while offset < size:
                 number += 1
                 end = min(offset + part_size, size) - 1
-                status, _, body = self.request(
-                    "PUT", key=dst_key, query={"partNumber": str(number), "uploadId": upload_id},
-                    upload=self.empty, phase="copy-part",
-                    extra=[f"x-amz-copy-source: {source}",
-                           f"x-amz-copy-source-range: bytes={offset}-{end}"])
-                with open(body, "rb") as fh:
-                    answer = fh.read()
+                try:
+                    status, _, body = self.request(
+                        "PUT", key=dst_key, query={"partNumber": str(number), "uploadId": upload_id},
+                        upload=self.empty, phase="copy-part",
+                        extra=[f"x-amz-copy-source: {source}",
+                               f"x-amz-copy-source-range: bytes={offset}-{end}"])
+                    with open(body, "rb") as fh:
+                        answer = fh.read()
+                except OSError as exc:
+                    raise Fail("copy-part", f"io-error errno={exc.errno}")
                 if status != 200 or b"<Error>" in answer:
                     raise Fail("copy-part", f"HTTP {status}")
                 match = re.search(r"<ETag>([^<]+)</ETag>", answer.decode("utf-8", "replace"))
@@ -461,13 +491,18 @@ def prefix_of(key):
     return next((p for p in PREFIXES if key.startswith(p)), "")
 
 
+def spool_bytes(size):
+    """The object is spooled whole, and a multipart upload also writes one part beside it."""
+    return size + (part_size_for(size) if size > MULTIPART_THRESHOLD else 0)
+
+
 def copy_one(src, dst, key, size, old_size, spool):
     """Copies one object. A replaced object's old version goes to trash first. Returns True if trashed."""
     trashed = False
     if old_size is not None:
         dst.copy_within(key, trash_key(key), old_size)
         trashed = True
-    if shutil.disk_usage(TMP).free < size:
+    if shutil.disk_usage(TMP).free < spool_bytes(size):
         raise Fail("spool", "not enough free space in the spool directory")
     headers = src.get_to(key, spool)
     if os.path.getsize(spool) != size:
