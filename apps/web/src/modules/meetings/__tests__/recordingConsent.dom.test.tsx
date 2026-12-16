@@ -19,8 +19,13 @@ import { useMeetingRecordings } from '../../../api/queries/useMeetingRecordings'
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
 import { MeetingRosterSync } from '../state/MeetingRosterSync';
-import { buildConsentPrompt, createLivekitRunTracker, evaluateConnectedRecording } from '../state/recordingConsentFlow';
-import { hasRecordingConsent, resetRecordingConsent } from '../state/recordingState';
+import type { MeetingRecordingChangedFrame } from '../state/recordingFrame';
+import {
+  advanceLivekitRun, buildConsentPrompt, createLivekitRunTracker, evaluateConnectedRecording, resolveConsentAcceptance,
+} from '../state/recordingConsentFlow';
+import {
+  hasRecordingConsent, markRecordingConsented, recordRecordingChange, resetRecordingConsent,
+} from '../state/recordingState';
 import {
   HOST_ID, MEETING_ID, T1, T2, USER_ID, createHarness, makeActiveRec, makeMeeting, wsRec,
 } from './recordingConsentHarness';
@@ -897,6 +902,12 @@ describe('recording consent state machine', () => {
     }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
     expect(guest.getLastSession()!.getSnapshot().isRecording).toBe(true);
+    // Another evaluation while LiveKit still reports isRecording must not reopen a prompt for the ended recording.
+    await act(async () => {
+      guest.getLastSession()!.emitPatch({ isRecording: true });
+      await tick();
+    });
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
     guest.stop();
   });
 
@@ -992,5 +1003,97 @@ describe('recording consent state machine', () => {
       });
       expect(nextPrompt).toBe(prompt);
     }
+  });
+
+  // Reports a WebSocket recording frame for meeting 1 of epoch 1, as the MeetingRosterSync path does.
+  const reportFrame = (
+    recordingId: string,
+    status: MeetingRecordingChangedFrame['status'],
+    updatedAt: string,
+    end?: { endedAt: string; endReason: MeetingRecordingChangedFrame['endReason'] }
+  ): void => {
+    recordRecordingChange(1, {
+      meetingId: MEETING_ID,
+      recordingId,
+      sessionNumber: 1,
+      status,
+      startedBy: HOST_ID,
+      startedAt: T2,
+      endedAt: end?.endedAt ?? null,
+      endReason: end?.endReason ?? null,
+      updatedAt,
+    });
+  };
+
+  it('Stay after the server reported the prompt recording ended consents to nothing', () => {
+    const tracker = createLivekitRunTracker();
+    advanceLivekitRun(tracker, { isRecording: true });
+    reportFrame('rec-stay-1', 'recording', T2);
+    reportFrame('rec-stay-1', 'processing', '2026-12-14T10:03:00.000Z', {
+      endedAt: '2026-12-14T10:03:00.000Z',
+      endReason: 'host_stopped',
+    });
+
+    const acceptance = resolveConsentAcceptance({
+      prompt: buildConsentPrompt('rec-stay-1', 'live_start'),
+      meeting: makeMeeting(),
+      epoch: 1,
+      isRecordingNow: true,
+      tracker,
+      detailFetched: null,
+    });
+
+    expect(acceptance).toEqual({ kind: 'accepted', nextLivekitToken: null });
+    expect(hasRecordingConsent('rec-stay-1')).toBe(false);
+    expect(tracker.boundByRun.has(tracker.runId)).toBe(false);
+  });
+
+  it('Stay after the prompt recording ended binds the LiveKit run to the live recording that is already consented', () => {
+    const tracker = createLivekitRunTracker();
+    advanceLivekitRun(tracker, { isRecording: true });
+    reportFrame('rec-bind-a', 'recording', T2);
+    reportFrame('rec-bind-a', 'processing', '2026-12-14T10:03:00.000Z', {
+      endedAt: '2026-12-14T10:03:00.000Z',
+      endReason: 'host_stopped',
+    });
+    reportFrame('rec-bind-b', 'recording', '2026-12-14T10:04:00.000Z');
+    markRecordingConsented('rec-bind-b');
+
+    const acceptance = resolveConsentAcceptance({
+      prompt: buildConsentPrompt('rec-bind-a', 'live_start'),
+      meeting: makeMeeting(),
+      epoch: 1,
+      isRecordingNow: true,
+      tracker,
+      detailFetched: null,
+    });
+
+    expect(acceptance).toEqual({ kind: 'accepted', nextLivekitToken: null });
+    expect(hasRecordingConsent('rec-bind-a')).toBe(false);
+    expect(tracker.boundByRun.get(tracker.runId)).toBe('rec-bind-b');
+  });
+
+  it('Stay after the prompt recording ended reprompts for an unconsented live recording', () => {
+    const tracker = createLivekitRunTracker();
+    advanceLivekitRun(tracker, { isRecording: true });
+    reportFrame('rec-reprompt-a', 'recording', T2);
+    reportFrame('rec-reprompt-a', 'processing', '2026-12-14T10:03:00.000Z', {
+      endedAt: '2026-12-14T10:03:00.000Z',
+      endReason: 'host_stopped',
+    });
+    reportFrame('rec-reprompt-b', 'recording', '2026-12-14T10:04:00.000Z');
+
+    const acceptance = resolveConsentAcceptance({
+      prompt: buildConsentPrompt('rec-reprompt-a', 'live_start'),
+      meeting: makeMeeting(),
+      epoch: 1,
+      isRecordingNow: true,
+      tracker,
+      detailFetched: null,
+    });
+
+    expect(acceptance.kind).toBe('reprompt');
+    expect(acceptance.kind === 'reprompt' ? acceptance.nextPrompt.recordingId : null).toBe('rec-reprompt-b');
+    expect(hasRecordingConsent('rec-reprompt-b')).toBe(false);
   });
 });
