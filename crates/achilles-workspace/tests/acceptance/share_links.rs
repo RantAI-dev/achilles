@@ -1175,6 +1175,84 @@ async fn b22_a_revoke_reaches_exactly_the_users_with_a_use_row() {
     env.finish().await;
 }
 
+#[tokio::test]
+async fn b22_a_use_row_is_read_only_through_its_own_org() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let ben = env.person(OrgRole::Member).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    let made = link(&env, &owner, asset.id, AssetRole::Viewer).await;
+    open(&env, &ben, &made.token).await.unwrap();
+    env.ws
+        .revoke_share_link(&env.caller(&owner), asset.id, made.link.id)
+        .await
+        .unwrap();
+
+    let (event_id, payload): (Uuid, serde_json::Value) = sqlx::query_as(
+        "SELECT id, payload FROM outbox_events \
+         WHERE event_type = 'share_link.revoked' AND aggregate_id = $1",
+    )
+    .bind(made.link.id)
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    let claim = |org_id: Uuid| ClaimedOutboxRow {
+        id: event_id,
+        org_id: Some(org_id),
+        event_type: "share_link.revoked".to_owned(),
+        aggregate_type: "workspace_share_link".to_owned(),
+        aggregate_id: made.link.id,
+        delivery_mode: DeliveryMode::Aggregate,
+        target: None,
+        payload: payload.clone(),
+        attempts: 0,
+        created_at_ms: 0,
+        thread_seq: None,
+        quoted_thread_seq: None,
+    };
+    let (other_org, _) = other_org_member(&env).await;
+
+    let mut conn = env.pool().acquire().await.unwrap();
+    let own = ShareLinkOutboxHandler
+        .deliveries(&mut conn, &claim(env.org))
+        .await
+        .unwrap();
+    assert_eq!(own.len(), 1, "the link's own org still reaches its opener");
+    let foreign = ShareLinkOutboxHandler
+        .deliveries(&mut conn, &claim(other_org))
+        .await
+        .unwrap();
+    assert!(
+        foreign.is_empty(),
+        "a row claimed for another org reaches no use row of this link"
+    );
+    // Pool::close waits for every checked-out connection, so release it first.
+    drop(conn);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b20_a_use_row_cannot_name_a_link_of_another_org() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    let made = link(&env, &owner, asset.id, AssetRole::Viewer).await;
+    let (other_org, outsider) = other_org_member(&env).await;
+
+    let err = sqlx::query(
+        "INSERT INTO workspace_share_link_uses (org_id, link_id, user_id) VALUES ($1, $2, $3)",
+    )
+    .bind(other_org)
+    .bind(made.link.id)
+    .bind(outsider.id)
+    .execute(env.pool())
+    .await
+    .expect_err("a use row must name its link's own org");
+    let db_err = err.as_database_error().expect("a database error");
+    assert_eq!(db_err.code().as_deref(), Some("23503"), "{db_err}");
+    env.finish().await;
+}
+
 // Behaviour 23: audit, and the token outside every row that is not the link row.
 
 #[tokio::test]
