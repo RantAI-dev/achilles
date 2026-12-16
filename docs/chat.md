@@ -1235,6 +1235,10 @@ send and replay responses, the pin routes and the card-action response.
 - "Reply" sits in the hover bar beside "Reply in thread", and in the message context menu (right-click, or
   Shift+F10 or the ContextMenu key with focus in the message), on text and card messages where sending is
   allowed. In the thread panel it quotes inside the thread.
+  On a phone there is no hover bar: holding a message lifts it with reactions above and its actions below
+  (Reply, Reply in thread, Copy text, Pin, Buzz), and pulling it to the right replies. Two fingers, a vertical
+  scroll and a pointer cancel drop either gesture, Back closes the menu, and a message with nothing to offer
+  ignores a hold. Copy text copies the whole message.
 - The composer shows "Reply to {name}" and the snippet with a close button. Esc closes the bar without closing
   the thread panel or the room. The bar clears on a successful send and on a conversation switch, and stays
   after a failed send; a retry sends the same key and quote.
