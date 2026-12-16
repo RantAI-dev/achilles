@@ -200,6 +200,23 @@ describe('CardMessage renderer', () => {
     expect(buttons[0].getAttribute('data-selected')).toBe('true');
   });
 
+  it('names each poll option with its vote count and the own vote', () => {
+    const vote = (label: string, optionId: string, selectedUserIds: string[]) => ({
+      id: 'vote', label, style: 'default' as const, value: { optionId }, isDisabled: false, allowedUserIds: null, selectedUserIds,
+    });
+    const card = {
+      cardType: 'chat.poll',
+      title: 'Lunch?',
+      text: null,
+      status: 'Open',
+      fields: [{ label: 'Pizza', value: '2' }, { label: 'Sushi', value: '1' }, { label: 'Tacos', value: '0' }],
+      actions: [vote('Pizza', 'o0', [JORDAN_ID]), vote('Sushi', 'o1', []), vote('Tacos', 'o2', [])],
+    };
+    wrap(<CardMessage card={card} selfUserId={JORDAN_ID} />);
+    const names = within(screen.getByTestId('card-actions')).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(['Pizza, 2 votes, your vote', 'Sushi, 1 vote', 'Tacos, 0 votes']);
+  });
+
   it('calls cardAction with the action value on click', async () => {
     const user = userEvent.setup();
     const calls: Array<{ messageId: string; actionId: string; value: unknown }> = [];

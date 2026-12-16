@@ -1248,8 +1248,11 @@ Client only. No API or storage change.
 
 The main timeline and the thread panel share `useTimelineScroll` (`apps/web/src/modules/chat/useTimelineScroll.ts`).
 
-- Opening a conversation or a thread lands at the newest message. There is no first-unread divider to land
-  on, so the bottom is the only target.
+- Opening a conversation or a thread lands at the newest message.
+- A red "New" line sits above the first message somebody else sent after the person's last read position
+  when the room opened (`state/unreadStart.ts`). The span is kept until another room opens, because opening
+  marks the room read at once. There is no line when the span may start in history that is not loaded yet,
+  and messages that arrive while the room stays open get no line.
 - Sending a message always scrolls to the newest message, wherever the view was.
 - A reply or message from the person (whoever sent it from this client) that arrives scrolls to the newest message too.
 - A switch to another conversation or thread always lands at the bottom. Only a highlight whose target is in
@@ -1267,7 +1270,9 @@ The main timeline and the thread panel share `useTimelineScroll` (`apps/web/src/
 
 From `lg` (1024 px) the hover bar sits beside the hovered bubble, in the row's empty space: to its left for
 the person's own messages, to its right for others, aligned with the bubble's top edge. It overlaps no bubble.
-Below `lg` there is no room beside a bubble, so the bar sits in the hovered bubble's own top-right corner.
+From `lg` a bubble is at most its usual width (560 px, 520 px for the person's own) and never wider than the
+row minus the bar's room (`--toolbar-room`, 11.5 rem), so a long message still leaves the bar inside the
+timeline, with a side panel open too. Below `lg` the bar sits in the hovered bubble's own top-right corner.
 It is shown only on hover-capable devices.
 
 ### Toasts
