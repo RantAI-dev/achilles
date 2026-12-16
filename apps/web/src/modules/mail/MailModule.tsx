@@ -315,7 +315,6 @@ export const MailModule: React.FC = () => {
           <button
             ref={composeButton}
             type="button"
-            data-phone-fab=""
             onClick={() => openComposeMail()}
             className="md:hidden absolute right-4 bottom-[calc(var(--phone-tab-clear,18px)-2px)] z-30 h-11 inline-flex items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-[15px] font-medium text-primary-foreground shadow-(--fab-shadow) transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

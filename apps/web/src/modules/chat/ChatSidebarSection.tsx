@@ -295,7 +295,6 @@ export const ChatSidebarSection: React.FC = () => {
       {isPhone && !searchOpen && (
         <button
           type="button"
-          data-phone-fab=""
           onClick={() => chatNav.openDmDialog()}
           className="absolute right-4 bottom-[calc(var(--phone-tab-clear,18px)-2px)] z-10 inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-[15px] font-medium text-primary-foreground shadow-(--fab-shadow) outline-none transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
         >

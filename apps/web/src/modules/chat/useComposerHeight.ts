@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { registerStoreReset } from '../../store/resetRegistry';
 
-// Live composer heights, one entry per mounted composer. The docked mobile toast clears the tallest
-// one, so a reply bar, attachments or hints growing the composer move the toast with it.
+// Live composer heights, one entry per mounted composer. On a phone the timeline keeps the tallest
+// clear at its end (phoneRoom.ts), so a reply bar, attachments or hints never cover the last message.
 const composerHeights = new Map<object, number>();
 
 function publishComposerHeight(): void {
@@ -16,7 +16,7 @@ function publishComposerHeight(): void {
   root.style.setProperty('--composer-height', `${Math.max(...composerHeights.values())}px`);
 }
 
-/** Forgets every published composer height; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so a stale height cannot offset the next session's toast dock. */
+/** Forgets every published composer height; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so a stale height cannot pad the next session's timeline. */
 export function resetComposerHeights(): void {
   composerHeights.clear();
   publishComposerHeight();
@@ -26,9 +26,8 @@ registerStoreReset(resetComposerHeights);
 
 /**
  * Returns a ref for the composer element and publishes its live height as `--composer-height` on
- * the document root, and on the nearest `[data-composer-scope]` panel too. The mobile toast dock (index.css) offsets by
- * `calc(var(--composer-height, 0px) + 16px)`, so pages without a composer get 16px. Removed on
- * unmount.
+ * the document root, and on the nearest `[data-composer-scope]` panel too, where the phone timeline
+ * pads by it (PHONE_COMPOSER_CLEAR). Removed on unmount.
  */
 export function useComposerHeight<T extends HTMLElement = HTMLFormElement>() {
   const ref = useRef<T>(null);
