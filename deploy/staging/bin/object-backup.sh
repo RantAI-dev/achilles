@@ -389,7 +389,8 @@ class Bucket:
                     parts.append((number, etag))
                     offset += length
             self._mp_complete(key, upload_id, parts, "dst-mp-complete")
-        except Fail:
+        except BaseException:
+            # Any failure, not only an HTTP one, aborts the upload so no unfinished parts stay behind.
             self._mp_abort(key, upload_id)
             raise
 
@@ -435,7 +436,7 @@ class Bucket:
                 parts.append((number, match.group(1)))
                 offset = end + 1
             self._mp_complete(dst_key, upload_id, parts, "copy-mp-complete")
-        except Fail:
+        except BaseException:
             self._mp_abort(dst_key, upload_id)
             raise
 

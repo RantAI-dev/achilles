@@ -656,6 +656,46 @@ unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
 [ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the trash multipart copy was not completed"
 teardown
 
+# --- multipart limits, in process: the copy script's functions run with their requests faked ----
+# object-backup.sh's Python runs only from its heredoc, so these cases load everything above its
+# final sys.exit line and call the functions. No request leaves the process.
+
+setup "a failure that is not an HTTP one still aborts the multipart upload"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+printf '0123456789' >"$T/part-src.bin"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" "$T/part-src.bin" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "the abort check failed: $(tail -n 3 "$T/out")"
+import sys
+ns = {}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+ns["MULTIPART_PART_SIZE"] = 4
+bucket = ns["Bucket"]("DST")
+calls = []
+
+
+def request(method, key=None, query=None, payload=None, out=None, upload=None, extra=(), phase="request"):
+    calls.append(phase)
+    if phase == "dst-mp-part" and calls.count("dst-mp-part") == 2:
+        raise OSError("simulated local write error")
+    return 200, {"etag": '"e%d"' % len(calls)}, bucket.empty
+
+
+bucket.request = request
+bucket._mp_create = lambda key, extra, phase: "UP1"
+aborts = []
+bucket._mp_abort = lambda key, upload_id: aborts.append(upload_id)
+try:
+    bucket._put_multipart("blobs/o/a", sys.argv[2], 10, [])
+except OSError:
+    pass
+else:
+    raise SystemExit("the failed part did not raise")
+if aborts != ["UP1"]:
+    raise SystemExit(f"the upload was not aborted: {aborts}")
+PYEOF
+teardown
+
 setup "an empty source never empties the copy"
 obj src egress/o/r.mp4 "MOVIE" video/mp4
 obj dst blobs/o/gone "GONE" image/webp
