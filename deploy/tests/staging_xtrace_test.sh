@@ -194,6 +194,23 @@ grep -q '^ACHILLES_LIVEKIT_API_SECRET=' "$T/etc/staging.env" || fail "install di
 secrets_absent
 teardown
 
+setup "install in external S3 mode keeps the S3 secret out of the trace"
+printf 'ACHILLES_S3_ENDPOINT=https://r2.example.test\n' >>"$T/etc/staging.env"
+run_cmd bash -x "$BIN/install.sh"
+traced; reached '^\++ ensure_env_defaults( |$)'; secrets_absent
+teardown
+
+# --- lib.sh env_get: the value itself must not reach the trace -----------------------------------
+
+setup "env_get keeps its value out of the trace"
+# shellcheck disable=SC2016 # $1 and $2 are expanded by the bash -c child, so the single quotes are intended
+run_cmd bash -x -c '. "$1/lib.sh"; env_get ACHILLES_S3_SECRET_ACCESS_KEY >"$2"; printf done' _ "$BIN" "$T/got"
+traced; reached 'printf done'
+grep -qF -- "$S3_SECRET" "$T/err" && fail "env_get value reached the trace on stderr"
+[ "$(cat "$T/got")" = "$S3_SECRET" ] || fail "env_get returned the wrong value"
+secrets_absent
+teardown
+
 # --- deploy.sh --reconcile ---------------------------------------------------------------------
 
 setup "reconcile keeps the Egress key out of the trace"
