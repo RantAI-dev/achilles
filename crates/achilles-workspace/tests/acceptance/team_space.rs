@@ -7,16 +7,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::OrgRole;
-use achilles_contacts::teams::{CreateTeam, TeamService};
+use achilles_contacts::teams::{CreateTeam, TeamService, UpdateTeam};
 use achilles_core::team_space::{
     BoxFuture, TeamSpaceError, TeamSpaceProvisioner, TeamSpaceRequest,
 };
 use achilles_core::workspace_hooks::HookActor;
 use achilles_db::jobs::{JobRegistry, run_due_job, run_due_jobs_for_org};
+use achilles_workspace::spaces::SpaceVisibility;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::support::{Env, create_team};
+use crate::support::{Env, create_space, create_team, new_space};
 
 /// Refuses every Space, so a team create that asks for one must roll back.
 struct FailingProvisioner;
@@ -142,6 +143,71 @@ async fn a11_auto_space_false_leaves_the_default_space_null() {
         "autoSpace false creates no Space"
     );
     assert_eq!(spaces_of_team(env.pool(), team.id).await, 0);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a11_auto_space_does_not_adopt_a_hand_made_team_space() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = create_team(&env, &owner, &lead, &[], false).await;
+    // A lead's hand-made Space for the team: a team Space, not the team's default.
+    let mut hand_made_input = new_space("Hand made", SpaceVisibility::Team);
+    hand_made_input.team_id = Some(team.id);
+    let hand_made = create_space(&env, &owner, hand_made_input).await;
+
+    let updated = env
+        .team_service()
+        .update(
+            &env.contacts_caller(&owner),
+            team.id,
+            UpdateTeam {
+                auto_space: Some(Some(true)),
+                ..UpdateTeam::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let default_space_id = updated
+        .default_space_id
+        .expect("turning autoSpace on gives the team its default Space");
+    assert_ne!(
+        default_space_id, hand_made.id,
+        "the hand-made team Space is not adopted as the default"
+    );
+    let is_default: bool =
+        sqlx::query_scalar("SELECT is_team_default FROM workspace_spaces WHERE id = $1")
+            .bind(default_space_id)
+            .fetch_one(env.pool())
+            .await
+            .unwrap();
+    assert!(is_default, "the new Space is the team default");
+    let (hand_made_default, hand_made_team, hand_made_name): (bool, Option<Uuid>, String) =
+        sqlx::query_as("SELECT is_team_default, team_id, name FROM workspace_spaces WHERE id = $1")
+            .bind(hand_made.id)
+            .fetch_one(env.pool())
+            .await
+            .unwrap();
+    assert!(
+        !hand_made_default,
+        "the hand-made Space stays out of the default"
+    );
+    assert_eq!(
+        hand_made_team,
+        Some(team.id),
+        "the hand-made Space keeps its team"
+    );
+    assert_eq!(
+        hand_made_name, "Hand made",
+        "the hand-made Space is unchanged"
+    );
+    assert_eq!(
+        spaces_of_team(env.pool(), team.id).await,
+        2,
+        "the team has the hand-made Space and its default"
+    );
     env.finish().await;
 }
 
