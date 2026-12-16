@@ -276,8 +276,8 @@ The owner picks the destination; no value is set by default. With all five unset
 
 What each daily run does:
 
-- A key already in the destination with the same size is skipped. A new or changed object is downloaded to `/var/tmp` (`ACHILLES_BACKUP_TMPDIR` overrides it), uploaded with its content type and content disposition, and checked by size.
-- A deleted object, or the old version of a replaced object, is copied server side to `trash/<UTC date>/<key>` and then removed from the live copy. The old version is copied before the new one overwrites it.
+- A key already in the destination with the same size is skipped. A new or changed object is downloaded to `/var/tmp` (`ACHILLES_BACKUP_TMPDIR` overrides it), uploaded with its content type and content disposition, and checked by size. An object above 5 GiB is uploaded in parts (a multipart upload), because one PUT holds at most 5 GiB; a failed part aborts that upload, fails the run, and the rest still copy.
+- A deleted object, or the old version of a replaced object, is copied server side to `trash/<UTC date>/<key>` and then removed from the live copy. The old version is copied before the new one overwrites it. An object above 5 GiB is copied server side in parts the same way, because one CopyObject holds at most 5 GiB.
 - A trash folder more than 15 days old is deleted. A deletion is filed by the next daily run, at most a day later, so a deleted object stays at least 15 days. That outlives the 14-day PostgreSQL dumps, which may still name it. R2 has no bucket versioning, so this trash folder is the only place the copy keeps a deleted object.
 - A failed listing of either bucket changes nothing. An empty source prefix under a non-empty copy moves nothing to trash and fails the run; the escape hatch below is the way out. A failed object fails the run, the rest still copy, and the next run retries it.
 

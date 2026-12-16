@@ -27,6 +27,8 @@ EG_KEY="FAKEEGKEY-xt-55aa"
 EG_SECRET="FAKEEGSECRET-xt-77bb13"
 R2_KEY="FAKER2KEY-xt-11ee"
 R2_SECRET="FAKER2SECRET-xt-22ff9d"
+BKUP_KEY="FAKEBKUPKEY-xt-33aa"
+BKUP_SECRET="FAKEBKUPSECRET-xt-88cc11"
 INVITE_TOKEN="FAKETOKEN-xt-9b2e4c"
 
 failures=0; passed=0; case_name=""; case_ok=1
@@ -126,6 +128,7 @@ secrets_absent() {
   absent "LiveKit API secret" "$LK_SECRET"; absent "LiveKit API key" "$LK_KEY"
   absent "Valkey password" "$VK_PASS"; absent "Egress secret" "$EG_SECRET"
   absent "R2 secret" "$R2_SECRET"; absent "R2 key" "$R2_KEY"
+  absent "backup S3 secret" "$BKUP_SECRET"; absent "backup S3 access key" "$BKUP_KEY"
   absent "invite token" "$INVITE_TOKEN"
   while IFS= read -r line; do
     key="${line%%=*}"
@@ -298,6 +301,16 @@ run_cmd bash "$BIN/firewall.sh" --print
 [ "$(cat "$T/rc")" != 0 ] || fail "exit 0; a quoted empty CIDR must stop the firewall step"
 grep -qF 'ACHILLES_LAN_CIDR is unset' "$T/out" "$T/err" \
   || fail "no 'is unset' message for the quoted empty CIDR: $(tail -n 2 "$T/err")"
+teardown
+
+# --- object-backup.sh --------------------------------------------------------------------------
+
+setup "object-backup keeps the S3 credentials out of the trace"
+printf 'ACHILLES_S3_ENDPOINT=https://r2.example.test\n' >>"$T/etc/staging.env"
+printf 'ACHILLES_BACKUP_S3_ENDPOINT=http://127.0.0.1:9\nACHILLES_BACKUP_S3_BUCKET=achilles-backup\nACHILLES_BACKUP_S3_REGION=auto\nACHILLES_BACKUP_S3_ACCESS_KEY_ID=%s\nACHILLES_BACKUP_S3_SECRET_ACCESS_KEY=%s\n' \
+  "$BKUP_KEY" "$BKUP_SECRET" >>"$T/etc/staging.env"
+run_cmd bash -x "$BIN/object-backup.sh"
+traced; reached '^\+ set -e$'; secrets_absent
 teardown
 
 if [ "$(sha256sum <"$FAKE")" != "$FAKE_SHA" ]; then
