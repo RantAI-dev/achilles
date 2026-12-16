@@ -696,6 +696,50 @@ if aborts != ["UP1"]:
 PYEOF
 teardown
 
+setup "the default limits: 5 GiB is the single-request cap and every part size keeps 10,000 parts up to 5 TiB"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" "$T/sparse.bin" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "the default limits are wrong: $(tail -n 3 "$T/out")"
+import sys
+ns = {}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+GiB, TiB = 1024 ** 3, 1024 ** 4
+if ns["MULTIPART_THRESHOLD"] != 5 * GiB:
+    raise SystemExit(f"the default threshold is {ns['MULTIPART_THRESHOLD']} bytes, not 5 GiB")
+for size in (5 * GiB + 1, 6 * GiB, 100 * GiB, TiB, 5 * TiB - 1, 5 * TiB):
+    part = ns["part_size_for"](size)
+    count = -(-size // part)
+    if not (5 * 1024 ** 2 <= part <= 5 * GiB) or count > 10000:
+        raise SystemExit(f"{count} parts of {part} bytes for an object of {size} bytes")
+bucket = ns["Bucket"]("DST")
+seen = []
+
+
+def request(method, key=None, query=None, payload=None, out=None, upload=None, extra=(), phase="request"):
+    seen.append(phase)
+    return 200, {}, bucket.empty
+
+
+bucket.request = request
+bucket._copy_multipart = lambda src, dst, size: seen.append("multipart-copy")
+bucket._put_multipart = lambda key, path, size, extra: seen.append("multipart-put")
+ns["sha256_file"] = lambda path: "0" * 64
+for size, want in ((5 * GiB, ["copy"]), (5 * GiB + 1, ["multipart-copy"])):
+    seen.clear()
+    bucket.copy_within("blobs/o/a", "trash/x", size)
+    if seen != want:
+        raise SystemExit(f"a copy of {size} bytes took {seen}")
+for size, want in ((5 * GiB, ["dst-put"]), (5 * GiB + 1, ["multipart-put"])):
+    with open(sys.argv[2], "wb") as fh:
+        fh.truncate(size)
+    seen.clear()
+    bucket.put_file("blobs/o/a", sys.argv[2], "image/png", "")
+    if seen != want:
+        raise SystemExit(f"an upload of {size} bytes took {seen}")
+PYEOF
+teardown
+
 setup "an empty source never empties the copy"
 obj src egress/o/r.mp4 "MOVIE" video/mp4
 obj dst blobs/o/gone "GONE" image/webp
