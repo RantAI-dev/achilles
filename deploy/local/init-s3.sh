@@ -19,18 +19,25 @@ cors_file="$(mktemp)"
 trap 'rm -f "$body_file" "$cors_file"' EXIT
 
 # Pass credentials via stdin (-K -) so S3 keys never appear on curl's argv.
+# Sets auth_config. Keep this out of a pipeline: two traced commands that run at once write their
+# trace lines to stderr at the same time, and the lines interleave.
 curl_auth_config() {
-  # Runs in a pipeline subshell, so xtrace stays off only here.
+  # Keeps the keys out of the trace. xtrace goes back on at the end, for the rest of the run.
   { set +x; } 2>/dev/null
   esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   esc_secret="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  printf 'user = "%s:%s"\n' "$esc_id" "$esc_secret"
+  auth_config="user = \"${esc_id}:${esc_secret}\""
+  [ "$xtrace_was_on" -eq 0 ] || set -x
 }
+curl_auth_config
 
-status="$(curl_auth_config | curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
+status="$(curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
   --aws-sigv4 "aws:amz:${S3_REGION}:s3" \
   -K - \
-  "${S3_ENDPOINT}/${S3_BUCKET}")"
+  "${S3_ENDPOINT}/${S3_BUCKET}" <<CONFIG
+${auth_config}
+CONFIG
+)"
 
 case "$status" in
   200)
@@ -71,12 +78,15 @@ cat >"$cors_file" <<EOF
 </CORSConfiguration>
 EOF
 
-cors_status="$(curl_auth_config | curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
+cors_status="$(curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
   --aws-sigv4 "aws:amz:${S3_REGION}:s3" \
   -K - \
   -H "Content-Type: application/xml" \
   --data-binary "@${cors_file}" \
-  "${S3_ENDPOINT}/${S3_BUCKET}?cors")"
+  "${S3_ENDPOINT}/${S3_BUCKET}?cors" <<CONFIG
+${auth_config}
+CONFIG
+)"
 
 case "$cors_status" in
   200|204)
