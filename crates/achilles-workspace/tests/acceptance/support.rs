@@ -154,6 +154,18 @@ pub async fn check(env: &Env, person: &Person, relation: &str, object: &ObjectRe
 /// tuples: tests that need them call [`write_org_tuples`], and fixture rows use SQL only.
 pub async fn insert_member(pool: &PgPool, org: Uuid, user: Uuid, role: OrgRole) {
     let email = format!("{}@acceptance.test", user.simple());
+    insert_member_with_email(pool, org, user, role, &email).await;
+}
+
+/// The same as [`insert_member`] with the primary email `email`, stored as given in `email` and
+/// normalized as the sign-up path normalizes it (W4-2b sharing tests need a known address).
+pub async fn insert_member_with_email(
+    pool: &PgPool,
+    org: Uuid,
+    user: Uuid,
+    role: OrgRole,
+    email: &str,
+) {
     sqlx::query(
         "INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, 'test-hash', 'active')",
     )
@@ -163,11 +175,12 @@ pub async fn insert_member(pool: &PgPool, org: Uuid, user: Uuid, role: OrgRole) 
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) VALUES ($1, $2, $3, $3, true)",
+        "INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) VALUES ($1, $2, $3, $4, true)",
     )
     .bind(Uuid::now_v7())
     .bind(user)
-    .bind(&email)
+    .bind(email)
+    .bind(achilles_auth::email::normalize(email))
     .execute(pool)
     .await
     .unwrap();
