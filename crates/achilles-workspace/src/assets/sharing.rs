@@ -3,9 +3,13 @@
 //! The one writer of `workspace_asset_grants` stays `assets::grants::set_principal_role`. Every
 //! method judges the caller first: a guest is refused before the asset is read, a viewer who
 //! cannot share gets `403`, and a grant never exceeds the caller's own role. The reads live in
-//! `sharing/read.rs`.
+//! `sharing/read.rs`. The `workspace.asset_shared` row a new or raised grant writes lives in
+//! `sharing/notify.rs`.
 
+mod notify;
 mod read;
+
+use notify::{is_new_or_raised, write_asset_shared};
 
 use achilles_contacts::sharees::{group_summary, resolve_sharee};
 use serde_json::json;
@@ -186,6 +190,9 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
         let existing = read::by_subject(&mut tx, caller.org_id, asset_id, subject).await?;
+        let previous = existing
+            .as_ref()
+            .and_then(|grant| AssetRole::parse(&grant.role));
         set_principal_role(&mut tx, &ctx, asset_id, subject, Some(input.role)).await?;
         let stored = read::by_subject(&mut tx, caller.org_id, asset_id, subject)
             .await?
@@ -209,6 +216,17 @@ impl WorkspaceService {
                 }),
             )
             .await?;
+        if input.notify && is_new_or_raised(previous, input.role) {
+            write_asset_shared(
+                &mut tx,
+                caller.org_id,
+                asset_id,
+                subject,
+                input.role,
+                caller.user_id,
+            )
+            .await?;
+        }
         let grant = read::describe_one(&mut tx, caller.org_id, stored).await?;
         tx.commit().await?;
         self.wake_outbox();
