@@ -1,0 +1,285 @@
+//! Workspace Spaces, My Drive assets and settings under `/v1/workspace/*`.
+//!
+//! HTTP wiring only: every rule lives in `achilles-workspace`, and handlers map
+//! `WorkspaceError` through `ApiError::from`. Request fields stay strings here and are
+//! parsed into the domain enums so a bad value answers with a field pointer.
+
+mod assets;
+mod settings;
+mod spaces;
+
+use achilles_contacts::Caller;
+use achilles_core::error::ApiError;
+use achilles_workspace::WorkspaceCaller;
+use achilles_workspace::assets::view::{AssetAccess, AssetSpace, AssetView};
+use achilles_workspace::spaces::{Space, SpaceAccess, SpaceMember};
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Uri};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use uuid::Uuid;
+
+use crate::body_limit::MAX_BODY_BYTES;
+use crate::org::OrgState;
+use crate::web_guard::percent_decode_lossy;
+
+/// All workspace routes, still carrying `OrgState`; `router.rs` supplies the state and layers.
+pub(crate) fn router() -> Router<OrgState> {
+    Router::new()
+        .merge(settings::router())
+        .merge(spaces::router())
+        .merge(assets::router())
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+}
+
+/// The OpenAPI paths and schemas of every workspace area, merged into the server's document.
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    use utoipa::OpenApi as _;
+    let mut doc = settings::SettingsDoc::openapi();
+    doc.merge(spaces::SpacesDoc::openapi());
+    doc.merge(assets::AssetsDoc::openapi());
+    doc
+}
+
+/// The workspace caller behind an org caller: the same session, in workspace terms.
+pub(super) fn workspace_caller(caller: &Caller) -> WorkspaceCaller {
+    WorkspaceCaller {
+        user_id: caller.user_id,
+        org_id: caller.org_id,
+        role: caller.role,
+        request_id: caller.request_id.clone(),
+    }
+}
+
+/// A `400 invalid_request` with one field pointer, for request values parsed here.
+pub(super) fn field_error(field: &str, message: &str) -> achilles_workspace::WorkspaceError {
+    achilles_workspace::WorkspaceError::field(field, "invalid", message)
+}
+
+/// Parses one UUID request value, naming its field when it is not a UUID.
+pub(super) fn parse_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(raw).map_err(|_| ApiError::from(field_error(field, "Use a valid UUID.")))
+}
+
+/// Reads and parses one JSON request body under the server's body limit. Role and
+/// visibility checks that outrank a malformed body live in the service, after this parse.
+pub(super) async fn read_json<T: DeserializeOwned>(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| ApiError::new(achilles_core::error_codes::ErrorCode::PayloadTooLarge))?;
+    let value = crate::chat::parse_json_value(headers, &bytes)?;
+    crate::chat::deserialize_value(value)
+}
+
+/// One percent-decoded query value by name, without requiring the `query` extractor.
+pub(super) fn query_value(uri: &Uri, name: &str) -> Option<String> {
+    let query = uri.query()?;
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_key, raw_val) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode_lossy(raw_key) == name {
+            return Some(percent_decode_lossy(raw_val));
+        }
+    }
+    None
+}
+
+/// The `limit` query value: default 50, lowered to 100 above that, an error at zero,
+/// negative or non-numeric. Mirrors the Spaces list rule inside the workspace crate.
+pub(super) fn parse_limit(raw: Option<&str>) -> Result<i64, achilles_workspace::WorkspaceError> {
+    match raw {
+        None => Ok(50),
+        Some(text) => match text.trim().parse::<i64>() {
+            Ok(n) if n >= 1 => Ok(n.min(100)),
+            Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Ok(100),
+            _ => Err(field_error("/limit", "Use a whole number of at least 1.")),
+        },
+    }
+}
+
+/// The caller's standing on one Space, as the API shows it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceAccessResponse {
+    pub role: String,
+    pub can_manage: bool,
+    pub can_create_assets: bool,
+}
+
+impl From<SpaceAccess> for SpaceAccessResponse {
+    fn from(access: SpaceAccess) -> Self {
+        Self {
+            role: access.role.as_str().to_owned(),
+            can_manage: access.can_manage,
+            can_create_assets: access.can_create_assets,
+        }
+    }
+}
+
+/// One Space as the API returns it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceResponse {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub visibility: String,
+    pub default_access: String,
+    pub team_id: Option<String>,
+    pub icon: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub access: SpaceAccessResponse,
+}
+
+impl From<Space> for SpaceResponse {
+    fn from(space: Space) -> Self {
+        Self {
+            id: space.id.to_string(),
+            name: space.name,
+            description: space.description,
+            visibility: space.visibility.as_str().to_owned(),
+            default_access: space.default_access.as_str().to_owned(),
+            team_id: space.team_id.map(|id| id.to_string()),
+            icon: space.icon.as_str().to_owned(),
+            created_at: space.created_at,
+            updated_at: space.updated_at,
+            access: SpaceAccessResponse::from(space.access),
+        }
+    }
+}
+
+/// A page of Spaces.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpacePageResponse {
+    pub data: Vec<SpaceResponse>,
+    pub next_cursor: Option<String>,
+}
+
+/// One explicit Space member as the API returns one.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceMemberResponse {
+    pub user_id: String,
+    pub display_name: String,
+    pub role: String,
+}
+
+impl From<SpaceMember> for SpaceMemberResponse {
+    fn from(member: SpaceMember) -> Self {
+        Self {
+            user_id: member.user_id.to_string(),
+            display_name: member.display_name,
+            role: member.role.as_str().to_owned(),
+        }
+    }
+}
+
+/// A page of Space members.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceMemberPageResponse {
+    pub data: Vec<SpaceMemberResponse>,
+    pub next_cursor: Option<String>,
+}
+
+/// The owner of one asset, as the API shows it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetOwnerResponse {
+    pub id: String,
+    pub display_name: String,
+}
+
+/// The Space one asset sits in, when the caller may view it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetSpaceResponse {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<AssetSpace> for AssetSpaceResponse {
+    fn from(space: AssetSpace) -> Self {
+        Self {
+            id: space.id.to_string(),
+            name: space.name,
+        }
+    }
+}
+
+/// The caller's access to one asset, as the API shows it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetAccessResponse {
+    pub role: String,
+    pub can_rename: bool,
+    pub can_move: bool,
+    pub can_share: bool,
+    pub can_duplicate: bool,
+}
+
+impl From<AssetAccess> for AssetAccessResponse {
+    fn from(access: AssetAccess) -> Self {
+        Self {
+            role: access.role.as_str().to_owned(),
+            can_rename: access.can_rename,
+            can_move: access.can_move,
+            can_share: access.can_share,
+            can_duplicate: access.can_duplicate,
+        }
+    }
+}
+
+/// One asset as the API returns it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetResponse {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub owner: AssetOwnerResponse,
+    pub space: Option<AssetSpaceResponse>,
+    pub is_starred: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    pub trashed_at: Option<String>,
+    pub purge_at: Option<String>,
+    pub access: AssetAccessResponse,
+}
+
+impl From<AssetView> for AssetResponse {
+    fn from(asset: AssetView) -> Self {
+        Self {
+            id: asset.id.to_string(),
+            kind: asset.kind.as_str().to_owned(),
+            title: asset.title,
+            owner: AssetOwnerResponse {
+                id: asset.owner_id.to_string(),
+                display_name: asset.owner_display_name,
+            },
+            space: asset.space.map(AssetSpaceResponse::from),
+            is_starred: asset.is_starred,
+            created_at: asset.created_at,
+            updated_at: asset.updated_at,
+            trashed_at: asset.trashed_at,
+            purge_at: asset.purge_at,
+            access: AssetAccessResponse::from(asset.access),
+        }
+    }
+}
+
+/// A page of assets.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetPageResponse {
+    pub data: Vec<AssetResponse>,
+    pub next_cursor: Option<String>,
+}
