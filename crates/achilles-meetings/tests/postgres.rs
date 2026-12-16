@@ -70,6 +70,8 @@ mod recordings_hash_orphans;
 mod recordings_hash_support;
 #[path = "postgres/recordings_library.rs"]
 mod recordings_library;
+#[path = "postgres/recordings_orphan_ownership.rs"]
+mod recordings_orphan_ownership;
 #[path = "postgres/recordings_races.rs"]
 mod recordings_races;
 #[path = "postgres/recordings_reconcile.rs"]
