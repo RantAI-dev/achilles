@@ -200,15 +200,16 @@ async fn race_webhook_adopts_job_while_start_blocked() {
     );
 
     // 3. `egress_ended` without file arrives while `egress.start` is blocked. The job failed before
-    //    it was active, so the row stays starting: the webhook binds the job and asks for a
-    //    comparing pass, which retries the start (see `recordings_start_retry`). The start answers
-    //    STARTING with the same job, and nothing is stopped.
+    //    it was active, so the webhook binds it and marks it as the failed first start. The row
+    //    stays starting. The start's own answer is still ACTIVE for that job, and it must not make
+    //    the recording active. The comparing pass then retries once, and the retry's job becomes
+    //    the recording.
     let mut gate = fake.push_start_gate();
     fake.push_start_answer(Ok(EgressJob {
         egress_id: "EG_adopt_3".to_owned(),
         room_name: fix.room_name.clone(),
         requested_key: None,
-        status: EgressStatus::Starting,
+        status: EgressStatus::Active,
         file: None,
     }));
     let svc_c = rec_svc.clone();
@@ -256,6 +257,179 @@ async fn race_webhook_adopts_job_while_start_blocked() {
             room: fix.room_name.clone(),
             storage_key: storage_key_of(fix.org_id, rec_id3),
         }]
+    );
+
+    // The comparing pass retries once. The retry's job replaces the failed one and becomes active.
+    fake.push_list_room_answer(Ok(vec![EgressJob {
+        egress_id: "EG_adopt_3".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Failed,
+        file: None,
+    }]));
+    fake.push_has_recorder_answer(Ok(false));
+    fake.push_start_answer(Ok(EgressJob {
+        egress_id: "EG_retry_3".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Starting,
+        file: None,
+    }));
+    let pass_deps = crate::recordings_support::make_reconcile_deps(
+        db.pool.clone(),
+        &fake,
+        false,
+        RecordingWakes::new(None),
+    );
+    achilles_meetings::reconcile_once(&pass_deps).await.unwrap();
+    assert_eq!(
+        egress_id_of(&db.pool, rec_id3).await.as_deref(),
+        Some("EG_retry_3")
+    );
+
+    fake.push_list_room_answer(Ok(vec![EgressJob {
+        egress_id: "EG_retry_3".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Active,
+        file: None,
+    }]));
+    fake.push_has_recorder_answer(Ok(true));
+    achilles_meetings::reconcile_once(&pass_deps).await.unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id3).await,
+        (RecordingStatus::Recording, None)
+    );
+    let calls = fake.take_calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, EgressCall::Stop { .. })),
+        "nothing is stopped, got {calls:?}"
+    );
+
+    db.finish().await;
+}
+
+/// A retry is in flight when the host's start answers with the failed first job, ACTIVE. That
+/// stale answer must not make the recording active, and the retry's job must not be stopped.
+#[tokio::test]
+async fn race_stale_first_answer_while_the_retry_is_in_flight_is_refused() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = crate::recordings_support::FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let rec_svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    // Gate order matches call order: the host's start, then the retry's start.
+    let mut host_gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(EgressJob {
+        egress_id: "EG_stale_b".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Active,
+        file: None,
+    }));
+    let mut retry_gate = fake.push_start_gate();
+    fake.push_start_answer(Ok(EgressJob {
+        egress_id: "EG_retry_b".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Starting,
+        file: None,
+    }));
+
+    let svc_c = rec_svc.clone();
+    let host_c = host.clone();
+    let start_task = tokio::spawn(async move { svc_c.start(&host_c, fix.meeting_id).await });
+    host_gate.wait_entered().await;
+    let rec_id = latest_recording_id(&db.pool, fix.meeting_id).await;
+
+    // The first job fails before it was active. The webhook binds it and marks it as failed.
+    let failed_hook = serde_json::to_vec(&json!({
+        "id": "evt_stale_b_ended",
+        "event": "egress_ended",
+        "egressInfo": {
+            "egressId": "EG_stale_b",
+            "roomName": fix.room_name,
+            "status": "EGRESS_FAILED",
+            "roomComposite": {
+                "fileOutputs": [{ "filepath": storage_key_of(fix.org_id, rec_id) }]
+            }
+        }
+    }))
+    .unwrap();
+    apply_livekit_webhook_event(&db.pool, &failed_hook)
+        .await
+        .unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await,
+        (RecordingStatus::Starting, None)
+    );
+
+    // The comparing pass claims the one retry, and its start blocks.
+    fake.push_list_room_answer(Ok(vec![EgressJob {
+        egress_id: "EG_stale_b".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Failed,
+        file: None,
+    }]));
+    fake.push_has_recorder_answer(Ok(false));
+    let pass_deps = crate::recordings_support::make_reconcile_deps(
+        db.pool.clone(),
+        &fake,
+        false,
+        RecordingWakes::new(None),
+    );
+    let pass = tokio::spawn(async move { achilles_meetings::reconcile_once(&pass_deps).await });
+    retry_gate.wait_entered().await;
+
+    // The host's stale ACTIVE answer for the failed job arrives while the retry is in flight.
+    host_gate.release();
+    let started = start_task.await.unwrap().unwrap();
+    assert_eq!(started.status, RecordingStatus::Starting);
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await,
+        (RecordingStatus::Starting, None)
+    );
+
+    // The retry answers. Its job replaces the failed one, and nothing is stopped.
+    retry_gate.release();
+    pass.await.unwrap().unwrap();
+    assert_eq!(
+        egress_id_of(&db.pool, rec_id).await.as_deref(),
+        Some("EG_retry_b")
+    );
+
+    fake.push_list_room_answer(Ok(vec![EgressJob {
+        egress_id: "EG_retry_b".to_owned(),
+        room_name: fix.room_name.clone(),
+        requested_key: None,
+        status: EgressStatus::Active,
+        file: None,
+    }]));
+    fake.push_has_recorder_answer(Ok(true));
+    achilles_meetings::reconcile_once(&crate::recordings_support::make_reconcile_deps(
+        db.pool.clone(),
+        &fake,
+        false,
+        RecordingWakes::new(None),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await,
+        (RecordingStatus::Recording, None)
+    );
+    let calls = fake.take_calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, EgressCall::Stop { .. })),
+        "nothing is stopped, got {calls:?}"
     );
 
     db.finish().await;

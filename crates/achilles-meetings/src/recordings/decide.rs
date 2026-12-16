@@ -185,14 +185,16 @@ pub(crate) fn decide(
         && job.status.is_terminal()
     {
         if is_start_failure(row, job) {
-            // Without a bound egress id there is no start to retry or fail yet: the host's start
-            // answer binds it first, and the next pass acts on the bound row.
+            // The job is the one this row is waiting on. A row that has no egress id (the server
+            // stopped before it saved one) binds the job here, and the retry acts on that id.
+            let bind_egress_id = if row.egress_id.is_none() {
+                valid_egress_id(&job.egress_id).map(str::to_owned)
+            } else {
+                None
+            };
             return Action {
-                status: if row.egress_id.is_some() {
-                    StatusAction::StartFailed
-                } else {
-                    StatusAction::None
-                },
+                bind_egress_id,
+                status: StatusAction::StartFailed,
                 ..Action::noop()
             };
         }
@@ -1485,7 +1487,8 @@ mod tests {
     }
 
     #[test]
-    fn starting_row_with_unbound_failed_job_waits_for_the_host_to_bind_it() {
+    fn starting_row_without_egress_id_binds_its_failed_key_job_and_asks_for_a_retry() {
+        // The server stopped before it saved the egress id, so only the job's key identifies it.
         let mut row = base_row(RecordingStatus::Starting);
         row.egress_id = None;
         let obs = Observation {
@@ -1497,7 +1500,35 @@ mod tests {
             )]),
             has_recorder: Some(false),
         };
-        assert_eq!(decide(&row, true, &obs), Action::noop());
+        assert_eq!(
+            decide(&row, true, &obs),
+            Action {
+                bind_egress_id: Some("EG_row".to_owned()),
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::StartFailed,
+                stop_egress_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn start_failed_job_for_a_meeting_that_is_not_live_ends_without_a_retry() {
+        let row = base_row(RecordingStatus::Starting);
+        let obs = Observation {
+            observed_at_ms: BASE_MS + 20_000,
+            room_jobs: Some(vec![job(
+                "EG_row",
+                EgressStatus::Failed,
+                Some(storage_key()),
+            )]),
+            has_recorder: Some(false),
+        };
+        assert_eq!(
+            decide(&row, false, &obs).status,
+            StatusAction::ToStopping {
+                reason: RecordingEndReason::MeetingEnded,
+            }
+        );
     }
 
     #[test]
