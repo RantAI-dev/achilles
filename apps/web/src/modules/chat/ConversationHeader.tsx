@@ -208,6 +208,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
             <Tooltip content="Conversation options">
               <Menu.Trigger
                 aria-label="Conversation options"
+                data-room-focus-return
                 className={buttonVariants({ variant: 'ghost', size: 'iconSm' })}
               >
                 <MoreHorizontal className="h-4 w-4" />

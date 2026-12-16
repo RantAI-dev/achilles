@@ -46,6 +46,8 @@ export interface GroupInfoPanelProps {
   onJump?: (messageId: string) => void;
   /** Opens the full pinned list. */
   onShowAllPins?: () => void;
+  pinsFailed?: boolean;
+  onRetryPins?: () => void;
 }
 
 /**
@@ -65,6 +67,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   timeZone = 'UTC',
   onJump,
   onShowAllPins,
+  pinsFailed = false,
+  onRetryPins,
 }) => {
   const groupName = conversationDisplayName(conversation);
   const isGroup = conversation.kind === 'channel';
@@ -179,7 +183,16 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           )}
         </div>
 
-        <DetailsPins pins={pins} nameOf={nameOf} timeZone={timeZone} onJump={onJump} onShowAll={onShowAllPins} canManage={!callerIsGuest} />
+        <DetailsPins
+          pins={pins}
+          nameOf={nameOf}
+          timeZone={timeZone}
+          onJump={onJump}
+          onShowAll={onShowAllPins}
+          canManage={!callerIsGuest && !archived}
+          failed={pinsFailed}
+          onRetry={onRetryPins}
+        />
 
         {isGroup && (
           <section>
