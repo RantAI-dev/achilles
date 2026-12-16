@@ -72,9 +72,8 @@
   --bubble-own: #e9eefb;
   --link: #1b629c;
   --mention: #e1f0fb;
-  /* A mention of you or @all: the calendar's yellow tone, so it stands out from other mentions. */
-  --mention-self: #fbefca;
-  --mention-self-text: #7b5a0d;
+  /* A mention of you or @all: bold text in the calendar's orange, so it stands out from other mentions. */
+  --mention-self-text: #984917;
   /* The shell: rail and top bar sit on a neutral canvas; work sits on inset panels. */
   --canvas: #f3f3f2;
   --canvas-hover: rgb(17 17 17 / 0.06);
@@ -155,8 +154,7 @@
   --bubble-own: #1f2a45;
   --link: #9bccf2;
   --mention: #173247;
-  --mention-self: #4d3f17;
-  --mention-self-text: #efd389;
+  --mention-self-text: #f2b183;
   --canvas: #0a0a0a;
   --canvas-hover: rgb(255 255 255 / 0.07);
   --rail-on: rgb(255 255 255 / 0.1);
@@ -205,7 +203,6 @@
   --color-bubble-own: var(--bubble-own);
   --color-link: var(--link);
   --color-mention: var(--mention);
-  --color-mention-self: var(--mention-self);
   --color-mention-self-text: var(--mention-self-text);
   --color-canvas-hover: var(--canvas-hover);
   --color-rail-on: var(--rail-on);

@@ -416,8 +416,10 @@ message cannot be buzzed and carries no mentions.
 
 - The composer records the ids picked from the `@` list. Before sending, it drops an id whose
   `@Display Name` is no longer in the text. A retry sends the same mentions.
-- `MessageText` highlights `@Display Name` only for ids in `mentionUserIds`. It highlights `@all`
+- `MessageText` marks `@Display Name` only for ids in `mentionUserIds`. It marks `@all`
   when `hasMentionAll` is `true`.
+  - A mention is bold coloured text, with no background. A mention of you or `@all` is orange;
+    any other mention uses the link blue.
 - Pending buzzes load once per session from route 24.
   - They follow `message.buzzed` and `message.buzz_acknowledged` for the viewer.
   - `ready` and `resync` reload them.
