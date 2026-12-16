@@ -4,12 +4,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { SheetDialog, SheetDialogContent } from '../../../components/ui/sheet-dialog';
 import { asPhone } from './asPhone';
 
+// happy-dom never ends a CSS animation, and a closing sheet waits for its own before it goes, so
+// focus would only come back when an earlier test file happened to leave motion off.
+const noMotion = document.createElement('style');
+noMotion.textContent = '[role="dialog"], [data-vaul-overlay] { animation-name: none !important; }';
+
 let restore = () => {};
 beforeEach(() => {
   restore = asPhone();
+  document.head.append(noMotion);
 });
 afterEach(() => {
   cleanup();
+  noMotion.remove();
   restore();
 });
 
