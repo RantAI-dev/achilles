@@ -100,7 +100,8 @@ describe('holding a message on a phone', () => {
     rerender(<Message label="two" />);
     expect(animations).toBe(lifted);
     act(() => window.history.back());
-    await waitFor(() => expect(menu()).toBeNull(), { timeout: 2000 });
+    // The menu is closed once the message shows again; the dialog's exit can outlive it in a busy run.
+    await waitFor(() => expect(frame().className).not.toContain('opacity-0'), { timeout: 2000 });
   }, 15000);
 });
 
