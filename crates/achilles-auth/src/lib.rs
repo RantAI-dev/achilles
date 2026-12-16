@@ -14,7 +14,7 @@ pub mod org_tuples;
 mod password;
 mod rate_limit;
 mod service;
-mod token;
+pub mod token;
 mod token_use;
 
 pub use crate::contact_pair::{
