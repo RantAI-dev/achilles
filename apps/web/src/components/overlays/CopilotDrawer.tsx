@@ -82,7 +82,7 @@ export const CopilotDrawer: React.FC = () => {
   usePhoneBack(isPhone && copilotOpen, () => setCopilotOpen(false));
 
   // Home shows Copilot inline only when Home itself is reachable; otherwise the drawer stands in.
-  // A phone has its Copilot button on Home too, so the sheet opens there like anywhere else.
+  // A phone has no inline Copilot on Home: the sheet opens there like anywhere else.
   const homeIsVisible = activeModule === 'home' && canAccess('home');
   const isHomeInline = !isPhone && appMode === 'prototype' && homeIsVisible;
 

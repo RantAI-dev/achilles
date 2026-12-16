@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Sparkles } from 'lucide-react';
 import { Drawer } from 'vaul';
 import { useAccess } from '../../../api/AccessProvider';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -39,7 +39,7 @@ export const PhoneDrawer: React.FC<{
   /** The menu button, which gets focus back when the drawer closes. */
   openerRef: React.RefObject<HTMLButtonElement | null>;
 }> = ({ open, onOpenChange, openerRef }) => {
-  const { appMode, activeModule, currentUser } = useAchilles();
+  const { appMode, activeModule, currentUser, setCopilotOpen } = useAchilles();
   const hiddenUnread = useHiddenUnread();
   const openItem = useOpenBarItem();
   const [profileOpen, setProfileOpen] = useState(false);
@@ -108,6 +108,22 @@ export const PhoneDrawer: React.FC<{
                   )}
                 </div>
               </div>
+              {/* Copilot has no button in the phone's top bar, so every app reaches it from here. */}
+              {canAccess('copilot') && (
+                <div className="shrink-0 px-2 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenChange(false);
+                      setCopilotOpen(true);
+                    }}
+                    className="flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left text-[15px] font-medium text-foreground outline-none transition-colors duration-150 active:bg-canvas-hover focus-visible:bg-canvas-hover"
+                  >
+                    <Sparkles aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-ai" />
+                    Copilot
+                  </button>
+                </div>
+              )}
               {hasMenu && (
                 <div
                   className="min-h-0 flex-1 overflow-y-auto border-t border-border"

@@ -5,23 +5,10 @@ export const BAR_SIZES = [3, 4, 5] as const;
 /** Five entries before More: Home and four apps, the bar every user starts with. */
 export const DEFAULT_BAR_SIZE = 5;
 
-/** How many shown entries come before Home and Admin when the user has not moved them. */
-const DEFAULT_SLOT: Partial<Record<ModuleId, number>> = { home: 0, admin: Infinity };
-
 export interface PhoneBar {
   order: ModuleId[];
   hidden: Set<ModuleId>;
   barSize: number;
-}
-
-/** The index right after the first `count` shown entries. */
-function afterShown(order: ModuleId[], hidden: Set<ModuleId>, count: number): number {
-  let seen = 0;
-  for (let i = 0; i < order.length; i++) {
-    if (seen === count) return i;
-    if (!hidden.has(order[i])) seen++;
-  }
-  return order.length;
 }
 
 /**
@@ -40,7 +27,8 @@ export function arrangePhoneBar(available: ModuleId[], prefs: RailPrefs | null):
   const order: ModuleId[] = [...apps.order];
   const placed = extras.filter((id) => saved.includes(id)).sort((a, b) => saved.indexOf(a) - saved.indexOf(b));
   for (const id of placed) order.splice(Math.min(saved.indexOf(id), order.length), 0, id);
-  for (const id of extras.filter((e) => !saved.includes(e))) order.splice(afterShown(order, hidden, DEFAULT_SLOT[id] ?? Infinity), 0, id);
+  // Not moved by the user: Home leads the bar and Admin ends it.
+  for (const id of extras.filter((e) => !saved.includes(e))) order.splice(id === 'home' ? 0 : order.length, 0, id);
   // Hiding on the rail or losing access can take away the last shown entry, and a bar needs one.
   if (order.length > 0 && order.every((id) => hidden.has(id))) {
     hidden.delete(order.includes('home') ? 'home' : order[0]);

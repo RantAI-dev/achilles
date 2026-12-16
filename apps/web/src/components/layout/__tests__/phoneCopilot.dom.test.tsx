@@ -47,7 +47,8 @@ function mountShell(path: string, modules = MODULES) {
 }
 
 /** The Copilot card on top of the Agents page, its entry on a phone besides Home's composer. */
-const phoneCopilot = () => screen.queryByRole('button', { name: 'Open Copilot' });
+const CARD = { name: /Ask about your work/ };
+const phoneCopilot = () => screen.queryByRole('button', CARD);
 
 afterEach(() => {
   act(() => setActiveConversationId(null));
@@ -74,8 +75,37 @@ describe('phone Copilot and Search', () => {
     expect(phoneCopilot() === null).toBe(true);
     unmount();
     mountShell('/agents');
-    expect((await screen.findByRole('button', { name: 'Open Copilot' })) !== null).toBe(true);
+    expect((await screen.findByRole('button', CARD)) !== null).toBe(true);
   });
+
+  it.each(['/tasks', '/chat', '/mail'])('opens from the menu drawer on %s, where the top bar has no Copilot button', async (path) => {
+    setPhone(true);
+    mountShell(path);
+    expect(screen.queryByRole('button', { name: 'Copilot' }) === null).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copilot' }));
+    await sheet();
+    expect(app.copilotOpen).toBe(true);
+  }, 15000);
+
+  it('has no Copilot row in the drawer without access to Copilot', async () => {
+    setPhone(true);
+    mountShell('/tasks', MODULES.filter((id) => id !== 'copilot'));
+    fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    await screen.findByRole('dialog', { name: 'Menu' });
+    expect(screen.queryByRole('button', { name: 'Copilot' }) === null).toBe(true);
+  });
+
+  it('opens the sheet from Home when Search says Ask Copilot', async () => {
+    setPhone(true);
+    mountShell('/home');
+    fireEvent.click(await screen.findByRole('button', { name: 'Search' }));
+    const input = await screen.findByPlaceholderText(/search/i);
+    fireEvent.change(input, { target: { value: 'quarterly numbers' } });
+    fireEvent.click(await screen.findByText(/Ask Copilot: /));
+    await sheet();
+    expect(app.copilotOpen).toBe(true);
+  }, 15000);
 
   it('can be asked from Home', async () => {
     setPhone(true);
@@ -121,7 +151,7 @@ describe('phone Copilot and Search', () => {
   it('closes on browser back, and stays on the page', async () => {
     setPhone(true);
     mountShell('/agents');
-    fireEvent.click(await screen.findByRole('button', { name: 'Open Copilot' }));
+    fireEvent.click(await screen.findByRole('button', CARD));
     await sheet();
     // happy-dom has no real history traversal: put the previous entry back and announce it.
     await act(async () => {
@@ -156,7 +186,7 @@ describe('phone Copilot and Search', () => {
   it('moves focus into the sheet', async () => {
     setPhone(true);
     mountShell('/agents');
-    const button = await screen.findByRole('button', { name: 'Open Copilot' });
+    const button = await screen.findByRole('button', CARD);
     expect(button.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(button);
     const panel = await sheet();
