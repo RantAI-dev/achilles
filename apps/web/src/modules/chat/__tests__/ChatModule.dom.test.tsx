@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -13,6 +13,7 @@ import { resetAllStores } from '../../../store/resetRegistry';
 import { ChatModule } from '../ChatModule';
 import { ChatSidebarSection } from '../ChatSidebarSection';
 import { ChatSyncProvider } from '../state/useChat';
+import { chatNav } from '../state/chatNav';
 
 const ALEX_ID = usersFixture[0].id;
 const JORDAN_ID = usersFixture[1].id;
@@ -124,6 +125,33 @@ describe('ChatModule on the demo door', () => {
       expect(screen.getAllByText('Hello from chat DOM test').length).toBe(1);
     });
   }, 15000); // Mount, two dialogs and two waits can pass bun's 5 s on a loaded machine.
+
+  it('locks the room behind Details while Details covers it, and leaves it usable beside it', async () => {
+    const user = userEvent.setup();
+    const real = window.matchMedia;
+    const room = chatFixture.conversations.find((c) => c.kind === 'channel' && c.memberIds.includes(ALEX_ID))!;
+    for (const wide of [false, true]) {
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes('min-width: 1024px') ? wide : false,
+        media: query,
+        addEventListener() {},
+        removeEventListener() {},
+      })) as unknown as typeof window.matchMedia;
+      try {
+        mountDemoChat();
+        await user.click(await screen.findByRole('button', { name: new RegExp(room.name!) }));
+        const input = await screen.findByLabelText('Message input');
+        expect(input.closest('[inert]')).toBeNull();
+        await act(async () => chatNav.setGroupInfoOpen(true));
+        await screen.findByRole('complementary', { name: 'Details' });
+        expect(input.closest('[inert]') !== null).toBe(!wide);
+      } finally {
+        window.matchMedia = real;
+        cleanup();
+        resetAllStores();
+      }
+    }
+  }, 15000);
 
   it('opens an ext_dm for an accepted external contact and dm for an org member (B7)', async () => {
     const user = userEvent.setup();

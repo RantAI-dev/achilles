@@ -4,6 +4,7 @@ import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { useAccess } from '../../api/AccessProvider';
 import { isApiError, formatMutationError } from '../../api/errors';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
@@ -63,6 +64,9 @@ export const ChatModule: React.FC = () => {
   const canAccessContacts = canAccess('contacts');
 
   const { activeConversationId, dialog, openThreadRootId, pinsOpen, groupInfoOpen } = useChatNav();
+  // Below 1024 px the dock covers the room, so the room behind it must not take focus or taps.
+  const dockBeside = useMediaQuery('(min-width: 1024px)');
+  const roomCovered = !dockBeside && (openThreadRootId !== null || pinsOpen || groupInfoOpen);
   const conversationsQuery = useConversations();
   const conversations = conversationsQuery.data ?? [];
   const chatActions = useChatActions();
@@ -315,7 +319,7 @@ export const ChatModule: React.FC = () => {
       ) : (
         <RoomArchivedProvider archived={isArchived}>
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
-            <div className="flex flex-1 min-w-0 flex-col">
+            <div inert={roomCovered} className="flex flex-1 min-w-0 flex-col">
               <ConversationHeader
                 conversation={activeConversation}
                 usersById={usersById}

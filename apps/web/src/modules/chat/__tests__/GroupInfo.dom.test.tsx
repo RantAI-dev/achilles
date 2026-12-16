@@ -512,6 +512,34 @@ function fakeWs(): WsTransport & { emitFrame(f: unknown): void } {
 }
 
 describe('Member list query ownership', () => {
+  it('shows no presence dots when the org has presence switched off', async () => {
+    const { runtime } = makeRuntime({ members: roster() });
+    const dots = (root: HTMLElement) => root.querySelectorAll('[aria-label="Members"] span.ring-background').length;
+    const on = renderPanel(OWNER.userId, roster(), runtime);
+    expect(dots(on.container)).toBeGreaterThan(0);
+    on.unmount();
+
+    const off = render(
+      wrap(
+        runtime,
+        newClient(),
+        <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+          <GroupInfoPanel
+            conversation={makeConv()}
+            members={roster()}
+            usersById={USERS_BY_ID}
+            currentUserId={OWNER.userId}
+            isGuest={false}
+            onAddMembers={() => {}}
+            onClose={() => {}}
+          />
+        </AccessProvider>
+      )
+    );
+    expect(off.container.querySelector('[aria-label="Members"]')).not.toBeNull();
+    expect(dots(off.container)).toBe(0);
+  });
+
   it('refetches the real roster after a role change while the mention picker also reads it', async () => {
     const state = { members: roster() };
     const { runtime, requests } = makeRuntime(state);
