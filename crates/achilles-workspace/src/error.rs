@@ -33,6 +33,9 @@ pub enum WorkspaceError {
     CreateRefused(AssetCreateRefusal),
     #[error(transparent)]
     Perm(#[from] PermError),
+    /// A contacts lookup this crate asked for (`find_membership`); its cause is for the log.
+    #[error(transparent)]
+    Contacts(#[from] achilles_contacts::ContactsError),
     #[error("audit failed: {0}")]
     Audit(#[from] AuditError),
     /// A storage hook failed; the cause is for the server log only.
@@ -67,6 +70,7 @@ impl From<WorkspaceError> for ApiError {
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
             WorkspaceError::CreateRefused(_) => Self::new(ErrorCode::Conflict),
             WorkspaceError::Perm(err) => Self::from(err),
+            WorkspaceError::Contacts(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             // 5xx responses always show the registry message; the cause is for the server log.
             WorkspaceError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             WorkspaceError::Hook(cause) => Self::new(ErrorCode::Internal).with_cause(cause),

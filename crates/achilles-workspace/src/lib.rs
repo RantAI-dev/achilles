@@ -34,9 +34,7 @@ pub use team_space::PgTeamSpaceProvisioner;
 /// One method per HTTP operation, each in the module of the slice that owns it.
 #[derive(Clone)]
 pub struct WorkspaceService {
-    #[expect(dead_code, reason = "read by slices B to D; the bodies are todo!()")]
     pool: PgPool,
-    #[expect(dead_code, reason = "read by slices B to D; the bodies are todo!()")]
     perm: Arc<dyn PermissionService>,
     #[expect(dead_code, reason = "read by slices B to D; the bodies are todo!()")]
     hooks: WorkspaceHooks,
@@ -67,7 +65,6 @@ impl WorkspaceService {
         self
     }
 
-    #[expect(dead_code, reason = "called by slice B after commit")]
     pub(crate) fn wake_outbox(&self) {
         if let Some(wake) = &self.outbox_wake {
             wake.notify_one();
