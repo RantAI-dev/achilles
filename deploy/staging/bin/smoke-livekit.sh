@@ -12,10 +12,6 @@ LK_SMOKE_SECONDS="${ACHILLES_LK_SMOKE_SECONDS:-10}"
 
 [ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
 
-env_get() {
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1
-}
-
 host="$(env_get ACHILLES_STAGING_HOST)"
 app_port="$(env_get ACHILLES_APP_PORT)"; app_port="${app_port:-8443}"
 api_key="$(env_get ACHILLES_LIVEKIT_API_KEY)"

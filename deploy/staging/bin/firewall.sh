@@ -41,11 +41,6 @@ EOF
   shift
 done
 
-env_get() {
-  [ -r "$STG_ENV_FILE" ] || return 0
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1
-}
-
 lan_cidr="${opt_cidr:-${ACHILLES_LAN_CIDR:-$(env_get ACHILLES_LAN_CIDR)}}"
 
 require_cidr() {

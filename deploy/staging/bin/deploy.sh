@@ -6,11 +6,6 @@ set -euo pipefail
 # shellcheck source=media.sh
 . "$(dirname "$0")/media.sh"
 
-env_val() {
-  [ -f "$STG_ENV_FILE" ] || return 0
-  sed -n "s/^$1=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
-}
-
 # Starts PostgreSQL and makes sure the service name `postgres` resolves to it. When this up
 # recreates the network (an IPAM change, docs/staging.md), Compose reattaches the running container
 # without its alias and migrate cannot find the database; recreating the container brings it back.
@@ -112,7 +107,7 @@ verify_s3_endpoint() {
 # is printed on a mismatch.
 verify_egress_yaml() {
   local want_endpoint="$1" want_key egress_file got_endpoint got_key
-  want_key="$(env_val ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
+  want_key="$(env_get ACHILLES_EGRESS_S3_ACCESS_KEY_ID)"
   egress_file="$STG_ETC/egress.yaml"
   command -v jq >/dev/null 2>&1 || return 1
   [ -r "$egress_file" ] || return 1
@@ -132,8 +127,8 @@ reconcile_stack() {
   local release_sha reconcile_host reconcile_port want_endpoint changing sessions egress_on
   release_sha="$(stg_release_sha)"
   [ -n "$release_sha" ] || stg_die "reconcile: no release recorded in $STG_RELEASE_FILE"
-  reconcile_host="$(env_val ACHILLES_STAGING_HOST)"
-  reconcile_port="$(env_val ACHILLES_APP_PORT)"; reconcile_port="${reconcile_port:-8443}"
+  reconcile_host="$(env_get ACHILLES_STAGING_HOST)"
+  reconcile_port="$(env_get ACHILLES_APP_PORT)"; reconcile_port="${reconcile_port:-8443}"
   [ -n "$reconcile_host" ] || stg_die "reconcile: ACHILLES_STAGING_HOST is not set in $STG_ENV_FILE"
 
   egress_on=0
@@ -166,7 +161,7 @@ reconcile_stack() {
   fi
   rm -rf "$probe_tmp"
 
-  want_endpoint="$(env_val ACHILLES_S3_ENDPOINT)"
+  want_endpoint="$(env_get ACHILLES_S3_ENDPOINT)"
   want_endpoint="${want_endpoint%/}"
   [ -n "$want_endpoint" ] || want_endpoint="http://seaweedfs:8333"
   verify_s3_endpoint server "$want_endpoint" \
@@ -262,11 +257,11 @@ if stg_state_has pinned; then
   exit 0
 fi
 
-staging_host="$(env_val ACHILLES_STAGING_HOST)"
-app_port="$(env_val ACHILLES_APP_PORT)"
+staging_host="$(env_get ACHILLES_STAGING_HOST)"
+app_port="$(env_get ACHILLES_APP_PORT)"
 app_port="${app_port:-8443}"
 [ -n "$staging_host" ] || stg_die "ACHILLES_STAGING_HOST is not set in $STG_ENV_FILE"
-max_wait="$(env_val ACHILLES_MEDIA_WAIT_MINUTES)"
+max_wait="$(env_get ACHILLES_MEDIA_WAIT_MINUTES)"
 max_wait="${max_wait:-120}"
 [[ "$max_wait" =~ ^(0|[1-9][0-9]{0,5})$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $max_wait"
 
