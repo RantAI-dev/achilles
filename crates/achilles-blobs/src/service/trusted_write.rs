@@ -93,6 +93,11 @@ impl BlobService {
         let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
             .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
 
+        // Checked before the upload, so a refused id never leaves an object behind.
+        let blob_ref = blob_object_ref(id)?;
+        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+
         let key = final_key(caller.org_id, id, Uuid::now_v7());
         match tokio::time::timeout(
             self.config.timeout,
@@ -179,9 +184,6 @@ impl BlobService {
             }
         }
 
-        let blob_ref = blob_object_ref(id)?;
-        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
-        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
         let tuples = [
             Tuple {
                 object: blob_ref.clone(),
