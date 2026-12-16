@@ -344,6 +344,23 @@ run_cmd env ACHILLES_S3_ACCESS_KEY_ID="$S3_KEY" ACHILLES_S3_SECRET_ACCESS_KEY="$
 traced; reached '^\+ docker run --rm -e ACHILLES_STAGING_HOST='; secrets_absent
 teardown
 
+# The check's error-log step runs after a full SeaweedFS and Caddy stack, so the case cuts that step out
+# of the check and runs it with the fake access key and a stub docker that prints a log line. The
+# step's own greps decide problems; the case looks only at the trace and at the step's reach.
+setup "local S3 check's error-log step keeps the S3 access key out of the trace"
+mkdir -p "$T/work"
+stub docker <<'EOF'
+#!/usr/bin/env bash
+echo '{"level":"error","logger":"http.log.error","msg":"upstream unreachable"}'
+exit 0
+EOF
+# The key is assigned with xtrace off, or the harness's own assignment would put it on the trace.
+# shellcheck disable=SC2016 # $1 is the check, $2 and $3 are expanded by the bash -c child, so the single quotes are intended
+run_cmd env bash -x -c '. "$4"; { set +x; } 2>/dev/null; access_key="$3"; set -x; caddy_name=c; tmpdir="$2"; log_sigs=(); problems=""; finish_check() { :; }; eval "$(sed -n "/^docker logs .*caddy-log\.txt\" 2>&1\$/,/^finish_check .error log keeps/p" "$1")"' \
+  _ "$REPO_ROOT/deploy/local/tests/s3_content_disposition_check.sh" "$T/work" "$S3_KEY" "$BIN/lib.sh"
+traced; reached "^\\++ docker logs c"; reached "^\\++ grep -q .http"; secrets_absent
+teardown
+
 setup "local media gap check keeps the generated secrets out of the trace"
 GENERATED="$T/generated"
 export OSSL_REAL="$REAL_OPENSSL" OSSL_LOG="$GENERATED"
