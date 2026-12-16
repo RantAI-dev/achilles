@@ -122,7 +122,8 @@ describe('recording a voice message', () => {
     await waitFor(() => expect(sends).toEqual([['', ['v-1'], undefined, 'q-1']]));
     expect(uploads[0]).toMatchObject({ filename: 'Voice message 0.01.m4a', contentType: 'audio/mp4' });
     expect(track.live).toBe(false);
-    await waitFor(() => expect(screen.queryByTestId('outgoing-voice')).toBeNull());
+    // A boolean, not the element: a failing `toBeNull` prints the whole tree and runs past the timeout.
+    await waitFor(() => expect(screen.queryByTestId('outgoing-voice') === null).toBe(true));
   });
 
   it('slides left to cancel and up to go on hands free', async () => {
@@ -352,7 +353,8 @@ describe('a voice reply in a thread', () => {
 
     answer = 'accept';
     fireEvent.click(again);
-    await waitFor(() => expect(screen.queryByTestId('outgoing-voice')).toBeNull());
+    // A boolean, not the element: a failing `toBeNull` prints the whole tree and runs past the timeout.
+    await waitFor(() => expect(screen.queryByTestId('outgoing-voice') === null).toBe(true));
     expect(posts).toHaveLength(2);
     expect(log()?.pending).toEqual([]);
     expect(log()?.messages).toHaveLength(1);
