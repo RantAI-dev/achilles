@@ -305,10 +305,12 @@ async fn tiering_moves_pg_to_s3_with_its_own_key_and_refuses_other_keys() {
         .await
         .unwrap();
 
-    let working_s3 = Snap::new(org, asset, "working", 4).in_s3();
+    // A checkpoint, so only the key-format CHECK can refuse it (a working row in s3 is refused
+    // by another CHECK first).
+    let checkpoint_s3 = Snap::new(org, asset, "checkpoint", 4).in_s3();
     let wrong_org_key = Snap {
-        key: Some(support::storage_key(other_org, working_s3.id)),
-        ..working_s3
+        key: Some(support::storage_key(other_org, checkpoint_s3.id)),
+        ..checkpoint_s3
     };
     let result = support::try_insert_snapshot(pool, &wrong_org_key).await;
     support::expect_sqlstate(result, "23514");
