@@ -5,7 +5,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::meetings::BoxFuture;
@@ -56,21 +55,6 @@ pub async fn join<T>(handle: JoinHandle<T>) -> T {
         Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
         Err(err) => panic!("task did not finish: {err}"),
     }
-}
-
-/// Polls `check` every 20 ms for up to ten seconds, and panics with `what` when it never holds.
-pub async fn until<F, Fut>(what: &str, mut check: F)
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = bool>,
-{
-    for _ in 0..500 {
-        if check().await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("timed out waiting for {what}");
 }
 
 /// Writes Yjs v1 updates from one document, so each update builds on the ones before it. The

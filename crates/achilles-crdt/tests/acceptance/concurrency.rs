@@ -136,7 +136,8 @@ async fn eight_writers_with_compactions_and_restore_bumps_lose_no_acknowledged_u
     for writer in writers {
         acks.extend(join(writer).await);
     }
-    stop_tx.send(true).unwrap();
+    // A compactor that already panicked has dropped its receiver. The join below reports that panic.
+    stop_tx.send(true).ok();
     join(compactor).await;
     let bumps = join(bumper).await;
     assert!(bumps >= MIN_BUMPS, "only {bumps} bumps happened");

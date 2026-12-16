@@ -15,11 +15,12 @@ use achilles_crdt::{
 };
 use sqlx::PgPool;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 use yrs::Doc;
 
 use crate::compaction_support::{
-    Writer, append, body_text, doc_asset, head, join, set_next_compaction_at, snapshots, until,
+    Writer, append, body_text, doc_asset, head, join, set_next_compaction_at, snapshots,
 };
 use crate::support::{self, TestDb};
 
@@ -84,6 +85,28 @@ async fn backoff_seconds(pool: &PgPool, asset: Uuid) -> f64 {
     .unwrap()
 }
 
+/// Polls `check` like `until`, but when the worker has already ended (it panicked), the test fails
+/// with the worker's own panic instead of waiting out the timeout.
+async fn until_worker<F, Fut>(worker: &mut JoinHandle<()>, what: &str, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..500 {
+        if check().await {
+            return;
+        }
+        if worker.is_finished() {
+            match worker.await {
+                Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+                _ => panic!("the worker ended before {what}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
 #[tokio::test]
 async fn the_worker_stops_when_shutdown_is_signalled() {
     let (db, _org, _asset) = doc_asset().await;
@@ -96,7 +119,8 @@ async fn the_worker_stops_when_shutdown_is_signalled() {
     let worker = tokio::spawn(run_compaction_worker(store, rx));
 
     tokio::time::sleep(Duration::from_millis(100)).await;
-    tx.send(true).unwrap();
+    // A worker that already panicked has dropped its receiver. The join below reports that panic.
+    tx.send(true).ok();
     let finished = tokio::time::timeout(Duration::from_secs(5), worker)
         .await
         .expect("the worker stops within five seconds of shutdown");
@@ -117,9 +141,9 @@ async fn the_worker_compacts_a_head_with_pending_updates_once_it_is_due() {
     let mut writer = Writer::default();
     append(&store, org, asset, 1, &[writer.text("due")]).await;
     let (tx, rx) = watch::channel(false);
-    let worker = tokio::spawn(run_compaction_worker(store.clone(), rx));
+    let mut worker = tokio::spawn(run_compaction_worker(store.clone(), rx));
 
-    until("the worker to compact the head", || {
+    until_worker(&mut worker, "the worker to compact the head", || {
         let pool = db.pool.clone();
         async move {
             head(&pool, asset)
@@ -128,7 +152,7 @@ async fn the_worker_compacts_a_head_with_pending_updates_once_it_is_due() {
         }
     })
     .await;
-    tx.send(true).unwrap();
+    tx.send(true).ok();
     join(worker).await;
 
     let rows = snapshots(&db.pool, asset).await;
@@ -154,9 +178,9 @@ async fn a_failing_head_backs_off_for_30_then_60_seconds_and_a_success_resets_th
     let mut writer = Writer::default();
     append(&store, org, asset, 1, &[writer.text("due")]).await;
     let (tx, rx) = watch::channel(false);
-    let worker = tokio::spawn(run_compaction_worker(store.clone(), rx));
+    let mut worker = tokio::spawn(run_compaction_worker(store.clone(), rx));
 
-    until("the first failure", || {
+    until_worker(&mut worker, "the first failure", || {
         let pool = db.pool.clone();
         async move {
             head(&pool, asset)
@@ -175,7 +199,7 @@ async fn a_failing_head_backs_off_for_30_then_60_seconds_and_a_success_resets_th
 
     // Due again, and still failing: the second backoff is twice the first.
     set_next_compaction_at(&db.pool, asset, "-1 second").await;
-    until("the second failure", || {
+    until_worker(&mut worker, "the second failure", || {
         let pool = db.pool.clone();
         async move {
             head(&pool, asset)
@@ -193,7 +217,7 @@ async fn a_failing_head_backs_off_for_30_then_60_seconds_and_a_success_resets_th
     // The extractor recovers: the next attempt compacts and clears the backoff columns.
     flaky.failing.store(false, Ordering::SeqCst);
     set_next_compaction_at(&db.pool, asset, "-1 second").await;
-    until("the compaction after the recovery", || {
+    until_worker(&mut worker, "the compaction after the recovery", || {
         let pool = db.pool.clone();
         async move {
             head(&pool, asset)
@@ -207,7 +231,7 @@ async fn a_failing_head_backs_off_for_30_then_60_seconds_and_a_success_resets_th
         (row.compaction_failures, row.next_compaction_at),
         (0, false)
     );
-    tx.send(true).unwrap();
+    tx.send(true).ok();
     join(worker).await;
     db.finish().await;
 }
@@ -238,8 +262,8 @@ async fn more_than_32_stuck_heads_do_not_keep_a_due_head_out_of_the_queue() {
     append(&store, org, due, 1, &[writer.text("fine")]).await;
 
     let (tx, rx) = watch::channel(false);
-    let worker = tokio::spawn(run_compaction_worker(store.clone(), rx));
-    until("the due head to be compacted", || {
+    let mut worker = tokio::spawn(run_compaction_worker(store.clone(), rx));
+    until_worker(&mut worker, "the due head to be compacted", || {
         let pool = db.pool.clone();
         async move {
             head(&pool, due)
@@ -248,7 +272,7 @@ async fn more_than_32_stuck_heads_do_not_keep_a_due_head_out_of_the_queue() {
         }
     })
     .await;
-    tx.send(true).unwrap();
+    tx.send(true).ok();
     join(worker).await;
 
     for asset in stuck {
