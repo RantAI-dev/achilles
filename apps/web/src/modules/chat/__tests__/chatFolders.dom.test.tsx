@@ -9,6 +9,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { createDemoRuntime } from '../../../demo';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { fitChips } from '../ChatFilterRow';
 import { ChatFolderDialog } from '../ChatFolderDialog';
 import { ChatSidebarSection } from '../ChatSidebarSection';
 import { ChatSyncProvider } from '../state/useChat';
@@ -179,5 +180,29 @@ describe('chat folders in the sidebar', () => {
     expect(closed).toBe(0);
     expect(readFolders('u-1')).toEqual([]);
     expect(screen.getByRole('checkbox', { name: /General/ })).toBeTruthy();
+  });
+});
+
+describe('filter chips on one line', () => {
+  // All, Unread, Groups, DMs are 30 each, then folders 50, 60, 70; + is 28 and More is 50.
+  const widths = (folders: number[]) => [30, 30, 30, 30, ...folders, 28, 50];
+
+  it('shows every chip and + when they fit', () => {
+    expect(fitChips(400, widths([50, 60, 70]), 0, 0)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it('fills the line in order and moves the rest behind More', () => {
+    // 50 for More leaves 200: the four filters and the first folder.
+    expect(fitChips(250, widths([50, 60, 70]), 0, 0)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('keeps the chosen chip on the line, even a folder at the end', () => {
+    // More 50 + the open folder 70 leave 80: only All and Unread fit beside it.
+    expect(fitChips(200, widths([50, 60, 70]), 0, 6)).toEqual([0, 1, 6]);
+  });
+
+  it('counts the gap between chips', () => {
+    expect(fitChips(200, widths([50]), 10, 0)).toEqual([0, 1, 2]);
+    expect(fitChips(200, widths([50]), 0, 0)).toEqual([0, 1, 2, 3, 4]);
   });
 });
