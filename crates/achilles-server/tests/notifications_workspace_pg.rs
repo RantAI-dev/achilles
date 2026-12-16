@@ -97,6 +97,11 @@ impl Fixture {
         }
     }
 
+    /// Drops the test database, as the other PostgreSQL tests do at their end.
+    async fn finish(self) {
+        self.db.finish().await;
+    }
+
     fn pool(&self) -> &PgPool {
         &self.db.pool
     }
@@ -332,6 +337,7 @@ async fn a_user_grant_notifies_the_user_with_the_asset_as_target_and_its_title_a
         fx.inbox(noor).await.is_empty(),
         "a member who got no grant gets none"
     );
+    fx.finish().await;
 }
 
 #[tokio::test]
@@ -355,6 +361,7 @@ async fn a_guest_grant_notifies_the_guest() {
     assert_eq!(inbox[0].kind, "workspace_share");
     assert_eq!(inbox[0].target.as_ref().unwrap().id, asset.to_string());
     assert_eq!(inbox[0].preview.as_deref(), Some("Q3 plan"));
+    fx.finish().await;
 }
 
 #[tokio::test]
@@ -377,6 +384,7 @@ async fn the_preview_is_the_asset_title_cut_to_140_characters() {
     let inbox = fx.inbox(mira).await;
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].preview.as_deref(), Some("a".repeat(140).as_str()));
+    fx.finish().await;
 }
 
 #[tokio::test]
@@ -419,6 +427,7 @@ async fn a_group_grant_notifies_each_active_member_except_the_sharer() {
         fx.inbox(outsider).await.is_empty(),
         "a non-member is not notified"
     );
+    fx.finish().await;
 }
 
 // Behaviour 14: visible() follows the grant and the trash.
@@ -465,6 +474,7 @@ async fn visible_is_true_for_a_grantee_and_false_once_the_grant_is_removed() {
         "the removed grant hides the asset"
     );
     assert!(fx.visible(gus, asset).await, "the other grant is unchanged");
+    fx.finish().await;
 }
 
 #[tokio::test]
@@ -492,4 +502,5 @@ async fn visible_is_false_once_the_asset_is_trashed() {
         !fx.visible(owner, asset).await,
         "the trash hides the asset from its owner too"
     );
+    fx.finish().await;
 }
