@@ -48,12 +48,13 @@ impl GrantSubject {
     }
 }
 
-/// The role one direct grant gives on one asset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The role one direct grant gives on one asset. The derived `Ord` follows the declaration
+/// order, weakest first: a larger role gives everything a smaller one does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AssetRole {
-    Editor,
-    Commenter,
     Viewer,
+    Commenter,
+    Editor,
 }
 
 impl AssetRole {

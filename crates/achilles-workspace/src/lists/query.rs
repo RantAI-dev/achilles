@@ -14,7 +14,7 @@ use crate::assets::view::{AccessContext, asset_view};
 use crate::caller::WorkspaceContext;
 use crate::error::WorkspaceError;
 use crate::lists::AssetPage;
-use crate::lists::cursor::{AssetCursor, CURSOR_VERSION, decode_asset, encode_asset};
+use crate::lists::cursor::{AssetCursor, CURSOR_VERSION, decode_asset, encode_asset, is_rfc3339};
 
 /// The list a caller asked for. `spaceId` is a filter on every view, never a variant.
 #[non_exhaustive]
@@ -256,6 +256,11 @@ pub(crate) async fn run_list(
                 if decoded.s != sort_name || decoded.f != filters {
                     return Err(invalid_cursor());
                 }
+                // An updatedAt key is cast to timestamptz in SQL; a key that is not RFC 3339
+                // would fail that cast as a 500, so it is refused here as a bad cursor.
+                if query.sort.key == AssetSortKey::UpdatedAt && !is_rfc3339(&decoded.k) {
+                    return Err(invalid_cursor());
+                }
                 (Some(decoded.k), None, Some(decoded.id))
             }
         };
@@ -456,16 +461,9 @@ async fn grant_roles(
         let Some(role) = AssetRole::parse(&role_text) else {
             continue;
         };
-        let better = match (best.get(&asset_id), role) {
-            (None, _) => true,
-            (Some(existing), _) if existing == &role => false,
-            (Some(AssetRole::Viewer), AssetRole::Editor | AssetRole::Commenter) => true,
-            (Some(AssetRole::Commenter), AssetRole::Editor) => true,
-            _ => false,
-        };
-        if better {
-            best.insert(asset_id, role);
-        }
+        best.entry(asset_id)
+            .and_modify(|held| *held = (*held).max(role))
+            .or_insert(role);
     }
     Ok(best)
 }

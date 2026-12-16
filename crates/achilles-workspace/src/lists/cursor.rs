@@ -94,6 +94,83 @@ pub fn decode<K: DeserializeOwned>(raw: &str) -> Result<PageCursor<K>, Workspace
     Ok(cursor)
 }
 
+fn all_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `text` as a number when it is exactly `width` ASCII digits.
+fn fixed_digits(text: &str, width: usize) -> Option<u32> {
+    if text.len() != width || !all_digits(text) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn is_leap_year(year: u32) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Whether `raw` is an RFC 3339 date-time, such as `2026-12-16T10:00:00.123Z` or
+/// `2026-12-16T10:00:00+07:00`. A cursor's `updatedAt` key must pass this before SQL casts it.
+/// Leap seconds (`:60`) and year `0000` are refused, which PostgreSQL refuses too.
+pub fn is_rfc3339(raw: &str) -> bool {
+    let Some((date, time)) = raw.split_once(['T', 't']) else {
+        return false;
+    };
+    let (year, month, day) = match date.split('-').collect::<Vec<_>>().as_slice() {
+        [y, m, d] => match (fixed_digits(y, 4), fixed_digits(m, 2), fixed_digits(d, 2)) {
+            (Some(y), Some(m), Some(d)) => (y, m, d),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    if year == 0 || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        return false;
+    }
+    // `HH:MM:SS`, an optional `.fraction`, then `Z` or a `+HH:MM` / `-HH:MM` offset.
+    let Some(zone_at) = time.find(['Z', 'z', '+', '-']) else {
+        return false;
+    };
+    let (clock, zone) = time.split_at(zone_at);
+    let clock = match clock.split_once('.') {
+        Some((clock, fraction)) if all_digits(fraction) => clock,
+        Some(_) => return false,
+        None => clock,
+    };
+    let (hour, minute, second) = match clock.split(':').collect::<Vec<_>>().as_slice() {
+        [h, m, s] => match (fixed_digits(h, 2), fixed_digits(m, 2), fixed_digits(s, 2)) {
+            (Some(h), Some(m), Some(s)) => (h, m, s),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    if hour > 23 || minute > 59 || second > 59 {
+        return false;
+    }
+    if zone == "Z" || zone == "z" {
+        return true;
+    }
+    let Some(offset) = zone.strip_prefix(['+', '-']) else {
+        return false;
+    };
+    match offset.split_once(':') {
+        Some((oh, om)) => matches!(
+            (fixed_digits(oh, 2), fixed_digits(om, 2)),
+            (Some(h), Some(m)) if h <= 23 && m <= 59
+        ),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
@@ -170,5 +247,33 @@ mod tests {
         assert!(decode::<String>(&foreign).is_err());
         let not_json = Base64UrlUnpadded::encode_string(b"hello");
         assert!(decode::<String>(&not_json).is_err());
+    }
+
+    #[test]
+    fn checks_rfc3339_date_times() {
+        for good in [
+            "2026-12-16T10:00:00.123Z",
+            "2026-12-16t10:00:00z",
+            "2024-02-29T23:59:59+07:00",
+            "2026-01-01T00:00:00-00:30",
+        ] {
+            assert!(is_rfc3339(good), "{good} is RFC 3339");
+        }
+        for bad in [
+            "",
+            "updatedAt",
+            "2026-12-16 10:00:00Z",
+            "2026-12-16T10:00:00",
+            "2026-02-29T10:00:00Z",
+            "2100-02-29T10:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-12-16T24:00:00Z",
+            "2026-12-16T10:00:60Z",
+            "2026-12-16T10:00:00.Z",
+            "2026-12-16T10:00:00+7:00",
+            "0000-01-01T00:00:00Z",
+        ] {
+            assert!(!is_rfc3339(bad), "{bad} is not RFC 3339");
+        }
     }
 }

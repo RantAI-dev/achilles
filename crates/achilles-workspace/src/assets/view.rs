@@ -264,18 +264,7 @@ pub(crate) async fn grant_role_for(
         .fetch_optional(&mut *conn)
         .await?;
         if let Some(role) = stored.as_deref().and_then(AssetRole::parse) {
-            let better = matches!(
-                (best, role),
-                (None, _)
-                    | (
-                        Some(AssetRole::Viewer),
-                        AssetRole::Editor | AssetRole::Commenter
-                    )
-                    | (Some(AssetRole::Commenter), AssetRole::Editor)
-            );
-            if better {
-                best = Some(role);
-            }
+            best = best.max(Some(role));
         }
     }
     Ok(best)
