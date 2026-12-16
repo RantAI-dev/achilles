@@ -2023,6 +2023,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the direct grants on one asset the caller may share, newest first. */
+        get: operations["list_grants"];
+        put?: never;
+        /**
+         * Grants a role on one asset to one person by email, or to one group. A subject that already
+         *     holds a grant has its role set and answers `200`.
+         */
+        post: operations["create_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/grants/{grantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes one grant on an asset. A grantee may remove their own user grant (leave). */
+        delete: operations["delete_grant"];
+        options?: never;
+        head?: never;
+        /** Sets the role of one grant on an asset the caller may share. */
+        patch: operations["update_grant"];
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/move": {
         parameters: {
             query?: never;
@@ -2287,6 +2326,19 @@ export interface components {
             canRename: boolean;
             canShare: boolean;
             role: string;
+        };
+        /** @description A page of grants, newest first. */
+        AssetGrantPageResponse: {
+            data: components["schemas"]["AssetGrantResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One direct grant on an asset. */
+        AssetGrantResponse: {
+            createdAt: string;
+            grantedBy?: string | null;
+            id: string;
+            role: string;
+            subject: components["schemas"]["GrantSubjectResponse"];
         };
         /** @description The owner of one asset, as the API shows it. */
         AssetOwnerResponse: {
@@ -2639,6 +2691,14 @@ export interface components {
         CreateExternalContactRequest: {
             email: string;
         };
+        /** @description Request body to grant an asset: exactly one of `email` or `groupId`, and a `role`. */
+        CreateGrantRequest: {
+            email?: string | null;
+            groupId?: string | null;
+            /** @description Whether the recipient gets a notification (PR B); defaults to true. */
+            notify?: boolean | null;
+            role?: string | null;
+        };
         /** @description Request body to create a holiday. */
         CreateHolidayRequest: {
             /** @example public */
@@ -2877,6 +2937,13 @@ export interface components {
             busy: components["schemas"]["BusyRowResponse"][];
             userId: string;
             visibility: string;
+        };
+        /** @description The subject of one grant, as the API shows it. `email` is null for a group. */
+        GrantSubjectResponse: {
+            displayName?: string | null;
+            email?: string | null;
+            id: string;
+            type: string;
         };
         /**
          * @description A sender-only hint on the send response: `notInConversation` members of a mentioned group are
@@ -3287,6 +3354,10 @@ export interface components {
             timeZone?: string | null;
             title?: string | null;
             visibility?: string | null;
+        };
+        /** @description Request body to set one grant's role. */
+        PatchGrantRequest: {
+            role?: string | null;
         };
         /** @description Partial update to a holiday. */
         PatchHolidayRequest: {
@@ -13329,6 +13400,293 @@ export interface operations {
                 };
             };
             /** @description Asset is trashed, or its kind cannot be copied yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_grants: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 200) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetGrantPageResponse"];
+                };
+            };
+            /** @description Invalid asset id, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may view the asset but not share it, or is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description The subject already held a grant; its role is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetGrantResponse"];
+                };
+            };
+            /** @description Grant created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetGrantResponse"];
+                };
+            };
+            /** @description Invalid body: exactly one of email or groupId, and a role */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not share, the role is above the caller's own, or the caller is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or recipient not found, or recipient not in this organization */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The recipient is the owner, or the asset is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Grant id */
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grant removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not share and the grant is not their own, or the caller is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or grant not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Grant id */
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Grant updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetGrantResponse"];
+                };
+            };
+            /** @description Invalid id or role */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not share, the role is above the caller's own, or the caller is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or grant not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is in Trash */
             409: {
                 headers: {
                     [name: string]: unknown;
