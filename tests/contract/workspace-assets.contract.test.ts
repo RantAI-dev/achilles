@@ -173,7 +173,8 @@ describeContract("workspace-assets", (target) => {
       ids.push((await createAsset(org.owner, { kind: "doc", title: "Same title" })).id);
     }
     // Equal updated_at on every row, so the sort key ties and only the id tie-break orders the rows.
-    await exec("UPDATE workspace_assets SET updated_at = '2026-12-01T00:00:00Z' WHERE id = ANY($1::uuid[])", ids);
+    // Bun's SQL sends arrays as text, so pass the PostgreSQL array literal itself.
+    await exec("UPDATE workspace_assets SET updated_at = '2026-12-01T00:00:00Z' WHERE id = ANY($1::uuid[])", `{${ids.join(",")}}`);
 
     const ascending = [...ids].sort();
     for (const sort of ["updatedAt", "title", "owner", "kind", "space"]) {
