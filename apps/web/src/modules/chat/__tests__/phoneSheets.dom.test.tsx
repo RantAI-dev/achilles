@@ -102,4 +102,43 @@ describe('a sheet on a phone', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(window.location.pathname).toBe('/chat');
   });
+
+  it('goes New chat, New group, Back: the group sheet closes and focus returns to New chat', async () => {
+    window.history.replaceState(null, '', '/chat');
+    let show: 'dm' | 'group' | null = null;
+    const view = () => (
+      <>
+        <button type="button" onClick={() => { show = 'dm'; rerender(view()); }}>
+          New chat
+        </button>
+        <SheetDialog open={show === 'dm'} onOpenChange={(open) => { if (!open) { show = null; rerender(view()); } }}>
+          <SheetDialogContent title="New chat" description="Pick a person">
+            <button type="button" onClick={() => { show = 'group'; rerender(view()); }}>
+              New group
+            </button>
+          </SheetDialogContent>
+        </SheetDialog>
+        <SheetDialog open={show === 'group'} onOpenChange={(open) => { if (!open) { show = null; rerender(view()); } }}>
+          <SheetDialogContent title="New group" description="Pick people">
+            <p>People for the group</p>
+          </SheetDialogContent>
+        </SheetDialog>
+      </>
+    );
+    const { rerender } = render(view());
+    const newChat = screen.getByRole('button', { name: 'New chat' });
+    newChat.focus();
+    fireEvent.click(newChat);
+    fireEvent.click(await screen.findByRole('button', { name: 'New group' }));
+    await screen.findByText('People for the group');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByText('People for the group')).toBeTruthy();
+
+    act(() => window.history.back());
+    await waitFor(() => expect(show).toBeNull());
+    expect(window.location.pathname).toBe('/chat');
+    await waitFor(() => expect(document.activeElement === newChat).toBe(true), { timeout: 3000 });
+  });
 });
