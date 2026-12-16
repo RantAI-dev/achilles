@@ -794,7 +794,7 @@ conversation, buzz recipient rows), then a card handler's own rows:
   pending to sent does not replay it. Reduced motion turns it off.
 - The header shows "External" for an external group, "External Contact" for an `ext_dm`, and
   "External Guest" for a channel with a guest.
-- An external group uses the W2-9 Group info panel. Members from the other side carry an "External"
+- An external group uses the W2-9 Details panel. Members from the other side carry an "External"
   tag. A viewer whose session role is `owner` or `admin` in a guest org also gets "Remove from group"
   on the members of their own org.
 
@@ -1121,7 +1121,7 @@ With a cut, every route below treats a hidden message as unknown:
 
 ### Client rules
 
-- The group info panel shows the switch to owners and admins of a live channel. It is disabled while the
+- The Details panel shows the switch to owners and admins of a live channel. It is disabled while the
   group is archived and for everyone else, and absent in a dm or ext_dm.
 - When `hiddenThroughSeq` is not `null` and no older page remains, the timeline starts with "Messages
   before you joined are hidden".
@@ -1283,3 +1283,19 @@ It is shown only on hover-capable devices.
 
 The app `Toaster` sits top right, 72 px from the top, below the 56 px top bar (`toasterPlacement.ts`).
 A toast no longer covers the composer at the bottom of a conversation.
+
+### Details, the dock and the Pins page
+
+- The room's info lives in one **Details** panel (`GroupInfoPanel.tsx`) for groups and direct messages.
+  It opens from the room's name or avatar in the header and from the header's ⋯ menu. There is no
+  separate info button.
+- Details shows the room's avatar, name and member count (the person's role for a direct message), the
+  description, the newest 3 pinned messages (`DetailsPins.tsx`) and, for a group, the member list.
+  "Show all pinned" (more than 3) or "Manage pinned" opens the **Pins page** (`PinnedPanel.tsx`), whose
+  Back button returns to Details.
+- Details, the Pins page and a thread share one column, the **dock** (`RoomDock.tsx`). Only one of them is
+  open at a time. From 768 px the dock pushes the room aside (340 px wide, 240 ms); below 768 px it
+  covers the room and Back closes it. Escape closes the dock before the room, and focus returns to the
+  control that opened it.
+- When the pinned list cannot load, Details and the Pins page both say so and offer Try again. A failed
+  load never reads as "No pinned messages".

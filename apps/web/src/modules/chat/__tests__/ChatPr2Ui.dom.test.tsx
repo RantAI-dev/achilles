@@ -360,6 +360,27 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
     );
     expect(screen.getByText('No pinned messages')).toBeTruthy();
 
+    let retried = 0;
+    rerender(
+      <TooltipProvider>
+        <PinnedPanel
+          pins={[]}
+          loading={false}
+          failed
+          onRetry={() => retried++}
+          onJump={(id) => jumped.push(id)}
+          onClose={() => {}}
+          members={MEMBERS}
+          usersById={USERS_BY_ID}
+          timeZone="UTC"
+        />
+      </TooltipProvider>
+    );
+    // A failed load must not read as an empty room.
+    expect(screen.queryByText('No pinned messages')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(retried).toBe(1);
+
     rerender(
       <TooltipProvider>
         <PinnedPanel

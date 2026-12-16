@@ -16,6 +16,9 @@ import {
 export interface PinnedPanelProps {
   pins: readonly Message[];
   loading: boolean;
+  /** The list could not load; shows a Try again in place of "No pinned messages". */
+  failed?: boolean;
+  onRetry?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -46,6 +49,8 @@ function previewForPinned(msg: Message): string {
 export const PinnedPanel: React.FC<PinnedPanelProps> = ({
   pins,
   loading,
+  failed = false,
+  onRetry,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -120,6 +125,15 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {loading && pins.length === 0 ? (
           <AchillesLoader label="Loading pinned messages…" className="py-12" />
+        ) : failed && pins.length === 0 ? (
+          <div role="status" className="py-12 px-4 text-center space-y-2">
+            <p className="text-sm font-medium text-foreground">Couldn't load the pinned messages</p>
+            {onRetry && (
+              <Button variant="outline" size="sm" onClick={onRetry}>
+                Try again
+              </Button>
+            )}
+          </div>
         ) : pins.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-2">
             <div className="mx-auto h-10 w-10 rounded-xl border border-border bg-muted/50 text-muted-foreground flex items-center justify-center">
