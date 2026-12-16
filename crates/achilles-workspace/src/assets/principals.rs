@@ -1,8 +1,6 @@
 //! Which principals a grant may name for this caller, built in this one function so
 //! later rows extend grants without touching call sites.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice C")]
-
 use sqlx::PgConnection;
 
 use crate::assets::grants::GrantSubject;
@@ -18,8 +16,16 @@ pub struct Principals {
 
 /// Builds the caller's grantable principals on `conn` for `ctx`.
 pub async fn principals(
-    conn: &mut PgConnection,
+    _conn: &mut PgConnection,
     ctx: &WorkspaceContext<'_>,
 ) -> Result<Principals, WorkspaceError> {
-    todo!()
+    let caller = ctx.caller;
+    let subject = if caller.is_guest() {
+        GrantSubject::Guest(caller.user_id)
+    } else {
+        GrantSubject::User(caller.user_id)
+    };
+    Ok(Principals {
+        items: vec![subject],
+    })
 }

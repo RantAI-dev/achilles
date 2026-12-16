@@ -36,7 +36,6 @@ pub use team_space::PgTeamSpaceProvisioner;
 pub struct WorkspaceService {
     pool: PgPool,
     perm: Arc<dyn PermissionService>,
-    #[expect(dead_code, reason = "read by slices B to D; the bodies are todo!()")]
     hooks: WorkspaceHooks,
     outbox_wake: Option<Arc<Notify>>,
 }

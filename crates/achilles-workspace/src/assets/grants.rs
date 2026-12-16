@@ -1,14 +1,14 @@
 //! Direct, non-owner grants on one asset: the only writer of `workspace_asset_grants`
 //! and of grant tuples.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice C")]
-
-use achilles_perm::Subject;
+use achilles_perm::{PgTupleWriter, Subject};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::assets::row::lock_live_asset;
 use crate::caller::WorkspaceContext;
 use crate::error::WorkspaceError;
+use crate::tuples::{diff, grant_tuples};
 
 /// One principal a grant may name: a user, a guest, a group or a team, by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,5 +87,76 @@ pub async fn set_principal_role(
     subject: GrantSubject,
     role: Option<AssetRole>,
 ) -> Result<(), WorkspaceError> {
-    todo!()
+    let caller = ctx.caller;
+    let asset = lock_live_asset(conn, caller.org_id, asset_id).await?;
+    let owner_as_subject = matches!(subject, GrantSubject::User(_) | GrantSubject::Guest(_))
+        && subject.subject_id() == asset.owner_id;
+    if owner_as_subject {
+        return Err(WorkspaceError::Conflict(
+            "The owner already has full access to this asset.",
+        ));
+    }
+
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM workspace_asset_grants \
+         WHERE org_id = $1 AND asset_id = $2 AND subject_type = $3 AND subject_id = $4",
+    )
+    .bind(caller.org_id)
+    .bind(asset_id)
+    .bind(subject.subject_type())
+    .bind(subject.subject_id())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let old_role = existing.as_deref().and_then(AssetRole::parse);
+    let org = caller.org()?;
+    let audit_ctx = caller.audit_context()?;
+
+    match role {
+        Some(new_role) => {
+            sqlx::query(
+                "INSERT INTO workspace_asset_grants \
+                 (id, org_id, asset_id, subject_type, subject_id, role, granted_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                 ON CONFLICT ON CONSTRAINT uq_workspace_asset_grants_subject \
+                 DO UPDATE SET role = EXCLUDED.role, updated_at = now()",
+            )
+            .bind(Uuid::now_v7())
+            .bind(caller.org_id)
+            .bind(asset_id)
+            .bind(subject.subject_type())
+            .bind(subject.subject_id())
+            .bind(new_role.as_str())
+            .bind(caller.user_id)
+            .execute(&mut *conn)
+            .await?;
+            let old_tuples = old_role.map_or_else(Vec::new, |old| {
+                grant_tuples(asset.org_id, asset_id, &subject, old)
+            });
+            let new_tuples = grant_tuples(asset.org_id, asset_id, &subject, new_role);
+            let (to_write, to_delete) = diff(&old_tuples, &new_tuples);
+            if !to_write.is_empty() {
+                PgTupleWriter::write(conn, org, &audit_ctx, &to_write).await?;
+            }
+            if !to_delete.is_empty() {
+                PgTupleWriter::delete(conn, org, &audit_ctx, &to_delete).await?;
+            }
+        }
+        None => {
+            sqlx::query(
+                "DELETE FROM workspace_asset_grants \
+                 WHERE org_id = $1 AND asset_id = $2 AND subject_type = $3 AND subject_id = $4",
+            )
+            .bind(caller.org_id)
+            .bind(asset_id)
+            .bind(subject.subject_type())
+            .bind(subject.subject_id())
+            .execute(&mut *conn)
+            .await?;
+            if let Some(old) = old_role {
+                let old_tuples = grant_tuples(asset.org_id, asset_id, &subject, old);
+                PgTupleWriter::delete(conn, org, &audit_ctx, &old_tuples).await?;
+            }
+        }
+    }
+    Ok(())
 }
