@@ -44,7 +44,7 @@ function previewForPinned(msg: Message): string {
 
 /**
  * Right-side pinned messages panel (newest first). Clicking an entry jumps to the message.
- * Covers the room below 768px with a Back button; Escape closes it before the room.
+ * Covers the room below 1024px with a Back button; Escape closes it before the room.
  */
 export const PinnedPanel: React.FC<PinnedPanelProps> = ({
   pins,
@@ -115,7 +115,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
             size="iconSm"
             aria-label="Close pinned messages"
             onClick={onClose}
-            className="hidden md:inline-flex shrink-0"
+            className="hidden lg:inline-flex shrink-0"
           >
             <X className="h-4 w-4" />
           </Button>
