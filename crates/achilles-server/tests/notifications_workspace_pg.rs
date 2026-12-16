@@ -464,7 +464,7 @@ async fn a_guest_on_the_group_roster_gets_no_notification_from_a_group_grant() {
     let (owner, _) = fx.person(OrgRole::Owner, "owner").await;
     let (mira, _) = fx.person(OrgRole::Member, "mira").await;
     let (noor, _) = fx.person(OrgRole::Member, "noor").await;
-    let (gus, _) = fx.person(OrgRole::Guest, "gus").await;
+    let (gus, gus_email) = fx.person(OrgRole::Guest, "gus").await;
     let crew = fx.group(owner, &[owner, mira, noor]).await;
     // UserGroupService refuses a guest as a member, so the roster row is written directly. The
     // source reads the roster and no tuple, so no group tuple is needed for this test.
@@ -479,6 +479,20 @@ async fn a_guest_on_the_group_roster_gets_no_notification_from_a_group_grant() {
     .await
     .unwrap();
     let asset = fx.doc(owner, "Launch plan").await;
+    // A direct grant lets the guest view the asset, so visible() passes for them and only the
+    // roster filter keeps the group's notification away. The direct grant writes no row.
+    fx.ws
+        .create_grant(
+            &fx.caller(owner),
+            asset,
+            CreateGrant {
+                target: GrantTarget::Email(gus_email),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
 
     fx.share(owner, asset, GrantTarget::Group(crew), AssetRole::Editor)
         .await;
@@ -493,7 +507,7 @@ async fn a_guest_on_the_group_roster_gets_no_notification_from_a_group_grant() {
     }
     assert!(
         fx.inbox(gus).await.is_empty(),
-        "a guest on the roster gets no notification"
+        "a guest on the roster gets no notification, though the guest can view the asset"
     );
     fx.finish().await;
 }
