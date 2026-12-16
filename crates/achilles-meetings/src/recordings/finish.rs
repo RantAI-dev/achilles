@@ -3,6 +3,7 @@
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::transitions::RecordingRow;
 use super::transitions::{
     LockedRecording, ProcessingInput, ReasonRule, bind_egress_id, to_failed, to_processing,
     to_recording, to_stopping,
@@ -58,6 +59,15 @@ pub(crate) fn parse_recording_key(key: &str) -> Option<(Uuid, Uuid)> {
     let org_id = parse_canonical_lowercase_uuid(org_raw)?;
     let recording_id = parse_canonical_lowercase_uuid(rec_raw)?;
     Some((org_id, recording_id))
+}
+
+/// Whether `job` failed before the recording became active: the row still waits for its first
+/// `egress_active`, the job failed, and it left no output file. Such a job gets one retry of the
+/// start (see `start_retry`) instead of ending the recording as `egress_lost`.
+pub(crate) fn is_start_failure(row: &RecordingRow, job: &EgressJob) -> bool {
+    row.status == RecordingStatus::Starting
+        && job.status == EgressStatus::Failed
+        && job.finished_file().is_none()
 }
 
 /// Applies one observed [`EgressJob`] (from a webhook or `ListEgress`) to a locked recording row.
@@ -124,6 +134,11 @@ pub(crate) async fn apply_job(
                 effect.wake_outbox = true;
             }
         } else if locked.row.status.is_active() {
+            if is_start_failure(&locked.row, job) {
+                // The comparing pass retries or fails this start, and it needs its own Egress call.
+                effect.wake_reconcile = true;
+                return Ok(effect);
+            }
             let changed = to_failed(
                 conn,
                 locked.row.id,

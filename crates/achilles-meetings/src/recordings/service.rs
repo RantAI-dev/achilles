@@ -395,7 +395,7 @@ impl RecordingService {
     }
 }
 
-enum AmbiguousError {
+pub(crate) enum AmbiguousError {
     Timeout(String),
     Unavailable,
     UpstreamFailed(String),
@@ -411,13 +411,13 @@ impl AmbiguousError {
     }
 }
 
-enum StartAnswer {
+pub(crate) enum StartAnswer {
     Job(EgressJob),
     CertainRefusal(String),
     Ambiguous(AmbiguousError),
 }
 
-fn classify_start_result(res: Result<EgressJob, MediaError>) -> StartAnswer {
+pub(crate) fn classify_start_result(res: Result<EgressJob, MediaError>) -> StartAnswer {
     match res {
         Ok(job) => {
             if valid_egress_id(&job.egress_id).is_some() {
