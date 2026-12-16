@@ -146,7 +146,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
       className="flex h-full flex-col outline-none"
     >
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border pl-3 pr-2 md:pl-4">
-        <Button variant="ghost" size="iconSm" aria-label="Back" onClick={onClose} className="shrink-0 md:hidden">
+        <Button variant="ghost" size="iconSm" aria-label="Back" onClick={onClose} className="shrink-0 lg:hidden">
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Details</h2>
@@ -156,7 +156,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             size="iconSm"
             aria-label="Close details"
             onClick={onClose}
-            className="hidden shrink-0 md:inline-flex"
+            className="hidden shrink-0 lg:inline-flex"
           >
             <X className="h-4 w-4" />
           </Button>

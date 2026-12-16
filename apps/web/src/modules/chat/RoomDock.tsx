@@ -20,7 +20,7 @@ function focusBack(saved: HTMLElement | null): void {
 
 /** Closed and open frames: beside the room it grows from no width, on a phone it slides in whole. */
 function frames(): [Keyframe, Keyframe] {
-  return window.matchMedia('(min-width: 768px)').matches
+  return window.matchMedia('(min-width: 1024px)').matches
     ? [{ width: '0px' }, { width: '340px' }]
     : [{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }];
 }
@@ -30,7 +30,8 @@ const canMove = (el: HTMLElement) =>
 
 /**
  * The column to the right of the room, header included, for the thread, the details or the pinned
- * list. It pushes the room aside instead of covering it; below 768px it covers the whole room.
+ * list. From 1024px it pushes the room aside; below that it covers the room, so a tablet with the
+ * list beside the room is not squeezed into a sliver.
  * Focus moves in on open and goes back where it was on close.
  */
 export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, children }) => {
@@ -86,10 +87,10 @@ export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, children }
       tabIndex={-1}
       inert={!open}
       aria-hidden={!open || undefined}
-      className="absolute inset-0 z-20 shrink-0 overflow-hidden bg-background outline-none md:static md:z-auto md:w-[340px]"
+      className="absolute inset-0 z-20 shrink-0 overflow-hidden bg-background outline-none lg:static lg:z-auto lg:w-[340px]"
     >
       {/* Fixed width, so the text does not rewrap while the column grows. */}
-      <div className="h-full md:w-[340px] md:border-l md:border-border">{open ? children : contentRef.current}</div>
+      <div className="h-full lg:w-[340px] lg:border-l lg:border-border">{open ? children : contentRef.current}</div>
     </div>
   );
 };

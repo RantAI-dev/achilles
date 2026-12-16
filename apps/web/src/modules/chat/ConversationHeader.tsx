@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useAccess } from '../../api/AccessProvider';
 import { Menu } from '@base-ui/react/menu';
 import { toast } from 'sonner';
 import {
@@ -77,7 +78,8 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   const title = conversationDisplayName(conversation);
   const peerProfile =
     conversation.kind === 'channel' ? null : buildPeerUserProfile(conversation, usersById);
-  const statusLine = roomStatusLine(conversation, membersLoaded ? members : [], usersById);
+  const { canAccess } = useAccess();
+  const statusLine = roomStatusLine(conversation, membersLoaded ? members : [], usersById, canAccess('presence'));
   const showLeaveMenu = Boolean(onLeave) && conversation.kind === 'channel';
   const archived = conversation.archivedAt !== null;
   const showArchiveItem = canArchive && conversation.kind === 'channel';

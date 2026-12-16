@@ -61,7 +61,7 @@ function hasOpenPopover(target: EventTarget | null): boolean {
 
 /**
  * Right-side thread panel showing the root message, replies, and a composer slot.
- * Covers the room below 768px with a Back button; Escape closes it before the room.
+ * Covers the room below 1024px with a Back button; Escape closes it before the room.
  */
 export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   conversationId,
@@ -226,11 +226,11 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             size="iconSm"
             aria-label="Back"
             onClick={onClose}
-            className="md:hidden shrink-0"
+            className="lg:hidden shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <MessageSquare className="h-4 w-4 text-primary shrink-0 hidden md:block" />
+          <MessageSquare className="h-4 w-4 text-primary shrink-0 hidden lg:block" />
           <h2 className="text-sm font-semibold text-foreground truncate">Thread</h2>
           {replyCount > 0 && (
             <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
@@ -245,7 +245,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             size="iconSm"
             aria-label="Close thread"
             onClick={onClose}
-            className="hidden md:inline-flex shrink-0"
+            className="hidden lg:inline-flex shrink-0"
           >
             <X className="h-4 w-4" />
           </Button>
