@@ -51,7 +51,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
             heading="h1"
             title={title}
             status={statusLine}
-            avatar={peerProfile ? <UserAvatar user={peerProfile} size="sm" showPresence /> : <GroupAvatar name={title} id={conversation.id} size="sm" className="[&>div]:h-[34px] [&>div]:w-[34px]" />}
+            avatar={peerProfile ? <UserAvatar user={peerProfile} size="sm" showPresence={showPresence} /> : <GroupAvatar name={title} id={conversation.id} size="sm" className="[&>div]:h-[34px] [&>div]:w-[34px]" />}
             pressed={groupInfoOpen}
             onOpen={onOpenGroupInfo}
           />
