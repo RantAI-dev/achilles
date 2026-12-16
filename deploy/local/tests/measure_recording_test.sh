@@ -2056,6 +2056,17 @@ EOF
 for last; do :; done
 head -c 4096 /dev/zero >"$last"
 EOF
+  # The script's tool check also needs ffprobe and realpath, and a bare host may lack them, so the
+  # traced runs get stubs too. Neither is used on a path these cases reach: ffprobe analyses a
+  # recorded MP4 and realpath resolves --ca-cert.
+  cat >"$XT_FB/ffprobe" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat >"$XT_FB/realpath" <<EOF
+#!/usr/bin/env bash
+exec "$REAL_PYTHON" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "\$1"
+EOF
   cat >"$XT_FB/curl" <<'EOF'
 #!/usr/bin/env bash
 cat >/dev/null
