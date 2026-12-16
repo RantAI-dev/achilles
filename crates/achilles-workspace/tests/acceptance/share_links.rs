@@ -140,7 +140,9 @@ async fn open(
 
 /// An RFC 3339 instant `offset` from the database clock, such as "365 days" or "-1 hour".
 async fn instant(pool: &PgPool, offset: &str) -> String {
-    sqlx::query_scalar("SELECT (now() + $1::interval)::text")
+    sqlx::query_scalar(
+        "SELECT to_char((now() + $1::interval) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+    )
         .bind(offset)
         .fetch_one(pool)
         .await
@@ -414,6 +416,104 @@ async fn b15_an_expiry_over_365_days_ahead_is_refused_and_exactly_365_days_is_ac
             role: AssetRole::Viewer,
             audience: LinkAudience::Members,
             expires_at: Some(limit),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(accepted.link.expires_at.is_some());
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b15_expires_at_is_refused_unless_rfc_3339_with_an_offset() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    // A valid future time with no offset: PostgreSQL reads it in the session zone, so only the
+    // shape check refuses it.
+    let no_offset: String = sqlx::query_scalar(
+        "SELECT to_char((now() + interval '2 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')",
+    )
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+
+    // PostgreSQL reads "tomorrow" as a time too; the API takes only RFC 3339 with an offset.
+    for raw in ["tomorrow", no_offset.as_str()] {
+        let err = create(
+            &env,
+            &owner,
+            asset.id,
+            CreateShareLink {
+                role: AssetRole::Viewer,
+                audience: LinkAudience::Members,
+                expires_at: Some(raw.to_owned()),
+            },
+        )
+        .await
+        .expect_err("a value that is not RFC 3339 with an offset is refused");
+        assert!(invalid_on(&err, "/expiresAt"), "{raw}: {err:?}");
+        assert_eq!(ApiError::from(err).code(), ErrorCode::InvalidRequest);
+    }
+
+    let made = link(&env, &owner, asset.id, AssetRole::Viewer).await;
+    let err = env
+        .ws
+        .update_share_link(
+            &env.caller(&owner),
+            asset.id,
+            made.link.id,
+            UpdateShareLink {
+                role: None,
+                expires_at: Some("tomorrow".to_owned()),
+            },
+        )
+        .await
+        .expect_err("a change refuses the same values as a create");
+    assert!(invalid_on(&err, "/expiresAt"), "{err:?}");
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b15_an_rfc_3339_expiry_with_z_or_an_offset_is_accepted() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    let with_z = instant(env.pool(), "2 days").await;
+    assert!(
+        with_z.ends_with('Z'),
+        "the test value is RFC 3339: {with_z}"
+    );
+    let accepted = create(
+        &env,
+        &owner,
+        asset.id,
+        CreateShareLink {
+            role: AssetRole::Viewer,
+            audience: LinkAudience::Members,
+            expires_at: Some(with_z),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(accepted.link.expires_at.is_some());
+
+    // The same instant written with a +05:30 offset: two days minus five and a half hours is still
+    // in the future.
+    let with_offset: String = sqlx::query_scalar(
+        "SELECT to_char((now() + interval '2 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"+05:30\"')",
+    )
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    let accepted = create(
+        &env,
+        &owner,
+        asset.id,
+        CreateShareLink {
+            role: AssetRole::Viewer,
+            audience: LinkAudience::Members,
+            expires_at: Some(with_offset),
         },
     )
     .await

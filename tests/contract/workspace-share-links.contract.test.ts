@@ -113,6 +113,19 @@ describeContract("workspace-share-links", (target) => {
     expect(accepted.expiresAt).not.toBeNull();
   });
 
+  test("Behaviour 15: an expiresAt that is not RFC 3339 with an offset is 400 invalid_request on expiresAt", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(org.orgId);
+    const doc = await createAsset(org.owner, "Q3 plan");
+
+    // A future time with no offset is refused too: only the shape decides, not the clock.
+    const withoutOffset = new Date(Date.now() + 2 * DAY_MS).toISOString().slice(0, 19);
+    for (const expiresAt of ["tomorrow", withoutOffset]) {
+      const envelope = await expectErrorEnvelope(await postLink(org.owner, doc.id, { role: "viewer", expiresAt }), "invalid_request");
+      expect(fieldsOf(envelope)).toContain("/expiresAt");
+    }
+  });
+
   test("Behaviour 15: a guest gets 403 permission_denied on create, list and change", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(org.orgId);
