@@ -28,9 +28,10 @@ pub const EGRESS_GC_INTERVAL: Duration = Duration::from_secs(86_400);
 
 const EGRESS_GC_LOCK_NAME: &str = "achilles_egress_gc";
 
-/// Reports which `egress/` keys are currently referenced by a recording in any state.
+/// Reports which `egress/` keys a recording still owns. A recording owns its key in every state
+/// except a `failed` row that ended more than 24 hours ago.
 pub trait ActiveEgressKeys: Send + Sync {
-    /// Returns the subset of `keys` currently named by a recording in any state, read on `conn`.
+    /// Returns the subset of `keys` that a recording still owns, read on `conn`.
     fn active_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,

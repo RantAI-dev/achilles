@@ -65,7 +65,7 @@ pub use recordings::{
     ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingHashDeps,
     RecordingReconcileDeps, RecordingService, RecordingStatus, RecordingStoreError, RecordingWakes,
     VerifiedRecording, drain_orphan_recording_keys, hash_once, reconcile_once,
-    run_recording_hash_worker, run_recording_reconcile,
+    recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
 };
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};

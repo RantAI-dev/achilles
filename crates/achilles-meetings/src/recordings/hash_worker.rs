@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use achilles_core::time::civil_from_days;
-use sqlx::Row;
+use sqlx::AssertSqlSafe;
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
+use super::ownership::{KeyClaim, OWNS_STORAGE_KEY, key_claim};
 use super::store::{
     MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingStoreError,
     VerifiedRecording,
@@ -223,21 +224,31 @@ pub async fn drain_orphan_recording_keys(deps: &RecordingHashDeps) -> Result<usi
 /// watch that ends the drain between keys and mid-delete. A delete that times out moves its
 /// key to the back and ends the turn; an ordinary delete error moves on to the next key. No
 /// further key is started once the turn has used up `drain_budget`.
+///
+/// A key that a `failed` recording still owns, because it ended less than 24 hours ago, keeps its
+/// entry and its file. The batch skips such a key, so it waits for a later turn without taking a
+/// slot from the keys behind it.
 #[doc(hidden)]
 pub async fn drain_orphan_recording_keys_with(
     deps: &RecordingHashDeps,
     timings: HashWorkerTimings,
     mut shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<usize, MeetingError> {
-    let keys: Vec<String> = sqlx::query_scalar(
+    let sql = format!(
         "SELECT storage_key \
          FROM meeting_recording_orphan_keys \
+         WHERE NOT EXISTS ( \
+             SELECT 1 FROM meeting_recordings \
+             WHERE storage_key = meeting_recording_orphan_keys.storage_key \
+               AND status = 'failed' AND {OWNS_STORAGE_KEY} \
+         ) \
          ORDER BY updated_at ASC, storage_key ASC \
-         LIMIT $1",
-    )
-    .bind(ORPHAN_BATCH_LIMIT)
-    .fetch_all(&deps.pool)
-    .await?;
+         LIMIT $1"
+    );
+    let keys: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(ORPHAN_BATCH_LIMIT)
+        .fetch_all(&deps.pool)
+        .await?;
 
     let started = Instant::now();
     let mut removed = 0usize;
@@ -251,39 +262,38 @@ pub async fn drain_orphan_recording_keys_with(
             return Ok(removed);
         }
 
-        // Atomically drop an orphan entry when a live recording or blob row still owns its key,
-        // without touching object storage.
-        let (removed_in_use, present) = {
+        // Decide in one transaction, without touching object storage. An owned key drops its entry
+        // here, and a `Free` key keeps its entry until the delete below. A `Free` decision stays
+        // true until that delete (see `key_claim`), so the object delete runs after the commit.
+        let (claim, present) = {
             let mut tx = achilles_db::begin_request(&deps.pool).await?;
-            let check = sqlx::query(
-                "WITH deleted_in_use AS ( \
-                     DELETE FROM meeting_recording_orphan_keys \
-                     WHERE storage_key = $1 \
-                       AND ( \
-                           EXISTS (SELECT 1 FROM meeting_recordings WHERE storage_key = $1) \
-                           OR EXISTS (SELECT 1 FROM blobs WHERE storage_key = $1) \
-                       ) \
-                     RETURNING 1 \
-                 ) \
-                 SELECT \
-                     EXISTS (SELECT 1 FROM deleted_in_use) AS removed_in_use, \
-                     EXISTS (SELECT 1 FROM meeting_recording_orphan_keys WHERE storage_key = $1) AS present",
+            let claim = key_claim(&mut tx, &key).await?;
+            let present: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM meeting_recording_orphan_keys WHERE storage_key = $1)",
             )
             .bind(&key)
             .fetch_one(&mut *tx)
             .await?;
-            let removed_in_use: bool = check.try_get("removed_in_use")?;
-            let present: bool = check.try_get("present")?;
+            if present && claim == KeyClaim::InUse {
+                sqlx::query("DELETE FROM meeting_recording_orphan_keys WHERE storage_key = $1")
+                    .bind(&key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             tx.commit().await?;
-            (removed_in_use, present)
+            (claim, present)
         };
 
-        if removed_in_use {
-            removed += 1;
-            continue;
-        }
         if !present {
             continue;
+        }
+        match claim {
+            KeyClaim::InUse => {
+                removed += 1;
+                continue;
+            }
+            KeyClaim::YoungFailed => continue,
+            KeyClaim::Free => {}
         }
 
         // Delete from object storage outside any database connection or transaction.

@@ -582,7 +582,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   The worker claims one `processing` row with a 15-minute lease and reads for at most 12 minutes. It
   tries five times, then the row moves to `failed`; a missing or invalid file fails at once. A row
   deleted while `processing` leaves its key in `meeting_recording_orphan_keys`, and the worker deletes
-  that file once no recording and no blob uses the key. The daily job deletes the file of a recording
+  that file once no blob uses the key and no recording still owns it. A `failed` recording owns its key
+  for 24 hours after it ended, so the worker waits for that. The daily job deletes the file of a recording
   that had `failed` before it was deleted.
   The player requests a fresh signed link when one expires and resumes at the same second. Deleting a
   recording, meeting, or organization schedules object deletion; a daily job removes `egress/` files
