@@ -264,7 +264,7 @@ impl OrgAdminService {
         // tuple emits its permission.revoked outbox row for the post-commit wake.
         let audit_ctx = caller.audit_context()?;
         revoke_org_tuples(
-            &mut *tx,
+            &mut tx,
             caller.org_id,
             target_user_id,
             target.role,
@@ -336,7 +336,7 @@ impl OrgAdminService {
 
         let audit_ctx = caller.audit_context()?;
         write_org_tuples(
-            &mut *tx,
+            &mut tx,
             caller.org_id,
             target_user_id,
             target.role,
