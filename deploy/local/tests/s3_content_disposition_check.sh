@@ -18,7 +18,11 @@ caddyfile_src="$repo_root/deploy/staging/edge/Caddyfile"
 web_dockerfile="$repo_root/deploy/staging/web.Dockerfile"
 init_s3="$repo_root/deploy/local/init-s3.sh"
 s3_json="$repo_root/deploy/local/seaweedfs-s3.json"
+# shellcheck source=../../staging/bin/lib.sh
+. "$repo_root/deploy/staging/bin/lib.sh"
 
+# The S3 credentials are read and exported with xtrace off, so bash -x prints none of them (lib.sh).
+stg_xtrace_off
 access_key="${ACHILLES_S3_ACCESS_KEY_ID:-achilles-local-access-key}"
 secret_key="${ACHILLES_S3_SECRET_ACCESS_KEY:-achilles-local-secret-key}"
 s3_region="${ACHILLES_S3_REGION:-us-east-1}"
@@ -27,6 +31,7 @@ web_origin="${ACHILLES_WEB_ORIGIN:-http://localhost:5173}"
 export ACHILLES_S3_ACCESS_KEY_ID="$access_key"
 export ACHILLES_S3_SECRET_ACCESS_KEY="$secret_key"
 export ACHILLES_S3_REGION="$s3_region"
+stg_xtrace_restore
 
 # Image pins are read from the files that pin them; the SeaweedFS arguments are the compose ones.
 sw_image="$(sed -n 's/^    image: \(chrislusf\/seaweedfs:[^ ]*\)$/\1/p' "$compose_file" | head -n 1)"
@@ -140,7 +145,9 @@ expect_security_headers() {
 }
 
 auth_config() {
+  stg_xtrace_off
   printf 'user = "%s:%s"\n' "$access_key" "$secret_key"
+  stg_xtrace_restore
 }
 
 presign() {
@@ -292,9 +299,14 @@ if [ "$caddy_ready" != 1 ]; then
 fi
 
 # Bucket and CORS come from the real init script, so the preflight check sees its rules.
+# The init script gets the S3 keys as environment prefixes, which bash -x would print, so xtrace is off.
+stg_xtrace_off
 init_out="$(S3_ENDPOINT="$sw_base" ACHILLES_S3_BUCKET="$bucket" ACHILLES_S3_REGION="$s3_region" \
   ACHILLES_S3_ACCESS_KEY_ID="$access_key" ACHILLES_S3_SECRET_ACCESS_KEY="$secret_key" \
-  ACHILLES_WEB_ORIGIN="$web_origin" sh "$init_s3" 2>&1)" || die "init-s3.sh failed: $init_out"
+  ACHILLES_WEB_ORIGIN="$web_origin" sh "$init_s3" 2>&1)"
+init_rc=$?
+stg_xtrace_restore
+[ "$init_rc" -eq 0 ] || die "init-s3.sh failed: $init_out"
 
 payload_file="$tmpdir/payload.bin"
 printf 'hello-range-content-0123456789' >"$payload_file"

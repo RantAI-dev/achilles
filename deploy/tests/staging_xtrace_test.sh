@@ -4,7 +4,9 @@
 # protected fake docker, curl, id, ufw and friends (deploy/staging/tests/fakebin/fake, used read-only),
 # against a staging.env and a keys file that hold known fake secrets. A case passes only when no secret
 # reaches stdout, stderr or the fake's logs, and when the run got past the secret reads, so an absent
-# secret proves something. No network, no ssh, no root.
+# secret proves something. No network, no ssh, no root. The two local checks that read the same secrets
+# (deploy/local/tests/s3_content_disposition_check.sh and deploy_media_gap_check.sh) run here as well,
+# each as far as its first Docker call, with docker stubbed to fail.
 #
 #   deploy/tests/staging_xtrace_test.sh        exit 0 when every case passes
 set -uo pipefail
@@ -14,6 +16,8 @@ BIN="$REPO_ROOT/deploy/staging/bin"
 FAKE="$REPO_ROOT/deploy/staging/tests/fakebin/fake"
 REAL_JQ="$(command -v jq)"
 REAL_INSTALL="$(command -v install)"
+REAL_GIT="$(command -v git)"
+REAL_OPENSSL="$(command -v openssl)"
 SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 # Fake secrets: long and unique, so a match cannot be a coincidence.
@@ -311,6 +315,47 @@ printf 'ACHILLES_BACKUP_S3_ENDPOINT=http://127.0.0.1:9\nACHILLES_BACKUP_S3_BUCKE
   "$BKUP_KEY" "$BKUP_SECRET" >>"$T/etc/staging.env"
 run_cmd bash -x "$BIN/object-backup.sh"
 traced; reached '^\+ set -e$'; secrets_absent
+teardown
+
+# --- local checks: each runs as far as its first Docker call, with docker stubbed to fail ---------
+# They sit here because they read the same secrets the same way. Neither is named *_test.sh, so the
+# gate does not run it: these two cases are the only gate coverage of their secret reads.
+
+setup "local S3 check keeps the S3 secret out of the trace"
+stub docker <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+run_cmd env ACHILLES_S3_ACCESS_KEY_ID="$S3_KEY" ACHILLES_S3_SECRET_ACCESS_KEY="$S3_SECRET" \
+  bash -x "$REPO_ROOT/deploy/local/tests/s3_content_disposition_check.sh"
+traced; reached '^\+ docker run --rm -e ACHILLES_STAGING_HOST='; secrets_absent
+teardown
+
+setup "local media gap check keeps the generated secrets out of the trace"
+GENERATED="$T/generated"
+export OSSL_REAL="$REAL_OPENSSL" OSSL_LOG="$GENERATED"
+stub docker <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+# The check writes its config with jq and commits with git; the protected fakes answer neither.
+rm -f "$T/fakebin/jq"
+stub git <<EOF
+#!/usr/bin/env bash
+exec "$REAL_GIT" "\$@"
+EOF
+# Records every value it prints, so the case can look for each one in the output.
+stub openssl <<'EOF'
+#!/usr/bin/env bash
+v="$("$OSSL_REAL" "$@")" || exit $?
+printf '%s\n' "$v" >>"$OSSL_LOG"
+printf '%s\n' "$v"
+EOF
+run_cmd bash -x "$REPO_ROOT/deploy/local/tests/deploy_media_gap_check.sh"
+traced; reached '^\+ build_dummy_images$'
+[ -s "$GENERATED" ] || fail "the check generated no secrets: setup did not run"
+while IFS= read -r v; do [ -n "$v" ] && absent "generated secret" "$v"; done <"$GENERATED"
+secrets_absent
 teardown
 
 if [ "$(sha256sum <"$FAKE")" != "$FAKE_SHA" ]; then
