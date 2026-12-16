@@ -136,7 +136,7 @@ async fn quota_completes_under_a_head_lock_and_takes_no_row_lock() {
 }
 
 #[tokio::test]
-async fn purge_removes_the_crdt_rows_and_schedules_reclaim_only_for_unshared_blobs() {
+async fn purge_removes_the_crdt_rows_and_schedules_reclaim_for_every_removed_pin() {
     let db = TestDb::new().await;
     let pool = &db.pool;
     let org = support::org(pool).await;
@@ -169,7 +169,8 @@ async fn purge_removes_the_crdt_rows_and_schedules_reclaim_only_for_unshared_blo
     support::insert_pin(pool, org, doomed, checkpoint, only_doomed).await;
     support::insert_pin(pool, org, doomed, checkpoint, shared).await;
 
-    // The other asset of the org pins the shared blob, so the purge must not schedule it.
+    // The other asset of the org pins the shared blob. The purge still schedules it (a pin check
+    // would race with a concurrent purge of the other asset); the job keeps a pinned blob.
     let kept_snapshot =
         support::insert_snapshot(pool, &Snap::new(org, kept, "checkpoint", 4)).await;
     support::insert_pin(pool, org, kept, kept_snapshot, shared).await;
@@ -194,7 +195,11 @@ async fn purge_removes_the_crdt_rows_and_schedules_reclaim_only_for_unshared_blo
         1,
         "the kept pin"
     );
-    assert_eq!(reclaim_jobs(pool, org).await, vec![only_doomed.to_string()]);
+    let mut jobs = reclaim_jobs(pool, org).await;
+    jobs.sort();
+    let mut expected = vec![only_doomed.to_string(), shared.to_string()];
+    expected.sort();
+    assert_eq!(jobs, expected);
 
     // Item 14: with its CRDT rows purged, the asset row can go.
     let deleted = sqlx::query("DELETE FROM workspace_assets WHERE id = $1")

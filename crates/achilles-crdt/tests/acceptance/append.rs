@@ -199,6 +199,25 @@ async fn batches_take_contiguous_seqs_in_batch_order() {
         .expect("a second batch appends");
     assert_eq!((second.first_seq, second.last_seq), (4, 5));
     assert_eq!(head_row(&db.pool, asset).await.0, 5);
+
+    let stored: Vec<(i64, i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT seq, generation, payload FROM crdt_updates WHERE org_id = $1 AND asset_id = $2 \
+         ORDER BY seq",
+    )
+    .bind(org)
+    .bind(asset)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let expected: Vec<(i64, i64, Vec<u8>)> = [&a, &b, &c, &d, &e]
+        .into_iter()
+        .zip(1_i64..)
+        .map(|(payload, seq)| (seq, INITIAL_GENERATION, payload.clone()))
+        .collect();
+    assert_eq!(
+        stored, expected,
+        "each row keeps its batch position and the head's generation"
+    );
     db.finish().await;
 }
 
