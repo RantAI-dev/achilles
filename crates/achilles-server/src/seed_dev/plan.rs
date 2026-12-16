@@ -27,6 +27,7 @@ use room_media::classify_room_media;
 use super::fixtures::{
     ContactSpec, DepartmentSpec, GroupSpec, OrgSpec, TeamSpec, UserSpec, ValidatedFixtures,
 };
+use super::fixtures_workspace::{WorkspacePlan, classify_workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OrgAction {
@@ -86,6 +87,7 @@ pub(super) struct SeedPlan {
     pub meetings: Vec<MeetingAction>,
     pub calendar: CalendarPlan,
     pub room_media: Vec<RoomMediaAction>,
+    pub workspace: WorkspacePlan,
 }
 
 impl SeedPlan {
@@ -145,6 +147,18 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| !matches!(a, RoomMediaAction::Skip))
                 .count()
+            + self
+                .workspace
+                .spaces
+                .iter()
+                .filter(|a| matches!(a, super::fixtures_workspace::SpaceAction::Create))
+                .count()
+            + self
+                .workspace
+                .assets
+                .iter()
+                .filter(|a| matches!(a, super::fixtures_workspace::AssetAction::Create))
+                .count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -202,6 +216,18 @@ impl SeedPlan {
                 .room_media
                 .iter()
                 .filter(|a| matches!(a, RoomMediaAction::Skip))
+                .count()
+            + self
+                .workspace
+                .spaces
+                .iter()
+                .filter(|a| matches!(a, super::fixtures_workspace::SpaceAction::Skip))
+                .count()
+            + self
+                .workspace
+                .assets
+                .iter()
+                .filter(|a| matches!(a, super::fixtures_workspace::AssetAction::Skip))
                 .count()
     }
 
@@ -272,6 +298,8 @@ pub(super) async fn build(
     }
     let calendar = plan_calendar(&mut conn, fixtures.calendar.as_ref()).await?;
 
+    let workspace = classify_workspace(&mut conn, fixtures).await?;
+
     let mut room_media_actions = Vec::with_capacity(fixtures.room_media.len());
     for item in &fixtures.room_media {
         room_media_actions.push(if skip_room_media {
@@ -294,6 +322,7 @@ pub(super) async fn build(
         meetings: meeting_actions,
         calendar,
         room_media: room_media_actions,
+        workspace,
     })
 }
 
@@ -485,7 +514,7 @@ async fn classify_team(
         || name != team.name
         || description != team.description
         || lead_id != team.lead_id
-        || auto_space
+        || auto_space != team.auto_space
     {
         return Err(format!(
             "conflict: team {} fields do not match fixture",

@@ -2,6 +2,7 @@
 
 mod apply;
 mod fixtures;
+mod fixtures_workspace;
 mod plan;
 
 use std::ffi::OsString;

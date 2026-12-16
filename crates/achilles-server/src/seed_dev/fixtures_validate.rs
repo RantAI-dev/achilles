@@ -152,6 +152,7 @@ pub(super) fn validate_teams(
             lead_id,
             member_ids,
             roster,
+            auto_space: id.to_string() == super::AUTO_SPACE_TEAM_ID,
         });
     }
     Ok(teams)

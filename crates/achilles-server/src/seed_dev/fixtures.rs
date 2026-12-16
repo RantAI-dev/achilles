@@ -123,7 +123,13 @@ pub(super) struct TeamSpec {
     pub lead_id: Uuid,
     pub member_ids: Vec<Uuid>,
     pub roster: BTreeSet<Uuid>,
+    /// Whether the team gets its default Space at creation. A Rust-side seed choice, not
+    /// a `teams.json` field: only the Engineering team below asks for one.
+    pub auto_space: bool,
 }
+
+/// The one seed team created with a team Space (`Engineering` in `teams.json`).
+pub(super) const AUTO_SPACE_TEAM_ID: &str = "abba459e-8f2d-5ac3-900c-5b961a21b6ff";
 
 #[derive(Debug, Clone)]
 pub(super) struct ContactSpec {
