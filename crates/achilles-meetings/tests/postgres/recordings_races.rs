@@ -199,14 +199,16 @@ async fn race_webhook_adopts_job_while_start_blocked() {
         ]
     );
 
-    // 3. `egress_ended` without file arrives while `egress.start` is blocked -> `failed`,
-    //    non-terminal answer from `egress.start` is stopped, and start answers `UpstreamFailed`.
+    // 3. `egress_ended` without file arrives while `egress.start` is blocked. The job failed before
+    //    it was active, so the row stays starting: the webhook binds the job and asks for a
+    //    comparing pass, which retries the start (see `recordings_start_retry`). The start answers
+    //    STARTING with the same job, and nothing is stopped.
     let mut gate = fake.push_start_gate();
     fake.push_start_answer(Ok(EgressJob {
         egress_id: "EG_adopt_3".to_owned(),
         room_name: fix.room_name.clone(),
         requested_key: None,
-        status: EgressStatus::Active,
+        status: EgressStatus::Starting,
         file: None,
     }));
     let svc_c = rec_svc.clone();
@@ -233,33 +235,27 @@ async fn race_webhook_adopts_job_while_start_blocked() {
         .unwrap();
     assert_eq!(
         recording_status_and_reason(&db.pool, rec_id3).await,
-        (
-            RecordingStatus::Failed,
-            Some(RecordingEndReason::EgressLost)
-        )
+        (RecordingStatus::Starting, None)
     );
 
     gate.release();
-    let err = start_task.await.unwrap().unwrap_err();
-    assert_err_code(err, ErrorCode::UpstreamFailed, 502);
+    let started = start_task.await.unwrap().unwrap();
+    assert_eq!(started.id, rec_id3);
+    assert_eq!(started.status, RecordingStatus::Starting);
     assert_eq!(
         recording_status_and_reason(&db.pool, rec_id3).await,
-        (
-            RecordingStatus::Failed,
-            Some(RecordingEndReason::EgressLost)
-        )
+        (RecordingStatus::Starting, None)
+    );
+    assert_eq!(
+        egress_id_of(&db.pool, rec_id3).await.as_deref(),
+        Some("EG_adopt_3")
     );
     assert_eq!(
         fake.take_calls(),
-        vec![
-            EgressCall::Start {
-                room: fix.room_name.clone(),
-                storage_key: storage_key_of(fix.org_id, rec_id3),
-            },
-            EgressCall::Stop {
-                egress_id: "EG_adopt_3".to_owned(),
-            },
-        ]
+        vec![EgressCall::Start {
+            room: fix.room_name.clone(),
+            storage_key: storage_key_of(fix.org_id, rec_id3),
+        }]
     );
 
     db.finish().await;
