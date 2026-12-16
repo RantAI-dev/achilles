@@ -236,9 +236,22 @@ case "$1" in
 esac
 exit 0
 EOF
+# LiveKit answers only a request that carries a Bearer JWT: 2 rooms and 1 active egress make 3.
+stub curl <<'EOF'
+#!/usr/bin/env bash
+cfg="$(cat)"
+case "$cfg" in *'Authorization: Bearer eyJ'*) ;; *) exit 22 ;; esac
+case "${!#}" in
+  *RoomService/ListRooms) printf '{"rooms":[{"num_participants":2}]}\n' ;;
+  *Egress/ListEgress) printf '{"items":[{"status":"EGRESS_ACTIVE"}]}\n' ;;
+  *) exit 22 ;;
+esac
+exit 0
+EOF
 run_cmd bash -x -c '. "$1/lib.sh"; . "$1/media.sh"; stg_live_media_sessions' _ "$BIN"
 traced; reached '^\++ stg_live_media_sessions( |$)'; secrets_absent
 grep -qE 'eyJ[A-Za-z0-9_-]{8,}' "$T/out" "$T/err" && fail "a LiveKit JWT reached the output or the trace"
+[ "$(cat "$T/out")" = 3 ] || fail "live media sessions: expected 3, got '$(cat "$T/out")'"
 teardown
 
 # --- deploy/local/init-s3.sh (POSIX sh) --------------------------------------------------------

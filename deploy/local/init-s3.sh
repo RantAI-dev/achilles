@@ -5,8 +5,13 @@ set -eu
 S3_ENDPOINT="${S3_ENDPOINT:-http://seaweedfs:8333}"
 S3_BUCKET="${ACHILLES_S3_BUCKET:-achilles-local}"
 S3_REGION="${ACHILLES_S3_REGION:-us-east-1}"
+# bash -x (sh -x) prints every assignment, so the S3 key and secret are set with xtrace off.
+xtrace_was_on=0
+case "$-" in *x*) xtrace_was_on=1 ;; esac
+{ set +x; } 2>/dev/null
 S3_ACCESS_KEY_ID="${ACHILLES_S3_ACCESS_KEY_ID:-achilles-local-access-key}"
 S3_SECRET_ACCESS_KEY="${ACHILLES_S3_SECRET_ACCESS_KEY:-achilles-local-secret-key}"
+[ "$xtrace_was_on" -eq 0 ] || set -x
 WEB_ORIGIN="${ACHILLES_WEB_ORIGIN:-http://localhost:5173}"
 
 body_file="$(mktemp)"
@@ -15,6 +20,8 @@ trap 'rm -f "$body_file" "$cors_file"' EXIT
 
 # Pass credentials via stdin (-K -) so S3 keys never appear on curl's argv.
 curl_auth_config() {
+  # Runs in a pipeline subshell, so xtrace stays off only here.
+  { set +x; } 2>/dev/null
   esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   esc_secret="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf 'user = "%s:%s"\n' "$esc_id" "$esc_secret"
