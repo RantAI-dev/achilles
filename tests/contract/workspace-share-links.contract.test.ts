@@ -222,6 +222,20 @@ describeContract("workspace-share-links", (target) => {
     expectCamelCaseKeys(opened);
   });
 
+  test("Behaviour 18: a link raises the role and never a can* flag: a member with no grant opens an editor link and every can* flag stays false", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(org.orgId);
+    const doc = await createAsset(org.owner, "Q3 plan");
+    const link = await makeLink(org.owner, doc.id, "editor");
+
+    const opened = await json<OpenedLink>(await openLink(link.token, org.member), 200);
+    expect(opened.asset.access.role).toBe("editor");
+    expect(opened.asset.access.canRename).toBe(false);
+    expect(opened.asset.access.canMove).toBe(false);
+    expect(opened.asset.access.canShare).toBe(false);
+    expect(opened.asset.access.canDuplicate).toBe(false);
+  });
+
   test("Behaviour 19: an unknown token, another org's member, and a guest on a members link all get 404 not_found", async () => {
     const org = await orgWithRoles(target());
     const outsider = await person(target(), "member");
