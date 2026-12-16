@@ -172,3 +172,36 @@ async fn a_declared_type_the_bytes_do_not_announce_is_refused_before_any_write()
     assert_eq!(audit_count(&f, id).await, 0);
     f.finish().await;
 }
+
+#[tokio::test]
+async fn a_nil_id_is_refused_before_any_object_is_written() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let result = f
+        .service
+        .create_ready(
+            &me,
+            Uuid::nil(),
+            "first.png",
+            "image/png",
+            bytes::Bytes::from_static(PNG),
+        )
+        .await;
+    assert!(matches!(&result, Err(BlobError::Internal(_))), "{result:?}");
+    assert!(
+        f.store.keys().is_empty(),
+        "a refused id leaves no object behind: {:?}",
+        f.store.keys()
+    );
+    // The check runs before any upload, so nothing is uploaded and then deleted.
+    assert!(
+        f.store.deletes().is_empty(),
+        "nothing is uploaded and then deleted: {:?}",
+        f.store.deletes()
+    );
+    assert_eq!(blob_rows(&f, Uuid::nil()).await, 0, "no row is written");
+    f.finish().await;
+}
