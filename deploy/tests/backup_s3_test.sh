@@ -470,6 +470,7 @@ side_body() { python3 -I -c 'import json,sys,base64; s=json.load(open(sys.argv[1
 side_ct() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s[sys.argv[2]]["ct"] if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
 side_cd() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s[sys.argv[2]]["cd"] if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
 side_keys() { python3 -I -c 'import json,sys; [print(k) for k in sorted(json.load(open(sys.argv[1])))]' "$T/$1.state.json"; }
+side_sha() { python3 -I -c 'import json,sys,base64,hashlib; s=json.load(open(sys.argv[1])); print(hashlib.sha256(base64.b64decode(s[sys.argv[2]]["body"])).hexdigest() if sys.argv[2] in s else "")' "$T/$1.state.json" "$2"; }
 # Lines of the stub's request log, one per request: "OP key".
 log_count() { local n; n="$(grep -c -E -- "$1" "$T/$2.log" 2>/dev/null)"; echo "${n:-0}"; }
 
@@ -593,43 +594,45 @@ out_has "failed=1"
 teardown
 
 # --- multipart: objects above the single-request cap -------------------------------------------
-# The threshold and part size are lowered through the environment, so no case needs a file
-# anywhere near the real 5 GiB cap.
+# The threshold is lowered to 8 MiB and the part size is S3's 5 MiB minimum, so no case needs an
+# object near the real 5 GiB cap. A 12 MiB object has three parts (5, 5 and 2 MiB).
+big() { yes 0123456789 | tr -d '\n' | head -c "$1"; }
+big_sha() { big "$1" | sha256sum | cut -d' ' -f1; }
 
 setup "an object above the multipart threshold is uploaded in parts and completed"
-export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
-obj src egress/o/big.mp4 "0123456789" video/mp4
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8388608 ACHILLES_BACKUP_MULTIPART_PART_SIZE=5242880
+obj src egress/o/big.mp4 "$(big 12582912)" video/mp4
 obj src blobs/o/a "AAAA" image/webp
 start_stubs
 s3_env
 run_obj; expect_rc 0
 unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
-[ "$(side_size dst egress/o/big.mp4)" = 10 ] || fail "the large object was not copied (size '$(side_size dst egress/o/big.mp4)')"
-[ "$(side_body dst egress/o/big.mp4)" = 0123456789 ] || fail "the large object's parts did not assemble to its body"
+[ "$(side_size dst egress/o/big.mp4)" = 12582912 ] || fail "the large object was not copied (size '$(side_size dst egress/o/big.mp4)')"
+[ "$(side_sha dst egress/o/big.mp4)" = "$(big_sha 12582912)" ] || fail "the large object's parts did not assemble to its body"
 [ "$(side_ct dst egress/o/big.mp4)" = video/mp4 ] || fail "the large object's content type was lost"
 [ "$(log_count '^CREATE ' dst)" = 1 ] || fail "expected one multipart create, log: $(cat "$T/dst.log")"
-[ "$(log_count '^UPLOADPART ' dst)" = 3 ] || fail "expected three uploaded parts for 10 bytes at a part size of 4, log: $(cat "$T/dst.log")"
+[ "$(log_count '^UPLOADPART ' dst)" = 3 ] || fail "expected three uploaded parts for 12 MiB at a 5 MiB part size, log: $(cat "$T/dst.log")"
 [ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the multipart upload was not completed"
 [ "$(log_count '^ABORT ' dst)" = 0 ] || fail "a completed upload was aborted"
 grep -qxF 'PUT egress/o/big.mp4' "$T/dst.log" && fail "the large object took the single PUT path"
 teardown
 
 setup "an object exactly at the multipart threshold takes the single-request path"
-export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
-obj src egress/o/cap.mp4 "12345678" video/mp4
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8388608 ACHILLES_BACKUP_MULTIPART_PART_SIZE=5242880
+obj src egress/o/cap.mp4 "$(big 8388608)" video/mp4
 start_stubs
 s3_env
 run_obj; expect_rc 0
 unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
-[ "$(side_body dst egress/o/cap.mp4)" = 12345678 ] || fail "the at-cap object was not copied"
+[ "$(side_sha dst egress/o/cap.mp4)" = "$(big_sha 8388608)" ] || fail "the at-cap object was not copied"
 grep -qxF 'PUT egress/o/cap.mp4' "$T/dst.log" || fail "the at-cap object did not take the single PUT path"
 [ "$(log_count '^CREATE ' dst)" = 0 ] || fail "the at-cap object started a multipart upload"
 [ "$(log_count '^UPLOADPART ' dst)" = 0 ] || fail "the at-cap object uploaded a part"
 teardown
 
 setup "a failed multipart part aborts the upload, fails the run, and the other objects still copy"
-export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
-obj src egress/o/big.mp4 "0123456789" video/mp4
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8388608 ACHILLES_BACKUP_MULTIPART_PART_SIZE=5242880
+obj src egress/o/big.mp4 "$(big 12582912)" video/mp4
 obj src blobs/o/a "AAAA" image/webp
 fail_on dst UPLOADPART egress/o/big.mp4
 start_stubs
@@ -645,15 +648,15 @@ out_has "copied=1"
 teardown
 
 setup "a large replaced object is kept in trash with a multipart copy"
-export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8388608 ACHILLES_BACKUP_MULTIPART_PART_SIZE=5242880
 obj src blobs/o/b "NEW!" image/png
-obj dst blobs/o/b "0123456789" image/png 'inline; filename="b.png"'
+obj dst blobs/o/b "$(big 12582912)" image/png 'inline; filename="b.png"'
 start_stubs
 s3_env
 run_obj; expect_rc 0
 unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
-[ "$(side_size dst "trash/$today/blobs/o/b")" = 10 ] || fail "the old large version is not in today's trash folder"
-[ "$(side_body dst "trash/$today/blobs/o/b")" = 0123456789 ] || fail "the trashed large object's parts did not assemble to its body"
+[ "$(side_size dst "trash/$today/blobs/o/b")" = 12582912 ] || fail "the old large version is not in today's trash folder"
+[ "$(side_sha dst "trash/$today/blobs/o/b")" = "$(big_sha 12582912)" ] || fail "the trashed large object's parts did not assemble to its body"
 [ "$(side_ct dst "trash/$today/blobs/o/b")" = image/png ] || fail "the trashed large object lost its content type: '$(side_ct dst "trash/$today/blobs/o/b")'"
 [ "$(side_cd dst "trash/$today/blobs/o/b")" = 'inline; filename="b.png"' ] || fail "the trashed large object lost its content disposition"
 [ "$(side_body dst blobs/o/b)" = "NEW!" ] || fail "the replacement object was not copied"
@@ -667,14 +670,14 @@ teardown
 
 setup "a failure that is not an HTTP one still aborts the multipart upload"
 sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
-printf '0123456789' >"$T/part-src.bin"
+truncate -s 12582912 "$T/part-src.bin"
 OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
   OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" "$T/part-src.bin" <<'PYEOF' >"$T/out" 2>&1 \
   || fail "the abort check failed: $(tail -n 3 "$T/out")"
 import sys
 ns = {}
 exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
-ns["MULTIPART_PART_SIZE"] = 4
+ns["MULTIPART_PART_SIZE"] = 5 * 1024 ** 2
 bucket = ns["Bucket"]("DST")
 calls = []
 
@@ -691,7 +694,7 @@ bucket._mp_create = lambda key, extra, phase: "UP1"
 aborts = []
 bucket._mp_abort = lambda key, upload_id: aborts.append(upload_id)
 try:
-    bucket._put_multipart("blobs/o/a", sys.argv[2], 10, [])
+    bucket._put_multipart("blobs/o/a", sys.argv[2], 12 * 1024 ** 2, [])
 except OSError:
     pass
 else:
@@ -742,6 +745,47 @@ for size, want in ((5 * GiB, ["dst-put"]), (5 * GiB + 1, ["multipart-put"])):
     bucket.put_file("blobs/o/a", sys.argv[2], "image/png", "")
     if seen != want:
         raise SystemExit(f"an upload of {size} bytes took {seen}")
+PYEOF
+teardown
+
+setup "the part size defaults to 64 MiB, and the overrides are clamped to the 5 GiB threshold and S3's part sizes"
+sed -n '/^import datetime$/,/^sys.exit(main())$/p' "$BIN/object-backup.sh" | sed '$d' >"$T/defs.py"
+OB_TMP="$T" OB_DST_ENDPOINT=http://127.0.0.1:9 OB_DST_BUCKET=achilles-backup OB_DST_REGION=us-east-1 \
+  OB_DST_KEY_ID=FAKEKEY OB_DST_SECRET=FAKESECRET python3 -I - "$T/defs.py" <<'PYEOF' >"$T/out" 2>&1 \
+  || fail "the part size limits are wrong: $(tail -n 3 "$T/out")"
+import os, sys
+GiB, MiB = 1024 ** 3, 1024 ** 2
+
+
+def load(**env):
+    # Each load reads the overrides from the environment, as the copy script does at start.
+    for name in ("OB_MULTIPART_THRESHOLD", "OB_MULTIPART_PART_SIZE"):
+        os.environ.pop(name, None)
+    for name, value in env.items():
+        os.environ[name] = value
+    ns = {}
+    exec(compile(open(sys.argv[1], encoding="utf-8").read(), "object-backup", "exec"), ns)
+    return ns
+
+
+ns = load()
+for size in (1 * GiB, 50 * GiB):
+    if ns["part_size_for"](size) != 64 * MiB:
+        raise SystemExit(f"the default part for {size} bytes is {ns['part_size_for'](size)} bytes, not 64 MiB")
+parts = -(-50 * GiB // ns["part_size_for"](50 * GiB))
+if parts != 800:
+    raise SystemExit(f"a 50 GiB object takes {parts} parts, not 800")
+ns = load(OB_MULTIPART_THRESHOLD=str(6 * GiB), OB_MULTIPART_PART_SIZE="4")
+if ns["MULTIPART_THRESHOLD"] != 5 * GiB:
+    raise SystemExit(f"a 6 GiB threshold became {ns['MULTIPART_THRESHOLD']} bytes, not 5 GiB")
+if ns["part_size_for"](10 * GiB) != 5 * MiB:
+    raise SystemExit(f"a 4-byte part size became {ns['part_size_for'](10 * GiB)} bytes, not 5 MiB")
+ns = load(OB_MULTIPART_PART_SIZE=str(6 * GiB))
+if ns["part_size_for"](10 * GiB) != 5 * GiB:
+    raise SystemExit(f"a 6 GiB part size became {ns['part_size_for'](10 * GiB)} bytes, not 5 GiB")
+ns = load(OB_MULTIPART_PART_SIZE=str(10 * MiB + 1))
+if ns["part_size_for"](10 * GiB) != 11 * MiB:
+    raise SystemExit(f"a 10 MiB + 1 byte part size became {ns['part_size_for'](10 * GiB)} bytes, not 11 MiB")
 PYEOF
 teardown
 
