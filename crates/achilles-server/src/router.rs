@@ -20,6 +20,7 @@ use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
 use crate::test_jobs::{self, TestJobsState};
 use crate::web_guard;
+use crate::workspace;
 use crate::ws::{self, WsState};
 
 /// Builds the HTTP router with `/health` and `/ready` only.
@@ -190,7 +191,8 @@ fn module_routes(
 ) -> Router {
     let mut routes = Router::new()
         .merge(org::router().with_state(org.clone()))
-        .merge(calendar::router().with_state(org))
+        .merge(calendar::router().with_state(org.clone()))
+        .merge(workspace::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))
         .merge(notifications::router().with_state(notifications));

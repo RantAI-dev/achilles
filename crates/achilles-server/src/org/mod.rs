@@ -30,8 +30,10 @@ use achilles_core::meetings::{
     NoopLiveMeetingAvailability,
 };
 use achilles_core::request_id::RequestId;
+use achilles_core::team_space::TeamSpaceProvisioner;
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
+use achilles_workspace::{PgTeamSpaceProvisioner, WorkspaceHooks, WorkspaceService};
 use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -59,6 +61,10 @@ pub struct OrgState {
     outbox_wake: Option<Arc<Notify>>,
     /// Object storage for room photos and videos; `None` answers those routes with 503.
     blobs: Option<Arc<BlobService>>,
+    /// Storage hooks for workspace asset creates and duplicates; no-op defaults until boot binds real ones.
+    workspace_hooks: WorkspaceHooks,
+    /// Creates a team's default Space inside team transactions; the production provisioner by default.
+    team_space_provisioner: Arc<dyn TeamSpaceProvisioner<PgConnection>>,
 }
 
 impl OrgState {
@@ -77,6 +83,8 @@ impl OrgState {
             conference_available: false,
             outbox_wake: None,
             blobs: None,
+            workspace_hooks: WorkspaceHooks::default(),
+            team_space_provisioner: Arc::new(PgTeamSpaceProvisioner::new()),
         }
     }
 
@@ -149,6 +157,28 @@ impl OrgState {
         self
     }
 
+    /// Attaches the workspace storage hooks the asset routes judge creates and duplicates with.
+    #[must_use]
+    pub fn with_workspace_hooks(mut self, hooks: WorkspaceHooks) -> Self {
+        self.workspace_hooks = hooks;
+        self
+    }
+
+    /// Attaches the provisioner that creates a team's default Space inside team transactions.
+    #[must_use]
+    pub fn with_team_space_provisioner(
+        mut self,
+        provisioner: Arc<dyn TeamSpaceProvisioner<PgConnection>>,
+    ) -> Self {
+        self.team_space_provisioner = provisioner;
+        self
+    }
+
+    /// The shared outbox wake, for services built outside this module.
+    pub(crate) fn outbox_wake(&self) -> Option<Arc<Notify>> {
+        self.outbox_wake.clone()
+    }
+
     /// The calendar event service with this state's conference provisioner and outbox wake.
     pub(crate) fn event_service(&self) -> EventService {
         let service =
@@ -163,9 +193,23 @@ impl OrgState {
         }
     }
 
-    /// The team service with this state's outbox wake.
+    /// The team service with this state's outbox wake and team Space provisioner.
     pub(crate) fn team_service(&self) -> TeamService {
-        let service = TeamService::new(self.pool.clone(), Arc::clone(&self.perm));
+        let service = TeamService::new(self.pool.clone(), Arc::clone(&self.perm))
+            .with_space_provisioner(Arc::clone(&self.team_space_provisioner));
+        match &self.outbox_wake {
+            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
+            None => service,
+        }
+    }
+
+    /// The workspace service with this state's hooks and outbox wake.
+    pub(crate) fn workspace_service(&self) -> WorkspaceService {
+        let service = WorkspaceService::new(
+            self.pool.clone(),
+            Arc::clone(&self.perm),
+            self.workspace_hooks.clone(),
+        );
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,
