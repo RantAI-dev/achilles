@@ -244,6 +244,7 @@ export function evaluateConnectedRecording(params: {
   // even while LiveKit still reports isRecording. LiveKit-only activity right after that is the same recording, so it
   // opens nothing; a different recording opens its own prompt below. The rise stamp makes a terminal state received
   // after LiveKit rose end the LiveKit fallback too, so a prompt with no id closes and nothing reopens it.
+  // Known limit, as for REC (recordingState.ts:408-411): a late terminal frame of the previous recording after a new LiveKit rise, before that recording's starting frame, delays the new prompt to the next frame or poll; a hidden tab does not poll.
   const promptRecordingId = openPrompt?.reason === 'live_start' ? openPrompt.recordingId : null;
   const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
   if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
