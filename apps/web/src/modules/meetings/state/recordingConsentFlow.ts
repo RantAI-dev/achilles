@@ -14,10 +14,11 @@ import {
   type LivekitRunTracker,
 } from './recordingConsentRunTracker';
 import {
-  getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq, hasRecordingConsent,
+  getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq, hasRecordingConsent, hasRecordingEnded,
   isHostRecordingStartPending, markRecordingConsented, nextRecordingClockSeq,
   type DetailFetchStamp,
 } from './recordingState';
+import { disableLocalSessionTracks } from './consentSessionTracks';
 
 export {
   advanceLivekitRun,
@@ -30,6 +31,7 @@ export {
   type LivekitConsentToken,
   type LivekitRunTracker,
 } from './recordingConsentRunTracker';
+export { disableLocalSessionTracks, restoreSessionTracks } from './consentSessionTracks';
 
 export type RecordingConsentReason =
   | 'pre_join'
@@ -237,15 +239,27 @@ export function evaluateConnectedRecording(params: {
   const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording, null, detailFetched);
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
+  // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes
+  // even while LiveKit still reports isRecording. LiveKit-only activity right after that is the same recording, so it
+  // opens nothing; a different recording opens its own prompt below.
+  const promptRecordingId = openPrompt?.reason === 'live_start' ? openPrompt.recordingId : null;
+  const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
+  if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
+    return { nextLivekitToken, nextPrompt: null };
+  }
+  const livePrompt = promptRecordingEnded ? null : openPrompt;
+
   // A live_start prompt consents to a running recording; once it ends there is nothing left to consent to.
   if (!effective.isActive) {
-    return { nextLivekitToken, nextPrompt: openPrompt?.reason === 'live_start' ? null : openPrompt };
+    return { nextLivekitToken, nextPrompt: livePrompt?.reason === 'live_start' ? null : livePrompt };
   }
-  if (openPrompt !== null) {
+  if (livePrompt !== null) {
+    // A live_start prompt follows the recording that is live now, so Stay consents to that recording.
     const nextPrompt =
-      openPrompt.recordingId === null && effective.recordingId !== null
-        ? { ...openPrompt, recordingId: effective.recordingId }
-        : openPrompt;
+      effective.recordingId !== null &&
+      (livePrompt.recordingId === null || (livePrompt.reason === 'live_start' && livePrompt.recordingId !== effective.recordingId))
+        ? { ...livePrompt, recordingId: effective.recordingId }
+        : livePrompt;
     return { nextLivekitToken, nextPrompt };
   }
   if (
@@ -303,40 +317,6 @@ export function findUnconsentedPreConnectPrompt(params: {
   return buildConsentPrompt(effective.recordingId, reason, {
     openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meeting.id),
   });
-}
-
-export async function disableLocalSessionTracks(
-  session: MediaSession,
-  flags?: { mic?: boolean; camera?: boolean; screenShare?: boolean }
-): Promise<void> {
-  const local = flags ? null : session.getSnapshot().participants.find((p) => p.isLocal);
-  const mic = flags ? Boolean(flags.mic) : Boolean(local?.micOn);
-  const cam = flags ? Boolean(flags.camera) : Boolean(local?.cameraOn);
-  const screen = flags
-    ? Boolean(flags.screenShare)
-    : Boolean(local?.screenSharing || local?.screenShareAudioOn);
-  await Promise.all([
-    mic ? session.setMicrophone(false).catch(() => undefined) : Promise.resolve(),
-    cam ? session.setCamera(false).catch(() => undefined) : Promise.resolve(),
-    screen ? session.setScreenShare(false).catch(() => undefined) : Promise.resolve(),
-  ]);
-}
-
-export async function restoreSessionTracks(
-  session: MediaSession,
-  restore: { micOn: boolean; cameraOn: boolean },
-  isStillValid: () => boolean
-): Promise<boolean> {
-  if (!isStillValid()) return false;
-  if (restore.micOn && !session.getSnapshot().mutedByHost) {
-    await session.setMicrophone(true).catch(() => undefined);
-    if (!isStillValid()) return false;
-  }
-  if (restore.cameraOn) {
-    await session.setCamera(true).catch(() => undefined);
-    if (!isStillValid()) return false;
-  }
-  return true;
 }
 
 export function resolveConsentAcceptance(params: {
