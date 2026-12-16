@@ -13,6 +13,8 @@ pub mod view;
 use achilles_core::asset_kind::AssetKind;
 use uuid::Uuid;
 
+use crate::error::WorkspaceError;
+
 pub use create::create_asset;
 pub use grants::{AssetRole, GrantSubject, set_principal_role};
 pub use moving::set_location;
@@ -45,6 +47,21 @@ pub struct CreateAssetInput {
     pub kind: AssetKind,
     pub title: String,
     pub space_id: Option<Uuid>,
+}
+
+/// A trimmed asset title: 1 to 255 characters, no control characters. Anything else is a
+/// field error on `/title`, shared by create, rename and duplicate.
+pub(crate) fn valid_title(raw: &str) -> Result<String, WorkspaceError> {
+    let title = raw.trim();
+    let length = title.chars().count();
+    if length == 0 || length > 255 || title.chars().any(char::is_control) {
+        return Err(WorkspaceError::field(
+            "/title",
+            "invalid",
+            "Title must be between 1 and 255 characters.",
+        ));
+    }
+    Ok(title.to_owned())
 }
 
 /// What `assets::create_asset` inserts, with where the create comes from.

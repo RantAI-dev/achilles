@@ -1,12 +1,146 @@
 //! Locking one live asset row: the single trash gate every mutation passes.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice C")]
-
+use achilles_core::asset_kind::AssetKind;
+use achilles_perm::{ObjectRef, ObjectType, Relation, Subject, SubjectType};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::WorkspaceService;
 use crate::assets::AssetRow;
+use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
+
+/// One `workspace_assets` row joined with the owner and Space display names, in
+/// `AssetRow` order; timestamps are preformatted UTC strings.
+type AssetRowTuple = (
+    Uuid,
+    Uuid,
+    String,
+    String,
+    Uuid,
+    String,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+);
+
+fn asset_row_of(row: AssetRowTuple) -> AssetRow {
+    // The CHECK constraint makes an unknown stored kind unreachable; fall back to Doc
+    // rather than failing the read, as the Space reads fall back to their defaults.
+    AssetRow {
+        id: row.0,
+        org_id: row.1,
+        kind: AssetKind::parse(&row.2).unwrap_or(AssetKind::Doc),
+        title: row.3,
+        owner_id: row.4,
+        owner_display_name: row.5,
+        space_id: row.6,
+        space_name: row.7,
+        trashed_at: row.8,
+        purge_at: row.9,
+        created_at: row.10,
+        updated_at: row.11,
+    }
+}
+
+/// The `workspace_assets` columns every asset read returns, in `AssetRowTuple` order; a
+/// macro so the three reads below share one literal spelling.
+macro_rules! asset_columns {
+    () => {
+        "a.id, a.org_id, a.kind, a.title, a.owner_id, u.display_name AS owner_display_name, \
+         a.space_id, s.name AS space_name, \
+         to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS trashed_at, \
+         to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS purge_at, \
+         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at"
+    };
+}
+
+const ASSET_SELECT: &str = concat!(
+    "SELECT ",
+    asset_columns!(),
+    " FROM workspace_assets a \
+     JOIN users u ON u.id = a.owner_id \
+     LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
+     WHERE a.org_id = $1 AND a.id = $2"
+);
+
+const ASSET_SELECT_FOR_UPDATE: &str = concat!(
+    "SELECT ",
+    asset_columns!(),
+    " FROM workspace_assets a \
+     JOIN users u ON u.id = a.owner_id \
+     LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
+     WHERE a.org_id = $1 AND a.id = $2 FOR UPDATE OF a"
+);
+
+const ASSET_SELECT_FOR_SHARE: &str = concat!(
+    "SELECT ",
+    asset_columns!(),
+    " FROM workspace_assets a \
+     JOIN users u ON u.id = a.owner_id \
+     LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
+     WHERE a.org_id = $1 AND a.id = $2 FOR SHARE OF a"
+);
+
+/// How a fetch locks the asset row (`OF a` keeps the joined rows unlocked).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssetRowLock {
+    None,
+    Update,
+    Share,
+}
+
+/// One asset row in one org, optionally locked until the caller's transaction ends.
+pub(crate) async fn fetch_asset_row<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    asset_id: Uuid,
+    lock: AssetRowLock,
+) -> Result<Option<AssetRow>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let sql = match lock {
+        AssetRowLock::None => ASSET_SELECT,
+        AssetRowLock::Update => ASSET_SELECT_FOR_UPDATE,
+        AssetRowLock::Share => ASSET_SELECT_FOR_SHARE,
+    };
+    let row: Option<AssetRowTuple> = sqlx::query_as::<_, AssetRowTuple>(sql)
+        .bind(org_id)
+        .bind(asset_id)
+        .fetch_optional(executor)
+        .await?;
+    Ok(row.map(asset_row_of))
+}
+
+/// The permission subject of an asset's owner: `guest:U` when the owner's org role is
+/// guest, `user:U` otherwise. The owner row always exists (the assets FK); a missing row
+/// reads as a user rather than failing the write.
+pub(crate) async fn owner_subject<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    owner_id: Uuid,
+) -> Result<Subject, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM org_members WHERE org_id = $1 AND user_id = $2")
+            .bind(org_id)
+            .bind(owner_id)
+            .fetch_optional(executor)
+            .await?;
+    let kind = if role.as_deref() == Some("guest") {
+        SubjectType::Guest
+    } else {
+        SubjectType::User
+    };
+    Ok(Subject::new(kind, owner_id)?)
+}
 
 /// Locks the asset row `FOR UPDATE` and returns it: `NotFound` when absent,
 /// `AssetTrashed` when `trashed_at` is set. Every asset mutation calls this first.
@@ -15,7 +149,13 @@ pub async fn lock_live_asset(
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<AssetRow, WorkspaceError> {
-    todo!()
+    let row = fetch_asset_row(&mut *conn, org_id, asset_id, AssetRowLock::Update)
+        .await?
+        .ok_or(WorkspaceError::NotFound)?;
+    if row.trashed_at.is_some() {
+        return Err(WorkspaceError::AssetTrashed);
+    }
+    Ok(row)
 }
 
 /// The same with `FOR SHARE`, for readers that then write beside the row: duplicate
@@ -25,5 +165,32 @@ pub async fn lock_live_asset_shared(
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<AssetRow, WorkspaceError> {
-    todo!()
+    let row = fetch_asset_row(&mut *conn, org_id, asset_id, AssetRowLock::Share)
+        .await?
+        .ok_or(WorkspaceError::NotFound)?;
+    if row.trashed_at.is_some() {
+        return Err(WorkspaceError::AssetTrashed);
+    }
+    Ok(row)
+}
+
+impl WorkspaceService {
+    pub(crate) fn asset_object(&self, asset_id: Uuid) -> Result<ObjectRef, WorkspaceError> {
+        Ok(ObjectRef::new(ObjectType::new("asset")?, asset_id)?)
+    }
+
+    /// Whether `caller` holds `relation_name` on one asset, through committed tuples.
+    pub(crate) async fn check_asset(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object = self.asset_object(asset_id)?;
+        Ok(self
+            .perm
+            .check(caller.org()?, &caller.subject()?, &relation, &object)
+            .await?)
+    }
 }

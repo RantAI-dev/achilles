@@ -1,28 +1,29 @@
 //! Computing the `Asset` JSON fields (`access`, `space`, `isStarred`) once per request:
 //! three shallow Space listings plus the caller's principals, never a per-row check.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice C")]
-
 use std::collections::HashSet;
 
 use achilles_core::asset_kind::AssetKind;
+use achilles_perm::{ObjectType, Relation};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::assets::AssetRow;
 use crate::assets::grants::AssetRole;
-use crate::assets::principals::Principals;
+use crate::assets::principals::{Principals, principals};
 use crate::caller::WorkspaceContext;
 use crate::error::WorkspaceError;
 
 /// What one request learned about the caller: the Spaces they view, edit and manage,
-/// and the principals a grant may name for them.
+/// which of those are private (the `canShare` rule differs there), and the principals a
+/// grant may name for them.
 pub struct AccessContext {
     pub caller_user_id: Uuid,
     pub caller_is_guest: bool,
     pub viewer_space_ids: HashSet<Uuid>,
     pub editor_space_ids: HashSet<Uuid>,
     pub manager_space_ids: HashSet<Uuid>,
+    pub private_space_ids: HashSet<Uuid>,
     pub principals: Principals,
 }
 
@@ -33,7 +34,55 @@ impl AccessContext {
         conn: &mut PgConnection,
         ctx: &WorkspaceContext<'_>,
     ) -> Result<AccessContext, WorkspaceError> {
-        todo!()
+        let caller = ctx.caller;
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let space_type = ObjectType::new("space")?;
+        let viewer_relation = Relation::new("viewer")?;
+        let viewer_space_ids: HashSet<Uuid> = ctx
+            .perm
+            .list_objects_shallow(org, &subject, &viewer_relation, &space_type)
+            .await?
+            .into_iter()
+            .collect();
+        let editor_relation = Relation::new("editor")?;
+        let editor_space_ids: HashSet<Uuid> = ctx
+            .perm
+            .list_objects_shallow(org, &subject, &editor_relation, &space_type)
+            .await?
+            .into_iter()
+            .collect();
+        let manager_relation = Relation::new("manager")?;
+        let manager_space_ids: HashSet<Uuid> = ctx
+            .perm
+            .list_objects_shallow(org, &subject, &manager_relation, &space_type)
+            .await?
+            .into_iter()
+            .collect();
+        let principals = principals(conn, ctx).await?;
+        let private_space_ids: HashSet<Uuid> = if viewer_space_ids.is_empty() {
+            HashSet::new()
+        } else {
+            let viewable: Vec<Uuid> = viewer_space_ids.iter().copied().collect();
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM workspace_spaces \
+                 WHERE org_id = $1 AND visibility = 'private' AND id = ANY($2)",
+            )
+            .bind(caller.org_id)
+            .bind(&viewable)
+            .fetch_all(&mut *conn)
+            .await?;
+            ids.into_iter().collect()
+        };
+        Ok(AccessContext {
+            caller_user_id: caller.user_id,
+            caller_is_guest: caller.is_guest(),
+            viewer_space_ids,
+            editor_space_ids,
+            manager_space_ids,
+            private_space_ids,
+            principals,
+        })
     }
 }
 
@@ -54,6 +103,15 @@ impl AssetAccessRole {
             Self::Editor => "editor",
             Self::Commenter => "commenter",
             Self::Viewer => "viewer",
+        }
+    }
+
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Viewer => 0,
+            Self::Commenter => 1,
+            Self::Editor => 2,
+            Self::Owner => 3,
         }
     }
 }
@@ -94,11 +152,162 @@ pub struct AssetView {
 
 /// Computes one asset's view from the request context, its row, the caller's direct
 /// grant role on it (if any) and whether the caller starred it.
+///
+/// The flags are the permission checks evaluated without a per-row read, so they agree
+/// with `check` (acceptance A14): `can_rename` is `editor` on the asset and
+/// `can_duplicate` is `viewer`. A My Drive owner holds an explicit `editor` tuple; in a
+/// Space, editing comes through `parent` from the Space's editors, or from a direct
+/// editor grant.
 pub fn asset_view(
     ctx: &AccessContext,
     row: &AssetRow,
     grant_role: Option<AssetRole>,
     starred: bool,
 ) -> AssetView {
-    todo!()
+    let owner = row.owner_id == ctx.caller_user_id;
+    let space_id = row.space_id;
+    let in_viewer_space = space_id.is_some_and(|id| ctx.viewer_space_ids.contains(&id));
+    let in_editor_space = space_id.is_some_and(|id| ctx.editor_space_ids.contains(&id));
+    let in_manager_space = space_id.is_some_and(|id| ctx.manager_space_ids.contains(&id));
+    let in_private_space = space_id.is_some_and(|id| ctx.private_space_ids.contains(&id));
+
+    let space_role = if in_editor_space {
+        Some(AssetAccessRole::Editor)
+    } else if in_viewer_space {
+        Some(AssetAccessRole::Viewer)
+    } else {
+        None
+    };
+    let grant_access = grant_role.map(|role| match role {
+        AssetRole::Editor => AssetAccessRole::Editor,
+        AssetRole::Commenter => AssetAccessRole::Commenter,
+        AssetRole::Viewer => AssetAccessRole::Viewer,
+    });
+    let granted_role = [space_role, grant_access]
+        .into_iter()
+        .flatten()
+        .max_by_key(|role| role.rank());
+    let role = if owner {
+        AssetAccessRole::Owner
+    } else {
+        granted_role.unwrap_or(AssetAccessRole::Viewer)
+    };
+
+    let can_rename =
+        (owner && space_id.is_none()) || in_editor_space || grant_role == Some(AssetRole::Editor);
+    let can_move = if ctx.caller_is_guest {
+        owner
+    } else if space_id.is_some() {
+        in_editor_space
+    } else {
+        owner
+    };
+    let can_share = if owner {
+        true
+    } else if ctx.caller_is_guest {
+        false
+    } else if space_id.is_none() {
+        false
+    } else if in_private_space {
+        in_manager_space
+    } else {
+        in_manager_space || in_editor_space
+    };
+    let can_duplicate = owner || in_viewer_space || grant_role.is_some();
+
+    let space = match (space_id, &row.space_name) {
+        (Some(id), Some(name)) if ctx.viewer_space_ids.contains(&id) => Some(AssetSpace {
+            id,
+            name: name.clone(),
+        }),
+        _ => None,
+    };
+
+    AssetView {
+        id: row.id,
+        kind: row.kind,
+        title: row.title.clone(),
+        owner_id: row.owner_id,
+        owner_display_name: row.owner_display_name.clone(),
+        space,
+        is_starred: starred,
+        created_at: row.created_at.clone(),
+        updated_at: row.updated_at.clone(),
+        trashed_at: row.trashed_at.clone(),
+        purge_at: row.purge_at.clone(),
+        access: AssetAccess {
+            role,
+            can_rename,
+            can_move,
+            can_share,
+            can_duplicate,
+        },
+    }
+}
+
+/// The caller's direct grant role on one asset, if any principal holds one. Principals
+/// name subjects in W4-2a (the caller alone); the highest role wins if several match.
+pub(crate) async fn grant_role_for(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    asset_id: Uuid,
+    principals: &Principals,
+) -> Result<Option<AssetRole>, WorkspaceError> {
+    let mut best: Option<AssetRole> = None;
+    for principal in &principals.items {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT role FROM workspace_asset_grants \
+             WHERE org_id = $1 AND asset_id = $2 AND subject_type = $3 AND subject_id = $4",
+        )
+        .bind(org_id)
+        .bind(asset_id)
+        .bind(principal.subject_type())
+        .bind(principal.subject_id())
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(role) = stored.as_deref().and_then(AssetRole::parse) {
+            let better = match (best, role) {
+                (None, _) => true,
+                (Some(AssetRole::Viewer), AssetRole::Editor | AssetRole::Commenter) => true,
+                (Some(AssetRole::Commenter), AssetRole::Editor) => true,
+                _ => false,
+            };
+            if better {
+                best = Some(role);
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// Whether `user_id` starred `asset_id` in this org.
+pub(crate) async fn is_starred(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    user_id: Uuid,
+    asset_id: Uuid,
+) -> Result<bool, WorkspaceError> {
+    let starred: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspace_asset_stars \
+         WHERE org_id = $1 AND user_id = $2 AND asset_id = $3)",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .bind(asset_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(starred)
+}
+
+/// Builds one asset's view inside the caller's transaction, before commit: the request
+/// context (committed Space listings), the caller's grant role and star on `conn`.
+pub(crate) async fn load_view(
+    conn: &mut PgConnection,
+    ctx: &WorkspaceContext<'_>,
+    row: &AssetRow,
+) -> Result<AssetView, WorkspaceError> {
+    let access = AccessContext::load(conn, ctx).await?;
+    let grant_role = grant_role_for(conn, ctx.caller.org_id, row.id, &access.principals).await?;
+    let starred = is_starred(conn, ctx.caller.org_id, ctx.caller.user_id, row.id).await?;
+    Ok(asset_view(&access, row, grant_role, starred))
 }

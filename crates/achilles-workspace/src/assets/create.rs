@@ -1,14 +1,20 @@
 //! Creating an asset row (never a content row) and its owner tuples, in the caller's
 //! transaction.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice C")]
-
+use achilles_core::asset_kind::AssetKind;
+use achilles_perm::{ObjectRef, ObjectType, PgTupleWriter, Relation};
+use serde_json::json;
 use sqlx::PgConnection;
+use uuid::Uuid;
 
 use crate::WorkspaceService;
-use crate::assets::{AssetRow, CreateAssetInput, NewAsset};
+use crate::assets::row::fetch_asset_row;
+use crate::assets::view::load_view;
+use crate::assets::{AssetRow, CreateAssetInput, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
+use crate::hooks::AssetCreateRequest;
+use crate::tuples::asset_owner_tuples;
 
 /// Inserts one asset for `ctx.caller`: locks the destination Space `FOR SHARE` when set,
 /// requires editor there (404 when the caller cannot view it, 403 when view only), calls
@@ -18,7 +24,89 @@ pub async fn create_asset(
     ctx: &WorkspaceContext<'_>,
     new: NewAsset,
 ) -> Result<AssetRow, WorkspaceError> {
-    todo!()
+    let caller = ctx.caller;
+    if let Some(space_id) = new.space_id {
+        let locked: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(caller.org_id)
+        .bind(space_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if locked.is_none() {
+            return Err(WorkspaceError::NotFound);
+        }
+        let space = ObjectRef::new(ObjectType::new("space")?, space_id)?;
+        let viewer = Relation::new("viewer")?;
+        if !ctx
+            .perm
+            .check(caller.org()?, &caller.subject()?, &viewer, &space)
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        let editor = Relation::new("editor")?;
+        if !ctx
+            .perm
+            .check(caller.org()?, &caller.subject()?, &editor, &space)
+            .await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+    }
+
+    let actor = caller.hook_actor();
+    let request = AssetCreateRequest {
+        org_id: caller.org_id,
+        kind: new.kind,
+        space_id: new.space_id,
+        source: new.source.clone(),
+        actor: &actor,
+    };
+    ctx.hooks
+        .asset_create_guard()
+        .check(conn, &request)
+        .await?
+        .map_err(WorkspaceError::CreateRefused)?;
+
+    let asset_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(asset_id)
+    .bind(caller.org_id)
+    .bind(new.kind.as_str())
+    .bind(&new.title)
+    .bind(caller.user_id)
+    .bind(new.space_id)
+    .execute(&mut *conn)
+    .await?;
+    let owner_subject = caller.subject()?;
+    PgTupleWriter::write(
+        conn,
+        caller.org()?,
+        &caller.audit_context()?,
+        &asset_owner_tuples(caller.org_id, asset_id, &owner_subject, new.space_id),
+    )
+    .await?;
+    caller
+        .audit(
+            conn,
+            "workspace.asset_created",
+            "asset",
+            asset_id,
+            json!({ "kind": new.kind.as_str(), "spaceId": new.space_id }),
+        )
+        .await?;
+    fetch_asset_row(
+        &mut *conn,
+        caller.org_id,
+        asset_id,
+        crate::assets::row::AssetRowLock::None,
+    )
+    .await?
+    .ok_or(WorkspaceError::NotFound)
 }
 
 impl WorkspaceService {
@@ -29,6 +117,29 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         input: CreateAssetInput,
     ) -> Result<crate::assets::AssetView, WorkspaceError> {
-        todo!()
+        if input.kind == AssetKind::File {
+            return Err(WorkspaceError::field(
+                "/kind",
+                "invalid",
+                "A file asset is created by upload, not here.",
+            ));
+        }
+        let title = valid_title(&input.title)?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let row = create_asset(
+            &mut tx,
+            &ctx,
+            NewAsset {
+                kind: input.kind,
+                title,
+                space_id: input.space_id,
+                source: crate::hooks::AssetCreateSource::New,
+            },
+        )
+        .await?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        tx.commit().await?;
+        Ok(view)
     }
 }
