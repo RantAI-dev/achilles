@@ -164,3 +164,7 @@
 ^crates/achilles-blobs/tests/mime_policy\.rs$
 # W4-2a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/acceptance/
+
+# W4-3a acceptance tests, written before the build.
+^crates/achilles-crdt/tests/acceptance/
+^crates/achilles-crdt/tests/policy\.rs$
