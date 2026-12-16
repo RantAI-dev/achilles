@@ -12,6 +12,7 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { chatNav, hasChatNavigated } from '../state/chatNav';
+import { PHONE_QUERY } from '../../../lib/phone';
 import { closeChatRoom } from '../state/chatRouteHistory';
 
 const ROOM_A = 'room-a-0001';
@@ -34,6 +35,8 @@ interface RuntimeOptions {
   listError?: boolean;
   /** The conversations list waits until this resolves, so the query stays pending. */
   listGate?: Promise<void>;
+  /** Rooms the server no longer serves, as after the caller left them. Filled by the test while it runs. */
+  gone?: Set<string>;
 }
 
 function makeRuntime(convs: Conversation[], options: RuntimeOptions = {}): RuntimeHandle {
@@ -43,12 +46,16 @@ function makeRuntime(convs: Conversation[], options: RuntimeOptions = {}): Runti
       if (path === '/v1/conversations') {
         if (options.listGate) await options.listGate;
         if (options.listError) throw Object.assign(new Error('boom'), { status: 500 });
-        return { data: convs, nextCursor: null } as T;
+        return { data: convs.filter((c) => !options.gone?.has(c.id)), nextCursor: null } as T;
       }
       const one = /^\/v1\/conversations\/([^/]+)$/.exec(path);
       if (one) {
-        const found = convs.find((c) => c.id === one[1]);
+        const found = options.gone?.has(one[1]) ? undefined : convs.find((c) => c.id === one[1]);
         if (found) return found as T;
+        throw Object.assign(new Error('not found'), { status: 404 });
+      }
+      // A thread's root that is not in the log: nothing to show, but the panel still opens.
+      if (/^\/v1\/conversations\/[^/]+\/messages\/[^/]+$/.test(path)) {
         throw Object.assign(new Error('not found'), { status: 404 });
       }
       return { data: [], nextCursor: null } as T;
@@ -95,6 +102,7 @@ async function mountApp(path: string, convs: Conversation[] = LIST, options: Run
   );
   // The list is the membership truth; wait for it before any room can resolve.
   if (!options.listGate && !options.listError) await screen.findAllByText('Room Alpha');
+  return qc;
 }
 
 function pathname(): string {
@@ -239,5 +247,78 @@ describe('chat room in the URL (W2-22)', () => {
     expect(pathname()).toBe('/chat');
     expect(chatNav.getSnapshot().activeConversationId).toBeNull();
     expect(window.history.length).toBe(before);
+  });
+});
+
+describe('Back on a phone with Details, pins or a thread open', () => {
+  const originalMatchMedia = window.matchMedia;
+  const phone = () => {
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query === PHONE_QUERY,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList);
+  };
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+  // The page's history entry is added after the route's own effect, in a microtask.
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  const back = async () => {
+    act(() => window.history.back());
+    await settle();
+  };
+
+  it('goes from pins to Details to the room, one Back at a time', async () => {
+    phone();
+    await mountApp(`/chat/${ROOM_A}`);
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
+    act(() => chatNav.setGroupInfoOpen(true));
+    await settle();
+    act(() => chatNav.setPinsOpen(true));
+    await settle();
+    await back();
+    expect(chatNav.getSnapshot()).toMatchObject({ groupInfoOpen: true, pinsOpen: false, activeConversationId: ROOM_A });
+    await back();
+    expect(chatNav.getSnapshot()).toMatchObject({ groupInfoOpen: false, pinsOpen: false, activeConversationId: ROOM_A });
+    expect(pathname()).toBe(`/chat/${ROOM_A}`);
+  });
+
+  it('closes a thread and keeps the room', async () => {
+    phone();
+    await mountApp(`/chat/${ROOM_A}`);
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
+    act(() => chatNav.setOpenThread('root-1'));
+    await settle();
+    await back();
+    expect(chatNav.getSnapshot()).toMatchObject({ openThreadRootId: null, activeConversationId: ROOM_A });
+  });
+
+  it('shows no error on Back after leaving the room from Details', async () => {
+    phone();
+    const gone = new Set<string>();
+    const qc = await mountApp(`/chat/${ROOM_A}`, LIST, { gone });
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
+    act(() => chatNav.setGroupInfoOpen(true));
+    await settle();
+    // Leaving or dissolving the group evicts the room while Details is on top of its entry.
+    act(() => {
+      gone.add(ROOM_A);
+      qc.setQueriesData<Conversation[]>({ queryKey: ['chat', 0, 'conversations'] }, (list) =>
+        list?.filter((c) => c.id !== ROOM_A)
+      );
+      chatNav.setActiveConversationId(null);
+    });
+    await settle();
+    expect(pathname()).toBe('/chat');
+    await back();
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+    expect(pathname()).toBe('/chat');
   });
 });
