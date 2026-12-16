@@ -6,6 +6,7 @@ import {
   hasRecordingConsent,
   isHostRecordingStartPending,
   markRecordingConsented,
+  nextRecordingClockSeq,
   type EffectiveActiveRecording,
 } from './recordingState';
 
@@ -22,10 +23,13 @@ export interface LivekitRunTracker {
   prevRecording: boolean;
   prevReconnectEpoch: number;
   boundByRun: Map<number, string>;
+  // Stamp of the LiveKit rise (isRecording false to true) that started the current run.
+  roseSeq: number | null;
+  roseAtMs: number | null;
 }
 
 export function createLivekitRunTracker(): LivekitRunTracker {
-  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, boundByRun: new Map() };
+  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, boundByRun: new Map(), roseSeq: null, roseAtMs: null };
 }
 
 export function advanceLivekitRun(
@@ -36,6 +40,11 @@ export function advanceLivekitRun(
   const recEpoch = snapshot.reconnectEpoch ?? 0;
   const reconnectBumped = recEpoch > tracker.prevReconnectEpoch;
   if (isRec && (!tracker.prevRecording || reconnectBumped)) tracker.runId += 1;
+  // The rise is stamped on the shared clock, so a server terminal state received after it can end the run.
+  if (isRec && !tracker.prevRecording) {
+    tracker.roseAtMs = Date.now();
+    tracker.roseSeq = nextRecordingClockSeq();
+  }
   tracker.prevRecording = isRec;
   tracker.prevReconnectEpoch = recEpoch;
   return tracker.runId;
