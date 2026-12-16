@@ -93,11 +93,13 @@ if [ -f "$STG_ENV_FILE" ]; then
     external_s3=1
     [[ "$s3_endpoint_now" =~ ^https?:// ]] \
       || stg_die "invalid ACHILLES_S3_ENDPOINT in $STG_ENV_FILE: expected an http(s) endpoint (or unset for local SeaweedFS)"
+    stg_xtrace_off
     for required_var in ACHILLES_S3_BUCKET ACHILLES_S3_REGION ACHILLES_S3_PUBLIC_ENDPOINT \
       ACHILLES_S3_ACCESS_KEY_ID ACHILLES_S3_SECRET_ACCESS_KEY; do
       [ -n "$(env_get "$required_var")" ] \
         || stg_die "external S3 mode (ACHILLES_S3_ENDPOINT is set) requires $required_var in $STG_ENV_FILE; run use-external-s3.sh or add the line, then re-run install.sh"
     done
+    stg_xtrace_restore
   fi
 fi
 
