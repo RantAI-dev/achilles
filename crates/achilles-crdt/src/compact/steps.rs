@@ -8,6 +8,8 @@
 //! asset's `crdt_heads` row is locked `FOR UPDATE` in the same transaction. Otherwise a delete of the
 //! current snapshot would invert against compaction through the head pointer's foreign key.
 
+use std::time::Duration;
+
 use achilles_core::asset_kind::AssetKind;
 use achilles_db::outbox::{DeliveryMode, NewOutboxEvent, OutboxError, insert_outbox_event};
 use serde_json::json;
@@ -20,8 +22,8 @@ use crate::snapshot::{SnapshotMeta, SnapshotStore};
 const LOCK_ASSET_SQL: &str =
     "SELECT 1 FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR SHARE";
 
-const LOCK_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id \
-     FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
+const LOCK_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id, \
+     compaction_failures::bigint FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
 
 const LOCK_SNAPSHOT_SQL: &str =
     "SELECT kind FROM crdt_snapshots WHERE org_id = $1 AND id = $2 FOR UPDATE";
@@ -47,9 +49,12 @@ const ADVANCE_HEAD_SQL: &str = "UPDATE crdt_heads SET current_snapshot_id = $3, 
      updated_at = now() \
      WHERE org_id = $1 AND asset_id = $2";
 
+/// A re-pin that leaves the flag set counts as one more failure and waits `$5` seconds (plan item
+/// 26). A re-pin that clears it resets both columns.
 const SET_PINS_INCOMPLETE_SQL: &str = "UPDATE crdt_heads SET pins_incomplete = $3::boolean, \
-     compaction_failures = 0, next_compaction_at = NULL, updated_at = now() \
-     WHERE org_id = $1 AND asset_id = $2";
+     compaction_failures = $4::bigint, \
+     next_compaction_at = CASE WHEN $3::boolean THEN now() + make_interval(secs => $5::float8) END, \
+     updated_at = now() WHERE org_id = $1 AND asset_id = $2";
 
 const PROMOTE_SQL: &str = "UPDATE crdt_snapshots SET kind = 'checkpoint', updated_at = now() \
      WHERE org_id = $1 AND asset_id = $2 AND id = $3 AND kind = 'working'";
@@ -74,6 +79,8 @@ pub(crate) struct HeadLock {
     pub(crate) last_seq: i64,
     pub(crate) compacted_seq: i64,
     pub(crate) current_snapshot_id: Option<Uuid>,
+    /// `compaction_failures` as the lock read it. A re-pin that leaves blobs pending counts one more.
+    pub(crate) compaction_failures: i64,
 }
 
 impl HeadLock {
@@ -106,17 +113,20 @@ pub(crate) async fn lock_head(
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Option<HeadLock>, CrdtError> {
-    let row: Option<(i64, i64, i64, Option<Uuid>)> = sqlx::query_as(LOCK_HEAD_SQL)
+    let row: Option<(i64, i64, i64, Option<Uuid>, i64)> = sqlx::query_as(LOCK_HEAD_SQL)
         .bind(org_id)
         .bind(asset_id)
         .fetch_optional(conn)
         .await?;
     Ok(row.map(
-        |(generation, last_seq, compacted_seq, current_snapshot_id)| HeadLock {
-            generation,
-            last_seq,
-            compacted_seq,
-            current_snapshot_id,
+        |(generation, last_seq, compacted_seq, current_snapshot_id, compaction_failures)| {
+            HeadLock {
+                generation,
+                last_seq,
+                compacted_seq,
+                current_snapshot_id,
+                compaction_failures,
+            }
         },
     ))
 }
@@ -198,17 +208,22 @@ pub(crate) async fn move_head(
     Ok(())
 }
 
-/// Sets `pins_incomplete` on the head and resets its failure backoff (a repin).
+/// Sets `pins_incomplete` after a re-pin (plan items 25a and 26). `failures` is the count the head
+/// keeps and `wait` the time before its next attempt. A cleared flag passes zero and `Duration::ZERO`.
 pub(crate) async fn set_pins_incomplete(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
     incomplete: bool,
+    failures: i64,
+    wait: Duration,
 ) -> Result<(), CrdtError> {
     sqlx::query(SET_PINS_INCOMPLETE_SQL)
         .bind(org_id)
         .bind(asset_id)
         .bind(incomplete)
+        .bind(failures)
+        .bind(wait.as_secs_f64())
         .execute(conn)
         .await?;
     Ok(())

@@ -234,12 +234,16 @@ async fn asset_of(
     Ok(Some((org_id, kind)))
 }
 
+/// The columns of `HEAD_SQL`: the head's generation, last seq, compacted seq, current snapshot id
+/// and pins flag, then the kind of that snapshot.
+type HeadColumns = (i64, i64, i64, Option<Uuid>, bool, Option<String>);
+
 async fn head_of(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Option<HeadRead>, CrdtError> {
-    let row: Option<(i64, i64, i64, Option<Uuid>, bool, Option<String>)> = sqlx::query_as(HEAD_SQL)
+    let row: Option<HeadColumns> = sqlx::query_as(HEAD_SQL)
         .bind(org_id)
         .bind(asset_id)
         .fetch_optional(conn)
