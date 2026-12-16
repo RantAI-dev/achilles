@@ -271,6 +271,23 @@ impl TeamService {
 
         PgTupleWriter::write(&mut tx, org, &audit_ctx, &tuples).await?;
 
+        if input.auto_space {
+            let actor = achilles_core::workspace_hooks::HookActor {
+                user_id: Some(caller.user_id),
+                is_guest: caller.is_guest(),
+                request_id: caller.request_id.clone(),
+            };
+            auto_space::provision_team_space(
+                &mut tx,
+                &*self.space_provisioner,
+                caller.org_id,
+                team_id,
+                &validated.name,
+                &actor,
+            )
+            .await?;
+        }
+
         caller
             .audit(
                 &mut tx,
@@ -332,11 +349,11 @@ impl TeamService {
         let obj = team_object(team_id)?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let existing = sqlx::query_as::<_, (String, String, String, Uuid, bool)>(
-            "SELECT handle, name, description, lead_id, auto_space \
-             FROM teams \
-             WHERE id = $1 AND org_id = $2 \
-             FOR UPDATE",
+        let existing = sqlx::query_as::<_, (String, String, String, Uuid, bool, Option<Uuid>)>(
+            "SELECT handle, name, description, lead_id, auto_space, default_space_id \
+                 FROM teams \
+                 WHERE id = $1 AND org_id = $2 \
+                 FOR UPDATE",
         )
         .bind(team_id)
         .bind(caller.org_id)
@@ -344,7 +361,14 @@ impl TeamService {
         .await?
         .ok_or(ContactsError::NotFound)?;
 
-        let (old_handle, old_name, old_description, old_lead_id, old_auto_space) = existing;
+        let (
+            old_handle,
+            old_name,
+            old_description,
+            old_lead_id,
+            old_auto_space,
+            old_default_space_id,
+        ) = existing;
         let new_handle = parsed.handle.unwrap_or_else(|| old_handle.clone());
         let new_name = parsed.name.unwrap_or_else(|| old_name.clone());
         let new_description = parsed
@@ -432,6 +456,25 @@ impl TeamService {
                     team_tuple(&obj, "member", new_lead_id)?,
                     team_tuple(&obj, "lead", new_lead_id)?,
                 ],
+            )
+            .await?;
+        }
+
+        // Turning autoSpace on gives the team its Space in this transaction; turning it
+        // off deletes nothing, because deleting content from a toggle is unsafe.
+        if !old_auto_space && new_auto_space && old_default_space_id.is_none() {
+            let actor = achilles_core::workspace_hooks::HookActor {
+                user_id: Some(caller.user_id),
+                is_guest: caller.is_guest(),
+                request_id: caller.request_id.clone(),
+            };
+            auto_space::provision_team_space(
+                &mut tx,
+                &*self.space_provisioner,
+                caller.org_id,
+                team_id,
+                &new_name,
+                &actor,
             )
             .await?;
         }

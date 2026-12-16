@@ -1,21 +1,68 @@
 //! Creates a team's Workspace Space through the core provisioner port, and the
 //! `contacts.team_space_backfill` job that gives pre-Workspace teams their Space.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice E")]
-
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_core::team_space::TeamSpaceProvisioner;
-use achilles_db::jobs::{DueJob, JobContext, JobError, ScheduledJobHandler};
+use achilles_core::team_space::{TeamSpaceError, TeamSpaceProvisioner, TeamSpaceRequest};
+use achilles_core::workspace_hooks::HookActor;
+use achilles_db::jobs::{DueJob, JobContext, JobError, NewScheduledJob, ScheduledJobHandler};
 use sqlx::PgConnection;
+use uuid::Uuid;
 
 /// The scheduled job kind that provisions Spaces for teams created before Workspace existed.
 pub const KIND_TEAM_SPACE_BACKFILL: &str = "contacts.team_space_backfill";
 
+/// Teams provisioned per backfill run.
+const BACKFILL_BATCH: i64 = 100;
+
+fn failure(message: &str, is_retryable: bool) -> TeamSpaceError {
+    TeamSpaceError {
+        message: message.to_owned(),
+        is_retryable,
+    }
+}
+
+/// A database failure the caller may retry on a fresh transaction: a deadlock, a
+/// serialization failure, or a lock timeout.
+fn from_database(err: &sqlx::Error) -> TeamSpaceError {
+    let retryable = matches!(err, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001") | Some("55P03")));
+    failure("team Space provisioning failed", retryable)
+}
+
+/// Creates the team's Space through the provisioner on the caller's transaction and, when one
+/// comes back, points the team at it. Any error leaves the caller's transaction to roll back,
+/// so a team and its Space commit or vanish together.
+pub(crate) async fn provision_team_space(
+    conn: &mut PgConnection,
+    provisioner: &dyn TeamSpaceProvisioner<PgConnection>,
+    org_id: Uuid,
+    team_id: Uuid,
+    team_name: &str,
+    actor: &HookActor,
+) -> Result<Option<Uuid>, TeamSpaceError> {
+    let req = TeamSpaceRequest {
+        org_id,
+        team_id,
+        team_name,
+        actor,
+    };
+    let Some(space_id) = provisioner.create_team_space(&mut *conn, &req).await? else {
+        return Ok(None);
+    };
+    sqlx::query("UPDATE teams SET default_space_id = $1 WHERE org_id = $2 AND id = $3")
+        .bind(space_id)
+        .bind(org_id)
+        .bind(team_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(|err| from_database(&err))?;
+    Ok(Some(space_id))
+}
+
 /// Handles `contacts.team_space_backfill`: one Space per team with `auto_space` and no
 /// `default_space_id`, then reschedules itself while any remain.
-#[expect(dead_code, reason = "read by slice E in the job body")]
 pub struct TeamSpaceBackfillJob {
     provisioner: Arc<dyn TeamSpaceProvisioner<PgConnection>>,
 }
@@ -42,6 +89,68 @@ impl ScheduledJobHandler for TeamSpaceBackfillJob {
         job: &'a DueJob,
         ctx: &'a JobContext,
     ) -> achilles_db::BoxFuture<'a, Result<(), JobError>> {
-        Box::pin(async move { todo!() })
+        Box::pin(async move { run_backfill(&*self.provisioner, conn, job, ctx).await })
     }
+}
+
+async fn run_backfill(
+    provisioner: &dyn TeamSpaceProvisioner<PgConnection>,
+    conn: &mut PgConnection,
+    job: &DueJob,
+    ctx: &JobContext,
+) -> Result<(), JobError> {
+    // Plain FOR UPDATE, no SKIP LOCKED: a second run waits on the team row until the first
+    // commits, then the filter excludes the team it just gave a Space. Callers hold the team
+    // row lock, so the provisioner's check-and-insert cannot race either.
+    let teams: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM teams \
+         WHERE org_id = $1 AND auto_space AND default_space_id IS NULL \
+         ORDER BY id LIMIT $2 \
+         FOR UPDATE",
+    )
+    .bind(job.org_id)
+    .bind(BACKFILL_BATCH)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|err| JobError::Retry(err.to_string()))?;
+
+    let actor = HookActor::system();
+    for (team_id, name) in &teams {
+        provision_team_space(conn, provisioner, job.org_id, *team_id, name, &actor)
+            .await
+            .map_err(|err| {
+                if err.is_retryable {
+                    JobError::Retry(err.message.clone())
+                } else {
+                    JobError::Permanent(err.message.clone())
+                }
+            })?;
+    }
+
+    // The sweeper marked this row completed before the handler ran, so the same dedupe key
+    // is free for the continuation while teams remain.
+    let more: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM teams \
+         WHERE org_id = $1 AND auto_space AND default_space_id IS NULL)",
+    )
+    .bind(job.org_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|err| JobError::Retry(err.to_string()))?;
+    if more {
+        achilles_db::jobs::schedule_job(
+            conn,
+            &NewScheduledJob {
+                id: Uuid::now_v7(),
+                org_id: job.org_id,
+                kind: KIND_TEAM_SPACE_BACKFILL.to_owned(),
+                run_at_ms: ctx.now_ms,
+                payload: serde_json::json!({}),
+                dedupe_key: Some("all".to_owned()),
+            },
+        )
+        .await
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    }
+    Ok(())
 }
