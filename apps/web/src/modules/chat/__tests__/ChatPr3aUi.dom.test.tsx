@@ -324,6 +324,20 @@ describe('Composer mention formatting', () => {
     expect(marks()).toEqual([]);
     expect(input.className).toContain('text-foreground');
   });
+  it('lines the mirror up with a field that was already scrolled when the first mention lands', async () => {
+    const user = userEvent.setup();
+    const { container } = wrap(
+      <Composer conversation={makeConv()} mentionCandidates={CANDIDATES} canMentionAll onSend={async () => {}} />
+    );
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    await user.type(input, 'line one{Shift>}{Enter}{/Shift}line two{Shift>}{Enter}{/Shift}');
+    input.scrollTop = 40;
+    await user.type(input, '@Jor');
+    await screen.findByRole('listbox');
+    await user.keyboard('{Enter}');
+    const mirror = container.querySelector('[data-composer-mention]')?.parentElement as HTMLElement;
+    expect(mirror.scrollTop).toBe(40);
+  });
 });
 
 describe('MessageText mention highlights', () => {
