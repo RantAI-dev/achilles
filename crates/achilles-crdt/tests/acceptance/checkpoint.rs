@@ -3,10 +3,13 @@
 //! conflict and no-op paths. Each test panics in todo!() until slice B lands the bodies. Written by
 //! slice TB before the build; do not edit to make a test pass.
 
+use std::collections::BTreeSet;
+
 use achilles_crdt::{CompactKind, CompactOutcome, Prepared};
 
 use crate::compaction_support::{
-    Writer, append, content_updated_rows, doc_asset, head, set_kind, set_named, snapshots, store,
+    RecordingReleaser, Writer, append, content_updated_rows, doc_asset, head, make_ready,
+    pending_blob, pins_of, set_kind, set_named, snapshots, store,
 };
 
 #[tokio::test]
@@ -239,5 +242,85 @@ async fn a_checkpoint_of_an_asset_without_a_head_changes_nothing() {
     assert!(snapshots(&db.pool, asset).await.is_empty());
     assert!(head(&db.pool, asset).await.is_none());
     assert!(content_updated_rows(&db.pool, org).await.is_empty());
+    db.finish().await;
+}
+
+/// A `working` head whose content names one blob, with no update after the merge. The merge leaves
+/// `pins_incomplete` set while the blob is `pending`.
+async fn working_head_with_pending_blob(
+    store: &achilles_crdt::CrdtStore,
+    pool: &sqlx::PgPool,
+    org: uuid::Uuid,
+    asset: uuid::Uuid,
+) -> (uuid::Uuid, uuid::Uuid) {
+    let pending = pending_blob(pool, org, 100).await;
+    let mut writer = Writer::default();
+    append(store, org, asset, 1, &[writer.blob_entry("b", pending)]).await;
+    let working = match store.compact(asset, CompactKind::Working).await.unwrap() {
+        CompactOutcome::Compacted { snapshot_id, .. } => snapshot_id,
+        other => panic!("expected Compacted, got {other:?}"),
+    };
+    assert!(head(pool, asset).await.unwrap().pins_incomplete);
+    (working, pending)
+}
+
+#[tokio::test]
+async fn a_checkpoint_promotes_a_working_head_even_while_its_blob_is_still_pending() {
+    let (db, org, asset) = doc_asset().await;
+    let store = store(&db.pool);
+    let (working, _pending) = working_head_with_pending_blob(&store, &db.pool, org, asset).await;
+
+    let outcome = store.checkpoint(asset).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        CompactOutcome::Promoted {
+            snapshot_id: working
+        },
+        "a promotion is not a repin-only write"
+    );
+    let rows = snapshots(&db.pool, asset).await;
+    assert_eq!(
+        (rows.len(), rows[0].id, rows[0].kind.as_str()),
+        (1, working, "checkpoint")
+    );
+    let row = head(&db.pool, asset).await.unwrap();
+    assert!(!row.dirty_since, "the promotion clears dirty_since");
+    assert!(row.last_checkpoint_at);
+    assert!(row.pins_incomplete, "the blob is still pending");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_checkpoint_promotes_a_working_head_and_pins_the_blob_that_became_ready() {
+    let (db, org, asset) = doc_asset().await;
+    let releaser = RecordingReleaser::new();
+    let store = store(&db.pool).with_reservation_releaser(releaser.clone());
+    let (working, pending) = working_head_with_pending_blob(&store, &db.pool, org, asset).await;
+    make_ready(&db.pool, org, pending).await;
+
+    let outcome = store.checkpoint(asset).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        CompactOutcome::Promoted {
+            snapshot_id: working
+        }
+    );
+    assert_eq!(
+        snapshots(&db.pool, asset).await[0].kind,
+        "checkpoint",
+        "the same row, promoted"
+    );
+    assert_eq!(pins_of(&db.pool, working).await, BTreeSet::from([pending]));
+    let row = head(&db.pool, asset).await.unwrap();
+    assert!(!row.pins_incomplete, "the only referenced blob is pinned");
+    assert!(!row.dirty_since);
+    let calls = releaser.calls();
+    assert_eq!(
+        calls.last().unwrap().blob_ids,
+        BTreeSet::from([pending]),
+        "the releaser saw exactly the blob the repin pinned: {calls:?}"
+    );
     db.finish().await;
 }
