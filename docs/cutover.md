@@ -88,6 +88,7 @@ Subcommands log to stderr.
 | `ACHILLES_LIVEKIT_PUBLIC_URL` | server | WebSocket origin (`ws` or `wss`) returned to browsers for LiveKit. Defaults to `ACHILLES_WEB_ORIGIN` with `ws`/`wss`. |
 | `ACHILLES_LIVEKIT_EGRESS_ENABLED` | server | `true` or `false`. Default `false`. `true` needs a complete media plane and S3, or the server refuses to start. A complete media plane is the LiveKit URL, key and secret, or `ACHILLES_MEDIA_PLANE=noop` (development and test only, so the flag may be `true` there without LiveKit). `true` allows starting a recording, adds the `meetings.recording` capability and switches on the sweep that stops stray Egress jobs. With `false` that sweep stays off and stray Egress jobs are not stopped, while the reconcile loop still tracks active recordings (`starting`, `recording`, `stopping`) when an egress plane is configured. |
 | `ACHILLES_RECORDING_ORG_QUOTA_BYTES` | server | Per-organization recording quota in bytes. Range 1 to 10995116277760. Default 53687091200 (50 GiB). Recordings in `processing` and `ready` count toward it. Empty means the default. |
+| `ACHILLES_RECORDING_TEMPLATE_URL` | server | Absolute `http` or `https` URL of the recording template page that Egress loads, with a host and at most 2048 bytes. No query, fragment or user information. Empty means unset. Unset with `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` and LiveKit, the server warns once at startup, and a recording of a room with no published media will time out. Staging sets `http://web:8080/recording-template.html`. |
 | `ACHILLES_S3_PUBLISH_PORT` | compose | Host port published on `127.0.0.1` for local SeaweedFS S3 port 8333. Default 8333. |
 
 ## Local trial
@@ -114,6 +115,32 @@ live in `deploy/local/livekit.yaml`), start the server with:
 ACHILLES_LIVEKIT_URL=http://127.0.0.1:7880 \
 ACHILLES_LIVEKIT_API_KEY=achilles-local-livekit-key \
 ACHILLES_LIVEKIT_API_SECRET=achilles-local-livekit-secret-not-for-staging
+```
+
+To record a meeting against that container, the recording template runs in a second Vite server on
+port 5174. Keep the app on `http://localhost:5173`, which is a secure context, so the microphone works.
+Start the second server only for Egress runs:
+
+```bash
+(cd apps/web && bun run dev --port 5174 --strictPort --host 172.17.0.1)
+```
+
+`172.17.0.1` is the Docker bridge address on most Linux hosts; `ip -4 addr show docker0` shows yours.
+The egress service reaches the host as `host.docker.internal`, which `extra_hosts` in
+`docker-compose.yml` maps. Put these values in `.env` beside `docker-compose.yml`, which Compose reads:
+
+```bash
+ACHILLES_LIVEKIT_EGRESS_ENABLED=true
+ACHILLES_RECORDING_TEMPLATE_URL=http://host.docker.internal:5174/recording-template.html
+ACHILLES_LIVEKIT_URL=http://livekit:7880
+ACHILLES_LIVEKIT_API_KEY=achilles-local-livekit-key
+ACHILLES_LIVEKIT_API_SECRET=achilles-local-livekit-secret-not-for-staging
+```
+
+Then start the stack with the egress profile:
+
+```bash
+ACHILLES_LIVEKIT_CONFIG=./deploy/local/livekit-egress.yaml docker compose -p achilles --profile egress up -d --build --wait
 ```
 
 Every seeded fixture user signs in with the development password `achilles-dev-password`:
