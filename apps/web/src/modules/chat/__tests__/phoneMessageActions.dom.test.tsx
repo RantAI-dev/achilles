@@ -7,7 +7,8 @@ import type { ChatMessage } from '../mentionBuzzTypes';
 import { asPhone } from './asPhone';
 
 const message = { id: 'm1', body: 'Numbers are in the deck' } as ChatMessage;
-const touch = { pointerId: 1, pointerType: 'touch', bubbles: true };
+// A real first finger is primary; the gestures ignore any other pointer.
+const touch = { pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true };
 let restore = () => {};
 
 beforeEach(() => {
