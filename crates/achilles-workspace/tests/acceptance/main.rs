@@ -6,7 +6,7 @@
     reason = "tests"
 )]
 //! Workspace acceptance tests against PostgreSQL (plan section 8): Spaces, My Drive assets,
-//! lists, team Spaces, org tuples and the predicate parity of A14. One target, so every file
+//! lists, team Spaces, org tuples, the predicate parity of A14, and the share links of W4-2b PR C. One target, so every file
 //! shares one build. Needs `--features pg-tests` and `TEST_DATABASE_URL`; `tuples_golden` is its
 //! own target and needs no database.
 //! Written by the lead before the build; do not edit to make a test pass.
@@ -17,6 +17,7 @@ mod pg;
 mod assets;
 mod lists;
 mod org_tuples;
+mod share_links;
 mod sharing;
 mod sharing_notify;
 mod spaces;
