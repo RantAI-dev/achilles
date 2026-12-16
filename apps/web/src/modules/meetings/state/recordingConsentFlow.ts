@@ -343,6 +343,16 @@ export function resolveConsentAcceptance(params: {
     return { kind: 'reprompt', nextPrompt: { ...prompt, recordingId: currentEffective.recordingId } };
   }
 
+  // The prompt's recording already ended, so Stay must not consent to it. Consent binds to the live recording only
+  // when it is consented already; an unconsented live recording was reprompted above.
+  if (prompt.recordingId !== null && hasRecordingEnded(epoch, meeting.id, prompt.recordingId)) {
+    const liveId = currentEffective?.isActive ? currentEffective.recordingId : null;
+    if (isRecordingNow && liveId && !hasRecordingEnded(epoch, meeting.id, liveId)) {
+      bindConsentedRecordingToRun(tracker, tracker.runId, liveId);
+    }
+    return { kind: 'accepted', nextLivekitToken: null };
+  }
+
   const consentedId = prompt.recordingId ?? currentEffective?.recordingId ?? null;
   if (consentedId) {
     markRecordingConsented(consentedId);
