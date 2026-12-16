@@ -39,6 +39,7 @@ const RECORDING_END_REASONS = new Set<string>([
   'egress_interrupted',
   'egress_lost',
   'start_timeout',
+  'start_failed',
   'processing_failed',
 ]);
 
