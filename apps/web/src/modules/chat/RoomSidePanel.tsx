@@ -69,7 +69,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   const jump = useCallback(
     (messageId: string) => {
       onJump(messageId);
-      if (!window.matchMedia?.('(min-width: 768px)').matches) chatNav.closeSidePanel();
+      if (!window.matchMedia?.('(min-width: 1024px)').matches) chatNav.closeSidePanel();
     },
     [onJump]
   );

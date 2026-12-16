@@ -10,17 +10,23 @@ const room = (over: Partial<Conversation>) => ({ kind: 'channel', peer: null, ..
 
 describe('roomStatusLine', () => {
   it('counts a group and who is available, leaving out people it cannot see', () => {
-    expect(roomStatusLine(room({}), members('a', 'b', 'c', 'outside'), users)).toBe('4 members · 2 available');
-    expect(roomStatusLine(room({}), members('c'), users)).toBe('1 member');
+    expect(roomStatusLine(room({}), members('a', 'b', 'c', 'outside'), users, true)).toBe('4 members · 2 available');
+    expect(roomStatusLine(room({}), members('c'), users, true)).toBe('1 member');
   });
 
   it('is empty while the members load', () => {
-    expect(roomStatusLine(room({}), [], users)).toBe('');
+    expect(roomStatusLine(room({}), [], users, true)).toBe('');
   });
 
   it('shows the other person’s status in a direct message', () => {
     const peer = { userId: 'c' } as Conversation['peer'];
-    expect(roomStatusLine(room({ kind: 'dm', peer }), [], users)).toBe('Out of Office');
-    expect(roomStatusLine(room({ kind: 'ext_dm', peer }), [], users)).toBe('External Contact');
+    expect(roomStatusLine(room({ kind: 'dm', peer }), [], users, true)).toBe('Out of Office');
+    expect(roomStatusLine(room({ kind: 'ext_dm', peer }), [], users, true)).toBe('External Contact');
+  });
+
+  it('shows only the size of a group, and no status for a person, without presence', () => {
+    expect(roomStatusLine(room({}), members('a', 'b', 'c'), users, false)).toBe('3 members');
+    const peer = { userId: 'a' } as Conversation['peer'];
+    expect(roomStatusLine(room({ kind: 'dm', peer }), [], users, false)).toBe('');
   });
 });
