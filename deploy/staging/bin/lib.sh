@@ -94,6 +94,18 @@ stg_xtrace_restore() {
   if [ "${STG_XTRACE_WAS_ON:-0}" -eq 1 ]; then set -x; fi
 }
 
+# The curl config line that gives curl the S3 user pair, `user = "<key ID>:<secret>"`, with both values
+# escaped for curl's quoted config syntax. Callers pipe it to `curl -K -`, so the pair never reaches a
+# command line. The values are read and printed with xtrace off.
+curl_s3_auth() {
+  local esc_id esc_sec
+  stg_xtrace_off
+  esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  esc_sec="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf 'user = "%s:%s"\n' "$esc_id" "$esc_sec"
+  stg_xtrace_restore
+}
+
 # The ACHILLES_S3_ENDPOINT value in $STG_ENV_FILE (empty when unset or no file).
 stg_s3_endpoint() {
   [ -r "$STG_ENV_FILE" ] || return 0

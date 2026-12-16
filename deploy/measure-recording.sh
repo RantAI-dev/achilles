@@ -384,15 +384,6 @@ trap cleanup EXIT INT TERM
 
 rand_hex() { python3 -B -c "import secrets; print(secrets.token_hex($1))"; }
 
-curl_s3_auth() {
-  local esc_id esc_sec
-  stg_xtrace_off
-  esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  esc_sec="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  printf 'user = "%s:%s"\n' "$esc_id" "$esc_sec"
-  stg_xtrace_restore
-}
-
 run_api_loop() {
   local out_file="$WORKDIR/api_latencies.txt" err_file="$WORKDIR/api_errors.txt"
   : >"$out_file"; : >"$err_file"

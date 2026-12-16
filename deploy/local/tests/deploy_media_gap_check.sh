@@ -234,7 +234,7 @@ PY
   # The generated secrets and the files that carry them are made and written with xtrace off (lib.sh).
   stg_xtrace_off
   PG_PASS="$(openssl rand -hex 16)"
-  S3_AK="$(openssl rand -hex 12)"; S3_SK="$(openssl rand -hex 24)"
+  S3_ACCESS_KEY_ID="$(openssl rand -hex 12)"; S3_SECRET_ACCESS_KEY="$(openssl rand -hex 24)"
   EG_AK="$(openssl rand -hex 12)"; EG_SK="$(openssl rand -hex 24)"
   VK_PASS="$(openssl rand -hex 24)"
   LK_KEY="API$(openssl rand -hex 12)"; LK_SECRET="$(openssl rand -hex 32)"
@@ -244,8 +244,8 @@ PY
     umask 077
     cat >"$STG_ENV_FILE" <<EOF
 POSTGRES_PASSWORD=${PG_PASS}
-ACHILLES_S3_ACCESS_KEY_ID=${S3_AK}
-ACHILLES_S3_SECRET_ACCESS_KEY=${S3_SK}
+ACHILLES_S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
+ACHILLES_S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
 ACHILLES_S3_BUCKET=${S3_BUCKET}
 ACHILLES_S3_REGION=${S3_REGION}
 ACHILLES_STAGING_HOST=127.0.0.1
@@ -267,7 +267,7 @@ ACHILLES_EGRESS_S3_ACCESS_KEY_ID=${EG_AK}
 ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY=${EG_SK}
 ACHILLES_LIVEKIT_EGRESS_ENABLED=true
 EOF
-    jq -n --arg a "$S3_AK" --arg s "$S3_SK" --arg ea "$EG_AK" --arg es "$EG_SK" --arg b "$S3_BUCKET" \
+    jq -n --arg a "$S3_ACCESS_KEY_ID" --arg s "$S3_SECRET_ACCESS_KEY" --arg ea "$EG_AK" --arg es "$EG_SK" --arg b "$S3_BUCKET" \
       '{identities:[{name:"achilles-staging",credentials:[{accessKey:$a,secretKey:$s}],actions:["Admin","Read","List","Tagging","Write"]},{name:"achilles-staging-egress",credentials:[{accessKey:$ea,secretKey:$es}],actions:[("Write:"+$b+"/egress/*")]}]}' \
       >"$STG_ETC/seaweedfs-s3.json"
     printf 'bind 0.0.0.0\nport 6379\nprotected-mode yes\nsave ""\nappendonly no\nmaxmemory 128mb\nmaxmemory-policy noeviction\nrequirepass %s\n' \
@@ -303,16 +303,6 @@ prep_volumes() {
     docker run --rm --user 0:0 --entrypoint /bin/sh -v "${PREFIX}_${v}:/data" "$caddy_img" \
       -c "chown -R 10001:10001 /data && chmod 700 /data"
   done
-}
-
-curl_s3_auth() {
-  local esc_id esc_sk
-  # The access key and secret are read and printed with xtrace off (lib.sh), so bash -x prints neither.
-  stg_xtrace_off
-  esc_id="$(printf '%s' "$S3_AK" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  esc_sk="$(printf '%s' "$S3_SK" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  printf 'user = "%s:%s"\n' "$esc_id" "$esc_sk"
-  stg_xtrace_restore
 }
 
 livekit_ip() {

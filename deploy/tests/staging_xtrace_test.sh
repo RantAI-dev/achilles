@@ -218,6 +218,19 @@ grep -qF -- "$S3_SECRET" "$T/err" && fail "env_get value reached the trace on st
 secrets_absent
 teardown
 
+# --- lib.sh curl_s3_auth: one copy for the measure script and the gap check --------------------
+
+setup "curl_s3_auth escapes the S3 pair and keeps it out of the trace"
+# shellcheck disable=SC2016 # $1 is expanded by the bash -c child, so the single quotes are intended
+run_cmd env S3_ACCESS_KEY_ID='ak"1\2' S3_SECRET_ACCESS_KEY="$S3_SECRET" \
+  bash -x -c '. "$1"; curl_s3_auth' _ "$BIN/lib.sh"
+traced
+want='user = "ak\"1\\2:'"$S3_SECRET"'"'
+[ "$(cat "$T/out")" = "$want" ] || fail "curl_s3_auth printed '$(cat "$T/out")', expected '$want'"
+grep -qF -- "$S3_SECRET" "$T/err" && fail "the S3 secret reached the trace on stderr"
+grep -qF -- 'ak"1' "$T/err" && fail "the S3 access key reached the trace on stderr"
+teardown
+
 # --- deploy.sh --reconcile ---------------------------------------------------------------------
 
 setup "reconcile keeps the Egress key out of the trace"
@@ -359,7 +372,7 @@ secrets_absent
 teardown
 
 # The check's S3 download runs after the stack is up, so the case reaches it through its own text: the
-# download helper and the S3 auth config it pipes to curl are cut out of the check and run with fake keys.
+# download helper is cut out of the check and run with fake keys, and curl_s3_auth comes from lib.sh.
 setup "local media gap check's S3 download keeps the S3 secret out of the trace"
 mkdir -p "$T/work"
 stub curl <<'EOF'
@@ -372,8 +385,8 @@ stub ffmpeg <<'EOF'
 exit 0
 EOF
 # shellcheck disable=SC2016 # $1 and $2 are expanded by the bash -c child, so the single quotes are intended
-run_cmd env S3_AK="$S3_KEY" S3_SK="$S3_SECRET" S3_REGION=us-east-1 S3_PORT=9 S3_BUCKET=achilles-staging \
-  bash -x -c '. "$3"; eval "$(sed -n -e "/^curl_s3_auth() {/,/^}/p" -e "/^download_and_silencedetect() {/,/^}/p" "$1")"; download_and_silencedetect egress/gap-check/happy.mp4 "$2/happy.mp4" "$2/silence.txt"' \
+run_cmd env S3_ACCESS_KEY_ID="$S3_KEY" S3_SECRET_ACCESS_KEY="$S3_SECRET" S3_REGION=us-east-1 S3_PORT=9 S3_BUCKET=achilles-staging \
+  bash -x -c '. "$3"; eval "$(sed -n -e "/^download_and_silencedetect() {/,/^}/p" "$1")"; download_and_silencedetect egress/gap-check/happy.mp4 "$2/happy.mp4" "$2/silence.txt"' \
   _ "$REPO_ROOT/deploy/local/tests/deploy_media_gap_check.sh" "$T/work" "$BIN/lib.sh"
 traced; reached '^\+ curl_s3_auth'; secrets_absent
 teardown
