@@ -545,6 +545,7 @@ mod tests {
             started_at_ms: BASE_MS,
             stop_requested_at_ms,
             start_retry_started_at_ms: None,
+            start_failed_egress_id: None,
             recorder_left_at_ms: None,
             ended_at_ms: matches!(
                 status,

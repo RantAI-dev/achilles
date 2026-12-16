@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use super::transitions::RecordingRow;
 use super::transitions::{
-    LockedRecording, ProcessingInput, ReasonRule, bind_egress_id, to_failed, to_processing,
-    to_recording, to_stopping,
+    LockedRecording, ProcessingInput, ReasonRule, bind_egress_id, mark_start_failed, to_failed,
+    to_processing, to_recording, to_stopping,
 };
 use super::types::{RecordingEndReason, RecordingStatus};
 use crate::egress::{EgressJob, EgressStatus};
@@ -136,6 +136,8 @@ pub(crate) async fn apply_job(
         } else if locked.row.status.is_active() {
             if is_start_failure(&locked.row, job) {
                 // The comparing pass retries or fails this start, and it needs its own Egress call.
+                // Until then, a start answer for this job must not make the recording active.
+                mark_start_failed(conn, locked.row.id, &job.egress_id).await?;
                 effect.wake_reconcile = true;
                 return Ok(effect);
             }
@@ -159,7 +161,10 @@ pub(crate) async fn apply_job(
         EgressStatus::Active => match locked.row.status {
             RecordingStatus::Starting => {
                 if locked.meeting_is_live_in_room {
-                    if to_recording(conn, locked.row.id).await? {
+                    // A job that failed before it became active never makes the recording active.
+                    let failed_first = locked.row.start_failed_egress_id.as_deref()
+                        == Some(job.egress_id.as_str());
+                    if !failed_first && to_recording(conn, locked.row.id).await? {
                         effect.status_changed = true;
                         effect.wake_outbox = true;
                     }
