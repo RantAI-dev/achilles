@@ -11,6 +11,7 @@ import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
 import { ReactionPicker } from './ReactionPicker';
+import { isEnterToSend } from '../../lib/enterToSend';
 import { useAutosizeTextarea } from './useAutosizeTextarea';
 import { useComposerHeight } from './useComposerHeight';
 import type { ComposerMentions, MentionCandidate, PickedMention } from './mentionBuzzTypes';
@@ -232,8 +233,9 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter that confirms an IME candidate belongs to the IME.
-    if (e.nativeEvent.isComposing) return;
+    // A key that confirms an IME candidate belongs to the IME. Safari reports that Enter as keyCode 229
+    // with `isComposing` already false (lib/enterToSend.ts).
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Escape' && !pickerOpen && replyTarget && onCancelReply) {
       // Cancel the quote reply without also closing the thread panel or the room (W2-17).
       e.preventDefault();
@@ -241,7 +243,7 @@ export const Composer: React.FC<ComposerProps> = ({
       onCancelReply();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !(pickerOpen && mentionItems.length > 0)) {
+    if (isEnterToSend(e) && !(pickerOpen && mentionItems.length > 0)) {
       // A touch keyboard has no Shift+Enter, so there Enter makes the new line and the button sends.
       if (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches) return;
       e.preventDefault();
@@ -264,7 +266,8 @@ export const Composer: React.FC<ComposerProps> = ({
       return;
     }
 
-    if (e.key === 'Enter' || e.key === 'Tab') {
+    // Shift+Enter keeps adding a line while the mention list is open.
+    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
       if (mentionItems.length === 0) return;
       e.preventDefault();
       const clamped = Math.max(0, Math.min(activeIndex, mentionItems.length - 1));

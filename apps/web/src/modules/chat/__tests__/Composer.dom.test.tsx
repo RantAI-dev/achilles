@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Conversation } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -434,6 +434,16 @@ describe('Composer multi-line text', () => {
 
     expect(sends).toEqual(['Two notes:\n1. Slide 4']);
     expect(input.value).toBe('');
+  });
+
+  it('does not send on the Enter that confirms an IME candidate in Safari (keyCode 229)', () => {
+    const { sends, input } = mountPlain();
+    fireEvent.change(input, { target: { value: 'にほん' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(sends).toEqual([]);
+    expect(input.value).toBe('にほん');
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+    expect(sends).toEqual(['にほん']);
   });
 
   it('keeps Enter as a new line on a touch device, where the button sends', async () => {
