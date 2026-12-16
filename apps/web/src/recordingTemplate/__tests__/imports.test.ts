@@ -1,50 +1,52 @@
-// Behaviour 17: the template page stands alone. It imports nothing from the app's state, data access,
-// auth, demo or module code, so Egress's headless Chrome loads it without the rest of the app.
+// Behaviour 17: the template page stands alone. Followed from its entry module, its imports reach no store,
+// auth, demo or module code and no api code outside api/media, so Egress's headless Chrome loads it without
+// the rest of the app. livekit-client is loaded only through the media loader.
 import { describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-
-const TEMPLATE_DIR = resolve(import.meta.dir, '..');
-const SRC_DIR = resolve(TEMPLATE_DIR, '..');
-const FORBIDDEN_TOP_LEVEL = ['store', 'api', 'auth', 'demo', 'modules'];
-
-// Static imports, re-exports, dynamic imports and require calls, with the module specifier captured.
-const SPECIFIER =
-  /(?:\bimport\s+(?:[^'"`;]*?\bfrom\s*)?|\bexport\s+[^'"`;]*?\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { recursive: true })
-    .map(String)
-    .filter((name) => /\.(ts|tsx)$/.test(name))
-    .map((name) => join(dir, name));
-}
-
-/** The top-level folder under src/ that a specifier reaches, or null for a package import. */
-function reachedFolder(file: string, specifier: string): string | null {
-  if (specifier.startsWith('.')) {
-    return relative(SRC_DIR, resolve(dirname(file), specifier)).split('/')[0] ?? null;
-  }
-  if (specifier.startsWith('@/')) {
-    return specifier.slice(2).split('/')[0] ?? null;
-  }
-  return null;
-}
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { checkImportGraph, forbiddenReason, importedSpecifiers, TEMPLATE_ENTRY } from './importGraph';
 
 describe('recording template imports', () => {
-  it('reaches no store, api, auth, demo or module code, by relative path or @/ alias', () => {
-    const files = sourceFiles(TEMPLATE_DIR);
-    expect(files.length).toBeGreaterThan(0);
-    const offenders: string[] = [];
-    for (const file of files) {
-      const text = readFileSync(file, 'utf8');
-      for (const match of text.matchAll(SPECIFIER)) {
-        const specifier = match[1] ?? '';
-        const folder = reachedFolder(file, specifier);
-        if (folder !== null && FORBIDDEN_TOP_LEVEL.includes(folder)) {
-          offenders.push(`${relative(TEMPLATE_DIR, file)} imports ${specifier}`);
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
+  it('reaches no store, auth, demo or module code, and no api code outside api/media', () => {
+    const report = checkImportGraph(TEMPLATE_ENTRY);
+    expect(report.offenders).toEqual([]);
+  });
+
+  it('follows the imports into the media loader, so the rule covers the code behind the room', () => {
+    const { files } = checkImportGraph(TEMPLATE_ENTRY);
+    expect(files).toContain('recordingTemplate/main.tsx');
+    expect(files).toContain('recordingTemplate/RecordingTemplate.tsx');
+    expect(files).toContain('recordingTemplate/liveRoom.ts');
+    expect(files).toContain('api/media/livekitSession.ts');
+  });
+});
+
+describe('import scan', () => {
+  const kept = readFileSync(resolve(import.meta.dir, 'fixtures', 'importScanKept.txt'), 'utf8');
+  const dropped = readFileSync(resolve(import.meta.dir, 'fixtures', 'importScanDropped.txt'), 'utf8');
+
+  it('keeps value imports, re-exports, side-effect and dynamic imports, and @/ paths', () => {
+    expect(importedSpecifiers(kept).sort()).toEqual(['../d', './a', './c', './e.css', './f', '@/store/b'].sort());
+  });
+
+  it('drops type-only imports and re-exports, and imports inside comments', () => {
+    expect(importedSpecifiers(dropped)).toEqual(['./u']);
+  });
+
+  it('flags store, auth, demo and modules, other api code, and anything outside src', () => {
+    expect(forbiddenReason('store/x.ts')).toContain('src/store/');
+    expect(forbiddenReason('auth/session.ts')).toContain('src/auth/');
+    expect(forbiddenReason('demo/seed.ts')).toContain('src/demo/');
+    expect(forbiddenReason('modules/chat/View.tsx')).toContain('src/modules/');
+    expect(forbiddenReason('api/http.ts')).toContain('src/api/');
+    expect(forbiddenReason('api/mediaHelpers.ts')).toContain('src/api/');
+    expect(forbiddenReason('../vite.config.ts')).toContain('outside src/');
+  });
+
+  it('allows api/media, shared components and libraries', () => {
+    expect(forbiddenReason('api/media/livekitSession.ts')).toBeNull();
+    expect(forbiddenReason('components/ui/button.tsx')).toBeNull();
+    expect(forbiddenReason('lib/format.ts')).toBeNull();
+    expect(forbiddenReason('recordingTemplate/main.tsx')).toBeNull();
   });
 });

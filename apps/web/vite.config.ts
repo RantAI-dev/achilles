@@ -72,6 +72,12 @@ function demoBoundary(includeDemo: boolean): Plugin {
     build: {
       chunkSizeWarningLimit: 600,
       rollupOptions: {
+        // Two pages: the app, and the recording template that Egress loads. Without the second input the
+        // build emits only index.html. Absolute paths, so the build does not depend on the working directory.
+        input: {
+          main: path.join(root, 'index.html'),
+          recordingTemplate: path.join(root, 'recording-template.html'),
+        },
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return;
