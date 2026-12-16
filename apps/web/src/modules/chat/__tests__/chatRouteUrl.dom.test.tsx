@@ -290,6 +290,22 @@ describe('Back on a phone with Details, pins or a thread open', () => {
     expect(pathname()).toBe(`/chat/${ROOM_A}`);
   });
 
+  it('closes the Add members sheet first, with Details still open behind it', async () => {
+    phone();
+    await mountApp(`/chat/${ROOM_A}`);
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
+    act(() => chatNav.setGroupInfoOpen(true));
+    await settle();
+    act(() => chatNav.openMembersDialog());
+    await screen.findByRole('dialog', { name: 'Add members' });
+    await settle();
+    await back();
+    expect(chatNav.getSnapshot().dialog).toBeNull();
+    expect(chatNav.getSnapshot()).toMatchObject({ groupInfoOpen: true, activeConversationId: ROOM_A });
+    await back();
+    expect(chatNav.getSnapshot()).toMatchObject({ groupInfoOpen: false, activeConversationId: ROOM_A });
+  }, 15000);
+
   it('closes a thread and keeps the room', async () => {
     phone();
     await mountApp(`/chat/${ROOM_A}`);

@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Drawer } from 'vaul';
 import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
-import { ignoreTapsAbove } from '../layout/phone/overSheets';
+import { usePhoneBack } from '../../lib/usePhoneBack';
+import { ignoreTapsAbove } from '../../lib/ignoreTapsAbove';
 import { Dialog, DialogContent, type DialogContentProps } from './dialog';
 
 interface SheetDialogContentProps {
@@ -12,10 +13,22 @@ interface SheetDialogContentProps {
   className?: string;
   /** The main action, which sits in the sheet's header on a phone; the dialog's footer carries it on a desktop. */
   action?: { label: string; disabled?: boolean } & ({ form: string } | { run: () => void });
+  /** Why the action failed. It sits outside the scrolling body, so it is seen from wherever the list is scrolled to. */
+  error?: string | null;
   /** Where focus goes on close when the opener may be gone; a function's element wins on a phone too. */
   finalFocus?: DialogContentProps['finalFocus'];
   children: React.ReactNode;
 }
+
+const FormError: React.FC<{ message?: string | null; className?: string }> = ({ message, className }) =>
+  message ? (
+    <p
+      role="alert"
+      className={cn('shrink-0 rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300', className)}
+    >
+      {message}
+    </p>
+  ) : null;
 
 const HEADER_BUTTON =
   'h-11 cursor-pointer rounded-lg px-2 text-base outline-none transition-opacity duration-150 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35';
@@ -41,34 +54,39 @@ function useKeyboardInset(): number {
 
 /**
  * A dialog on a desktop, a tall sheet on a phone: Cancel, the title and the action stay above the
- * keyboard, and the sheet closes by dragging it down. Hide the desktop footer with `max-md:hidden`.
+ * keyboard, and the sheet closes by dragging its handle down. Hide the desktop footer with `max-md:hidden`.
  */
 export const SheetDialog: React.FC<{ open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode }> = ({
   open,
   onOpenChange,
   children,
 }) => {
-  if (!useIsPhone()) return <Dialog open={open} onOpenChange={onOpenChange}>{children}</Dialog>;
+  const isPhone = useIsPhone();
+  // These sheets look like pages, so Back closes the sheet and not the page behind it.
+  usePhoneBack(isPhone && open, () => onOpenChange(false));
+  if (!isPhone) return <Dialog open={open} onOpenChange={onOpenChange}>{children}</Dialog>;
   return (
-    // The sheet already reaches the top, so vaul has no need to move it when the keyboard opens.
-    <Drawer.Root open={open} onOpenChange={onOpenChange} direction="bottom" repositionInputs={false} autoFocus>
+    // The sheet already reaches the top, so vaul has no need to move it when the keyboard opens. Only the
+    // handle drags it shut: a drag that starts in the form would lose what was typed.
+    <Drawer.Root open={open} onOpenChange={onOpenChange} direction="bottom" repositionInputs={false} handleOnly autoFocus>
       {children}
     </Drawer.Root>
   );
 };
 
-export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, finalFocus, children }) => {
+export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, error, finalFocus, children }) => {
   if (!useIsPhone()) {
     return (
       <DialogContent title={title} description={description} className={className} finalFocus={finalFocus}>
+        <FormError message={error} className="mx-5 mt-5 -mb-2" />
         {children}
       </DialogContent>
     );
   }
-  return <PhoneSheet title={title} description={description} action={action} finalFocus={finalFocus}>{children}</PhoneSheet>;
+  return <PhoneSheet title={title} description={description} action={action} error={error} finalFocus={finalFocus}>{children}</PhoneSheet>;
 };
 
-const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, finalFocus, children }) => {
+const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, error, finalFocus, children }) => {
   const keyboard = useKeyboardInset();
   const opener = useRef<Element | null>(null);
   return (
@@ -108,6 +126,7 @@ const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, act
           )}
         </div>
         <Drawer.Description className="sr-only">{description}</Drawer.Description>
+        <FormError message={error} className="mx-4 mb-2" />
         <div
           className="flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
           style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}

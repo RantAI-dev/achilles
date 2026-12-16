@@ -125,6 +125,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   return (
     <SheetDialog open={open && !isGuest} onOpenChange={onOpenChange}>
       <SheetDialogContent
+        error={errorMsg}
         title={isPhone ? 'New group' : 'New Group Chat'}
         action={{ label: createChannel.isPending ? 'Creating…' : 'Create', disabled: !name.trim() || createChannel.isPending, form: 'new-channel-form' }}
         description={isExternal ? 'Create a group with colleagues and accepted contacts from other organizations.' : 'Create a group conversation with members of your organization.'}
@@ -132,15 +133,6 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
       >
         <form id="new-channel-form" onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
           <div className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto max-md:px-4 max-md:pt-2">
-            {errorMsg && (
-              <p
-                role="alert"
-                className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-              >
-                {errorMsg}
-              </p>
-            )}
-
             <div>
               <label
                 htmlFor="new-channel-name"
