@@ -419,6 +419,52 @@ pub(crate) async fn clear_recorder_left(
     Ok(res.rows_affected() > 0)
 }
 
+/// Claims the one start retry: stamps `start_retry_started_at` while `egress_id` still names the
+/// failed job. Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`.
+pub(crate) async fn claim_start_retry(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    failed_egress_id: &str,
+) -> Result<bool, MeetingError> {
+    let res = sqlx::query(
+        "UPDATE meeting_recordings \
+         SET start_retry_started_at = now(), updated_at = now() \
+         WHERE id = $1 \
+           AND status = 'starting' \
+           AND start_retry_started_at IS NULL \
+           AND egress_id = $2",
+    )
+    .bind(recording_id)
+    .bind(failed_egress_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Binds the retry's egress id in place of the failed one. Precondition: caller holds the
+/// `meeting_recordings` row `FOR UPDATE`.
+pub(crate) async fn replace_retry_egress_id(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    failed_egress_id: &str,
+    retry_egress_id: &str,
+) -> Result<bool, MeetingError> {
+    let res = sqlx::query(
+        "UPDATE meeting_recordings \
+         SET egress_id = $3, updated_at = now() \
+         WHERE id = $1 \
+           AND status = 'starting' \
+           AND start_retry_started_at IS NOT NULL \
+           AND egress_id = $2",
+    )
+    .bind(recording_id)
+    .bind(failed_egress_id)
+    .bind(retry_egress_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
 /// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`.
 pub(crate) async fn to_recording(
     conn: &mut PgConnection,

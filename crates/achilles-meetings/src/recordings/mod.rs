@@ -8,6 +8,7 @@ mod hash_worker;
 mod library;
 mod reconcile;
 mod service;
+mod start_retry;
 mod store;
 mod transitions;
 mod types;
