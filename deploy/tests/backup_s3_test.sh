@@ -664,6 +664,43 @@ unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
 [ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the trash multipart copy was not completed"
 teardown
 
+setup "a failed CompleteMultipartUpload aborts the upload, fails that object, and the other objects still copy"
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8388608 ACHILLES_BACKUP_MULTIPART_PART_SIZE=5242880
+obj src egress/o/big.mp4 "$(big 12582912)" video/mp4
+obj src blobs/o/a "AAAA" image/webp
+fail_on dst COMPLETE egress/o/big.mp4
+start_stubs
+s3_env
+run_obj; expect_nonzero
+unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
+out_has "failed=1"
+out_has "copied=1"
+[ "$(log_count '^UPLOADPART ' dst)" = 3 ] || fail "expected three uploaded parts before the completion, log: $(cat "$T/dst.log")"
+[ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the completion was not attempted, log: $(cat "$T/dst.log")"
+[ "$(log_count '^ABORT ' dst)" = 1 ] || fail "the upload was not aborted after the failed completion, log: $(cat "$T/dst.log")"
+[ -z "$(side_size dst egress/o/big.mp4)" ] || fail "the object whose completion failed is in the copy"
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "the other object was not copied after the failed completion"
+teardown
+
+setup "a failed UploadPartCopy aborts the trash copy, and the replaced object keeps its old version"
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8388608 ACHILLES_BACKUP_MULTIPART_PART_SIZE=5242880
+obj src blobs/o/b "NEW!" image/png
+obj src blobs/o/a "AAAA" image/webp
+obj dst blobs/o/b "$(big 12582912)" image/png 'inline; filename="b.png"'
+fail_on dst UPLOADPARTCOPY "trash/$today/blobs/o/b"
+start_stubs
+s3_env
+run_obj; expect_nonzero
+unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
+out_has "failed=1"
+out_has "copied=1"
+[ "$(log_count '^ABORT ' dst)" = 1 ] || fail "the failed trash copy was not aborted, log: $(cat "$T/dst.log")"
+[ "$(log_count '^COMPLETE ' dst)" = 0 ] || fail "a failed trash copy was completed"
+[ -z "$(side_size dst "trash/$today/blobs/o/b")" ] || fail "a failed trash copy left an object in trash"
+[ "$(side_sha dst blobs/o/b)" = "$(big_sha 12582912)" ] || fail "the replaced object changed after its trash copy failed"
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "the other object was not copied after the failed trash copy"
+teardown
+
 # --- multipart limits, in process: the copy script's functions run with their requests faked ----
 # object-backup.sh's Python runs only from its heredoc, so these cases load everything above its
 # final sys.exit line and call the functions. No request leaves the process.
