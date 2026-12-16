@@ -1,13 +1,17 @@
 //! Duplicating an asset through the one registered duplicate hook for its kind.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice C")]
-
+use achilles_core::workspace_hooks::AssetDuplicate;
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::WorkspaceService;
-use crate::assets::AssetView;
-use crate::caller::WorkspaceCaller;
+use crate::assets::create::create_asset;
+use crate::assets::row::lock_live_asset_shared;
+use crate::assets::view::load_view;
+use crate::assets::{AssetView, NewAsset, valid_title};
+use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
+use crate::hooks::AssetCreateSource;
 
 impl WorkspaceService {
     /// Duplicates one live asset the caller can view: a new row owned by the caller in
@@ -19,6 +23,63 @@ impl WorkspaceService {
         asset_id: Uuid,
         title: Option<String>,
     ) -> Result<AssetView, WorkspaceError> {
-        todo!()
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
+        if !self.check_asset(caller, asset_id, "viewer").await? {
+            return Err(WorkspaceError::NotFound);
+        }
+        let Some(hook) = self.hooks.duplicate_hook_for(source.kind) else {
+            return Err(WorkspaceError::Conflict(
+                "This type of file cannot be copied yet.",
+            ));
+        };
+        let title = match &title {
+            Some(raw) => valid_title(raw)?,
+            None => format!("Copy of {}", source.title)
+                .chars()
+                .take(255)
+                .collect::<String>(),
+        };
+        let dest_space = match source.space_id {
+            Some(space_id) if self.check_space(caller, space_id, "editor").await? => Some(space_id),
+            _ => None,
+        };
+        let copy = create_asset(
+            &mut tx,
+            &ctx,
+            NewAsset {
+                kind: source.kind,
+                title,
+                space_id: dest_space,
+                source: AssetCreateSource::Duplicate {
+                    source_asset_id: asset_id,
+                },
+            },
+        )
+        .await?;
+        hook.duplicate(
+            &mut tx,
+            &AssetDuplicate {
+                org_id: caller.org_id,
+                source_asset_id: asset_id,
+                new_asset_id: copy.id,
+                kind: source.kind,
+                actor: caller.hook_actor(),
+            },
+        )
+        .await?;
+        caller
+            .audit(
+                &mut tx,
+                "workspace.asset_duplicated",
+                "asset",
+                copy.id,
+                json!({ "sourceAssetId": asset_id }),
+            )
+            .await?;
+        let view = load_view(&mut tx, &ctx, &copy).await?;
+        tx.commit().await?;
+        Ok(view)
     }
 }
