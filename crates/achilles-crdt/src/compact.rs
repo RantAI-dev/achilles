@@ -1,16 +1,20 @@
-//! Compaction (plan section 5, items 18 to 25a): the pending updates of a head merge into a snapshot,
-//! or a `working` head with no pending update is promoted. `prepare_compaction` reads the head and
-//! merges outside any transaction; `commit_compaction` checks the head is unchanged and writes in one
-//! transaction. Bodies land in slice B.
-#![expect(
-    clippy::todo,
-    unused_variables,
-    dead_code,
-    reason = "bodies land in slice B; the plan fields are read by commit"
-)]
+//! Compaction (plan section 5, items 18 to 25a). The pending updates of a head merge into a snapshot,
+//! or a `working` head with no pending update is promoted, or a head whose blob pins are incomplete
+//! is re-pinned. `prepare_compaction` reads the head and merges outside any transaction;
+//! `commit_compaction` writes in one transaction if the head still reads what prepare read.
+//!
+//! The submodules: `prepare` (the read and the decision), `merge` (the byte-level merge), `commit`
+//! (the transactions), `steps` (the SQL steps W4-3b reuses) and `pins` (blob pins and reclaim).
+
+mod commit;
+mod merge;
+pub(crate) mod pins;
+mod prepare;
+pub(crate) mod steps;
 
 use std::collections::BTreeSet;
 
+use achilles_core::asset_kind::AssetKind;
 use uuid::Uuid;
 
 use crate::error::CrdtError;
@@ -25,6 +29,16 @@ pub enum CompactKind {
     /// Merges the pending updates into a new `checkpoint` snapshot, or promotes a `working` head
     /// that has no pending update.
     Checkpoint,
+}
+
+impl CompactKind {
+    /// The `kind` column of the snapshot row this kind writes, and the `reason` of its outbox row.
+    pub(crate) const fn snapshot_kind(self) -> &'static str {
+        match self {
+            CompactKind::Working => "working",
+            CompactKind::Checkpoint => "checkpoint",
+        }
+    }
 }
 
 /// The result of a compaction.
@@ -55,7 +69,8 @@ pub enum CompactOutcome {
 pub enum Prepared {
     /// Nothing to write. The outcome is what the commit returns.
     Nothing(CompactOutcome),
-    /// A promotion of the `working` head to `checkpoint`.
+    /// A promotion of the `working` head to `checkpoint`, or a checkpoint of a head that is already
+    /// `checkpoint` or `named`, which only clears `dirty_since`.
     Promote(PromotePlan),
     /// A merge of the pending updates into a new snapshot.
     Merge(MergePlan),
@@ -70,6 +85,8 @@ pub enum Prepared {
 pub struct MergePlan {
     org_id: Uuid,
     asset_id: Uuid,
+    /// The asset's kind. It names the extractor and the outbox payload.
+    asset_kind: AssetKind,
     /// The kind asked for. It sets the kind of the new snapshot: `working` or `checkpoint`.
     kind: CompactKind,
     /// `G`, the generation prepare read.
@@ -92,7 +109,8 @@ pub struct MergePlan {
     blob_ids: BTreeSet<Uuid>,
 }
 
-/// A promotion of the `working` snapshot `snapshot_id`, prepared with no pending update.
+/// A promotion of the snapshot `snapshot_id`, prepared with no pending update. The commit promotes
+/// it only if it is `working`; otherwise it clears `dirty_since` and returns `NothingToDo`.
 #[derive(Debug)]
 pub struct PromotePlan {
     org_id: Uuid,
@@ -125,12 +143,19 @@ impl CrdtStore {
         asset_id: Uuid,
         kind: CompactKind,
     ) -> Result<CompactOutcome, CrdtError> {
-        todo!()
+        for _ in 0..self.config.max_commit_attempts.max(1) {
+            let prepared = self.prepare_compaction(asset_id, kind).await?;
+            let outcome = self.commit_compaction(prepared).await?;
+            if outcome != CompactOutcome::Conflicted {
+                return Ok(outcome);
+            }
+        }
+        Ok(CompactOutcome::Conflicted)
     }
 
     /// Compacts `asset_id` as a checkpoint (plan item 25). W4-3 calls it when a room closes.
     pub async fn checkpoint(&self, asset_id: Uuid) -> Result<CompactOutcome, CrdtError> {
-        todo!()
+        self.compact(asset_id, CompactKind::Checkpoint).await
     }
 
     /// Reads the head, the current snapshot and the pending updates in one read-only transaction,
@@ -141,12 +166,12 @@ impl CrdtStore {
         asset_id: Uuid,
         kind: CompactKind,
     ) -> Result<Prepared, CrdtError> {
-        todo!()
+        prepare::prepare(self, asset_id, kind).await
     }
 
     /// Writes a prepared compaction in one transaction, if the head still reads what prepare read
     /// (plan items 20 to 22, 24 and 25a).
     pub async fn commit_compaction(&self, prepared: Prepared) -> Result<CompactOutcome, CrdtError> {
-        todo!()
+        commit::commit(self, prepared).await
     }
 }
