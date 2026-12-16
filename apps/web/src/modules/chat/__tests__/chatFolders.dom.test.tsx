@@ -1,9 +1,17 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
-import { render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
+import { createAppRuntime } from '../../../api/runtime';
+import { SessionGate } from '../../../auth/SessionGate';
+import { createDemoRuntime } from '../../../demo';
+import usersFixture from '../../../demo/fixtures/users.json';
+import { resetAllStores } from '../../../store/resetRegistry';
 import { ChatFolderDialog } from '../ChatFolderDialog';
+import { ChatSidebarSection } from '../ChatSidebarSection';
+import { ChatSyncProvider } from '../state/useChat';
 import { readFolders, removeFolder, saveFolder } from '../state/chatFolders';
 
 const launch = { id: 'f-1', name: 'Launch', conversationIds: ['c-1', 'c-2'] };
@@ -88,5 +96,88 @@ describe('chat folders', () => {
     expect(screen.getByText(/1 selected/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(readFolders('u-1')).toEqual([{ ...launch, conversationIds: ['c-1'] }]);
+  });
+});
+
+describe('chat folders in the sidebar', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetAllStores();
+  });
+  afterEach(cleanup);
+
+  function renderSidebar() {
+    const runtime = createAppRuntime({ mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' }, createDemoRuntime());
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/chat', search: '' }}>
+            <ChatSyncProvider selfUserId={usersFixture[0].id}>
+              <ChatSidebarSection />
+            </ChatSyncProvider>
+          </SessionGate>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  const chip = (name: string) => within(screen.getByRole('group', { name: 'Filter conversations' })).getByRole('button', { name }) as HTMLButtonElement;
+
+  it('opens a new folder with all of its chats even when Unread was on, and switches between folders and filters', async () => {
+    const user = userEvent.setup();
+    renderSidebar();
+    await screen.findByRole('button', { name: /General/ });
+
+    await user.click(chip('Unread'));
+    expect(screen.queryByRole('button', { name: /General/ })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'New folder' }));
+    await user.type(screen.getByLabelText('Name'), 'Launch');
+    await user.click(screen.getByRole('checkbox', { name: /General/ }));
+    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+
+    // The read chat in the new folder is listed, not hidden behind the Unread filter.
+    expect(await screen.findByRole('button', { name: /General/ })).toBeTruthy();
+    expect(screen.queryByText('This folder is empty')).toBeNull();
+    expect(chip('Launch').getAttribute('aria-pressed')).toBe('true');
+    expect(chip('Unread').getAttribute('aria-pressed')).toBe('false');
+
+    await user.click(chip('All'));
+    expect(chip('Launch').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /Engineering/ })).toBeTruthy();
+
+    await user.click(chip('Launch'));
+    expect(screen.queryByRole('button', { name: /Engineering/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /General/ })).toBeTruthy();
+  });
+
+  it('keeps the dialog open when Enter is pressed in the conversation search', async () => {
+    const user = userEvent.setup();
+    const saved: string[] = [];
+    let closed = 0;
+    const conversations = ['General', 'Design'].map(
+      (name, i) => ({ id: `c-${i}`, kind: 'channel', name, peer: null }) as Conversation
+    );
+    render(
+      <TooltipProvider>
+        <ChatFolderDialog
+          open
+          folder={null}
+          userId="u-1"
+          conversations={conversations}
+          usersById={new Map()}
+          onSaved={(id) => saved.push(id)}
+          onOpenChange={() => (closed += 1)}
+        />
+      </TooltipProvider>
+    );
+    await user.type(screen.getByLabelText('Name'), 'Launch');
+    await user.click(screen.getByRole('checkbox', { name: /Design/ }));
+    await user.type(screen.getByPlaceholderText('Search conversations'), 'Gen{Enter}');
+    expect(saved).toEqual([]);
+    expect(closed).toBe(0);
+    expect(readFolders('u-1')).toEqual([]);
+    expect(screen.getByRole('checkbox', { name: /General/ })).toBeTruthy();
   });
 });
