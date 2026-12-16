@@ -96,7 +96,7 @@ pub struct GrantList {
 
 /// The highest role the caller may grant on the asset. A grant never exceeds the caller's own
 /// role, and the owner counts as an editor. Refused with `403` unless the caller may share.
-fn grant_ceiling(view: &AssetView) -> Result<AssetRole, WorkspaceError> {
+pub(crate) fn grant_ceiling(view: &AssetView) -> Result<AssetRole, WorkspaceError> {
     if !view.access.can_share {
         return Err(WorkspaceError::PermissionDenied);
     }
@@ -136,7 +136,7 @@ async fn resolve_target(
 
 impl WorkspaceService {
     /// `NotFound` unless the caller may view the asset: the check runs before any row is read.
-    async fn require_viewable(
+    pub(crate) async fn require_viewable(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
