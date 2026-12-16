@@ -490,6 +490,14 @@ pub(crate) fn valid_description(raw: &str) -> Result<String, WorkspaceError> {
             "Description must be at most 1000 characters.",
         ));
     }
+    // PostgreSQL text cannot hold a NUL character, so an insert with one would fail as a 500.
+    if raw.contains('\0') {
+        return Err(WorkspaceError::field(
+            "/description",
+            "invalid",
+            "Description cannot contain a NUL character.",
+        ));
+    }
     Ok(raw.to_owned())
 }
 
@@ -651,5 +659,31 @@ impl WorkspaceService {
             can_manage: role == SpaceAccessRole::Manager,
             can_create_assets: role != SpaceAccessRole::Viewer,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_a_nul_character_in_a_description_as_a_field_error() {
+        let fields: Vec<(String, String)> = match valid_description("Budget\0notes") {
+            Err(WorkspaceError::Invalid(errors)) => {
+                errors.into_iter().map(|e| (e.field, e.code)).collect()
+            }
+            _ => Vec::new(),
+        };
+        assert_eq!(
+            fields,
+            vec![("/description".to_owned(), "invalid".to_owned())]
+        );
+    }
+
+    #[test]
+    fn keeps_newlines_and_tabs_in_a_description() {
+        let text = "Line one\n\tLine two";
+        assert_eq!(valid_description(text).unwrap(), text);
     }
 }
