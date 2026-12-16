@@ -107,9 +107,9 @@ SQL
 }
 
 run_bk() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
-run_obj() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash "$BIN/object-backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+run_obj() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" ACHILLES_BACKUP_MULTIPART_THRESHOLD="${ACHILLES_BACKUP_MULTIPART_THRESHOLD:-}" ACHILLES_BACKUP_MULTIPART_PART_SIZE="${ACHILLES_BACKUP_MULTIPART_PART_SIZE:-}" bash "$BIN/object-backup.sh" "$@" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 # The same runs under bash -x: the trace goes to the same output file the secret checks read.
-run_obj_x() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash -x "$BIN/object-backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+run_obj_x() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" ACHILLES_BACKUP_MULTIPART_THRESHOLD="${ACHILLES_BACKUP_MULTIPART_THRESHOLD:-}" ACHILLES_BACKUP_MULTIPART_PART_SIZE="${ACHILLES_BACKUP_MULTIPART_PART_SIZE:-}" bash -x "$BIN/object-backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 run_bk_x() { PATH="$T/fakebin:$PATH" ACHILLES_BACKUP_TMPDIR="$T/spool" bash -x "$BIN/backup.sh" >"$T/out" 2>&1; echo $? >"$T/rc"; }
 
 # One object in the source ("src") or destination ("dst") stub: side key body [content-type] [cd].
@@ -121,7 +121,7 @@ fail_on() { printf '%s %s %s\n' "$1" "$2" "$3" >>"$T/fails.txt"; }
 
 write_stub() {
   cat >"$T/s3stub.py" <<'PYEOF'
-import base64, hashlib, hmac, json, os, sys, time, urllib.parse
+import base64, hashlib, hmac, json, os, re, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 
@@ -136,6 +136,8 @@ objects = {k: dict(v) for k, v in seed["objects"].items()}
 fails = [tuple(line.split(" ", 2)) for line in seed.get("fails", [])]
 LOG = os.path.join(work, name + ".log")
 STATE = os.path.join(work, name + ".state.json")
+uploads = {}
+upload_seq = [0]
 
 
 def save_state():
@@ -242,6 +244,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.command == "GET" and not key:
             op = "LIST"
+        elif self.command == "POST" and "uploads" in query:
+            op = "CREATE"
+        elif self.command == "POST" and "uploadId" in query:
+            op = "COMPLETE"
+        elif self.command == "DELETE" and "uploadId" in query:
+            op = "ABORT"
+        elif self.command == "PUT" and "partNumber" in query and "x-amz-copy-source" in headers:
+            op = "UPLOADPARTCOPY"
+        elif self.command == "PUT" and "partNumber" in query:
+            op = "UPLOADPART"
         elif self.command == "PUT" and "x-amz-copy-source" in headers:
             op = "COPY"
         else:
@@ -292,9 +304,79 @@ class Handler(BaseHTTPRequestHandler):
             save_state()
             self.reply(204)
             return
+        if op == "CREATE":
+            upload_seq[0] += 1
+            upload_id = f"upload-{upload_seq[0]}"
+            uploads[upload_id] = {"key": key, "parts": {},
+                                  "ct": headers.get("content-type", "application/octet-stream"),
+                                  "cd": headers.get("content-disposition", "")}
+            xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+                   '<InitiateMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                   f"<Bucket>{bucket}</Bucket><Key>{escape(key)}</Key><UploadId>{upload_id}</UploadId>"
+                   "</InitiateMultipartUploadResult>")
+            self.reply(200, xml.encode(), {"Content-Type": "application/xml"})
+            return
+        if op in ("UPLOADPART", "UPLOADPARTCOPY"):
+            upload_id = query.get("uploadId", [""])[0]
+            number = int(query.get("partNumber", ["0"])[0])
+            pending = uploads.get(upload_id)
+            if pending is None or pending["key"] != key:
+                self.error(404, "NoSuchUpload")
+                return
+            if op == "UPLOADPART":
+                payload = headers.get("x-amz-content-sha256", "")
+                if payload != "UNSIGNED-PAYLOAD" and payload != sha256_hex(body):
+                    self.error(400, "XAmzContentSHA256Mismatch")
+                    return
+                data = body
+            else:
+                src = urllib.parse.unquote(headers["x-amz-copy-source"]).lstrip("/")
+                src_bucket, _, src_key = src.partition("/")
+                if src_bucket != bucket or src_key not in objects:
+                    self.error(404, "NoSuchKey")
+                    return
+                match = re.fullmatch(r"bytes=(\d+)-(\d+)", headers.get("x-amz-copy-source-range", ""))
+                if not match:
+                    self.error(400, "InvalidArgument")
+                    return
+                data = base64.b64decode(objects[src_key]["body"])[int(match.group(1)):int(match.group(2)) + 1]
+            etag = '"' + hashlib.md5(data).hexdigest() + '"'
+            pending["parts"][number] = {"etag": etag, "body": bytes(data)}
+            if op == "UPLOADPART":
+                self.reply(200, b"", {"ETag": etag})
+            else:
+                xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+                       '<CopyPartResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                       f"<ETag>{escape(etag)}</ETag></CopyPartResult>")
+                self.reply(200, xml.encode(), {"Content-Type": "application/xml"})
+            return
+        if op == "COMPLETE":
+            upload_id = query.get("uploadId", [""])[0]
+            pending = uploads.get(upload_id)
+            if pending is None or pending["key"] != key:
+                self.error(404, "NoSuchUpload")
+                return
+            listed = [(int(n), e) for n, e in re.findall(r"<PartNumber>(\d+)</PartNumber><ETag>([^<]+)</ETag>", body.decode("utf-8", "replace"))]
+            if [n for n, _ in listed] != sorted(pending["parts"]) or any(pending["parts"][n]["etag"] != e for n, e in listed):
+                self.error(400, "InvalidPart")
+                return
+            objects[key] = {"body": base64.b64encode(b"".join(pending["parts"][n]["body"] for n, _ in listed)).decode(),
+                            "ct": pending["ct"], "cd": pending["cd"]}
+            del uploads[upload_id]
+            save_state()
+            xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+                   '<CompleteMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                   f"<Bucket>{bucket}</Bucket><Key>{escape(key)}</Key><ETag>\"m\"</ETag>"
+                   "</CompleteMultipartUploadResult>")
+            self.reply(200, xml.encode(), {"Content-Type": "application/xml"})
+            return
+        if op == "ABORT":
+            uploads.pop(query.get("uploadId", [""])[0], None)
+            self.reply(204)
+            return
         self.error(405, "MethodNotAllowed")
 
-    do_GET = do_HEAD = do_PUT = do_DELETE = handle_request
+    do_GET = do_HEAD = do_PUT = do_DELETE = do_POST = handle_request
 
 
 save_state()
@@ -503,6 +585,73 @@ run_obj; expect_nonzero
 out_has "failed=1"
 [ "$(side_size dst blobs/o/b)" = 8 ] || fail "the other object was not copied after one failed"
 [ -n "$(side_size dst "trash/$today/blobs/o/gone")" ] || fail "the deleted object was not trashed after one failed"
+teardown
+
+# --- multipart: objects above the single-request cap -------------------------------------------
+# The threshold and part size are lowered through the environment, so no case needs a file
+# anywhere near the real 5 GiB cap.
+
+setup "an object above the multipart threshold is uploaded in parts and completed"
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
+obj src egress/o/big.mp4 "0123456789" video/mp4
+obj src blobs/o/a "AAAA" image/webp
+start_stubs
+s3_env
+run_obj; expect_rc 0
+unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
+[ "$(side_size dst egress/o/big.mp4)" = 10 ] || fail "the large object was not copied (size '$(side_size dst egress/o/big.mp4)')"
+[ "$(side_body dst egress/o/big.mp4)" = 0123456789 ] || fail "the large object's parts did not assemble to its body"
+[ "$(side_ct dst egress/o/big.mp4)" = video/mp4 ] || fail "the large object's content type was lost"
+[ "$(log_count '^CREATE ' dst)" = 1 ] || fail "expected one multipart create, log: $(cat "$T/dst.log")"
+[ "$(log_count '^UPLOADPART ' dst)" = 3 ] || fail "expected three uploaded parts for 10 bytes at a part size of 4, log: $(cat "$T/dst.log")"
+[ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the multipart upload was not completed"
+[ "$(log_count '^ABORT ' dst)" = 0 ] || fail "a completed upload was aborted"
+grep -qxF 'PUT egress/o/big.mp4' "$T/dst.log" && fail "the large object took the single PUT path"
+teardown
+
+setup "an object exactly at the multipart threshold takes the single-request path"
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
+obj src egress/o/cap.mp4 "12345678" video/mp4
+start_stubs
+s3_env
+run_obj; expect_rc 0
+unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
+[ "$(side_body dst egress/o/cap.mp4)" = 12345678 ] || fail "the at-cap object was not copied"
+grep -qxF 'PUT egress/o/cap.mp4' "$T/dst.log" || fail "the at-cap object did not take the single PUT path"
+[ "$(log_count '^CREATE ' dst)" = 0 ] || fail "the at-cap object started a multipart upload"
+[ "$(log_count '^UPLOADPART ' dst)" = 0 ] || fail "the at-cap object uploaded a part"
+teardown
+
+setup "a failed multipart part aborts the upload, fails the run, and the other objects still copy"
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
+obj src egress/o/big.mp4 "0123456789" video/mp4
+obj src blobs/o/a "AAAA" image/webp
+fail_on dst UPLOADPART egress/o/big.mp4
+start_stubs
+s3_env
+run_obj; expect_nonzero
+unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
+out_has "failed=1"
+out_has "copied=1"
+[ -z "$(side_size dst egress/o/big.mp4)" ] || fail "the failed large object landed in the copy"
+[ "$(log_count '^ABORT ' dst)" = 1 ] || fail "the failed upload was not aborted, log: $(cat "$T/dst.log")"
+[ "$(log_count '^COMPLETE ' dst)" = 0 ] || fail "a failed upload was completed"
+[ "$(side_size dst blobs/o/a)" = 4 ] || fail "the other object was not copied after the failed part"
+teardown
+
+setup "a large replaced object is kept in trash with a multipart copy"
+export ACHILLES_BACKUP_MULTIPART_THRESHOLD=8 ACHILLES_BACKUP_MULTIPART_PART_SIZE=4
+obj src blobs/o/b "NEW!" image/png
+obj dst blobs/o/b "0123456789" image/png
+start_stubs
+s3_env
+run_obj; expect_rc 0
+unset ACHILLES_BACKUP_MULTIPART_THRESHOLD ACHILLES_BACKUP_MULTIPART_PART_SIZE
+[ "$(side_size dst "trash/$today/blobs/o/b")" = 10 ] || fail "the old large version is not in today's trash folder"
+[ "$(side_body dst "trash/$today/blobs/o/b")" = 0123456789 ] || fail "the trashed large object's parts did not assemble to its body"
+[ "$(side_body dst blobs/o/b)" = "NEW!" ] || fail "the replacement object was not copied"
+[ "$(log_count '^UPLOADPARTCOPY ' dst)" = 3 ] || fail "expected three copied parts for the trash copy, log: $(cat "$T/dst.log")"
+[ "$(log_count '^COMPLETE ' dst)" = 1 ] || fail "the trash multipart copy was not completed"
 teardown
 
 setup "an empty source never empties the copy"
