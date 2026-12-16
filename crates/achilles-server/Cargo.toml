@@ -75,6 +75,10 @@ name = "notifications_history_pg"
 required-features = ["pg-tests"]
 
 [[test]]
+name = "notifications_workspace_pg"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "meetings_pg"
 required-features = ["pg-tests"]
 
