@@ -119,7 +119,7 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
             aria-label={`Edit folder ${folder.name}`}
             title="Edit folder"
             onClick={live ? () => onEditFolder(folder) : undefined}
-            className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/5 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-10 max-md:w-8"
+            className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/5 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-10 max-md:w-10 max-md:rounded-full"
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
