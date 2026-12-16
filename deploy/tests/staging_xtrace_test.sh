@@ -381,6 +381,14 @@ v="$("$OSSL_REAL" "$@")" || exit $?
 printf '%s\n' "$v" >>"$OSSL_LOG"
 printf '%s\n' "$v"
 EOF
+# The check's tool loop needs ffmpeg before its first secret, and a bare host may lack it. The case
+# stops at its first Docker call, before the check's only ffmpeg use (the S3 download), so the stub
+# fails loudly if that ever changes.
+stub ffmpeg <<'EOF'
+#!/usr/bin/env bash
+echo 'ffmpeg stub: the gap-check case must stop before its first ffmpeg call' >&2
+exit 1
+EOF
 run_cmd bash -x "$REPO_ROOT/deploy/local/tests/deploy_media_gap_check.sh"
 traced; reached '^\+ build_dummy_images$'
 [ -s "$GENERATED" ] || fail "the check generated no secrets: setup did not run"
