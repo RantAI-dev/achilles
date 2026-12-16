@@ -320,7 +320,16 @@ livekit_ip() {
   docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$cid"
 }
 
+# The JWT and the header that carries it are built with xtrace off, as room_ready is (measure_recording_stack.sh).
 room_has_participant() {
+  local rc=0
+  stg_xtrace_off
+  room_lists_participant "$@" || rc=$?
+  stg_xtrace_restore
+  return "$rc"
+}
+
+room_lists_participant() {
   local lk_url="$1" room="$2" jwt esc out
   jwt="$(python3 -B "$HELPER_PY" jwt --room "$room" 2>/dev/null)" || return 1
   esc="$(printf '%s' "$jwt" | sed 's/\\/\\\\/g; s/"/\\"/g')"
