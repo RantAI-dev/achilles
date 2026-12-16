@@ -21,7 +21,10 @@ use achilles_notify::{
     Caller, ListParams, Notification, NotificationEvent, NotificationPublisher,
     NotificationRegistry, NotificationService, NotificationSource, TargetRef, Viewer, poll_once,
 };
-use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
+use achilles_perm::{
+    BoxFuture, ObjectRef, ObjectType, OrgId, PermError, PermissionService, PgPermissionService,
+    PgTupleWriter, Relation, Subject,
+};
 use achilles_server::notifications::workspace_source_for_test;
 use achilles_workspace::assets::{AssetRole, CreateAssetInput, CreateGrant, GrantTarget};
 use achilles_workspace::{WorkspaceCaller, WorkspaceHooks, WorkspaceService};
@@ -298,6 +301,31 @@ async fn trash(pool: &PgPool, asset: Uuid) {
     .unwrap();
 }
 
+/// A permission service whose every answer is a store error, as an outage would give.
+struct StoreDown;
+
+impl PermissionService for StoreDown {
+    fn check<'a>(
+        &'a self,
+        _org: OrgId,
+        _subject: &'a Subject,
+        _relation: &'a Relation,
+        _object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, PermError>> {
+        Box::pin(async { Err(PermError::Storage("store is down".to_owned())) })
+    }
+
+    fn list_objects<'a>(
+        &'a self,
+        _org: OrgId,
+        _subject: &'a Subject,
+        _relation: &'a Relation,
+        _object_type: &'a ObjectType,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
+        Box::pin(async { Err(PermError::Storage("store is down".to_owned())) })
+    }
+}
+
 // Behaviour 13: a grant notifies its recipients.
 
 #[tokio::test]
@@ -430,6 +458,46 @@ async fn a_group_grant_notifies_each_active_member_except_the_sharer() {
     fx.finish().await;
 }
 
+#[tokio::test]
+async fn a_guest_on_the_group_roster_gets_no_notification_from_a_group_grant() {
+    let fx = Fixture::new().await;
+    let (owner, _) = fx.person(OrgRole::Owner, "owner").await;
+    let (mira, _) = fx.person(OrgRole::Member, "mira").await;
+    let (noor, _) = fx.person(OrgRole::Member, "noor").await;
+    let (gus, _) = fx.person(OrgRole::Guest, "gus").await;
+    let crew = fx.group(owner, &[owner, mira, noor]).await;
+    // UserGroupService refuses a guest as a member, so the roster row is written directly. The
+    // source reads the roster and no tuple, so no group tuple is needed for this test.
+    sqlx::query(
+        "INSERT INTO user_group_members (id, org_id, group_id, user_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(fx.org)
+    .bind(crew)
+    .bind(gus.id)
+    .execute(fx.pool())
+    .await
+    .unwrap();
+    let asset = fx.doc(owner, "Launch plan").await;
+
+    fx.share(owner, asset, GrantTarget::Group(crew), AssetRole::Editor)
+        .await;
+    fx.drain().await;
+
+    for member in [mira, noor] {
+        assert_eq!(
+            fx.inbox(member).await.len(),
+            1,
+            "each active non-guest member gets one notification"
+        );
+    }
+    assert!(
+        fx.inbox(gus).await.is_empty(),
+        "a guest on the roster gets no notification"
+    );
+    fx.finish().await;
+}
+
 // Behaviour 14: visible() follows the grant and the trash.
 
 #[tokio::test]
@@ -501,6 +569,44 @@ async fn visible_is_false_once_the_asset_is_trashed() {
     assert!(
         !fx.visible(owner, asset).await,
         "the trash hides the asset from its owner too"
+    );
+    fx.finish().await;
+}
+
+#[tokio::test]
+async fn visible_is_an_error_when_perm_cannot_answer_and_never_true() {
+    let fx = Fixture::new().await;
+    let (owner, _) = fx.person(OrgRole::Owner, "owner").await;
+    let (mira, mira_email) = fx.person(OrgRole::Member, "mira").await;
+    let asset = fx.doc(owner, "Q3 plan").await;
+    fx.share(
+        owner,
+        asset,
+        GrantTarget::Email(mira_email),
+        AssetRole::Viewer,
+    )
+    .await;
+    // The live-asset row check passes, so the answer depends on perm alone.
+    assert!(
+        fx.visible(mira, asset).await,
+        "the grantee sees the asset while perm answers"
+    );
+
+    let source = workspace_source_for_test(Arc::new(StoreDown), fx.pool().clone());
+    let viewer = Viewer {
+        org_id: fx.org,
+        user_id: mira.id,
+        is_guest: false,
+    };
+    let target = TargetRef {
+        target_type: "asset".to_owned(),
+        id: asset,
+        parent_id: None,
+    };
+    let answer = source.visible(&viewer, std::slice::from_ref(&target)).await;
+    assert!(
+        answer.is_err(),
+        "a perm error is an error, never a visible asset"
     );
     fx.finish().await;
 }
