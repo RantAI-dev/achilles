@@ -3,107 +3,9 @@ import { act, render, waitFor } from '@testing-library/react';
 import { RecordingTemplate } from '../RecordingTemplate';
 import { MISSING_PARAMS_REASON } from '../params';
 import { END_RECORDING, START_RECORDING } from '../recordingSignals';
-import {
-  EGRESS_PARTICIPANT_KIND,
-  ROOM_EVENT,
-  type ParticipantLike,
-  type PublicationLike,
-  type RoomLike,
-  type RoomListener,
-  type TrackKindName,
-  type TrackLike,
-  type TrackSourceName,
-} from '../roomLike';
+import { EGRESS_PARTICIPANT_KIND, ROOM_EVENT } from '../roomLike';
 import { CONNECT_FAILED_REASON } from '../roomSession';
-
-const WS_URL = 'wss://livekit.example.test/rtc';
-const TOKEN = 'token-for-test-only-1234';
-const SEARCH = `?layout=speaker&${new URLSearchParams({ url: WS_URL, token: TOKEN }).toString()}`;
-
-type AnyListener = (...args: unknown[]) => void;
-
-class FakeTrack implements TrackLike {
-  readonly attached: HTMLMediaElement[] = [];
-  readonly detached: HTMLMediaElement[] = [];
-  constructor(
-    readonly kind: TrackKindName,
-    readonly source: TrackSourceName
-  ) {}
-  attach(element: HTMLMediaElement): HTMLMediaElement {
-    this.attached.push(element);
-    return element;
-  }
-  detach(element: HTMLMediaElement): void {
-    this.detached.push(element);
-  }
-}
-
-class FakePublication implements PublicationLike {
-  isSubscribed = true;
-  isMuted = false;
-  constructor(
-    readonly source: TrackSourceName,
-    readonly track: TrackLike | undefined
-  ) {}
-}
-
-class FakeParticipant implements ParticipantLike {
-  readonly trackPublications = new Map<string, PublicationLike>();
-  name: string | undefined;
-  constructor(
-    readonly identity: string,
-    name: string | undefined,
-    readonly kind: number
-  ) {
-    this.name = name;
-  }
-  publish(publication: PublicationLike): void {
-    this.trackPublications.set(`${this.identity}:${this.trackPublications.size}`, publication);
-  }
-}
-
-class FakeRoom implements RoomLike {
-  readonly remoteParticipants = new Map<string, FakeParticipant>();
-  readonly connectCalls: Array<{ url: string; token: string; options: { autoSubscribe: boolean } }> = [];
-  connectOutcome: () => Promise<unknown> = () => Promise.resolve();
-  private readonly listeners = new Map<string, Set<AnyListener>>();
-
-  connect(url: string, token: string, options: { autoSubscribe: boolean }): Promise<unknown> {
-    this.connectCalls.push({ url, token, options });
-    return this.connectOutcome();
-  }
-  on(event: string, listener: RoomListener): this {
-    const set = this.listeners.get(event) ?? new Set<AnyListener>();
-    set.add(listener as AnyListener);
-    this.listeners.set(event, set);
-    return this;
-  }
-  off(event: string, listener: RoomListener): this {
-    this.listeners.get(event)?.delete(listener as AnyListener);
-    return this;
-  }
-  join(participant: FakeParticipant): void {
-    this.remoteParticipants.set(participant.identity, participant);
-  }
-  leave(identity: string): void {
-    this.remoteParticipants.delete(identity);
-  }
-  emit(event: string, ...args: unknown[]): void {
-    for (const listener of [...(this.listeners.get(event) ?? [])]) listener(...args);
-  }
-}
-
-function person(identity: string, name?: string, publications: PublicationLike[] = [], kind = 0): FakeParticipant {
-  const participant = new FakeParticipant(identity, name, kind);
-  for (const publication of publications) participant.publish(publication);
-  return participant;
-}
-
-function publication(source: TrackSourceName, track: TrackLike | undefined, isMuted = false): FakePublication {
-  const item = new FakePublication(source, track);
-  item.isMuted = isMuted;
-  return item;
-}
+import { FakeRoom, FakeTrack, person, publication, SEARCH, TOKEN, WS_URL } from './fakeRoom';
 
 function renderTemplate(
   room: FakeRoom,
@@ -380,6 +282,15 @@ describe('recording template page', () => {
     });
     expect(tile('id-sam')).toBeNull();
     expect(logs).toEqual([START_RECORDING]);
+  });
+
+  it('item 14: listens to every roster, track and speaker event, and removes them on unmount', async () => {
+    const room = new FakeRoom();
+    const { logs, unmount } = renderTemplate(room);
+    await waitFor(() => expect(logs).toContain(START_RECORDING));
+    expect([...room.listenedEvents()].sort()).toEqual(Object.values(ROOM_EVENT).sort());
+    unmount();
+    expect(room.listenedEvents()).toEqual([]);
   });
 
   it('item 16: no fetch and no cookie read from load through START_RECORDING', async () => {

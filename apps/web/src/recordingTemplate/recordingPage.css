@@ -1,0 +1,130 @@
+/*
+ * The recording page: a standalone document that Egress loads in headless Chrome at 1280x720.
+ * Plain CSS with raw colours, because this page is not part of the app's theme.
+ */
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0d10;
+  color: #e6e8eb;
+  font: 500 16px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+#root {
+  height: 100%;
+}
+
+.page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 8px;
+  overflow: hidden;
+  background: #0b0d10;
+}
+
+/* One row per tile row; the rows share the height that the grid gets. */
+.grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #000;
+}
+
+.strip {
+  display: flex;
+  flex: 0 0 136px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.strip .tile {
+  flex: 0 0 auto;
+  width: 200px;
+  height: 100%;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #1b1f26;
+}
+
+.tile[data-speaking='true'] {
+  box-shadow: inset 0 0 0 3px #3b82f6;
+}
+
+.tile.overflow {
+  font-size: 32px;
+  font-weight: 600;
+  color: #aab2bd;
+}
+
+.video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+.stage .video {
+  object-fit: contain;
+}
+
+.initials {
+  display: grid;
+  place-items: center;
+  width: min(30%, 112px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #2b313b;
+  font-size: clamp(20px, 4vmin, 40px);
+  font-weight: 600;
+}
+
+.name {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error {
+  margin: auto;
+  max-width: 560px;
+  padding: 24px;
+  color: #f1c0c0;
+  font-size: 20px;
+  text-align: center;
+}
