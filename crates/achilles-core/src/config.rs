@@ -26,6 +26,8 @@ pub struct Config {
     pub env: AppEnv,
     /// Recording feature flag and per-org storage quota.
     pub recording: RecordingConfig,
+    /// `ACHILLES_RECORDING_TEMPLATE_URL`: the page Egress loads for a recording. `None` when unset.
+    pub recording_template_url: Option<String>,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -302,6 +304,7 @@ impl Config {
         let parsed_media = crate::media_config::parse(&non_empty, &web, env)?;
         let recording =
             crate::recording_config::parse(&non_empty, parsed_media.media.as_ref(), s3.as_ref())?;
+        let recording_template_url = crate::recording_config::parse_template_url(&non_empty)?;
 
         Ok(Self {
             host,
@@ -330,6 +333,7 @@ impl Config {
             media_incomplete: parsed_media.media_incomplete,
             env,
             recording,
+            recording_template_url,
         })
     }
 }
