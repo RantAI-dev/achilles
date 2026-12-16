@@ -5,6 +5,7 @@ use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::lists::query::{AssetListQuery, AssetSort, AssetSortKey, View};
+use achilles_workspace::spaces::parse_limit;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     AssetAccessResponse, AssetOwnerResponse, AssetPageResponse, AssetResponse, AssetSpaceResponse,
-    field_error, parse_limit, parse_uuid, query_value, read_json, workspace_caller,
+    field_error, parse_uuid, query_value, read_json, workspace_caller,
 };
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
@@ -207,7 +208,7 @@ fn parse_list_query(uri: &Uri) -> Result<(AssetListQuery, Option<String>), Works
     params(
         ("view" = String, Query, description = "my_drive, shared_with_me, starred or space"),
         ("spaceId" = Option<String>, Query, description = "Space filter; required for the space view"),
-        ("q" = Option<String>, Query, description = "Case-insensitive titlecontains search"),
+        ("q" = Option<String>, Query, description = "Case-insensitive title contains search"),
         ("kind" = Option<String>, Query, description = "Comma-separated asset kinds"),
         ("ownerId" = Option<String>, Query, description = "Owner filter"),
         ("sort" = Option<String>, Query, description = "updatedAt (default -updatedAt), title, owner, kind or space, with an optional - prefix"),

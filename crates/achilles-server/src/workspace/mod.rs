@@ -90,19 +90,6 @@ pub(super) fn query_value(uri: &Uri, name: &str) -> Option<String> {
     None
 }
 
-/// The `limit` query value: default 50, lowered to 100 above that, an error at zero,
-/// negative or non-numeric. Mirrors the Spaces list rule inside the workspace crate.
-pub(super) fn parse_limit(raw: Option<&str>) -> Result<i64, achilles_workspace::WorkspaceError> {
-    match raw {
-        None => Ok(50),
-        Some(text) => match text.trim().parse::<i64>() {
-            Ok(n) if n >= 1 => Ok(n.min(100)),
-            Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Ok(100),
-            _ => Err(field_error("/limit", "Use a whole number of at least 1.")),
-        },
-    }
-}
-
 /// The caller's standing on one Space, as the API shows it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
