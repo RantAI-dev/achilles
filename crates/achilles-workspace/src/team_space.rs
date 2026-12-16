@@ -1,13 +1,91 @@
 //! The production [`TeamSpaceProvisioner`]: a team's default Space, created and detached
 //! inside the team's own transaction.
 
-#![expect(clippy::todo, unused_variables, reason = "bodies land in slice B")]
-
+use achilles_audit::{Actor, ActorType, AuditContext, AuditEvent, Outcome};
 use achilles_core::team_space::{TeamSpaceError, TeamSpaceProvisioner, TeamSpaceRequest};
 use achilles_core::workspace_hooks::HookActor;
-use achilles_perm::BoxFuture;
+use achilles_perm::{
+    BoxFuture, ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Tuple, TupleSubject, Userset,
+};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+use crate::spaces::{DefaultAccess, SpaceState, SpaceVisibility};
+use crate::tuples::space_tuples;
+
+fn failure(message: &str, is_retryable: bool) -> TeamSpaceError {
+    TeamSpaceError {
+        message: message.to_owned(),
+        is_retryable,
+    }
+}
+
+/// A database failure the caller may retry on a fresh transaction: a deadlock, a
+/// serialization failure, or a lock timeout.
+fn from_database(err: &sqlx::Error) -> TeamSpaceError {
+    let retryable = matches!(err, sqlx::Error::Database(db)
+        if matches!(db.code().as_deref(), Some("40P01") | Some("40001") | Some("55P03")));
+    failure("team Space provisioning failed", retryable)
+}
+
+fn audit_context(actor: &HookActor) -> Result<AuditContext, TeamSpaceError> {
+    let resolved = match actor.user_id {
+        Some(user_id) => {
+            let kind = if actor.is_guest {
+                ActorType::Guest
+            } else {
+                ActorType::User
+            };
+            Actor::new(kind, user_id).map_err(|_| failure("invalid actor", false))?
+        }
+        None => Actor::system(),
+    };
+    Ok(AuditContext {
+        actor: resolved,
+        request_id: actor.request_id.clone(),
+    })
+}
+
+fn record(
+    org_id: Uuid,
+    ctx: &AuditContext,
+    action: &str,
+    object_id: Uuid,
+    metadata: serde_json::Value,
+) -> AuditEvent {
+    AuditEvent {
+        org_id: Some(org_id),
+        actor: ctx.actor,
+        request_id: ctx.request_id.clone(),
+        action: action.to_owned(),
+        object_type: Some("space".to_owned()),
+        object_id: Some(object_id),
+        outcome: Outcome::Succeeded,
+        metadata,
+    }
+}
+
+fn team_userset(
+    space: &ObjectRef,
+    name: &str,
+    team_id: Uuid,
+    subject_relation: &str,
+) -> Result<Tuple, TeamSpaceError> {
+    Ok(Tuple {
+        object: space.clone(),
+        relation: Relation::new(name).map_err(|_| failure("invalid relation", false))?,
+        subject: TupleSubject::Userset(Userset {
+            object: ObjectRef::new(
+                ObjectType::new("team").map_err(|_| failure("invalid object type", false))?,
+                team_id,
+            )
+            .map_err(|_| failure("invalid team id", false))?,
+            relation: Relation::new(subject_relation)
+                .map_err(|_| failure("invalid relation", false))?,
+        }),
+    })
+}
 
 /// Creates and detaches team Spaces. Stateless: every write runs on the caller's
 /// connection inside the caller's transaction.
@@ -27,7 +105,75 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
         conn: &'a mut PgConnection,
         req: &'a TeamSpaceRequest<'a>,
     ) -> BoxFuture<'a, Result<Option<Uuid>, TeamSpaceError>> {
-        Box::pin(async move { todo!() })
+        Box::pin(async move {
+            let org = OrgId::new(req.org_id).map_err(|_| failure("invalid org id", false))?;
+            // Idempotent: a team that already has a Space keeps it, so a backfill
+            // delivered twice or a re-enabled toggle never makes a second one. Callers
+            // hold the team row lock, so the check and the insert cannot race.
+            let existing: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM workspace_spaces WHERE org_id = $1 AND team_id = $2 \
+                 ORDER BY id ASC LIMIT 1",
+            )
+            .bind(req.org_id)
+            .bind(req.team_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| from_database(&err))?;
+            if let Some(space_id) = existing {
+                return Ok(Some(space_id));
+            }
+            let name: String = req.team_name.chars().take(120).collect();
+            if name.is_empty() {
+                return Err(failure("team name is empty", false));
+            }
+            let space_id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO workspace_spaces \
+                 (id, org_id, name, description, visibility, default_access, team_id, \
+                  is_team_default, icon, created_by) \
+                 VALUES ($1, $2, $3, '', 'team', 'edit', $4, true, 'users', $5)",
+            )
+            .bind(space_id)
+            .bind(req.org_id)
+            .bind(&name)
+            .bind(req.team_id)
+            .bind(req.actor.user_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(|err| from_database(&err))?;
+            let state = SpaceState {
+                org_id: req.org_id,
+                space_id,
+                visibility: SpaceVisibility::Team,
+                default_access: DefaultAccess::Edit,
+                team_id: Some(req.team_id),
+                members: Vec::new(),
+            };
+            let ctx = audit_context(req.actor)?;
+            PgTupleWriter::write(&mut *conn, org, &ctx, &space_tuples(&state))
+                .await
+                .map_err(|_| failure("writing the Space tuples failed", false))?;
+            // The request carries no source, so the actor says it: a scheduled backfill
+            // runs as the system, a team write runs as the person who made it.
+            let source = if req.actor.user_id.is_none() {
+                "backfill"
+            } else {
+                "team_create"
+            };
+            achilles_audit::record(
+                &mut *conn,
+                &record(
+                    req.org_id,
+                    &ctx,
+                    "workspace.space_created",
+                    space_id,
+                    json!({ "teamId": req.team_id, "source": source }),
+                ),
+            )
+            .await
+            .map_err(|_| failure("auditing the Space create failed", false))?;
+            Ok(Some(space_id))
+        })
     }
 
     fn detach_team_space<'a>(
@@ -37,6 +183,54 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
         team_id: Uuid,
         actor: &'a HookActor,
     ) -> BoxFuture<'a, Result<(), TeamSpaceError>> {
-        Box::pin(async move { todo!() })
+        Box::pin(async move {
+            let org = OrgId::new(org_id).map_err(|_| failure("invalid org id", false))?;
+            let ctx = audit_context(actor)?;
+            let space_ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM workspace_spaces WHERE org_id = $1 AND team_id = $2 \
+                 ORDER BY id ASC FOR UPDATE",
+            )
+            .bind(org_id)
+            .bind(team_id)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|err| from_database(&err))?;
+            for space_id in space_ids {
+                let space = ObjectRef::new(
+                    ObjectType::new("space").map_err(|_| failure("invalid object type", false))?,
+                    space_id,
+                )
+                .map_err(|_| failure("invalid Space id", false))?;
+                let tuples = [
+                    team_userset(&space, "member", team_id, "member")?,
+                    team_userset(&space, "manager", team_id, "lead")?,
+                ];
+                PgTupleWriter::delete(&mut *conn, org, &ctx, &tuples)
+                    .await
+                    .map_err(|_| failure("deleting the Space tuples failed", false))?;
+                sqlx::query(
+                    "UPDATE workspace_spaces SET is_team_default = false, updated_at = now() \
+                     WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(space_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(|err| from_database(&err))?;
+                achilles_audit::record(
+                    &mut *conn,
+                    &record(
+                        org_id,
+                        &ctx,
+                        "workspace.space_team_detached",
+                        space_id,
+                        json!({ "teamId": team_id }),
+                    ),
+                )
+                .await
+                .map_err(|_| failure("auditing the Space detach failed", false))?;
+            }
+            Ok(())
+        })
     }
 }
