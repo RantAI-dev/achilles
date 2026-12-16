@@ -57,8 +57,9 @@ body {
 }
 
 .strip .tile {
-  flex: 0 0 auto;
-  width: 200px;
+  /* Shrinks so all 9 tiles, the +N tile included, fit beside a screen share in 1280 px. */
+  flex: 1 1 0;
+  max-width: 200px;
   height: 100%;
 }
 

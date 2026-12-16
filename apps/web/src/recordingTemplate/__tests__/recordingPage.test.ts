@@ -81,4 +81,10 @@ describe('recording template HTML shell', () => {
     expect(HTML).toContain('<script type="module" src="/src/recordingTemplate/main.tsx"></script>');
     expect(HTML).toContain('<meta name="robots" content="noindex" />');
   });
+
+  it('shrinks strip tiles so every tile stays inside the frame beside a screen share', () => {
+    const strip = declarationsFor('.strip .tile');
+    expect(strip.get('flex')).toBe('1 1 0');
+    expect(strip.get('width')).toBeUndefined();
+  });
 });
