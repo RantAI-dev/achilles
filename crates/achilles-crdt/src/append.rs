@@ -33,8 +33,11 @@ const ASSET_TRASHED_LOCKED_SQL: &str =
     "SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR SHARE";
 
 /// Creates the head row of an asset that has none. A concurrent first append makes this a no-op.
+/// No conflict target: the head has two unique keys, `(org_id, asset_id)` and `(asset_id)`, and a
+/// target names only one of them. A race on the other key then fails with 23505 instead of doing
+/// nothing.
 const ENSURE_HEAD_SQL: &str = "INSERT INTO crdt_heads (id, org_id, asset_id) VALUES ($1, $2, $3) \
-     ON CONFLICT (asset_id) DO NOTHING";
+     ON CONFLICT DO NOTHING";
 
 const HEAD_GENERATION_SQL: &str =
     "SELECT generation FROM crdt_heads WHERE org_id = $1 AND asset_id = $2";
