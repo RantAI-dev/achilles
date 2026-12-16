@@ -37,8 +37,8 @@
 //! Space, whose viewers, commenters and editors inherit through `parent` (manager, member and
 //! owner do not). A direct grant to a `user` or `guest` writes the explicit set for the granted
 //! role (`editor`: editor, commenter, viewer; `commenter`: commenter, viewer; `viewer`: viewer).
-//! A grant to a `group` or `team` (W4-2b) writes one userset, `asset#<role>@group:G#member` or
-//! `@team:T#member`, which guests never expand.
+//! A grant to a `group` or `team` (W4-2b) writes the same set as usersets, one
+//! `asset#<rel>@group:G#member` (or `@team:T#member`) per relation, which guests never expand.
 //!
 //! ### Guests
 //!
