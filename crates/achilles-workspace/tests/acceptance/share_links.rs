@@ -829,6 +829,25 @@ async fn b18_a_guest_opens_only_a_members_and_guests_link() {
     env.finish().await;
 }
 
+#[tokio::test]
+async fn b18_a_link_raises_the_role_and_never_a_can_flag() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let ben = env.person(OrgRole::Member).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    let made = link(&env, &owner, asset.id, AssetRole::Editor).await;
+
+    // ben has no grant of his own: the editor link raises his role and nothing else.
+    let opened = open(&env, &ben, &made.token).await.unwrap();
+    let access = &opened.asset.access;
+    assert_eq!(access.role.as_str(), "editor");
+    assert!(!access.can_rename, "a link never grants rename");
+    assert!(!access.can_move, "a link never grants move");
+    assert!(!access.can_share, "a link never grants share");
+    assert!(!access.can_duplicate, "a link never grants duplicate");
+    env.finish().await;
+}
+
 // Behaviour 19: the refusals.
 
 #[tokio::test]
