@@ -87,4 +87,10 @@ describe('recording template HTML shell', () => {
     expect(strip.get('flex')).toBe('1 1 0');
     expect(strip.get('width')).toBeUndefined();
   });
+
+  it('keeps a long name label inside its tile by counting its padding in the max width', () => {
+    const name = declarationsFor('.name');
+    expect(name.get('box-sizing')).toBe('border-box');
+    expect(name.get('max-width')).toBe('calc(100% - 24px)');
+  });
 });
