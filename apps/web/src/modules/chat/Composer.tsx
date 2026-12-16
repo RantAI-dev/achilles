@@ -512,7 +512,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <div className="relative flex items-end gap-1 pl-2">
               {recording && <VoiceRecordingBar recorder={recorder} phase={voicePhase} />}
               {/* 16 px on phones: iOS zooms the page into any smaller field. */}
-              <div className="relative min-w-0 flex-1">
+              <div className={cn('relative min-w-0 flex-1', recording && 'pointer-events-none')}>
               {mirror.ranges.length > 0 && !recording && (
                 <ComposerMentionMirror ref={mirror.ref} text={draft} ranges={mirror.ranges} />
               )}
