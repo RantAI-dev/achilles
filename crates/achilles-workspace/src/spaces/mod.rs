@@ -504,11 +504,16 @@ pub(crate) fn valid_description(raw: &str) -> Result<String, WorkspaceError> {
 /// The `limit` query value: default 50, lowered to 100 above that, an error at zero,
 /// negative or non-numeric. The server's list routes share this rule.
 pub fn parse_limit(limit: Option<&str>) -> Result<i64, WorkspaceError> {
+    parse_limit_up_to(limit, 100)
+}
+
+/// [`parse_limit`] with the cap `max` in place of 100 (the grant list caps at 200, W4-2b).
+pub fn parse_limit_up_to(limit: Option<&str>, max: i64) -> Result<i64, WorkspaceError> {
     match limit {
         None => Ok(50),
         Some(raw) => match raw.trim().parse::<i64>() {
-            Ok(n) if n >= 1 => Ok(n.min(100)),
-            Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Ok(100),
+            Ok(n) if n >= 1 => Ok(n.min(max)),
+            Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Ok(max),
             _ => Err(WorkspaceError::field(
                 "/limit",
                 "invalid",
