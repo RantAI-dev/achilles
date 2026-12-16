@@ -684,3 +684,52 @@ async fn a_retry_job_the_host_stopped_is_stopped_even_when_the_pass_is_dropped()
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_first_start_failure_after_the_meeting_ended_ends_start_failed_in_one_pass() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host = caller(fix.org_id, fix.host_id, OrgRole::Member);
+    let fake = FakeEgressPlane::new();
+    let wakes = RecordingWakes::new(None);
+    let svc = make_recording_service(
+        db.pool.clone(),
+        Some(Arc::clone(&fake) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        wakes.clone(),
+    );
+
+    fake.push_start_answer(Ok(job("EG_first", &fix.room_name, EgressStatus::Starting)));
+    let rec = svc.start(&host, fix.meeting_id).await.unwrap().id;
+    fake.take_calls();
+
+    // The meeting ends, then the first job fails. The meeting is gone, so no retry may start.
+    sqlx::query(
+        "UPDATE meetings SET status = 'ended', ended_at = now(), end_reason = 'host_ended' \
+         WHERE id = $1",
+    )
+    .bind(fix.meeting_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    fake.push_list_room_answer(Ok(vec![job(
+        "EG_first",
+        &fix.room_name,
+        EgressStatus::Failed,
+    )]));
+    fake.push_has_recorder_answer(Ok(false));
+    let deps = make_reconcile_deps(db.pool.clone(), &fake, false, wakes.clone());
+    reconcile_once(&deps).await.unwrap();
+
+    // One pass ends the row. It does not pass through Stopping, and no job is left to stop.
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec).await,
+        (
+            RecordingStatus::Failed,
+            Some(RecordingEndReason::StartFailed)
+        )
+    );
+    assert!(starts_and_stops(&fake).is_empty());
+
+    db.finish().await;
+}
