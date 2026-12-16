@@ -257,8 +257,37 @@ sudo systemctl start achilles-staging-backup.service       # back up and test no
 sudo /opt/achilles-staging/bin/backup.sh --test-only <dump> # test one file
 ```
 
-Uploaded files and meeting recordings (the SeaweedFS volume in local mode, or the external bucket in external mode, including objects under `egress/`) are not included in the staging backup, and dumps stay on the VM's own disk.
-Off-site copies come later.
+Dumps are custom format, compressed with zstd at level 1 (`pg_dump -Fc --compress=zstd:1`; dumps before W4-11 used gzip). The live `pg_restore`, the restore test and `restore.sh` all run the same `pgvector/pgvector:pg16` image, so they read both.
+Dumps stay on the VM's own disk. The object copy below is the only copy of files and recordings off the VM.
+
+### Object copy to a second bucket (W4-11)
+
+Uploaded files and meeting recordings live in the staging bucket: the SeaweedFS volume in local mode, the external bucket in external mode. Right after the dump, `backup.sh` copies that bucket's `blobs/` and `egress/` prefixes to a second S3-compatible bucket, when the destination is set in `staging.env`. `uploads/` (uploads still in progress) and `exports/` are not copied.
+
+| `staging.env` key | Meaning |
+| :--- | :--- |
+| `ACHILLES_BACKUP_S3_ENDPOINT` | `https://` endpoint of any S3-compatible service, for example `https://<account-id>.r2.cloudflarestorage.com` |
+| `ACHILLES_BACKUP_S3_BUCKET` | Destination bucket; it must already exist |
+| `ACHILLES_BACKUP_S3_REGION` | SigV4 region (`auto` for R2) |
+| `ACHILLES_BACKUP_S3_ACCESS_KEY_ID` | Key ID with access to the destination bucket only |
+| `ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY` | Secret for that key. Never printed. |
+
+The owner picks the destination; no value is set by default. With all five unset, the copy is skipped and the backup runs exactly as before. Once any one is set, all five are required: a partly set destination fails the copy and the backup service, and the message names the missing key. The source is read with the existing `ACHILLES_S3_*` values, through Caddy's CA in local mode.
+
+What each daily run does:
+
+- A key already in the destination with the same size is skipped. A new or changed object is downloaded to `/var/tmp` (`ACHILLES_BACKUP_TMPDIR` overrides it), uploaded with its content type and content disposition, and checked by size.
+- A deleted object, or the old version of a replaced object, is copied server side to `trash/<UTC date>/<key>` and then removed from the live copy. The old version is copied before the new one overwrites it.
+- A trash folder more than 15 days old is deleted. A deletion is filed by the next daily run, at most a day later, so a deleted object stays at least 15 days. That outlives the 14-day PostgreSQL dumps, which may still name it. R2 has no bucket versioning, so this trash folder is the only place the copy keeps a deleted object.
+- A failed listing of either bucket changes nothing. An empty source prefix under a non-empty copy moves nothing to trash and fails the run. A failed object fails the run, the rest still copy, and the next run retries it.
+
+The backup service fails when the copy fails, after the dump and its restore test have run. `last-object-backup` in the state directory holds `result=ok` or `result=fail`.
+
+```bash
+sudo /opt/achilles-staging/bin/object-backup.sh --verify  # check the copy against the last 14 days of dumps
+```
+
+The check reads every daily dump from the last 14 days through `pg_restore` (the stack must be up), collects the blob and recording keys each dump names, and checks that each key exists in the destination, live or in trash. It prints counts only: `verify dumps=N keys=N missing=N`. It exits 1 when a key is missing or no dump is in the window. A dump made before the copy first ran can name an object that was deleted before the copy existed; that shows as missing until the dump is 14 days old.
 
 ## Restore
 
