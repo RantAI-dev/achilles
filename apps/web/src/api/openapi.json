@@ -11722,7 +11722,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Case-insensitive titlecontains search",
+            "description": "Case-insensitive title contains search",
             "required": false,
             "schema": {
               "type": "string"

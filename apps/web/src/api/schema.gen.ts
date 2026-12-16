@@ -13028,7 +13028,7 @@ export interface operations {
                 view: string;
                 /** @description Space filter; required for the space view */
                 spaceId?: string;
-                /** @description Case-insensitive titlecontains search */
+                /** @description Case-insensitive title contains search */
                 q?: string;
                 /** @description Comma-separated asset kinds */
                 kind?: string;
