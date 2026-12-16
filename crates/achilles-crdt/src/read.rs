@@ -26,7 +26,7 @@ impl CrdtStore {
     /// Reads the state of `asset_id` in one consistent snapshot: the current snapshot and every
     /// update after it.
     pub async fn load_state(&self, org_id: Uuid, asset_id: Uuid) -> Result<DocState, CrdtError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         sqlx::query(READ_ONLY_SQL).execute(&mut *tx).await?;
 
         let exists: bool = sqlx::query_scalar(ASSET_EXISTS_SQL)

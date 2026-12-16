@@ -87,7 +87,7 @@ impl CrdtStore {
         let bytes = i64::try_from(updates.iter().map(|update| update.len()).sum::<usize>())
             .map_err(|_| CrdtError::UpdateTooLarge)?;
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let last_seq =
             match advance_head(&mut tx, org_id, asset_id, expected_generation, count, bytes).await?
             {
