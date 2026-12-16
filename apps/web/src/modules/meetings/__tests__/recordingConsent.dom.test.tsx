@@ -903,11 +903,14 @@ describe('recording consent state machine', () => {
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
     expect(guest.getLastSession()!.getSnapshot().isRecording).toBe(true);
     // Another evaluation while LiveKit still reports isRecording must not reopen a prompt for the ended recording.
-    await act(async () => {
-      guest.getLastSession()!.emitPatch({ isRecording: true });
-      await tick();
-    });
+    // A ready frame bumps recordingStateVersion, so the consent effect runs again. Re-emitting the same isRecording
+    // would change no effect dependency and re-run nothing.
+    await guest.receiveWs(wsRec('ev-lag-ready', 'rec-lag-1', 'ready', '2026-12-14T10:03:30.000Z', {
+      endedAt: '2026-12-14T10:03:00.000Z',
+      endReason: 'host_stopped',
+    }));
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
+    expect(guest.getLastSession()!.getSnapshot().isRecording).toBe(true);
     guest.stop();
   });
 
