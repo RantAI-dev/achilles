@@ -1018,6 +1018,8 @@ async fn b21_link_access_by_id_needs_a_use_row_and_succeeds_with_one() {
         .unwrap();
     assert_eq!(access.link_id, made.link.id);
     assert_eq!(access.role, AssetRole::Viewer);
+    // Pool::close waits for every checked-out connection, so release it first.
+    drop(tx);
     env.finish().await;
 }
 
@@ -1042,6 +1044,8 @@ async fn b21_after_a_revoke_link_access_by_id_fails() {
         .await
         .expect_err("a revoked link is refused by id too");
     assert!(matches!(err, WorkspaceError::ShareLinkRevoked));
+    // Pool::close waits for every checked-out connection, so release it first.
+    drop(tx);
     env.finish().await;
 }
 
@@ -1166,6 +1170,8 @@ async fn b22_a_revoke_reaches_exactly_the_users_with_a_use_row() {
         "a member who never opened hears nothing"
     );
     assert!(deliveries.iter().all(|d| d.org_id == env.org));
+    // Pool::close waits for every checked-out connection, so release it first.
+    drop(conn);
     env.finish().await;
 }
 
