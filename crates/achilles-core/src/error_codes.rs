@@ -42,6 +42,7 @@ pub enum ErrorCode {
     RecordingNotActive,
     WorkspaceStorageLimitReached,
     AssetTrashed,
+    ShareRecipientNotFound,
 }
 
 #[rustfmt::skip]
@@ -85,6 +86,7 @@ impl ErrorCode {
         ErrorCode::RecordingNotActive,
         ErrorCode::WorkspaceStorageLimitReached,
         ErrorCode::AssetTrashed,
+        ErrorCode::ShareRecipientNotFound,
     ];
 
     /// The string sent to clients.
@@ -128,6 +130,7 @@ impl ErrorCode {
             Self::RecordingNotActive => "recording_not_active",
             Self::WorkspaceStorageLimitReached => "workspace_storage_limit_reached",
             Self::AssetTrashed => "asset_trashed",
+            Self::ShareRecipientNotFound => "share_recipient_not_found",
         }
     }
 
@@ -173,6 +176,7 @@ impl ErrorCode {
             Self::RecordingNotActive => 409,
             Self::WorkspaceStorageLimitReached => 409,
             Self::AssetTrashed => 409,
+            Self::ShareRecipientNotFound => 404,
         }
     }
 
@@ -218,6 +222,7 @@ impl ErrorCode {
             Self::RecordingNotActive => "This recording is no longer running.",
             Self::WorkspaceStorageLimitReached => "Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.",
             Self::AssetTrashed => "This file is in Trash. Restore it before you change it.",
+            Self::ShareRecipientNotFound => "No active person or group in this organization matches that. Check the email address or group and try again.",
         }
     }
 }

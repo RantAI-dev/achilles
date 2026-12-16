@@ -17,6 +17,7 @@ mod members;
 pub mod org_tuples;
 mod page;
 pub mod profile;
+pub mod sharees;
 pub mod teams;
 pub mod time_zones;
 pub mod user_groups;

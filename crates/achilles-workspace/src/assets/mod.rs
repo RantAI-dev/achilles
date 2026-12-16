@@ -7,6 +7,7 @@ pub mod moving;
 pub mod principals;
 pub mod rename;
 pub mod row;
+pub mod sharing;
 pub mod stars;
 pub mod view;
 
@@ -20,6 +21,9 @@ pub use grants::{AssetRole, GrantSubject, set_principal_role};
 pub use moving::set_location;
 pub use principals::Principals;
 pub use row::{lock_live_asset, lock_live_asset_shared};
+pub use sharing::{
+    AssetGrant, CreateGrant, GrantList, GrantSubjectType, GrantSubjectView, GrantTarget, GrantWrite,
+};
 pub use view::{AccessContext, AssetView, asset_view};
 
 /// One row of `workspace_assets` with the names list and get queries join in.

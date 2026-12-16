@@ -28,6 +28,10 @@ pub enum WorkspaceError {
     /// The asset is in Trash (`trashed_at` set); a client offers Restore instead of a retry.
     #[error("asset is trashed")]
     AssetTrashed,
+    /// The email or group a share names matches no active person or group of the org. One answer
+    /// for every reason, so the API does not show who is in the org.
+    #[error("share recipient not found")]
+    ShareRecipientNotFound,
     /// A registered `AssetCreateGuard` refused the create (before W4-2c, always `409 conflict`).
     #[error("asset creation refused")]
     CreateRefused(AssetCreateRefusal),
@@ -68,6 +72,7 @@ impl From<WorkspaceError> for ApiError {
                 Self::new(ErrorCode::Conflict).with_message(message)
             }
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
+            WorkspaceError::ShareRecipientNotFound => Self::new(ErrorCode::ShareRecipientNotFound),
             WorkspaceError::CreateRefused(_) => Self::new(ErrorCode::Conflict),
             WorkspaceError::Perm(err) => Self::from(err),
             WorkspaceError::Contacts(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
