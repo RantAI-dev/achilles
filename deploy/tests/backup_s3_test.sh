@@ -235,6 +235,11 @@ class Handler(BaseHTTPRequestHandler):
             self.log_op("AUTHFAIL", "")
             self.error(403, "SignatureDoesNotMatch")
             return
+        if self.command in ("POST", "PUT") and "Content-Length" not in self.headers:
+            # S3 and R2 answer 411 to a POST or PUT that names no length, even an empty one.
+            self.log_op("MISSINGLENGTH", parts.path)
+            self.error(411, "MissingContentLength")
+            return
         segs = parts.path.split("/")[1:]
         req_bucket = urllib.parse.unquote(segs[0]) if segs else ""
         key = urllib.parse.unquote("/".join(segs[1:])) if len(segs) > 1 else ""

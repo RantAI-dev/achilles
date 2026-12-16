@@ -254,6 +254,9 @@ class Bucket:
             cmd += ["-X", "POST"]
             if upload is not None:
                 cmd += ["--data-binary", "@" + upload]
+            else:
+                # curl sends no Content-Length without a body, and S3 and R2 answer 411 to that.
+                cmd += ["-H", "Content-Length: 0"]
         elif upload is not None:
             cmd += ["-T", upload]
         if self.cacert:
