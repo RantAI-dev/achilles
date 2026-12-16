@@ -26,6 +26,7 @@ fn is_retryable_delete_error(err: &ContactsError) -> bool {
             matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
         }
         ContactsError::TeamEvents(cause) => cause.is_retryable,
+        ContactsError::TeamSpace(cause) => cause.is_retryable,
         _ => false,
     }
 }
@@ -106,6 +107,18 @@ impl TeamService {
         }
 
         PgTupleWriter::delete(&mut tx, org, audit_ctx, &tuples).await?;
+
+        // The team row lock is already held, so this takes teams ->
+        // workspace_spaces in the canonical order. The Space itself stays,
+        // with its team tuples gone and team_id set NULL by the FK below.
+        let actor = achilles_core::workspace_hooks::HookActor {
+            user_id: Some(caller.user_id),
+            is_guest: caller.is_guest(),
+            request_id: caller.request_id.clone(),
+        };
+        self.space_provisioner
+            .detach_team_space(&mut *tx, caller.org_id, team_id, &actor)
+            .await?;
 
         sqlx::query("DELETE FROM teams WHERE id = $1 AND org_id = $2")
             .bind(team_id)
