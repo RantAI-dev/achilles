@@ -4,24 +4,30 @@
 
 mod append;
 mod codec;
+mod compact;
 mod config;
 mod error;
 mod extract;
 mod hooks;
+mod policy;
 mod read;
 mod snapshot;
 mod state;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod worker;
 
+pub use compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan, RepinPlan};
 pub use config::{CompactionPolicy, CrdtConfig};
 pub use error::CrdtError;
 pub use extract::{CompactionExtractor, ExtractError, ExtractedContent};
 pub use hooks::{CrdtPurgeHook, CrdtQuotaContributor};
+pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::CrdtStore;
+pub use worker::run_compaction_worker;
 
 /// The generation of a new head. Only a restore (W4-3b) bumps it.
 pub const INITIAL_GENERATION: i64 = 1;
