@@ -66,12 +66,27 @@ pub async fn schedule_blob_reclaim(
     Ok(())
 }
 
-/// Registers [`BlobReclaimHandler`] on `registry`, deleting objects from `store`.
+/// Registers [`BlobReclaimHandler`] on `registry`, deleting objects from `store`, with no quota
+/// guard. A real [`BlobQuotaGuard`] must be registered with
+/// [`register_job_handlers_with_quota_guard`] instead.
 pub fn register_job_handlers(
     registry: JobRegistry,
     store: Arc<dyn ObjectStore>,
 ) -> Result<JobRegistry, JobRegistryError> {
-    registry.register(Arc::new(BlobReclaimHandler::new(store)))
+    register_job_handlers_with_quota_guard(registry, store, Arc::new(NoQuota))
+}
+
+/// Registers [`BlobReclaimHandler`] on `registry` with `guard`, so each reclaim releases the
+/// blob's reservation through it. A real quota guard must be registered here too, or a reclaimed
+/// blob keeps its reservation.
+pub fn register_job_handlers_with_quota_guard(
+    registry: JobRegistry,
+    store: Arc<dyn ObjectStore>,
+    guard: Arc<dyn BlobQuotaGuard>,
+) -> Result<JobRegistry, JobRegistryError> {
+    registry.register(Arc::new(
+        BlobReclaimHandler::new(store).with_quota_guard(guard),
+    ))
 }
 
 /// Runs one `blob.reclaim` job inside its claiming transaction.
