@@ -240,13 +240,19 @@ pub(super) async fn classify_workspace(
     fixtures: &ValidatedFixtures,
 ) -> Result<WorkspacePlan, String> {
     let specs = resolve_specs(fixtures)?;
-    let team_space_id: Option<Uuid> =
+    // `None` when the team row is missing: `create_teams` makes the team later in this run.
+    let team_row: Option<Option<Uuid>> =
         sqlx::query_scalar("SELECT default_space_id FROM teams WHERE id = $1")
             .bind(specs.team.id)
             .fetch_optional(&mut *conn)
             .await
-            .map_err(|err| err.to_string())?
-            .flatten();
+            .map_err(|err| err.to_string())?;
+    if team_row == Some(None) {
+        eprintln!(
+            "seed-dev warning: team {} has no default Space yet, so its team Space assets are skipped",
+            specs.team.name
+        );
+    }
 
     let mut spaces = Vec::with_capacity(specs.spaces.len());
     for spec in &specs.spaces {
@@ -254,7 +260,7 @@ pub(super) async fn classify_workspace(
     }
     let mut assets = Vec::with_capacity(specs.assets.len());
     for spec in &specs.assets {
-        assets.push(classify_asset(conn, spec, &specs, team_space_id).await?);
+        assets.push(classify_asset(conn, spec, &specs, team_row).await?);
     }
     Ok(WorkspacePlan { spaces, assets })
 }
@@ -331,21 +337,23 @@ async fn classify_space(conn: &mut PgConnection, spec: &SpaceSpec) -> Result<Spa
     Ok(SpaceAction::Skip)
 }
 
-/// Whether a team-Space asset must wait: its team has no default Space to hold it.
-fn waits_for_team_space(spec: &AssetSpec, team_space_id: Option<Uuid>) -> bool {
-    spec.space == AssetSpaceRef::Team && team_space_id.is_none()
+/// Whether a team-Space asset must wait. A team row without a default Space was seeded before the
+/// team had one, so its team assets cannot be written yet. A missing team row is made by
+/// `create_teams` earlier in the same run, so its assets are created.
+fn waits_for_team_space(spec: &AssetSpec, team_row: Option<Option<Uuid>>) -> bool {
+    spec.space == AssetSpaceRef::Team && team_row == Some(None)
 }
 
 async fn classify_asset(
     conn: &mut PgConnection,
     spec: &AssetSpec,
     specs: &Specs,
-    team_space_id: Option<Uuid>,
+    team_row: Option<Option<Uuid>>,
 ) -> Result<AssetAction, String> {
-    // Seeded before the team had a default Space: its team assets cannot be written yet.
-    if waits_for_team_space(spec, team_space_id) {
+    if waits_for_team_space(spec, team_row) {
         return Ok(AssetAction::Skip);
     }
+    let team_space_id = team_row.flatten();
     let existing = sqlx::query_as::<_, (Uuid, String, String, Uuid, Option<Uuid>)>(
         "SELECT org_id, kind, title, owner_id, space_id \
          FROM workspace_assets WHERE id = $1",
@@ -578,18 +586,26 @@ mod tests {
 
     #[test]
     fn a_team_space_asset_waits_while_its_team_has_no_default_space() {
-        assert!(waits_for_team_space(&team_asset(), None));
+        assert!(waits_for_team_space(&team_asset(), Some(None)));
     }
 
     #[test]
     fn a_team_space_asset_is_written_once_its_team_has_a_default_space() {
-        assert!(!waits_for_team_space(&team_asset(), Some(Uuid::nil())));
+        assert!(!waits_for_team_space(
+            &team_asset(),
+            Some(Some(Uuid::nil()))
+        ));
+    }
+
+    #[test]
+    fn a_team_space_asset_is_created_when_its_team_row_is_made_in_this_run() {
+        assert!(!waits_for_team_space(&team_asset(), None));
     }
 
     #[test]
     fn an_asset_outside_the_team_space_never_waits() {
         let mut spec = team_asset();
         spec.space = AssetSpaceRef::Company;
-        assert!(!waits_for_team_space(&spec, None));
+        assert!(!waits_for_team_space(&spec, Some(None)));
     }
 }
