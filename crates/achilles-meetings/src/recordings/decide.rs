@@ -192,14 +192,15 @@ pub(crate) fn decide(
             } else {
                 None
             };
-            // A meeting that is no longer live gets no new start. The row ends the way a starting
-            // row does when its meeting is gone.
+            // A meeting that is no longer live gets no new start. The job already failed, so the
+            // row ends here, with no Stopping step and no job left to stop.
             if !meeting_is_live_in_room {
                 return Action {
                     bind_egress_id,
                     recorder_left: recorder_clear_only(row, obs),
-                    status: StatusAction::ToStopping {
-                        reason: RecordingEndReason::MeetingEnded,
+                    status: StatusAction::ToFailed {
+                        reason: RecordingEndReason::StartFailed,
+                        rule: ReasonRule::KeepFirst,
                     },
                     stop_egress_id: None,
                 };
@@ -1538,8 +1539,9 @@ mod tests {
         };
         assert_eq!(
             decide(&row, false, &obs).status,
-            StatusAction::ToStopping {
-                reason: RecordingEndReason::MeetingEnded,
+            StatusAction::ToFailed {
+                reason: RecordingEndReason::StartFailed,
+                rule: ReasonRule::KeepFirst,
             }
         );
     }
