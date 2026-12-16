@@ -1,12 +1,12 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import type { Attachment } from '../../api/clients/chat';
 import { cn } from '../../lib/cn';
 import { formatVoiceTime } from '../../lib/voiceMessage';
 import { useAttachmentDownload } from './state/useChat';
 import { markVoiceHeard, useVoiceHeard } from './state/voiceHeard';
-import { useVoicePeaks, VOICE_BARS } from './state/voicePeaks';
-import { nextVoiceRate, pauseVoice, playVoice, seekVoice, useVoicePlayback } from './state/voicePlayer';
+import { canDrawPeaks, markPeaksFailed, useVoicePeaks, VOICE_BARS } from './state/voicePeaks';
+import { nextVoiceRate, pauseVoice, playVoice, seekVoice, unlockVoice, useVoicePlayback } from './state/voicePlayer';
 
 const EASE = 'duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none';
 const FLAT = Array<number>(VOICE_BARS).fill(0.1);
@@ -63,22 +63,51 @@ export const VoiceMessage: React.FC<VoiceMessageProps> = ({
   userId,
 }) => {
   const { blobId } = attachment;
-  const download = useAttachmentDownload(conversationId, blobId);
+  const root = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(typeof IntersectionObserver === 'undefined');
+  /** True from the first press on Play: from then on the sound is loaded for playing. */
+  const [asked, setAsked] = useState(false);
+  /** Where to start once the sound has arrived, for a press that came before it. */
+  const [wanted, setWanted] = useState<number | null>(null);
+
+  // The waveform is drawn from the real sound only for a bubble that is on screen, and only for a short one.
+  const drawable = canDrawPeaks(blobId, attachment.sizeBytes, seconds);
+  const download = useAttachmentDownload(conversationId, blobId, { enabled: asked || (inView && drawable) });
   const url = download.data;
-  const peaks = useVoicePeaks(blobId, url);
+  const peaks = useVoicePeaks(blobId, drawable ? url : undefined);
   const playback = useVoicePlayback(blobId);
   const heard = useVoiceHeard(userId, blobId, sentAt);
   const unheard = !isSelf && !heard;
   const buttonRef = useRef<HTMLButtonElement>(null);
-  /** Where to start once the sound has arrived, for a press that came before it. */
-  const wanted = useRef<number | null>(null);
+
+  useEffect(() => {
+    const node = root.current;
+    if (inView || !node) return;
+    const watch = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setInView(true);
+    }, { rootMargin: '200px' });
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [inView]);
+
+  const failedLoad = download.isError && !download.isFetching;
+  useEffect(() => {
+    if (!failedLoad) return;
+    // A download that only wanted the waveform does not try again for this message.
+    if (!asked) markPeaksFailed(blobId);
+    setWanted(null);
+  }, [failedLoad, asked, blobId]);
 
   const playing = playback?.playing ?? false;
+  const loading = wanted !== null && !playback;
   const at = playback?.at ?? 0;
 
   const play = (from?: number) => {
     if (!url) {
-      wanted.current = from ?? 0;
+      // Inside the press: start the shared element now, the sound follows when it has arrived.
+      unlockVoice();
+      setAsked(true);
+      setWanted(from ?? 0);
       if (download.isError) void download.refetch();
       return;
     }
@@ -86,9 +115,9 @@ export const VoiceMessage: React.FC<VoiceMessageProps> = ({
     playVoice({ id: blobId, url, seconds, onStart, onEnd: () => playNext(buttonRef.current, senderId) }, from);
   };
   useEffect(() => {
-    if (!url || wanted.current === null) return;
-    const from = wanted.current;
-    wanted.current = null;
+    if (!url || wanted === null) return;
+    const from = wanted;
+    setWanted(null);
     play(from);
   });
 
@@ -98,22 +127,22 @@ export const VoiceMessage: React.FC<VoiceMessageProps> = ({
   };
 
   return (
-    <div className={VOICE_GRID}>
+    <div ref={root} className={VOICE_GRID}>
       <button
         ref={buttonRef}
         type="button"
         data-voice-unheard={unheard ? senderId : undefined}
-        onClick={() => (playing ? pauseVoice() : play())}
-        aria-label={playing ? 'Pause' : `Play voice message, ${formatVoiceTime(seconds)}${unheard ? ', not played yet' : ''}`}
+        onClick={() => (playing ? pauseVoice() : loading ? setWanted(null) : play())}
+        aria-label={playing ? 'Pause' : loading ? 'Loading, press to cancel' : `Play voice message, ${formatVoiceTime(seconds)}${unheard ? ', not played yet' : ''}`}
         className={cn(
           VOICE_ROUND,
           'cursor-pointer transition-[transform,background-color,color] active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
           EASE,
-          playing ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground dark:bg-white/12'
+          playing || loading ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground dark:bg-white/12'
         )}
       >
-        <Play className={cn('col-start-1 row-start-1 ml-0.5 size-[19px] fill-current transition-[transform,opacity]', EASE, playing && 'scale-50 opacity-0')} />
-        <Pause className={cn('col-start-1 row-start-1 size-[19px] fill-current transition-[transform,opacity]', EASE, !playing && 'scale-50 opacity-0')} />
+        <Play className={cn('col-start-1 row-start-1 ml-0.5 size-[19px] fill-current transition-[transform,opacity]', EASE, playing || loading ? 'scale-50 opacity-0' : '')} />
+        <Pause className={cn('col-start-1 row-start-1 size-[19px] fill-current transition-[transform,opacity]', EASE, !playing && !loading && 'scale-50 opacity-0')} />
       </button>
 
       {playback ? (
@@ -133,10 +162,19 @@ export const VoiceMessage: React.FC<VoiceMessageProps> = ({
             if (e.currentTarget.hasPointerCapture?.(e.pointerId)) seekVoice(timeAt(e));
           }}
           onKeyDown={(e) => {
-            const step = e.key === 'ArrowRight' ? 2 : e.key === 'ArrowLeft' ? -2 : 0;
-            if (!step) return;
+            const to: Record<string, number> = {
+              ArrowRight: at + 2,
+              ArrowUp: at + 2,
+              ArrowLeft: at - 2,
+              ArrowDown: at - 2,
+              PageUp: at + 10,
+              PageDown: at - 10,
+              Home: 0,
+              End: seconds,
+            };
+            if (!(e.key in to)) return;
             e.preventDefault();
-            seekVoice(at + step);
+            seekVoice(to[e.key]);
           }}
           className="min-w-0 cursor-pointer touch-pan-y rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
@@ -157,11 +195,7 @@ export const VoiceMessage: React.FC<VoiceMessageProps> = ({
             className={cn('size-[7px] rounded-full bg-badge transition-[transform,opacity]', EASE, heard && 'scale-[0.3] opacity-0')}
           />
         )}
-        {download.isError && (
-          <span role="alert" className="text-destructive">
-            Couldn&apos;t load
-          </span>
-        )}
+        {asked && failedLoad && <span className="text-destructive">Couldn&apos;t load</span>}
         <button
           type="button"
           onClick={nextVoiceRate}
