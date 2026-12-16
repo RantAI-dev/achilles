@@ -142,7 +142,8 @@ pub fn is_rfc3339(raw: &str) -> bool {
     };
     let (clock, zone) = time.split_at(zone_at);
     let clock = match clock.split_once('.') {
-        Some((clock, fraction)) if all_digits(fraction) => clock,
+        // PostgreSQL refuses date/time text over 128 characters; the server mints 6 digits.
+        Some((clock, fraction)) if all_digits(fraction) && fraction.len() <= 9 => clock,
         Some(_) => return false,
         None => clock,
     };
@@ -271,6 +272,7 @@ mod tests {
             "2026-12-16T24:00:00Z",
             "2026-12-16T10:00:60Z",
             "2026-12-16T10:00:00.Z",
+            "2026-12-16T10:00:00.1234567890Z",
             "2026-12-16T10:00:00+7:00",
             "2026-12-16T10:00:00+16:00",
             "9999-12-31T23:59:59+23:59",
