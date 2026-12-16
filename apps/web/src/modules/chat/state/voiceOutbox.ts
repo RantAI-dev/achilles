@@ -22,6 +22,11 @@ interface Job {
   send: (blobId: string) => Promise<unknown>;
   /** The main timeline keeps a failed message with its own Retry; a thread does not. */
   keepFailed: boolean;
+  /**
+   * Called when the outbox keeps a failed message: the room must not offer a second Retry for the
+   * same sound, since one press on each would send it twice.
+   */
+  release?: (blobId: string) => void;
 }
 
 let items: readonly OutgoingVoice[] = [];
@@ -43,8 +48,8 @@ async function deliver(key: string): Promise<void> {
   const job = jobs.get(key);
   if (!job) return;
   let ok = false;
+  let blobId = items.find((item) => item.key === key)?.blobId ?? null;
   try {
-    let blobId = items.find((item) => item.key === key)?.blobId ?? null;
     if (!blobId) {
       const blob = await uploadFile(job.deps.transport, job.deps.external, job.take.file);
       // A persona switch or a logout emptied the outbox meanwhile; nothing is sent for the next person.
@@ -59,6 +64,7 @@ async function deliver(key: string): Promise<void> {
     ok = false;
   }
   if (!jobs.has(key)) return;
+  if (!ok && blobId && job.keepFailed) job.release?.(blobId);
   if (ok) {
     jobs.delete(key);
     set(items.filter((item) => item.key !== key));
