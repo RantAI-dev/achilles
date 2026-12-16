@@ -178,7 +178,7 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
             })}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3 max-md:border-t-0 max-md:py-1 max-md:empty:hidden">
+          <div className={cn('flex shrink-0 items-center gap-2 border-t border-border px-5 py-3 max-md:border-t-0 max-md:py-1', !folder && 'max-md:hidden')}>
             {folder && (
               <Button type="button" variant="ghost" size="sm" onClick={handleDelete} className="-ml-2 text-destructive hover:text-destructive max-md:mx-auto max-md:h-11 max-md:text-base">
                 Delete folder

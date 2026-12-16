@@ -84,20 +84,12 @@ export const StartDmDialog: React.FC<StartDmDialogProps> = ({ open, isGuest, onO
   return (
     <SheetDialog open={open} onOpenChange={onOpenChange}>
       <SheetDialogContent
+        error={errorMsg}
         title={isPhone ? 'New chat' : 'New Direct Message'}
         description="Select a colleague or accepted external contact to open a 1:1 conversation."
         className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col"
       >
         <div className="p-5 space-y-3 flex-1 min-h-0 overflow-y-auto max-md:px-4 max-md:pt-2">
-          {errorMsg && (
-            <p
-              role="alert"
-              className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-            >
-              {errorMsg}
-            </p>
-          )}
-
           <div className="relative">
             <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
