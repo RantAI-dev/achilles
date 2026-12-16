@@ -665,8 +665,11 @@ for sig in "${log_sigs[@]}"; do
 done
 grep -q 'X-Amz-Credential=' "$tmpdir/caddy-log.txt" \
   && problems="${problems:+$problems; }error log holds the credential parameter"
+# The key ID is a secret for this check's trace: the grep reads it with xtrace off (lib.sh).
+stg_xtrace_off
 grep -qF -- "$access_key" "$tmpdir/caddy-log.txt" \
   && problems="${problems:+$problems; }error log holds the credential value"
+stg_xtrace_restore
 grep -q 'http\.log\.error' "$tmpdir/caddy-log.txt" \
   || problems="${problems:+$problems; }error log line is missing"
 grep -qF -- '/check/obj.mp4' "$tmpdir/caddy-log.txt" \
