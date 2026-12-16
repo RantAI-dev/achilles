@@ -154,7 +154,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
         data-mention-group={isGroup ? 'true' : undefined}
         className={
           isSelfOrAll
-            ? 'rounded-[5px] bg-mention px-1 py-px font-semibold text-link'
+            ? 'rounded-[5px] bg-mention-self px-1 py-px font-semibold text-mention-self-text'
             : 'rounded-[5px] bg-mention px-1 py-px font-medium text-link'
         }
       >

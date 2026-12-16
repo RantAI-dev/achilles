@@ -90,7 +90,7 @@ export const CardMessage: React.FC<CardMessageProps> = ({
                   type="button"
                   disabled={disabled || busy}
                   aria-pressed={selected}
-                  aria-label={action.label}
+                  aria-label={`${action.label}, ${count} ${count === 1 ? 'vote' : 'votes'}${selected ? ', your vote' : ''}`}
                   data-selected={selected ? 'true' : 'false'}
                   data-action-id={action.id}
                   onClick={() => onCardAction?.(i, action.id, action.value ?? undefined)}

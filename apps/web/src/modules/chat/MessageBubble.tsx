@@ -225,7 +225,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       data-buzzed={isBuzzed ? 'true' : 'false'}
       data-enter-animation={enters ? 'true' : 'false'}
       style={continuedEnterMs ? { animationDelay: `-${Math.round(continuedEnterMs)}ms` } : undefined}
-      className={`group/bubble relative ${isSelf ? 'max-w-[min(85%,520px)]' : 'max-w-[min(85%,560px)] md:max-w-[560px]'} px-[13px] py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${enterClass}`}
+      className={`group/bubble relative ${isSelf ? 'max-w-[min(85%,520px)] lg:max-w-[min(calc(100%-var(--toolbar-room)),520px)]' : 'max-w-[min(85%,560px)] lg:max-w-[min(calc(100%-var(--toolbar-room)),560px)]'} [--toolbar-room:11.5rem] px-[13px] py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${enterClass}`}
     >
       <MessageHoverToolbar
         isSelf={isSelf}

@@ -309,6 +309,9 @@ describe('MessageText mention highlights', () => {
       ['@Jordan Lee', 'false'],
       ['@all', 'true'],
     ]);
+    // A mention of you stands out by colour, not only by weight.
+    expect(chips[0].className).toContain('bg-mention-self');
+    expect(chips[1].className).not.toContain('bg-mention-self');
   });
 });
 
