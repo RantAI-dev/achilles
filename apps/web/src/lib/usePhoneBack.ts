@@ -7,15 +7,36 @@ const closed = new Set<string>();
 
 const currentPage = () => (window.history.state as { phonePage?: string } | null)?.phonePage;
 
-/** Takes the entries of closed pages off the top in one step, so two pages that close together leave none behind. */
-function dropClosed(): void {
+/** Pages opened since the last flush; each takes `replace` when it can reuse a closed page's entry. */
+let opening: Array<(replace: boolean) => boolean> = [];
+let flushQueued = false;
+
+/**
+ * Runs once after the effects of a commit. Takes the entries of closed pages off the top in one
+ * step, so two pages that close together leave none behind. A page that opens as another closes
+ * (Reply in thread from the hold menu) takes over the closed page's entry instead: going back
+ * first would land after the push and close the new page.
+ */
+function flush(): void {
+  flushQueued = false;
   const top = entries.at(-1);
   let count = 0;
   while (entries.length > 0 && closed.has(entries.at(-1)!)) {
     closed.delete(entries.pop()!);
     count += 1;
   }
-  if (count > 0 && currentPage() === top) window.history.go(-count);
+  const opens = opening;
+  opening = [];
+  let reuse = count > 0 && currentPage() === top;
+  for (const open of opens) if (open(reuse)) reuse = false;
+  // With a page reusing the top entry, closed entries under it stay; back passes through them.
+  if (reuse) window.history.go(-count);
+}
+
+function scheduleFlush(): void {
+  if (flushQueued) return;
+  flushQueued = true;
+  queueMicrotask(flush);
 }
 
 /**
@@ -38,20 +59,24 @@ export function usePhoneBack(open: boolean, onBack: () => boolean | void): void 
       // entry by then, and going back would undo it.
       if (mine) {
         closed.add(mine);
-        queueMicrotask(dropClosed);
+        scheduleFlush();
       }
       return;
     }
     let cancelled = false;
-    const push = () => {
+    const push = (replace = false) => {
       entry.current = `${Date.now()}-${++opened}`;
       entries.push(entry.current);
-      window.history.pushState({ phonePage: entry.current }, '');
+      if (replace) window.history.replaceState({ phonePage: entry.current }, '');
+      else window.history.pushState({ phonePage: entry.current }, '');
     };
     // After the route's own effect: opened together with a module switch, this entry must sit on top.
-    queueMicrotask(() => {
-      if (!cancelled) push();
+    opening.push((replace) => {
+      if (cancelled) return false;
+      push(replace);
+      return true;
     });
+    scheduleFlush();
     const onPop = () => {
       if (!entry.current || currentPage() === entry.current) return;
       entries = entries.filter((id) => id !== entry.current);
