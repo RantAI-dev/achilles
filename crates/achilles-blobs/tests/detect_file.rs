@@ -77,6 +77,12 @@ fn mpeg_needs_id3_or_a_valid_frame_sync() {
     // JPEG SOI stays JPEG, never MPEG.
     assert_eq!(detect_file(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
     assert_eq!(detect_file(b"\xff"), None);
+    // A UTF-16LE byte order mark (FF FE, Layer I bits) is text, never audio.
+    assert_eq!(detect_file(b"\xff\xfe<\x00h\x00t\x00m\x00l\x00>\x00"), None);
+    assert_eq!(detect_file(b"\xff\xfeA\x00"), None);
+    // Bitrate index 1111 and sampling index 11 are invalid.
+    assert_eq!(detect_file(b"\xff\xfb\xf0\x00"), None);
+    assert_eq!(detect_file(b"\xff\xfb\x0c\x00"), None);
 }
 
 #[test]
