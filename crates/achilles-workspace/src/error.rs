@@ -32,6 +32,12 @@ pub enum WorkspaceError {
     /// for every reason, so the API does not show who is in the org.
     #[error("share recipient not found")]
     ShareRecipientNotFound,
+    /// The link's `expires_at` is at or before now. A client asks the sender for a new link.
+    #[error("share link expired")]
+    ShareLinkExpired,
+    /// The link was revoked, or its creator no longer may share the asset at the link's role.
+    #[error("share link revoked")]
+    ShareLinkRevoked,
     /// A registered `AssetCreateGuard` refused the create (before W4-2c, always `409 conflict`).
     #[error("asset creation refused")]
     CreateRefused(AssetCreateRefusal),
@@ -73,6 +79,8 @@ impl From<WorkspaceError> for ApiError {
             }
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
             WorkspaceError::ShareRecipientNotFound => Self::new(ErrorCode::ShareRecipientNotFound),
+            WorkspaceError::ShareLinkExpired => Self::new(ErrorCode::ShareLinkExpired),
+            WorkspaceError::ShareLinkRevoked => Self::new(ErrorCode::ShareLinkRevoked),
             WorkspaceError::CreateRefused(_) => Self::new(ErrorCode::Conflict),
             WorkspaceError::Perm(err) => Self::from(err),
             WorkspaceError::Contacts(cause) => Self::new(ErrorCode::Internal).with_cause(cause),

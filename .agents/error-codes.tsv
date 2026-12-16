@@ -53,3 +53,5 @@ recording_not_active	409	This recording is no longer running.
 workspace_storage_limit_reached	409	Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.
 asset_trashed	409	This file is in Trash. Restore it before you change it.
 share_recipient_not_found	404	No active person or group in this organization matches that. Check the email address or group and try again.
+share_link_expired	404	This share link has expired. Ask the person who sent it for a new link.
+share_link_revoked	404	This share link was revoked. Ask the person who sent it for a new link.
