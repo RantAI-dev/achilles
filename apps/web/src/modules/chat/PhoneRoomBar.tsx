@@ -12,14 +12,17 @@ interface PhoneRoomBarProps {
   actions?: React.ReactNode;
 }
 
-/** Floating controls at the top of a phone room, its thread, details and pins. No bar behind them. */
+/**
+ * Floating controls at the top of a phone room, its thread, details and pins. No bar behind them.
+ * z-20 keeps them over a message's hover bar (z-10), which a pointer can raise under the header.
+ */
 export const PhoneRoomBar: React.FC<PhoneRoomBarProps> = ({ backLabel, onBack, children, actions }) => (
   <>
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(env(safe-area-inset-top)+80px)] bg-linear-to-b from-background from-25% to-transparent"
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[calc(env(safe-area-inset-top)+80px)] bg-linear-to-b from-background from-25% to-transparent"
     />
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top)+8px)] *:pointer-events-auto">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top)+8px)] *:pointer-events-auto">
       <button
         type="button"
         aria-label={backLabel}
