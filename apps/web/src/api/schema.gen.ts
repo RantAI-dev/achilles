@@ -2079,6 +2079,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/share-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the links on one asset the caller may share, with their status and no token. */
+        get: operations["list_share_links"];
+        put?: never;
+        /** Creates a share link on an asset the caller may share. The token is in this response only. */
+        post: operations["create_share_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/share-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revokes a link: its token opens nothing from now on. A second revoke is also `204`. */
+        delete: operations["revoke_share_link"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes a link's role or expiry. Lowering the role or moving the expiry earlier revokes the
+         *     link's open tabs.
+         */
+        patch: operations["update_share_link"];
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/star": {
         parameters: {
             query?: never;
@@ -2113,6 +2152,23 @@ export interface paths {
         head?: never;
         /** Updates the org's Space creation policy. Owner or admin only. */
         patch: operations["patch_workspace_settings"];
+        trace?: never;
+    };
+    "/v1/workspace/share-links/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Opens a link by its token for a signed-in caller. The token is in the body, never in the URL. */
+        post: operations["open_share_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/workspace/spaces": {
@@ -2725,6 +2781,13 @@ export interface components {
             name: string;
             notes?: string | null;
         };
+        /** @description Request body to create a link. `audience` defaults to `members`. */
+        CreateShareLinkRequest: {
+            audience?: string | null;
+            /** @description An RFC 3339 instant, in the future and at most 365 days ahead. */
+            expiresAt?: string | null;
+            role?: string | null;
+        };
         /** @description Request body to create a Space. Values stay strings so a bad one names its field. */
         CreateSpaceRequest: {
             defaultAccess?: string | null;
@@ -2751,6 +2814,17 @@ export interface components {
             handle: string;
             memberIds?: string[] | null;
             name: string;
+        };
+        /** @description The create response: the link, and the token and the path a client opens, shown once. */
+        CreatedShareLinkResponse: {
+            audience: string;
+            createdAt: string;
+            createdBy: string;
+            expiresAt?: string | null;
+            id: string;
+            role: string;
+            token: string;
+            url: string;
         };
         /** @description A page of departments. */
         DepartmentPage: {
@@ -3288,6 +3362,21 @@ export interface components {
             parentId: string | null;
             type: string;
         };
+        /** @description Request body to open a link by its token. */
+        OpenShareLinkRequest: {
+            token?: string | null;
+        };
+        /** @description The link an open answers with. */
+        OpenedLinkResponse: {
+            expiresAt?: string | null;
+            id: string;
+            role: string;
+        };
+        /** @description The answer to an open: the asset as the caller sees it, and the link. */
+        OpenedShareLinkResponse: {
+            asset: components["schemas"]["AssetResponse"];
+            link: components["schemas"]["OpenedLinkResponse"];
+        };
         /**
          * @description A person's role in one organization, spelled as stored in `org_members.role`.
          * @enum {string}
@@ -3392,6 +3481,11 @@ export interface components {
             isApprovalRequired?: boolean | null;
             name?: string | null;
             notes?: string | null;
+        };
+        /** @description Request body to change a link. A field left out keeps its value. */
+        PatchShareLinkRequest: {
+            expiresAt?: string | null;
+            role?: string | null;
         };
         /**
          * @description Request body to patch a Space. Omitted keeps the value; explicit `null` keeps nothing
@@ -3645,6 +3739,22 @@ export interface components {
         /** @description Request body to set one Space member's role. */
         SetSpaceMemberRequest: {
             role?: string | null;
+        };
+        /** @description A page of links, newest first. */
+        ShareLinkPageResponse: {
+            data: components["schemas"]["ShareLinkResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One link as the API shows it. The token is never here. */
+        ShareLinkResponse: {
+            audience: string;
+            createdAt: string;
+            createdBy: string;
+            expiresAt?: string | null;
+            id: string;
+            role: string;
+            /** @description `live`, `expired`, `revoked` or `creator_inactive`. */
+            status: string;
         };
         /** @description The caller's standing on one Space, as the API shows it. */
         SpaceAccessResponse: {
@@ -13769,6 +13879,284 @@ export interface operations {
             };
         };
     };
+    list_share_links: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 200) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareLinkPageResponse"];
+                };
+            };
+            /** @description Invalid asset id, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may view the asset but not share it, or is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_share_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShareLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Link created; the token is shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedShareLinkResponse"];
+                };
+            };
+            /** @description Invalid role, audience or expiresAt */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not share, the role is above the caller's own, or the caller is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset already has 20 live links, or is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revoke_share_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Link id */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Link revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not share, or is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or link not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_share_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Link id */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchShareLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Link changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareLinkResponse"];
+                };
+            };
+            /** @description Invalid id, role or expiresAt */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not share, the role is above the caller's own, or the caller is a guest */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or link not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link is revoked, the cap is full, or the asset is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     star_asset: {
         parameters: {
             query?: never;
@@ -13954,6 +14342,57 @@ export interface operations {
             };
             /** @description Only org owners or admins update the policy */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    open_share_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenShareLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description The asset as the caller sees it, and the link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedShareLinkResponse"];
+                };
+            };
+            /** @description Missing token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found, revoked or expired (share_link_revoked and share_link_expired name the last two) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
