@@ -128,6 +128,8 @@ OB_MODE="$mode" OB_TMP="$tmpdir" OB_DUMPS="$dump_count" OB_SRC_CA="$src_ca" \
   OB_DST_ENDPOINT="$dst_endpoint" OB_DST_BUCKET="$(env_get ACHILLES_BACKUP_S3_BUCKET)" \
   OB_DST_REGION="$(env_get ACHILLES_BACKUP_S3_REGION)" OB_DST_KEY_ID="$(env_get ACHILLES_BACKUP_S3_ACCESS_KEY_ID)" \
   OB_DST_SECRET="$(env_get ACHILLES_BACKUP_S3_SECRET_ACCESS_KEY)" \
+  OB_MULTIPART_THRESHOLD="${ACHILLES_BACKUP_MULTIPART_THRESHOLD:-}" \
+  OB_MULTIPART_PART_SIZE="${ACHILLES_BACKUP_MULTIPART_PART_SIZE:-}" \
   python3 -I - <<'PYEOF'
 import datetime
 import hashlib
@@ -150,6 +152,32 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 TRASH_RE = re.compile(r"^trash/(\d{4}-\d{2}-\d{2})/(.+)$")
 DUMP_COPY_RE = re.compile(r"^COPY public\.(blobs|meeting_recordings) \((.*)\) FROM stdin;$")
 TMP = os.environ["OB_TMP"]
+# One PUT or CopyObject request holds at most 5 GiB (S3 and R2), so larger objects go through a
+# multipart upload or copy. Threshold and part size are env-overridable only for tests.
+SINGLE_LIMIT = 5 * 1024 ** 3
+MAX_PARTS = 10000
+MIN_PART_SIZE = 5 * 1024 ** 2
+
+
+def env_int_or_none(name):
+    try:
+        value = int(os.environ.get(name, ""))
+        return value if value > 0 else None
+    except ValueError:
+        return None
+
+
+MULTIPART_THRESHOLD = env_int_or_none("OB_MULTIPART_THRESHOLD") or SINGLE_LIMIT
+MULTIPART_PART_SIZE = env_int_or_none("OB_MULTIPART_PART_SIZE")
+
+
+def part_size_for(size):
+    if MULTIPART_PART_SIZE is not None:
+        return MULTIPART_PART_SIZE
+    # Grow the part so even a 5 TiB object fits the 10,000-part limit: ceil(size / 10000), at
+    # least S3's 5 MiB minimum, rounded up to a whole MiB.
+    needed = -(-size // MAX_PARTS)
+    return max(MIN_PART_SIZE, -(-needed // (1024 * 1024)) * (1024 * 1024))
 
 
 def log(text):
@@ -224,6 +252,10 @@ class Bucket:
             cmd.append("-I")
         elif method == "DELETE":
             cmd += ["-X", "DELETE"]
+        elif method == "POST":
+            cmd += ["-X", "POST"]
+            if upload is not None:
+                cmd += ["--data-binary", "@" + upload]
         elif upload is not None:
             cmd += ["-T", upload]
         if self.cacert:
@@ -281,24 +313,120 @@ class Bucket:
         length = headers.get("content-length", "")
         return int(length) if length.isdigit() else None
 
+    def _mp_create(self, key, extra, phase):
+        status, _, body = self.request("POST", key=key, query={"uploads": ""}, extra=extra, phase=phase)
+        if status != 200: raise Fail(phase, f"HTTP {status}")
+        with open(body, "rb") as fh:
+            match = re.search(r"<UploadId>([^<]+)</UploadId>", fh.read().decode("utf-8", "replace"))
+        if not match:
+            raise Fail(phase, "unreadable response")
+        return match.group(1)
+
+    def _mp_complete(self, key, upload_id, parts, phase):
+        listing = "".join(f"<Part><PartNumber>{n}</PartNumber><ETag>{etag}</ETag></Part>" for n, etag in parts)
+        path = os.path.join(TMP, "complete.xml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(f'<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>{listing}</CompleteMultipartUpload>')
+        status, _, body = self.request("POST", key=key, query={"uploadId": upload_id},
+                                       payload=sha256_file(path), upload=path,
+                                       extra=["Content-Type: application/xml"], phase=phase)
+        with open(body, "rb") as fh:
+            answer = fh.read()
+        if status != 200 or b"<Error>" in answer:
+            raise Fail(phase, f"HTTP {status}")
+
+    def _mp_abort(self, key, upload_id):
+        # Best effort: the part failure is the one reported; a failed abort leaves the upload
+        # to the bucket's incomplete-multipart lifecycle, not the copy.
+        try:
+            self.request("DELETE", key=key, query={"uploadId": upload_id}, phase="dst-mp-abort")
+        except Fail:
+            pass
+
     def put_file(self, key, path, content_type, content_disposition):
         extra = [f"Content-Type: {content_type}"]
         if content_disposition:
             extra.append(f"Content-Disposition: {content_disposition}")
+        size = os.path.getsize(path)
+        if size > MULTIPART_THRESHOLD:
+            self._put_multipart(key, path, size, extra)
+            return
         status, _, _ = self.request("PUT", key=key, payload=sha256_file(path), upload=path,
                                     extra=extra, phase="dst-put")
         if status not in (200, 201, 204):
             raise Fail("dst-put", f"HTTP {status}")
 
-    def copy_within(self, src_key, dst_key):
+    def _put_multipart(self, key, path, size, extra):
+        part_size = part_size_for(size)
+        upload_id = self._mp_create(key, extra, "dst-mp-create")
+        parts = []
+        part_path = os.path.join(TMP, "part.bin")
+        try:
+            number, offset = 0, 0
+            with open(path, "rb") as fh:
+                while offset < size:
+                    number += 1
+                    length = min(part_size, size - offset)
+                    with open(part_path, "wb") as out:
+                        out.write(fh.read(length))
+                    status, headers, _ = self.request(
+                        "PUT", key=key, query={"partNumber": str(number), "uploadId": upload_id},
+                        payload=sha256_file(part_path), upload=part_path, phase="dst-mp-part")
+                    if status != 200:
+                        raise Fail("dst-mp-part", f"HTTP {status}")
+                    etag = headers.get("etag", "")
+                    if not etag: raise Fail("dst-mp-part", "missing ETag")
+                    parts.append((number, etag))
+                    offset += length
+            self._mp_complete(key, upload_id, parts, "dst-mp-complete")
+        except Fail:
+            self._mp_abort(key, upload_id)
+            raise
+
+    def copy_source(self, src_key):
+        return "/" + urllib.parse.quote(self.bucket, safe="") + "/" + urllib.parse.quote(src_key, safe="/")
+
+    def copy_within(self, src_key, dst_key, size=None):
         """Server-side copy inside this bucket: the bytes never pass through the VM."""
-        source = "/" + urllib.parse.quote(self.bucket, safe="") + "/" + urllib.parse.quote(src_key, safe="/")
+        if size is None:
+            size = self.head_size(src_key)
+        if size is not None and size > MULTIPART_THRESHOLD:
+            self._copy_multipart(src_key, dst_key, size)
+            return
         status, _, body = self.request("PUT", key=dst_key, upload=self.empty,
-                                       extra=[f"x-amz-copy-source: {source}"], phase="copy")
+                                       extra=[f"x-amz-copy-source: {self.copy_source(src_key)}"], phase="copy")
         with open(body, "rb") as fh:
             answer = fh.read()
         if status != 200 or b"<Error>" in answer:
             raise Fail("copy", f"HTTP {status}")
+
+    def _copy_multipart(self, src_key, dst_key, size):
+        source = self.copy_source(src_key)
+        upload_id = self._mp_create(dst_key, ["x-amz-metadata-directive: COPY"], "copy-mp-create")
+        parts = []
+        try:
+            part_size = part_size_for(size)
+            number, offset = 0, 0
+            while offset < size:
+                number += 1
+                end = min(offset + part_size, size) - 1
+                status, _, body = self.request(
+                    "PUT", key=dst_key, query={"partNumber": str(number), "uploadId": upload_id},
+                    upload=self.empty, phase="copy-part",
+                    extra=[f"x-amz-copy-source: {source}",
+                           f"x-amz-copy-source-range: bytes={offset}-{end}"])
+                with open(body, "rb") as fh:
+                    answer = fh.read()
+                if status != 200 or b"<Error>" in answer:
+                    raise Fail("copy-part", f"HTTP {status}")
+                match = re.search(r"<ETag>([^<]+)</ETag>", answer.decode("utf-8", "replace"))
+                if not match: raise Fail("copy-part", "unreadable response")
+                parts.append((number, match.group(1)))
+                offset = end + 1
+            self._mp_complete(dst_key, upload_id, parts, "copy-mp-complete")
+        except Fail:
+            self._mp_abort(dst_key, upload_id)
+            raise
 
     def delete(self, key, phase):
         status, _, _ = self.request("DELETE", key=key, phase=phase)
@@ -314,11 +442,11 @@ def prefix_of(key):
     return next((p for p in PREFIXES if key.startswith(p)), "")
 
 
-def copy_one(src, dst, key, size, replacing, spool):
+def copy_one(src, dst, key, size, old_size, spool):
     """Copies one object. A replaced object's old version goes to trash first. Returns True if trashed."""
     trashed = False
-    if replacing:
-        dst.copy_within(key, trash_key(key))
+    if old_size is not None:
+        dst.copy_within(key, trash_key(key), old_size)
         trashed = True
     if shutil.disk_usage(TMP).free < size:
         raise Fail("spool", "not enough free space in the spool directory")
@@ -367,7 +495,7 @@ def run_copy(src, dst):
             counts["skipped"] += 1
             continue
         try:
-            if copy_one(src, dst, key, size, key in dst_keys, spool):
+            if copy_one(src, dst, key, size, dst_keys.get(key), spool):
                 counts["trashed"] += 1
             counts["copied"] += 1
         except Fail as exc:
@@ -378,7 +506,7 @@ def run_copy(src, dst):
         if key in src_keys or prefix_of(key) in blocked:
             continue
         try:
-            dst.copy_within(key, trash_key(key))
+            dst.copy_within(key, trash_key(key), dst_keys[key])
             dst.delete(key, "dst-delete")
             counts["trashed"] += 1
         except Fail as exc:
