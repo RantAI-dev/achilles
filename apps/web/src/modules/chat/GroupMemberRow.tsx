@@ -12,16 +12,18 @@ interface GroupMemberRowProps {
   displayName: string;
   profile: UserProfile;
   isSelf: boolean;
+  showPresence: boolean;
   actions: GroupMemberAction[];
   onAction: (action: GroupMemberAction) => void;
 }
 
-/** One roster line in Group info: avatar, name, role and status badges, and the member menu. */
+/** One roster line in Details: avatar, name, role and status badges, and the member menu. */
 export const GroupMemberRow: React.FC<GroupMemberRowProps> = ({
   member,
   displayName,
   profile,
   isSelf,
+  showPresence,
   actions,
   onAction,
 }) => {
@@ -29,7 +31,7 @@ export const GroupMemberRow: React.FC<GroupMemberRowProps> = ({
     <li className="flex items-center gap-2.5 rounded-[9px] px-2 py-1.5 hover:bg-muted">
       <UserAvatar
         user={profile}
-        showPresence
+        showPresence={showPresence}
         className="[&>div:first-child]:h-8 [&>div:first-child]:w-8"
       />
       <div className="min-w-0 flex-1">

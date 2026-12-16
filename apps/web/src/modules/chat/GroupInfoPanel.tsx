@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowLeft, UserPlus, X } from 'lucide-react';
 import type { Conversation, Member, Message } from '../../api/clients/chat';
+import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
@@ -79,6 +80,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const callerIsGuest = caller?.isGuest ?? isGuest;
   // Adding members is a write the archived room refuses; removal and role changes stay allowed.
   const archived = useRoomArchived();
+  // Presence is a feature the org can switch off; then no dot shows anywhere in Details.
+  const showPresence = useAccess().canAccess('presence');
   // W2-13: the history setting is a channel's; owners and admins change it while the room is live.
   const canEditHistory = !archived && (caller?.role === 'owner' || caller?.role === 'admin');
   const actionsFor = (member: Member): GroupMemberAction[] => {
@@ -167,7 +170,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
         <div>
           <div className="flex items-center gap-3">
             {peer ? (
-              <UserAvatar user={peer} size="md" showPresence />
+              <UserAvatar user={peer} size="md" showPresence={showPresence} />
             ) : (
               <GroupAvatar name={groupName} id={conversation.id} size="md" />
             )}
@@ -207,6 +210,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     displayName={displayName}
                     profile={profile}
                     isSelf={member.userId === currentUserId}
+                    showPresence={showPresence}
                     actions={actionsFor(member)}
                     onAction={(action) => handleAction(member, action)}
                   />
