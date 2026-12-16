@@ -20,7 +20,7 @@ interface Job {
   take: VoiceTake;
   deps: DraftUploadDeps;
   send: (blobId: string) => Promise<unknown>;
-  /** The main timeline keeps a failed message with its own Retry; a thread does not. */
+  /** Keep a failed message here with Try again: true in a thread, whose timeline has no Retry of its own. */
   keepFailed: boolean;
   /**
    * Called when the outbox keeps a failed message: the room must not offer a second Retry for the
