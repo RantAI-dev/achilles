@@ -20,7 +20,7 @@ import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvide
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
 import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import { buildConsentPrompt, createLivekitRunTracker, evaluateConnectedRecording } from '../state/recordingConsentFlow';
-import { resetRecordingConsent } from '../state/recordingState';
+import { hasRecordingConsent, resetRecordingConsent } from '../state/recordingState';
 import {
   HOST_ID, MEETING_ID, T1, T2, USER_ID, createHarness, makeActiveRec, makeMeeting, wsRec,
 } from './recordingConsentHarness';
@@ -825,7 +825,7 @@ describe('recording consent state machine', () => {
     h8.stop();
   });
 
-  it('live_start prompt closes when the recording fails, once LiveKit stops reporting it', async () => {
+  it('live_start prompt closes when the recording fails', async () => {
     const user = userEvent.setup();
     const guest = createHarness({ meeting: makeMeeting(), currentUserId: USER_ID });
     await guest.openSocket();
@@ -850,7 +850,7 @@ describe('recording consent state machine', () => {
     guest.stop();
   });
 
-  it('live_start prompt closes when the host stops the recording, once LiveKit stops reporting it', async () => {
+  it('live_start prompt closes when the host stops the recording', async () => {
     const user = userEvent.setup();
     const guest = createHarness({ meeting: makeMeeting(), currentUserId: USER_ID });
     await guest.openSocket();
@@ -873,6 +873,86 @@ describe('recording consent state machine', () => {
       guest.getLastSession()!.emitPatch({ isRecording: false });
     });
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+    guest.stop();
+  });
+
+  it('live_start prompt closes on the server terminal state even while LiveKit still reports isRecording', async () => {
+    const user = userEvent.setup();
+    const guest = createHarness({ meeting: makeMeeting(), currentUserId: USER_ID });
+    await guest.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+
+    await act(async () => {
+      guest.getLastSession()!.emitPatch({ isRecording: true });
+    });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start'));
+
+    await guest.receiveWs(wsRec('ev-lag-start', 'rec-lag-1', 'recording', T2));
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-lag-1'));
+    // LiveKit keeps isRecording true after the server reports the end, until the egress file is written.
+    await guest.receiveWs(wsRec('ev-lag-end', 'rec-lag-1', 'processing', '2026-12-14T10:03:00.000Z', {
+      endedAt: '2026-12-14T10:03:00.000Z',
+      endReason: 'host_stopped',
+    }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+    expect(guest.getLastSession()!.getSnapshot().isRecording).toBe(true);
+    guest.stop();
+  });
+
+  it('after a recording ends while LiveKit still reports it, a new recording opens its own live_start prompt', async () => {
+    const user = userEvent.setup();
+    const guest = createHarness({ meeting: makeMeeting(), currentUserId: USER_ID });
+    await guest.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+
+    await act(async () => {
+      guest.getLastSession()!.emitPatch({ isRecording: true });
+    });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start'));
+
+    await guest.receiveWs(wsRec('ev-next-start', 'rec-next-1', 'recording', T2));
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-next-1'));
+    await guest.receiveWs(wsRec('ev-next-end', 'rec-next-1', 'processing', '2026-12-14T10:03:00.000Z', {
+      endedAt: '2026-12-14T10:03:00.000Z',
+      endReason: 'host_stopped',
+    }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+
+    await guest.receiveWs(wsRec('ev-next-2', 'rec-next-2', 'starting', '2026-12-14T10:04:00.000Z', {
+      startedAt: '2026-12-14T10:04:00.000Z',
+    }));
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-next-2'));
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start');
+    guest.stop();
+  });
+
+  it('live_start prompt moves to a newer live recording, and Stay consents to that recording', async () => {
+    const user = userEvent.setup();
+    const guest = createHarness({ meeting: makeMeeting(), currentUserId: USER_ID });
+    await guest.openSocket();
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('connected'));
+
+    await act(async () => {
+      guest.getLastSession()!.emitPatch({ isRecording: true });
+    });
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start'));
+
+    await guest.receiveWs(wsRec('ev-adopt-a', 'rec-adopt-a', 'recording', T2));
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-adopt-a'));
+    // rec-adopt-a is still open in LiveKit's view; rec-adopt-b starts before the flag drops.
+    await guest.receiveWs(wsRec('ev-adopt-b', 'rec-adopt-b', 'recording', '2026-12-14T10:04:00.000Z', {
+      startedAt: '2026-12-14T10:04:00.000Z',
+    }));
+    await waitFor(() => expect(screen.getByTestId('prompt-id').textContent).toBe('rec-adopt-b'));
+    expect(screen.getByTestId('prompt-reason').textContent).toBe('live_start');
+
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
+    expect(hasRecordingConsent('rec-adopt-b')).toBe(true);
+    expect(hasRecordingConsent('rec-adopt-a')).toBe(false);
     guest.stop();
   });
 
