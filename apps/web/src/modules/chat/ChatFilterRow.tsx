@@ -57,6 +57,8 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
   ];
   const activeKey = activeFolder ? `folder:${activeFolder.id}` : `filter:${filter}`;
   const chipKeys = chips.map((c) => c.key).join('|');
+  // A rename changes a chip's width without changing its key, so the names re-run the fit too.
+  const chipNames = folders.map((f) => f.name).join('\n');
 
   // Fits chips against a hidden copy of the whole line, again whenever the sidebar's width changes.
   useLayoutEffect(() => {
@@ -75,7 +77,7 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
     const observer = new ResizeObserver(fit);
     observer.observe(row);
     return () => observer.disconnect();
-  }, [chipKeys, activeKey]);
+  }, [chipKeys, chipNames, activeKey]);
 
   // Until the first measure every chip shows; the layout effect corrects it before paint.
   const visible = shownKeys ? chips.filter((c) => shownKeys.has(c.key)) : chips;
@@ -90,6 +92,7 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
         <button
           key={chip.key}
           type="button"
+          data-chip-key={live ? chip.key : undefined}
           aria-pressed={live ? on : undefined}
           onClick={live ? () => onFilter(chip.filter.value) : undefined}
           className={cn(CHIP_CLASS, on ? CHIP_ON : CHIP_OFF)}
@@ -103,6 +106,7 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
       <span key={chip.key} className={cn('inline-flex min-w-0 shrink-0 rounded-lg transition-colors duration-150', on && 'bg-muted')}>
         <button
           type="button"
+          data-chip-key={live ? chip.key : undefined}
           aria-pressed={live ? on : undefined}
           onClick={live ? () => onFolder(folder.id) : undefined}
           className={cn(CHIP_CLASS, 'min-w-0 max-w-32 truncate', on ? 'pr-1 text-foreground max-md:pr-1' : CHIP_OFF)}
@@ -147,7 +151,7 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
         {visible.map((chip) => renderChip(chip, true))}
         {hidden.length === 0 ? (
           <Tooltip content="New folder">
-            <button type="button" aria-label="New folder" onClick={onNewFolder} className={cn(CHIP_CLASS, CHIP_OFF, ICON_CHIP)}>
+            <button type="button" data-chip-end aria-label="New folder" onClick={onNewFolder} className={cn(CHIP_CLASS, CHIP_OFF, ICON_CHIP)}>
               <Plus className="h-4 w-4" />
             </button>
           </Tooltip>
@@ -155,7 +159,8 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
           <MenuRoot>
             <Tooltip content="More">
               <MenuTrigger
-                aria-label={`${hidden.length} more`}
+                data-chip-end
+                aria-label={moreLabel(hiddenFilters.length, hiddenFolders.length)}
                 className={cn(CHIP_CLASS, CHIP_OFF, ICON_CHIP, 'data-[popup-open]:bg-muted data-[popup-open]:text-foreground')}
               >
                 <ChevronDown className="h-4 w-4" />
@@ -187,6 +192,20 @@ export const ChatFilterRow: React.FC<ChatFilterRowProps> = ({
     </div>
   );
 };
+
+/** Names what the More menu holds, for a screen reader: "More: 2 filters and 1 folder". */
+export function moreLabel(filters: number, folders: number): string {
+  const part = (n: number, one: string) => (n === 0 ? '' : `${n} ${n === 1 ? one : `${one}s`}`);
+  const parts = [part(filters, 'filter'), part(folders, 'folder')].filter(Boolean);
+  return `More: ${parts.join(' and ')}`;
+}
+
+/** The control focus should land on after a folder dialog closes: `key`'s chip, else the line's end. */
+export function chipFocusTarget(root: HTMLElement | null, key: string | null): HTMLElement | null {
+  if (!root) return null;
+  const chip = key ? root.querySelector<HTMLElement>(`[data-chip-key="${CSS.escape(key)}"]`) : null;
+  return chip ?? root.querySelector<HTMLElement>('[data-chip-end]');
+}
 
 /**
  * Which chips fit on the line, by index. `widths` lists every chip, then + and More. With every
