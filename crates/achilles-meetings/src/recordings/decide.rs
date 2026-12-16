@@ -43,6 +43,9 @@ pub(crate) enum StatusAction {
         reason: RecordingEndReason,
         rule: ReasonRule,
     },
+    /// The bound job failed before the recording became active. The comparing pass retries the
+    /// start once, or fails the row with `start_failed` when the retry already ran.
+    StartFailed,
 }
 
 /// Pure decision produced by [`decide`] for one locked recording row.
@@ -509,6 +512,7 @@ mod tests {
             started_by: None,
             started_at_ms: BASE_MS,
             stop_requested_at_ms,
+            start_retry_started_at_ms: None,
             recorder_left_at_ms: None,
             ended_at_ms: matches!(
                 status,
@@ -1421,6 +1425,121 @@ mod tests {
                     has_recorder: None,
                 },
             ),
+            Action {
+                bind_egress_id: None,
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::ToStopping {
+                    reason: RecordingEndReason::StartTimeout,
+                },
+                stop_egress_id: Some("EG_row".to_owned()),
+            }
+        );
+    }
+
+    /// A starting row whose retry was already issued at `retry_at_ms`.
+    fn retried_row(retry_at_ms: i64) -> RecordingRow {
+        let mut row = base_row(RecordingStatus::Starting);
+        row.start_retry_started_at_ms = Some(retry_at_ms);
+        row
+    }
+
+    #[test]
+    fn starting_row_whose_first_job_failed_asks_for_a_start_retry() {
+        let row = base_row(RecordingStatus::Starting);
+        let obs = Observation {
+            observed_at_ms: BASE_MS + 20_000,
+            room_jobs: Some(vec![job(
+                "EG_row",
+                EgressStatus::Failed,
+                Some(storage_key()),
+            )]),
+            has_recorder: Some(false),
+        };
+        assert_eq!(
+            decide(&row, true, &obs),
+            Action {
+                bind_egress_id: None,
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::StartFailed,
+                stop_egress_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn starting_row_with_unbound_failed_job_waits_for_the_host_to_bind_it() {
+        let mut row = base_row(RecordingStatus::Starting);
+        row.egress_id = None;
+        let obs = Observation {
+            observed_at_ms: BASE_MS + 20_000,
+            room_jobs: Some(vec![job(
+                "EG_row",
+                EgressStatus::Failed,
+                Some(storage_key()),
+            )]),
+            has_recorder: Some(false),
+        };
+        assert_eq!(decide(&row, true, &obs), Action::noop());
+    }
+
+    #[test]
+    fn recording_row_whose_job_fails_still_ends_as_egress_lost() {
+        let row = base_row(RecordingStatus::Recording);
+        let failed = job("EG_row", EgressStatus::Failed, Some(storage_key()));
+        let obs = Observation {
+            observed_at_ms: BASE_MS + 20_000,
+            room_jobs: Some(vec![failed.clone()]),
+            has_recorder: Some(false),
+        };
+        assert_eq!(
+            decide(&row, true, &obs),
+            Action {
+                bind_egress_id: None,
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::ApplyJob(failed),
+                stop_egress_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn start_timeout_counts_from_the_retry_not_the_first_start() {
+        // 45 s after the recording began but 25 s after its retry: still within the 30 s start.
+        let row = retried_row(BASE_MS + 20_000);
+        let obs = Observation {
+            observed_at_ms: BASE_MS + 45_000,
+            room_jobs: Some(vec![job(
+                "EG_row",
+                EgressStatus::Starting,
+                Some(storage_key()),
+            )]),
+            has_recorder: Some(false),
+        };
+        assert_eq!(
+            decide(&row, true, &obs),
+            Action {
+                bind_egress_id: None,
+                recorder_left: RecorderLeftAction::Keep,
+                status: StatusAction::None,
+                stop_egress_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn start_timeout_still_applies_thirty_seconds_after_the_retry() {
+        let row = retried_row(BASE_MS + 20_000);
+        let obs = Observation {
+            observed_at_ms: BASE_MS + 51_000,
+            room_jobs: Some(vec![job(
+                "EG_row",
+                EgressStatus::Starting,
+                Some(storage_key()),
+            )]),
+            has_recorder: Some(false),
+        };
+        assert_eq!(
+            decide(&row, true, &obs),
             Action {
                 bind_egress_id: None,
                 recorder_left: RecorderLeftAction::Keep,

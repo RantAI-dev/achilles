@@ -394,6 +394,8 @@ async fn apply_active_decision(
                 applied.wake_outbox = true;
             }
         }
+        // Placeholder until the retry lands in the next commit.
+        StatusAction::StartFailed => {}
     }
 
     tx.commit().await?;
