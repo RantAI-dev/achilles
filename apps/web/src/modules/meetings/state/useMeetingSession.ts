@@ -571,6 +571,7 @@ export function useMeetingSession(
       tracker: consentRef.current.runTracker,
       openPrompt: consentRef.current.prompt,
       detailFetched: getDetailFetched(meeting, sessionEpoch),
+      livekitRose: { atMs: consentRef.current.runTracker.roseAtMs, seq: consentRef.current.runTracker.roseSeq },
     });
     consentRef.current.livekitToken = nextLivekitToken;
     if (nextPrompt !== consentRef.current.prompt) {

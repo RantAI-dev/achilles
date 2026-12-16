@@ -234,14 +234,16 @@ export function evaluateConnectedRecording(params: {
   tracker: LivekitRunTracker;
   openPrompt: RecordingConsentPrompt | null;
   detailFetched?: { atMs?: number | null; seq?: number | null } | null;
+  livekitRose?: { atMs?: number | null; seq?: number | null } | null;
 }): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
-  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched } = params;
-  const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording, null, detailFetched);
+  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, livekitRose } = params;
+  const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording, null, detailFetched, livekitRose);
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
   // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes
   // even while LiveKit still reports isRecording. LiveKit-only activity right after that is the same recording, so it
-  // opens nothing; a different recording opens its own prompt below.
+  // opens nothing; a different recording opens its own prompt below. The rise stamp makes a terminal state received
+  // after LiveKit rose end the LiveKit fallback too, so a prompt with no id closes and nothing reopens it.
   const promptRecordingId = openPrompt?.reason === 'live_start' ? openPrompt.recordingId : null;
   const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
   if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
