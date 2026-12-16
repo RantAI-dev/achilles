@@ -102,6 +102,8 @@ services:
       ACHILLES_LIVEKIT_API_KEY: ${ACHILLES_LIVEKIT_API_KEY:-}
       ACHILLES_LIVEKIT_API_SECRET: ${ACHILLES_LIVEKIT_API_SECRET:-}
       ACHILLES_LIVEKIT_EGRESS_ENABLED: ${ACHILLES_LIVEKIT_EGRESS_ENABLED:-false}
+      # The page Egress loads for a recording, served by the web container on the achilles network.
+      ACHILLES_RECORDING_TEMPLATE_URL: ${ACHILLES_RECORDING_TEMPLATE_URL:-http://web:8080/recording-template.html}
       ACHILLES_RECORDING_ORG_QUOTA_BYTES: ${ACHILLES_RECORDING_ORG_QUOTA_BYTES:-}
       # Empty means the server default (25 MiB; the server treats an empty value as unset).
       # staging.env can raise it (50 MiB) until multipart uploads ship (W4-12m).
