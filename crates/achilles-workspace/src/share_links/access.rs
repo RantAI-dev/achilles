@@ -53,7 +53,7 @@ pub async fn link_access(
         .await?
         .ok_or(WorkspaceError::NotFound)?;
     let access = admit(conn, ctx, &link).await?;
-    record_use(conn, link.id, ctx.caller.user_id).await?;
+    record_use(conn, ctx.caller.org_id, link.id, ctx.caller.user_id).await?;
     Ok(access)
 }
 
@@ -67,7 +67,7 @@ pub async fn link_access_by_id(
     let link = read::by_id_shared(conn, ctx.caller.org_id, link_id)
         .await?
         .ok_or(WorkspaceError::NotFound)?;
-    if !read::has_use(conn, link.id, ctx.caller.user_id).await? {
+    if !read::has_use(conn, ctx.caller.org_id, link.id, ctx.caller.user_id).await? {
         return Err(WorkspaceError::NotFound);
     }
     admit(conn, ctx, &link).await
@@ -112,18 +112,21 @@ async fn admit(
 }
 
 /// Records the first open and moves `last_used_at` on every later one, in the open's transaction.
+/// `org_id` is the link's org, which the caller shares with the link.
 async fn record_use(
     conn: &mut PgConnection,
+    org_id: Uuid,
     link_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), WorkspaceError> {
     sqlx::query(
         "INSERT INTO workspace_share_link_uses \
-         (link_id, user_id, first_used_at, last_used_at, created_at, updated_at) \
-         VALUES ($1, $2, now(), now(), now(), now()) \
+         (org_id, link_id, user_id, first_used_at, last_used_at, created_at, updated_at) \
+         VALUES ($1, $2, $3, now(), now(), now(), now()) \
          ON CONFLICT (link_id, user_id) \
          DO UPDATE SET last_used_at = now(), updated_at = now()",
     )
+    .bind(org_id)
     .bind(link_id)
     .bind(user_id)
     .execute(&mut *conn)

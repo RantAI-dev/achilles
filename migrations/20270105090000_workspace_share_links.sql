@@ -37,14 +37,19 @@ CREATE INDEX idx_workspace_share_links_live
     WHERE revoked_at IS NULL;
 
 -- Who opened a link. The first open inserts the row; a later open moves last_used_at. The
--- share_link.revoked aggregate handler delivers to exactly these users.
+-- share_link.revoked aggregate handler delivers to exactly these users. org_id is the link's org:
+-- the composite key below makes a use row of another org's link impossible, and every reader
+-- filters on it too.
 CREATE TABLE workspace_share_link_uses (
-    link_id uuid NOT NULL REFERENCES workspace_share_links (id) ON DELETE CASCADE,
+    org_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    link_id uuid NOT NULL,
     user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     first_used_at timestamptz NOT NULL DEFAULT now(),
     last_used_at timestamptz NOT NULL DEFAULT now(),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT pk_workspace_share_link_uses PRIMARY KEY (link_id, user_id),
+    CONSTRAINT fk_workspace_share_link_uses_link FOREIGN KEY (org_id, link_id)
+        REFERENCES workspace_share_links (org_id, id) ON DELETE CASCADE,
     CONSTRAINT ck_workspace_share_link_uses_order CHECK (last_used_at >= first_used_at)
 );

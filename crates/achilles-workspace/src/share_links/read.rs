@@ -186,15 +186,18 @@ pub(super) async fn by_id(
     row.map(stored).transpose()
 }
 
-/// Whether `user_id` opened `link_id` before: the use row that a later open by id needs.
+/// Whether `user_id` opened `link_id` in `org_id` before: the use row that a later open by id needs.
 pub(super) async fn has_use(
     conn: &mut PgConnection,
+    org_id: Uuid,
     link_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, WorkspaceError> {
     let found: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM workspace_share_link_uses WHERE link_id = $1 AND user_id = $2)",
+        "SELECT EXISTS (SELECT 1 FROM workspace_share_link_uses \
+         WHERE org_id = $1 AND link_id = $2 AND user_id = $3)",
     )
+    .bind(org_id)
     .bind(link_id)
     .bind(user_id)
     .fetch_one(&mut *conn)
