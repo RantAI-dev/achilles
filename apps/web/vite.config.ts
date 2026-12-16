@@ -80,6 +80,12 @@ function demoBoundary(includeDemo: boolean): Plugin {
         },
         output: {
           manualChunks(id) {
+            // Own chunks for Vite's preload runtime and the LiveKit loader, so the recording template
+            // page does not preload whichever large shared chunk Rollup would put them in (mermaid).
+            if (id.includes('vite/preload-helper') || id.includes('vite/modulepreload-polyfill')) {
+              return 'vite-runtime';
+            }
+            if (id.includes('/src/api/media/')) return 'media';
             if (!id.includes('node_modules')) return;
             if (
               id.includes('/node_modules/react/') ||
