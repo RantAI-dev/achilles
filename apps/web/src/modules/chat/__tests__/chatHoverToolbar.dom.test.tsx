@@ -29,18 +29,26 @@ describe('W2-21 item 8: hover toolbar placement', () => {
 
   it('an own bubble gets the bar to its left, aligned with the top edge, and never above the bubble', () => {
     const classes = toolbarClasses('Reply in thread', true);
-    expect(classes).toContain('lg:right-full');
-    expect(classes).toContain('lg:top-0');
+    expect(classes).toContain('lg:@min-[720px]/timeline:right-full');
+    expect(classes).toContain('lg:@min-[720px]/timeline:top-0');
     expect(classes).not.toContain('bottom-full');
     expect(classes).not.toContain('-top-3');
   });
 
   it('another bubble gets the bar to its right, aligned with the top edge, and never above the bubble', () => {
     const classes = toolbarClasses('Reply in thread', false);
-    expect(classes).toContain('lg:left-full');
-    expect(classes).toContain('lg:top-0');
+    expect(classes).toContain('lg:@min-[720px]/timeline:left-full');
+    expect(classes).toContain('lg:@min-[720px]/timeline:top-0');
     expect(classes).not.toContain('bottom-full');
     expect(classes).not.toContain('-top-3');
+  });
+
+  it('keeps the bar in the bubble and the bubble wide when the timeline is narrow', () => {
+    const classes = toolbarClasses('Reply in thread', false);
+    // The corner placement is the default; the side placement needs a wide timeline.
+    expect(classes).toContain('top-1');
+    expect(classes).toContain('right-1');
+    expect(classes).not.toContain('lg:left-full');
   });
 
   it("below lg the bar sits in the bubble's own top-right corner for both sides, never above the bubble", () => {

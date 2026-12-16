@@ -220,7 +220,8 @@ export const MessageList: React.FC<MessageListProps> = ({
             <ChatNotice mood="happy" title="No messages yet" description="Say hello to start the conversation." />
           </div>
         ) : (
-          <div className="mx-auto mt-auto w-full max-w-[860px] space-y-[18px]">
+          <div className="@container/timeline mx-auto mt-auto w-full max-w-[860px] space-y-[18px]">
+            {/* A container, so a bubble and its hover bar size to the room, not the window. */}
             {daySections.map((section) => (
               <div key={section.dayKey} className="space-y-[18px]">
                 <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />

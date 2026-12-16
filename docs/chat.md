@@ -1268,11 +1268,13 @@ The main timeline and the thread panel share `useTimelineScroll` (`apps/web/src/
 
 ### Hover bar
 
-From `lg` (1024 px) the hover bar sits beside the hovered bubble, in the row's empty space: to its left for
-the person's own messages, to its right for others, aligned with the bubble's top edge. It overlaps no bubble.
-From `lg` a bubble is at most its usual width (560 px, 520 px for the person's own) and never wider than the
-row minus the bar's room (`--toolbar-room`, 11.5 rem), so a long message still leaves the bar inside the
-timeline, with a side panel open too. Below `lg` the bar sits in the hovered bubble's own top-right corner.
+From `lg` (1024 px), in a timeline at least 720 px wide (a `@container/timeline` query, so it follows the
+room and not the window), the hover bar sits beside the hovered bubble, in the row's empty space: to its left
+for the person's own messages, to its right for others, aligned with the bubble's top edge. It overlaps no
+bubble. There a bubble is at most its usual width (560 px, 520 px for the person's own) and never wider than
+the row minus the bar's room (`--toolbar-room`, 11.5 rem), so a long message still leaves the bar inside the
+timeline. In a narrower timeline (a laptop with Details open) or below `lg`, the bar sits in the hovered
+bubble's own top-right corner and the bubble keeps its 85% width instead of shrinking for the bar.
 It is shown only on hover-capable devices.
 
 ### Toasts
