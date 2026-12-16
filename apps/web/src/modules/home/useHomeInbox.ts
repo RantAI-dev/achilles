@@ -58,6 +58,11 @@ const initialsOf = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
+/** What a chat row says: the text, else the attachment wording (a voice message by its length). */
+export function inboxBody(m: { body: string; attachmentPreview: string | null }): string {
+  return m.body.trim() || readablePreview(m.attachmentPreview || 'Sent an attachment');
+}
+
 /**
  * Recent direct messages and @mentions from the chat list, and inbox mail from the mail store,
  * read and unread, newest first. Approvals are not included; the Inbox card puts them on top.
@@ -76,7 +81,7 @@ export function useHomeInbox(): InboxItem[] {
       const m = c.lastMessage;
       if (!m || c.archivedAt || m.senderId === currentUser.id) continue;
       const isDm = c.kind !== 'channel';
-      const body = m.body.trim() || readablePreview(m.attachmentPreview || 'Sent an attachment');
+      const body = inboxBody(m);
       const mentioned = !isDm && mentionsName(m.body, first);
       if (!isDm && !mentioned) continue;
       const at = Date.parse(m.createdAt);

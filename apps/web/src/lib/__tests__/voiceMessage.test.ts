@@ -17,6 +17,7 @@ describe('voice message names', () => {
   it('reads the server wording as people say it', () => {
     expect(readablePreview('Sent a file: Voice message 0.14.m4a')).toBe('Voice message · 0:14');
     expect(readablePreview('In thread: You: Sent a file: Voice message 12.03.webm')).toBe('In thread: You: Voice message · 12:03');
+    expect(readablePreview('He said Sent a file: Voice message 0.14.m4a')).toBe('He said Sent a file: Voice message 0.14.m4a');
     expect(readablePreview('Sent a file: plan.pdf')).toBe('Sent a file: plan.pdf');
   });
 });

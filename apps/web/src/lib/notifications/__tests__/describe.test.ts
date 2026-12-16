@@ -37,6 +37,12 @@ describe('describeNotification', () => {
     });
   });
 
+  it('words a voice message by its length', () => {
+    expect(
+      describeNotification(makeNotification({ preview: 'Sent a file: Voice message 0.14.m4a' }), ALICE).body
+    ).toBe('Voice message · 0:14');
+  });
+
   it('describes chat_mention, chat_buzz, and unknown kinds generically', () => {
     expect(
       describeNotification(makeNotification({ kind: 'chat_mention' }), ALICE).title

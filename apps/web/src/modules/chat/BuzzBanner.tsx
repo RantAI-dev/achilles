@@ -11,6 +11,8 @@ export interface BuzzBannerProps {
   onView: (messageId: string) => void;
   onAcknowledge: (messageId: string) => void | Promise<unknown>;
   acknowledgingIds?: ReadonlySet<string>;
+  /** Words an attachment-only message ("Sent a file: ..."): the server's buzz preview is empty for it. */
+  attachmentPreviewOf?: (messageId: string) => string | null;
 }
 
 /**
@@ -23,6 +25,7 @@ export const BuzzBanner: React.FC<BuzzBannerProps> = ({
   onView,
   onAcknowledge,
   acknowledgingIds,
+  attachmentPreviewOf,
 }) => {
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [expanded, setExpanded] = useState(false);
@@ -36,7 +39,9 @@ export const BuzzBanner: React.FC<BuzzBannerProps> = ({
     <div className="max-h-40 overflow-y-auto divide-y divide-amber-500/20">
       {pending.map((item) => {
         const senderName = nameOf(item.senderId);
-        const preview = readablePreview(item.preview?.trim() || 'Urgent message');
+        const preview = readablePreview(
+          item.preview?.trim() || attachmentPreviewOf?.(item.messageId) || 'Urgent message'
+        );
         const isAcking = acknowledgingIds?.has(item.messageId) ?? false;
 
         return (
