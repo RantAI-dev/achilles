@@ -5,6 +5,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER_PY="${SCRIPT_DIR}/lib/measure_recording.py"
+# shellcheck source=staging/bin/lib.sh
+. "${SCRIPT_DIR}/staging/bin/lib.sh"
 
 IMG_POSTGRES="pgvector/pgvector:pg16"
 IMG_SEAWEEDFS="chrislusf/seaweedfs:3.97"
@@ -211,6 +213,8 @@ fi
 
 load_env_file() {
   local file="$1" line key val
+  # Every line of the file may hold a secret, so the loop runs with xtrace off (lib.sh).
+  stg_xtrace_off
   [ -r "$file" ] || die "cannot read --env-file: $file"
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
@@ -227,13 +231,16 @@ load_env_file() {
         export "${key}=${val}" ;;
     esac
   done <"$file"
+  stg_xtrace_restore
 }
 
 # The region is resolved after the env file, so ACHILLES_S3_REGION there is not shadowed.
 [ -n "$ENV_FILE" ] && load_env_file "$ENV_FILE"
 S3_REGION="${S3_REGION:-${ACHILLES_S3_REGION:-us-east-1}}"
+stg_xtrace_off
 EGRESS_S3_AK="${ACHILLES_EGRESS_S3_ACCESS_KEY_ID:-}"
 EGRESS_S3_SK="${ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY:-}"
+stg_xtrace_restore
 # Target mode always omits the S3 override unless --egress-s3-endpoint was given explicitly:
 # staging egress.yaml already has the scoped key and internal endpoint, while the public
 # --s3-endpoint (Caddy, self-signed) would break Egress uploads.
@@ -305,6 +312,8 @@ fi
 # shellcheck source=lib/measure_recording_stack.sh
 . "${SCRIPT_DIR}/lib/measure_recording_stack.sh"
 
+# The credentials below are read and checked with xtrace off, so bash -x prints none of them.
+stg_xtrace_off
 if [ "$MODE" = "target" ]; then
   LIVEKIT_API_KEY="${LIVEKIT_API_KEY:-${ACHILLES_LIVEKIT_API_KEY:-}}"
   LIVEKIT_API_SECRET="${LIVEKIT_API_SECRET:-${ACHILLES_LIVEKIT_API_SECRET:-}}"
@@ -316,6 +325,7 @@ if [ "$MODE" = "target" ]; then
   [ -n "$S3_SECRET_ACCESS_KEY" ] || die "S3_SECRET_ACCESS_KEY is required in target mode"
   export LIVEKIT_API_KEY LIVEKIT_API_SECRET S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 fi
+stg_xtrace_restore
 
 WORKDIR="$(mktemp -d)"
 chmod 700 "$WORKDIR"
@@ -376,9 +386,11 @@ rand_hex() { python3 -B -c "import secrets; print(secrets.token_hex($1))"; }
 
 curl_s3_auth() {
   local esc_id esc_sec
+  stg_xtrace_off
   esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   esc_sec="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf 'user = "%s:%s"\n' "$esc_id" "$esc_sec"
+  stg_xtrace_restore
 }
 
 run_api_loop() {
@@ -422,7 +434,9 @@ else
   CLI_LIVEKIT_URL="${LIVEKIT_RTC_URL:-$LIVEKIT_URL}"; S3_EGRESS_ENDPOINT="${EGRESS_S3_ENDPOINT:-$S3_ENDPOINT}"; CLI_NET_ARGS=(--network host)
 fi
 
+stg_xtrace_off
 ( umask 077; printf 'LIVEKIT_URL=%s\nLIVEKIT_API_KEY=%s\nLIVEKIT_API_SECRET=%s\n' "$CLI_LIVEKIT_URL" "$LIVEKIT_API_KEY" "$LIVEKIT_API_SECRET" >"$WORKDIR/lk-cli.env" )
+stg_xtrace_restore
 
 if [ -n "$STACK_CONTAINERS" ]; then
   python3 -B "$HELPER_PY" sample-loop --containers "$STACK_CONTAINERS" --output "$WORKDIR/samples.jsonl" \
@@ -447,11 +461,14 @@ wait_for_room "$ROOM1"
 
 log "starting RoomComposite Egress (${WIDTH}x${HEIGHT}@${FPS}fps, ${VIDEO_BITRATE}kbps, s3://${S3_BUCKET}/${MP4_KEY})..."
 egress_s3_args=(); [ "$OMIT_S3_OVERRIDE" -eq 1 ] && egress_s3_args=(--omit-s3-override)
+# The helper reads the S3 keys from its environment. bash -x would print that prefix, so xtrace is off.
+stg_xtrace_off
 EGRESS_ID="$(S3_ACCESS_KEY_ID="${EGRESS_S3_AK:-$S3_ACCESS_KEY_ID}" S3_SECRET_ACCESS_KEY="${EGRESS_S3_SK:-$S3_SECRET_ACCESS_KEY}" \
   python3 -B "$HELPER_PY" start-egress --livekit-url "$LIVEKIT_URL" --room "$ROOM1" \
   --width "$WIDTH" --height "$HEIGHT" --fps "$FPS" --video-bitrate "$VIDEO_BITRATE" --audio-bitrate "$AUDIO_BITRATE" \
   --filepath "$MP4_KEY" --s3-endpoint "$S3_EGRESS_ENDPOINT" --s3-bucket "$S3_BUCKET" --s3-region "$S3_REGION" \
   "${egress_s3_args[@]}")"
+stg_xtrace_restore
 log "egress started: ${EGRESS_ID}"
 
 wh_args=(); [ -n "$WEBHOOK_URL" ] && wh_args=(--webhook-url "$WEBHOOK_URL")

@@ -16,6 +16,15 @@ wait_until() {
 
 # The JWT rides stdin via curl -K - so it never appears in curl's argv (visible in ps).
 room_ready() {
+  local rc=0
+  # The JWT and the header that carries it are built with xtrace off, whatever the caller does with stderr.
+  stg_xtrace_off
+  room_listed "$1" || rc=$?
+  stg_xtrace_restore
+  return "$rc"
+}
+
+room_listed() {
   local room="$1" jwt esc out
   jwt="$(python3 -B "$HELPER_PY" jwt --room "$room" 2>/dev/null)" || return 1
   [ -n "$jwt" ] || return 1
@@ -55,6 +64,8 @@ collect_loadtest() {
 
 write_local_configs() {
   local cfg="$WORKDIR/cfg"
+  # The minted secrets and the files that carry them are written with xtrace off (lib.sh).
+  stg_xtrace_off
   mkdir -p "$cfg"
   PG_PASS="$(rand_hex 16)"
   VK_PASS="$(rand_hex 24)"
@@ -189,6 +200,7 @@ while (my $cli = $srv->accept()) {
 }
 PERL
   chmod 644 "$cfg/api_server.pl"
+  stg_xtrace_restore
 }
 
 start_local_stack() {
