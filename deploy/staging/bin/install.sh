@@ -52,11 +52,6 @@ if [ "$dry_run" -eq 0 ]; then
   command -v jq >/dev/null 2>&1 || stg_die "jq is required for staging scripts"
 fi
 
-env_get() {
-  [ -r "$STG_ENV_FILE" ] || return 0
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
-}
-
 # External S3 mode (docs/staging.md, "External S3 (Cloudflare R2)"): staging.env sets an
 # ACHILLES_S3_ENDPOINT other than the local SeaweedFS URL. Unset means local mode, exactly
 # as before. Validated below, before any file is touched.

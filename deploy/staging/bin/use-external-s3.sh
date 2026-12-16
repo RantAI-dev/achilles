@@ -53,12 +53,8 @@ if [ -n "$mode" ]; then
   esac
 fi
 
-key_get() {
-  sed -n "s/^${1}=//p" "$keys_file" | head -n1 | tr -d '\r'
-}
-
-r2_key_id="$(key_get R2_ACCESS_KEY_ID)"
-r2_secret="$(key_get R2_SECRET_ACCESS_KEY)"
+r2_key_id="$(env_get R2_ACCESS_KEY_ID "$keys_file")"
+r2_secret="$(env_get R2_SECRET_ACCESS_KEY "$keys_file")"
 [ -n "$r2_key_id" ] || stg_die "R2_ACCESS_KEY_ID is missing in $keys_file"
 [ -n "$r2_secret" ] || stg_die "R2_SECRET_ACCESS_KEY is missing in $keys_file"
 
@@ -66,9 +62,6 @@ r2_secret="$(key_get R2_SECRET_ACCESS_KEY)"
 # public endpoint to defaults: an unset override keeps the value staging.env already has.
 # Only the first switch (not yet external) falls back to the documented defaults, and only
 # the endpoint is ever required, because no default exists for it anywhere.
-env_get() {
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
-}
 already_external=0
 stg_external_s3_enabled && already_external=1
 endpoint="${R2_S3_ENDPOINT:-}"

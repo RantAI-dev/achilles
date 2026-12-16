@@ -29,13 +29,6 @@ case "$keys_file" in -h|--help) usage; exit 0 ;; esac
   || stg_die "keys file is missing or unreadable: $keys_file"
 command -v python3 >/dev/null 2>&1 || stg_die "python3 is required for migrate-s3.sh"
 
-env_get() {
-  sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
-}
-key_get() {
-  sed -n "s/^${1}=//p" "$keys_file" | head -n1 | tr -d '\r'
-}
-
 # Same owner-only rule as use-external-s3.sh: a readable keys file would leak the bucket keys.
 mode="$(stat -c %a "$keys_file" 2>/dev/null || true)"
 if [ -n "$mode" ]; then
@@ -61,8 +54,8 @@ src_secret="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
 [ -n "$src_key_id" ] || stg_die "ACHILLES_S3_ACCESS_KEY_ID is unset in $STG_ENV_FILE"
 [ -n "$src_secret" ] || stg_die "ACHILLES_S3_SECRET_ACCESS_KEY is unset in $STG_ENV_FILE"
 
-dest_key_id="$(key_get R2_ACCESS_KEY_ID)"
-dest_secret="$(key_get R2_SECRET_ACCESS_KEY)"
+dest_key_id="$(env_get R2_ACCESS_KEY_ID "$keys_file")"
+dest_secret="$(env_get R2_SECRET_ACCESS_KEY "$keys_file")"
 [ -n "$dest_key_id" ] || stg_die "R2_ACCESS_KEY_ID is missing in $keys_file"
 [ -n "$dest_secret" ] || stg_die "R2_SECRET_ACCESS_KEY is missing in $keys_file"
 

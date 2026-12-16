@@ -67,12 +67,13 @@ stg_release_set() {
   printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$1" >"$STG_RELEASE_FILE.tmp" && mv -f "$STG_RELEASE_FILE.tmp" "$STG_RELEASE_FILE"
 }
 
-# The value of KEY in $STG_ENV_FILE: the first match, CR removed, nothing when the file is missing.
-# A quoted empty value ("" or '') counts as empty, the same as unset. Callers never print it.
+# The value of KEY in $STG_ENV_FILE, or in FILE when a second argument names one (the R2 keys file):
+# the first match, CR removed, nothing when the file is missing. A quoted empty value ("" or '')
+# counts as empty, the same as unset. Callers never print it.
 env_get() {
-  local v
-  [ -r "$STG_ENV_FILE" ] || return 0
-  v="$(sed -n "s/^${1}=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r')"
+  local v file="${2:-$STG_ENV_FILE}"
+  [ -r "$file" ] || return 0
+  v="$(sed -n "s/^${1}=//p" "$file" | head -n1 | tr -d '\r')"
   case "$v" in '""'|"''") v="" ;; esac
   printf '%s' "$v"
 }
