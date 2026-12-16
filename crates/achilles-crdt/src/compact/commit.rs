@@ -3,6 +3,7 @@
 //! lock rule in `steps`, and it writes nothing when the head no longer reads what prepare read.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use achilles_db::begin_request;
 use sqlx::{Postgres, Transaction};
@@ -14,6 +15,7 @@ use crate::compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePl
 use crate::error::CrdtError;
 use crate::snapshot::{SnapshotMeta, StorageBackend};
 use crate::store::CrdtStore;
+use crate::worker::backoff_after;
 
 /// Runs the commit of `prepared`.
 pub(crate) async fn commit(
@@ -65,6 +67,7 @@ async fn promote(store: &CrdtStore, plan: PromotePlan) -> Result<CompactOutcome,
             CompactOutcome::NothingToDo
         };
     if let Some(blob_ids) = &plan.repin {
+        // Both steps above reset the failure count, so the re-pin starts from zero.
         repin_steps(
             &mut tx,
             store,
@@ -72,6 +75,7 @@ async fn promote(store: &CrdtStore, plan: PromotePlan) -> Result<CompactOutcome,
             plan.asset_id,
             plan.snapshot_id,
             blob_ids,
+            0,
         )
         .await?;
     }
@@ -197,13 +201,24 @@ async fn repin(store: &CrdtStore, plan: RepinPlan) -> Result<CompactOutcome, Crd
     if !head.reads(plan.generation, plan.compacted_seq, Some(plan.snapshot_id)) {
         return abandon(tx, CompactOutcome::Conflicted).await;
     }
-    repin_steps(&mut tx, store, org, asset, plan.snapshot_id, &plan.blob_ids).await?;
+    repin_steps(
+        &mut tx,
+        store,
+        org,
+        asset,
+        plan.snapshot_id,
+        &plan.blob_ids,
+        head.compaction_failures,
+    )
+    .await?;
     tx.commit().await?;
     Ok(CompactOutcome::NothingToDo)
 }
 
 /// Pins the ready blobs of `blob_ids` that snapshot `snapshot_id` does not pin yet, then records on
-/// the head whether a blob is still pending (plan item 25a).
+/// the head whether a blob is still pending (plan items 25a and 26). `failures` is the head's failure
+/// count before this re-pin. A re-pin that leaves a blob pending counts as no progress: the head
+/// backs off as after a failed compaction. A re-pin that clears the flag resets the count.
 async fn repin_steps(
     tx: &mut Transaction<'static, Postgres>,
     store: &CrdtStore,
@@ -211,6 +226,7 @@ async fn repin_steps(
     asset: Uuid,
     snapshot_id: Uuid,
     blob_ids: &BTreeSet<Uuid>,
+    failures: i64,
 ) -> Result<(), CrdtError> {
     let existing = pins::pinned_blobs(tx, org, snapshot_id).await?;
     let missing: BTreeSet<Uuid> = blob_ids.difference(&existing).copied().collect();
@@ -224,7 +240,13 @@ async fn repin_steps(
         &states.ready,
     )
     .await?;
-    steps::set_pins_incomplete(tx, org, asset, states.pending).await
+    let (failures, wait) = if states.pending {
+        let failures = failures.saturating_add(1);
+        (failures, backoff_after(failures, &store.config.policy))
+    } else {
+        (0, Duration::ZERO)
+    };
+    steps::set_pins_incomplete(tx, org, asset, states.pending, failures, wait).await
 }
 
 /// The snapshot `previous` when it is `working`, `None` when it is kept (`checkpoint` or `named`).
