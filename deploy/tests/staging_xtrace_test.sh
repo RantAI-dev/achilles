@@ -204,7 +204,7 @@ teardown
 
 setup "env_get keeps its value out of the trace"
 # shellcheck disable=SC2016 # $1 and $2 are expanded by the bash -c child, so the single quotes are intended
-run_cmd bash -x -c '. "$1/lib.sh"; env_get ACHILLES_S3_SECRET_ACCESS_KEY >"$2"; printf done' _ "$BIN" "$T/got"
+run_cmd bash -x -c '. "$1/lib.sh"; (env_get ACHILLES_S3_SECRET_ACCESS_KEY >"$2"); printf done' _ "$BIN" "$T/got"
 traced; reached 'printf done'
 grep -qF -- "$S3_SECRET" "$T/err" && fail "env_get value reached the trace on stderr"
 [ "$(cat "$T/got")" = "$S3_SECRET" ] || fail "env_get returned the wrong value"
