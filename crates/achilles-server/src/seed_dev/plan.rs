@@ -483,16 +483,16 @@ async fn classify_team(
     conn: &mut sqlx::PgConnection,
     team: &TeamSpec,
 ) -> Result<TeamAction, String> {
-    let existing = sqlx::query_as::<_, (Uuid, String, String, String, Uuid, bool)>(
-        "SELECT org_id, handle, name, description, lead_id, auto_space \
-         FROM teams WHERE id = $1",
+    // `auto_space` is not compared: a database seeded before the fixture set it keeps its value.
+    let existing = sqlx::query_as::<_, (Uuid, String, String, String, Uuid)>(
+        "SELECT org_id, handle, name, description, lead_id FROM teams WHERE id = $1",
     )
     .bind(team.id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(|err| err.to_string())?;
 
-    let Some((org_id, handle, name, description, lead_id, auto_space)) = existing else {
+    let Some((org_id, handle, name, description, lead_id)) = existing else {
         let handle_owner =
             sqlx::query_scalar::<_, Uuid>("SELECT id FROM teams WHERE org_id = $1 AND handle = $2")
                 .bind(team.org_id)
@@ -514,7 +514,6 @@ async fn classify_team(
         || name != team.name
         || description != team.description
         || lead_id != team.lead_id
-        || auto_space != team.auto_space
     {
         return Err(format!(
             "conflict: team {} fields do not match fixture",
