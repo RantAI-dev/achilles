@@ -116,10 +116,12 @@ async fn run_backfill(
     .await
     .map_err(|err| JobError::Retry(err.to_string()))?;
 
-    let (batch, has_more) = if rows.len() > BACKFILL_BATCH {
-        (&rows[..BACKFILL_BATCH], true)
+    let has_more = rows.len() > BACKFILL_BATCH;
+    let batch = if has_more {
+        rows.get(..BACKFILL_BATCH)
+            .ok_or_else(|| JobError::Permanent("short backfill batch".to_owned()))?
     } else {
-        (&rows[..], false)
+        rows.as_slice()
     };
 
     let audit = AuditContext {
