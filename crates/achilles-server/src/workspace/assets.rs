@@ -162,6 +162,13 @@ fn parse_list_query(uri: &Uri) -> Result<(AssetListQuery, Option<String>), Works
                 "Search text must be at most 200 characters.",
             ));
         }
+        // PostgreSQL text cannot hold a NUL character, so an ILIKE with one fails as a 500.
+        Some(text) if text.chars().any(char::is_control) => {
+            return Err(field_error(
+                "/q",
+                "Search text cannot contain a control character.",
+            ));
+        }
         other => other,
     };
     let kinds = match query_value(uri, "kind").as_deref() {
@@ -528,5 +535,37 @@ pub(crate) async fn unstar_asset(
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    /// The field names of the errors a list query fails with, empty when it parses.
+    fn error_fields(uri: &str) -> Vec<String> {
+        let uri: Uri = uri.parse().unwrap();
+        match parse_list_query(&uri) {
+            Err(WorkspaceError::Invalid(errors)) => errors.into_iter().map(|e| e.field).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn refuses_a_control_character_in_the_search_text_on_q() {
+        assert_eq!(
+            error_fields("/?view=my_drive&q=budget%00notes"),
+            vec!["/q".to_owned()]
+        );
+        assert_eq!(
+            error_fields("/?view=my_drive&q=budget%0Anotes"),
+            vec!["/q".to_owned()]
+        );
+    }
+
+    #[test]
+    fn accepts_plain_search_text() {
+        assert!(error_fields("/?view=my_drive&q=Handbook").is_empty());
     }
 }
