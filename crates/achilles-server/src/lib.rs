@@ -21,6 +21,7 @@ pub mod seed_dev;
 mod serve;
 pub mod test_jobs;
 mod web_guard;
+pub mod workspace;
 pub mod ws;
 
 pub use auth::{AuthState, CAPABILITIES};

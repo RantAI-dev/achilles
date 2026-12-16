@@ -180,11 +180,15 @@ pub(super) fn router() -> Router<OrgState> {
 }
 
 fn admin_service(state: &OrgState) -> OrgAdminService {
-    OrgAdminService::new(
+    let service = OrgAdminService::new(
         state.pool().clone(),
         state.auth_service().clone(),
         state.membership_hook().clone(),
-    )
+    );
+    match state.outbox_wake() {
+        Some(wake) => service.with_outbox_wake(wake),
+        None => service,
+    }
 }
 
 /// Lists every membership in the caller's organization.

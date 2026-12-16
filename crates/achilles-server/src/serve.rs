@@ -65,6 +65,8 @@ pub enum ServerError {
     CardRegistry(#[from] achilles_message::CardRegistryError),
     #[error("scheduled job registry error: {0}")]
     JobRegistry(#[from] JobRegistryError),
+    #[error("workspace hooks error: {0}")]
+    WorkspaceHooks(#[from] achilles_workspace::WorkspaceHooksError),
     #[error("failed to bind listener: {0}")]
     Bind(std::io::Error),
     #[error("server error: {0}")]
@@ -188,7 +190,11 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         blobs: blobs.clone(),
     });
     let job_wake = Arc::new(Notify::new());
+    // No storage hook is registered yet: duplicates answer 409 until a row registers one per kind.
+    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder().build()?;
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
+        .with_workspace_hooks(workspace_hooks)
+        .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
         .with_gateway(Arc::clone(&gateway))
         .with_live_meetings(meetings.live_meeting_availability())
         .with_conference(meetings.conference_provisioner(), meetings.has_media())
@@ -268,6 +274,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let job_registry = meetings.register_calendar_notice_handler(job_registry)?;
     let job_registry = register_call_job_handlers(job_registry, media)?;
     let job_registry = achilles_calendar::reminders::register_job_handlers(job_registry)?;
+    let job_registry = achilles_contacts::register_job_handlers(
+        job_registry,
+        Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()),
+    )?;
     // Without object storage there are no blobs to reclaim, so the job is not registered.
     let job_registry = match blob_store.clone() {
         Some(store) => achilles_blobs::register_job_handlers(job_registry, store)?,
