@@ -1,6 +1,6 @@
 // On a phone a dialog is a tall sheet with its action in the header.
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SheetDialog, SheetDialogContent } from '../../../components/ui/sheet-dialog';
 import { asPhone } from './asPhone';
 
@@ -58,5 +58,41 @@ describe('a sheet on a phone', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('shows why an action failed above the scrolling body, not inside it', async () => {
+    render(
+      <SheetDialog open onOpenChange={() => {}}>
+        <SheetDialogContent title="New group" description="Pick people" error="The server said no">
+          <div data-testid="body" className="min-h-0 flex-1 overflow-y-auto">
+            <p>A long list</p>
+          </div>
+        </SheetDialogContent>
+      </SheetDialog>
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('The server said no');
+    expect(alert.closest('.overflow-y-auto')).toBeNull();
+    expect(screen.getByTestId('body').contains(alert)).toBe(false);
+  });
+
+  it('closes on browser Back and leaves the page behind it', async () => {
+    const onOpenChange = mock(() => {});
+    window.history.replaceState(null, '', '/chat');
+    render(
+      <SheetDialog open onOpenChange={onOpenChange}>
+        <SheetDialogContent title="Add members" description="Pick people">
+          <p>People</p>
+        </SheetDialogContent>
+      </SheetDialog>
+    );
+    await screen.findByText('People');
+    // The sheet's own history entry is added after the first effects.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    act(() => window.history.back());
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(window.location.pathname).toBe('/chat');
   });
 });
