@@ -21,7 +21,7 @@ pub use extract::{Session, SessionCookie};
 
 /// The module names this server backs, returned as `capabilities` by `/me`, sign-in and invite
 /// acceptance. Module tickets append to it; W1-4 added `admin` and `contacts`, W2-7 the department
-/// tree and user groups, in Contacts and as Admin tabs.
+/// tree and user groups, in Contacts and as Admin tabs, W4-2w `workspace` (Spaces, settings, assets).
 pub const CAPABILITIES: &[&str] = &[
     "admin",
     "chat",
@@ -37,6 +37,7 @@ pub const CAPABILITIES: &[&str] = &[
     "calendar.recurrence",
     "calendar.rsvp",
     "calendar.notifications",
+    "workspace",
 ];
 
 /// Everything the auth endpoints and their middleware need.
