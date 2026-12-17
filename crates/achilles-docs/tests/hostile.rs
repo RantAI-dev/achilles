@@ -1,0 +1,837 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+//! Hostile Docs updates through the room pipeline (W4-3): wire decode, then
+//! `check_update`, apply, then `validate_changes`, exactly as the room does. Every update
+//! is built with the shared test encoder from achilles-crdt, never as pasted hex. The six
+//! blocker shapes from the lead review are first; each also arrives once with its place
+//! inherited from an origin instead of written as an explicit parent.
+
+#[path = "../../achilles-crdt/tests/support/encoder.rs"]
+mod encoder;
+
+use std::any::Any;
+use std::collections::BTreeSet;
+
+use achilles_crdt::{ApplyError, ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate};
+use achilles_docs::DocsHandler;
+use encoder::{
+    AnySpec, BlockSpec, ClientSpec, ContentSpec, RawBlock, UpdateSpec, deep_any_bytes,
+    nested_elements, nested_via_origins,
+};
+use sqlx::PgPool;
+use uuid::Uuid;
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, Update};
+
+const S: HandlerViolation = HandlerViolation::Structural;
+
+/// One room: a document, its handler, and the state built from the document.
+struct Room {
+    handler: DocsHandler,
+    doc: Doc,
+    state: Box<dyn Any + Send>,
+}
+
+impl Room {
+    fn new() -> Self {
+        let pool = PgPool::connect_lazy("postgres://achilles:achilles@127.0.0.1:1/unused").unwrap();
+        let handler = DocsHandler::new(pool);
+        let doc = Doc::new();
+        let state = handler.room_state(&doc);
+        Self {
+            handler,
+            doc,
+            state,
+        }
+    }
+
+    /// The room pipeline for one update's bytes.
+    fn run(&mut self, bytes: &[u8]) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+        let wire = WireUpdate::decode(bytes).map_err(|_| S)?;
+        self.handler
+            .check_update(&self.doc, &wire, &mut *self.state)?;
+        let mut recorder = ChangeRecorder::start(&self.doc, self.handler.roots());
+        recorder
+            .apply(&self.doc, Update::decode_v1(bytes).unwrap())
+            .unwrap();
+        let changes = recorder.finish();
+        self.handler
+            .validate_changes(&self.doc, &changes, &mut *self.state)
+    }
+
+    fn run_spec(&mut self, update: &UpdateSpec) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+        self.run(&update.encode())
+    }
+}
+
+fn root_element(name: &str) -> RawBlock {
+    RawBlock::item(BlockSpec::root(
+        ContentSpec::TypeXmlElement(name.into()),
+        "default",
+    ))
+}
+
+fn xml_text(client: u64, clock: u32) -> RawBlock {
+    RawBlock::item(BlockSpec::child((client, clock), ContentSpec::TypeXmlText))
+}
+
+fn text(client: u64, clock: u32, value: &str) -> RawBlock {
+    RawBlock::item(BlockSpec::child(
+        (client, clock),
+        ContentSpec::Text(value.into()),
+    ))
+}
+
+fn format(client: u64, clock: u32, key: &str, value_json: &str) -> RawBlock {
+    RawBlock::item(BlockSpec::child(
+        (client, clock),
+        ContentSpec::Format {
+            key: key.into(),
+            value_json: value_json.into(),
+        },
+    ))
+}
+
+/// A paragraph holding one XmlText holding `value`, clocks 0, 1, 2.. for `client`.
+fn paragraph(client: u64, value: &str) -> UpdateSpec {
+    UpdateSpec::one_client(
+        client,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(client, 0),
+            text(client, 1, value),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn blocker1_format_in_the_root_then_a_script_element_is_refused() {
+    let mut room = Room::new();
+    let explicit = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::Format {
+                    key: "bold".into(),
+                    value_json: "{}".into(),
+                },
+                "default",
+            )),
+            root_element("script"),
+        ],
+    );
+    assert_eq!(room.run_spec(&explicit), Err(S));
+    let by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 0),
+                ContentSpec::TypeXmlElement("script".into()),
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&by_origin), Err(S));
+    let format_by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 0),
+                ContentSpec::Format {
+                    key: "bold".into(),
+                    value_json: "{}".into(),
+                },
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&format_by_origin), Err(S));
+}
+
+#[tokio::test]
+async fn blocker2_text_written_into_the_root_is_refused() {
+    let mut room = Room::new();
+    let explicit = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::Text("😀".into()),
+            "default",
+        ))],
+    );
+    assert_eq!(room.run_spec(&explicit), Err(S));
+    let by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 0),
+                ContentSpec::Text("😀".into()),
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&by_origin), Err(S));
+}
+
+#[tokio::test]
+async fn blocker3_non_text_kinds_inside_an_xml_text_are_refused() {
+    let cases: Vec<ContentSpec> = vec![
+        ContentSpec::TypeOther(1),
+        ContentSpec::Any(vec![AnySpec::Int(1)]),
+        ContentSpec::Binary(vec![1]),
+        ContentSpec::Json(vec!["1".into()]),
+        ContentSpec::Doc,
+        ContentSpec::Embed("{}".into()),
+    ];
+    for content in cases {
+        let mut room = Room::new();
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![
+                root_element("paragraph"),
+                xml_text(42, 0),
+                RawBlock::item(BlockSpec::child((42, 1), content)),
+            ],
+        );
+        assert_eq!(room.run_spec(&update), Err(S));
+    }
+    // With the place inherited from the text's own string item.
+    let mut room = Room::new();
+    let by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            text(42, 1, "ab"),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 2),
+                ContentSpec::Any(vec![AnySpec::Int(1)]),
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&by_origin), Err(S));
+}
+
+#[tokio::test]
+async fn blocker4_attributes_on_an_xml_text_are_refused() {
+    let mut room = Room::new();
+    let explicit = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            RawBlock::item(
+                BlockSpec::child((42, 1), ContentSpec::Any(vec![AnySpec::Text("en".into())]))
+                    .with_parent_sub("lang"),
+            ),
+        ],
+    );
+    assert_eq!(room.run_spec(&explicit), Err(S));
+    let nested_map = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            RawBlock::item(
+                BlockSpec::child((42, 1), ContentSpec::TypeOther(1)).with_parent_sub("data"),
+            ),
+        ],
+    );
+    assert_eq!(room.run_spec(&nested_map), Err(S));
+    // Inherited: a second keyed item whose origin is the first one's clock.
+    let by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            RawBlock::item(
+                BlockSpec::child((42, 1), ContentSpec::Any(vec![AnySpec::Text("en".into())]))
+                    .with_parent_sub("lang"),
+            ),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 2),
+                ContentSpec::Any(vec![AnySpec::Text("fr".into())]),
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&by_origin), Err(S));
+}
+
+#[tokio::test]
+async fn blocker5_a_format_with_a_parent_sub_is_refused() {
+    let mut room = Room::new();
+    let explicit = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            RawBlock::item(
+                BlockSpec::child(
+                    (42, 0),
+                    ContentSpec::Format {
+                        key: "bold".into(),
+                        value_json: "{}".into(),
+                    },
+                )
+                .with_parent_sub("data"),
+            ),
+        ],
+    );
+    assert_eq!(room.run_spec(&explicit), Err(S));
+    let by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            RawBlock::item(
+                BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(1)]))
+                    .with_parent_sub("level"),
+            ),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 1),
+                ContentSpec::Format {
+                    key: "bold".into(),
+                    value_json: "{}".into(),
+                },
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&by_origin), Err(S));
+    // On the root itself.
+    let on_root = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(
+            BlockSpec::root(ContentSpec::TypeXmlElement("paragraph".into()), "default")
+                .with_parent_sub("k"),
+        )],
+    );
+    assert_eq!(room.run_spec(&on_root), Err(S));
+}
+
+#[tokio::test]
+async fn blocker6_trailing_and_malformed_formats_in_a_text_are_refused() {
+    for (key, value_json) in [
+        ("ychange", "{}"),
+        ("bold", "\"yes\""),
+        ("nosuchmark", "{}"),
+        ("bold--hash", "{}"),
+    ] {
+        let mut room = Room::new();
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![
+                root_element("paragraph"),
+                xml_text(42, 0),
+                text(42, 1, "x"),
+                format(42, 1, key, value_json),
+            ],
+        );
+        assert_eq!(room.run_spec(&update), Err(S), "{key} {value_json}");
+    }
+    // A trailing format arriving by origin instead of an explicit parent.
+    let mut room = Room::new();
+    let by_origin = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            text(42, 1, "x"),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 2),
+                ContentSpec::Format {
+                    key: "ychange".into(),
+                    value_json: "{}".into(),
+                },
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&by_origin), Err(S));
+}
+
+#[tokio::test]
+async fn a_refused_update_leaves_the_state_accepting_the_next_valid_one() {
+    let mut room = Room::new();
+    let hostile = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            RawBlock::item(BlockSpec::inherited(
+                (42, 0),
+                ContentSpec::TypeXmlElement("script".into()),
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&hostile), Err(S));
+    assert_eq!(room.run_spec(&paragraph(43, "clean")), Ok(BTreeSet::new()));
+}
+
+#[tokio::test]
+async fn a_deeply_nested_any_is_refused_without_a_stack_overflow() {
+    let mut room = Room::new();
+    let update = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            RawBlock::item(BlockSpec::child(
+                (42, 1),
+                ContentSpec::AnyRaw {
+                    count: 1,
+                    bytes: deep_any_bytes(50_000),
+                },
+            )),
+        ],
+    );
+    assert_eq!(room.run_spec(&update), Err(S));
+}
+
+#[tokio::test]
+async fn fifty_thousand_nested_elements_with_the_top_deleted_are_refused() {
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&nested_elements(42, 50_000, true)),
+        Err(HandlerViolation::TooDeep)
+    );
+}
+
+#[tokio::test]
+async fn ten_thousand_nested_elements_through_origins_are_refused() {
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&nested_via_origins(42, 10_000, true)),
+        Err(HandlerViolation::TooDeep)
+    );
+}
+
+#[tokio::test]
+async fn wire_refusals_and_missing_predecessors_are_refused() {
+    // Client id 2^53 + 1.
+    let mut room = Room::new();
+    let big_client = UpdateSpec::one_client((1_u64 << 53) + 1, 0, vec![root_element("paragraph")]);
+    assert_eq!(room.run_spec(&big_client), Err(S));
+    // Info bit 0x10.
+    let mut room = Room::new();
+    let bit4 = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(
+            BlockSpec::root(ContentSpec::TypeXmlElement("paragraph".into()), "default")
+                .with_info_extra(0x10),
+        )],
+    );
+    assert_eq!(room.run_spec(&bit4), Err(S));
+    // Skip block.
+    let mut room = Room::new();
+    let skip = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::Skip {
+            len: 1,
+            info_extra: 0,
+        }],
+    );
+    assert_eq!(room.run_spec(&skip), Err(S));
+    // Duplicate client.
+    let mut room = Room::new();
+    let entry = ClientSpec {
+        client: 42,
+        start_clock: 0,
+        blocks: vec![root_element("paragraph")],
+    };
+    let duplicate = UpdateSpec {
+        clients: vec![entry.clone(), entry],
+        deletes: Vec::new(),
+    };
+    assert_eq!(room.run_spec(&duplicate), Err(S));
+    // Trailing bytes.
+    let mut room = Room::new();
+    let mut trailing = paragraph(42, "x").encode();
+    trailing.push(0);
+    assert_eq!(room.run(&trailing), Err(S));
+    // A clock of 2^31.
+    let mut room = Room::new();
+    let clock31 = UpdateSpec::one_client(42, 1_u32 << 31, vec![root_element("paragraph")]);
+    assert_eq!(room.run_spec(&clock31), Err(S));
+    // First clock above the known one.
+    let mut room = Room::new();
+    let gap = UpdateSpec::one_client(42, 5, vec![root_element("paragraph")]);
+    assert_eq!(room.run_spec(&gap), Err(S));
+    // Delete range past the known clocks.
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&paragraph(42, "hi")), Ok(BTreeSet::new()));
+    let past = UpdateSpec {
+        clients: Vec::new(),
+        deletes: vec![(42, vec![(9, 1)])],
+    };
+    assert_eq!(room.run_spec(&past), Err(S));
+}
+
+#[tokio::test]
+async fn a_cycle_of_origins_is_refused() {
+    let mut room = Room::new();
+    let update = UpdateSpec {
+        clients: vec![
+            ClientSpec {
+                client: 42,
+                start_clock: 0,
+                blocks: vec![RawBlock::item(BlockSpec::inherited(
+                    (43, 0),
+                    ContentSpec::Text("a".into()),
+                ))],
+            },
+            ClientSpec {
+                client: 43,
+                start_clock: 0,
+                blocks: vec![RawBlock::item(BlockSpec::inherited(
+                    (42, 0),
+                    ContentSpec::Text("b".into()),
+                ))],
+            },
+        ],
+        deletes: Vec::new(),
+    };
+    assert_eq!(room.run_spec(&update), Err(S));
+}
+
+#[tokio::test]
+async fn a_right_origin_under_another_parent_is_refused() {
+    let mut room = Room::new();
+    let update = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            root_element("paragraph"),
+            xml_text(42, 0),
+            xml_text(42, 1),
+            RawBlock::item(
+                BlockSpec::inherited((42, 2), ContentSpec::Text("x".into()))
+                    .with_right_origin((42, 3)),
+            ),
+        ],
+    );
+    assert_eq!(room.run_spec(&update), Err(S));
+}
+
+#[tokio::test]
+async fn a_live_multi_value_attribute_any_is_refused() {
+    let attribute = |deletes: Vec<(u64, Vec<(u32, u32)>)>, origin_item: bool| {
+        let mut blocks = vec![
+            root_element("paragraph"),
+            RawBlock::item(
+                BlockSpec::child(
+                    (42, 0),
+                    ContentSpec::Any(vec![AnySpec::Int(1), AnySpec::Int(2)]),
+                )
+                .with_parent_sub("level"),
+            ),
+        ];
+        if origin_item {
+            blocks.push(RawBlock::item(BlockSpec::inherited(
+                (42, 1),
+                ContentSpec::Text("x".into()),
+            )));
+        }
+        UpdateSpec::one_client(42, 0, blocks).with_deletes(deletes)
+    };
+    // Alone, live.
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&attribute(Vec::new(), false)), Err(S));
+    // With a second item whose origin is its first value.
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&attribute(Vec::new(), true)), Err(S));
+    // With only its first value deleted.
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&attribute(vec![(42, vec![(1, 1)])], false)),
+        Err(S)
+    );
+    // Wholly deleted in the same update passes, as an honest overwritten attribute does.
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&attribute(vec![(42, vec![(1, 2)])], false)),
+        Ok(BTreeSet::new())
+    );
+}
+
+fn room_with_deleted_paragraph() -> Room {
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&paragraph(42, "hi")), Ok(BTreeSet::new()));
+    let delete = UpdateSpec {
+        clients: Vec::new(),
+        deletes: vec![(42, vec![(0, 4)])],
+    };
+    assert_eq!(room.run_spec(&delete), Ok(BTreeSet::new()));
+    room
+}
+
+#[tokio::test]
+async fn hostile_kinds_under_a_deleted_block_are_refused() {
+    for content in [
+        ContentSpec::TypeOther(9),
+        ContentSpec::TypeOther(1),
+        ContentSpec::TypeXmlElement("script".into()),
+    ] {
+        let mut room = room_with_deleted_paragraph();
+        let update = UpdateSpec::one_client(
+            43,
+            0,
+            vec![RawBlock::item(BlockSpec::child((42, 0), content))],
+        );
+        assert_eq!(room.run_spec(&update), Err(S));
+    }
+}
+
+#[tokio::test]
+async fn honest_writes_under_a_deleted_block_are_accepted() {
+    // A paragraph's text under the deleted paragraph, by explicit parent.
+    let mut room = room_with_deleted_paragraph();
+    let xml_text_update = UpdateSpec::one_client(
+        43,
+        0,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 0),
+            ContentSpec::TypeXmlText,
+        ))],
+    );
+    assert_eq!(room.run_spec(&xml_text_update), Ok(BTreeSet::new()));
+    // A string in that text, from another client again.
+    let mut room = room_with_deleted_paragraph();
+    let string_update = UpdateSpec::one_client(
+        43,
+        0,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 1),
+            ContentSpec::Text("late".into()),
+        ))],
+    );
+    assert_eq!(room.run_spec(&string_update), Ok(BTreeSet::new()));
+}
+
+#[tokio::test]
+async fn a_new_type_in_collected_ground_deleted_in_its_update_is_not_live() {
+    // The new XmlText's own place is collected (its parent paragraph is deleted), so it
+    // does not become a live text for its child even though the same update deletes the
+    // XmlText: the Any child is checked in collected ground, where Any passes.
+    let mut room = room_with_deleted_paragraph();
+    let update = UpdateSpec::one_client(
+        43,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::child((42, 0), ContentSpec::TypeXmlText)),
+            RawBlock::item(BlockSpec::child(
+                (43, 0),
+                ContentSpec::Any(vec![AnySpec::Int(1)]),
+            )),
+        ],
+    )
+    .with_deletes(vec![(43, vec![(0, 1)])]);
+    assert_eq!(room.run_spec(&update), Ok(BTreeSet::new()));
+}
+
+#[tokio::test]
+async fn marks_in_code_block_and_paragraph_texts() {
+    let code_update = |trailing: Vec<RawBlock>| {
+        let mut blocks = vec![root_element("codeBlock"), xml_text(42, 0), text(42, 1, "x")];
+        blocks.extend(trailing);
+        UpdateSpec::one_client(42, 0, blocks)
+    };
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&code_update(vec![format(42, 1, "bold", "{}")])),
+        Err(S)
+    );
+    let para_update = |trailing: Vec<RawBlock>| {
+        let mut blocks = vec![root_element("paragraph"), xml_text(42, 0), text(42, 1, "x")];
+        blocks.extend(trailing);
+        UpdateSpec::one_client(42, 0, blocks)
+    };
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&para_update(vec![format(42, 1, "bold", "{}")])),
+        Ok(BTreeSet::new())
+    );
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&para_update(vec![
+            format(42, 1, "bold", "{}"),
+            format(42, 1, "bold", "null"),
+        ])),
+        Ok(BTreeSet::new())
+    );
+    // A null for a key the schema does not know as a mark is refused even in a paragraph.
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&para_update(vec![format(42, 1, "nosuchmark", "null")])),
+        Err(S)
+    );
+}
+
+#[tokio::test]
+async fn a_mark_seen_in_a_paragraph_does_not_pass_in_a_code_block_in_the_same_update() {
+    // Paragraph first: its bold verdict must not carry into the code block after it.
+    let mut room = Room::new();
+    let paragraph_first = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            text(42, 1, "x"),
+            format(42, 1, "bold", "{}"),
+            root_element("codeBlock"),
+            xml_text(42, 4),
+            text(42, 5, "y"),
+            format(42, 5, "bold", "{}"),
+        ],
+    );
+    assert_eq!(room.run_spec(&paragraph_first), Err(S));
+    // Code block first: refused there outright.
+    let mut room = Room::new();
+    let code_first = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("codeBlock"),
+            xml_text(42, 0),
+            text(42, 1, "y"),
+            format(42, 1, "bold", "{}"),
+            root_element("paragraph"),
+            xml_text(42, 4),
+            text(42, 5, "x"),
+            format(42, 5, "bold", "{}"),
+        ],
+    );
+    assert_eq!(room.run_spec(&code_first), Err(S));
+}
+
+#[tokio::test]
+async fn a_partly_known_block_is_seated_by_its_known_half() {
+    // Accepted when the resent block names the right parent.
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&paragraph(42, "hel")), Ok(BTreeSet::new()));
+    let resent = UpdateSpec::one_client(
+        42,
+        2,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 1),
+            ContentSpec::Text("hello".into()),
+        ))],
+    );
+    assert_eq!(room.run_spec(&resent), Ok(BTreeSet::new()));
+    // Refused when it names another parent.
+    let mut room = Room::new();
+    let two_paragraphs = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            root_element("paragraph"),
+            xml_text(42, 0),
+            text(42, 1, "hel"),
+            root_element("paragraph"),
+            xml_text(42, 5),
+        ],
+    );
+    assert_eq!(room.run_spec(&two_paragraphs), Ok(BTreeSet::new()));
+    let wrong_parent = UpdateSpec::one_client(
+        42,
+        2,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 6),
+            ContentSpec::Text("hello".into()),
+        ))],
+    );
+    assert_eq!(room.run_spec(&wrong_parent), Err(S));
+}
+
+#[tokio::test]
+async fn a_partly_known_collected_block_with_a_live_origin_is_refused() {
+    let mut room = Room::new();
+    let base = UpdateSpec {
+        clients: vec![
+            ClientSpec {
+                client: 42,
+                start_clock: 0,
+                blocks: vec![
+                    root_element("paragraph"),
+                    xml_text(42, 0),
+                    text(42, 1, "hel"),
+                ],
+            },
+            ClientSpec {
+                client: 44,
+                start_clock: 0,
+                blocks: vec![
+                    root_element("paragraph"),
+                    xml_text(44, 0),
+                    text(44, 1, "live"),
+                ],
+            },
+        ],
+        deletes: Vec::new(),
+    };
+    assert_eq!(room.run_spec(&base), Ok(BTreeSet::new()));
+    let delete = UpdateSpec {
+        clients: Vec::new(),
+        deletes: vec![(42, vec![(0, 5)])],
+    };
+    assert_eq!(room.run_spec(&delete), Ok(BTreeSet::new()));
+    let resent = UpdateSpec::one_client(
+        42,
+        2,
+        vec![RawBlock::item(BlockSpec::inherited(
+            (44, 2),
+            ContentSpec::Text("hello".into()),
+        ))],
+    );
+    assert_eq!(room.run_spec(&resent), Err(S));
+}
+
+#[tokio::test]
+async fn a_known_non_type_parent_is_collected_at_the_check_and_refused_by_the_apply() {
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&paragraph(42, "hi")), Ok(BTreeSet::new()));
+    // The paragraph's text item (clock 2) named as an explicit parent: it is known and
+    // not a live branch, so the check seats the item in collected ground, where a string
+    // passes the vocabulary. yrs itself refuses the apply, without panicking.
+    let hostile = UpdateSpec::one_client(
+        43,
+        0,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 2),
+            ContentSpec::Text("x".into()),
+        ))],
+    );
+    let bytes = hostile.encode();
+    let wire = WireUpdate::decode(&bytes).unwrap();
+    assert_eq!(
+        room.handler
+            .check_update(&room.doc, &wire, &mut *room.state),
+        Ok(())
+    );
+    let mut recorder = ChangeRecorder::start(&room.doc, room.handler.roots());
+    assert_eq!(
+        recorder.apply(&room.doc, Update::decode_v1(&bytes).unwrap()),
+        Err(ApplyError::Refused)
+    );
+}
