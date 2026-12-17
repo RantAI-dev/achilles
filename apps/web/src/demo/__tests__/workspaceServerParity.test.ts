@@ -187,3 +187,16 @@ describe('PUT a member: the role is read before the Space is checked', () => {
   });
 });
 
+describe('PATCH workspace settings: the policy is read from the body', () => {
+  test('an empty body is 400 on /spaceCreationPolicy', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+
+    const res = await call(fetch, alex, 'PATCH', '/v1/workspace/settings', {});
+    expect(res.status).toBe(400);
+    const error = await errorOf(res);
+    expect(error.code).toBe('invalid_request');
+    expect(error.errors).toEqual([expect.objectContaining({ field: '/spaceCreationPolicy', code: 'invalid' })]);
+  });
+});
+
