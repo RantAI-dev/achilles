@@ -98,6 +98,21 @@ describeContract("workspace-assets", (target) => {
     expect(await myDriveIds(org.guest)).toEqual(before);
   });
 
+  test("a direct editor grant on an asset inside a Space does not count as editing the Space", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const space = await createSpace(org.owner, { name: "Editable", visibility: "company", defaultAccess: "edit" });
+    const source = await createAsset(org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
+    await grant(org.owner, source.id, org.guest.email, "editor");
+    const before = await myDriveIds(org.guest);
+
+    const view = await getAsset(org.guest, source.id);
+    expect(view.access.canRename).toBe(true);
+    expect(view.access.canDuplicate).toBe(false);
+    await expectErrorEnvelope(await duplicate(org.guest, source.id), "permission_denied");
+    expect(await myDriveIds(org.guest)).toEqual(before);
+  });
+
   test("a guest who only views the Space cannot duplicate, and no copy lands in My Drive", async () => {
     if (target().name === "demo") return;
     const org = await orgWithRoles(target());
