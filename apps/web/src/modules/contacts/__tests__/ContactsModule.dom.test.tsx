@@ -10,27 +10,61 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { ContactsModule } from '../ContactsModule';
-import { ENGINEERING_DEPARTMENT_ID, PRODUCT_DEPARTMENT_ID, mountDirectory } from './directoryHarness';
+import { ENGINEERING_DEPARTMENT_ID, PRODUCT_DEPARTMENT_ID, chartNode, listedPeople, mountDirectory } from './directoryHarness';
 
-describe('ContactsModule org chart', () => {
-  it('lists only the direct members of the selected department', async () => {
-    mountDirectory({ capabilities: ['contacts', 'contacts.departments'], departmentId: PRODUCT_DEPARTMENT_ID });
+const CAPS = ['contacts', 'contacts.departments'];
 
-    expect(await screen.findByRole('button', { name: /Alex Morgan/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Jordan Lee/ })).toBeNull();
+describe('ContactsModule people list', () => {
+  it('lists everyone when no department is chosen', async () => {
+    mountDirectory({ capabilities: CAPS });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Everyone' })).toBeTruthy();
+    await screen.findByText('Jordan Lee');
+    expect(listedPeople().some((n) => n.includes('Alex Morgan'))).toBe(true);
+    expect(listedPeople().some((n) => n.includes('Jordan Lee'))).toBe(true);
+  }, 15000); // Mounts the directory; the 5 s default budget is too short under load.
 
-    await userEvent.click(screen.getByRole('button', { name: /Engineering.*(people|person)/ }));
+  it('lists a department with everyone below it', async () => {
+    mountDirectory({ capabilities: CAPS, departmentId: ENGINEERING_DEPARTMENT_ID });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Engineering' })).toBeTruthy();
+    await screen.findByText('Jordan Lee');
+    // David Kim is in Frontend, under Engineering; Alex Morgan is in Product.
+    expect(screen.getByText('David Kim')).toBeTruthy();
+    expect(screen.queryByText('Alex Morgan')).toBeNull();
+  }, 15000);
 
-    expect(await screen.findByRole('button', { name: /Jordan Lee/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Alex Morgan/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /Engineering.*(people|person)/, pressed: true })).toBeTruthy();
-  });
+  it('picks a department from the sidebar', async () => {
+    mountDirectory({ capabilities: CAPS, departmentId: PRODUCT_DEPARTMENT_ID, sidebar: true });
+    await screen.findByText('Alex Morgan');
+    const menu = screen.getByRole('navigation', { name: 'Contacts' });
+    await userEvent.click(Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Engineering'))!);
+    expect(await screen.findByText('Jordan Lee')).toBeTruthy();
+    expect(screen.queryByText('Alex Morgan')).toBeNull();
+  }, 15000);
 
-  it('marks the selected department from the contacts store, not the shell', async () => {
-    mountDirectory({ capabilities: ['contacts', 'contacts.departments'], departmentId: ENGINEERING_DEPARTMENT_ID });
-    expect(await screen.findByRole('button', { name: /Jordan Lee/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Engineering.*(people|person)/, pressed: true })).toBeTruthy();
-  });
+  it('opens the org chart and lists the department chosen on it', async () => {
+    mountDirectory({ capabilities: CAPS });
+    await screen.findByText('Jordan Lee');
+    await userEvent.click(screen.getByRole('button', { name: 'Org chart' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Org chart' })).toBeTruthy();
+    await userEvent.click(chartNode('Engineering'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Engineering' })).toBeTruthy();
+    expect(screen.queryByText('Alex Morgan')).toBeNull();
+  }, 15000);
+
+  it('lists departments, teams and groups in the sidebar when their capabilities are on', async () => {
+    mountDirectory({ capabilities: [...CAPS, 'contacts.groups'], sidebar: true });
+    const menu = await screen.findByRole('navigation', { name: 'Contacts' });
+    expect(await screen.findByText('Departments')).toBeTruthy();
+    expect(await screen.findByText('Groups')).toBeTruthy();
+    // The organization root is Everyone, so its departments start at the top level.
+    expect(Array.from(menu.querySelectorAll('button')).some((b) => b.textContent?.startsWith('RantAI'))).toBe(false);
+  }, 15000);
+
+  it('offers no org chart without the departments capability', async () => {
+    mountDirectory({ capabilities: ['contacts'] });
+    await screen.findByText('Jordan Lee');
+    expect(screen.queryByRole('button', { name: 'Org chart' })).toBeNull();
+  }, 15000);
 });
 
 const AT = '2026-11-11T08:30:00.000Z';

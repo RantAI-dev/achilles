@@ -1,354 +1,204 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Plus, Search, Settings2, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { MessageSquarePlus, Network } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
-import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
-import { useUserGroups } from '../../api/queries/useUserGroups';
-import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
+import { useDirectory } from '../../api/queries/useContacts';
+import { useExternalContacts } from '../../api/queries/useContacts';
 import { chatNav } from '../chat/state/chatNav';
-import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
-import { useOpenSpace } from '../../store/useOpenSpace';
-import type { WorkspaceSpace } from '../../types/achilles';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
+import { PageHeader } from '../../components/layout/PageHeader';
+import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { Button } from '../../components/ui/button';
-import { SearchInput } from '../../components/ui/SearchInput';
-import { SpaceIcon } from '../../components/ui/SpaceIcon';
-import { UserAvatar } from '../../components/ui/UserAvatar';
-import { canManageTeam, canViewAgent } from '../../lib/permissions';
+import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
+import { Tooltip } from '../../components/ui/tooltip';
+import { cn } from '../../lib/cn';
+import { canViewAgent } from '../../lib/permissions';
+import { AddExternalContact } from './AddExternalContact';
+import { ContactProfilePanel } from './ContactProfilePanel';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
+import { matchesPerson, useScopedPeople, type ContactPerson } from './contactPeople';
+import { useContactsStore } from './contactsStore';
 import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsTab';
-import { AddExternalContact } from './AddExternalContact';
 import { OrgChartView } from './OrgChartView';
-import { OrgContactsTab } from './OrgContactsTab';
-import { PeopleSearch } from './PeopleSearch';
-import { UserGroupsTab } from './UserGroupsTab';
-import { useContactsPeople } from './useContactsPeople';
-import { useContactsSearchShortcut } from './useContactsSearchShortcut';
+import { ListEmpty, PeopleList } from './PeopleList';
+import { TeamMenu } from './TeamMenu';
 
+/**
+ * Contacts: one list for every way to narrow the directory (everyone, a department, a team, a group,
+ * external contacts, agents), with the chosen person's profile beside it.
+ */
 export const ContactsModule: React.FC = () => {
-  const {
-    currentUser,
-    contactsTab,
-    users,
-    projects,
-    teams,
-    agents,
-    getUserById,
-    setAppMode,
-    setActiveModule,
-  } = useAchilles();
+  const { currentUser, contactsTab, users, teams, projects, agents, setAppMode, setActiveModule } = useAchilles();
   const { canAccess } = useAccess();
-
+  const isGuest = currentUser.orgRole === 'guest';
+  const tab = effectiveContactsTab(contactsTab, isGuest, canAccess);
+  const showDepartments = !isGuest && canAccess('contacts.departments');
+  const showAgents = canAccess('agents');
+  const { profileId, setProfileId, chartOpen, setChartOpen } = useContactsStore();
   const [search, setSearch] = useState('');
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
-  const [peopleOpen, setPeopleOpen] = useState(false);
 
-  const isGuest = currentUser.orgRole === 'guest';
-  const effectiveTab = effectiveContactsTab(contactsTab, isGuest, canAccess);
-  const showDepartments = canAccess('contacts.departments');
-  const showPresence = canAccess('presence');
-  const showAgents = canAccess('agents');
-  const showChat = canAccess('chat');
+  const { scope, people, loading, failed } = useScopedPeople();
+  const { data: directory = [] } = useDirectory({ enabled: !isGuest && canAccess('contacts') });
+  const { data: external = [] } = useExternalContacts(undefined, { enabled: tab === 'external' });
 
-  const { data: externalContacts = [] } = useExternalContacts(undefined, {
-    enabled: canAccess('contacts') && !isGuest,
-  });
-  const { data: directory = [] } = useDirectory({ enabled: canAccess('contacts') && !isGuest });
-  const { data: groups = [] } = useUserGroups({ enabled: effectiveTab === 'groups' });
-  const people = useContactsPeople();
-  const openSpace = useOpenSpace();
-  const spacesQuery = useWorkspaceSpaces({ enabled: effectiveTab === 'teams' });
-  const visibleSpaces = spacesQuery.data ?? [];
-  const openPeopleSearch = useCallback(() => setPeopleOpen(true), []);
-  useContactsSearchShortcut(openPeopleSearch, !isGuest && canAccess('contacts'));
+  // A new list starts unsearched; the open profile stays, since it may be the person you came for.
+  useEffect(() => setSearch(''), [tab, scope?.kind, scope && 'id' in scope ? scope.id : null]);
 
-  const managingTeam = useMemo(
-    () => (managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null),
-    [managingTeamId, teams]
-  );
+  const visiblePeople = useMemo(() => people.filter((p) => matchesPerson(p, search)), [people, search]);
 
-  const guestCollaboratorIds = useGuestCollaboratorIds();
-
-  const filteredTeams = useMemo(() => {
-    if (isGuest) return [];
-    const q = search.trim().toLowerCase();
-    if (!q) return teams;
-    return teams.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.handle.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q)
-    );
-  }, [teams, search, isGuest]);
-
-  // Flat list for guests (their shared collaborators) and for callers without departments. The
-  // department chart reads the directory itself, through OrgChartView.
-  const flatMembers = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return users.filter((u) => {
-      if (u.orgRole === 'guest') return false;
-      if (guestCollaboratorIds && !guestCollaboratorIds.has(u.id)) return false;
-      if (!q) return true;
-      return (
-        u.name.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q)
-      );
-    });
-  }, [users, search, guestCollaboratorIds]);
-
-  const visibleExternalCount = useMemo(
-    () => (isGuest ? 0 : filterExternalContacts(externalContacts, search).length),
-    [isGuest, externalContacts, search]
-  );
-
-  const viewablePublishedAgents = useMemo(
+  const viewableAgents = useMemo(
     () =>
       showAgents
-        ? agents.filter(
-            (a) => a.status === 'published' && canViewAgent(currentUser, a, teams, projects)
-          )
+        ? agents.filter((a) => a.status === 'published' && canViewAgent(currentUser, a, teams, projects))
         : [],
     [showAgents, agents, currentUser, teams, projects]
   );
-
   const filteredAgents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return viewablePublishedAgents;
-    return viewablePublishedAgents.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.handle.toLowerCase().includes(q) ||
-        a.tagline.toLowerCase().includes(q) ||
-        a.description.toLowerCase().includes(q)
+    if (!q) return viewableAgents;
+    return viewableAgents.filter((a) =>
+      [a.name, a.handle, a.tagline, a.description].some((v) => v.toLowerCase().includes(q))
     );
-  }, [viewablePublishedAgents, search]);
+  }, [viewableAgents, search]);
 
-  const sectionTitle =
-    effectiveTab === 'agents'
-      ? 'AI Agents'
-      : effectiveTab === 'org'
-        ? isGuest
-          ? 'Shared Collaborators'
-          : 'Org Chart'
-        : effectiveTab === 'teams'
-          ? 'Teams'
-          : effectiveTab === 'groups'
-            ? 'User Groups'
-            : 'External Contacts';
+  // The profile may be someone outside the current list (a manager, a report), so it is looked up
+  // in the whole directory, then the shell's users.
+  const profile: ContactPerson | null = useMemo(() => {
+    if (!profileId) return null;
+    const listed = people.find((p) => p.id === profileId);
+    if (listed) return listed;
+    const entry = directory.find((e) => e.id === profileId);
+    const user = users.find((u) => u.id === profileId);
+    if (entry) {
+      return { id: entry.id, name: entry.displayName, title: entry.jobTitle, email: entry.email, departmentName: '', status: user?.status };
+    }
+    if (user && !isGuest) {
+      return { id: user.id, name: user.name, title: user.role, email: user.email, departmentName: '', status: user.status };
+    }
+    return null;
+  }, [profileId, people, directory, users, isGuest]);
 
-  const sectionCount =
-    effectiveTab === 'agents'
+  const closeProfile = useCallback(() => setProfileId(null), [setProfileId]);
+  const openProfile = useCallback((id: string) => setProfileId(profileId === id ? null : id), [profileId, setProfileId]);
+
+  const peopleTab = tab === 'org' || tab === 'teams' || tab === 'groups';
+  const title =
+    tab === 'agents'
+      ? 'AI agents'
+      : tab === 'external'
+        ? 'External'
+        : chartOpen && tab === 'org'
+          ? 'Org chart'
+          : scope && scope.kind !== 'everyone'
+            ? scope.name
+            : isGuest
+              ? 'Collaborators'
+              : 'Everyone';
+  const count =
+    tab === 'agents'
       ? filteredAgents.length
-      : effectiveTab === 'org'
-        ? showDepartments && !isGuest ? directory.length : flatMembers.length
-        : effectiveTab === 'teams'
-          ? filteredTeams.length
-          : effectiveTab === 'groups'
-            ? groups.length
-            : visibleExternalCount;
+      : tab === 'external'
+        ? filterExternalContacts(external, search).length
+        : chartOpen && tab === 'org'
+          ? undefined
+          : visiblePeople.length;
+
+  const startGroupChat = () => {
+    const preselect = scope && scope.kind !== 'everyone' ? people.filter((p) => p.id !== currentUser.id).map((p) => p.id) : [];
+    setAppMode('prototype');
+    setActiveModule('chat');
+    chatNav.openGroupDialog(preselect);
+  };
+
+  const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
+  const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
+  const showChart = tab === 'org' && chartOpen && showDepartments;
+
+  let body: React.ReactNode;
+  if (tab === 'external') {
+    body = <ExternalContactsTab search={search} />;
+  } else if (tab === 'agents') {
+    body = <ContactsAgentsTab agents={filteredAgents} search={search} isGuest={isGuest} />;
+  } else if (showChart) {
+    body = <OrgChartView />;
+  } else if (loading) {
+    body = <AchillesLoader label="Loading people" className="py-24" />;
+  } else if (failed) {
+    body = <ListEmpty role="alert">The directory could not be loaded. Refresh to try again.</ListEmpty>;
+  } else {
+    body = (
+      <>
+        <PeopleList
+          people={visiblePeople}
+          label={title}
+          selectedId={profileId}
+          onOpen={openProfile}
+          empty={
+            <ListEmpty>
+              {search.trim()
+                ? `No one matches “${search}”.`
+                : scope?.kind === 'group' || scope?.kind === 'team'
+                  ? 'No one is in this group yet.'
+                  : scope?.kind === 'department'
+                    ? 'No one is in this department yet.'
+                    : 'No contacts yet.'}
+            </ListEmpty>
+          }
+        />
+        {showAgents && !isGuest && tab === 'org' && search.trim() && filteredAgents.length > 0 && (
+          <InlineAgentsSearch agents={filteredAgents} />
+        )}
+      </>
+    );
+  }
 
   return (
-    <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
-      {/* Flush h-14 Header Bar */}
-      <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-            {sectionTitle}
-          </h1>
-          <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
-            {sectionCount}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder={
-              effectiveTab === 'agents'
-                ? 'Search AI agents...'
-                : showAgents
-                  ? 'Search contacts & AI agents...'
-                  : 'Search contacts...'
-            }
-            className="w-52 sm:w-56"
-          />
-          {!isGuest && canAccess('contacts') && (
-            <Button variant="outline" size="md" onClick={openPeopleSearch} className="shrink-0">
-              <Search className="h-4 w-4" />
-              <span>Find people</span>
-              <kbd className="ml-1 rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">/</kbd>
-            </Button>
-          )}
-          {effectiveTab === 'external' && <AddExternalContact />}
-          {!isGuest && showChat && (
-            <Button
-              variant="default"
-              size="md"
-              onClick={() => { setAppMode('prototype'); setActiveModule('chat'); chatNav.openGroupDialog([]); }}
-              className="shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New Group Chat</span>
-            </Button>
-          )}
-        </div>
-      </header>
-
-      <div className="flex-1 overflow-y-auto p-6 pb-24">
-        <div className="max-w-5xl mx-auto space-y-4">
-          {effectiveTab === 'org' && (isGuest || !showDepartments ? (
-            <OrgContactsTab isGuest={isGuest} members={flatMembers} search={search} />
-          ) : (
-            <OrgChartView search={search} />
-          ))}
-
-          {effectiveTab === 'teams' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Users className="h-4 w-4 text-primary" />
-                  <h2 className="text-base font-semibold text-foreground">Organization Teams</h2>
-                </div>
-                <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                  {filteredTeams.length} {filteredTeams.length === 1 ? 'team' : 'teams'}
-                </span>
-              </div>
-
-              {filteredTeams.length === 0 ? (
-                <div className="rounded-lg border border-border bg-card py-12 text-center text-sm text-muted-foreground">
-                  No teams match &ldquo;{search}&rdquo;.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {filteredTeams.map((team) => {
-                    const lead = getUserById(team.leadId);
-                    const defaultSpace = team.defaultSpaceId
-                      ? visibleSpaces.find((s) => s.id === team.defaultSpaceId) ?? null
-                      : null;
-                    const canManage = canManageTeam(currentUser, team);
-                    const isMember =
-                      team.leadId === currentUser.id || team.memberIds.includes(currentUser.id);
-
-                    return (
-                      <div
-                        key={team.id}
-                        className="rounded-lg border border-border bg-card p-4 flex flex-col justify-between gap-3.5"
-                      >
-                        <div className="space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono text-xs font-semibold text-primary">
-                                  @{team.handle}
-                                </span>
-                                {team.leadId === currentUser.id ? (
-                                  <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                                    You Lead
-                                  </span>
-                                ) : isMember ? (
-                                  <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                    Member
-                                  </span>
-                                ) : null}
-                              </div>
-                              <h3 className="text-sm font-semibold text-foreground mt-0.5 truncate">
-                                {team.name}
-                              </h3>
-                            </div>
-                            <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
-                              {team.memberIds.length}{' '}
-                              {team.memberIds.length === 1 ? 'member' : 'members'}
-                            </span>
-                          </div>
-
-                          <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
-                            {team.description || 'Cross-functional team.'}
-                          </p>
-                        </div>
-
-                        <div className="pt-3 border-t border-border space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <UserAvatar user={lead} size="xs" showPresence={showPresence} />
-                              <span className="text-xs text-muted-foreground truncate">
-                                Lead: <strong className="font-medium text-foreground">{lead.name}</strong>
-                              </span>
-                            </div>
-
-                            <div className="flex -space-x-1.5 shrink-0">
-                              {team.memberIds.slice(0, 4).map((uid) => (
-                                <UserAvatar key={uid} user={getUserById(uid)} size="xs" />
-                              ))}
-                              {team.memberIds.length > 4 && (
-                                <span className="h-6 w-6 rounded-full border border-background bg-muted text-[10px] font-mono font-medium text-muted-foreground inline-flex items-center justify-center tabular-nums">
-                                  +{team.memberIds.length - 4}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {defaultSpace && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="flex-1 min-w-0"
-                                onClick={() => openSpace(defaultSpace.id)}
-                              >
-                                <SpaceIcon
-                                  icon={defaultSpace.icon as WorkspaceSpace['icon']}
-                                  className="h-3.5 w-3.5 shrink-0"
-                                />
-                                <span className="truncate">{defaultSpace.name}</span>
-                              </Button>
-                            )}
-
-                            {canManage && (
-                              <Button
-                                variant="default"
-                                size="sm"
-                                className={defaultSpace ? 'shrink-0' : 'w-full'}
-                                onClick={() => setManagingTeamId(team.id)}
-                              >
-                                <Settings2 className="h-3.5 w-3.5" />
-                                <span>Manage Team</span>
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {effectiveTab === 'groups' && <UserGroupsTab search={search} />}
-
-          {effectiveTab === 'external' && <ExternalContactsTab search={search} />}
-
-          {effectiveTab === 'agents' && (
-            <ContactsAgentsTab
-              agents={filteredAgents}
-              search={search}
-              isGuest={isGuest}
+    <div className="flex h-full overflow-hidden bg-background">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <PageHeader title={title} count={count} className="border-b border-border">
+          {!showChart && (
+            <ExpandingSearch
+              value={search}
+              onChange={setSearch}
+              label={tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people'}
             />
           )}
-
-          {showAgents &&
-            effectiveTab !== 'agents' &&
-            search.trim().length > 0 &&
-            filteredAgents.length > 0 && <InlineAgentsSearch agents={filteredAgents} />}
-        </div>
+          {tab === 'org' && showDepartments && (
+            <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
+              <button
+                type="button"
+                aria-label="Org chart"
+                aria-pressed={chartOpen}
+                onClick={() => setChartOpen(!chartOpen)}
+                className={cn(
+                  'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                  chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
+                )}
+              >
+                <Network className="h-4 w-4" />
+              </button>
+            </Tooltip>
+          )}
+          {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
+          {peopleTab && !isGuest && canAccess('chat') && (
+            <Button variant="default" size="md" onClick={startGroupChat}>
+              <MessageSquarePlus className="h-4 w-4" />
+              New group chat
+            </Button>
+          )}
+          {tab === 'external' && <AddExternalContact />}
+        </PageHeader>
+        {isGuest && tab === 'org' && (
+          <p className="mx-auto w-full max-w-[1040px] px-6 pt-3 text-xs text-fg-3">
+            Only people who share a channel, project or Space with you.
+          </p>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">{body}</div>
       </div>
 
-      {!isGuest && (
-        <PeopleSearch open={peopleOpen} onOpenChange={setPeopleOpen} people={people} />
-      )}
+      {profile && peopleTab && !showChart && <ContactProfilePanel key={profile.id} person={profile} onClose={closeProfile} />}
 
       <ManageTeamDialog
         team={managingTeam}

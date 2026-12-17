@@ -1,0 +1,43 @@
+# Contacts (web)
+
+How the Contacts module in `apps/web/src/modules/contacts` is laid out. The data comes from
+`/v1/contacts/directory`, `/v1/departments`, `/v1/user-groups` and `/v1/contacts/external`.
+
+## One list, many ways to narrow it
+
+The sidebar is one menu: **Everyone**, **External** and **AI agents** first, then **Departments**
+(sub-departments indented under their parent), **Teams** and **Groups**. Picking any of them shows
+the same list on the right, with the same row: avatar, name and title, department, presence.
+
+- A department lists its own people and everyone in the departments below it. The counts in the
+  sidebar, on the org chart and in the list are the same number: directory people only, not the
+  server's `memberCount`, which also counts invited members.
+- When the departments form one tree under a single root, the root is the organization itself.
+  Everyone already lists it, so the sidebar starts at its children.
+- The shell's `contactsTab` says which kind of list is open (`org` for people, `teams`, `groups`,
+  `external`, `agents`). `contactsStore` says which department, team or group, whose profile is
+  open, and whether the org chart is showing.
+- A tab the caller cannot use falls back to Everyone (`effectiveContactsTab`). Guests see
+  **Collaborators**: only the people they share a channel, project or Space with.
+
+## Rows and the profile
+
+- A whole row opens the person's profile beside the list. On hover or keyboard focus, presence makes
+  way for Message, Call and Email. Nothing that reaches out to a person is offered on your own row.
+- The profile pushes the list rather than covering it. It shows the four ways to reach the person
+  (all four look the same; none is the primary), their local time against their working day, their
+  email and department, who they report to, who reports to them, and their teams. The manager and
+  the reports open their own profile; a team opens that team's list. Esc closes it.
+- Each action follows the app's feature gates (`chat`, `mail`, `calendar`, calls) through
+  `usePersonActions`.
+
+## Org chart, external contacts and agents
+
+- The chart button in the header swaps the list for the department tree. Choosing a department
+  closes the chart and lists that department.
+- External contacts are grouped by where the connection stands: **Wants to connect** (accept or
+  decline in the row), **Connected**, **Invited** and **Blocked**. The rest of the actions sit in
+  the row's ⋯ menu, which stays put at the end of the row. **Add contact** in the header sends a
+  request to one email.
+- AI agents use the same rows: click to open one, the gear at the end of the row to configure it.
+  A people search also lists the agents that match, under the people.
