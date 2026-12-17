@@ -8,6 +8,7 @@ import groupFixtures from '../../../demo/fixtures/user-groups.json';
 import userFixtures from '../../../demo/fixtures/users.json';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ContactsTab } from '../../../store/types';
+import { CallsContext, idleCallsValue } from '../../calls/callsContext';
 import { useContactsStore } from '../contactsStore';
 import { ContactsModule } from '../ContactsModule';
 import { ContactsSidebarSection } from '../ContactsSidebarSection';
@@ -92,6 +93,8 @@ export function mountDirectory(opts: {
   routes?: Record<string, Route>;
   /** Renders the Contacts sidebar beside the module, as the app shell does. */
   sidebar?: boolean;
+  /** Offers calls, as the app does when chat, meetings and calls answer from one door. */
+  calls?: boolean;
 }) {
   const me = {
     ...ME,
@@ -112,8 +115,10 @@ export function mountDirectory(opts: {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/contacts', search: '' }}>
         <ContactsSetup tab={opts.tab} departmentId={opts.departmentId ?? null} chart={opts.chart ?? false} />
-        {opts.sidebar && <ContactsSidebarSection />}
-        <ContactsModule />
+        <CallsContext.Provider value={{ ...idleCallsValue, available: !!opts.calls }}>
+          {opts.sidebar && <ContactsSidebarSection />}
+          <ContactsModule />
+        </CallsContext.Provider>
       </SessionGate>
     </QueryClientProvider>
   );

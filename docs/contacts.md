@@ -24,7 +24,7 @@ the same list on the right, with the same row: avatar, name and title, departmen
 
 - A whole row opens the person's profile beside the list. On hover or keyboard focus, presence makes
   way for Message, Call and Email. Nothing that reaches out to a person is offered on your own row.
-- The profile pushes the list rather than covering it. It shows the four ways to reach the person
+- From 1024 px the profile pushes the list; below that it slides over the list from the right, with the list staying behind. Focus moves into the profile when it opens and back to the row on close (Esc or the close button), and stays in the panel when you follow a manager or a report. It shows the four ways to reach the person
   (all four look the same; none is the primary), their local time against their working day, their
   email and department, who they report to, who reports to them, and their teams. The manager and
   the reports open their own profile; a team opens that team's list. Esc closes it.
@@ -33,7 +33,7 @@ the same list on the right, with the same row: avatar, name and title, departmen
 
 ## Org chart, external contacts and agents
 
-- The chart button in the header swaps the list for the department tree. Choosing a department
+- The chart button in the header (shown when departments exist) swaps the list for the department tree. Choosing a department
   closes the chart and lists that department.
 - External contacts are grouped by where the connection stands: **Wants to connect** (accept or
   decline in the row), **Connected**, **Invited** and **Blocked**. The rest of the actions sit in

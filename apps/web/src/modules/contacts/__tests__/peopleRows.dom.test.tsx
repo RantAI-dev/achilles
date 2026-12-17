@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { tick } from '../../../auth/__tests__/fakeServer';
 import { PRODUCT_DEPARTMENT_ID, mountDirectory } from './directoryHarness';
 
 describe('people rows and the profile panel', () => {
@@ -29,5 +30,53 @@ describe('people rows and the profile panel', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('complementary', { name: /profile$/ })).toBeNull();
+  }, 15000);
+
+  it('keeps the department of a person opened from Reports to', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], departmentId: PRODUCT_DEPARTMENT_ID });
+    await userEvent.click(await screen.findByRole('button', { name: /Alex Morgan/, pressed: false }));
+    const panel = await screen.findByRole('complementary', { name: 'Alex Morgan profile' });
+    await userEvent.click(within(within(panel).getByText('Reports to').closest('section')!).getByRole('button', { name: /Chris Walker/ }));
+    const next = await screen.findByRole('complementary', { name: 'Chris Walker profile' });
+    expect(within(next).getByText('Operations')).toBeTruthy();
+  }, 15000);
+
+  it('moves focus into the profile, keeps it there on a linked person, and gives it back on Esc', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], departmentId: PRODUCT_DEPARTMENT_ID });
+    const row = await screen.findByRole('button', { name: /Alex Morgan/, pressed: false });
+    await userEvent.click(row);
+    const panel = await screen.findByRole('complementary', { name: 'Alex Morgan profile' });
+    expect(document.activeElement).toBe(panel);
+
+    await userEvent.click(within(within(panel).getByText('Reports to').closest('section')!).getByRole('button', { name: /Chris Walker/ }));
+    const next = await screen.findByRole('complementary', { name: 'Chris Walker profile' });
+    await tick(20);
+    expect(document.activeElement).toBe(next);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await tick(20);
+    expect(screen.queryByRole('complementary', { name: /profile$/ })).toBeNull();
+    expect(document.activeElement).toBe(row);
+  }, 15000);
+
+  it('covers the list from the right below the lg breakpoint instead of pushing it', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'] });
+    await userEvent.click(await screen.findByRole('button', { name: /Alex Morgan/, pressed: false }));
+    const panel = await screen.findByRole('complementary', { name: 'Alex Morgan profile' });
+    expect(panel.className).toContain('max-lg:absolute');
+    expect(panel.className).toContain('max-lg:right-0');
+    expect(panel.className).toContain('max-lg:shadow-');
+  }, 15000);
+
+  it('does not flash an empty Everyone list while the user groups load', async () => {
+    mountDirectory({
+      capabilities: ['contacts', 'contacts.departments', 'contacts.groups'],
+      tab: 'groups',
+      routes: { 'GET /v1/user-groups?limit=200': () => new Promise<Response>(() => {}) },
+    });
+    await tick(300);
+    expect(screen.queryByText('No contacts yet.')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Groups' })).toBeTruthy();
+    expect(screen.getByText('Loading people')).toBeTruthy();
   }, 15000);
 });

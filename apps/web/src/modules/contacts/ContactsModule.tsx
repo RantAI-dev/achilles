@@ -3,6 +3,7 @@ import { MessageSquarePlus, Network } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
 import { useExternalContacts } from '../../api/queries/useContacts';
+import { useDepartments } from '../../api/queries/useDepartments';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
@@ -41,6 +42,7 @@ export const ContactsModule: React.FC = () => {
 
   const { scope, people, loading, failed } = useScopedPeople();
   const { data: directory = [] } = useDirectory({ enabled: !isGuest && canAccess('contacts') });
+  const { data: departments = [] } = useDepartments({ enabled: showDepartments });
   const { data: external = [] } = useExternalContacts(undefined, { enabled: tab === 'external' });
 
   // A new list starts unsearched; the open profile stays, since it may be the person you came for.
@@ -72,13 +74,14 @@ export const ContactsModule: React.FC = () => {
     const entry = directory.find((e) => e.id === profileId);
     const user = users.find((u) => u.id === profileId);
     if (entry) {
-      return { id: entry.id, name: entry.displayName, title: entry.jobTitle, email: entry.email, departmentName: '', status: user?.status };
+      const departmentName = showDepartments && entry.departmentId ? (departments.find((d) => d.id === entry.departmentId)?.name ?? '') : '';
+      return { id: entry.id, name: entry.displayName, title: entry.jobTitle, email: entry.email, departmentName, status: user?.status };
     }
     if (user && !isGuest) {
-      return { id: user.id, name: user.name, title: user.role, email: user.email, departmentName: '', status: user.status };
+      return { id: user.id, name: user.name, title: user.role, email: user.email, departmentName: showDepartments ? (user.departmentName ?? '') : '', status: user.status };
     }
     return null;
-  }, [profileId, people, directory, users, isGuest]);
+  }, [profileId, people, directory, departments, showDepartments, users, isGuest]);
 
   const closeProfile = useCallback(() => setProfileId(null), [setProfileId]);
   const openProfile = useCallback((id: string) => setProfileId(profileId === id ? null : id), [profileId, setProfileId]);
@@ -93,7 +96,9 @@ export const ContactsModule: React.FC = () => {
           ? 'Org chart'
           : scope && scope.kind !== 'everyone'
             ? scope.name
-            : isGuest
+            : tab === 'groups'
+              ? 'Groups'
+              : isGuest
               ? 'Collaborators'
               : 'Everyone';
   const count =
@@ -155,7 +160,7 @@ export const ContactsModule: React.FC = () => {
   }
 
   return (
-    <div className="flex h-full overflow-hidden bg-background">
+    <div className="relative flex h-full overflow-hidden bg-background">
       <div className="flex min-w-0 flex-1 flex-col">
         <PageHeader title={title} count={count} className="border-b border-border">
           {!showChart && (
@@ -165,7 +170,7 @@ export const ContactsModule: React.FC = () => {
               label={tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people'}
             />
           )}
-          {tab === 'org' && showDepartments && (
+          {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
             <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
               <button
                 type="button"
