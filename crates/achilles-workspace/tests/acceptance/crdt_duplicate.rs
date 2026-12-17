@@ -21,29 +21,37 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
-use yrs::{Doc, GetString, Text, Transact, Update};
+use yrs::{Doc, GetString, Map, Text, Transact, Update};
 
 use crate::support::{self, Env, insert_member, new_space, write_org_tuples};
 
 /// Yjs v1 updates of one document. Each call appends `chunk` to the text `body` and returns the
 /// update of that change only.
 #[derive(Default)]
-struct Writer {
+pub(crate) struct Writer {
     doc: Doc,
 }
 
 impl Writer {
-    fn text(&mut self, chunk: &str) -> Vec<u8> {
+    pub(crate) fn text(&mut self, chunk: &str) -> Vec<u8> {
         let text = self.doc.get_or_insert_text("body");
         let mut txn = self.doc.transact_mut();
         let len = text.len(&txn);
         text.insert(&mut txn, len, chunk);
         txn.encode_update_v1()
     }
+
+    /// Sets `key` in the map `blobs` to `blob:<blob>`, the reference form the test extractor reads.
+    pub(crate) fn blob_entry(&mut self, key: &str, blob: Uuid) -> Vec<u8> {
+        let blobs = self.doc.get_or_insert_map("blobs");
+        let mut txn = self.doc.transact_mut();
+        blobs.insert(&mut txn, key, format!("blob:{blob}"));
+        txn.encode_update_v1()
+    }
 }
 
 /// The document a loaded state holds: the snapshot, then every update after it.
-fn replay(state: &DocState) -> Doc {
+pub(crate) fn replay(state: &DocState) -> Doc {
     let doc = Doc::new();
     if let Some(snapshot) = &state.snapshot {
         apply(&doc, snapshot);
@@ -62,14 +70,14 @@ fn apply(doc: &Doc, bytes: &[u8]) {
 }
 
 /// The text `body` of `doc`.
-fn body(doc: &Doc) -> String {
+pub(crate) fn body(doc: &Doc) -> String {
     let text = doc.get_or_insert_text("body");
     let txn = doc.transact();
     text.get_string(&txn)
 }
 
 /// A store that compacts doc, sheet and slide assets, each with the test extractor.
-fn crdt_store(pool: &PgPool) -> CrdtStore {
+pub(crate) fn crdt_store(pool: &PgPool) -> CrdtStore {
     CrdtStore::new(pool.clone())
         .with_extractor(Arc::new(MapBlobsExtractor::new(AssetKind::Doc)))
         .with_extractor(Arc::new(MapBlobsExtractor::new(AssetKind::Sheet)))
@@ -77,7 +85,7 @@ fn crdt_store(pool: &PgPool) -> CrdtStore {
 }
 
 /// Appends `updates` to `asset` at the initial generation.
-async fn append(store: &CrdtStore, org: Uuid, asset: Uuid, updates: &[Vec<u8>]) {
+pub(crate) async fn append(store: &CrdtStore, org: Uuid, asset: Uuid, updates: &[Vec<u8>]) {
     let refs: Vec<&[u8]> = updates.iter().map(Vec::as_slice).collect();
     store
         .append_updates(org, asset, INITIAL_GENERATION, &refs)
@@ -93,7 +101,7 @@ fn duplicate_hooks() -> WorkspaceHooks {
 }
 
 /// An asset of `kind` that `caller` owns, in `space` or in My Drive.
-async fn create_asset(
+pub(crate) async fn create_asset(
     ws: &WorkspaceService,
     caller: &WorkspaceCaller,
     kind: AssetKind,
@@ -240,13 +248,13 @@ async fn organization_delete_and_duplicate_never_deadlock_when_the_duplicate_wai
 
 /// One race's organization: an owner who makes an editable Space, a member who edits there, and a
 /// doc in the Space with CRDT content.
-struct Fixture {
-    org: Uuid,
-    editor: WorkspaceCaller,
-    source: Uuid,
+pub(crate) struct Fixture {
+    pub(crate) org: Uuid,
+    pub(crate) editor: WorkspaceCaller,
+    pub(crate) source: Uuid,
 }
 
-async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixture {
+pub(crate) async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixture {
     let pool = env.pool();
     let org = Uuid::now_v7();
     sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
@@ -393,7 +401,7 @@ async fn wait_for_lock_waits(pool: &PgPool, count: i64) {
 }
 
 /// Awaits a spawned task and resumes its panic, so the test fails with the task's own message.
-async fn join<T>(handle: JoinHandle<T>) -> T {
+pub(crate) async fn join<T>(handle: JoinHandle<T>) -> T {
     match handle.await {
         Ok(value) => value,
         Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
@@ -409,7 +417,7 @@ fn sqlstate(err: &sqlx::Error) -> Option<String> {
 }
 
 /// The delete always succeeds: it waits for the duplicate, or the duplicate waits for it.
-fn expect_delete(race: usize, delete: Result<u64, sqlx::Error>) {
+pub(crate) fn expect_delete(race: usize, delete: Result<u64, sqlx::Error>) {
     match delete {
         Ok(rows) => assert_eq!(rows, 1, "race {race}: the organization row"),
         Err(err) => panic!(
@@ -421,7 +429,7 @@ fn expect_delete(race: usize, delete: Result<u64, sqlx::Error>) {
 
 /// The duplicate copies the asset, or finds the source gone. Any other error fails the race, and a
 /// 40P01 deadlock is named.
-fn expect_duplicate(race: usize, duplicate: Result<AssetView, WorkspaceError>) {
+pub(crate) fn expect_duplicate(race: usize, duplicate: Result<AssetView, WorkspaceError>) {
     match duplicate {
         Ok(_) | Err(WorkspaceError::NotFound) => {}
         Err(WorkspaceError::Database(err)) => panic!(
@@ -433,7 +441,7 @@ fn expect_duplicate(race: usize, duplicate: Result<AssetView, WorkspaceError>) {
 }
 
 /// The rows of `table` that belong to `org`. The table name is a constant of the caller.
-async fn rows(pool: &PgPool, table: &str, org: Uuid) -> i64 {
+pub(crate) async fn rows(pool: &PgPool, table: &str, org: Uuid) -> i64 {
     sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT count(*) FROM {table} WHERE org_id = $1"
     )))
