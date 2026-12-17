@@ -27,7 +27,8 @@ interface ShareAssetDialogProps {
  * Share one file: who has access, and the links that let people open it. The Workspace
  * module owns the open state, as it does for Move and Rename; this dialog only reads.
  * A refusal on the people list (the sharer's rights changed while it was open) replaces
- * both lists with one sentence; any other failure offers Try again.
+ * both lists with one sentence; any other failure offers Try again. A list that was read stays
+ * when a later read fails, so a link just made is not lost with it.
  */
 export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
   assetId,
@@ -58,11 +59,9 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
   const asset = assetQuery.data;
   const grants = grantsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const links = linksQuery.data?.pages.flatMap((page) => page.data) ?? [];
-  const refused = isRefused(grantsQuery.error);
-  const failed =
-    (grantsQuery.isError && !refused) ||
-    (linksQuery.isError && !isRefused(linksQuery.error)) ||
-    (assetQuery.isError && !isRefused(assetQuery.error));
+  const refused = [assetQuery, grantsQuery, linksQuery].some((query) => isRefused(query.error));
+  const failed = [assetQuery, grantsQuery, linksQuery].some((query) => query.isError && !query.data);
+  const stale = !failed && (assetQuery.isError || grantsQuery.isError || linksQuery.isError);
   const loading = assetQuery.isPending || grantsQuery.isPending || linksQuery.isPending;
   const close = () => onOpenChange(false);
   const retry = () => {
@@ -107,6 +106,16 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
             </p>
           ) : (
             <>
+              {stale && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p role="alert" className="text-xs text-destructive font-medium">
+                    These lists may be out of date or incomplete.
+                  </p>
+                  <Button type="button" variant="outline" size="sm" onClick={retry}>
+                    Try again
+                  </Button>
+                </div>
+              )}
               {asset.space && (
                 <p className="text-xs text-muted-foreground">
                   Everyone who can open {asset.space.name} can open this file.
