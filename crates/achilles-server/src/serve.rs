@@ -205,8 +205,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         blobs: blobs.clone(),
     });
     let job_wake = Arc::new(Notify::new());
-    // No storage hook is registered yet: duplicates answer 409 until a row registers one per kind.
-    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder().build()?;
+    // Docs, Sheets and Slides duplicate their CRDT content now. Files wait for W4-2c.
+    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder()
+        .with_duplicate_hook(Arc::new(achilles_crdt::CrdtDuplicateHook::default()))
+        .build()?;
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
