@@ -397,6 +397,7 @@ pub(crate) async fn rename_asset(
         (status = 201, description = "Asset duplicated", body = AssetResponse),
         (status = 400, description = "Invalid asset id or title", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "A guest may not copy another person's asset into My Drive", body = ErrorEnvelope),
         (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
         (status = 409, description = "Asset is trashed, or its kind cannot be copied yet", body = ErrorEnvelope),
     )
