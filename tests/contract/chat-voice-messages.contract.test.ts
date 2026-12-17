@@ -198,7 +198,6 @@ describeContract("chat", (target) => {
       });
     }
   });
-  });
 
   test("B20: waveform is absent or null for no waveform, and 1 to 256 integers from 0 to 255 otherwise", async () => {
     const { org, channel, voice } = await voiceRoom();
