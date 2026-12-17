@@ -1,8 +1,7 @@
 // Opening a share link (`/share/<token>`) on the demo door, one test per behaviour in the
 // brief: sign-in return, once per visit, the opened file and address, session-only memory,
 // the normal read winning, refusals and retry, revocation frames, and the actions a
-// link-opened file does not offer.
-import React from 'react';
+// link-opened file does not offer. The review fixes have their own file beside this one.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -10,33 +9,31 @@ import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
 import { demoRuntime } from '../../../../api/demoRuntime';
-import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
-import type { WsTransport } from '../../../../api/ws';
-import { AchillesShell } from '../../../../components/layout/AchillesShell';
-import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
-import type { WorkspaceDataSource } from '../../../../data/dataSource';
-import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
-import { AchillesProvider } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import { SessionGate } from '../../../../auth/SessionGate';
 import { safeNextPath } from '../../../../auth/paths';
-import { envelope, scriptedRuntime, tick } from '../../../../auth/__tests__/fakeServer';
+import { envelope, scriptedRuntime } from '../../../../auth/__tests__/fakeServer';
 import {
   ALEX_ID,
   JORDAN_ID,
   TAYLOR_ID,
-  driveRuntime,
   resetDemo,
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
-
-const LINK_DOC = 'Shared link document';
-/** The title as a level-1 heading; the header and the editor each render one. */
-const findDocHeadings = () => screen.findAllByRole('heading', { level: 1, name: LINK_DOC });
-const NOT_AVAILABLE = 'This file is not available. It may have been moved, or your access changed.';
+import {
+  LINK_DOC,
+  NOT_AVAILABLE,
+  cacheText,
+  createLinkedDoc,
+  fakeWsTransport,
+  findDocHeadings,
+  findEnabledEditor,
+  gatedOpen,
+  mountShareLink,
+} from './shareLinkOpenHarness';
 
 afterEach(() => {
   cleanup();
@@ -44,87 +41,6 @@ afterEach(() => {
   resetShareLinkSession();
   window.localStorage?.removeItem(PERSISTENCE_STORAGE_KEY);
 });
-
-/** A document Alex created and linked on the demo door itself, before mounting. */
-async function createLinkedDoc(role = 'viewer', audience = 'members') {
-  demoRuntime!.fetch.setActingUser(ALEX_ID);
-  const headers = { 'content-type': 'application/json' };
-  const docRes = await demoRuntime!.fetch('/v1/workspace/assets', {
-    method: 'POST', headers, body: JSON.stringify({ kind: 'doc', title: LINK_DOC }),
-  });
-  const doc = (await docRes.json()) as { id: string };
-  const linkRes = await demoRuntime!.fetch(`/v1/workspace/assets/${doc.id}/share-links`, {
-    method: 'POST', headers, body: JSON.stringify({ role, audience }),
-  });
-  const link = (await linkRes.json()) as { id: string; token: string };
-  return { assetId: doc.id, linkId: link.id, token: link.token };
-}
-
-/** The demo snapshot opening as `userId`, so the opener's one open runs as that person. */
-function personaDataSource(userId: string): WorkspaceDataSource {
-  return {
-    id: `seed-demo-${userId}`,
-    mode: 'demo',
-    loadInitialSnapshot: () => ({ ...seedWorkspaceDataSource.loadInitialSnapshot(), defaultUserId: userId }),
-  };
-}
-
-function mountShareLink(
-  personaId: string,
-  token: string,
-  recorded: RecordedRequest[] = [],
-  rewrite?: DemoRewrite,
-  options: { ws?: WsTransport; client?: QueryClient; strict?: boolean } = {}
-) {
-  window.localStorage?.removeItem(PERSISTENCE_STORAGE_KEY);
-  window.history.replaceState(null, '', `/share/${token}`);
-  const runtime: RuntimeHandle = driveRuntime(recorded, rewrite);
-  if (options.ws) runtime.ws = options.ws;
-  const app = (
-    <AchillesProvider dataSource={personaDataSource(personaId)}>
-      <TooltipProvider>
-        <AchillesShell />
-      </TooltipProvider>
-    </AchillesProvider>
-  );
-  const placed = options.strict ? <React.StrictMode>{app}</React.StrictMode> : app;
-  const routed = <RuntimeProvider runtime={runtime}>{placed}</RuntimeProvider>;
-  return render(
-    options.client ? <QueryClientProvider client={options.client}>{routed}</QueryClientProvider> : routed
-  );
-}
-
-/** A socket stand-in the test drives by hand, delivered through the runtime handle. */
-function fakeWsTransport() {
-  const handlers = new Set<(frame: unknown) => void>();
-  const ws: WsTransport = {
-    connect() {},
-    disconnect() {},
-    send() {},
-    state: () => 'open',
-    onFrame(handler) {
-      handlers.add(handler);
-      return () => {
-        handlers.delete(handler);
-      };
-    },
-    onResync: () => () => {},
-  };
-  return { ws, emit: (frame: unknown) => [...handlers].forEach((h) => h(frame)) };
-}
-
-/** Holds the open answer until `release`, so the loading state and address timing are visible. */
-function gatedOpen() {
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const rewrite: DemoRewrite = async (req, body) => {
-    if (req.method === 'POST' && req.path.endsWith('/share-links/open')) await gate;
-    return body;
-  };
-  return { rewrite, release: () => release() };
-}
 
 describe('opening a share link', () => {
   it('1: a signed-out visitor goes to sign-in and the saved next comes back to the link', async () => {
@@ -141,8 +57,7 @@ describe('opening a share link', () => {
         </SessionGate>
       </QueryClientProvider>
     );
-    await tick(20);
-    expect(nav).toEqual(['/login?next=%2Fshare%2FAbC123']);
+    await waitFor(() => expect(nav).toEqual(['/login?next=%2Fshare%2FAbC123']));
     expect(screen.queryAllByText('workspace')).toHaveLength(0);
     expect(safeNextPath('?next=%2Fshare%2FAbC123')).toBe('/share/AbC123');
   });
@@ -195,7 +110,7 @@ describe('opening a share link', () => {
       pushes.length = 0;
       release();
       expect((await findDocHeadings()).length).toBeGreaterThan(0);
-      expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+      await findEnabledEditor();
       expect(screen.queryAllByText('Read-only', { exact: true })).toHaveLength(0);
       expect(window.location.pathname).toBe('/workspace');
       expect(replaces).toContain('/workspace');
@@ -209,10 +124,20 @@ describe('opening a share link', () => {
 
   it('4: the opened file lives in memory for this session only, nowhere else', async () => {
     const { token } = await createLinkedDoc('viewer');
-    mountShareLink(JORDAN_ID, token, []);
+    const client = new QueryClient();
+    mountShareLink(JORDAN_ID, token, [], undefined, { client });
     expect((await findDocHeadings()).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain(token);
-    expect(window.localStorage.getItem(PERSISTENCE_STORAGE_KEY) ?? '').not.toContain(token);
+    // The context writes its snapshot 400 ms after a change; only then is storage really kept,
+    // and only then can the file and the token be looked for in it, and in both caches.
+    await waitFor(
+      () => expect(window.localStorage.getItem(PERSISTENCE_STORAGE_KEY)).toBeTruthy(),
+      { timeout: 3000 }
+    );
+    const stored = window.localStorage.getItem(PERSISTENCE_STORAGE_KEY) ?? '';
+    expect(stored).not.toContain(token);
+    expect(stored).not.toContain(LINK_DOC);
+    await waitFor(() => expect(cacheText(client)).not.toContain(token));
     // A sign-out clears every store; the next session starts without the opened file.
     act(() => resetAllStores());
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
@@ -242,7 +167,7 @@ describe('opening a share link', () => {
     expect(await screen.findByText(/^Normal space · Updated/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Share' })).toBeTruthy();
     // The link's editor role still raises the viewer: editable, with no read-only badge.
-    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    await findEnabledEditor();
     expect(screen.queryAllByText('Read-only', { exact: true })).toHaveLength(0);
   });
 
@@ -372,7 +297,7 @@ describe('opening a share link', () => {
     const { token } = await createLinkedDoc('editor');
     mountShareLink(JORDAN_ID, token, []);
     expect((await findDocHeadings()).length).toBeGreaterThan(0);
-    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    await findEnabledEditor();
     expect(screen.queryAllByRole('button', { name: 'Move to Space' })).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: 'Link to Project' })).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: 'Share' })).toHaveLength(0);
