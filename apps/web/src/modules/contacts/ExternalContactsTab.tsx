@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Mail, MoreHorizontal, X } from 'lucide-react';
 import type { ExternalContact } from '../../api/clients/contacts';
 import {
@@ -13,7 +13,7 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
 import { getInitials } from '../../lib/initials';
 import { toneClass, toneForColor } from '../../lib/calendarTone';
-import { ListEmpty, ListShell } from './PeopleList';
+import { ListEmpty } from './PeopleList';
 
 export function filterExternalContacts(contacts: readonly ExternalContact[], search: string): ExternalContact[] {
   const q = search.trim().toLowerCase();
@@ -85,8 +85,32 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
   const removeMutation = useRemoveExternalContact();
 
   const visible = useMemo(() => filterExternalContacts(contacts, search), [contacts, search]);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** Where focus goes once the row that was acted on has left its group: the next row, else its heading. */
+  const focusAfter = useRef<{ rowId: string; bucket: Bucket; nextId: string | null } | null>(null);
 
-  const run = async (id: string, action: () => Promise<unknown>) => {
+  useEffect(() => {
+    const pending = focusAfter.current;
+    const list = listRef.current;
+    if (!pending || !list) return;
+    const current = list.querySelector<HTMLElement>(`[data-row-id="${pending.rowId}"]`);
+    if (current?.closest<HTMLElement>('[data-bucket]')?.dataset.bucket === pending.bucket) return;
+    focusAfter.current = null;
+    const next = pending.nextId ? list.querySelector<HTMLElement>(`[data-row-id="${pending.nextId}"]`) : null;
+    const target =
+      next?.querySelector<HTMLElement>('button:not([disabled])') ??
+      list.querySelector<HTMLElement>(`[data-heading="${pending.bucket}"]`) ??
+      list;
+    target.focus();
+  });
+
+  const run = async (id: string, action: () => Promise<unknown>, leavesGroup = false) => {
+    if (leavesGroup) {
+      const bucket = bucketOf(contacts.find((c) => c.id === id) ?? contacts[0]);
+      const group = visible.filter((c) => bucketOf(c) === bucket);
+      const at = group.findIndex((c) => c.id === id);
+      focusAfter.current = { rowId: id, bucket, nextId: group[at + 1]?.id ?? null };
+    }
     setRowErrors((prev) => {
       if (!(id in prev)) return prev;
       const next = { ...prev };
@@ -97,6 +121,7 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
     try {
       await action();
     } catch (err) {
+      focusAfter.current = null;
       setRowErrors((prev) => ({ ...prev, [id]: formatMutationError(err) }));
     } finally {
       setPendingRowId((current) => (current === id ? null : current));
@@ -110,13 +135,16 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
   }
 
   return (
-    <ListShell label="External contacts">
+    <div ref={listRef} tabIndex={-1} className="mx-auto w-full max-w-[1040px] px-6 pt-3 pb-10 focus:outline-none">
       {BUCKETS.map(({ id: bucket, title }) => {
         const rows = visible.filter((c) => bucketOf(c) === bucket);
         if (rows.length === 0) return null;
         return (
-          <div key={bucket} role="group" aria-label={title} className="mb-5">
-            <p className="mb-1 pt-2 text-xs font-medium text-fg-3">{title}</p>
+          <div key={bucket} data-bucket={bucket} className="mb-5">
+            <p id={`external-${bucket}`} data-heading={bucket} tabIndex={-1} className="mb-1 pt-2 text-xs font-medium text-fg-3 focus:outline-none">
+              {title}
+            </p>
+            <div role="list" aria-labelledby={`external-${bucket}`}>
             {rows.map((c) => {
               const busy = pendingRowId === c.id;
               const name = c.contact?.displayName || c.email;
@@ -125,6 +153,7 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
                 <div
                   key={c.id}
                   role="listitem"
+                  data-row-id={c.id}
                   aria-label={`${name} ${c.email}`}
                   className="group -mx-3 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,0.9fr)] items-center gap-4 max-md:grid-cols-[minmax(0,1fr)_auto] rounded-xl px-3 py-2.5 transition-colors duration-150 hover:bg-hover/70 focus-within:bg-hover/70 has-[[data-popup-open]]:bg-hover/70"
                 >
@@ -151,7 +180,7 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
                             type="button"
                             aria-label="Accept"
                             disabled={busy}
-                            onClick={() => void run(c.id, () => acceptMutation.mutateAsync(c.id))}
+                            onClick={() => void run(c.id, () => acceptMutation.mutateAsync(c.id), true)}
                             className={cn(ROUND, 'cal-tone-green bg-[var(--ce-bg)] text-[var(--ce-text)] hover:bg-[var(--ce-bg-hover)]')}
                           >
                             <Check className="h-4 w-4" />
@@ -162,7 +191,7 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
                             type="button"
                             aria-label="Decline"
                             disabled={busy}
-                            onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id))}
+                            onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id), true)}
                             className={cn(ROUND, 'cal-tone-red bg-muted text-fg-2 hover:bg-[var(--ce-bg)] hover:text-[var(--ce-text)]')}
                           >
                             <X className="h-4 w-4" />
@@ -170,36 +199,37 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
                         </Tooltip>
                       </>
                     ) : (
-                      <>
-                        <span className="truncate text-[13px] text-fg-2">{STATUS_TEXT[bucket]}</span>
-                        <MenuRoot>
-                          <Tooltip content="More" side="top">
-                            <MenuTrigger
-                              aria-label={`More for ${name}`}
-                              disabled={busy}
-                              className={cn(ROUND, 'transition-[opacity,background-color,color] ml-auto shrink-0 text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 data-[popup-open]:opacity-100 data-[popup-open]:bg-background')}
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </MenuTrigger>
-                          </Tooltip>
-                          <MenuContent side="bottom" align="start" sideOffset={4}>
-                            {bucket === 'connected' && (
-                              <MenuItem onClick={() => void run(c.id, () => blockMutation.mutateAsync(c.id))}>Block</MenuItem>
-                            )}
-                            <MenuItem onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id))}>
-                              {bucket === 'invited' ? 'Cancel invite' : 'Remove'}
-                            </MenuItem>
-                          </MenuContent>
-                        </MenuRoot>
-                      </>
+                      <span className="truncate text-[13px] text-fg-2">{STATUS_TEXT[bucket]}</span>
                     )}
+                    <MenuRoot>
+                      <Tooltip content="More" side="top">
+                        <MenuTrigger
+                          aria-label={`More for ${name}`}
+                          disabled={busy}
+                          className={cn(ROUND, 'transition-[opacity,background-color,color] ml-auto shrink-0 text-muted-foreground opacity-0 max-md:opacity-100 hover:bg-background hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 data-[popup-open]:opacity-100 data-[popup-open]:bg-background')}
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </MenuTrigger>
+                      </Tooltip>
+                      <MenuContent side="bottom" align="start" sideOffset={4}>
+                        {(bucket === 'incoming' || bucket === 'connected') && (
+                          <MenuItem onClick={() => void run(c.id, () => blockMutation.mutateAsync(c.id), true)}>Block</MenuItem>
+                        )}
+                        {bucket !== 'incoming' && (
+                          <MenuItem onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id), true)}>
+                            {bucket === 'invited' ? 'Cancel invite' : 'Remove'}
+                          </MenuItem>
+                        )}
+                      </MenuContent>
+                    </MenuRoot>
                   </div>
                 </div>
               );
             })}
+            </div>
           </div>
         );
       })}
-    </ListShell>
+    </div>
   );
 }
