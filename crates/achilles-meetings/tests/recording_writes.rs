@@ -19,7 +19,6 @@ struct Violation {
 enum Token {
     Word(String, usize),
     Delim(char),
-    StrLit,
 }
 
 fn byte_at(bytes: &[u8], idx: usize) -> Option<u8> {
@@ -209,9 +208,6 @@ fn tokenize(norm: &str, lines: &[usize]) -> Vec<Token> {
     let bytes = norm.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
-    // A `'` opens an SQL literal only inside a Rust string. Outside one it is a lifetime:
-    // `normalize_with_lines` already removed the char literals.
-    let mut in_string = false;
 
     while let Some(b) = byte_at(bytes, i) {
         if b == b' ' {
@@ -224,33 +220,8 @@ fn tokenize(norm: &str, lines: &[usize]) -> Vec<Token> {
             if let (Some(slice), Some(&ln)) = (norm.get(start..i), lines.get(start)) {
                 tokens.push(Token::Word(slice.to_owned(), ln));
             }
-        } else if b == b'\'' && in_string {
-            let mut j = i + 1;
-            let mut closed = false;
-            while let Some(ch) = byte_at(bytes, j) {
-                if ch == b'\'' {
-                    if byte_at(bytes, j + 1) == Some(b'\'') {
-                        j += 2;
-                    } else {
-                        closed = true;
-                        j += 1;
-                        break;
-                    }
-                } else if ch == b'"' {
-                    break;
-                } else {
-                    j += 1;
-                }
-            }
-            if closed {
-                tokens.push(Token::StrLit);
-                i = j;
-            } else {
-                tokens.push(Token::Delim('\''));
-                i += 1;
-            }
         } else {
-            in_string ^= b == b'"';
+            // A `'` is a plain delimiter: an apostrophe in a string must not hide what follows.
             tokens.push(Token::Delim(b as char));
             i += 1;
         }
@@ -338,7 +309,7 @@ fn scan_set_list_for_column(
                     });
                 }
             }
-            Token::Delim(_) | Token::StrLit => {}
+            Token::Delim(_) => {}
         }
         j += 1;
     }
@@ -435,6 +406,8 @@ fn scan_rejects_recording_status_and_ended_at_writes_and_allows_other_updates_an
         "MERGE INTO meeting_recordings USING s ON true WHEN MATCHED THEN UPDATE SET status = 'failed'",
         "UPDATE meeting_recordings SET ended_at = now() WHERE id = $1",
         "UPDATE \"meeting_recordings\" SET \"ended_at\" = now() WHERE id = $1",
+        "-- don't lock the row\nUPDATE meeting_recordings SET status = 'failed' WHERE id = $1",
+        "UPDATE meeting_recordings SET end_reason = 'it''s, lost', ended_at = now() WHERE id = $1",
         "UPDATE meeting_recordings SET (updated_at, ended_at) = (now(), now()) WHERE id = $1",
         "UPDATE public.meeting_recordings AS r SET end_reason = 'egress_lost', ended_at = NULL WHERE id = $1",
     ] {
@@ -595,9 +568,12 @@ fn scan_egress_registration(src: &str, file: &str) -> Vec<Violation> {
         if let Some(open) = cfg_test_mod_open_brace(&tokens, i) {
             // Skip the whole `#[cfg(test)] mod … { … }` block, braces balanced.
             let mut depth = 0usize;
+            let mut in_string = false;
             let mut j = open;
             while let Some(tok) = tokens.get(j) {
                 match tok {
+                    Token::Delim('"') => in_string = !in_string,
+                    _ if in_string => {}
                     Token::Delim('{') => depth += 1,
                     Token::Delim('}') => {
                         depth -= 1;
@@ -651,6 +627,7 @@ fn scan_rejects_new_egress_registration_callers_and_skips_cfg_test_modules() {
         "#[cfg(test)] mod tests { fn t() { svc.register_server_object(a, b, c, d, e); } } \
          svc.insert_verified_object_in_tx(&mut tx, input).await",
         "store.insert_blob(&mut tx, input).await",
+        "#[cfg(test)] mod tests { const OPEN: &str = \"{\"; } fn f() { svc.insert_blob(a); }",
         "sqlx::query(\"INSERT INTO blobs (id, status) VALUES ($1, 'ready')\")",
         "fn n() -> &'static str { svc.register_server_object(a); } fn f<'a>(x: &'a str) {}",
         "let q = '\"'; svc.register_server_object(a); let r = '\"';",
