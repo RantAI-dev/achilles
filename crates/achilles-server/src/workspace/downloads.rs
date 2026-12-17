@@ -66,7 +66,7 @@ impl From<BlobDownload> for FileDownloadResponse {
 
 /// Request body for `POST /v1/workspace/share-links/download`: exactly one of `token` or
 /// `linkId`, plus the optional variant and disposition.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ShareLinkDownloadRequest {
     #[serde(default)]
