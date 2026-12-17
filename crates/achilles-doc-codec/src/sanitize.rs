@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::content_expr::{self, allowed_map};
+use crate::content_expr::{self, allowed_map_cached};
 use crate::cv::{Cv, Drop, repair_attr, truncate_bytes};
 use crate::table_map::repair_table_pm;
 use crate::url::{is_lowercase_uuid, parse_blob_ref, validate_url};
@@ -401,10 +401,10 @@ pub fn sanitize_pm(doc: &mut PmNode) -> Repairs {
     let Ok(schema) = load_schema() else {
         return Repairs::default();
     };
-    let allowed = allowed_map(schema);
+    let allowed = allowed_map_cached(schema);
     let mut repairs = Repairs::default();
     let result: PmNode = if doc.kind == "doc" {
-        match sanitize_node(doc, 0, None, schema, &allowed, &mut repairs) {
+        match sanitize_node(doc, 0, None, schema, allowed, &mut repairs) {
             Some(clean) => clean,
             None => PmNode {
                 kind: "doc".to_string(),
@@ -415,7 +415,7 @@ pub fn sanitize_pm(doc: &mut PmNode) -> Repairs {
             },
         }
     } else {
-        let child = sanitize_node(doc, 1, Some("doc"), schema, &allowed, &mut repairs);
+        let child = sanitize_node(doc, 1, Some("doc"), schema, allowed, &mut repairs);
         let mut children: Vec<PmNode> = Vec::new();
         match child {
             Some(clean)
@@ -465,11 +465,11 @@ pub fn sanitize_fragment(parent: &str, depth: usize, nodes: &mut Vec<PmNode>) ->
         nodes.clear();
         return repairs;
     };
-    let allowed = allowed_map(schema);
+    let allowed = allowed_map_cached(schema);
     let mut out: Vec<PmNode> = Vec::new();
     for node in std::mem::take(nodes) {
         if let Some(clean) =
-            sanitize_node(&node, depth, Some(parent), schema, &allowed, &mut repairs)
+            sanitize_node(&node, depth, Some(parent), schema, allowed, &mut repairs)
         {
             out.push(clean);
         }
