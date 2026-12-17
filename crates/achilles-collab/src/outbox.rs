@@ -79,25 +79,30 @@ impl Outbox {
             return;
         }
         state.closed = true;
-        if let Some(code) = close.error {
-            let frame: Arc<[u8]> = encode_server_frame(&ServerFrame::Error {
-                code: code.to_owned(),
-            })
-            .into();
-            state.queue.push_back(Queued {
-                message: DocOutbound::Binary(frame),
-                counted: 0,
-            });
-        }
-        state.queue.push_back(Queued {
-            message: DocOutbound::Close {
-                code: close.code,
-                reason: String::new(),
-            },
-            counted: 0,
-        });
+        queue_close(&mut state, close);
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// Drops every frame still queued, then queues the close as the next thing written. A
+    /// disconnect, a shutdown or a room close takes effect at once, ahead of what the peer has
+    /// not read yet. A close already queued wins: the first close stands.
+    pub(crate) fn close_dropping_queued(&self, close: Close) {
+        let mut state = self.lock();
+        if state.closed {
+            return;
+        }
+        state.queue.clear();
+        state.bytes = 0;
+        state.closed = true;
+        queue_close(&mut state, close);
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// Whether a close is already queued: nothing more will be pushed.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.lock().closed
     }
 
     /// The next message to send, if any.
@@ -106,10 +111,6 @@ impl Outbox {
         let item = state.queue.pop_front()?;
         state.bytes = state.bytes.saturating_sub(item.counted);
         Some(item.message)
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.lock().queue.is_empty()
     }
 
     /// Resolves when a message is queued, or the queue closes. A wake that came before the call is
@@ -121,6 +122,27 @@ impl Outbox {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Appends the `ERROR` frame of a 44xx close (if any) and the close itself.
+fn queue_close(state: &mut State, close: Close) {
+    if let Some(code) = close.error {
+        let frame: Arc<[u8]> = encode_server_frame(&ServerFrame::Error {
+            code: code.to_owned(),
+        })
+        .into();
+        state.queue.push_back(Queued {
+            message: DocOutbound::Binary(frame),
+            counted: 0,
+        });
+    }
+    state.queue.push_back(Queued {
+        message: DocOutbound::Close {
+            code: close.code,
+            reason: String::new(),
+        },
+        counted: 0,
+    });
 }
 
 #[cfg(test)]
@@ -176,6 +198,25 @@ mod tests {
             queue.pop(),
             Some(DocOutbound::Close { code: 4403, .. })
         ));
+    }
+
+    #[test]
+    fn dropping_queued_frames_makes_the_close_the_next_message() {
+        let queue = Outbox::new(100);
+        queue.push(frame(10)).expect("fits");
+        queue.push(frame(10)).expect("fits");
+        assert!(!queue.is_closed());
+        queue.close_dropping_queued(Close::coded(crate::protocol::CLOSE_UNAUTHORIZED));
+        assert!(queue.is_closed());
+        assert!(matches!(queue.pop(), Some(DocOutbound::Binary(_))));
+        assert!(matches!(
+            queue.pop(),
+            Some(DocOutbound::Close { code: 4401, .. })
+        ));
+        assert_eq!(queue.pop(), None);
+        // The first close stands: a later urgent close changes nothing.
+        queue.close_dropping_queued(Close::plain(1013));
+        assert_eq!(queue.pop(), None);
     }
 
     #[test]
