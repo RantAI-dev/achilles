@@ -22,10 +22,20 @@ pub enum DownloadVariant {
 
 /// How a share-link download names its link: the raw token on the first open, the link id
 /// on later calls.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ShareLinkRef {
     Token(String),
     LinkId(Uuid),
+}
+
+/// The raw token is the credential, so `Debug` redacts it.
+impl std::fmt::Debug for ShareLinkRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Token(_) => f.debug_tuple("Token").field(&"<redacted>").finish(),
+            Self::LinkId(link_id) => f.debug_tuple("LinkId").field(link_id).finish(),
+        }
+    }
 }
 
 /// The blob a download hands out, and the link it was authorised by when one was.
@@ -156,5 +166,25 @@ where
             "This file has no uploaded content yet.",
         )),
         DownloadVariant::Thumbnail => thumbnail_blob_id.ok_or(WorkspaceError::NotFound),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_debug_is_redacted() {
+        let shown = format!("{:?}", ShareLinkRef::Token("raw-token-value".to_owned()));
+        assert_eq!(shown, "Token(\"<redacted>\")");
+    }
+
+    #[test]
+    fn a_link_id_debug_shows_the_id() {
+        let link_id = Uuid::nil();
+        assert_eq!(
+            format!("{:?}", ShareLinkRef::LinkId(link_id)),
+            format!("LinkId({link_id})")
+        );
     }
 }
