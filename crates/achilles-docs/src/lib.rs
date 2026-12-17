@@ -13,6 +13,8 @@ mod room_state;
 mod tests;
 mod validate;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use grammar::{codec_runs, reset_codec_runs};
 pub use handler::DocsHandler;
 
 /// The one root every Docs update writes to (`rootFragment` in the codec's schema).

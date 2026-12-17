@@ -18,7 +18,8 @@ use std::any::Any;
 use std::collections::BTreeSet;
 
 use achilles_crdt::{ApplyError, ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate};
-use achilles_docs::DocsHandler;
+use achilles_doc_codec::{allowed_map_builds, reset_allowed_map_builds};
+use achilles_docs::{DocsHandler, codec_runs, reset_codec_runs};
 use encoder::{
     AnySpec, BlockSpec, ClientSpec, ContentSpec, RawBlock, UpdateSpec, deep_any_bytes,
     nested_elements, nested_via_origins,
@@ -26,7 +27,7 @@ use encoder::{
 use sqlx::PgPool;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
-use yrs::{Doc, Update};
+use yrs::{Doc, Transact, Update, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
 const S: HandlerViolation = HandlerViolation::Structural;
 
@@ -998,7 +999,10 @@ async fn thousands_of_spellings_of_one_format_value_are_accepted() {
     }
     let update = UpdateSpec::one_client(42, 0, blocks);
     let mut room = Room::new();
+    reset_codec_runs();
     assert_eq!(room.run_spec(&update), Ok(BTreeSet::new()));
+    // One parsed value means one codec run, however many spellings arrived.
+    assert_eq!(codec_runs(), 1);
 }
 
 #[tokio::test]
@@ -1147,4 +1151,42 @@ async fn a_huge_key_on_a_deleted_paragraph_before_chained_items_is_refused() {
     }
     let update = UpdateSpec::one_client(43, 0, blocks);
     assert_eq!(room.check_spec(&update), Err(S));
+}
+
+#[tokio::test]
+async fn thirty_thousand_distinct_link_formats_build_the_allowed_map_once() {
+    // Distinct valid link values each run the codec once, but the schema's
+    // allowed-child map is built once for the whole check, not once per format.
+    let mut blocks = vec![root_element("paragraph"), xml_text(42, 0), text(42, 1, "x")];
+    for i in 0..30_000_u32 {
+        blocks.push(format(
+            42,
+            1,
+            "link",
+            &format!("{{\"href\":\"https://example.com/k{i}\"}}"),
+        ));
+    }
+    let update = UpdateSpec::one_client(42, 0, blocks);
+    let mut room = Room::new();
+    reset_allowed_map_builds();
+    assert_eq!(room.check_spec(&update), Ok(()));
+    assert_eq!(allowed_map_builds(), 1);
+}
+
+#[tokio::test]
+async fn room_state_build_poisons_a_byte_offset_document() {
+    // A document counting offsets in bytes (yrs::Doc::new()) is poisoned at build:
+    // every later check refuses, exactly as for skip_gc.
+    let pool = PgPool::connect_lazy("postgres://achilles:achilles@127.0.0.1:1/unused").unwrap();
+    let handler = DocsHandler::new(pool);
+    let doc = Doc::new();
+    {
+        let fragment = doc.get_or_insert_xml_fragment("default");
+        let mut txn = doc.transact_mut();
+        let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        paragraph.push_back(&mut txn, XmlTextPrelim::new("hi"));
+    }
+    let mut state = handler.room_state(&doc);
+    let wire = WireUpdate::decode(&paragraph(43, "x").encode()).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut *state), Err(S));
 }

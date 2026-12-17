@@ -45,6 +45,29 @@ pub(crate) enum CheckMode {
     Build,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static CODEC_RUNS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
+/// Format verdicts this thread has run through the codec, for the cost tests: the
+/// verdict cache must run it once per distinct parsed value, never once per spelling.
+#[cfg(any(test, feature = "test-support"))]
+pub fn codec_runs() -> usize {
+    CODEC_RUNS.with(std::cell::Cell::get)
+}
+
+/// Zeroes this thread's codec run count. Test support only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_codec_runs() {
+    CODEC_RUNS.with(|count| count.set(0));
+}
+
+fn count_codec_run() {
+    #[cfg(any(test, feature = "test-support"))]
+    CODEC_RUNS.with(|count| count.set(count.get() + 1));
+}
+
 /// The per-check caches: parent kinds and format verdicts.
 struct Grammar<'a> {
     txn: yrs::Transaction<'a>,
@@ -361,6 +384,7 @@ impl Grammar<'_> {
                     }],
                 }],
             };
+            count_codec_run();
             validate_y_element_with_allowed(&node, Some("doc"), 1, &self.allowed).is_ok()
         };
         self.formats.insert(cache_key, verdict);

@@ -163,6 +163,7 @@ dependencies = [
  "achilles-core",
  "achilles-crdt",
  "achilles-doc-codec",
+ "achilles-docs",
  "serde_json",
  "sqlx",
  "thiserror",
