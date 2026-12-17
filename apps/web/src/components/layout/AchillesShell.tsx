@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import { AchillesLoader } from '../ui/AchillesLoader';
 import { useAccess } from '../../api/AccessProvider';
+import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { CallStageHostContext } from '../../modules/calls/CallStageHostContext';
 import { CallLayer } from '../../modules/calls/CallLayer';
 import { CallsProvider } from '../../modules/calls/CallsProvider';
@@ -101,8 +102,9 @@ const PageEnter: React.FC<{ pageKey: string; children: React.ReactNode }> = ({ p
 export const AchillesShell: React.FC = () => {
   const {
     appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser, sidebarOpen, setSidebarOpen,
-    homeInConversation, composeMailOpen, setComposeMailOpen,
+    homeInConversation, composeMailOpen, setComposeMailOpen, driveSection, selectedSpaceId, activeAssetId,
   } = useAchilles();
+  const sessionEpoch = useSessionEpoch();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const resolveActor = useNotificationActors();
@@ -173,6 +175,23 @@ export const AchillesShell: React.FC = () => {
   const swipe = usePhoneSwipeOpen(isPhone && !phoneDetail && !drawerOpen, () => setDrawerOpen(true));
   // The expanded call view portals into this element (see CallStageHostContext).
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
+  // The opener lives only while the Workspace module is on screen: leaving it for another module,
+  // Docs, a Drive section or Space, a file, or another person drops the token for good, so coming
+  // back never opens the link again. Compared while rendering, like the dialog screen above.
+  const prevNavRef = useRef({ sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, module: effectiveModule, docs: inDocs });
+  const prevNav = prevNavRef.current;
+  const navigatedAway =
+    prevNav.sessionEpoch !== sessionEpoch ||
+    prevNav.userId !== currentUser.id ||
+    prevNav.driveSection !== driveSection ||
+    prevNav.selectedSpaceId !== selectedSpaceId ||
+    prevNav.activeAssetId !== activeAssetId ||
+    (prevNav.module === 'workspace' && effectiveModule !== 'workspace') ||
+    (!prevNav.docs && inDocs);
+  if (shareLinkToken && navigatedAway) {
+    setShareLinkToken(null);
+  }
+  prevNavRef.current = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, module: effectiveModule, docs: inDocs };
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
@@ -202,8 +221,8 @@ export const AchillesShell: React.FC = () => {
                       {menuInRow && <ContextSidebar className={panes.sidebar} />}
                       {!isPhone && <SidebarEdgeToggle />}
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
-                        {shareLinkToken && canWorkspace ? (
-                          <ShareLinkOpener token={shareLinkToken} onOpened={() => setShareLinkToken(null)} />
+                        {shareLinkToken && canWorkspace && effectiveModule === 'workspace' && !inDocs ? (
+                          <ShareLinkOpener key={shareLinkToken} token={shareLinkToken} onOpened={() => setShareLinkToken(null)} />
                         ) : effectiveModule === null ? (
                           <EmptyWorkspaceState />
                         ) : (
