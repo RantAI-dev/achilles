@@ -99,10 +99,9 @@ export function useUpdateTeam() {
     {
       mutationFn: ({ teamId, patch }: { teamId: string; patch: PatchTeamRequest }) =>
         updateTeam(transport, teamId, patch),
-      onSuccess: async (_data, vars) => {
-        await invalidate(vars.teamId);
-        await invalidateSpaces();
-      },
+      // A new lead changes who sees the team's Space; a new name does not.
+      onSuccess: (_data, vars) =>
+        Promise.all([invalidate(vars.teamId), vars.patch.leadId ? invalidateSpaces() : undefined]),
     },
     queryClient
   );
@@ -146,10 +145,7 @@ export function useAddTeamMember() {
     {
       mutationFn: ({ teamId, userId }: { teamId: string; userId: string }) =>
         addTeamMember(transport, teamId, { userId }),
-      onSuccess: async (_data, vars) => {
-        await invalidate(vars.teamId);
-        await invalidateSpaces();
-      },
+      onSuccess: (_data, vars) => Promise.all([invalidate(vars.teamId), invalidateSpaces()]),
     },
     queryClient
   );
@@ -165,10 +161,7 @@ export function useRemoveTeamMember() {
     {
       mutationFn: ({ teamId, userId }: { teamId: string; userId: string }) =>
         removeTeamMember(transport, teamId, userId),
-      onSuccess: async (_data, vars) => {
-        await invalidate(vars.teamId);
-        await invalidateSpaces();
-      },
+      onSuccess: (_data, vars) => Promise.all([invalidate(vars.teamId), invalidateSpaces()]),
     },
     queryClient
   );

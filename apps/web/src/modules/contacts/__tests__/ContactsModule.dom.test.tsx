@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -105,16 +105,25 @@ describe('ContactsModule team Space button', () => {
   afterEach(() => cleanup());
 
   it('shows the button only when the Spaces list holds the team Space, and stays quiet when the list fails', async () => {
-    const empty = mountTeams(() => Response.json({ data: [], nextCursor: null }));
-    expect(await screen.findByRole('heading', { name: TEAM.name })).toBeTruthy();
-    expect(screen.queryAllByRole('button', { name: /Server Visible Space/ })).toHaveLength(0);
-    empty.unmount();
-
-    const failed = mountTeams(() => envelope(500, 'internal'));
-    expect(await screen.findByRole('heading', { name: TEAM.name })).toBeTruthy();
-    expect(screen.queryAllByRole('button', { name: /Server Visible Space/ })).toHaveLength(0);
-    expect(screen.queryAllByRole('alert')).toHaveLength(0);
-    failed.unmount();
+    // With no Space in the list, the cards offer their people only: no button names any Space.
+    const prototypeNames = SNAP.spaces.map((space) => space.name);
+    const spaceButtons = () =>
+      screen.queryAllByRole('button').filter((b) => prototypeNames.includes(b.textContent?.trim() ?? ''));
+    for (const answer of [() => Response.json({ data: [], nextCursor: null }), () => envelope(500, 'internal')]) {
+      let answered = false;
+      const mounted = mountTeams(() => {
+        answered = true;
+        return answer();
+      });
+      expect(await screen.findByRole('heading', { name: TEAM.name })).toBeTruthy();
+      await waitFor(() => expect(answered).toBe(true));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(spaceButtons()).toEqual([]);
+      expect(screen.queryAllByRole('alert')).toHaveLength(0);
+      mounted.unmount();
+    }
 
     mountTeams(() =>
       Response.json({ data: [spaceResponse(SPACE_ID, 'Server Visible Space')], nextCursor: null })

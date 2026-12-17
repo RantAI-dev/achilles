@@ -226,7 +226,6 @@ export const ContactsModule: React.FC = () => {
                     const defaultSpace = team.defaultSpaceId
                       ? visibleSpaces.find((s) => s.id === team.defaultSpaceId) ?? null
                       : null;
-                    const showSpaceButton = Boolean(defaultSpace);
                     const canManage = canManageTeam(currentUser, team);
                     const isMember =
                       team.leadId === currentUser.id || team.memberIds.includes(currentUser.id);
@@ -290,7 +289,7 @@ export const ContactsModule: React.FC = () => {
                           </div>
 
                           <div className="flex items-center gap-2">
-                            {showSpaceButton && defaultSpace && (
+                            {defaultSpace && (
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -309,7 +308,7 @@ export const ContactsModule: React.FC = () => {
                               <Button
                                 variant="default"
                                 size="sm"
-                                className={showSpaceButton ? 'shrink-0' : 'w-full'}
+                                className={defaultSpace ? 'shrink-0' : 'w-full'}
                                 onClick={() => setManagingTeamId(team.id)}
                               >
                                 <Settings2 className="h-3.5 w-3.5" />

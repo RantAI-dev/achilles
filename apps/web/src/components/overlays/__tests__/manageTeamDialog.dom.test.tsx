@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -45,13 +45,16 @@ const GUEST = {
 };
 
 function Harness({ teamId }: { teamId: string }) {
-  const { teams } = useAchilles();
+  const { teams, setTeamDefaultSpace } = useAchilles();
   const [open, setOpen] = useState(false);
   const team = teams.find((t) => t.id === teamId) ?? null;
   return (
     <div>
       <button type="button" onClick={() => setOpen(true)}>
         Open team dialog
+      </button>
+      <button type="button" onClick={() => setTeamDefaultSpace(teamId, 'changed-elsewhere')}>
+        Change the Space elsewhere
       </button>
       <span data-testid="default-space">{team?.defaultSpaceId ?? 'none'}</span>
       <ManageTeamDialog team={team} open={open} onOpenChange={setOpen} />
@@ -83,7 +86,7 @@ function spaceFixture(id: string, name: string) {
 /** The seeded team with a default Space, opened by its lead, behind one door. */
 function mountSeededDialog(opts: {
   door: 'demo' | 'api';
-  spaces: ReturnType<typeof spaceFixture>[];
+  spaces: ReturnType<typeof spaceFixture>[] | (() => Response | Promise<Response>);
   extra?: Record<string, Route>;
   asLead?: boolean;
 }) {
@@ -111,7 +114,8 @@ function mountSeededDialog(opts: {
           ],
           nextCursor: null,
         }),
-      'GET /v1/workspace/spaces?limit=100': () => Response.json({ data: opts.spaces, nextCursor: null }),
+      'GET /v1/workspace/spaces?limit=100': () =>
+        typeof opts.spaces === 'function' ? opts.spaces() : Response.json({ data: opts.spaces, nextCursor: null }),
       ...opts.extra,
     },
     { migrated: features }
@@ -437,6 +441,20 @@ describe('ManageTeamDialog', () => {
     expect(options.some((o) => o.textContent?.includes('None'))).toBe(false);
   });
 
+  it('says that the Spaces load, or could not be loaded, instead of naming the Space unseen', async () => {
+    let answer: (response: Response) => void = () => {};
+    mountSeededDialog({ door: 'demo', spaces: () => new Promise<Response>((resolve) => (answer = resolve)) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    const picker = within(dialog).getByRole('combobox', { name: 'Linked Default Space' }) as HTMLButtonElement;
+    expect(picker.textContent).toContain('Loading Spaces…');
+    expect(picker.hasAttribute('data-disabled') || picker.disabled).toBe(true);
+    act(() => answer(envelope(500, 'internal')));
+    await waitFor(() => expect(picker.textContent).toContain('Spaces could not be loaded'));
+    expect(picker.hasAttribute('data-disabled') || picker.disabled).toBe(true);
+  });
+
   it('locks the Space picker on the API door, shows the current Space, and saves members only', async () => {
     const snap = seedWorkspaceDataSource.loadInitialSnapshot();
     const team = snap.teams.find((t) => t.defaultSpaceId)!;
@@ -457,64 +475,82 @@ describe('ManageTeamDialog', () => {
     await within(dialog).findByText('Grace Hopper');
     const spaceSelect = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
     expect(spaceSelect.hasAttribute('data-disabled') || (spaceSelect as HTMLButtonElement).disabled).toBe(true);
-    expect(spaceSelect.textContent).toContain('Product & Engineering');
-    expect(within(dialog).getByText("The team's Space cannot be changed here yet.")).toBeTruthy();
+    await waitFor(() => expect(spaceSelect.textContent).toContain('Product & Engineering'));
+    const reason = within(dialog).getByText("The team's Space cannot be changed here yet.");
+    expect(spaceSelect.getAttribute('aria-describedby')).toBe(reason.id);
     expect(within(dialog).getByText(`Team Lead self-service · Manage members for @${team.handle}.`)).toBeTruthy();
     expect(within(dialog).getByText('Team Lead self-service · Members editable')).toBeTruthy();
     expect(within(dialog).queryAllByText(/Members & Space editable/)).toHaveLength(0);
 
+    // The team's Space changes while the dialog is open: saving must not put the old one back.
+    fireEvent.click(screen.getByText('Change the Space elsewhere'));
     await userEvent.click(within(dialog).getByRole('button', { name: /Alan Turing/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
     expect(calls.find((c) => c.key === `POST /v1/teams/${team.id}/members`)?.body).toEqual({ userId: ALAN.id });
-    expect(screen.getByTestId('default-space').textContent).toBe(team.defaultSpaceId);
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(screen.getByTestId('default-space').textContent).toBe('changed-elsewhere');
   });
 
-  it('refreshes the Spaces reads when members change, when only part of a save lands, and when the team is deleted', async () => {
+  /** The dialog open for an admin, over a server that takes team writes, and how often the Spaces were read. */
+  async function openForWrites(addMember?: () => Response) {
     const snap = seedWorkspaceDataSource.loadInitialSnapshot();
     const team = snap.teams.find((t) => t.defaultSpaceId)!;
-    let failAdd = false;
     const { calls } = mountSeededDialog({
       door: 'demo',
       asLead: false,
       spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
       extra: {
         [`PATCH /v1/teams/${team.id}`]: (body) => Response.json({ ...team, ...(body as object) }),
-        [`POST /v1/teams/${team.id}/members`]: (body) =>
-          failAdd
-            ? envelope(500, 'internal', { message: 'boom' })
-            : Response.json(
-                { userId: (body as { userId: string }).userId, displayName: ALAN.displayName, email: ALAN.email, isLead: false, addedAt: AT },
-                { status: 201 }
-              ),
+        [`POST /v1/teams/${team.id}/members`]: () =>
+          addMember?.() ??
+          Response.json(
+            { userId: ALAN.id, displayName: ALAN.displayName, email: ALAN.email, isLead: false, addedAt: AT },
+            { status: 201 }
+          ),
         [`DELETE /v1/teams/${team.id}`]: () => new Response(null, { status: 204 }),
       },
     });
-    const spacesCalls = () => calls.filter((c) => c.key === 'GET /v1/workspace/spaces?limit=100').length;
-
     await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
     const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
     await within(dialog).findByText('Grace Hopper');
-    const beforeAdd = spacesCalls();
+    const picker = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
+    await waitFor(() => expect(picker.textContent).toContain('Product & Engineering'));
+    const spacesReads = () => calls.filter((c) => c.key === 'GET /v1/workspace/spaces?limit=100').length;
+    return { calls, team, dialog, spacesReads, before: spacesReads() };
+  }
+
+  it('reads the Spaces again after a member is added, and not after a new name', async () => {
+    const { calls, team, dialog, spacesReads, before } = await openForWrites();
+    fireEvent.change(within(dialog).getByLabelText('Team Name'), { target: { value: 'Renamed' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.some((c) => c.key === `PATCH /v1/teams/${team.id}`)).toBe(true);
+    expect(spacesReads()).toBe(before);
+    await userEvent.click(screen.getByRole('button', { name: 'Open team dialog' }));
+    const again = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(again).findByText('Grace Hopper');
+    // Opening the dialog may read them by itself, so count from here.
+    const reopened = spacesReads();
+    await userEvent.click(within(again).getByRole('button', { name: /Alan Turing/ }));
+    await userEvent.click(within(again).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(spacesReads()).toBeGreaterThan(reopened));
+  });
+
+  it('reads the Spaces again when the new lead is saved but a member is refused', async () => {
+    const { dialog, spacesReads, before } = await openForWrites(() => envelope(500, 'internal', { message: 'boom' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Team Lead' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Alex Morgan/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: /Alan Turing/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
-    await waitFor(() => expect(spacesCalls()).toBeGreaterThan(beforeAdd));
+    await within(dialog).findByRole('alert');
+    await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
+  });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open team dialog' }));
-    const dialog2 = await screen.findByRole('dialog', { name: 'Manage Team' });
-    await within(dialog2).findByText('Grace Hopper');
-    failAdd = true;
-    const beforePartial = spacesCalls();
-    await userEvent.click(within(dialog2).getByRole('combobox', { name: 'Team Lead' }));
-    await userEvent.click(await screen.findByRole('option', { name: /Alex Morgan/ }));
-    await userEvent.click(within(dialog2).getByRole('button', { name: /Alan Turing/ }));
-    await userEvent.click(within(dialog2).getByRole('button', { name: 'Save Changes' }));
-    expect((await within(dialog2).findByRole('alert')).textContent).toContain('boom');
-    await waitFor(() => expect(spacesCalls()).toBeGreaterThan(beforePartial));
-
-    const beforeDelete = spacesCalls();
-    await userEvent.click(within(dialog2).getByRole('button', { name: 'Delete Team' }));
-    await userEvent.click(within(dialog2).getByRole('button', { name: 'Confirm Delete' }));
-    await waitFor(() => expect(spacesCalls()).toBeGreaterThan(beforeDelete));
+  it('reads the Spaces again after the team is deleted', async () => {
+    const { calls, team, dialog, spacesReads, before } = await openForWrites();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete Team' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
+    await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
     expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}`)).toBe(true);
   });
 });

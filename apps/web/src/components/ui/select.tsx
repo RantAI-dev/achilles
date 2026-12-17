@@ -25,6 +25,7 @@ export interface SelectProps<T extends string = string> {
   disabled?: boolean;
   id?: string;
   'aria-label'?: string;
+  'aria-describedby'?: string;
 }
 
 export function Select<T extends string = string>({
@@ -42,6 +43,7 @@ export function Select<T extends string = string>({
   disabled,
   id,
   'aria-label': ariaLabel,
+  'aria-describedby': ariaDescribedBy,
 }: SelectProps<T>) {
   const container = usePortalContainer();
   return (
@@ -58,6 +60,7 @@ export function Select<T extends string = string>({
       <BaseSelect.Trigger
         id={id}
         aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
         className={cn(
           variant === 'property'
             ? 'inline-flex max-w-full items-center gap-2 h-8 -mx-2 px-2 rounded-md bg-transparent text-[13px] text-foreground select-none cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover data-[popup-open]:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50'
