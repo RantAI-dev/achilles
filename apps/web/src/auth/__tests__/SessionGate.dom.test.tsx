@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AppRuntime } from '../../api/runtime';
 import { registerStoreReset } from '../../store/resetRegistry';
@@ -53,7 +53,8 @@ describe('SessionGate', () => {
   it('sends a 401 to /login with the path and query as next, and never mounts the workspace', async () => {
     const { runtime } = scriptedRuntime({ 'GET /v1/auth/me': () => envelope(401, 'unauthenticated') });
     const { nav } = mount(runtime, '/chat', '?channel=a b');
-    await tick(20);
+    await waitFor(() => expect(nav).not.toEqual([]), { timeout: 4000 });
+    await tick(20); // a second navigation would arrive here
     expect(nav).toEqual(['/login?next=%2Fchat%3Fchannel%3Da%20b']);
     expect(screen.queryByText(/^user:/)).toBeNull();
   });
@@ -90,7 +91,8 @@ describe('SessionGate', () => {
     let resets = 0;
     const off = registerStoreReset(() => resets++);
     await userEvent.click(screen.getByRole('button', { name: 'probe sign out' }));
-    await tick(20);
+    await waitFor(() => expect(nav).not.toEqual([]), { timeout: 4000 });
+    await tick(20); // a second navigation would arrive here
     off();
     expect(calls.map((c) => c.key)).toContain('POST /v1/auth/logout');
     expect(resets).toBe(1);
