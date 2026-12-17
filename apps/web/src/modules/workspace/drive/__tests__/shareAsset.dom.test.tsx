@@ -71,7 +71,7 @@ async function closeDialog(dialog: HTMLElement): Promise<void> {
 }
 
 describe('the share dialog', () => {
-  it('1: Share is offered on the row, in More, on the card, and in both open headers', async () => {
+  it('1: Share is offered on the row, in More, and on the grid card', async () => {
     mountDrive(driveRuntime([]));
 
     const dialog = await openShareFromRow(LAUNCH_PLAN);
@@ -89,21 +89,22 @@ describe('the share dialog', () => {
     const cardDialog = await openShareFromRow(LAUNCH_PLAN);
     await closeDialog(cardDialog);
     await userEvent.click(await screen.findByText('List'));
+  });
 
-    // The header of the opened file.
+  it('1: Share is offered in the header of an opened file and of an opened Base', async () => {
+    mountDrive(driveRuntime([]));
     await userEvent.click(await screen.findByText(LAUNCH_PLAN));
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     await closeDialog(await screen.findByRole('dialog'));
     await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
 
-    // The header of the opened Base.
     await userEvent.click(await screen.findByText(ROADMAP));
     await screen.findByRole('heading', { level: 2, name: ROADMAP });
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     await closeDialog(await screen.findByRole('dialog'));
   });
 
-  it('1: no Share for a member without share rights, for a guest, or for a session-only Base', async () => {
+  it('1: a member who may not share sees no Share on the row or the open file', async () => {
     // Jordan may view the handbook through its Space but may not share it.
     mountAs(JORDAN_ID);
     await screen.findByText(HANDBOOK);
@@ -111,15 +112,15 @@ describe('the share dialog', () => {
     await userEvent.click(screen.getByText(HANDBOOK));
     await screen.findAllByRole('heading', { level: 1, name: HANDBOOK });
     expect(screen.queryAllByRole('button', { name: 'Share' })).toHaveLength(0);
-    cleanup();
+  });
 
-    // A guest never sees Share.
+  it('1: a guest never sees Share', async () => {
     mountAs(TAYLOR_ID);
     await screen.findByText('Northstar Enterprise Pilot Scope & SAML Guide');
     expect(screen.queryAllByRole('button', { name: /^Share / })).toHaveLength(0);
-    cleanup();
+  });
 
-    // A Base made in this session only has no server file to share.
+  it('1: a Base made in this session only offers no Share', async () => {
     mountDrive(driveRuntime([]));
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
@@ -170,7 +171,7 @@ describe('the share dialog', () => {
     ).toContain('Commenter');
   });
 
-  it('3: a refused address stays in the field; people and groups can be picked', async () => {
+  it('3: a refused address stays in the field', async () => {
     mountDrive(driveRuntime([]));
     const dialog = await openShareFromRow(LAUNCH_PLAN);
     expect(await within(dialog).findByText('People need an account here before they can be added.')).toBeTruthy();
@@ -184,6 +185,14 @@ describe('the share dialog', () => {
     // What was typed is kept, ready to fix.
     expect((field as HTMLInputElement).value).toBe('nobody@example.test');
 
+  });
+
+  it('3: a suggested person and a suggested group can be added', async () => {
+    mountDrive(driveRuntime([]));
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    await within(dialog).findByText('People with access');
+    const field = within(dialog).getByLabelText('Add people');
+    await userEvent.click(field);
     // A suggested person fills the field and can be added.
     await userEvent.clear(field);
     await userEvent.paste('David');
@@ -399,9 +408,17 @@ describe('the share dialog', () => {
     expect(within(refusedDialog).queryAllByText('People with access')).toHaveLength(0);
     expect(within(refusedDialog).queryAllByText('Share links')).toHaveLength(0);
     await closeDialog(refusedDialog);
-    cleanup();
+  });
 
-    mode = 'fail';
+  it('9: another failure of the people list offers Try again', async () => {
+    let mode: 'fail' | 'off' = 'fail';
+    const rewrite: DemoRewrite = (req, body) => {
+      if (req.method !== 'GET' || !req.path.includes('/grants')) return body;
+      if (mode === 'fail') {
+        throw new ApiError({ status: 500, code: 'internal_error', message: 'Boom.' });
+      }
+      return body;
+    };
     mountDrive(driveRuntime([], rewrite));
     const failedDialog = await openShareFromRow(LAUNCH_PLAN);
     const retry = await within(failedDialog).findByRole('button', { name: 'Try again' });
