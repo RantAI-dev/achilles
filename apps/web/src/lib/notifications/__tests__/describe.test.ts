@@ -64,6 +64,18 @@ describe('describeNotification', () => {
     });
   });
 
+  it('titles a workspace share with the sharer and keeps the preview as the body', () => {
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'workspace_share', preview: 'Q4 Product Launch Plan' }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Alice Chen shared a file with you',
+      body: 'Q4 Product Launch Plan',
+    });
+  });
+
   it('titles call_missed from the caller and shows the server preview as the body', () => {
     expect(
       describeNotification(
