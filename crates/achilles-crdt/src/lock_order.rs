@@ -1,7 +1,13 @@
-//! The organization lock that every write to a CRDT asset takes before its asset or head row. An
-//! organization delete locks the organization row, then the asset and head rows through its cascade.
-//! A write that locked an asset or head row first would wait for that delete while the delete waited
-//! for the write (40P01). Taking the organization first keeps one order for both.
+//! The organization lock that a write takes before any asset or head row. An organization delete
+//! locks the organization row, then the asset and head rows through its cascade. A write that locked
+//! an asset or head row first would wait for that delete while the delete waited for the write
+//! (40P01). Taking the organization first keeps one order for both.
+//!
+//! Writes that take it: the first append of an asset, every compaction commit (through
+//! `lock_asset`), and the purge. An append to an asset that already has a head does not. It locks
+//! the head row only, and `crdt_updates` has no foreign key to organizations. A new write that
+//! locks an asset or head row, or inserts a row with a foreign key to the organization, takes this
+//! lock first.
 
 use sqlx::PgConnection;
 use uuid::Uuid;

@@ -9,6 +9,8 @@ use achilles_core::workspace_hooks::{AssetPurgeHook, StorageHookError, StorageQu
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::lock_order::lock_organization;
+
 const HOOK: &str = "crdt";
 
 /// Snapshot bytes of the org (every kind and backend) plus each distinct pinned blob once. The
@@ -76,10 +78,15 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
     }
 }
 
-/// The order matters. The head goes first, so its updates cascade and the snapshot pointer no
-/// longer blocks the snapshot delete. The pins go before the snapshots, so their blob ids come
-/// back for `blob.reclaim`.
+/// The order matters. The organization goes first, as in every write that locks an asset (see
+/// `lock_order`). The head goes next, so its updates cascade and the snapshot pointer no longer
+/// blocks the snapshot delete. The pins go before the snapshots, so their blob ids come back for
+/// `blob.reclaim`. An organization that is already gone has no CRDT rows, so the purge writes
+/// nothing.
 async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), sqlx::Error> {
+    if !lock_organization(conn, org_id).await? {
+        return Ok(());
+    }
     sqlx::query(DELETE_HEAD_SQL)
         .bind(org_id)
         .bind(asset_id)
