@@ -283,9 +283,8 @@ fn a_resent_block_at_the_tail_of_a_large_index_resolves() {
             ContentSpec::Text("x".into()),
         )));
     }
-    // The document handed to resolve_update must be the one the index was built from:
-    // known clocks come from its state vector, so an empty document here would refuse
-    // the resent block as a missing predecessor however right the index is.
+    // The document handed to resolve_update must be the one the index was built from, so
+    // liveness reads see the same branches the index was built against.
     let update = UpdateSpec::one_client(42, 0, blocks);
     let doc = Doc::new();
     doc.transact_mut()
@@ -339,6 +338,178 @@ fn a_huge_root_name_shared_by_fifty_thousand_origins_resolves() {
         &resolution.blocks()[49_999].exact,
         ExactPlace::Root(name) if name.len() == 500_000
     ));
+}
+
+#[test]
+fn two_clients_waiting_on_each_other_through_clock_order_are_refused() {
+    // Each client's first block is a child of the other client's second block, and each
+    // second block is a root. Only the clock-order edges close the cycle.
+    let client = |id: u64, other: u64| encoder::ClientSpec {
+        client: id,
+        start_clock: 0,
+        blocks: vec![
+            RawBlock::item(BlockSpec::child((other, 1), ContentSpec::TypeXmlText)),
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("paragraph".into()),
+                "default",
+            )),
+        ],
+    };
+    let update = UpdateSpec {
+        clients: vec![client(100, 200), client(200, 100)],
+        deletes: Vec::new(),
+    };
+    let doc = Doc::new();
+    assert_eq!(
+        resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).err(),
+        Some(HandlerViolation::Structural)
+    );
+}
+
+#[test]
+fn honest_two_client_cross_references_resolve() {
+    // The clients edit in turns, each new text taking its origin from the other client's
+    // latest text: every cross reference points at an already-written block, so clock
+    // order plus neighbours stay acyclic however many turns pass.
+    let mut blocks_100 = vec![
+        RawBlock::item(BlockSpec::root(
+            ContentSpec::TypeXmlElement("paragraph".into()),
+            "default",
+        )),
+        RawBlock::item(BlockSpec::child((100, 0), ContentSpec::TypeXmlText)),
+        RawBlock::item(BlockSpec::child((100, 1), ContentSpec::Text("a".into()))),
+    ];
+    let mut blocks_200 = vec![
+        RawBlock::item(BlockSpec::root(
+            ContentSpec::TypeXmlElement("paragraph".into()),
+            "default",
+        )),
+        RawBlock::item(BlockSpec::child((200, 0), ContentSpec::TypeXmlText)),
+        RawBlock::item(BlockSpec::inherited(
+            (100, 2),
+            ContentSpec::Text("b".into()),
+        )),
+    ];
+    let (mut clock_100, mut clock_200) = (3_u32, 3_u32);
+    for _ in 0..50 {
+        blocks_100.push(RawBlock::item(BlockSpec::inherited(
+            (200, clock_200 - 1),
+            ContentSpec::Text("x".into()),
+        )));
+        clock_100 += 1;
+        blocks_200.push(RawBlock::item(BlockSpec::inherited(
+            (100, clock_100 - 1),
+            ContentSpec::Text("y".into()),
+        )));
+        clock_200 += 1;
+    }
+    let update = UpdateSpec {
+        clients: vec![
+            encoder::ClientSpec {
+                client: 100,
+                start_clock: 0,
+                blocks: blocks_100,
+            },
+            encoder::ClientSpec {
+                client: 200,
+                start_clock: 0,
+                blocks: blocks_200,
+            },
+        ],
+        deletes: Vec::new(),
+    };
+    let doc = Doc::new();
+    let resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
+    assert_eq!(resolution.blocks().len(), 106);
+}
+
+#[test]
+fn a_wholly_known_resent_block_is_checked_at_its_last_known_clock_only() {
+    // Two paragraphs interleaved by client 42: para A (0) with XmlText (1), para B (2)
+    // with XmlText (3), B's text at 4..6, A's text at 6..8. The resent Deleted block
+    // covers clocks 4..8 claiming A's XmlText (1) as parent: wrong for its early clocks
+    // (they sit in B's XmlText) and right for its last known clock (7, in A's XmlText).
+    // Only the tail is integrated, so it passes and changes nothing.
+    let base = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("paragraph".into()),
+                "default",
+            )),
+            RawBlock::item(BlockSpec::child((42, 0), ContentSpec::TypeXmlText)),
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("paragraph".into()),
+                "default",
+            )),
+            RawBlock::item(BlockSpec::child((42, 2), ContentSpec::TypeXmlText)),
+            RawBlock::item(BlockSpec::child((42, 3), ContentSpec::Text("bb".into()))),
+            RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("aa".into()))),
+        ],
+    );
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&base.encode()).unwrap())
+        .unwrap();
+    let (index, _) = resolve_build(&doc, &wire(&base)).unwrap();
+    let state_before = {
+        let txn = doc.transact();
+        txn.encode_state_as_update_v1(&StateVector::default())
+    };
+    let resent = UpdateSpec::one_client(
+        42,
+        4,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 1),
+            ContentSpec::Deleted(4),
+        ))],
+    );
+    let resolution = resolve_update(&doc, &index, &wire(&resent)).unwrap();
+    assert_eq!(resolution.blocks().len(), 1);
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&resent.encode()).unwrap())
+        .unwrap();
+    let state_after = {
+        let txn = doc.transact();
+        txn.encode_state_as_update_v1(&StateVector::default())
+    };
+    assert_eq!(state_before, state_after);
+}
+
+#[test]
+fn a_resent_deleted_block_over_a_deleted_blockquote_resolves_by_its_tail() {
+    // 20,000 children of one blockquote, the blockquote deleted in the same update: the
+    // children are collected ranges in the index. One resent Deleted block over all of
+    // them is checked at its last known clock only, never by walking the collected range.
+    let mut blocks = Vec::with_capacity(20_001);
+    blocks.push(RawBlock::item(BlockSpec::root(
+        ContentSpec::TypeXmlElement("blockquote".into()),
+        "default",
+    )));
+    for _ in 0..20_000 {
+        blocks.push(RawBlock::item(BlockSpec::child(
+            (42, 0),
+            ContentSpec::TypeXmlElement("paragraph".into()),
+        )));
+    }
+    let base = UpdateSpec::one_client(42, 0, blocks).with_deletes(vec![(42, vec![(0, 1)])]);
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&base.encode()).unwrap())
+        .unwrap();
+    let (index, _) = resolve_build(&doc, &wire(&base)).unwrap();
+    assert_eq!(index.known_clock(42), 20_001);
+    let resent = UpdateSpec::one_client(
+        42,
+        1,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 0),
+            ContentSpec::Deleted(20_000),
+        ))],
+    );
+    let resolution = resolve_update(&doc, &index, &wire(&resent)).unwrap();
+    assert_eq!(resolution.blocks()[0].exact, ExactPlace::Collected);
 }
 
 #[test]
