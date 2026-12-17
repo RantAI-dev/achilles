@@ -509,7 +509,7 @@ input[type='number']::-webkit-outer-spin-button {
    composer and the New chat or Compose button all live at the bottom. Sonner's mobile offset has no
    safe area, so the top is set here; the extra attributes keep this above sonner's own
    (runtime-injected) rules at any stylesheet order. */
-@media (max-width: 600px) {
+@media (width < 48rem) {
   [data-sonner-toaster][data-y-position='top'][data-x-position] {
     top: calc(env(safe-area-inset-top) + 60px);
   }

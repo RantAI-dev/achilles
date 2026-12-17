@@ -1345,9 +1345,10 @@ It is shown only on hover-capable devices.
 ### Toasts
 
 On a desktop the app `Toaster` sits top right, level with the 48 px top bar (6 px from the top, 8 px
-from the right), over the bar's search, bell and Copilot (`toasterPlacement.ts`). It covers no search,
-chip or header action in the content panel. On a phone toasts sit at the top, below the floating round
-buttons and the safe area. A toast never covers the composer at the bottom of a conversation.
+from the right). By design it covers the bar's global icons (search, bell, Copilot) for a few seconds
+(`toasterPlacement.ts`); it never covers the room header's or the content's own actions (search, chips,
+New, Share). On a phone (below 48rem, the app's own breakpoint, not sonner's 600 px) toasts sit at the
+top, below the floating round buttons and the safe area. A toast never covers the composer at the bottom of a conversation.
 
 ### Details, the dock and the Pins page
 

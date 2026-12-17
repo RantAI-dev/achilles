@@ -347,7 +347,7 @@ describe('Composer attachments', () => {
   });
 });
 
-describe('Composer height publishing for the toast dock (W2-24)', () => {
+describe('Composer height publishing (W2-24)', () => {
   interface FakeObserver {
     callback: ResizeObserverCallback;
   }
