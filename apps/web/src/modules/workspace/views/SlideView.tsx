@@ -145,36 +145,34 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
           </div>
 
           {canViewRoadmapBase ? (
-            <div>
-              <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2.5">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Roadmap Stage Distribution (Base)
-                </p>
-                {Object.entries(stageCounts).map(([stage, count]) => (
-                  <div key={stage} className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-medium text-foreground">{stage}</span>
-                      <span className="font-mono text-muted-foreground tabular-nums">
-                        <NumberFlow value={count} />
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-muted overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                          stage === 'Done'
-                            ? 'bg-emerald-500'
-                            : stage === 'Review'
-                              ? 'bg-amber-500'
-                              : stage === 'In Progress'
-                                ? 'bg-primary'
-                                : 'bg-muted-foreground/50'
-                        }`}
-                        style={{ width: `${Math.max(12, (count / Math.max(roadmap.length, 1)) * 100)}%` }}
-                      />
-                    </div>
+            <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Roadmap Stage Distribution (Base)
+              </p>
+              {Object.entries(stageCounts).map(([stage, count]) => (
+                <div key={stage} className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="font-medium text-foreground">{stage}</span>
+                    <span className="font-mono text-muted-foreground tabular-nums">
+                      <NumberFlow value={count} />
+                    </span>
                   </div>
-                ))}
-              </div>
+                  <div className="h-2 rounded-full bg-muted overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                        stage === 'Done'
+                          ? 'bg-emerald-500'
+                          : stage === 'Review'
+                            ? 'bg-amber-500'
+                            : stage === 'In Progress'
+                              ? 'bg-primary'
+                              : 'bg-muted-foreground/50'
+                      }`}
+                      style={{ width: `${Math.max(12, (count / Math.max(roadmap.length, 1)) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
