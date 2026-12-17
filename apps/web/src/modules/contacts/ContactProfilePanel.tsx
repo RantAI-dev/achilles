@@ -147,7 +147,7 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
   };
 
   return (
-    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 focus:outline-none">
+    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[-12px_0_32px_-12px_rgb(0_0_0/0.18)] max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 max-md:shadow-none focus:outline-none">
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border pl-5 pr-3">
         <h2 className="text-[15px] font-semibold text-foreground">Profile</h2>
         <Tooltip content="Close" shortcut="Esc" side="bottom">
