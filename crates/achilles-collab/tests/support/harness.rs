@@ -110,6 +110,35 @@ pub fn connect_socket(
     Client::new(ends.inbound, ends.outbound, ends.gate, task)
 }
 
+/// A single-use ticket of `session` for `asset`, issued to `tickets`.
+pub fn issue_ticket(tickets: &TicketStore, session: &SessionContext, asset: Uuid) -> String {
+    let token = Uuid::now_v7().simple().to_string();
+    tickets
+        .issue_scoped(
+            &token,
+            session.clone(),
+            ORIGIN,
+            TicketScope::Document { asset_id: asset },
+        )
+        .expect("the ticket store has room");
+    token
+}
+
+/// Opens one socket of `asset` as `session`: auth frame, then HELLO with no state. The caller
+/// reads the `SYNC` that answers it.
+pub fn open_socket(
+    manager: &Arc<RoomManager>,
+    registry: &Arc<SocketRegistry>,
+    tickets: &Arc<TicketStore>,
+    session: &SessionContext,
+    asset: Uuid,
+) -> Client {
+    let client = connect_socket(manager, registry, tickets, asset);
+    client.auth(&issue_ticket(tickets, session, asset));
+    client.hello(GENERATION, EMPTY_STATE_VECTOR.to_vec());
+    client
+}
+
 /// The fakes of one test, wired into a room manager.
 pub struct Harness {
     pub config: CollabConfig,
@@ -207,16 +236,7 @@ impl Harness {
 
     /// A single-use ticket of `session` for `asset`.
     pub fn ticket_for(&self, session: &SessionContext, asset: Uuid) -> String {
-        let token = Uuid::now_v7().simple().to_string();
-        self.tickets
-            .issue_scoped(
-                &token,
-                session.clone(),
-                ORIGIN,
-                TicketScope::Document { asset_id: asset },
-            )
-            .expect("the ticket store has room");
-        token
+        issue_ticket(&self.tickets, session, asset)
     }
 
     /// A socket to the default asset, not yet authenticated.
@@ -237,10 +257,7 @@ impl Harness {
 
     /// A socket to `asset` that has sent its auth frame and its HELLO with no state.
     pub fn open_on(&self, session: &SessionContext, asset: Uuid) -> Client {
-        let client = self.connect_to(asset);
-        client.auth(&self.ticket_for(session, asset));
-        client.hello(GENERATION, EMPTY_STATE_VECTOR.to_vec());
-        client
+        open_socket(&self.manager, &self.registry, &self.tickets, session, asset)
     }
 
     /// Lets every task that can run run, so the room has handled the frames sent so far.
