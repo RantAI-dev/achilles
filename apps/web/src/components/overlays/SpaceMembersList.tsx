@@ -13,26 +13,13 @@ import type { UserProfile } from '../../types/achilles';
 import { Button } from '../ui/button';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
+import { InitialsAvatar, RowRequestStatus } from './memberRowParts';
 import { spacePeopleCandidates } from './spacePeople';
 
 const ROLE_OPTIONS: SelectOption<string>[] = [
   { value: 'manager', label: 'Manager' },
   { value: 'member', label: 'Member' },
 ];
-
-/** Initials for a member row whose person is not in the context list; the row still names them. */
-const InitialsAvatar: React.FC<{ name: string }> = ({ name }) => (
-  <span
-    aria-hidden="true"
-    className="h-6 w-6 rounded-full bg-muted text-muted-foreground flex items-center justify-center text-[10px] font-semibold shrink-0"
-  >
-    {name
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0] ?? '')
-      .join('')}
-  </span>
-);
 
 interface MemberRowProps {
   spaceId: string;
@@ -111,16 +98,7 @@ const MemberRow: React.FC<MemberRowProps> = ({
           {isMember ? 'Remove' : 'Add'}
         </Button>
       </div>
-      {pending && (
-        <p role="status" className="text-[11px] text-muted-foreground pl-9">
-          Saving…
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-xs text-destructive font-medium pl-9">
-          {formatMutationError(error)}
-        </p>
-      )}
+      <RowRequestStatus pending={pending} error={error} />
     </div>
   );
 };
