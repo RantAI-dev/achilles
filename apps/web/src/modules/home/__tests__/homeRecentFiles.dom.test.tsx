@@ -135,12 +135,16 @@ describe('Home recent files from the server', () => {
     // The server lists a plain file; the widget must not reach for an editor icon it lacks.
     mount(<HomeFilesCard columns={4} scopeProjectId={null} onOpen={() => {}} onAll={() => {}} />, {
       intercept: async (path, base) => {
-        if (!path.includes('/v1/workspace/assets?')) return null;
+        if (!path.includes('/v1/workspace/assets?') || !path.includes('view=my_drive')) return null;
         const res = await base(path);
-        const page = (await res.json()) as { data: { kind: string; title: string }[]; nextCursor: string | null };
+        const page = (await res.json()) as {
+          data: { kind: string; title: string; updatedAt: string }[];
+          nextCursor: string | null;
+        };
         if (page.data[0]) {
           page.data[0].kind = 'file';
           page.data[0].title = 'Plain Upload';
+          page.data[0].updatedAt = '2999-01-01T00:00:00.000Z';
         }
         return Response.json(page);
       },
