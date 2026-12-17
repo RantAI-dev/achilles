@@ -77,7 +77,7 @@ async fn a_recheck_during_the_join_encode_makes_the_join_stale() {
     let bob = h.member(DocRole::Editor, "Bob");
     let carol = h.member(DocRole::Editor, "Carol");
     let mut bob_client = joined(&h, &bob).await;
-    let mut carol_client = joined(&h, &carol).await;
+    let carol_client = joined(&h, &carol).await;
 
     // Carol's update holds the actor in its blob check; Ada's join queues behind it.
     h.handler.hold_blob_checks();
@@ -103,16 +103,17 @@ async fn a_recheck_during_the_join_encode_makes_the_join_stale() {
     // parks on it. Bob's copy of Carol's broadcast can only be written after that park,
     // so receiving it proves the join-start epoch check has already passed.
     h.handler.release_blob_checks();
-    loop {
-        match bob_client.next_raw(WAIT).await {
-            Next::Message(DocOutbound::Binary(bytes)) => {
-                match decode_server_frame(&bytes).expect("a valid server frame") {
-                    ServerFrame::Update { .. } => break,
-                    other => panic!("unexpected frame before Carol's broadcast: {other:?}"),
-                }
-            }
-            other => panic!("expected Carol's broadcast, got {other:?}"),
+    match bob_client.next_raw(WAIT).await {
+        Next::Message(DocOutbound::Binary(bytes)) => {
+            assert!(
+                matches!(
+                    decode_server_frame(&bytes).expect("a valid server frame"),
+                    ServerFrame::Update { .. }
+                ),
+                "Bob's next frame is Carol's broadcast"
+            );
         }
+        other => panic!("expected Carol's broadcast, got {other:?}"),
     }
 
     // Inside the encode window now: bump the epoch with a recheck and revoke Ada's grant.
