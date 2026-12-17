@@ -175,8 +175,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_handler_above_the_store_limit_refuses_boot_and_equal_passes() {
+    #[tokio::test]
+    async fn a_handler_above_the_store_limit_refuses_boot_and_equal_passes() {
         let db = Db::connect_lazy(&DbConfig {
             url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
             max_connections: 1,
