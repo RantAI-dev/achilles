@@ -435,6 +435,7 @@ export const ChatModule: React.FC = () => {
         preselectedUserIds={dialog?.kind === 'group' ? dialog.preselectedUserIds : []}
         isGuest={isGuest}
         onOpenChange={(open) => handleDialogOpenChange('group', open)}
+        onBack={dialog?.kind === 'group' && dialog.fromDm ? () => chatNav.openDmDialog() : undefined}
       />
 
       <StartDmDialog

@@ -107,7 +107,7 @@ export const StartDmDialog: React.FC<StartDmDialogProps> = ({ open, isGuest, onO
             {isPhone && !isGuest && !search.trim() && (
               <button
                 type="button"
-                onClick={() => chatNav.openGroupDialog([])}
+                onClick={() => chatNav.openGroupDialog([], { fromDm: true })}
                 className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-base font-medium active:bg-muted"
               >
                 <span className="grid h-11 w-11 place-items-center rounded-full bg-muted">

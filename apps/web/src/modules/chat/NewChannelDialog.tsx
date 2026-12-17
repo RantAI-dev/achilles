@@ -18,6 +18,8 @@ interface NewChannelDialogProps {
   preselectedUserIds: string[];
   isGuest: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opened from New chat: Back, Escape and a swipe down return there instead of closing. */
+  onBack?: () => void;
 }
 
 export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
@@ -25,7 +27,10 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   preselectedUserIds,
   isGuest,
   onOpenChange,
+  onBack,
 }) => {
+  // Creating closes for good; only leaving without a group goes back to New chat.
+  const dismiss = (next: boolean) => (!next && onBack ? onBack() : onOpenChange(next));
   const { currentUser, users, getUserById } = useAchilles();
   const { canAccess } = useAccess();
   const createChannel = useCreateChannel();
@@ -123,8 +128,9 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   };
 
   return (
-    <SheetDialog open={open && !isGuest} onOpenChange={onOpenChange}>
+    <SheetDialog open={open && !isGuest} onOpenChange={dismiss}>
       <SheetDialogContent
+        backLabel={onBack ? 'Back' : undefined}
         error={errorMsg}
         title={isPhone ? 'New group' : 'New Group Chat'}
         action={{ label: createChannel.isPending ? 'Creating…' : 'Create', disabled: !name.trim() || createChannel.isPending, form: 'new-channel-form' }}
@@ -274,8 +280,8 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
           </div>
 
           <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0 max-md:hidden">
-            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              Cancel
+            <Button type="button" variant="ghost" size="sm" onClick={() => dismiss(false)}>
+              {onBack ? 'Back' : 'Cancel'}
             </Button>
             {/* min-width fits the longer label, so Cancel does not move while the label changes. */}
             <Button
