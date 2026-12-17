@@ -337,7 +337,7 @@ impl Room {
     async fn handle(&mut self, message: RoomMsg) -> Flow {
         match message {
             RoomMsg::Join(join) => {
-                self.on_join(*join);
+                self.on_join(*join).await;
                 Flow::Continue
             }
             RoomMsg::Update {
