@@ -159,9 +159,10 @@ async fn room_loads_run_four_at_a_time() {
     h.settle().await;
     assert_eq!(h.store.loads(), 4, "a fifth load waits for a permit");
     h.store.release_loads();
-    h.settle().await;
-    assert_eq!(h.store.loads(), 5);
+    // The syncs first: a permit also covers the build on the blocking pool, which `settle`
+    // does not wait for.
     for client in &mut clients {
         client.expect_sync().await;
     }
+    assert_eq!(h.store.loads(), 5);
 }
