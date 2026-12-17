@@ -275,7 +275,8 @@ pub(crate) struct AssetResponse {
     pub trashed_at: Option<String>,
     pub purge_at: Option<String>,
     pub access: AssetAccessResponse,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The file's current version on single-asset answers (attach, thumbnail, duplicate and
+    /// get); always `null` in list rows, for files too, and for non-file assets.
     pub current_version: Option<CurrentVersionResponse>,
 }
 

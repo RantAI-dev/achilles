@@ -14668,7 +14668,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/CurrentVersionResponse"
+                "$ref": "#/components/schemas/CurrentVersionResponse",
+                "description": "The file's current version on single-asset answers (attach, thumbnail, duplicate and\nget); always `null` in list rows, for files too, and for non-file assets."
               }
             ]
           },
