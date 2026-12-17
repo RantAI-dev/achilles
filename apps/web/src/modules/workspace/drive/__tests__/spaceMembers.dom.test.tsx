@@ -81,9 +81,8 @@ describe('Space members', () => {
 
     // Remove is its own request too.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
-    await waitFor(() =>
-      expect(within(dialog).queryByRole('combobox', { name: 'Role for David Kim' })).toBeNull()
-    );
+    // He can be added again, so he is in the list below and no longer a member.
+    expect(await within(dialog).findByRole('button', { name: 'Add' })).toBeTruthy();
     await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/members/'));
   });
 
@@ -117,5 +116,20 @@ describe('Space members', () => {
     expect(
       await within(dialog).findByRole('combobox', { name: 'Role for David Kim' })
     ).toBeTruthy();
+  });
+
+  it('a refusal stays on its row while another row is changed', async () => {
+    mountAs(JORDAN_ID, []);
+    const dialog = await openEngineeringSettings();
+    await within(dialog).findByText('Add a member');
+    await addPerson(dialog, 'Taylor Scott', 'Manager');
+    await within(dialog).findByRole('alert');
+
+    const filter = within(dialog).getByLabelText('Filter people to add');
+    await userEvent.clear(filter);
+    await addPerson(dialog, 'David Kim', 'Manager');
+    await userEvent.clear(filter);
+    await waitFor(() => expect(within(dialog).getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0));
+    expect(within(dialog).getByRole('alert').textContent).toContain('non-guest');
   });
 });

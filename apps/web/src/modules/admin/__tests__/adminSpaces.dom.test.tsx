@@ -44,27 +44,32 @@ function mountAdminAs(personaId: string, recorded: RecordedRequest[], rewrite?: 
     ),
   });
   act(() => switchToUser!(personaId));
-  act(() => achilles!.setActiveModule('admin'));
+  act(() => {
+    achilles!.setActiveModule('admin');
+    achilles!.setAdminTab('teams');
+  });
 }
 
 const spacesListRequest = (r: RecordedRequest) =>
   r.method === 'GET' && r.path.startsWith('/v1/workspace/spaces?');
+
+/** The row of one Space in the Spaces list; teams have their own rows and Manage buttons above it. */
+async function spaceRow(name: string): Promise<HTMLElement> {
+  const heading = await screen.findByRole('heading', { name: 'Workspace Spaces' });
+  const card = heading.closest<HTMLElement>('.rounded-lg')!;
+  return (await within(card).findByText(name)).closest<HTMLElement>('.px-4')!;
+}
 
 describe('Admin Spaces list', () => {
   it('lists what the caller can see, counts it as such, and shows no asset counts', async () => {
     const recorded: RecordedRequest[] = [];
     mountAdminAs(CHRIS_ID, recorded);
 
-    expect(await screen.findByRole('heading', { name: 'Workspace Spaces' })).toBeTruthy();
-    await waitForRequest(recorded, spacesListRequest);
-    expect(await screen.findByText('Engineering')).toBeTruthy();
+    const row = await spaceRow('Engineering');
+    expect(within(row).getByRole('button', { name: 'Manage' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: /Open/ })).toBeTruthy();
     expect(screen.getByText('Spaces you can see')).toBeTruthy();
-    expect(screen.queryByText(/^\d+ files?$/)).toBeNull();
-    // Every listed row is one Chris manages, so each carries Manage beside Open.
-    expect(screen.getAllByRole('button', { name: 'Manage' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: /Open/ }).length).toBe(
-      screen.getAllByRole('button', { name: 'Manage' }).length
-    );
+    expect(screen.queryAllByText(/^\d+ files?$/)).toHaveLength(0);
   });
 
   it('Manage appears only where the row access says canManage', async () => {
@@ -82,14 +87,11 @@ describe('Admin Spaces list', () => {
       return body;
     };
     mountAdminAs(CHRIS_ID, recorded, rewrite);
-    await screen.findByRole('heading', { name: 'Workspace Spaces' });
-    await waitForRequest(recorded, spacesListRequest);
-    await screen.findByText('Engineering');
-
-    const manageButtons = screen.getAllByRole('button', { name: 'Manage' });
-    const openButtons = screen.getAllByRole('button', { name: /Open/ });
-    expect(manageButtons.length).toBe(openButtons.length - 1);
-    expect(screen.queryByText(/files$/)).toBeNull();
+    const refused = await spaceRow('Engineering');
+    expect(within(refused).queryAllByRole('button', { name: 'Manage' })).toHaveLength(0);
+    expect(within(refused).getByRole('button', { name: /Open/ })).toBeTruthy();
+    const managed = await spaceRow('Finance & Ops');
+    expect(within(managed).getByRole('button', { name: 'Manage' })).toBeTruthy();
   });
 });
 
