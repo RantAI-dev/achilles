@@ -13,11 +13,18 @@ export const AgentSourceRow: React.FC<{ assetId: string; onOpen: (id: string) =>
 }) => {
   const query = useWorkspaceAsset(assetId);
   const answered = query.data && !isRefused(query.error) ? query.data : null;
+  const failed = Boolean(query.error && !isRefused(query.error));
   const loading = query.isPending && query.fetchStatus !== 'idle';
   return (
     <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs">
       <span className="truncate font-medium text-foreground">
-        {answered ? answered.title : loading ? 'Loading source…' : 'Restricted source'}
+        {answered
+          ? answered.title
+          : failed
+            ? 'Couldn’t load this file.'
+            : loading
+              ? 'Loading source…'
+              : 'Restricted source'}
       </span>
       {answered && (
         <button

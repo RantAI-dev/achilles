@@ -223,6 +223,93 @@ describe('Approvals sidebar archive Base from the server', () => {
     ));
     await userEvent.click(screen.getByRole('button', { name: 'Go calendar' }));
     await tick(300);
-    expect(setup.recorded.filter((p) => p.includes('/v1/workspace/assets'))).toEqual([]);
+    expect(setup.recorded.filter((p) => p.includes('/v1/workspace/'))).toEqual([]);
+  });
+
+  it('the sidebar archive follows the active approval, like ApprovalsModule', async () => {
+    const setup = readerSetup();
+    const baseA = await setup.createAsset('base', 'First Approval Base');
+    const baseB = await setup.createAsset('base', 'Second Approval Base');
+    const dataSource: WorkspaceDataSource = {
+      id: 'seed-two-archives',
+      mode: 'demo',
+      loadInitialSnapshot: () => {
+        const snapshot = seedWorkspaceDataSource.loadInitialSnapshot();
+        return {
+          ...snapshot,
+          approvals: snapshot.approvals.map((a, i) => ({
+            ...a,
+            archiveBaseId: i === 0 ? baseA : i === 1 ? baseB : undefined,
+          })),
+        };
+      },
+    };
+    function SelectApproval({ index, label }: { index: number; label: string }) {
+      const { approvals, setSelectedApprovalId } = useAchilles();
+      return (
+        <button type="button" onClick={() => setSelectedApprovalId(approvals[index].id)}>
+          {label}
+        </button>
+      );
+    }
+    window.localStorage.removeItem('achilles:workspace:v1');
+    renderOnDemo(
+      setup,
+      (
+        <>
+          <GoApprovals />
+          <SelectApproval index={0} label="Select first approval" />
+          <SelectApproval index={1} label="Select second approval" />
+          <ContextSidebar />
+          <ActiveAssetProbe />
+        </>
+      ),
+      { dataSource }
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Select first approval' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Archive in Base →' }));
+    expect(activeAsset()).toBe(baseA);
+    // Opening the archive navigates to Workspace; come back to Approvals for round two.
+    await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Select second approval' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Archive in Base →' }));
+    expect(activeAsset()).toBe(baseB);
+  });
+
+  it('a 500 archive read says it could not load, not restricted', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(500) : null
+    );
+    renderOnDemo(setup, (
+      <>
+        <GoApprovals />
+        <ContextSidebar />
+      </>
+    ));
+    await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
+    expect(await screen.findByText('Couldn’t load the archive.')).toBeTruthy();
+    expect(screen.queryAllByText('Archive access is restricted.')).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Open Archive in Base →' })).toHaveLength(0);
+  });
+
+  it('without the workspace door the sidebar shows restricted, not loading', async () => {
+    const setup = readerSetup();
+    renderOnDemo(
+      setup,
+      (
+        <>
+          <GoApprovals />
+          <ContextSidebar />
+        </>
+      ),
+      {
+        config: { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' },
+        capabilities: ['approvals'],
+      }
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
+    expect(await screen.findByText('Archive access is restricted.')).toBeTruthy();
+    expect(screen.queryAllByText('Loading archive…')).toHaveLength(0);
   });
 });
