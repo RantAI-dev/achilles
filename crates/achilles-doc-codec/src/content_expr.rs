@@ -142,7 +142,7 @@ pub fn allowed_child_kinds(schema: &Schema, expr: &ContentExpr) -> BTreeSet<Stri
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static ALLOWED_MAP_BUILDS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static ALLOWED_MAP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Allowed-map builds on this thread, for the cost tests: a caller that builds the map
