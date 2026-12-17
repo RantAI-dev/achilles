@@ -223,16 +223,19 @@ export const ContextSidebar: React.FC<{
   });
   const firstBaseQuery = useRecentWorkspaceAssets(
     { kind: ['base'] },
-    {
-      enabled:
-        approvalsOnScreen &&
-        (!archiveCandidateId || (!archiveQuery.isPending && !archiveQuery.data)),
-    }
+    { enabled: approvalsOnScreen && !archiveCandidateId }
   );
-  const archiveAsset =
-    (archiveQuery.data && !isRefused(archiveQuery.error) ? archiveQuery.data : undefined) ??
-    firstBaseQuery.assets[0];
+  // Like ApprovalsModule: a named Base that the server refuses shows no archive at all —
+  // the first-listed fallback applies only when no approval names a Base.
+  const archiveAsset = archiveCandidateId
+    ? archiveQuery.data && !isRefused(archiveQuery.error)
+      ? archiveQuery.data
+      : undefined
+    : firstBaseQuery.assets[0];
   const canOpenArchive = Boolean(archiveAsset);
+  const archivePending = archiveCandidateId
+    ? archiveQuery.isPending && archiveQuery.fetchStatus !== 'idle'
+    : firstBaseQuery.isPending;
 
   const viewableAgents = useMemo(
     () => agents.filter((a) => canViewAgent(currentUser, a, teams, projects)),
@@ -732,7 +735,15 @@ export const ContextSidebar: React.FC<{
                     <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
                       Every decision is synced to Chat cards and logged in Base.
                     </p>
-                    {archiveAsset && canOpenArchive && canAccess('workspace') ? (
+                    {archivePending ? (
+                      <p
+                        role="status"
+                        aria-label="Loading archive Base"
+                        className="mt-2 text-[11px] text-muted-foreground/80"
+                      >
+                        Loading archive…
+                      </p>
+                    ) : archiveAsset && canOpenArchive && canAccess('workspace') ? (
                       <button
                         type="button"
                         onClick={() => openWorkspaceAsset(archiveAsset.id)}
@@ -740,11 +751,11 @@ export const ContextSidebar: React.FC<{
                       >
                         Open Archive in Base →
                       </button>
-                    ) : !archiveAsset || !canOpenArchive ? (
+                    ) : (
                       <p className="mt-2 text-[11px] text-muted-foreground/80">
-                        Archive access restricted to Roadmap Space members.
+                        Archive access is restricted.
                       </p>
-                    ) : null}
+                    )}
                   </div>
                 );
               })()}

@@ -2,8 +2,10 @@
 // has never heard of shows under its server title, and a refused read shows the screen's
 // unavailable state instead of the sample title.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
 import { SEED_ASSETS } from '../../../../data/seedData';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { DocView } from '../../views/DocView';
@@ -61,5 +63,46 @@ describe('embedded Base from the server', () => {
     expect(await screen.findByText('Shared Delivery Focus')).toBeTruthy();
     expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0);
     expect(screen.queryAllByText(/Roadmap Stage Distribution/)).toHaveLength(0);
+  });
+
+  it('doc: a refused refetch hides an embed a good read showed', async () => {
+    let refusing = false;
+    const setup = readerSetup((path) =>
+      refusing && path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(404) : null
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderOnDemo(
+      setup,
+      <DocView asset={{ ...seedDoc, embeddedBaseId: ROADMAP_ID }} canEdit canComment />,
+      { client }
+    );
+    expect(await screen.findByText(/Embedded Base · Product Roadmap/)).toBeTruthy();
+    refusing = true;
+    await client.invalidateQueries({ queryKey: workspaceKeys.assets(0) });
+    expect(await screen.findByText('Embedded Base unavailable.')).toBeTruthy();
+    await waitFor(() => expect(screen.queryAllByText(/Embedded Base ·/)).toHaveLength(0));
+  });
+
+  it('doc: without the workspace door the embed is unavailable, not loading forever', async () => {
+    const setup = readerSetup();
+    renderOnDemo(
+      setup,
+      <DocView asset={{ ...seedDoc, embeddedBaseId: ROADMAP_ID }} canEdit canComment />,
+      { config: { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' }, capabilities: [] }
+    );
+    expect(await screen.findByText('Embedded Base unavailable.')).toBeTruthy();
+    expect(screen.queryAllByText('Loading embedded Base…')).toHaveLength(0);
+  });
+
+  it('deck: without the workspace door there is no loading slide, only the generic one', async () => {
+    const setup = readerSetup();
+    renderOnDemo(
+      setup,
+      <SlideView asset={{ ...seedDeck, embeddedBaseId: ROADMAP_ID }} canEdit />,
+      { config: { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' }, capabilities: [] }
+    );
+    await userEvent.click(screen.getByRole('button', { name: /Delivery & Milestone Snapshot/ }));
+    expect(await screen.findByText('Shared Delivery Focus')).toBeTruthy();
+    expect(screen.queryAllByText('Loading linked Base…')).toHaveLength(0);
   });
 });

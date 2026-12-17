@@ -22,6 +22,7 @@ import {
   dataSourceForUser,
   setupMeetingPageEnvironment,
 } from '../../meetings/__tests__/meetingPageHarness';
+import { workspaceKeys } from '../../../api/queries/workspaceKeys';
 import {
   readerSetup,
   refused,
@@ -55,13 +56,17 @@ async function createEventWithAgenda(setup: ReaderSetup, agendaDocId: string) {
   return mapEventResponseToView(row, 'UTC');
 }
 
-function mountPopover(setup: ReaderSetup, view: ReturnType<typeof mapEventResponseToView>) {
+function mountPopover(
+  setup: ReaderSetup,
+  view: ReturnType<typeof mapEventResponseToView>,
+  client?: QueryClient
+) {
   setup.demo.fetch.setActingUser(ALEX_ID);
   const runtime = createAppRuntime(
     { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
     setup.demo
   );
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
@@ -105,6 +110,26 @@ describe('popover agenda doc from the server', () => {
     );
     await tick(150);
     expect(screen.queryAllByRole('button', { name: 'Agenda' })).toHaveLength(0);
+  });
+
+  it('a refused refetch hides an agenda a good read showed', async () => {
+    let refusing = false;
+    let docId = '';
+    const setup = readerSetup((path) =>
+      refusing && docId && path === `/v1/workspace/assets/${docId}` ? refused(403) : null
+    );
+    setup.demo.fetch.setActingUser(ALEX_ID);
+    docId = await setup.createAsset('doc', 'Refetch Agenda Doc');
+    const view = await createEventWithAgenda(setup, docId);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mountPopover(setup, view, client);
+    expect(await screen.findByRole('button', { name: 'Agenda' })).toBeTruthy();
+    refusing = true;
+    await client.invalidateQueries({ queryKey: workspaceKeys.assets(0) });
+    await waitFor(() =>
+      expect(screen.queryAllByRole('button', { name: 'Agenda' })).toHaveLength(0)
+    );
+    expect(screen.getByText('Agenda sync')).toBeTruthy();
   });
 });
 

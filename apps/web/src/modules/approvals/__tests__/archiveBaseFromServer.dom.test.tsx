@@ -150,8 +150,79 @@ describe('Approvals sidebar archive Base from the server', () => {
     ));
     await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
     expect(
-      await screen.findByText('Archive access restricted to Roadmap Space members.')
+      await screen.findByText('Archive access is restricted.')
     ).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: 'Open Archive in Base →' })).toHaveLength(0);
+  });
+
+  it('a refused named Base shows no archive and no fallback Base', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(404) : null
+    );
+    renderOnDemo(setup, (
+      <>
+        <GoApprovals />
+        <ContextSidebar />
+      </>
+    ));
+    await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
+    expect(await screen.findByText('Archive access is restricted.')).toBeTruthy();
+    await tick(200);
+    expect(screen.queryAllByRole('button', { name: 'Open Archive in Base →' })).toHaveLength(0);
+  });
+
+  it('while the archive read is pending it shows a quiet placeholder', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let baseId = '';
+    const setup = readerSetup(async (path, base) => {
+      if (baseId && path === `/v1/workspace/assets/${baseId}`) await held;
+      return base(path);
+    });
+    baseId = await setup.createAsset('base', 'Pending Archive Base');
+    window.localStorage.removeItem('achilles:workspace:v1');
+    renderOnDemo(
+      setup,
+      (
+        <>
+          <GoApprovals />
+          <ContextSidebar />
+        </>
+      ),
+      { dataSource: dataSourceWithArchive(baseId) }
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
+    expect(await screen.findByText('Loading archive…')).toBeTruthy();
+    release();
+    expect(await screen.findByRole('button', { name: 'Open Archive in Base →' })).toBeTruthy();
+  });
+
+  it('on the Calendar module the sidebar sends no Workspace asset request', async () => {
+    function GoCalendar() {
+      const { setActiveModule, setSidebarOpen } = useAchilles();
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            setSidebarOpen(true);
+            setActiveModule('calendar');
+          }}
+        >
+          Go calendar
+        </button>
+      );
+    }
+    const setup = readerSetup();
+    renderOnDemo(setup, (
+      <>
+        <GoCalendar />
+        <ContextSidebar />
+      </>
+    ));
+    await userEvent.click(screen.getByRole('button', { name: 'Go calendar' }));
+    await tick(300);
+    expect(setup.recorded.filter((p) => p.includes('/v1/workspace/assets'))).toEqual([]);
   });
 });
