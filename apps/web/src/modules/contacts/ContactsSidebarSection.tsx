@@ -1,128 +1,202 @@
 import React from 'react';
-import { Bot, Building2, ChevronRight, Globe, Users, UsersRound } from 'lucide-react';
+import { Bot, Globe, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
-import { useDirectory } from '../../api/queries/useContacts';
+import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
+import { useUserGroups } from '../../api/queries/useUserGroups';
+import { cn } from '../../lib/cn';
 import { canViewAgent } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
-import type { ContactsTab } from '../../store/types';
 import { effectiveContactsTab, isContactsTabVisible } from './contactsAccess';
 import { useContactsStore } from './contactsStore';
 import type { DepartmentNode } from './departmentTree';
+import { teamMemberIds } from './teamMembers';
 import { useDepartmentPeopleCounts } from './useDepartmentPeopleCounts';
+import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 
+const itemClass = (active: boolean, indent = 0) =>
+  cn(
+    'flex h-8 w-full items-center gap-2 rounded-lg pr-2 text-[13.5px] font-medium cursor-pointer',
+    'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98]',
+    indent >= 2 ? 'pl-9' : indent === 1 ? 'pl-6' : 'pl-2',
+    active ? 'bg-brand-soft text-brand-text' : 'text-fg-2 hover:bg-sidebar-accent hover:text-foreground'
+  );
+
+const Count: React.FC<{ n: number; alert?: boolean; label?: string }> = ({ n, alert, label }) =>
+  alert ? (
+    <span
+      className="ml-auto grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full bg-badge px-1 text-[11px] font-semibold tabular-nums text-badge-foreground"
+      aria-label={label}
+    >
+      {n}
+    </span>
+  ) : (
+    <span className="ml-auto shrink-0 text-xs tabular-nums text-fg-3">{n.toLocaleString('en-US')}</span>
+  );
+
+const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p className="mb-1 flex h-7 items-center px-2 pt-1 text-xs font-medium text-fg-3">{children}</p>
+);
+
+/**
+ * The Contacts menu: one list of every way to narrow the directory. Everyone, external contacts and
+ * agents first, then departments (sub-departments indented), teams and user groups. Choosing any of
+ * them shows the same people list on the right.
+ */
 export const ContactsSidebarSection: React.FC = () => {
-  const {
-    currentUser,
-    agents,
-    teams,
-    projects,
-    contactsTab,
-    setContactsTab,
-  } = useAchilles();
+  const { currentUser, agents, teams, projects, users, contactsTab, setContactsTab } = useAchilles();
   const { canAccess } = useAccess();
   const isGuest = currentUser.orgRole === 'guest';
   // Guests are refused departments (403), so they never ask. The directory is gated the same way.
-  const { data: departments = [] } = useDepartments({ enabled: !isGuest });
+  const showDepartments = !isGuest && canAccess('contacts.departments');
+  const { data: departments = [] } = useDepartments({ enabled: showDepartments });
   const { data: directory = [] } = useDirectory({ enabled: !isGuest });
   const { forest, peopleCountById } = useDepartmentPeopleCounts(departments, directory);
-  const selectedDepartmentId = useContactsStore((s) => s.selectedDepartmentId);
-  const setSelectedDepartmentId = useContactsStore((s) => s.setSelectedDepartmentId);
+  const showGroups = isContactsTabVisible('groups', isGuest, canAccess);
+  const { data: groups = [] } = useUserGroups({ enabled: showGroups });
+  const showExternal = isContactsTabVisible('external', isGuest, canAccess);
+  const { data: external = [] } = useExternalContacts(undefined, { enabled: showExternal && canAccess('contacts') });
+  const guestCollaboratorIds = useGuestCollaboratorIds();
 
-  const effectiveTab = effectiveContactsTab(contactsTab, isGuest, canAccess);
-  const viewablePublishedAgentsCount = agents.filter(
+  const store = useContactsStore();
+  const tab = effectiveContactsTab(contactsTab, isGuest, canAccess);
+
+  const agentCount = agents.filter(
     (a) => a.status === 'published' && canViewAgent(currentUser, a, teams, projects)
   ).length;
+  const everyoneCount = isGuest
+    ? users.filter((u) => u.orgRole !== 'guest' && (!guestCollaboratorIds || guestCollaboratorIds.has(u.id))).length
+    : directory.length;
+  const incoming = external.filter((c) => c.direction === 'incoming' && c.status === 'pending').length;
+  const activeTeamId = store.selectedTeamId ?? teams[0]?.id ?? null;
+  const activeGroupId = store.selectedGroupId ?? groups[0]?.id ?? null;
 
-  const allTabs: {
-    id: ContactsTab;
-    label: string;
-    Icon: typeof Users;
-    count?: number;
-  }[] = [
-    {
-      id: 'org',
-      label: isGuest ? 'Collaborators' : 'Org Chart',
-      Icon: isGuest ? Users : Building2,
-    },
-    { id: 'teams', label: 'Teams', Icon: Users },
-    { id: 'groups', label: 'User Groups', Icon: UsersRound },
-    { id: 'external', label: 'External Contacts', Icon: Globe },
-    { id: 'agents', label: 'AI Agents', Icon: Bot, count: viewablePublishedAgentsCount },
-  ];
-
-  const directoryTabs = allTabs.filter((tab) =>
-    isContactsTabVisible(tab.id, isGuest, canAccess)
-  );
+  const go = (next: typeof contactsTab, patch: Partial<Parameters<typeof useContactsStore.setState>[0]> = {}) => () => {
+    useContactsStore.setState({ chartOpen: false, ...patch });
+    setContactsTab(next);
+  };
 
   const renderDepartments = (nodes: DepartmentNode[], depth: number): React.ReactNode =>
-    nodes.map((node) => {
-      const dept = node.department;
+    nodes.map(({ department: dept, children }) => {
+      const active = tab === 'org' && store.selectedDepartmentId === dept.id;
       return (
         <React.Fragment key={dept.id}>
           <button
             type="button"
-            onClick={() => setSelectedDepartmentId(dept.id)}
-            className={`w-full h-8 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-              depth >= 2 ? 'pl-8' : depth === 1 ? 'pl-5' : 'pl-3'
-            } ${
-              selectedDepartmentId === dept.id
-                ? 'bg-brand-soft text-brand-text font-medium'
-                : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-            }`}
+            aria-current={active ? 'page' : undefined}
+            onClick={go('org', { selectedDepartmentId: dept.id })}
+            className={itemClass(active, depth)}
           >
-            <span className="flex items-center gap-1.5 truncate">
-              <ChevronRight className="h-3.5 w-3.5 opacity-50 shrink-0" />
-              <span className="truncate">{dept.name}</span>
-            </span>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {peopleCountById.get(dept.id) ?? 0}
-            </span>
+            <span className="truncate">{dept.name}</span>
+            <Count n={peopleCountById.get(dept.id) ?? 0} />
           </button>
-          {renderDepartments(node.children, depth + 1)}
+          {renderDepartments(children, depth + 1)}
         </React.Fragment>
       );
     });
 
+  const everyoneActive = tab === 'org' && !store.selectedDepartmentId;
+
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div className="flex h-full flex-col overflow-hidden">
       {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
       <h2 className="sr-only">Contacts</h2>
-
-      <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
-        <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">Directory</p>
-        <div className="space-y-0.5 mb-5">
-          {directoryTabs.map(({ id, label, Icon, count }) => (
+      <nav aria-label="Contacts" className="flex-1 overflow-y-auto px-2 pt-1 pb-2 scroll-fade-y">
+        <div className="mb-5 space-y-0.5">
+          <button
+            type="button"
+            aria-current={everyoneActive ? 'page' : undefined}
+            onClick={go('org', { selectedDepartmentId: null })}
+            className={itemClass(everyoneActive)}
+          >
+            <Users className="h-4 w-4 shrink-0 opacity-80" />
+            <span className="truncate">{isGuest ? 'Collaborators' : 'Everyone'}</span>
+            <Count n={everyoneCount} />
+          </button>
+          {showExternal && (
             <button
-              key={id}
               type="button"
-              onClick={() => setContactsTab(id)}
-              className={`w-full h-8 flex items-center justify-between gap-2 rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                effectiveTab === id
-                  ? 'bg-brand-soft text-brand-text font-medium'
-                  : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-              }`}
+              aria-current={tab === 'external' ? 'page' : undefined}
+              onClick={go('external')}
+              className={itemClass(tab === 'external')}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Icon className="h-4 w-4 opacity-75 shrink-0" />
-                <span className="truncate">{label}</span>
-              </span>
-              {typeof count === 'number' && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground shrink-0">
-                  {count}
-                </span>
+              <Globe className="h-4 w-4 shrink-0 opacity-80" />
+              <span className="truncate">External</span>
+              {incoming > 0 ? (
+                <Count n={incoming} alert label={`${incoming} waiting to connect`} />
+              ) : (
+                <Count n={external.length} />
               )}
             </button>
-          ))}
+          )}
+          {isContactsTabVisible('agents', isGuest, canAccess) && (
+            <button
+              type="button"
+              aria-current={tab === 'agents' ? 'page' : undefined}
+              onClick={go('agents')}
+              className={itemClass(tab === 'agents')}
+            >
+              <Bot className="h-4 w-4 shrink-0 opacity-80" />
+              <span className="truncate">AI agents</span>
+              <Count n={agentCount} />
+            </button>
+          )}
         </div>
 
-        {!isGuest && effectiveTab === 'org' && canAccess('contacts.departments') && (
-          <>
-            <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">Departments</p>
-            <div className="space-y-0.5">{renderDepartments(forest, 0)}</div>
-          </>
+        {showDepartments && (forest.length > 1 || (forest[0]?.children.length ?? 0) > 0) && (
+          <div className="mb-5">
+            <Heading>Departments</Heading>
+            {/* A single root is the organization itself, which Everyone already lists. */}
+            <div className="space-y-0.5">{renderDepartments(forest.length === 1 ? forest[0].children : forest, 0)}</div>
+          </div>
         )}
-      </div>
+
+        {isContactsTabVisible('teams', isGuest, canAccess) && teams.length > 0 && (
+          <div className="mb-5">
+            <Heading>Teams</Heading>
+            <div className="space-y-0.5">
+              {teams.map((team) => {
+                const active = tab === 'teams' && activeTeamId === team.id;
+                return (
+                  <button
+                    key={team.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={go('teams', { selectedTeamId: team.id })}
+                    className={itemClass(active)}
+                  >
+                    <span className="truncate">{team.name}</span>
+                    <Count n={teamMemberIds(team).length} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {showGroups && groups.length > 0 && (
+          <div>
+            <Heading>Groups</Heading>
+            <div className="space-y-0.5">
+              {groups.map((group) => {
+                const active = tab === 'groups' && activeGroupId === group.id;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={go('groups', { selectedGroupId: group.id })}
+                    className={itemClass(active)}
+                  >
+                    <span className="truncate">{group.name}</span>
+                    <Count n={group.memberCount} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </nav>
     </div>
   );
 };
