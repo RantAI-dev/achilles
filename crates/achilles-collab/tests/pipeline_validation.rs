@@ -103,7 +103,7 @@ async fn a_delete_only_update_passes_even_when_the_document_is_at_its_cap() {
     let h = Harness::with_parts(CollabConfig::default(), handler);
     h.store.seed(Peer::new(1).paragraph(&"s".repeat(4000)));
     let editor = h.member(DocRole::Editor, "Ada");
-    let mut client = joined(&h, &editor).await;
+    let mut client = h.open(&editor);
     let synced = client.expect_sync().await;
     let peer = Peer::new(2);
     peer.apply(&synced.diff);
