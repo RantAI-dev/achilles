@@ -174,6 +174,11 @@
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
 
+# W4-2c slice A acceptance tests, written before the build.
+^crates/achilles-core/tests/workspace_config\.rs$
+^crates/achilles-workspace/tests/storage/
+^crates/achilles-server/tests/workspace_storage_pg\.rs$
+
 # The verdict of the required CI check: a loosened verdict turns a red gate green.
 ^scripts/ci-verdict\.sh$
 # The tests of that verdict: a loosened case lets a loosened verdict through.
