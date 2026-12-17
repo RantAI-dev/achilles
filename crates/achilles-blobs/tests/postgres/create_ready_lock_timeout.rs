@@ -1,4 +1,4 @@
-//! W4-2c review finding 2: `create_ready_inner` must open a request transaction, so the quota
+//! `create_ready_inner` must open a request transaction, so the quota
 //! guard's wait for the org's `workspace_org_storage` row ends at the 5 s `lock_timeout` instead
 //! of hanging. The guard here takes that row `FOR UPDATE` the way `PgBlobQuotaGuard::reserve`
 //! does, while another connection holds the row.
