@@ -17,9 +17,11 @@ import { resolveApprovalRoute } from '../../data/dataSource';
 import {
   canDecideApproval,
   canViewApproval,
-  canViewAsset,
   isApprovalPendingForUser,
 } from '../../lib/permissions';
+import { isRefused } from '../../api/errors';
+import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
+import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import type { ApprovalRequest } from '../../types/achilles';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { Button } from '../../components/ui/button';
@@ -97,18 +99,17 @@ export const ApprovalsModule: React.FC = () => {
   const canViewActiveChat = Boolean(
     active?.chatChannelId && conversations.some((c) => c.id === active.chatChannelId)
   );
-  const archiveBaseId = active
-    ? active.archiveBaseId ??
-      assets.find(
-        (a) => a.type === 'base' && canViewAsset(currentUser, a, spaces, teams)
-      )?.id
-    : undefined;
-  const archiveBaseAsset = archiveBaseId
-    ? assets.find((a) => a.id === archiveBaseId)
-    : undefined;
-  const canViewArchiveBase = archiveBaseAsset
-    ? canViewAsset(currentUser, archiveBaseAsset, spaces, teams)
-    : false;
+  // The archive Base comes from the server: the approval's Base by id, else the first listed.
+  const archiveQuery = useWorkspaceAsset(active?.archiveBaseId ?? null, {
+    enabled: Boolean(active?.archiveBaseId),
+  });
+  const firstBaseQuery = useRecentWorkspaceAssets({ kind: ['base'] }, {
+    enabled: Boolean(active) && !active?.archiveBaseId,
+  });
+  const archiveBaseAsset = active?.archiveBaseId
+    ? archiveQuery.data && !isRefused(archiveQuery.error) ? archiveQuery.data : undefined
+    : firstBaseQuery.assets[0];
+  const canViewArchiveBase = Boolean(archiveBaseAsset);
 
   const previewChain = useMemo(() => {
     const route = resolveApprovalRoute({

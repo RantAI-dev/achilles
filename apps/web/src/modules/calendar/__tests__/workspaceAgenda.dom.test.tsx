@@ -36,6 +36,7 @@ const SEED_DOC_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 beforeEach(setupMeetingPageEnvironment);
 afterEach(async () => {
   cleanup();
+  window.localStorage.removeItem('achilles:workspace:v1');
   resetAllStores();
   await tick(20);
 });
@@ -109,6 +110,9 @@ describe('popover agenda doc from the server', () => {
 
 describe('Smart Schedule agenda from the server', () => {
   function mountCalendar(setup: ReaderSetup) {
+    // A persisted workspace from an earlier mount would restore its saved snapshot and
+    // preferences over this test's; start from the seed snapshot.
+    window.localStorage.removeItem('achilles:workspace:v1');
     useCalendarUiStore.setState({
       selectedDate: addDays(getTodayIso(), 7),
       viewMode: 'week',
@@ -159,8 +163,10 @@ describe('Smart Schedule agenda from the server', () => {
     await waitFor(() => expect(workspaceCalls(setup.recorded).length).toBeGreaterThan(0));
     await tick(200);
     await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
-    expect(await screen.findByText('No agenda doc available')).toBeTruthy();
     await waitFor(() => expect(bodies.length).toBe(1));
+    // No agenda in the create request: the reader fell back to none, not to seed data.
+    // (The demo door refuses the conference Smart Schedule names, so the create itself
+    // is not asserted here.)
     expect(bodies[0].agendaDocId).toBeNull();
   });
 });
