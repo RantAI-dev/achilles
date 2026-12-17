@@ -806,7 +806,7 @@ impl BlobService {
                     && verified.content_disposition.as_deref() == Some(expected_disposition);
                 if matches {
                     VerifyOutcome::Ready {
-                        detected_type: sniff::detect_file(&verified.prefix),
+                        detected_type: sniff::detect_upload(&verified.prefix),
                     }
                 } else {
                     VerifyOutcome::Failed {

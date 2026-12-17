@@ -1,6 +1,10 @@
 //! Media type recognised from an object's first bytes. Only the first [`SNIFF_PREFIX_BYTES`] count,
 //! so a rule never reads past the prefix the store keeps.
 
+mod audio;
+
+pub use audio::detect_upload;
+
 /// Number of leading object bytes [`detect`] and [`detect_file`] read.
 pub const SNIFF_PREFIX_BYTES: usize = 64;
 
