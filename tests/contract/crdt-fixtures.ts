@@ -330,7 +330,7 @@ export async function grant(target: ContractTarget, owner: Person, assetId: stri
 /** A new organization with its owner and one doc the owner made. Org tuples are synced so grants work. */
 export async function ownedDoc(target: ContractTarget, kind: AssetKind = "doc"): Promise<{ owner: Person; asset: Asset }> {
   const owner = await person(target, "owner");
-  await syncOrgTuples(owner.orgId);
+  await syncOrgTuples(target, owner.orgId);
   return { owner, asset: await createAsset(target, owner, kind) };
 }
 
