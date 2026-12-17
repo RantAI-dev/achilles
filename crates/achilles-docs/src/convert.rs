@@ -157,6 +157,9 @@ fn convert_element(
     depth: usize,
     txn: &impl ReadTxn,
 ) -> Result<YNode, ConvertError> {
+    if depth > MAX_DEPTH {
+        return Err(ConvertError::TooDeep);
+    }
     let name = element
         .try_tag()
         .ok_or(ConvertError::Unsupported)?
@@ -202,6 +205,11 @@ fn convert_text(
     depth: usize,
     txn: &impl ReadTxn,
 ) -> Result<Vec<YNode>, ConvertError> {
+    // Every edge counts: an embed inside this text recurses through here, so checking
+    // only convert_child would let alternating text and embed nesting run unbounded.
+    if depth > MAX_DEPTH {
+        return Err(ConvertError::TooDeep);
+    }
     if text.attributes(txn).next().is_some() {
         return Err(ConvertError::Unsupported);
     }
