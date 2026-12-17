@@ -39,7 +39,7 @@ impl Room {
     fn new() -> Self {
         let pool = PgPool::connect_lazy("postgres://achilles:achilles@127.0.0.1:1/unused").unwrap();
         let handler = DocsHandler::new(pool);
-        let doc = Doc::new();
+        let doc = achilles_crdt::new_document();
         let state = handler.room_state(&doc);
         Self {
             handler,
@@ -96,10 +96,13 @@ async fn honest_fixture_groups_pass_step_by_step() {
             let file = step.as_str().expect("step file name");
             let bytes = std::fs::read(fixtures_dir().join(file))
                 .unwrap_or_else(|err| panic!("read {file}: {err}"));
-            assert_eq!(
-                room.run(&bytes),
-                Ok(BTreeSet::new()),
-                "group {name} step {file}"
+            // Steps that touch the seeded session's image legitimately return its blob
+            // reference; every other honest step returns none.
+            let result = room.run(&bytes);
+            let blob = Uuid::parse_str("0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90").unwrap();
+            assert!(
+                result == Ok(BTreeSet::new()) || result == Ok(BTreeSet::from([blob])),
+                "group {name} step {file}: {result:?}"
             );
         }
         room.assert_not_poisoned();

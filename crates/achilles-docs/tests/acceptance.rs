@@ -116,7 +116,7 @@ fn wide_base() -> (Doc, XmlElementRef, Vec<u8>) {
 #[tokio::test]
 async fn valid_fixtures_convert_to_their_expected_pm_json_with_no_repairs() {
     for (name, _) in VALID {
-        let doc = Doc::new();
+        let doc = achilles_crdt::new_document();
         doc.transact_mut()
             .apply_update(update(&format!("{name}.bin")))
             .unwrap();
@@ -135,7 +135,7 @@ async fn valid_fixtures_convert_to_their_expected_pm_json_with_no_repairs() {
 async fn valid_fixtures_validate_and_return_the_blob_ids_they_reference() {
     let handler = handler();
     for (name, blobs) in VALID {
-        let doc = Doc::new();
+        let doc = achilles_crdt::new_document();
         let mut state = handler.room_state(&doc);
         let expected: BTreeSet<Uuid> = blobs
             .iter()
@@ -153,7 +153,7 @@ async fn valid_fixtures_validate_and_return_the_blob_ids_they_reference() {
 async fn invalid_fixtures_are_refused_as_structural() {
     let handler = handler();
     for name in INVALID {
-        let doc = Doc::new();
+        let doc = achilles_crdt::new_document();
         let mut state = handler.room_state(&doc);
         assert_eq!(
             validate_apply(&handler, &doc, &mut state, &fixture(&format!("{name}.bin"))),
@@ -166,7 +166,7 @@ async fn invalid_fixtures_are_refused_as_structural() {
 #[tokio::test]
 async fn a_write_to_an_undeclared_root_is_refused_once_the_root_exists() {
     let handler = handler();
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     doc.transact_mut()
         .apply_update(update("other-root-create-invalid.bin"))
         .unwrap();
@@ -191,7 +191,7 @@ async fn a_write_to_an_undeclared_root_is_refused_once_the_root_exists() {
 #[tokio::test]
 async fn an_update_with_a_missing_predecessor_is_pending_in_an_empty_document() {
     let handler = handler();
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let mut recorder = ChangeRecorder::start(&doc, handler.roots());
     let result = recorder.apply(&doc, update("gap-internal-skip.bin"));
     assert_eq!(result, Err(ApplyError::Pending));
@@ -199,7 +199,7 @@ async fn an_update_with_a_missing_predecessor_is_pending_in_an_empty_document() 
 
 #[tokio::test]
 async fn a_content_any_child_fails_conversion_even_beside_a_valid_sibling() {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     doc.transact_mut()
         .apply_update(update("content-any-before-paragraph-invalid.bin"))
         .unwrap();
@@ -219,7 +219,7 @@ async fn a_content_any_child_fails_conversion_even_beside_a_valid_sibling() {
 #[tokio::test]
 async fn an_edit_in_block_two_validates_only_that_block() {
     let handler = handler();
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     doc.transact_mut()
         .apply_update(update("three-blocks-base.bin"))
         .unwrap();
@@ -277,7 +277,7 @@ async fn the_node_total_is_refused_past_200000_and_a_deletion_is_not() {
     };
     // Each check starts from the base document, so the two edits do not stack.
     let check = |edit: &[u8]| {
-        let doc = Doc::new();
+        let doc = achilles_crdt::new_document();
         doc.transact_mut()
             .apply_update(Update::decode_v1(&base).unwrap())
             .unwrap();
@@ -300,7 +300,7 @@ async fn the_node_total_is_refused_past_200000_and_a_deletion_is_not() {
 #[tokio::test]
 async fn extract_returns_the_plain_text_and_the_blob_ids_of_the_document() {
     let handler = handler();
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     doc.transact_mut()
         .apply_update(update("paragraph-plain.bin"))
         .unwrap();

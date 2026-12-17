@@ -9,7 +9,7 @@ use crate::convert::{ConvertError, MAX_DEPTH, block_at, fragment_to_ynodes};
 
 /// A document whose one top-level block is `levels` blockquotes deep.
 fn nested_blockquotes(levels: usize) -> Doc {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);
     let mut txn = doc.transact_mut();
     let mut parent = fragment.push_back(&mut txn, XmlElementPrelim::empty("blockquote"));
@@ -35,7 +35,7 @@ fn a_block_nested_to_the_depth_bound_converts_and_one_level_more_is_too_deep() {
 
 #[test]
 fn a_shared_type_inside_text_is_unsupported_in_the_converter() {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);
     {
         let mut txn = doc.transact_mut();
@@ -49,7 +49,7 @@ fn a_shared_type_inside_text_is_unsupported_in_the_converter() {
 
 #[test]
 fn a_non_string_value_inside_text_becomes_an_embed_node() {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);
     {
         let mut txn = doc.transact_mut();
@@ -67,7 +67,7 @@ fn a_non_string_value_inside_text_becomes_an_embed_node() {
 
 #[test]
 fn formatted_chunks_keep_each_format_key_and_value() {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);
     {
         let mut txn = doc.transact_mut();
@@ -104,7 +104,7 @@ fn formatted_chunks_keep_each_format_key_and_value() {
 
 #[test]
 fn a_text_with_attributes_is_unsupported_in_the_converter() {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);
     {
         let mut txn = doc.transact_mut();
@@ -118,7 +118,7 @@ fn a_text_with_attributes_is_unsupported_in_the_converter() {
 
 #[test]
 fn an_attribute_that_is_not_a_plain_any_is_unsupported() {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);
     {
         let mut txn = doc.transact_mut();
