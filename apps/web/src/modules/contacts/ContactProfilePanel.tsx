@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Building2, CalendarDays, Copy, Mail, MessageSquare, Phone, Users, X } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -73,6 +73,29 @@ const PersonLink: React.FC<{ id: string; name: string; aside?: string }> = ({ id
   );
 };
 
+/** The control that opened the profile, so closing it hands focus back there (also across person switches). */
+let profileOpener: HTMLElement | null = null;
+
+function useProfileFocus(panel: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    if (!profileOpener && document.activeElement instanceof HTMLElement && !el.contains(document.activeElement)) {
+      profileOpener = document.activeElement === document.body ? null : document.activeElement;
+    }
+    el.focus({ preventScroll: true });
+    return () => {
+      // A different profile may mount right after this one (following Reports to / Leads): keep the opener then.
+      setTimeout(() => {
+        if (document.querySelector('[data-contact-profile]')) return;
+        const back = profileOpener;
+        profileOpener = null;
+        if (back?.isConnected && (document.activeElement === document.body || !document.activeElement)) back.focus({ preventScroll: true });
+      }, 0);
+    };
+  }, [panel]);
+}
+
 interface ContactProfilePanelProps {
   person: ContactPerson;
   onClose: () => void;
@@ -89,6 +112,8 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
   const { data: directory = [] } = useDirectory({ enabled: !isGuest && canAccess('contacts') });
   const actions = usePersonActions(person);
   const [now] = useState(() => new Date());
+  const panelRef = useRef<HTMLElement>(null);
+  useProfileFocus(panelRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -122,7 +147,7 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
   };
 
   return (
-    <aside aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0">
+    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 focus:outline-none">
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border pl-5 pr-3">
         <h2 className="text-[15px] font-semibold text-foreground">Profile</h2>
         <Tooltip content="Close" shortcut="Esc" side="bottom">
@@ -140,7 +165,7 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
       <div className="flex-1 overflow-y-auto px-5 pt-6 pb-8 scroll-fade-y">
         <div className="flex flex-col items-center text-center">
           <PersonAvatar userId={person.id} name={person.name} size="lg" showPresence={canAccess('presence')} className={BIG_AVATAR} />
-          <p className="mt-3 text-lg font-semibold tracking-[-0.01em] text-foreground">{person.name}</p>
+          <p className="mt-3 max-w-full text-lg font-semibold tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">{person.name}</p>
           {person.title && <p className="text-sm text-fg-2">{person.title}</p>}
           {canAccess('presence') && person.status && (
             <div className="mt-2">
@@ -186,7 +211,7 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
                 type="button"
                 aria-label="Copy email"
                 onClick={() => void copyEmail()}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color] duration-150 hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 max-md:opacity-100 transition-[opacity,background-color] duration-150 hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 <Copy className="h-3.5 w-3.5" />
               </button>
