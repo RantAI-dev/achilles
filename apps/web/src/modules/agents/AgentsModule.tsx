@@ -34,11 +34,11 @@ import {
   canViewAgent,
   canViewAsset,
   canViewProject,
-  canViewSpace,
   getAllowedAgentVisibilities,
   isOrgAdmin,
   isTeamLead,
 } from '../../lib/permissions';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { CopilotCard } from './CopilotCard';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
@@ -193,10 +193,10 @@ export const AgentsModule: React.FC = () => {
     [activeAgentId, viewableAgents]
   );
 
-  const viewableSpaces = useMemo(
-    () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
-    [spaces, currentUser, teams]
-  );
+  // Spaces come from the server list (only Spaces this person may see); this module is
+  // mounted only while Agents is on screen.
+  const spacesQuery = useWorkspaceSpaces();
+  const viewableSpaces = spacesQuery.data ?? [];
 
   const viewableProjects = useMemo(
     () =>
@@ -353,10 +353,10 @@ export const AgentsModule: React.FC = () => {
   }, [visibleAuditLogs, auditOutcomeFilter, auditSearch, getUserById]);
 
   const getAgentScopeSummary = (agent: AgentDefinition) => {
+    // Bound Spaces the server does not list for this person are left out silently.
     const boundSpaces = agent.knowledgeSpaceIds
-      .map((sid) => spaces.find((s) => s.id === sid))
-      .filter((s): s is NonNullable<typeof s> => Boolean(s))
-      .filter((s) => canViewSpace(currentUser, s, teams));
+      .map((sid) => viewableSpaces.find((s) => s.id === sid))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
     const boundProjs = agent.knowledgeProjectIds
       .map((pid) => projects.find((p) => p.id === pid))
       .filter((p): p is NonNullable<typeof p> => Boolean(p))

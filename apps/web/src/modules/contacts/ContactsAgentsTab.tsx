@@ -4,7 +4,8 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { AgentDefinition, AgentVisibility } from '../../types/achilles';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
-import { canManageAgent, canViewProject, canViewSpace } from '../../lib/permissions';
+import { canManageAgent, canViewProject } from '../../lib/permissions';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 
 const AGENT_VISIBILITY_LABEL: Record<AgentVisibility, string> = {
   organization: 'Organization',
@@ -26,8 +27,11 @@ export const ContactsAgentsTab: React.FC<ContactsAgentsTabProps> = ({
   isGuest,
   guestCollaboratorIds,
 }) => {
-  const { currentUser, teams, projects, spaces, getUserById, openAgent } =
-    useAchilles();
+  const { currentUser, teams, projects, getUserById, openAgent } = useAchilles();
+  // Bound Spaces are matched against the server list (only Spaces this person may
+  // see); ids the server does not list are left out silently.
+  const spacesQuery = useWorkspaceSpaces();
+  const serverSpaces = spacesQuery.data ?? [];
 
   return (
     <div className="rounded-lg border border-border bg-card overflow-hidden">
@@ -61,9 +65,8 @@ export const ContactsAgentsTab: React.FC<ContactsAgentsTabProps> = ({
                 ) ?? null
               : null;
             const boundSpaces = agent.knowledgeSpaceIds
-              .map((sid) => spaces.find((s) => s.id === sid))
-              .filter((s): s is NonNullable<typeof s> => Boolean(s))
-              .filter((s) => canViewSpace(currentUser, s, teams));
+              .map((sid) => serverSpaces.find((s) => s.id === sid))
+              .filter((s): s is NonNullable<typeof s> => Boolean(s));
             const boundProjects = agent.knowledgeProjectIds
               .map((pid) => projects.find((p) => p.id === pid))
               .filter((p): p is NonNullable<typeof p> => Boolean(p))

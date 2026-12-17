@@ -11,11 +11,11 @@ import type {
 } from '../../types/achilles';
 import {
   canViewProject,
-  canViewSpace,
   getAllowedAgentVisibilities,
   isOrgAdmin,
   isTeamLead,
 } from '../../lib/permissions';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
@@ -40,7 +40,6 @@ export const AgentDialog: React.FC = () => {
     setAgentDialogOpen,
     currentUser,
     teams,
-    spaces,
     projects,
     createAgent,
   } = useAchilles();
@@ -51,10 +50,10 @@ export const AgentDialog: React.FC = () => {
     [currentUser, teams]
   );
 
-  const viewableSpaces = useMemo(
-    () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
-    [spaces, currentUser, teams]
-  );
+  // Knowledge Spaces come from the server list: it holds only Spaces this person may
+  // see, and only while the dialog is open.
+  const spacesQuery = useWorkspaceSpaces({ enabled: agentDialogOpen });
+  const viewableSpaces = useMemo(() => spacesQuery.data ?? [], [spacesQuery.data]);
 
   const viewableProjects = useMemo(
     () =>
