@@ -62,7 +62,7 @@ describe('New Space visibility', () => {
     mountAs(ALEX_ID, recorded, rewrite);
 
     await screen.findByRole('heading', { level: 1 });
-    expect(screen.queryByRole('button', { name: 'New Space' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New Space' }) === null).toBe(true);
 
     gate.resolve(null);
     await waitForRequest(recorded, settingsRequest);
@@ -74,7 +74,7 @@ describe('New Space visibility', () => {
     mountAs(DAVID_ID, recorded);
     await waitForRequest(recorded, settingsRequest);
     await screen.findByRole('heading', { level: 1 });
-    expect(screen.queryByRole('button', { name: 'New Space' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New Space' }) === null).toBe(true);
   });
 });
 
@@ -92,7 +92,7 @@ describe('Create Space', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create Space' }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Council Room' })).toBeTruthy();
-    expect(screen.queryByText('This Space is not available')).toBeNull();
+    expect(screen.queryByText('This Space is not available') === null).toBe(true);
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/spaces');
     expect(post.body).toMatchObject({
       name: 'Council Room',
@@ -117,7 +117,7 @@ describe('Create Space', () => {
     const alert = await within(dialog).findByRole('alert');
     expect(alert.textContent).toContain('non-guest');
     expect(within(dialog).getByLabelText('Space Name')).toHaveProperty('value', 'Guest Invite');
-    expect(screen.queryByRole('heading', { level: 1, name: 'Guest Invite' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Guest Invite' }) === null).toBe(true);
   });
 
   it('cannot be closed while the create runs', async () => {
@@ -142,7 +142,7 @@ describe('Create Space', () => {
     expect(screen.getByRole('dialog', { name: 'Create Space' })).toBeTruthy();
 
     gate.resolve(null);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create Space' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create Space' }) === null).toBe(true));
     expect(await screen.findByRole('heading', { level: 1, name: 'Slow Space' })).toBeTruthy();
   });
 
@@ -153,8 +153,8 @@ describe('Create Space', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Create Space' });
     await userEvent.click(within(dialog).getByRole('combobox', { name: /owner team/i }));
     expect(await screen.findByRole('option', { name: /Engineering/ })).toBeTruthy();
-    expect(screen.queryByRole('option', { name: /Finance & Ops/ })).toBeNull();
-    expect(screen.queryByRole('option', { name: /Product & Design/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Finance & Ops/ }) === null).toBe(true);
+    expect(screen.queryByRole('option', { name: /Product & Design/ }) === null).toBe(true);
   });
 
   it('an owner is offered every team', async () => {
@@ -184,7 +184,7 @@ describe('Space settings button and save', () => {
       recorded,
       (r) => r.method === 'GET' && r.path.includes(`view=space`) && r.path.includes(ENGINEERING_SPACE_ID)
     );
-    expect(screen.queryByRole('button', { name: 'Space settings' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Space settings' }) === null).toBe(true);
   });
 
   it('sends only the changed fields, and nothing when nothing changed', async () => {
@@ -206,7 +206,7 @@ describe('Space settings button and save', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
     const again = await screen.findByRole('dialog', { name: 'Space Settings' });
     await userEvent.click(within(again).getByRole('button', { name: 'Save Changes' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Space Settings' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Space Settings' }) === null).toBe(true));
     expect(recorded.filter(patchRequest)).toHaveLength(1);
   });
 });
@@ -221,6 +221,12 @@ describe('leaving a private Space', () => {
     });
     expect(created.status).toBe(201);
     const council = (await created.json()) as { id: string };
+    // The creator manages a new private Space too; without this Jordan is not the last one.
+    const left = await demoRuntime!.fetch(
+      `/v1/workspace/spaces/${council.id}/members/${ALEX_ID}`,
+      { method: 'DELETE' }
+    );
+    expect(left.status).toBe(204);
 
     const recorded: RecordedRequest[] = [];
     mountAs(JORDAN_ID, recorded);
@@ -242,9 +248,9 @@ describe('leaving a private Space', () => {
     expect(within(dialog).getByText(/removes every member/)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Space Settings' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Space Settings' }) === null).toBe(true));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Space settings' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Space settings' }) === null).toBe(true)
     );
     expect(await screen.findByRole('heading', { level: 1, name: 'Jordan Council' })).toBeTruthy();
     const patch = await waitForRequest(recorded, patchRequest);

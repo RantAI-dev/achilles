@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Globe, Layers, Lock, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import type { SpaceResponse } from '../../api/clients/workspace';
@@ -96,8 +96,12 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   const [topError, setTopError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<CreateField, string>>>({});
 
+  // Only opening resets the form: a later read of the teams must not wipe what is being typed.
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (open) {
+    const opens = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (opens) {
       setName('');
       setDescription('');
       setVisibility(resolvedDefaultVisibility);
