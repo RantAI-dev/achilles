@@ -15,7 +15,8 @@ use crate::error::WorkspaceError;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentAccessInfo {
     pub kind: AssetKind,
-    /// The caller's highest role on the asset; an owner counts as an editor.
+    /// The caller's highest role on the asset, as the permission service sees it: an
+    /// owner in a Space is not an editor unless the Space makes them one.
     pub role: AssetRole,
     /// The caller's own display name, shown to the other members in awareness.
     pub display_name: String,
@@ -40,9 +41,9 @@ impl WorkspaceService {
         if row.trashed_at.is_some() {
             return Ok(None);
         }
-        let role = if row.owner_id == caller.user_id
-            || self.check_asset(caller, asset_id, "editor").await?
-        {
+        // No owner shortcut: in a Space the owner holds commenter and viewer, and
+        // editing comes from the Space; in My Drive the owner holds editor tuples.
+        let role = if self.check_asset(caller, asset_id, "editor").await? {
             Some(AssetRole::Editor)
         } else if self.check_asset(caller, asset_id, "commenter").await? {
             Some(AssetRole::Commenter)

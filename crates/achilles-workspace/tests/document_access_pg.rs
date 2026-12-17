@@ -17,7 +17,8 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::assets::grants::AssetRole;
 use achilles_workspace::assets::sharing::{CreateGrant, GrantTarget};
-use achilles_workspace::{WorkspaceCaller, WorkspaceHooks, WorkspaceService};
+use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility, UpdateSpace};
+use achilles_workspace::{WorkspaceCaller, WorkspaceError, WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -264,6 +265,94 @@ async fn document_access_is_none_for_no_grant_other_org_trashed_and_missing() {
             .unwrap(),
         None,
         "a trashed asset"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn space_owner_is_not_an_editor_once_the_space_default_access_is_view() {
+    let env = Env::new().await;
+    let owner = env.person(env.org, OrgRole::Owner, "Space Owner").await;
+    let owner_caller = env.caller(env.org, &owner);
+    let space = env
+        .ws
+        .create_space(
+            &owner_caller,
+            CreateSpace {
+                name: "Company Space".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: Some(DefaultAccess::Edit),
+                team_id: None,
+                icon: None,
+                manager_ids: Vec::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let member = env.person(env.org, OrgRole::Member, "Space Member").await;
+    let member_caller = env.caller(env.org, &member);
+    let view = env
+        .ws
+        .create_asset(
+            &member_caller,
+            achilles_workspace::assets::CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "In Space".to_owned(),
+                space_id: Some(space.id),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        env.ws
+            .document_access(&member_caller, view.id)
+            .await
+            .unwrap()
+            .expect("the member views their Space asset")
+            .role,
+        AssetRole::Editor,
+        "while the Space default access is Edit, the member edits through the Space"
+    );
+
+    env.ws
+        .update_space(
+            &owner_caller,
+            space.id,
+            UpdateSpace {
+                default_access: Some(DefaultAccess::View),
+                ..UpdateSpace::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let access = env
+        .ws
+        .document_access(&member_caller, view.id)
+        .await
+        .unwrap()
+        .expect("the member still views their Space asset");
+    assert_ne!(
+        access.role,
+        AssetRole::Editor,
+        "owning the asset does not make the member an editor in a View Space"
+    );
+    assert!(
+        matches!(access.role, AssetRole::Commenter | AssetRole::Viewer),
+        "the permission service gives the owner commenter or viewer, got {:?}",
+        access.role
+    );
+    assert!(
+        matches!(
+            env.ws
+                .rename_asset(&member_caller, view.id, "Renamed".to_owned())
+                .await,
+            Err(WorkspaceError::PermissionDenied)
+        ),
+        "the member cannot rename what the Space no longer lets them edit"
     );
     env.finish().await;
 }
