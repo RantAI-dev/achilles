@@ -755,3 +755,40 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     );
     assert!(resolve_update(&doc, &index, &wire(&resent)).is_ok());
 }
+
+#[test]
+fn a_parent_sub_key_longer_than_the_cap_is_refused_and_one_at_the_cap_passes() {
+    let at_cap = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("paragraph".into()),
+                "default",
+            )),
+            RawBlock::item(
+                BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(1)]))
+                    .with_parent_sub(&"k".repeat(1_024)),
+            ),
+        ],
+    );
+    let doc = Doc::new();
+    assert!(resolve_update(&doc, &PlaceIndex::empty(), &wire(&at_cap)).is_ok());
+    let mut over_spec = BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(1)]));
+    over_spec.parent_sub = Some("k".repeat(1_025));
+    let over_cap = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("paragraph".into()),
+                "default",
+            )),
+            RawBlock::item(over_spec),
+        ],
+    );
+    assert_eq!(
+        resolve_update(&doc, &PlaceIndex::empty(), &wire(&over_cap)).err(),
+        Some(HandlerViolation::Structural)
+    );
+}
