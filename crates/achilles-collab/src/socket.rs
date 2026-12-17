@@ -62,7 +62,7 @@ pub async fn run_document_socket<T: DocTransport>(
     match handshake(&mut transport, &ctx, &mut admission).await {
         Ok(joined) => ready::serve(&mut transport, joined).await,
         Err(close) => {
-            outbox.close(close);
+            outbox.close_dropping_queued(close);
             ready::flush(&mut transport, &outbox).await;
         }
     }
