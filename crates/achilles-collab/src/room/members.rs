@@ -257,10 +257,11 @@ impl Room {
     }
 
     /// Closes each member in `conns` with `close` and removes it. A member whose close is a 4400 is a
-    /// strike against its user (plan item 20).
+    /// strike against its user (plan item 20). A member closed only because a leave announcement
+    /// overflowed its queue is a bystander: it gets 1013, and no strike.
     pub(crate) fn close_conns(&mut self, conns: Vec<Uuid>, close: Close) {
-        let mut queue = conns;
-        while let Some(conn) = queue.pop() {
+        let mut queue: Vec<(Uuid, Close)> = conns.into_iter().map(|conn| (conn, close)).collect();
+        while let Some((conn, close)) = queue.pop() {
             let Some(member) = self.members.get(&conn) else {
                 continue;
             };
@@ -269,7 +270,11 @@ impl Room {
             if close.code == CLOSE_INVALID_FRAME {
                 self.record_strike(user);
             }
-            queue.extend(self.leave(conn));
+            queue.extend(
+                self.leave(conn)
+                    .into_iter()
+                    .map(|conn| (conn, Close::plain(CLOSE_TRY_AGAIN_LATER))),
+            );
         }
     }
 
