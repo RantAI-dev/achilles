@@ -1,0 +1,588 @@
+#![cfg(feature = "pg-tests")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+//! W4-2c slice C acceptance at the PostgreSQL level, for what HTTP tests cannot show:
+//! twenty concurrent attaches of one blob, attach and duplicate racing the reservation
+//! prune for many rounds, two concurrent thumbnail replaces, the thumbnail compensating
+//! transaction, and the duplicate hook lookup order. Needs `--features pg-tests` and
+//! `TEST_DATABASE_URL` (see `scripts/check.sh --part contract`).
+
+#[path = "../../achilles-perm/tests/support/pg.rs"]
+mod pg;
+
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_auth::OrgRole;
+use achilles_perm::{PermissionService, PgPermissionService};
+use achilles_workspace::WorkspaceError;
+use achilles_workspace::assets::CreateAssetInput;
+use achilles_workspace::caller::WorkspaceCaller;
+use achilles_workspace::files::DriveDuplicateHook;
+use achilles_workspace::hooks::AssetCreateRefusal;
+use achilles_workspace::storage::{
+    Contributors, PgUploadReservationReleaser, QuotaAssetCreateGuard, prune_expired_committed,
+    reconcile_org,
+};
+use achilles_workspace::{WorkspaceHooks, WorkspaceService};
+use pg::TestDb;
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use uuid::Uuid;
+
+/// A pool wide enough that twenty transactions holding the org row lock never starve the
+/// permission reads `load_view` makes on other pool connections.
+async fn wide_pool(db: &TestDb) -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let options = PgConnectOptions::from_str(&url)
+        .unwrap()
+        .database(db.db_name());
+    PgPoolOptions::new()
+        .max_connections(32)
+        .connect_with(options)
+        .await
+        .unwrap()
+}
+
+fn service(pool: PgPool, quota_bytes: u64, drive_duplicate: bool) -> WorkspaceService {
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    let mut builder = WorkspaceHooks::builder()
+        .with_storage_quota_bytes(quota_bytes)
+        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser));
+    if drive_duplicate {
+        builder = builder.with_duplicate_hook(Arc::new(DriveDuplicateHook));
+    }
+    let hooks = builder.build().unwrap();
+    WorkspaceService::new(pool, perm, hooks)
+}
+
+async fn org(pool: &PgPool) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Files Org')")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn member(pool: &PgPool, org: Uuid) -> Uuid {
+    let user = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO users (id, display_name, password_hash, status) \
+         VALUES ($1, 'Files Member', 'test-hash', 'active')",
+    )
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, 'member')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    user
+}
+
+fn caller(user: Uuid, org: Uuid) -> WorkspaceCaller {
+    WorkspaceCaller {
+        user_id: user,
+        org_id: org,
+        role: OrgRole::Member,
+        request_id: None,
+    }
+}
+
+/// A `ready` blob of `size` bytes uploaded by `by`.
+async fn ready_blob(
+    pool: &PgPool,
+    org: Uuid,
+    by: Uuid,
+    size: i64,
+    content_type: &str,
+    detected_type: Option<&str>,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO blobs \
+         (id, org_id, sha256, size, content_type, filename, uploaded_by, status, storage_key, \
+          detected_type, expires_at, uploaded_at) \
+         VALUES ($1, $2, $3, $4, $5, 'file.bin', $6, 'ready', $7, $8, \
+          now() + interval '1 hour', now())",
+    )
+    .bind(id)
+    .bind(org)
+    .bind(vec![0_u8; 32])
+    .bind(size)
+    .bind(content_type)
+    .bind(by)
+    .bind(format!("blobs/{org}/{id}"))
+    .bind(detected_type)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Writes a reservation of `blob` expiring `expires_in_secs` from now, adding its size to
+/// `reserved_bytes` as the quota guard would.
+async fn reservation(pool: &PgPool, org: Uuid, blob: Uuid, size: i64, expires_in_secs: f64) {
+    sqlx::query(
+        "INSERT INTO workspace_upload_reservations (org_id, blob_id, size_bytes, expires_at) \
+         VALUES ($1, $2, $3, now() + $4 * interval '1 second')",
+    )
+    .bind(org)
+    .bind(blob)
+    .bind(size)
+    .bind(expires_in_secs)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_org_storage (org_id, reserved_bytes) VALUES ($1, $2) \
+         ON CONFLICT (org_id) DO UPDATE \
+         SET reserved_bytes = workspace_org_storage.reserved_bytes + EXCLUDED.reserved_bytes",
+    )
+    .bind(org)
+    .bind(size)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn ledger(pool: &PgPool, org: Uuid) -> (i64, i64, i64) {
+    let row: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT active_blob_bytes, trashed_blob_bytes, reserved_bytes \
+         FROM workspace_org_storage WHERE org_id = $1",
+    )
+    .bind(org)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    row.unwrap_or((0, 0, 0))
+}
+
+async fn refs(pool: &PgPool, org: Uuid, blob: Uuid) -> Option<(i64, i32, i32)> {
+    sqlx::query_as(
+        "SELECT size_bytes, live_ref_count, trashed_ref_count FROM workspace_blob_refs \
+         WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org)
+    .bind(blob)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+async fn reservation_size(pool: &PgPool, org: Uuid, blob: Uuid) -> Option<i64> {
+    sqlx::query_scalar(
+        "SELECT size_bytes FROM workspace_upload_reservations \
+         WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org)
+    .bind(blob)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+async fn reclaim_count(pool: &PgPool, org: Uuid, blob: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2",
+    )
+    .bind(org)
+    .bind(blob.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn count(pool: &PgPool, sql: &str, org: Uuid) -> i64 {
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.to_owned()))
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn join<T>(handle: tokio::task::JoinHandle<T>) -> T {
+    match handle.await {
+        Ok(value) => value,
+        Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+        Err(err) => panic!("task did not finish: {err}"),
+    }
+}
+
+#[tokio::test]
+async fn twenty_concurrent_attaches_of_one_blob_exactly_one_wins() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+    let blob = ready_blob(&pool, org, user, 100, "text/plain", None).await;
+    reservation(&pool, org, blob, 100, 3600.0).await;
+
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        handles.push(tokio::spawn(async move {
+            svc.attach_file(&who, blob, None, None).await
+        }));
+    }
+    let mut wins = 0;
+    let mut conflicts = 0;
+    for handle in handles {
+        match join(handle).await {
+            Ok(_) => wins += 1,
+            Err(WorkspaceError::Conflict(_)) => conflicts += 1,
+            Err(other) => panic!("unexpected attach outcome: {other:?}"),
+        }
+    }
+    assert_eq!(wins, 1, "exactly one attach succeeds");
+    assert_eq!(conflicts, 19, "the other nineteen are 409 conflict");
+    assert_eq!(refs(&pool, org, blob).await, Some((100, 1, 0)));
+    assert_eq!(ledger(&pool, org).await, (100, 0, 0));
+    assert_eq!(reservation_size(&pool, org, blob).await, None);
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_file_versions WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org)
+    .bind(blob)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(versions, 1);
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn attach_and_duplicate_against_prune_never_deadlock_or_drift() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+
+    let mut previous_asset: Option<Uuid> = None;
+    for round in 0..20_i64 {
+        let size = 50 + round;
+        let blob = ready_blob(&pool, org, user, size, "text/plain", None).await;
+        reservation(&pool, org, blob, size, 3600.0).await;
+        // An expired reservation the prune frees each round, beside the live one.
+        let stale = ready_blob(&pool, org, user, 10, "text/plain", None).await;
+        reservation(&pool, org, stale, 10, -60.0).await;
+
+        let attach = {
+            let svc = svc.clone();
+            let who = caller(user, org);
+            tokio::spawn(async move { svc.attach_file(&who, blob, None, None).await })
+        };
+        let prune_pool = pool.clone();
+        let prune = tokio::spawn(async move {
+            for _ in 0..10 {
+                prune_expired_committed(&prune_pool, org).await.unwrap();
+            }
+        });
+        let duplicate = previous_asset.map(|source_id| {
+            let svc = svc.clone();
+            let who = caller(user, org);
+            tokio::spawn(async move { svc.duplicate_asset(&who, source_id, None).await })
+        });
+
+        let attached = tokio::time::timeout(Duration::from_secs(60), join(attach))
+            .await
+            .unwrap_or_else(|_| panic!("attach deadlocked in round {round}"))
+            .unwrap_or_else(|err| panic!("attach failed in round {round}: {err:?}"));
+        previous_asset = Some(attached.id);
+        tokio::time::timeout(Duration::from_secs(60), join(prune))
+            .await
+            .unwrap_or_else(|_| panic!("prune deadlocked in round {round}"));
+        if let Some(handle) = duplicate {
+            tokio::time::timeout(Duration::from_secs(60), join(handle))
+                .await
+                .unwrap_or_else(|_| panic!("duplicate deadlocked in round {round}"))
+                .unwrap_or_else(|err| panic!("duplicate failed in round {round}: {err:?}"));
+        }
+
+        let outcome = reconcile_org(&pool, org).await.unwrap();
+        assert!(
+            !outcome.has_drift(),
+            "ledger drifted in round {round}: {outcome:?}"
+        );
+    }
+    pool.close().await;
+    db.finish().await;
+}
+
+/// An image file asset attached by `user`, with its current version id.
+async fn image_asset(pool: &PgPool, svc: &WorkspaceService, org: Uuid, user: Uuid) -> (Uuid, Uuid) {
+    let main = ready_blob(pool, org, user, 200, "image/jpeg", Some("image/jpeg")).await;
+    reservation(pool, org, main, 200, 3600.0).await;
+    let view = svc
+        .attach_file(&caller(user, org), main, None, None)
+        .await
+        .unwrap();
+    let version_id = view.current_version.unwrap().id;
+    (view.id, version_id)
+}
+
+#[tokio::test]
+async fn thumbnail_replaced_by_two_callers_at_once_leaves_one_current() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    assert_eq!(prep.version_id, version_id);
+
+    let thumb_a = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb_a, 30, 3600.0).await;
+    let thumb_b = ready_blob(&pool, org, user, 40, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb_b, 40, 3600.0).await;
+
+    let first = {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        tokio::spawn(async move {
+            svc.commit_thumbnail(&who, asset_id, version_id, thumb_a)
+                .await
+        })
+    };
+    let second = {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        tokio::spawn(async move {
+            svc.commit_thumbnail(&who, asset_id, version_id, thumb_b)
+                .await
+        })
+    };
+    join(first).await.expect("first thumbnail commit");
+    join(second).await.expect("second thumbnail commit");
+
+    let current: Option<Uuid> = sqlx::query_scalar(
+        "SELECT thumbnail_blob_id FROM workspace_file_versions \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let current = current.expect("one current thumbnail");
+    let (loser, loser_size) = if current == thumb_a {
+        (thumb_b, 40)
+    } else {
+        assert_eq!(current, thumb_b);
+        (thumb_a, 30)
+    };
+    let winner_size = if current == thumb_a { 30 } else { 40 };
+    assert_eq!(
+        refs(&pool, org, current).await,
+        Some((winner_size, 1, 0)),
+        "the current thumbnail keeps its refs row"
+    );
+    assert_eq!(
+        refs(&pool, org, loser).await,
+        None,
+        "the loser's refs row is gone"
+    );
+    assert_eq!(reclaim_count(&pool, org, loser).await, 1);
+    assert_eq!(reclaim_count(&pool, org, current).await, 0);
+    assert_eq!(reservation_size(&pool, org, thumb_a).await, None);
+    assert_eq!(reservation_size(&pool, org, thumb_b).await, None);
+    assert_eq!(ledger(&pool, org).await, (200 + winner_size, 0, 0));
+    let _ = loser_size;
+    let outcome = reconcile_org(&pool, org).await.unwrap();
+    assert!(
+        !outcome.has_drift(),
+        "drift after thumbnail race: {outcome:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn thumbnail_commit_compensates_when_the_asset_changes() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+
+    // The uploaded thumbnail: a ready blob holding a reservation, as the route leaves it.
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+    assert_eq!(ledger(&pool, org).await, (200, 0, 30));
+
+    // The asset changes between the upload and the commit: it goes to Trash.
+    sqlx::query("UPDATE workspace_assets SET trashed_at = now() WHERE org_id = $1 AND id = $2")
+        .bind(org)
+        .bind(asset_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let result = svc
+        .commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await;
+    match &result {
+        Err(WorkspaceError::Conflict(_)) => {}
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    // The compensating transaction ran inside commit_thumbnail.
+    assert_eq!(reservation_size(&pool, org, thumb).await, None);
+    assert_eq!(ledger(&pool, org).await.2, 0, "reserved_bytes is released");
+    assert_eq!(reclaim_count(&pool, org, thumb).await, 1);
+    assert_eq!(refs(&pool, org, thumb).await, None);
+    let thumbnail_on_version: Option<Uuid> = sqlx::query_scalar(
+        "SELECT thumbnail_blob_id FROM workspace_file_versions \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(thumbnail_on_version, None);
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn missing_duplicate_hook_rolls_back_and_quota_refusal_wins() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let who = caller(user, org);
+
+    // No duplicate hook for Docs and no quota guard: the copy is created, the missing hook
+    // answers conflict, and the rollback leaves no asset, tuple or audit row behind.
+    let plain = {
+        let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+        WorkspaceService::new(pool.clone(), perm, WorkspaceHooks::default())
+    };
+    let doc = plain
+        .create_asset(
+            &who,
+            CreateAssetInput {
+                kind: achilles_core::asset_kind::AssetKind::Doc,
+                title: "Plan".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let assets_before = count(
+        &pool,
+        "SELECT count(*) FROM workspace_assets WHERE org_id = $1",
+        org,
+    )
+    .await;
+    let tuples_before = count(
+        &pool,
+        "SELECT count(*) FROM permission_tuples WHERE org_id = $1",
+        org,
+    )
+    .await;
+    let audits_before = count(
+        &pool,
+        "SELECT count(*) FROM audit_logs WHERE org_id = $1",
+        org,
+    )
+    .await;
+    let duplicated = plain.duplicate_asset(&who, doc.id, None).await;
+    assert!(
+        matches!(duplicated, Err(WorkspaceError::Conflict(_))),
+        "missing hook answers conflict: {duplicated:?}"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM workspace_assets WHERE org_id = $1",
+            org
+        )
+        .await,
+        assets_before
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM permission_tuples WHERE org_id = $1",
+            org
+        )
+        .await,
+        tuples_before
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM audit_logs WHERE org_id = $1",
+            org
+        )
+        .await,
+        audits_before
+    );
+
+    // In a full org the same missing-hook duplicate answers the storage limit instead,
+    // because create_asset (and its quota guard) runs before the hook lookup.
+    let contributors: Contributors = Arc::from(Vec::new());
+    let guarded = {
+        let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+        let hooks = WorkspaceHooks::builder()
+            .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(1_000, contributors)))
+            .with_storage_quota_bytes(1_000)
+            .build()
+            .unwrap();
+        WorkspaceService::new(pool.clone(), perm, hooks)
+    };
+    sqlx::query(
+        "INSERT INTO workspace_org_storage (org_id, active_blob_bytes) VALUES ($1, 1000) \
+         ON CONFLICT (org_id) DO UPDATE SET active_blob_bytes = EXCLUDED.active_blob_bytes",
+    )
+    .bind(org)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = guarded.duplicate_asset(&who, doc.id, None).await;
+    assert!(
+        matches!(
+            refused,
+            Err(WorkspaceError::CreateRefused(
+                AssetCreateRefusal::StorageLimitReached
+            ))
+        ),
+        "a full org answers the storage limit: {refused:?}"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM workspace_assets WHERE org_id = $1",
+            org
+        )
+        .await,
+        assets_before
+    );
+    pool.close().await;
+    db.finish().await;
+}
