@@ -176,6 +176,7 @@
 ^crates/achilles-crdt/tests/support/encoder\.rs$
 ^crates/achilles-docs/tests/(acceptance|blobs_pg|honest|hostile)\.rs$
 ^crates/achilles-docs/tests/fixtures/
+^crates/achilles-collab/tests/
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
