@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssetResponse } from '../../../../api/clients/workspace';
+import { ApiError } from '../../../../api/errors';
 import type { WorkspaceAssetContent } from '../../../../types/workspaceAssetContent';
-import { assetRights, toEditorAsset } from '../editorAsset';
+import { assetRights, isMissingOnServer, toEditorAsset } from '../editorAsset';
 
 const OWNER_ID = '94bcde57-5863-5a56-8dac-48bc39c90cef';
 const SPACE_ID = '00637132-63b1-519f-89a2-5521e22275b6';
@@ -117,5 +118,20 @@ describe('toEditorAsset', () => {
 
   test('a kind without an editor is not opened', () => {
     expect(toEditorAsset(serverAsset({ kind: 'file' }), {})).toBeNull();
+  });
+});
+
+describe('isMissingOnServer', () => {
+  test('a 404, or a 400 for an id that is not a UUID, means the server holds no such file', () => {
+    expect(isMissingOnServer(new ApiError({ status: 404, code: 'not_found', message: 'Not found.' }))).toBe(true);
+    expect(
+      isMissingOnServer(new ApiError({ status: 400, code: 'invalid_request', message: 'Use a valid UUID.' }))
+    ).toBe(true);
+  });
+
+  test('other failures and other errors are not a missing file', () => {
+    expect(isMissingOnServer(new ApiError({ status: 500, code: 'internal', message: 'Failed.' }))).toBe(false);
+    expect(isMissingOnServer(new Error('The network is down.'))).toBe(false);
+    expect(isMissingOnServer(null)).toBe(false);
   });
 });

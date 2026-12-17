@@ -1,6 +1,15 @@
 import type { AssetAccessResponse, AssetResponse } from '../../../api/clients/workspace';
+import { isApiError } from '../../../api/errors';
 import type { WorkspaceAsset, WorkspaceAssetType } from '../../../types/achilles';
 import type { WorkspaceAssetContent } from '../../../types/workspaceAssetContent';
+
+/**
+ * Whether the server holds no file under the id: a 404 for a file the viewer cannot see, or a 400 for
+ * an id that is not a UUID, which the Drive gives the files it makes in this session.
+ */
+export function isMissingOnServer(error: unknown): boolean {
+  return isApiError(error) && (error.status === 404 || error.status === 400);
+}
 
 /** What the viewer may do with one open file, as the server's `access` says. */
 export interface AssetRights {

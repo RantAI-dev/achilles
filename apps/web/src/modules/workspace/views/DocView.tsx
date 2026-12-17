@@ -11,15 +11,16 @@ import {
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canEditAsset, canViewAsset } from '../../../lib/permissions';
+import { canViewAsset } from '../../../lib/permissions';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 
-export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
+export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canComment: boolean }> = ({
   asset,
-  canEdit: canEditProp,
+  canEdit,
+  canComment,
 }) => {
   const {
     currentUser,
@@ -34,17 +35,6 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = (
     sendCopilotPrompt,
     showToast,
   } = useAchilles();
-
-  const canEdit = canEditProp ?? canEditAsset(currentUser, asset, spaces, teams);
-  const isGuestCommenter = asset.guests.some(
-    (g) =>
-      g.email.toLowerCase() === currentUser.email.toLowerCase() &&
-      (g.role === 'Commenter' || g.role === 'Editor')
-  );
-  const canComment =
-    canEdit ||
-    isGuestCommenter ||
-    (currentUser.orgRole !== 'guest' && canViewAsset(currentUser, asset, spaces, teams));
 
   const [suggestionMode, setSuggestionMode] = useState(true);
   const [suggestionState, setSuggestionState] = useState<'pending' | 'accepted' | 'rejected'>('pending');

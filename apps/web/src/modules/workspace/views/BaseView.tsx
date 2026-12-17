@@ -28,7 +28,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canEditAsset, canShareAsset } from '../../../lib/permissions';
 import type {
   BaseAccount,
   BaseMilestone,
@@ -80,15 +79,13 @@ function milestoneStatusClass(status: BaseMilestone['status']): string {
   return 'border-border bg-muted/60 text-muted-foreground';
 }
 
-export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
-  asset,
-  canEdit,
-}) => {
+export const BaseView: React.FC<{
+  asset: WorkspaceAsset;
+  canEdit: boolean;
+  canShare: boolean;
+  onToggleStar: () => void;
+}> = ({ asset, canEdit, canShare, onToggleStar }) => {
   const {
-    currentUser,
-    spaces,
-    teams,
-    toggleStarAsset,
     setShareModalAssetId,
     baseRecords,
     baseAccounts,
@@ -111,7 +108,6 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
     getUserById,
   } = useAchilles();
 
-  const resolvedCanEdit = canEdit ?? canEditAsset(currentUser, asset, spaces, teams);
   const view = activeBaseViewMode;
   const setView = setActiveBaseViewMode;
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -213,7 +209,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
           <h1 className="text-[15px] font-semibold leading-tight tracking-[-0.015em] text-foreground truncate">
             {asset.title}
           </h1>
-          {!resolvedCanEdit && (
+          {!canEdit && (
             <span className="rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
               Read-only
             </span>
@@ -377,7 +373,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
 
           <span aria-hidden="true" className="h-5 w-px bg-border shrink-0 hidden sm:block" />
 
-          {view === 'board' && resolvedCanEdit && (
+          {view === 'board' && canEdit && (
             <Button
               variant="outline"
               size="md"
@@ -400,7 +396,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
             <Menu.Portal>
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
                 <Menu.Popup className="w-56 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0">
-                  {resolvedCanEdit && (
+                  {canEdit && (
                     <>
                       <Menu.Item
                         disabled={unfilledCount === 0}
@@ -454,7 +450,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                   >
                     <span className="inline-flex items-center gap-2">
                       <Layers className="h-3.5 w-3.5 text-primary" />
-                      <span>{resolvedCanEdit ? 'Build App' : 'View Apps'}</span>
+                      <span>{canEdit ? 'Build App' : 'View Apps'}</span>
                     </span>
                     {apps.length > 0 && (
                       <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
@@ -471,7 +467,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
             <Button
               variant="outline"
               size="icon"
-              onClick={() => toggleStarAsset(asset.id)}
+              onClick={onToggleStar}
               aria-label={asset.starred ? 'Unstar Base' : 'Star Base'}
             >
               <Star
@@ -482,7 +478,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
             </Button>
           </Tooltip>
 
-          {canShareAsset(currentUser, asset, spaces, teams) && (
+          {canShare && (
             <Button
               variant="default"
               size="md"
@@ -497,7 +493,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
       </div>
 
       {/* Inline Add Bar — Board View */}
-      {addingItem && view === 'board' && resolvedCanEdit && (
+      {addingItem && view === 'board' && canEdit && (
         <form
           onSubmit={handleAddRow}
           className="px-6 py-2.5 border-b border-border bg-muted/30 flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0"
@@ -545,14 +541,14 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
 
       {/* View Content */}
       {view === 'apps' ? (
-        <BaseAppStudio asset={asset} canEdit={resolvedCanEdit} />
+        <BaseAppStudio asset={asset} canEdit={canEdit} />
       ) : view === 'table' ? (
         activeCustomTable ? (
-          <BaseCustomTableGrid table={activeCustomTable} canEdit={resolvedCanEdit} />
+          <BaseCustomTableGrid table={activeCustomTable} canEdit={canEdit} />
         ) : (
           <BaseGridView
             asset={asset}
-            canEdit={resolvedCanEdit}
+            canEdit={canEdit}
             activeTable={coreActiveTable}
             rows={rows}
             accounts={accounts}
@@ -594,7 +590,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                             <span className="rounded border border-border bg-muted/60 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground tabular-nums">
                               {rec.priority}
                             </span>
-                            {resolvedCanEdit && (
+                            {canEdit && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -886,7 +882,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
 
           {/* AUTOMATIONS VIEW */}
           {view === 'automations' && (
-            <BaseAutomationsView asset={asset} canEdit={resolvedCanEdit} />
+            <BaseAutomationsView asset={asset} canEdit={canEdit} />
           )}
         </div>
       )}
@@ -944,10 +940,10 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                       <p className="text-xs text-muted-foreground font-medium">Stage</p>
                       <Select
                         size="sm"
-                        disabled={!resolvedCanEdit}
+                        disabled={!canEdit}
                         value={selectedRecord.stage}
                         onValueChange={(next) => {
-                          if (!resolvedCanEdit) return;
+                          if (!canEdit) return;
                           updateBaseRecordStage(selectedRecord.id, next);
                         }}
                         options={STAGE_OPTIONS}
@@ -959,10 +955,10 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                       <p className="text-xs text-muted-foreground font-medium">Linked Account</p>
                       <Select
                         size="sm"
-                        disabled={!resolvedCanEdit}
+                        disabled={!canEdit}
                         value={selectedRecord.accountId ?? '__none__'}
                         onValueChange={(next) => {
-                          if (!resolvedCanEdit) return;
+                          if (!canEdit) return;
                           updateBaseRecord(selectedRecord.id, {
                             accountId: next === '__none__' ? undefined : next,
                           });
@@ -987,10 +983,10 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                       </label>
                       <input
                         type="number"
-                        readOnly={!resolvedCanEdit}
+                        readOnly={!canEdit}
                         value={selectedRecord.budget}
                         onChange={(e) => {
-                          if (!resolvedCanEdit) return;
+                          if (!canEdit) return;
                           const val = Number(e.target.value);
                           updateBaseRecord(selectedRecord.id, {
                             budget: Number.isFinite(val) && val >= 0 ? val : 0,
@@ -1032,7 +1028,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                                   Due {ms.dueDate}
                                 </p>
                               </div>
-                              {resolvedCanEdit ? (
+                              {canEdit ? (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1080,10 +1076,10 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                               {cf.type === 'select' ? (
                                 <Select
                                   size="sm"
-                                  disabled={!resolvedCanEdit}
+                                  disabled={!canEdit}
                                   value={val || '__empty__'}
                                   onValueChange={(next) => {
-                                    if (!resolvedCanEdit) return;
+                                    if (!canEdit) return;
                                     updateBaseRecordCustomField(
                                       selectedRecord.id,
                                       cf.id,
@@ -1100,11 +1096,11 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = 
                               ) : (
                                 <input
                                   type={cf.type === 'number' ? 'number' : 'text'}
-                                  readOnly={!resolvedCanEdit}
+                                  readOnly={!canEdit}
                                   value={val}
                                   placeholder="—"
                                   onChange={(e) => {
-                                    if (!resolvedCanEdit) return;
+                                    if (!canEdit) return;
                                     updateBaseRecordCustomField(
                                       selectedRecord.id,
                                       cf.id,
