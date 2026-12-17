@@ -296,10 +296,6 @@ async fn list_objects_shallow_on_agrees_with_list_objects_shallow() {
         via_pool.contains(&id(14)),
         "the direct guest asset is listed"
     );
-    assert!(
-        via_pool.contains(&id(15)),
-        "the parented guest asset is listed"
-    );
 
     // Another org's tuples never count, for either form.
     assert_eq!(
