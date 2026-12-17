@@ -721,3 +721,37 @@ fn a_resent_deleted_block_over_alternating_runs_resolves_by_its_tail() {
         Some(HandlerViolation::Structural)
     );
 }
+
+#[test]
+fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
+    // One map parent, 20,000 items each under its own distinct key, committed into the
+    // index: interning by hash keeps this linear. Restoring the linear scan over the
+    // keys list makes the commit quadratic (measured at verification, not asserted).
+    let mut blocks = vec![RawBlock::item(BlockSpec::root(
+        ContentSpec::TypeXmlElement("paragraph".into()),
+        "default",
+    ))];
+    for i in 0..20_000_u32 {
+        blocks.push(RawBlock::item(
+            BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(i64::from(i))]))
+                .with_parent_sub(&format!("key{i}")),
+        ));
+    }
+    let update = UpdateSpec::one_client(42, 0, blocks);
+    let doc = Doc::new();
+    let mut resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
+    assert_eq!(resolution.blocks().len(), 20_001);
+    let mut index = PlaceIndex::empty();
+    index.commit(resolution.take_staged());
+    assert_eq!(index.known_clock(42), 20_001);
+    // A resent item under the last key still finds its stored place.
+    let resent = UpdateSpec::one_client(
+        42,
+        20_000,
+        vec![RawBlock::item(
+            BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(19_999)]))
+                .with_parent_sub("key19999"),
+        )],
+    );
+    assert!(resolve_update(&doc, &index, &wire(&resent)).is_ok());
+}
