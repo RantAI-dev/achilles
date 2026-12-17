@@ -547,7 +547,47 @@ fn a_buffer_inside_any_is_reported() {
         panic!("any content");
     };
     assert!(summary.has_buffer);
+    assert!(!summary.has_bigint);
     assert_eq!(summary.count, 1);
+}
+
+#[test]
+fn a_bigint_inside_any_is_reported() {
+    // Top-level and nested: the summary flags a tag-122 anywhere inside the values.
+    for content in [
+        ContentSpec::Any(vec![AnySpec::BigInt(2)]),
+        ContentSpec::Any(vec![AnySpec::Array(vec![AnySpec::Map(vec![(
+            "k".into(),
+            AnySpec::BigInt(-7),
+        )])])]),
+    ] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(content, "default"))],
+        );
+        let decoded = WireUpdate::decode(&update.encode()).unwrap();
+        let WireContent::Any(summary) = &decoded.clients[0].blocks[0].item().unwrap().content
+        else {
+            panic!("any content");
+        };
+        assert!(summary.has_bigint);
+        assert!(!summary.has_buffer);
+    }
+    // An ordinary integer is not a BigInt.
+    let update = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::Any(vec![AnySpec::Int(2)]),
+            "default",
+        ))],
+    );
+    let decoded = WireUpdate::decode(&update.encode()).unwrap();
+    let WireContent::Any(summary) = &decoded.clients[0].blocks[0].item().unwrap().content else {
+        panic!("any content");
+    };
+    assert!(!summary.has_bigint);
 }
 
 #[test]
