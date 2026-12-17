@@ -32,17 +32,9 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         asset_id: Uuid,
     ) -> Result<Option<DocumentAccessInfo>, WorkspaceError> {
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None).await?;
-        tx.commit().await?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        if row.trashed_at.is_some() {
-            return Ok(None);
-        }
-        // No owner shortcut: in a Space the owner holds commenter and viewer, and
-        // editing comes from the Space; in My Drive the owner holds editor tuples.
+        // Checks before the transaction, like the other asset reads: no owner shortcut,
+        // because in a Space the owner holds commenter and viewer and editing comes
+        // from the Space; in My Drive the owner holds editor tuples.
         let role = if self.check_asset(caller, asset_id, "editor").await? {
             Some(AssetRole::Editor)
         } else if self.check_asset(caller, asset_id, "commenter").await? {
@@ -55,15 +47,25 @@ impl WorkspaceService {
         let Some(role) = role else {
             return Ok(None);
         };
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None).await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if row.trashed_at.is_some() {
+            return Ok(None);
+        }
         let display_name: String =
             sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
                 .bind(caller.user_id)
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *tx)
                 .await?;
-        Ok(Some(DocumentAccessInfo {
+        let info = DocumentAccessInfo {
             kind: row.kind,
             role,
             display_name,
-        }))
+        };
+        tx.commit().await?;
+        Ok(Some(info))
     }
 }
