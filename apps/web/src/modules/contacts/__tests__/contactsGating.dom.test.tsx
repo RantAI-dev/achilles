@@ -127,11 +127,17 @@ function mountGatedContacts(opts: {
   role?: 'owner' | 'member' | 'guest';
   tab?: ContactsTab;
   departmentId?: string;
+  routes?: Record<string, Route>;
 }) {
-  const { runtime, calls } = scriptedRuntime({
-    ...directoryRoutes(),
-    'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
-  });
+  const { runtime, calls } = scriptedRuntime(
+    {
+      ...directoryRoutes(),
+      'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
+      ...opts.routes,
+    },
+    { migrated: ALL_FEATURES }
+  );
+  runtime.setCapabilities(opts.capabilities);
   const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RuntimeProvider runtime={runtime}>
@@ -241,20 +247,24 @@ describe('ContactsModule feature gating and tab fallbacks', () => {
     expect(screen.getByRole('heading', { name: 'AI Agents' })).toBeTruthy();
   });
 
-  it('hides linked-space button on Teams tab when workspace capability is absent', () => {
-    const view = mountGatedContacts({
-      capabilities: ['contacts'],
-      tab: 'teams',
-    });
+  it('hides linked-space button on Teams tab when workspace capability is absent', async () => {
+    const defaultSpaceId = seedWorkspaceDataSource.loadInitialSnapshot().teams.find((t) => t.defaultSpaceId)!
+      .defaultSpaceId!;
+    const spacesPath = 'GET /v1/workspace/spaces?limit=100';
+    const routes = {
+      [spacesPath]: () =>
+        Response.json({ data: [{ id: defaultSpaceId, name: 'Server Space', icon: 'users' }], nextCursor: null }),
+    };
+    const without = mountGatedContacts({ capabilities: ['contacts'], tab: 'teams', routes });
     expect(screen.getByRole('heading', { level: 1, name: 'Teams' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Product & Engineering' })).toBeNull();
-    view.view.unmount();
+    await tick(50);
+    expect(without.calls.filter((c) => c.key === spacesPath)).toHaveLength(0);
+    // Neither the server's name nor the one in the sample data.
+    expect(screen.queryAllByRole('button', { name: /Server Space|Product & Engineering/ })).toHaveLength(0);
+    without.view.unmount();
 
-    mountGatedContacts({
-      capabilities: ['contacts', 'workspace'],
-      tab: 'teams',
-    });
-    expect(screen.getByRole('button', { name: 'Product & Engineering' })).toBeTruthy();
+    mountGatedContacts({ capabilities: ['contacts', 'workspace'], tab: 'teams', routes });
+    expect((await screen.findAllByRole('button', { name: 'Server Space' })).length).toBeGreaterThan(0);
   });
 
   it('falls back hidden tabs to org for missing capabilities and for guests', async () => {
