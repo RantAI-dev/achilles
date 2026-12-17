@@ -168,12 +168,15 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
 
         const firstAt = segment.messages[0]?.createdAt;
         return (
-          <div key={segment.messages[0]?.id} className="flex items-start gap-3">
-            <UserAvatar
-              user={profile}
-              size="sm"
-              className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs"
-            />
+          // The avatar sits in a slot as wide as the composer's + button, so their centres and the text edges line up.
+          <div key={segment.messages[0]?.id} className="flex items-start gap-2">
+            <div className="flex w-10 shrink-0 justify-center">
+              <UserAvatar
+                user={profile}
+                size="sm"
+                className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs"
+              />
+            </div>
             <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
               <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-[13px] font-semibold text-foreground">{displayName}</span>
