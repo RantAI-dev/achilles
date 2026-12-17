@@ -150,9 +150,9 @@ fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<(), ()> {
 /// Takes one merge slot without queueing: with none free the caller answers the
 /// documented 503 at once, before any state is loaded.
 fn try_merge_permit(permits: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
-    permits.try_acquire_owned().map_err(|_| {
-        ApiError::new(ErrorCode::Unavailable).with_retry_after(RETRY_AFTER_SECONDS)
-    })
+    permits
+        .try_acquire_owned()
+        .map_err(|_| ApiError::new(ErrorCode::Unavailable).with_retry_after(RETRY_AFTER_SECONDS))
 }
 
 /// Reads the whole committed state of one document as one Yjs v1 update, under the same
