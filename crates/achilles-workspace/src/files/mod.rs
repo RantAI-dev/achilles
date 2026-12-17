@@ -6,6 +6,7 @@
 //! ledger locks the org's `workspace_org_storage` row before its delta.
 
 pub mod attach;
+pub mod download;
 pub mod duplicate;
 pub mod thumbnail;
 pub mod upload_target;
