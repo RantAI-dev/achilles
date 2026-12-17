@@ -1505,3 +1505,42 @@ async fn recommitting_the_same_thumbnail_applies_no_delta() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn space_attach_races_organization_delete_without_deadlock() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let user = owner(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = owner_caller(user, org);
+    let space_id = shared_space(&svc, &who).await;
+    let blob = ready_blob(&pool, org, user, 100, "text/plain", None).await;
+    reservation(&pool, org, blob, 100, 3600.0).await;
+
+    let (delete, go, started) = organization_delete(pool.clone(), org);
+    let _ = started.await;
+    let attach = {
+        let svc = svc.clone();
+        let who = owner_caller(user, org);
+        tokio::spawn(async move { svc.attach_file(&who, blob, None, Some(space_id)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = go.send(());
+    let deleted = tokio::time::timeout(Duration::from_secs(15), join(delete))
+        .await
+        .expect("organization delete finished");
+    assert!(
+        deleted.is_ok(),
+        "the delete itself must not deadlock: {deleted:?}"
+    );
+    let attached = tokio::time::timeout(Duration::from_secs(15), join(attach))
+        .await
+        .expect("space attach finished");
+    assert!(
+        matches!(attached, Err(WorkspaceError::NotFound)),
+        "the Space is gone with its organization, no deadlock: {attached:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}
