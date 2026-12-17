@@ -6,14 +6,18 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use achilles_crdt::{ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate};
+#[path = "../../../achilles-crdt/tests/support/encoder.rs"]
+mod encoder;
+
+use achilles_crdt::{ChangeRecorder, Changes, CrdtAssetHandler, HandlerViolation, WireUpdate};
 use achilles_doc_codec::y_stats;
+use encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec};
 use sqlx::PgPool;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Doc, Text, Transact, Update, Xml, XmlElementPrelim, XmlFragment, XmlFragmentRef, XmlOut,
-    XmlTextPrelim,
+    ClientID, Doc, Options, Text, Transact, Update, Xml, XmlElementPrelim, XmlFragment,
+    XmlFragmentRef, XmlOut, XmlTextPrelim,
 };
 
 use crate::ROOT;
@@ -220,4 +224,217 @@ async fn one_character_in_a_large_document_converts_one_block() {
         Ok(BTreeSet::new())
     );
     assert_eq!(state.converted, 1);
+}
+
+/// A raw yrs document holding `update`'s blocks, for room-state builds from stored docs.
+fn doc_from(update: &UpdateSpec) -> Doc {
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&update.encode()).unwrap())
+        .unwrap();
+    doc
+}
+
+/// A heading element followed by one `level` attribute holding `values`.
+fn multi_value_heading(values: Vec<AnySpec>, deletes: Vec<(u64, Vec<(u32, u32)>)>) -> UpdateSpec {
+    UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("heading".into()),
+                ROOT,
+            )),
+            RawBlock::item(
+                BlockSpec::child((42, 0), ContentSpec::Any(values)).with_parent_sub("level"),
+            ),
+        ],
+    )
+    .with_deletes(deletes)
+}
+
+#[tokio::test]
+async fn a_wholly_known_multi_value_attribute_passes_the_live_check() {
+    // Stored: heading (0), level (1), a second keyed item (2). The resent two-value
+    // block covers clocks 1..3, all known: nothing of it is integrated, so the live
+    // check passes it without consulting any delete set.
+    let base = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("heading".into()),
+                ROOT,
+            )),
+            RawBlock::item(
+                BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(2)]))
+                    .with_parent_sub("level"),
+            ),
+            RawBlock::item(
+                BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Text("x".into())]))
+                    .with_parent_sub("data"),
+            ),
+        ],
+    );
+    let doc = doc_from(&base);
+    let handler = handler();
+    let mut state = build(&doc);
+    let resent = UpdateSpec::one_client(
+        42,
+        1,
+        vec![RawBlock::item(
+            BlockSpec::child(
+                (42, 0),
+                ContentSpec::Any(vec![AnySpec::Int(2), AnySpec::Int(3)]),
+            )
+            .with_parent_sub("level"),
+        )],
+    );
+    let wire = WireUpdate::decode(&resent.encode()).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+}
+
+#[tokio::test]
+async fn a_stored_multi_value_attribute_is_judged_whole_in_a_build() {
+    // In a build nothing counts as known: the whole block must lie in the encoded
+    // state's own delete set. With both values live it does not, so the rebuilt room
+    // is poisoned.
+    let handler = handler();
+    let doc = doc_from(&multi_value_heading(
+        vec![AnySpec::Int(2), AnySpec::Int(3)],
+        Vec::new(),
+    ));
+    let state = build(&doc);
+    assert!(state.poisoned);
+    // With only the first value deleted, yrs encodes the attribute split (a Deleted
+    // block plus the surviving single value), so no multi-value block reaches the
+    // check and the build passes.
+    let doc = doc_from(&multi_value_heading(
+        vec![AnySpec::Int(2), AnySpec::Int(3)],
+        vec![(42, vec![(1, 1)])],
+    ));
+    let state = build(&doc);
+    assert!(!state.poisoned);
+    // With both values deleted in the stored state, the build passes.
+    let doc = doc_from(&multi_value_heading(
+        vec![AnySpec::Int(2), AnySpec::Int(3)],
+        vec![(42, vec![(1, 2)])],
+    ));
+    let mut state = build(&doc);
+    assert!(!state.poisoned);
+    let wire = WireUpdate::decode(&multi_value_heading(vec![AnySpec::Int(1)], Vec::new()).encode())
+        .unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+}
+
+#[tokio::test]
+async fn validate_changes_without_a_check_is_refused_and_poisons_the_room() {
+    let handler = handler();
+    let doc = Doc::new();
+    let mut state = build(&doc);
+    assert_eq!(
+        handler.validate_changes(&doc, &Changes::default(), &mut state),
+        Err(S)
+    );
+    assert!(state.poisoned);
+    let (_src, _fragment, base) = paragraphs(1);
+    assert_eq!(apply_checked(&handler, &doc, &mut state, &base), Err(S));
+}
+
+#[tokio::test]
+async fn an_applied_update_whose_validation_was_skipped_is_found_at_the_next_check() {
+    let handler = handler();
+    let (src, fragment, base) = paragraphs(1);
+    let doc = Doc::new();
+    let mut state = build(&doc);
+    let wire = WireUpdate::decode(&base).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    // Applied without validating: the staged set is left over and the index is behind.
+    let mut recorder = ChangeRecorder::start(&doc, handler.roots());
+    recorder
+        .apply(&doc, Update::decode_v1(&base).unwrap())
+        .unwrap();
+    let _changes = recorder.finish();
+    let edit = {
+        let mut txn = src.transact_mut();
+        fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        txn.encode_update_v1()
+    };
+    assert_eq!(apply_checked(&handler, &doc, &mut state, &edit), Err(S));
+    assert!(state.poisoned);
+}
+
+#[tokio::test]
+async fn a_check_that_was_not_applied_does_not_poison_the_room() {
+    let handler = handler();
+    let (_src, _fragment, base) = paragraphs(1);
+    let doc = Doc::new();
+    let mut state = build(&doc);
+    let wire = WireUpdate::decode(&base).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    // A second check drops the first staged set; nothing was applied, so the leftover
+    // staged set alone must not refuse the room.
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(!state.poisoned);
+}
+
+#[tokio::test]
+async fn a_room_built_from_a_skip_gc_document_refuses_every_check() {
+    let mut options = Options::with_client_id(ClientID::new(43));
+    options.skip_gc = true;
+    let doc = Doc::with_options(options);
+    let handler = handler();
+    let mut state = build(&doc);
+    assert!(state.poisoned);
+    let (_src, _fragment, base) = paragraphs(1);
+    let wire = WireUpdate::decode(&base).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Err(S));
+}
+
+#[tokio::test]
+async fn a_block_changed_and_deleted_in_one_update_is_accepted() {
+    let (src, fragment, base) = paragraphs(1);
+    let (dst, mut state) = loaded(&base);
+    let edit = {
+        let txn = src.transact();
+        let Some(XmlOut::Element(paragraph)) = fragment.get(&txn, 0) else {
+            panic!("first block is an element");
+        };
+        let Some(XmlOut::Text(text)) = paragraph.get(&txn, 0) else {
+            panic!("first child is a text");
+        };
+        drop(txn);
+        let mut txn = src.transact_mut();
+        text.insert(&mut txn, 1, "y");
+        fragment.remove(&mut txn, 0);
+        txn.encode_update_v1()
+    };
+    assert_eq!(
+        apply_checked(&handler(), &dst, &mut state, &edit),
+        Ok(BTreeSet::new())
+    );
+}
+
+#[tokio::test]
+async fn empty_client_lists_are_accepted_by_check_update() {
+    let handler = handler();
+    let doc = Doc::new();
+    let mut state = build(&doc);
+    let empty = UpdateSpec {
+        clients: Vec::new(),
+        deletes: Vec::new(),
+    };
+    let wire = WireUpdate::decode(&empty.encode()).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    // A listed client with no blocks and no delete ranges is likewise empty.
+    let listed = UpdateSpec {
+        clients: vec![encoder::ClientSpec {
+            client: 42,
+            start_clock: 0,
+            blocks: Vec::new(),
+        }],
+        deletes: vec![(42, Vec::new())],
+    };
+    let wire = WireUpdate::decode(&listed.encode()).unwrap();
+    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
 }

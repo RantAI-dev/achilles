@@ -59,7 +59,9 @@ impl CrdtAssetHandler for DocsHandler {
 
     /// Drops any staged set a previous check left uncommitted, refuses a poisoned room,
     /// then resolves and grammar-checks the update. Nothing is applied on an error and
-    /// the committed index still matches the document.
+    /// the committed index still matches the document. The document-versus-index clock
+    /// comparison runs only when a staged set was left over: that is the only case in
+    /// which an apply can have landed without its validation committing the index.
     fn check_update(
         &self,
         doc: &Doc,
@@ -69,17 +71,24 @@ impl CrdtAssetHandler for DocsHandler {
         let state = state
             .downcast_mut::<DocsRoomState>()
             .ok_or(HandlerViolation::Structural)?;
+        let leftover = state.staged.is_some();
         state.staged = None;
         state.added_roots.clear();
         if state.poisoned {
             return Err(HandlerViolation::Structural);
         }
-        if index_behind_document(doc, &state.index) {
+        if leftover && index_behind_document(doc, &state.index) {
             state.poisoned = true;
             return Err(HandlerViolation::Structural);
         }
         let mut resolution = resolve_update(doc, &state.index, update)?;
-        grammar::check_wire(doc, &state.index, update, &resolution)?;
+        grammar::check_wire(
+            doc,
+            &state.index,
+            update,
+            &resolution,
+            grammar::CheckMode::Live,
+        )?;
         state.added_roots = resolution.added_roots().to_vec();
         state.staged = Some(resolution.take_staged());
         Ok(())

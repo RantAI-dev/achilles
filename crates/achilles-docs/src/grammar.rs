@@ -13,7 +13,7 @@ use achilles_crdt::{
 use achilles_doc_codec::{YAny, YNode, YRun, schema, validate_y_element};
 use yrs::branch::BranchID;
 use yrs::types::TypeRef;
-use yrs::{Doc, IdSet, ReadTxn, Transact};
+use yrs::{Doc, Transact};
 
 use crate::ROOT;
 
@@ -35,17 +35,26 @@ enum Slot {
     Gone,
 }
 
-/// The per-check caches: parent kinds, format verdicts, and the document delete set, which
-/// is only read when a multi-value attribute actually needs it.
+/// Whether the wire is a live update checked against the committed index, or the loaded
+/// document's own encoded state checked while its index is being built. The mode decides
+/// what "known" means for a multi-value attribute (see `multi_value_deleted`); it is
+/// passed explicitly because the index alone cannot tell the two apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckMode {
+    Live,
+    Build,
+}
+
+/// The per-check caches: parent kinds and format verdicts.
 struct Grammar<'a> {
     txn: yrs::Transaction<'a>,
     doc: &'a Doc,
     index: &'a PlaceIndex,
     wire: &'a WireUpdate,
     resolution: &'a Resolution,
+    mode: CheckMode,
     parents: HashMap<Wid, Option<ParentKind>>,
     formats: HashMap<(String, String, bool), bool>,
-    doc_deletes: Option<IdSet>,
 }
 
 /// Checks every block of `wire` against the slot its resolved place gives it.
@@ -54,6 +63,7 @@ pub(crate) fn check_wire(
     index: &PlaceIndex,
     wire: &WireUpdate,
     resolution: &Resolution,
+    mode: CheckMode,
 ) -> Result<(), HandlerViolation> {
     let schema = schema().map_err(|_| HandlerViolation::Structural)?;
     let mut grammar = Grammar {
@@ -62,9 +72,9 @@ pub(crate) fn check_wire(
         index,
         wire,
         resolution,
+        mode,
         parents: HashMap::new(),
         formats: HashMap::new(),
-        doc_deletes: None,
     };
     let mut cache = LivenessCache::new();
     for (block, resolved) in wire.iter_blocks().zip(resolution.blocks()) {
@@ -228,26 +238,26 @@ impl Grammar<'_> {
         }
     }
 
-    /// A multi-value attribute `Any` is only sound when every value is already deleted:
-    /// wholly inside this update's delete set, or known and deleted in the document. A live
-    /// one would leave a dangling branch pointer when its element is later split and
-    /// deleted. In a build the index already covers every clock, so the document delete
-    /// set alone decides the second clause there.
-    fn multi_value_deleted(&mut self, block: &WireBlock) -> bool {
-        if self
-            .wire
-            .range_wholly_deleted(block.id.client, block.id.clock, block.end_clock())
-        {
-            return true;
-        }
-        if block.id.clock >= self.index.known_clock(block.id.client) {
-            return false;
-        }
-        let deletes = self
-            .doc_deletes
-            .get_or_insert_with(|| self.txn.snapshot().delete_set);
-        (block.id.clock..block.end_clock())
-            .all(|clock| deletes.contains(&Wid::new(block.id.client, clock).to_yrs_id()))
+    /// A multi-value attribute `Any` is only sound when every newly integrated value is
+    /// already deleted: a live one would leave a dangling branch pointer when its element
+    /// is later split and deleted. Decided by ranges alone, never by scanning the
+    /// document's delete set: on a live check a wholly known block integrates nothing and
+    /// passes, otherwise its new part `[max(clock, known), end)` must lie in this update's
+    /// delete set; in a build nothing counts as known, so the whole block must lie in the
+    /// encoded state's own delete set.
+    fn multi_value_deleted(&self, block: &WireBlock) -> bool {
+        let start = match self.mode {
+            CheckMode::Build => block.id.clock,
+            CheckMode::Live => {
+                let known = self.index.known_clock(block.id.client);
+                if block.end_clock() <= known {
+                    return true;
+                }
+                block.id.clock.max(known)
+            }
+        };
+        self.wire
+            .range_wholly_deleted(block.id.client, start, block.end_clock())
     }
 
     fn check_format(
@@ -267,8 +277,9 @@ impl Grammar<'_> {
         }
         let value = parse_format_value(value_json).ok_or(HandlerViolation::Structural)?;
         let verdict = if matches!(value, YAny::Null) {
-            // A null ends a mark. It passes only for a key the schema knows as a mark;
-            // the codec skips nulls outright, so this rule is the grammar's own.
+            // A null ends a mark and never becomes one in the converted document, so it
+            // passes for a known mark key in a code block too: clearing a mark is written
+            // as a null format by editors, and the codec skips nulls outright.
             schema.marks.contains_key(key)
         } else {
             let parent = if code_block { "codeBlock" } else { "paragraph" };
@@ -294,9 +305,9 @@ impl Grammar<'_> {
 }
 
 fn element_name_ok(schema: &achilles_doc_codec::Schema, name: &str) -> bool {
-    // "text" is a schema node name for ProseMirror text, never an element name: the codec
-    // refuses it as one, so the grammar does too, in every slot.
-    name != "text" && schema.nodes.contains_key(name)
+    // "text" and "doc" are schema node names for ProseMirror text and the root, never
+    // element names: the codec refuses both as elements, so the grammar does too.
+    name != "text" && name != "doc" && schema.nodes.contains_key(name)
 }
 
 /// A format value as the codec reads marks: JSON null, scalar, array or object.
