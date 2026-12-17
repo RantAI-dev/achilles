@@ -52,7 +52,7 @@ export const RenameAssetDialog: React.FC<RenameAssetDialogProps> = ({
   };
 
   return (
-    <Dialog open={open && Boolean(asset)} onOpenChange={onOpenChange}>
+    <Dialog open={open && Boolean(asset)} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent className="max-w-sm p-0 overflow-hidden" showCloseButton={false}>
         {asset && (
           <form onSubmit={handleSave}>

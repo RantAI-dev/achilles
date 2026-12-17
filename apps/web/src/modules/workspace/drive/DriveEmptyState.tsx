@@ -6,6 +6,8 @@ interface DriveEmptyStateProps {
   /** The scoped project, when the project filter is what leaves the list empty. */
   scopedProject: TaskProject | null;
   onClearProjectFilter: () => void;
+  /** Recent holds only the newest files, so an empty scope there says nothing about older ones. */
+  recentOnly: boolean;
   /** Whether a search text or a type filter is set. */
   hasFilters: boolean;
   onClearFilters: () => void;
@@ -15,6 +17,7 @@ interface DriveEmptyStateProps {
 export const DriveEmptyState: React.FC<DriveEmptyStateProps> = ({
   scopedProject,
   onClearProjectFilter,
+  recentOnly,
   hasFilters,
   onClearFilters,
 }) => {
@@ -22,7 +25,9 @@ export const DriveEmptyState: React.FC<DriveEmptyStateProps> = ({
     return (
       <div className="py-16 text-center space-y-3">
         <p className="text-sm text-muted-foreground">
-          No files linked to {scopedProject.name} yet.
+          {recentOnly
+            ? `No recent files linked to ${scopedProject.name}.`
+            : `No files linked to ${scopedProject.name} yet.`}
         </p>
         <div className="flex items-center justify-center gap-2">
           <Button

@@ -7,7 +7,7 @@ import type { AssetResponse } from '../../../api/clients/workspace';
 import type { BaseRecord, TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetThumbnailPreview } from '../components/AssetThumbnailPreview';
 import { AssetMoreMenu } from './AssetMoreMenu';
-import { AssetKindIcon, ModifiedLabel } from './driveCells';
+import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
 import { toEditorAsset } from './editorAsset';
 import type { DriveAssetActions } from './driveTypes';
 
@@ -21,8 +21,7 @@ interface DriveFileGridProps {
   projectIdsFor: (assetId: string) => string[];
   /** The directory, by user id, for owner avatars. */
   usersById: Map<string, UserProfile>;
-  /** The place chip for a file outside every Space, in this view's words. */
-  fallbackLocation: string;
+  currentUserId: string;
 }
 
 /** The grid layout of the Drive browser: one card per file, straight from the server. */
@@ -34,7 +33,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
   projectMap,
   projectIdsFor,
   usersById,
-  fallbackLocation,
+  currentUserId,
 }) => (
   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
     {assets.map((a) => {
@@ -105,7 +104,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
               ) : (
                 <span className="inline-flex items-center gap-1 rounded border border-border/80 bg-muted/35 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/85 max-w-full">
                   <Folder className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                  <span className="truncate">{fallbackLocation}</span>
+                  <span className="truncate">{placeLabel(a.owner.id, currentUserId)}</span>
                 </span>
               )}
               {showProjects &&

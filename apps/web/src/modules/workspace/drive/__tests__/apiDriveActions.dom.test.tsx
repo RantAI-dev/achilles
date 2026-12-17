@@ -164,6 +164,29 @@ describe('Drive row actions on the API hooks', () => {
     expect(screen.getByRole('dialog', { name: 'Move to Space' })).toBeTruthy();
   });
 
+  it('a move that is still running keeps its dialog, so a late refusal is shown', async () => {
+    let refuse = () => {};
+    const gate = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    const rewrite: DemoRewrite = async (req, body) => {
+      if (req.method !== 'POST' || !req.path.endsWith('/move')) return body;
+      await gate;
+      throw new ApiError({ status: 403, code: 'permission_denied', message: 'You do not have permission to do this.' });
+    };
+    mountDrive(driveRuntime([], rewrite));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Move to Space/ }));
+    const dialog = await screen.findByRole('dialog');
+    const current = await within(dialog).findByRole('button', { name: /My Drive \(No Space\)/ });
+    expect(current.getAttribute('aria-current')).toBe('true');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Engineering/ }));
+    await userEvent.keyboard('{Escape}');
+    refuse();
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('permission');
+  });
+
   it('star and unstar go to the server and the Starred section follows', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));

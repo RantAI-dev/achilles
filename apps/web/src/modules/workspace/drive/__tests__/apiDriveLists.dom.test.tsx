@@ -1,11 +1,11 @@
 // The Drive lists on the API hooks: each section names its server view, search and sort ride
 // the query (and reach the transport), paging is explicit, and the empty states are honest.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { demoRuntime } from '../../../../api/demoRuntime';
 import { useAchilles } from '../../../../store/AchillesContext';
 import {
+  createBulkDocs,
   driveRuntime,
   mountDrive,
   resetDemo,
@@ -88,11 +88,12 @@ describe('Drive lists on the API hooks', () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
     await listRows();
-    await userEvent.type(
-      screen.getByRole('textbox', { name: 'Search files...' }),
-      'handbook'
-    );
-    await waitForRequest(recorded, (r) => r.method === 'GET' && r.path.includes('q=handbook'));
+    const box = screen.getByRole('textbox', { name: 'Search files...' });
+    fireEvent.change(box, { target: { value: 'hand' } });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    fireEvent.change(box, { target: { value: ' handbook ' } });
+    await waitForRequest(recorded, (r) => r.method === 'GET' && /[?&]q=handbook(&|$)/.test(r.path));
+    expect(recorded.filter((r) => /[?&]q=hand(&|$)/.test(r.path))).toEqual([]);
     expect(await screen.findByText('Employee handbook')).toBeTruthy();
   });
 
@@ -136,6 +137,35 @@ describe('Drive lists on the API hooks', () => {
     await userEvent.click(screen.getByRole('combobox', { name: 'Sort by' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Owner' }));
     await waitForRequest(recorded, (r) => r.path.includes('sort=owner'));
+    for (const [option, sent] of [['Type', 'sort=kind'], ['Space', 'sort=space'], ['Last modified', 'sort=-updatedAt']]) {
+      recorded.length = 0;
+      await userEvent.click(screen.getByRole('combobox', { name: 'Sort by' }));
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+      // Back on the default the rows are cached, so the header shows the order instead of a request.
+      if (option === 'Last modified') break;
+      await waitForRequest(recorded, (r) => r.path.includes(sent));
+    }
+    const modified = () => screen.getByRole('columnheader', { name: 'Modified' }).getAttribute('aria-sort');
+    await waitFor(() => expect(modified()).toBe('descending'));
+    await userEvent.click(screen.getByRole('button', { name: 'Modified' }));
+    await waitForRequest(recorded, (r) => r.path.includes('sort=updatedAt'));
+    expect(modified()).toBe('ascending');
+  });
+
+  it('a sort by Space falls back to newest first inside a Space', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByText('Personal Q1 Leadership Scratchpad');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Sort by' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Space' }));
+    await waitForRequest(recorded, (r) => r.path.includes('sort=space'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Engineering' }));
+    await screen.findByRole('heading', { level: 1, name: 'Engineering' });
+    await listRows();
+    expect(recorded.filter((r) => r.path.includes('view=space') && r.path.includes('sort=space'))).toEqual([]);
+    expect(screen.getByRole('columnheader', { name: 'Modified' }).getAttribute('aria-sort')).toBe('descending');
   });
 
   it('Recent offers no sort: no Sort by select and plain headers', async () => {
@@ -159,14 +189,7 @@ describe('Drive lists on the API hooks', () => {
 
   it('Show more loads the next page, and the badge counts loaded rows with a plus while more exist', async () => {
     // The fixtures hold fewer than one page, so bulk-create past it on the demo door itself.
-    for (let i = 1; i <= 51; i += 1) {
-      const res = await demoRuntime!.fetch('/v1/workspace/assets', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'doc', title: `Bulk ${i}`, spaceId: null }),
-      });
-      expect(res.status).toBe(201);
-    }
+    await createBulkDocs(51);
     mountDrive(driveRuntime([]));
     await listRows();
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
@@ -191,6 +214,7 @@ describe('Drive lists on the API hooks', () => {
     await listRows();
     await userEvent.click(screen.getByRole('button', { name: 'Select missing space' }));
     expect(await screen.findByText('This Space is not available')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Space');
     await userEvent.click(screen.getByRole('button', { name: 'Go to My Drive' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
     expect(await screen.findByText('Personal Q1 Leadership Scratchpad')).toBeTruthy();

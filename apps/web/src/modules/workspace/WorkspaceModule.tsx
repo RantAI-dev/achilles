@@ -119,11 +119,16 @@ export const WorkspaceModule: React.FC = () => {
     ? false
     : activeSpace
       ? activeSpace.access.canCreateAssets
-      : true;
+      : !selectedSpaceId;
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
   const q = debouncedQ === '' ? undefined : debouncedQ;
-  const sortParam = sortDir === 'desc' ? `-${sortKey}` : sortKey;
+  // Every row of a Space shares it, so a sort by Space falls back to the default there.
+  const sort =
+    selectedSpaceId && sortKey === 'space'
+      ? { key: 'updatedAt' as const, dir: SORT_DEFAULT_DIR.updatedAt }
+      : { key: sortKey, dir: sortDir };
+  const sortParam = sort.dir === 'desc' ? `-${sort.key}` : sort.key;
 
   // Recent (the context's `all`) has no server view; every other section names one.
   const listQueryParam: AssetListQuery | null = selectedSpaceId
@@ -147,11 +152,14 @@ export const WorkspaceModule: React.FC = () => {
   const isFetchingNextPage = listQuery.isFetchingNextPage;
   const hasNextPage = listQuery.hasNextPage ?? false;
   const pageCount = listQuery.data?.pages.length ?? 0;
+  // A page that failed waits for "Try again": asking again here would loop.
+  const loadsAllPages =
+    Boolean(scopeActive) && !isRecent && hasNextPage && !listQuery.isFetchNextPageError;
   useEffect(() => {
-    if (scopeActive && !isRecent && hasNextPage && !isFetchingNextPage) {
+    if (loadsAllPages && !isFetchingNextPage) {
       void listQuery.fetchNextPage();
     }
-  }, [scopeActive, isRecent, hasNextPage, isFetchingNextPage, pageCount]);
+  }, [loadsAllPages, isFetchingNextPage, pageCount]);
 
   const rawRows = isRecent
     ? recentQuery.assets
@@ -163,7 +171,7 @@ export const WorkspaceModule: React.FC = () => {
   const isPending = isRecent ? recentQuery.isPending : listQuery.isPending;
   const loadError = isRecent ? recentQuery.error : listQuery.error;
   const hasPartialError = isRecent && recentQuery.hasPartialError;
-  const showLoading = isPending || (Boolean(scopeActive) && !isRecent && hasNextPage);
+  const showLoading = isPending || loadsAllPages;
 
   const retryLoad = () => {
     if (isRecent) {
@@ -214,8 +222,9 @@ export const WorkspaceModule: React.FC = () => {
   };
 
   const handleHeaderSort = (key: DriveSortKey) => {
-    if (key === sortKey) {
-      setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
+    if (key === sort.key) {
+      setSortKey(key);
+      setSortDir(sort.dir === 'asc' ? 'desc' : 'asc');
     } else {
       handleSortKeyChange(key);
     }
@@ -242,16 +251,6 @@ export const WorkspaceModule: React.FC = () => {
 
   const hasFilters = Boolean(debouncedQ) || typeFilter !== 'all';
 
-  const fallbackLocation = selectedSpaceId
-    ? (activeSpace?.name ?? 'Space')
-    : driveSection === 'my-drive'
-      ? 'My Drive'
-      : driveSection === 'shared-with-me'
-        ? 'Shared with Me'
-        : driveSection === 'starred'
-          ? 'Starred'
-          : 'My Drive';
-
   // Active Asset Interactive Editor/Preview
   if (activeAssetId) {
     if (!opened) {
@@ -260,6 +259,7 @@ export const WorkspaceModule: React.FC = () => {
           <OpenedAssetStatus
             loading={openedLoading}
             error={openedQuery.error}
+            unsupported={openedQuery.data?.kind === 'file'}
             onBack={() => setActiveAssetId(null)}
           />
         </div>
@@ -308,6 +308,7 @@ export const WorkspaceModule: React.FC = () => {
           projects={activeAssetProjects}
           canEdit={rights.canEdit}
           canMove={rights.canMove}
+          canLinkToProject={rights.canMove && showProjects}
           canShare={canShareActiveAsset}
           actions={assetActions}
           onToggleStar={toggleOpenedStar}
@@ -333,6 +334,7 @@ export const WorkspaceModule: React.FC = () => {
       <div className="px-6 border-b border-border bg-card flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 sm:h-14 sm:py-0 shrink-0">
         <DriveTitleBar
           driveSection={driveSection}
+          inSpace={Boolean(selectedSpaceId)}
           activeSpace={activeSpace}
           activeSpaceTeam={activeSpaceTeam}
           canEditActiveSpace={canEditActiveSpace}
@@ -352,7 +354,7 @@ export const WorkspaceModule: React.FC = () => {
           onOpenBaseTemplate={openBaseTemplateModal}
           showSort={!isRecent}
           inSpace={Boolean(selectedSpaceId)}
-          sortKey={sortKey}
+          sortKey={sort.key}
           onSortKeyChange={handleSortKeyChange}
         />
       </div>
@@ -414,6 +416,7 @@ export const WorkspaceModule: React.FC = () => {
             {rows.length === 0 ? (
               <DriveEmptyState
                 scopedProject={scopedProject}
+                recentOnly={isRecent}
                 onClearProjectFilter={() => setActiveProjectScope(null)}
                 hasFilters={hasFilters}
                 onClearFilters={clearFilters}
@@ -426,10 +429,10 @@ export const WorkspaceModule: React.FC = () => {
                 projectMap={projectMap}
                 projectIdsFor={projectIdsFor}
                 usersById={usersById}
-                fallbackLocation={fallbackLocation}
+                currentUserId={currentUser.id}
                 sortable={!isRecent}
-                sortKey={sortKey}
-                sortDir={sortDir}
+                sortKey={sort.key}
+                sortDir={sort.dir}
                 onSort={handleHeaderSort}
               />
             ) : (
@@ -441,7 +444,7 @@ export const WorkspaceModule: React.FC = () => {
                 projectMap={projectMap}
                 projectIdsFor={projectIdsFor}
                 usersById={usersById}
-                fallbackLocation={fallbackLocation}
+                currentUserId={currentUser.id}
               />
             )}
             {!isRecent && hasNextPage && (

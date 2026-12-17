@@ -5,7 +5,7 @@ import { UserAvatar } from '../../../components/ui/UserAvatar';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import type { TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetMoreMenu } from './AssetMoreMenu';
-import { AssetKindIcon, ModifiedLabel } from './driveCells';
+import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
 import type { DriveAssetActions, DriveSortDir, DriveSortKey } from './driveTypes';
 
 interface DriveFileListProps {
@@ -17,8 +17,7 @@ interface DriveFileListProps {
   projectIdsFor: (assetId: string) => string[];
   /** The directory, by user id, for owner avatars. */
   usersById: Map<string, UserProfile>;
-  /** The place chip for a file outside every Space, in this view's words. */
-  fallbackLocation: string;
+  currentUserId: string;
   /** Whether the Name, Owner and Modified headers sort. Recent never sorts. */
   sortable: boolean;
   sortKey: DriveSortKey;
@@ -66,7 +65,7 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
   projectMap,
   projectIdsFor,
   usersById,
-  fallbackLocation,
+  currentUserId,
   sortable,
   sortKey,
   sortDir,
@@ -151,7 +150,7 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
                   ) : (
                     <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border/80 bg-muted/35 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/85 shrink-0 max-w-[160px]">
                       <Folder className="h-3 w-3 shrink-0 opacity-70" />
-                      <span className="truncate">{fallbackLocation}</span>
+                      <span className="truncate">{placeLabel(a.owner.id, currentUserId)}</span>
                     </span>
                   )}
                 </div>
