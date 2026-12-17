@@ -2136,6 +2136,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets a browser thumbnail on a Drive file: permission is judged before the body is read,
+         *     the body is capped while it is read, and the checked bytes are stored as a ready blob
+         *     reserved against the org quota before the commit transaction lands them on the version.
+         */
+        put: operations["set_asset_thumbnail"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attaches one ready blob as version 1 of a new Drive file asset. */
+        post: operations["create_workspace_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/settings": {
         parameters: {
             query?: never;
@@ -2237,6 +2275,26 @@ export interface paths {
         post?: never;
         /** Removes one explicit member: by a manager, or by the member themself. */
         delete: operations["remove_space_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a Workspace upload: judges the target first, then creates the pending blob with a
+         *     quota reservation, answering exactly like `POST /v1/blobs`.
+         */
+        post: operations["create_workspace_upload"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2410,6 +2468,7 @@ export interface components {
         AssetResponse: {
             access: components["schemas"]["AssetAccessResponse"];
             createdAt: string;
+            currentVersion?: null | components["schemas"]["CurrentVersionResponse"];
             id: string;
             isStarred: boolean;
             kind: string;
@@ -2429,6 +2488,12 @@ export interface components {
         AssignOwnerRequest: {
             /** @description The active internal member who becomes the owner. The admin may name themselves. */
             userId: string;
+        };
+        /** @description Request body for `POST /v1/workspace/files`: attach one ready blob as a Drive file. */
+        AttachFileRequest: {
+            blobId: string;
+            spaceId?: string | null;
+            title?: string | null;
         };
         /** @description Request body to attach a ready upload to a room. */
         AttachMediaRequest: {
@@ -2832,6 +2897,20 @@ export interface components {
             role: string;
             token: string;
             url: string;
+        };
+        /**
+         * @description The current file version of a Drive file, carried on attach, thumbnail and duplicate
+         *     answers (and single-asset reads). `hasThumbnail` lives here, not on the asset.
+         */
+        CurrentVersionResponse: {
+            contentType: string;
+            filename: string;
+            hasThumbnail: boolean;
+            id: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: int32 */
+            versionNumber: number;
         };
         /** @description A page of departments. */
         DepartmentPage: {
@@ -3934,6 +4013,19 @@ export interface components {
         WorkspaceSettingsResponse: {
             canCreateSpace: boolean;
             spaceCreationPolicy: string;
+        };
+        /**
+         * @description Request body for `POST /v1/workspace/uploads`: the `POST /v1/blobs` fields plus a Space
+         *     or a Doc/Slide target. `spaceId` and `assetId` together are refused.
+         */
+        WorkspaceUploadRequest: {
+            assetId?: string | null;
+            contentType: string;
+            filename: string;
+            sha256: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            spaceId?: string | null;
         };
         /** @description One-time WebSocket authentication ticket returned by `POST /v1/ws-ticket`. */
         WsTicketResponse: {
@@ -14289,6 +14381,178 @@ export interface operations {
             };
         };
     };
+    set_asset_thumbnail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/plain": string;
+            };
+        };
+        responses: {
+            /** @description Thumbnail set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetResponse"];
+                };
+            };
+            /** @description Invalid asset id, content type or thumbnail bytes */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is not a live image file, it changed, or the org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Thumbnail body exceeds 262144 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_workspace_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachFileRequest"];
+            };
+        };
+        responses: {
+            /** @description File asset created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetResponse"];
+                };
+            };
+            /** @description Invalid blobId, title or spaceId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not create in that Space */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob or Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob is pending or already attached, or the org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_workspace_settings: {
         parameters: {
             query?: never;
@@ -14836,6 +15100,97 @@ export interface operations {
             /** @description The last manager cannot leave */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_workspace_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending blob created with a presigned upload URL */
+            201: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateBlobResponse"];
+                };
+            };
+            /** @description Invalid body or field validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not upload there */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space or asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset kind cannot receive uploads, or the org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Declared size exceeds the blob limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
