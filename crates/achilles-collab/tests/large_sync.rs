@@ -5,9 +5,10 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! Fix 14: a large join SYNC (estimated size above 256 KiB) is encoded on the blocking pool.
-//! Adding the member and computing its SYNC stay one actor step, so no update lands between
-//! them: the joiner sees SYNC first, then every later update, in order.
+//! Fix 14: a large join SYNC (estimated size above 256 KiB) arrives whole, and no later
+//! update lands inside it: adding the member and computing its SYNC stay one actor step, so
+//! the joiner sees SYNC first, then every later update, in order. (That the encode runs on
+//! the blocking pool is not observable from here.)
 
 mod support;
 
@@ -23,7 +24,7 @@ async fn joined(h: &Harness, session: &SessionContext) -> Client {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_large_join_sync_arrives_whole_and_before_later_updates() {
+async fn the_joiner_reads_the_whole_sync_before_any_later_update() {
     let h = Harness::new();
     let filler = "x".repeat(300_000);
     h.store.seed(Peer::new(1).paragraph(&filler));
