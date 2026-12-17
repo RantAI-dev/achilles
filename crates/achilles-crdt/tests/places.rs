@@ -77,7 +77,6 @@ fn a_valid_update_resolves_and_stages_without_committing() {
         resolution.blocks()[2].nominal,
         NominalPlace::Child {
             parent: achilles_crdt::Wid::new(42, 1),
-            keyed: false,
             key: None
         }
     );
@@ -308,7 +307,6 @@ fn a_resent_block_at_the_tail_of_a_large_index_resolves() {
         resolution.blocks()[0].nominal,
         NominalPlace::Child {
             parent: Wid::new(42, 59_998),
-            keyed: false,
             key: None
         }
     );
