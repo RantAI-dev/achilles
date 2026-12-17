@@ -18,6 +18,7 @@ mod state;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod wire;
 mod worker;
 
 pub use compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan, RepinPlan};
@@ -30,6 +31,10 @@ pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::CrdtStore;
+pub use wire::{
+    AnyValues, Wid, WireBlock, WireBlockKind, WireClient, WireContent, WireDeleteClient, WireError,
+    WireItem, WireParent, WireTypeRef, WireUpdate,
+};
 pub use worker::run_compaction_worker;
 
 /// The generation of a new head. Only a restore (W4-3b) bumps it.
