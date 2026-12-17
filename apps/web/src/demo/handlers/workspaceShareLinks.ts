@@ -292,7 +292,8 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
     shareLinkId: link.id,
     from: previousRole,
     to: effectiveRole,
-    expiresAt: link.expiresAt,
+    // As sent, null when left out: the server records the change, not the link's state.
+    expiresAt: rawExpiresAt ?? null,
   });
   // One event per change: a lowered role is the stronger reason when both happen.
   if (lowered) {

@@ -12,7 +12,6 @@ import {
   type PatchShareLinkRequest,
 } from '../clients/workspace';
 import {
-  invalidateAllShareLinkReads,
   invalidateShareLinkReads,
   useWorkspaceQueryClient,
   workspaceKeys,
@@ -97,18 +96,14 @@ export function useRevokeShareLink() {
 
 /**
  * Opens a share link by its token. The token goes in the mutation body only: never a query
- * key, never a URL. A successful open refreshes the session's link lists.
+ * key, never a URL. An open changes no list, so nothing is read again.
  */
 export function useOpenShareLink() {
   const transport = useFeatureTransport('workspace');
   const queryClient = useWorkspaceQueryClient();
-  const epoch = useSessionEpoch();
 
   return useMutation(
-    {
-      mutationFn: ({ token }: { token: string }) => openShareLink(transport, { token }),
-      onSuccess: () => invalidateAllShareLinkReads(queryClient, epoch),
-    },
+    { mutationFn: ({ token }: { token: string }) => openShareLink(transport, { token }) },
     queryClient
   );
 }
