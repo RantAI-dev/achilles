@@ -112,7 +112,6 @@ struct JoinedSocket {
     task: JoinHandle<()>,
     log: Arc<Mutex<LogState>>,
     gate: watch::Sender<bool>,
-    inbound: mpsc::UnboundedSender<DocInbound>,
 }
 
 impl JoinedSocket {
@@ -167,11 +166,12 @@ async fn joined_socket(h: &Harness, session: &SessionContext) -> JoinedSocket {
             },
         )))
         .expect("the socket is waiting");
+    // The sender stays alive for the test's life, or the socket would read the peer as gone.
+    std::mem::forget(inbound_tx);
     let socket = JoinedSocket {
         task,
         log,
         gate: gate_tx,
-        inbound: inbound_tx,
     };
     wait_for_event(&socket, "end Sync").await;
     socket
@@ -224,38 +224,27 @@ async fn a_send_that_misses_the_close_budget_is_dropped_and_nothing_follows_it()
     tokio::time::advance(Duration::from_secs(2)).await;
     wait_finished(&socket.task).await;
 
-    let log = socket.log.lock().unwrap();
+    let (events, violated) = {
+        let log = socket.log.lock().unwrap();
+        (log.events.clone(), log.violated)
+    };
+    assert!(events.iter().any(|event| event == "dropped"), "{events:?}");
     assert!(
-        log.events.iter().any(|event| event == "dropped"),
-        "{:?}",
-        log.events
+        !violated,
+        "a send started after one was dropped: {events:?}"
     );
-    assert!(
-        !log.violated,
-        "a send started after one was dropped: {:?}",
-        log.events
-    );
-    drop(log);
 
     socket.set_gate(true);
     h.settle().await;
-    let log = socket.log.lock().unwrap();
+    let events = socket.events();
+    let violated = socket.log.lock().unwrap().violated;
+    assert!(!violated, "nothing was written after the drop: {events:?}");
+    let dropped_at = events.iter().position(|event| event == "dropped").unwrap();
     assert!(
-        !log.violated,
-        "nothing was written after the drop: {:?}",
-        log.events
-    );
-    let dropped_at = log
-        .events
-        .iter()
-        .position(|event| event == "dropped")
-        .unwrap();
-    assert!(
-        log.events[dropped_at..]
+        events[dropped_at..]
             .iter()
             .all(|event| !event.starts_with("start")),
-        "no send starts after the dropped one: {:?}",
-        log.events
+        "no send starts after the dropped one: {events:?}"
     );
 }
 
@@ -299,27 +288,20 @@ async fn a_room_close_gives_the_send_its_budget_and_drops_the_transport_after_it
     tokio::time::advance(Duration::from_secs(2)).await;
     wait_finished(&socket.task).await;
 
-    let log = socket.log.lock().unwrap();
+    let (events, violated) = {
+        let log = socket.log.lock().unwrap();
+        (log.events.clone(), log.violated)
+    };
+    assert!(events.iter().any(|event| event == "dropped"), "{events:?}");
     assert!(
-        log.events.iter().any(|event| event == "dropped"),
-        "{:?}",
-        log.events
+        !violated,
+        "a send started after one was dropped: {events:?}"
     );
+    let dropped_at = events.iter().position(|event| event == "dropped").unwrap();
     assert!(
-        !log.violated,
-        "a send started after one was dropped: {:?}",
-        log.events
-    );
-    let dropped_at = log
-        .events
-        .iter()
-        .position(|event| event == "dropped")
-        .unwrap();
-    assert!(
-        log.events[dropped_at..]
+        events[dropped_at..]
             .iter()
             .all(|event| !event.starts_with("start")),
-        "no send starts after the dropped one: {:?}",
-        log.events
+        "no send starts after the dropped one: {events:?}"
     );
 }
