@@ -1859,13 +1859,19 @@ async fn twenty_concurrent_link_resolves_by_another_creator_all_succeed() {
     .await
     .unwrap();
 
-    let mut handles = Vec::new();
+    let mut openers = Vec::new();
     for _ in 0..20 {
-        let opener = member(&pool, org).await;
+        openers.push(member(&pool, org).await);
+    }
+    let barrier = Arc::new(tokio::sync::Barrier::new(openers.len()));
+    let mut handles = Vec::new();
+    for opener in openers {
         let svc = svc.clone();
         let who = caller(opener, org);
         let reference = ShareLinkRef::Token(link.token.clone());
+        let barrier = barrier.clone();
         handles.push(tokio::spawn(async move {
+            barrier.wait().await;
             svc.resolve_link_download(&who, &reference, DownloadVariant::File)
                 .await
         }));
