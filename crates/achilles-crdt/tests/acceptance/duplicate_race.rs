@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::compaction_support::{
     self, Writer, append, body_text, content_updated_rows, doc_asset, head, key_names,
-    payload_rows, replay, update_seqs,
+    payload_rows, replay, restore_to_self, update_seqs,
 };
 use crate::duplicate::{SourceRows, dup_of, duplicate, open_duplicate, payload_of, snapshot_rows};
 use crate::support::{self, HeadSeed, Snap};
@@ -375,5 +375,56 @@ async fn an_append_committed_during_the_copy_is_left_out() {
     )
     .await;
     assert_eq!(ack.first_seq, 3, "the next seq after the copied two");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn updates_of_an_older_generation_are_not_copied() {
+    let (db, org, source) = doc_asset().await;
+    let store = compaction_support::store(&db.pool);
+    let mut writer = Writer::default();
+    append(
+        &store,
+        org,
+        source,
+        INITIAL_GENERATION,
+        &[writer.text("first")],
+    )
+    .await;
+    restore_to_self(&store, &db.pool, org, source).await;
+    assert_eq!(restore_to_self(&store, &db.pool, org, source).await, 3);
+    let pending = [writer.text(" second"), writer.key("later", "yes")];
+    append(&store, org, source, 3, &pending).await;
+
+    // One stale row, written behind the API: generation 1, seq 2 lies inside the copied range
+    // (compacted_seq 0, last_seq 2] of generation 3.
+    let stale = support::key_update("stale", "old");
+    sqlx::query(
+        "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
+         VALUES ($1, $2, $3, 1, 2, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(source)
+    .bind(&stale)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let copy = duplicate(&db.pool, &CrdtDuplicateHook::default(), org, source)
+        .await
+        .unwrap();
+    let copy_head = head(&db.pool, copy).await.unwrap();
+    assert_eq!(copy_head.last_seq, 2);
+    assert_eq!(copy_head.pending_count, 2);
+    assert_eq!(
+        update_seqs(&db.pool, copy, INITIAL_GENERATION).await,
+        vec![1, 2]
+    );
+    assert_eq!(
+        payloads_in(&db.pool, copy, INITIAL_GENERATION).await,
+        pending.to_vec(),
+        "only the current generation's payloads were copied"
+    );
     db.finish().await;
 }
