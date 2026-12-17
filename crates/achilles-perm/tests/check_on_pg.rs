@@ -11,13 +11,70 @@
 
 #[path = "support/pg.rs"]
 mod pg;
-#[path = "suite/mod.rs"]
-mod suite;
 
 use achilles_audit::{Actor, AuditContext};
-use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter, Tuple};
+use achilles_perm::{
+    ObjectRef, ObjectType, OrgId, PermissionService, PgPermissionService, PgTupleWriter, Relation,
+    Subject, SubjectType, Tuple, TupleSubject, Userset,
+};
 use pg::TestDb;
-use suite::{grant, grant_set, guest, link, obj, org, rel, user};
+use uuid::Uuid;
+
+// The fixture shapes suite/mod.rs uses, inlined so this target stands alone.
+fn org(n: u128) -> OrgId {
+    OrgId::new(Uuid::from_u128(0x0a00_0000 + n)).unwrap()
+}
+
+fn id(n: u128) -> Uuid {
+    Uuid::from_u128(n)
+}
+
+fn subject(kind: SubjectType, n: u128) -> Subject {
+    Subject::new(kind, id(n)).unwrap()
+}
+
+fn user(n: u128) -> Subject {
+    subject(SubjectType::User, n)
+}
+
+fn guest(n: u128) -> Subject {
+    subject(SubjectType::Guest, n)
+}
+
+fn obj(name: &str, n: u128) -> ObjectRef {
+    ObjectRef::new(ObjectType::new(name).unwrap(), id(n)).unwrap()
+}
+
+fn rel(name: &str) -> Relation {
+    Relation::new(name).unwrap()
+}
+
+fn grant(object: &ObjectRef, relation: &str, who: Subject) -> Tuple {
+    Tuple {
+        object: object.clone(),
+        relation: rel(relation),
+        subject: TupleSubject::Subject(who),
+    }
+}
+
+fn grant_set(object: &ObjectRef, relation: &str, set: &ObjectRef, set_relation: &str) -> Tuple {
+    Tuple {
+        object: object.clone(),
+        relation: rel(relation),
+        subject: TupleSubject::Userset(Userset {
+            object: set.clone(),
+            relation: rel(set_relation),
+        }),
+    }
+}
+
+fn link(object: &ObjectRef, relation: &str, other: &ObjectRef) -> Tuple {
+    Tuple {
+        object: object.clone(),
+        relation: rel(relation),
+        subject: TupleSubject::Object(other.clone()),
+    }
+}
 
 fn system() -> AuditContext {
     AuditContext {
@@ -76,7 +133,7 @@ async fn check_on_agrees_with_check() {
     let group = obj("group", 1);
     write(
         &db.pool,
-        org,
+        org_id,
         &[
             grant_set(&grouped, "viewer", &group, "member"),
             grant(&group, "member", user(3)),
@@ -93,7 +150,7 @@ async fn check_on_agrees_with_check() {
     let parent = obj("asset", 4);
     write(
         &db.pool,
-        org,
+        org_id,
         &[
             link(&child, "parent", &parent),
             grant(&parent, "viewer", user(4)),
