@@ -463,6 +463,88 @@ async fn reconcile_waits_for_a_writer_that_holds_the_org_row() {
 }
 
 #[tokio::test]
+async fn reconcile_sees_an_attach_committed_by_the_writer_holding_the_org_row() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = support::org(pool).await;
+    let owner = support::member(pool, org).await;
+    let blob = support::ready_blob(pool, org, 40).await;
+    let mut holder = support::hold_org_row(pool, org).await;
+    let task = {
+        let pool = pool.clone();
+        tokio::spawn(async move { reconcile_org(&pool, org).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!task.is_finished(), "the pass waits for the held org row");
+
+    // What an attach writes, inside the transaction holding the org row, while the pass waits.
+    let asset = Uuid::now_v7();
+    let version = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id) \
+         VALUES ($1, $2, 'file', 'Storage asset', $3)",
+    )
+    .bind(asset)
+    .bind(org)
+    .bind(owner)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_file_versions \
+         (id, org_id, asset_id, version_number, blob_id, thumbnail_blob_id) \
+         VALUES ($1, $2, $3, 1, $4, NULL)",
+    )
+    .bind(version)
+    .bind(org)
+    .bind(asset)
+    .bind(blob)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE workspace_assets SET current_file_version_id = $2 WHERE id = $1")
+        .bind(asset)
+        .bind(version)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_blob_refs \
+         (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
+         VALUES ($1, $2, 40, 1, 0)",
+    )
+    .bind(org)
+    .bind(blob)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE workspace_org_storage \
+         SET active_blob_bytes = active_blob_bytes + 40 WHERE org_id = $1",
+    )
+    .bind(org)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    holder.commit().await.unwrap();
+
+    let outcome = support::join(task).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        ReconcileOutcome::default(),
+        "the pass sees the committed attach and finds no drift"
+    );
+    assert_eq!(support::refs(pool, org, blob).await, Some((40, 1, 0)));
+    assert_eq!(support::ledger(pool, org).await, (40, 0, 0));
+    assert!(
+        support::reclaim_jobs(pool, org).await.is_empty(),
+        "no blob.reclaim for the attached blob"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn reconcile_gives_up_after_the_request_lock_timeout() {
     let db = TestDb::new().await;
     let pool = &db.pool;
