@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
-import { Play, RefreshCw, Sparkles, X } from 'lucide-react';
+import { Play, X } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
 import { canViewAsset } from '../../../lib/permissions';
 import type { WorkspaceAsset } from '../../../types/achilles';
@@ -8,8 +8,7 @@ import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 
 export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = ({ asset, canEdit }) => {
-  const { organization, currentUser, assets, spaces, teams, baseRecords, showToast } =
-    useAchilles();
+  const { organization, currentUser, assets, spaces, teams, baseRecords } = useAchilles();
   const [activeSlide, setActiveSlide] = useState(0);
   const [presenterMode, setPresenterMode] = useState(false);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -50,9 +49,9 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
       title: 'Delivery & Milestone Snapshot',
       subtitle:
         canViewRoadmapBase && embeddedBaseAsset
-          ? `Real-time linked widgets from ${embeddedBaseAsset.title}`
+          ? `Widgets linked from ${embeddedBaseAsset.title}`
           : 'Quarterly executive summary highlights & milestone readiness',
-      tag: canViewRoadmapBase ? 'SLIDE 02 · LIVE DATA EMBED' : 'SLIDE 02 · HIGHLIGHTS',
+      tag: canViewRoadmapBase ? 'SLIDE 02 · BASE EMBED' : 'SLIDE 02 · HIGHLIGHTS',
     },
     {
       title: 'Q4 Launch Rollout Plan',
@@ -163,7 +162,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
             </div>
             {canViewRoadmapBase && (
               <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-                Live Synced: Base (<NumberFlow value={roadmap.length} /> items)
+                Base (<NumberFlow value={roadmap.length} /> items)
               </span>
             )}
           </div>
@@ -278,7 +277,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
       )}
 
       <div className="flex items-center justify-between text-xs text-muted-foreground border-t border-border pt-2.5">
-        <span>Slides Deck · .pptx / PDF Export Ready</span>
+        <span>Slides Deck</span>
         <span className="font-mono tabular-nums">
           {idx + 1} / {slides.length}
         </span>
@@ -289,29 +288,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
   return (
     <div className="flex-1 flex flex-col bg-muted/25 overflow-hidden">
       {/* Toolbar */}
-      <div className="px-6 py-2.5 border-b border-border bg-card flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          {canViewRoadmapBase && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                showToast(
-                  'Live KPI data refreshed',
-                  'Pulled latest metrics from Product Roadmap Base & Sheets.',
-                  'success'
-                )
-              }
-            >
-              <RefreshCw className="h-3.5 w-3.5 text-emerald-500" />
-              Refresh Live Data
-            </Button>
-          )}
-          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium text-muted-foreground">
-            <Sparkles className="h-3.5 w-3.5 text-primary" />
-            Doc-to-Slides Ready
-          </span>
-        </div>
+      <div className="px-6 py-2.5 border-b border-border bg-card flex items-center justify-end gap-2">
         <Button variant="default" size="sm" onClick={openPresenter}>
           <Play className="h-3.5 w-3.5" />
           Presenter Mode

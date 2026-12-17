@@ -106,10 +106,7 @@ export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = (
           <div className="max-w-3xl mx-auto space-y-4">
             {/* Banner */}
             <div className="rounded-lg border border-border border-t-2 border-t-rose-500 bg-card p-6">
-              <span className="text-xs font-mono font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                First-Class Form · Synced with Base
-              </span>
-              <h2 className="mt-1 text-xl font-bold tracking-[-0.02em] text-foreground">{asset.title}</h2>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-foreground">{asset.title}</h2>
               <p className="mt-1.5 text-sm text-muted-foreground">
                 Every submission automatically creates a record in{' '}
                 {canViewBackingBase ? (
@@ -167,13 +164,13 @@ export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = (
             >
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold text-foreground">
-                  Try Live Submission (writes directly to Base Table)
+                  Try a submission (writes to the linked Base table)
                 </span>
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
                   {canSubmitToBackingBase ? (
                     <>
                       <Plus className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Live Sync</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Writes to Base table</span>
                     </>
                   ) : (
                     <>
@@ -232,17 +229,11 @@ export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = (
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="rounded-lg border border-border bg-card p-4">
                     <p className="text-xs text-muted-foreground">Total Responses</p>
                     <p className="text-2xl font-bold font-mono text-foreground mt-1 tabular-nums">
                       <NumberFlow value={feedbackRows.length} />
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-border bg-card p-4">
-                    <p className="text-xs text-muted-foreground">Avg. Satisfaction</p>
-                    <p className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-                      4.7 / 5.0
                     </p>
                   </div>
                   <div className="rounded-lg border border-border bg-card p-4 flex flex-col justify-between">
@@ -260,7 +251,7 @@ export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = (
 
                 <div className="rounded-lg border border-border bg-card overflow-hidden">
                   <div className="px-4 py-3 border-b border-border text-sm font-semibold text-foreground">
-                    Individual Responses (Live from Base)
+                    Individual Responses
                   </div>
                   <div className="divide-y divide-border">
                     {feedbackRows.map((row) => (
