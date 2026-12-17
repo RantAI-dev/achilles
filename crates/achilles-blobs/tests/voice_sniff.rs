@@ -1,6 +1,8 @@
 //! W4-24 acceptance (plan behaviours 1 to 13): the audio types of voice recordings. The fixtures in
 //! `fixtures/voice/` are ffmpeg 6 output: WebM with `-c:a libopus -live 1`, M4A with `-c:a aac`, and
-//! fragmented MP4 with `-movflags frag_keyframe+empty_moov+default_base_moof -brand isom`.
+//! fragmented MP4 with `-movflags frag_keyframe+empty_moov+default_base_moof -brand isom`. The
+//! `chrome-151-*` files are 1.5 s MediaRecorder recordings from headless Chrome 151 with a fake
+//! microphone: `audio/webm;codecs=opus`, and `audio/mp4` (which this build records as Opus in MP4).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -18,14 +20,18 @@ const VP8_OPUS_WEBM: &[u8] = include_bytes!("fixtures/voice/ffmpeg-vp8-opus.webm
 const AAC_M4A: &[u8] = include_bytes!("fixtures/voice/ffmpeg-aac.m4a");
 const AAC_FRAGMENTED_MP4: &[u8] = include_bytes!("fixtures/voice/ffmpeg-aac-fragmented.mp4");
 const H264_AAC_MP4: &[u8] = include_bytes!("fixtures/voice/ffmpeg-h264-aac.mp4");
+const CHROME_OPUS_WEBM: &[u8] = include_bytes!("fixtures/voice/chrome-151-opus.webm");
+const CHROME_OPUS_MP4: &[u8] = include_bytes!("fixtures/voice/chrome-151-opus.mp4");
 
 /// Each fixture with the type `detect_upload` returns for the whole file.
-const FIXTURES: [(&str, &[u8], &str); 5] = [
+const FIXTURES: [(&str, &[u8], &str); 7] = [
     ("ffmpeg-opus-live.webm", OPUS_WEBM, "audio/webm"),
     ("ffmpeg-vp8-opus.webm", VP8_OPUS_WEBM, "video/webm"),
     ("ffmpeg-aac.m4a", AAC_M4A, "audio/mp4"),
     ("ffmpeg-aac-fragmented.mp4", AAC_FRAGMENTED_MP4, "audio/mp4"),
     ("ffmpeg-h264-aac.mp4", H264_AAC_MP4, "video/mp4"),
+    ("chrome-151-opus.webm", CHROME_OPUS_WEBM, "audio/webm"),
+    ("chrome-151-opus.mp4", CHROME_OPUS_MP4, "audio/mp4"),
 ];
 
 const EBML_HEADER: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
@@ -155,7 +161,7 @@ fn with_tail(fixture: &[u8], tail: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_chrome_or_firefox_opus_recording_is_audio_webm() {
-    // ffmpeg's libopus output stands in for `audio/webm;codecs=opus` until the browser recordings land.
+    assert_eq!(detect_upload(probe(CHROME_OPUS_WEBM)), Some("audio/webm"));
     assert_eq!(detect_upload(probe(OPUS_WEBM)), Some("audio/webm"));
     // The base check still reads the file as video/webm; only the Tracks element narrows it.
     assert_eq!(detect_file(OPUS_WEBM), Some("video/webm"));
@@ -206,6 +212,7 @@ fn an_m4a_brand_is_audio_mp4_wherever_moov_sits() {
 #[test]
 fn a_fragmented_audio_only_mp4_is_audio_mp4() {
     assert_eq!(detect_upload(AAC_FRAGMENTED_MP4), Some("audio/mp4"));
+    assert_eq!(detect_upload(CHROME_OPUS_MP4), Some("audio/mp4"));
     for brand in [b"isom", b"iso5", b"mp42"] {
         let mut file = ftyp(brand, &[brand]);
         file.extend(moov(&[trak(b"soun")]));

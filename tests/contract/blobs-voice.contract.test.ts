@@ -15,6 +15,8 @@ const VOICE_FILES: { file: string; contentType: string }[] = [
   { file: "ffmpeg-opus-live.webm", contentType: "audio/webm" },
   { file: "ffmpeg-aac-fragmented.mp4", contentType: "audio/mp4" },
   { file: "ffmpeg-aac.m4a", contentType: "audio/mp4" },
+  { file: "chrome-151-opus.webm", contentType: "audio/webm" },
+  { file: "chrome-151-opus.mp4", contentType: "audio/mp4" },
 ];
 
 const RECORDING_DIR = new URL("./fixtures/voice/", import.meta.url);
