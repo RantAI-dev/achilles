@@ -93,8 +93,8 @@ impl WorkspaceService {
         expected_version_id: Uuid,
         thumbnail_blob_id: Uuid,
     ) -> Result<AssetView, WorkspaceError> {
-        // Only the access listings load before the transaction (they need pool connections
-        // of the permission service's own). The viewer and editor re-checks run inside the
+        // Only the access listings load before the transaction, so the locked section stays
+        // short. The viewer and editor re-checks run inside the
         // transaction, on its own connection, after the asset row locks: a grant removed
         // while this commit waits for that row must refuse it, not slip through on the
         // answer from before the wait.
