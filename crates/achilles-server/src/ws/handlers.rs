@@ -1,14 +1,17 @@
 //! HTTP handlers for `POST /v1/ws-ticket` and `GET /v1/ws`.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 
+use achilles_auth::SessionContext;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
 use achilles_core::time::format_ts;
-use achilles_realtime::gateway::{AdmitError, SocketContext};
-use achilles_realtime::ticket::TicketError;
+use achilles_realtime::gateway::{AdmitError, Gateway, SocketContext};
+use achilles_realtime::registry::Admission;
+use achilles_realtime::ticket::{TicketError, TicketScope, TicketStore};
 use axum::Json;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
@@ -74,19 +77,39 @@ pub(crate) async fn issue_ticket(
     session: Session,
     headers: HeaderMap,
 ) -> Response {
-    let OriginHeader::Value(origin) = web_guard::origin_header(&headers) else {
-        return ApiError::new(ErrorCode::PermissionDenied)
+    let origin = match ticket_origin(&headers) {
+        Ok(origin) => origin,
+        Err(response) => return response,
+    };
+    issue_ticket_response(&ws.tickets, session.ctx, &origin, TicketScope::Gateway)
+}
+
+/// The ticket routes' Origin rule: exactly one Origin header, present and not `null`.
+/// Shared by `/v1/ws-ticket` and the document ticket route, so neither can drift.
+pub(crate) fn ticket_origin(headers: &HeaderMap) -> Result<String, Response> {
+    let OriginHeader::Value(origin) = web_guard::origin_header(headers) else {
+        return Err(ApiError::new(ErrorCode::PermissionDenied)
             .with_message("The request origin is not allowed.")
-            .into_response();
+            .into_response());
     };
     if origin == "null" {
-        return ApiError::new(ErrorCode::PermissionDenied)
+        return Err(ApiError::new(ErrorCode::PermissionDenied)
             .with_message("The request origin is not allowed.")
-            .into_response();
+            .into_response());
     }
+    Ok(origin)
+}
 
+/// Issues one scoped ticket and answers by the ticket routes' shared rules: `201` with the
+/// ticket body, `503` when the store is full.
+pub(crate) fn issue_ticket_response(
+    tickets: &TicketStore,
+    session: SessionContext,
+    origin: &str,
+    scope: TicketScope,
+) -> Response {
     let ticket = achilles_auth::new_token();
-    match ws.tickets.issue(&ticket, session.ctx, &origin) {
+    match tickets.issue_scoped(&ticket, session, origin, scope) {
         Ok(expires_at) => (
             StatusCode::CREATED,
             [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
@@ -116,47 +139,22 @@ pub(crate) async fn ws_upgrade(
     request_id: Option<Extension<RequestId>>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    if let Some(err) = check_forbidden_query_params(&uri) {
-        return err.into_response();
-    }
-
-    let origin = match web_guard::origin_header(&headers) {
-        OriginHeader::Value(origin)
-            if origin != "null" && ws.allowed_origins.iter().any(|allowed| allowed == &origin) =>
-        {
-            origin
-        }
-        _ => {
-            return ApiError::new(ErrorCode::PermissionDenied)
-                .with_message("The request origin is not allowed.")
-                .into_response();
-        }
+    let admitted = match admit_upgrade(
+        &ws.gateway,
+        &ws.allowed_origins,
+        client.ip,
+        &uri,
+        &headers,
+        upgrade,
+    ) {
+        Ok(admitted) => admitted,
+        Err(response) => return response,
     };
-
-    let upgrade = match upgrade {
-        Ok(upgrade) => upgrade,
-        Err(err) => {
-            return ApiError::new(ErrorCode::InvalidRequest)
-                .with_message("Expected a WebSocket upgrade request.")
-                .with_cause(err)
-                .into_response();
-        }
-    };
-
-    let admission = match ws.gateway.admit(client.ip) {
-        Ok(admission) => admission,
-        Err(AdmitError::Busy) => {
-            return ApiError::new(ErrorCode::RateLimited)
-                .with_retry_after(RETRY_AFTER_SECONDS)
-                .into_response();
-        }
-        Err(AdmitError::ShuttingDown) => {
-            return ApiError::new(ErrorCode::Unavailable)
-                .with_retry_after(RETRY_AFTER_SECONDS)
-                .with_cause("websocket gateway shutting down")
-                .into_response();
-        }
-    };
+    let AdmittedUpgrade {
+        origin,
+        admission,
+        upgrade,
+    } = admitted;
 
     let req_id = request_id.map_or_else(
         || RequestId::from_header(None).as_str().to_owned(),
@@ -178,6 +176,74 @@ pub(crate) async fn ws_upgrade(
                 .run(admission, AxumTransport::new(socket), ctx)
                 .instrument(span)
         })
+}
+
+/// An upgrade that passed every pre-upgrade check: its Origin, its admission slot and the
+/// upgrade itself, ready for the caller to run its socket.
+pub(crate) struct AdmittedUpgrade {
+    pub(crate) origin: String,
+    pub(crate) admission: Admission,
+    pub(crate) upgrade: WebSocketUpgrade,
+}
+
+/// The checks both socket routes run before upgrading, in order: forbidden query
+/// parameters, Origin, upgrade headers, then gateway admission. Shared so the document
+/// socket cannot drift from the gateway socket's refusals.
+pub(crate) fn admit_upgrade(
+    gateway: &Arc<Gateway>,
+    allowed_origins: &[String],
+    client_ip: IpAddr,
+    uri: &Uri,
+    headers: &HeaderMap,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Result<AdmittedUpgrade, Response> {
+    if let Some(err) = check_forbidden_query_params(uri) {
+        return Err(err.into_response());
+    }
+
+    let origin = match web_guard::origin_header(headers) {
+        OriginHeader::Value(origin)
+            if origin != "null" && allowed_origins.iter().any(|allowed| allowed == &origin) =>
+        {
+            origin
+        }
+        _ => {
+            return Err(ApiError::new(ErrorCode::PermissionDenied)
+                .with_message("The request origin is not allowed.")
+                .into_response());
+        }
+    };
+
+    let upgrade = match upgrade {
+        Ok(upgrade) => upgrade,
+        Err(err) => {
+            return Err(ApiError::new(ErrorCode::InvalidRequest)
+                .with_message("Expected a WebSocket upgrade request.")
+                .with_cause(err)
+                .into_response());
+        }
+    };
+
+    let admission = match gateway.admit(client_ip) {
+        Ok(admission) => admission,
+        Err(AdmitError::Busy) => {
+            return Err(ApiError::new(ErrorCode::RateLimited)
+                .with_retry_after(RETRY_AFTER_SECONDS)
+                .into_response());
+        }
+        Err(AdmitError::ShuttingDown) => {
+            return Err(ApiError::new(ErrorCode::Unavailable)
+                .with_retry_after(RETRY_AFTER_SECONDS)
+                .with_cause("websocket gateway shutting down")
+                .into_response());
+        }
+    };
+
+    Ok(AdmittedUpgrade {
+        origin,
+        admission,
+        upgrade,
+    })
 }
 
 fn check_forbidden_query_params(uri: &Uri) -> Option<ApiError> {
