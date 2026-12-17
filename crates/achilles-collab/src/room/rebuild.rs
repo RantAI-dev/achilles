@@ -67,6 +67,7 @@ impl Room {
             estimate: real,
             real,
             applied_since: 0,
+            deleted_since: false,
         };
         self.refresh_cost();
         if !doc::is_empty_update(&diff) {
