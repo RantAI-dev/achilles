@@ -30,6 +30,7 @@ import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
 import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSection';
 import { AdminSidebarSection } from './AdminSidebarSection';
 import { SidebarSectionAddButton } from './SidebarSectionAddButton';
+import { useEditorAsset } from '../../modules/workspace/drive/useEditorAsset';
 import { TasksSidebarSection } from '../../modules/tasks/TasksSidebarSection';
 import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
@@ -40,7 +41,6 @@ import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
 import { useSidebarWidth } from './sidebarWidth';
 import {
-  canEditAsset,
   canViewAgent,
   canViewApproval,
   canViewAsset,
@@ -208,13 +208,9 @@ export const ContextSidebar: React.FC<{
     return dates;
   }, [calEvents, calendarLayers, primaryIanaTz]);
 
-  const activeBaseAsset = useMemo(
-    () =>
-      activeAssetId
-        ? assets.find((a) => a.id === activeAssetId && a.type === 'base') ?? null
-        : null,
-    [activeAssetId, assets]
-  );
+  // The open Base as the page beside it reads it: the title and the rights come from the server.
+  const { opened } = useEditorAsset(activeModule === 'workspace' ? activeAssetId : null);
+  const openedBase = opened?.asset.type === 'base' ? opened : null;
 
   const viewableAgents = useMemo(
     () => agents.filter((a) => canViewAgent(currentUser, a, teams, projects)),
@@ -467,8 +463,8 @@ export const ContextSidebar: React.FC<{
       {activeModule === 'meetings' && <MeetingsSidebarSection />}
 
       {/* WORKSPACE SIDEBAR */}
-      {activeModule === 'workspace' && activeBaseAsset && (() => {
-        const baseId = activeBaseAsset.id;
+      {activeModule === 'workspace' && openedBase && (() => {
+        const baseId = openedBase.asset.id;
         const initCount = baseRecords.filter((r) => r.tableId === baseId).length;
         const accCount = baseAccounts.filter((a) => a.baseAssetId === baseId).length;
         const msCount = baseMilestones.filter((m) => m.baseAssetId === baseId).length;
@@ -491,7 +487,7 @@ export const ContextSidebar: React.FC<{
           ? allTables.filter((t) => t.name.toLowerCase().includes(q))
           : allTables;
 
-        const canEditBase = canEditAsset(currentUser, activeBaseAsset, spaces, teams);
+        const canEditBase = openedBase.rights.canEdit;
 
         const handleCreateCustomTable = (e: React.FormEvent) => {
           e.preventDefault();
@@ -506,7 +502,7 @@ export const ContextSidebar: React.FC<{
             {/* Contextual Header: Base Title */}
             <div className="h-14 px-4 flex items-center justify-between gap-2 shrink-0">
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground truncate">
-                {activeBaseAsset.title}
+                {openedBase.asset.title}
               </h2>
               <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
                 <Database className="h-3 w-3" />
@@ -637,7 +633,7 @@ export const ContextSidebar: React.FC<{
         );
       })()}
 
-      {activeModule === 'workspace' && !activeBaseAsset && <WorkspaceSidebarSection />}
+      {activeModule === 'workspace' && !openedBase && <WorkspaceSidebarSection />}
 
       {/* TASKS SIDEBAR */}
       {activeModule === 'tasks' && <TasksSidebarSection />}
