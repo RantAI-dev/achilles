@@ -26,21 +26,18 @@ export async function handlePatchWorkspaceSettings(ctx: RequestContext): Promise
   const obj = await readJsonObject(ctx.init.body);
   if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const errors = collectUnknownFields(obj, PATCH_KEYS);
-  if ('spaceCreationPolicy' in obj) {
-    const value = obj.spaceCreationPolicy;
-    if (typeof value !== 'string' || !POLICIES.includes(value)) {
-      errors.push(fieldError('/spaceCreationPolicy', 'invalid', 'Use admins_only, admins_and_leads or all_members.'));
-    }
+  // The policy is required: a body without a valid one is a 400 on the field, whatever the caller's role.
+  const value = obj.spaceCreationPolicy;
+  if (typeof value !== 'string' || !POLICIES.includes(value)) {
+    errors.push(fieldError('/spaceCreationPolicy', 'invalid', 'Use admins_only, admins_and_leads or all_members.'));
   }
   // Like the server, a body that does not parse is answered before the caller's role is looked at.
   if (errors.length > 0) return errorResponse('invalid_request', ctx.requestId, { errors });
 
   const caller = auth.caller;
   if (!isOrgAdmin(caller.role)) return errorResponse('permission_denied', ctx.requestId);
-  if (typeof obj.spaceCreationPolicy === 'string') {
-    ctx.store.workspace.policies.set(caller.orgId, obj.spaceCreationPolicy as SpaceCreationPolicy);
-    ctx.store.audit(caller.orgId, 'workspace.settings_updated', 'workspace_settings', caller.orgId);
-  }
+  ctx.store.workspace.policies.set(caller.orgId, value as SpaceCreationPolicy);
+  ctx.store.audit(caller.orgId, 'workspace.settings_updated', 'workspace_settings', caller.orgId);
   const body: WorkspaceSettingsResponse = {
     spaceCreationPolicy: policyOf(ctx.store, caller.orgId),
     canCreateSpace: canCreateSpaceUnderPolicy(ctx.store, caller),
