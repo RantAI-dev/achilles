@@ -22,6 +22,7 @@ import {
   spaceRelation,
   toAssetResponse,
 } from '../workspaceAccess';
+import { directGrantRole } from '../workspaceGrantAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import { starKey, type AssetRecord } from '../workspaceStore';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
@@ -118,10 +119,12 @@ export function handleListAssets(ctx: RequestContext): Response {
     if (asset.orgId !== caller.orgId || asset.trashedAt !== null) continue;
     if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
     if (view === 'space' && asset.spaceId !== spaceId) continue;
+    // Shared with me is a direct grant on someone else's asset (the server's GRANT_EXISTS);
+    // the viewable gate below then admits starred grants as well.
+    if (view === 'shared_with_me' && !(asset.ownerId !== caller.userId && directGrantRole(ctx.store, caller.orgId, asset.id, caller) !== undefined)) continue;
     if (view === 'starred' && !ctx.store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id))) continue;
-    if (view === 'shared_with_me') continue;
     if (view !== 'my_drive' && !canViewAsset(ctx.store, asset, caller)) continue;
-    if (view === 'starred' && spaceId !== undefined && asset.spaceId !== spaceId) continue;
+    if (spaceId !== undefined && asset.spaceId !== spaceId) continue;
     if (q !== undefined && !asset.title.toLowerCase().includes(q.toLowerCase())) continue;
     if (kinds !== null && !kinds.includes(asset.kind)) continue;
     if (ownerId !== undefined && asset.ownerId !== ownerId) continue;

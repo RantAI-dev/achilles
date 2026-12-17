@@ -1,17 +1,27 @@
 import { type FieldError, fieldError } from './http';
 
-// The server's `parse_limit`: 50 by default, at most 100, and a whole number of at least 1.
+// The server's `parse_limit`: 50 by default, capped per list, and a whole number of at least 1.
 export const DEFAULT_WORKSPACE_LIMIT = 50;
 export const MAX_WORKSPACE_LIMIT = 100;
+export const MAX_GRANT_LIMIT = 200;
 
-/** The limit of a list page, or the field error for `/limit`. */
-export function parseWorkspaceLimit(raw: string | undefined): { ok: true; limit: number } | { ok: false; error: FieldError } {
+function parseLimitUpTo(raw: string | undefined, max: number): { ok: true; limit: number } | { ok: false; error: FieldError } {
   if (raw === undefined) return { ok: true, limit: DEFAULT_WORKSPACE_LIMIT };
   const text = raw.trim();
   if (!/^\d+$/.test(text) || Number(text) === 0) {
     return { ok: false, error: fieldError('/limit', 'invalid', 'Use a whole number of at least 1.') };
   }
-  return { ok: true, limit: Math.min(Number(text), MAX_WORKSPACE_LIMIT) };
+  return { ok: true, limit: Math.min(Number(text), max) };
+}
+
+/** The limit of an asset or Space list page, or the field error for `/limit`. */
+export function parseWorkspaceLimit(raw: string | undefined): { ok: true; limit: number } | { ok: false; error: FieldError } {
+  return parseLimitUpTo(raw, MAX_WORKSPACE_LIMIT);
+}
+
+/** The limit of a grant list page (the server caps it at 200), or the field error for `/limit`. */
+export function parseGrantLimit(raw: string | undefined): { ok: true; limit: number } | { ok: false; error: FieldError } {
+  return parseLimitUpTo(raw, MAX_GRANT_LIMIT);
 }
 
 /** The position of the last row of a page: its sort keys and its id. */

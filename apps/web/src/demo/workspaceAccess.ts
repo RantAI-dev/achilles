@@ -1,9 +1,11 @@
 import type { components } from '../api/schema.gen';
 import type { CallerContext } from './handlers/auth';
 import { computeMembershipStatus, type DemoStore, type TeamRecord } from './store';
+import { directGrantRole } from './workspaceGrantAccess';
 import {
   DEFAULT_SPACE_CREATION_POLICY,
   type AssetRecord,
+  type GrantRole,
   type SpaceCreationPolicy,
   type SpaceMemberRecord,
   type SpaceRecord,
@@ -128,11 +130,12 @@ export function mayCreateIn(store: DemoStore, caller: CallerContext, visibility:
   return team !== undefined && team.orgId === caller.orgId && team.leadId === caller.userId;
 }
 
-/** The owner, the editor, the viewer and the manager facts of one asset for one caller. */
+/** The owner, the Space, the manager facts and the direct grant role of one asset for one caller. */
 export interface AssetRelation {
   owner: boolean;
   space: SpaceRecord | undefined;
   spaceRel: SpaceRelation | undefined;
+  grantRole: GrantRole | undefined;
   viewer: boolean;
 }
 
@@ -140,15 +143,26 @@ export function assetRelation(store: DemoStore, asset: AssetRecord, caller: Call
   const owner = asset.orgId === caller.orgId && asset.ownerId === caller.userId;
   const space = spaceOf(store, caller.orgId, asset.spaceId);
   const spaceRel = space ? spaceRelation(store, space, caller) : undefined;
-  return { owner, space, spaceRel, viewer: asset.orgId === caller.orgId && (owner || (spaceRel?.viewer ?? false)) };
+  const grantRole = asset.orgId === caller.orgId ? directGrantRole(store, caller.orgId, asset.id, caller) : undefined;
+  return {
+    owner,
+    space,
+    spaceRel,
+    grantRole,
+    viewer: asset.orgId === caller.orgId && (owner || (spaceRel?.viewer ?? false) || grantRole !== undefined),
+  };
 }
 
-/** Whether the caller may see the asset at all: its owner, or a viewer of its Space. */
+/** Whether the caller may see the asset at all: its owner, a viewer of its Space, or a direct grantee. */
 export function canViewAsset(store: DemoStore, asset: AssetRecord, caller: CallerContext): boolean {
   return assetRelation(store, asset, caller).viewer;
 }
 
-/** The access an asset grants the caller, as the server's `asset_view` computes it. */
+/**
+ * The access an asset grants the caller, as the server's `asset_view` computes it: the role
+ * is the strongest of owner, Space and direct grants; a direct editor grant renames and any
+ * direct grant duplicates, but grants never confer share or move rights by themselves.
+ */
 export function assetAccess(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetResponse['access'] {
   const rel = assetRelation(store, asset, caller);
   const inEditor = rel.spaceRel?.editor ?? false;
@@ -156,12 +170,19 @@ export function assetAccess(store: DemoStore, asset: AssetRecord, caller: Caller
   const inViewer = rel.spaceRel?.viewer ?? false;
   const guest = caller.role === 'guest';
   const isPrivate = rel.space?.visibility === 'private';
+  const role: AssetResponse['access']['role'] = rel.owner
+    ? 'owner'
+    : inEditor || rel.grantRole === 'editor'
+      ? 'editor'
+      : rel.grantRole === 'commenter'
+        ? 'commenter'
+        : 'viewer';
   return {
-    role: rel.owner ? 'owner' : inEditor ? 'editor' : 'viewer',
-    canRename: (rel.owner && !rel.space) || inEditor,
+    role,
+    canRename: (rel.owner && asset.spaceId === null) || inEditor || rel.grantRole === 'editor',
     canMove: guest ? rel.owner : rel.space ? inEditor : rel.owner,
     canShare: guest ? false : rel.owner ? true : !rel.space ? false : isPrivate ? inManager : inManager || inEditor,
-    canDuplicate: rel.owner || inViewer,
+    canDuplicate: rel.owner || inViewer || rel.grantRole !== undefined,
   };
 }
 
