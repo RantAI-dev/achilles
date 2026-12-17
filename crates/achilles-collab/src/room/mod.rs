@@ -196,11 +196,11 @@ impl Room {
             done: None,
         };
         let limit = shared.config.store_timeout;
-        let Ok(permit) = Arc::clone(&shared.loads).acquire_owned().await else {
+        // The permit is held until the document is built: the load bound covers its build too.
+        let Ok(_permit) = Arc::clone(&shared.loads).acquire_owned().await else {
             return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
         };
         let loaded = tokio::time::timeout(limit, shared.store.load_state(org_id, asset_id)).await;
-        drop(permit);
         let state = match loaded {
             Ok(Ok(state)) => state,
             Ok(Err(CrdtError::AssetNotFound | CrdtError::AssetTrashed)) => {
@@ -217,6 +217,25 @@ impl Room {
         };
         let generation = state.generation;
         let last_seq = state.last_seq;
+        // The caps are checked before the build, on the encoded length of the snapshot plus
+        // the updates; the cost is corrected to the built document's real size below.
+        let stored_len = state
+            .snapshot
+            .as_deref()
+            .map_or(0, <[u8]>::len)
+            .saturating_add(
+                state
+                    .updates
+                    .iter()
+                    .map(|update| update.payload.len())
+                    .sum::<usize>(),
+            );
+        let stored_cost = u64::try_from(stored_len)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(shared.config.memory_multiple);
+        if !lock(&shared.rooms).admit_cost(asset_id, room_id, stored_cost, shared.caps) {
+            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
+        }
         let built_with = Arc::clone(&handler);
         let built =
             tokio::task::spawn_blocking(move || doc::build_live(&state, built_with.as_ref())).await;
@@ -227,9 +246,7 @@ impl Room {
         let cost = u64::try_from(real)
             .unwrap_or(u64::MAX)
             .saturating_mul(shared.config.memory_multiple);
-        if !lock(&shared.rooms).admit_cost(asset_id, room_id, cost, shared.caps) {
-            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
-        }
+        lock(&shared.rooms).set_cost(asset_id, room_id, cost);
         let grace_due = Some(Instant::now() + shared.config.join_grace);
         let (check_tx, check_rx) = tokio::sync::mpsc::unbounded_channel();
         Ok(Self {
@@ -248,6 +265,7 @@ impl Room {
                 estimate: real,
                 real,
                 applied_since: 0,
+                deleted_since: false,
             },
             consecutive_failures: 0,
             grace_due,
