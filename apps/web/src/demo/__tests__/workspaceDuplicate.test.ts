@@ -170,6 +170,18 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
     expect(copy.title).toBe('Copy of Plan');
   });
 
+  test('a duplicate audits asset_created then asset_duplicated for the copy, like the server', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const res = await duplicate(fetch, alex, source.id, {});
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as AssetLike;
+    const rows = store.auditLogs.filter((row) => row.objectId === copy.id);
+    expect(rows.map((row) => row.action)).toEqual(['workspace.asset_created', 'workspace.asset_duplicated']);
+    expect(rows[1]?.metadata).toEqual({ sourceAssetId: source.id });
+  });
+
   test('a trashed source answers 409 asset_trashed', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
