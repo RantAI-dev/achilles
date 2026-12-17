@@ -10,11 +10,12 @@ import {
   useTeamMembers,
   useUpdateTeam,
 } from '../../api/queries/useTeams';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { formatMutationError } from '../../api/errors';
 import { buildTeamPickerCandidates } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
-import { canDeleteOrCreateTeam, canManageTeam, canViewSpace } from '../../lib/permissions';
+import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -48,11 +49,13 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   open,
   onOpenChange,
 }) => {
-  const { currentUser, users, spaces, teams, setTeamDefaultSpace, getUserById } = useAchilles();
-  const { canAccess } = useAccess();
+  const { currentUser, users, setTeamDefaultSpace, getUserById } = useAchilles();
+  const { canAccess, route } = useAccess();
   const canWorkspace = canAccess('workspace');
   const canPresence = canAccess('presence');
   const canContacts = canAccess('contacts');
+  const spaceLocked = route('contacts') === 'api';
+  const spaceEditable = canWorkspace && !spaceLocked;
 
   const isOrgAdminUser = canDeleteOrCreateTeam(currentUser);
   const canManage = team ? canManageTeam(currentUser, team) : false;
@@ -60,6 +63,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
 
   const directoryQuery = useDirectory({ enabled: dialogOpen && canContacts });
   const teamMembersQuery = useTeamMembers(team?.id, { enabled: dialogOpen });
+  const spacesQuery = useWorkspaceSpaces({ enabled: dialogOpen && canWorkspace });
   const updateTeamMutation = useUpdateTeam();
   const deleteTeamMutation = useDeleteTeam();
   const addMemberMutation = useAddTeamMember();
@@ -120,18 +124,15 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     [leadCandidates]
   );
 
-  const spaceOptions = useMemo<SelectOption<string>[]>(
-    () => [
-      { value: '__none__', label: 'None (No default Space)' },
-      ...spaces
-        .filter((s) => canViewSpace(currentUser, s, teams))
-        .map((s) => ({
-          value: s.id,
-          label: `${s.name} (${s.visibility})`,
-        })),
-    ],
-    [spaces, currentUser, teams]
-  );
+  const spaceOptions = useMemo<SelectOption<string>[]>(() => {
+    const visible = spacesQuery.data ?? [];
+    const options = visible.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
+    const currentId = team?.defaultSpaceId ?? null;
+    if (currentId && !visible.some((s) => s.id === currentId)) {
+      return [{ value: currentId, label: 'A Space you cannot see' }, ...options];
+    }
+    return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
+  }, [spacesQuery.data, team?.defaultSpaceId]);
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -206,7 +207,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         await removeMemberMutation.mutateAsync({ teamId: team.id, userId });
       }
 
-      if (canWorkspace) {
+      if (spaceEditable) {
         const nextDefaultSpaceId = defaultSpaceId === '__none__' ? null : defaultSpaceId;
         if (nextDefaultSpaceId !== (team.defaultSpaceId ?? null)) {
           setTeamDefaultSpace(team.id, nextDefaultSpaceId);
@@ -254,8 +255,10 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                   <DialogTitle className="truncate">Manage Team</DialogTitle>
                   <DialogDescription className="mt-0.5 truncate">
                     {isOrgAdminUser
-                      ? `Edit members, lead assignment, and default Space for @${team.handle}.`
-                      : canWorkspace
+                      ? spaceEditable
+                        ? `Edit members, lead assignment, and default Space for @${team.handle}.`
+                        : `Edit members and lead assignment for @${team.handle}.`
+                      : spaceEditable
                         ? `Team Lead self-service · Manage members & Space for @${team.handle}.`
                         : `Team Lead self-service · Manage members for @${team.handle}.`}
                   </DialogDescription>
@@ -392,9 +395,15 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       value={defaultSpaceId}
                       onValueChange={setDefaultSpaceId}
                       options={spaceOptions}
+                      disabled={spaceLocked}
                       aria-label="Linked Default Space"
                       className="w-full"
                     />
+                    {spaceLocked && (
+                      <p className="text-[11px] text-muted-foreground">
+                        The team's Space cannot be changed here yet.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -546,7 +555,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                 )
               ) : (
                 <span className="text-[11px] text-muted-foreground">
-                  {canWorkspace
+                  {spaceEditable
                     ? 'Team Lead self-service · Members & Space editable'
                     : 'Team Lead self-service · Members editable'}
                 </span>

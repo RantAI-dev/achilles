@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -57,6 +57,84 @@ function Harness({ teamId }: { teamId: string }) {
       <ManageTeamDialog team={team} open={open} onOpenChange={setOpen} />
     </div>
   );
+}
+
+let switchToUser: ((userId: string) => void) | null = null;
+function Switcher() {
+  switchToUser = useAchilles().switchCurrentUser;
+  return null;
+}
+
+function spaceFixture(id: string, name: string) {
+  return {
+    id,
+    name,
+    description: '',
+    visibility: 'team',
+    defaultAccess: 'edit',
+    teamId: null,
+    icon: 'layers',
+    access: { role: 'manager' },
+    createdAt: AT,
+    updatedAt: AT,
+  };
+}
+
+/** The seeded team with a default Space, opened by its lead, behind one door. */
+function mountSeededDialog(opts: {
+  door: 'demo' | 'api';
+  spaces: ReturnType<typeof spaceFixture>[];
+  extra?: Record<string, Route>;
+}) {
+  const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+  const team = snap.teams.find((t) => t.defaultSpaceId)!;
+  const lead = snap.users.find((u) => u.id === team.leadId)!;
+  const features = ['contacts', 'workspace', 'presence'];
+  const { runtime, calls } = scriptedRuntime(
+    {
+      'GET /v1/contacts/directory?limit=200': () =>
+        Response.json({
+          data: [
+            { id: lead.id, displayName: lead.name, email: lead.email, role: 'member', managerId: null, teamIds: [team.id] },
+            GRACE,
+            ALAN,
+          ],
+          nextCursor: null,
+        }),
+      [`GET /v1/teams/${team.id}/members?limit=200`]: () =>
+        Response.json({
+          data: [
+            { userId: lead.id, displayName: lead.name, email: lead.email, isLead: true, addedAt: AT },
+            { userId: GRACE.id, displayName: GRACE.displayName, email: GRACE.email, isLead: false, addedAt: AT },
+          ],
+          nextCursor: null,
+        }),
+      'GET /v1/workspace/spaces?limit=100': () => Response.json({ data: opts.spaces, nextCursor: null }),
+      ...opts.extra,
+    },
+    { migrated: features }
+  );
+  runtime.setCapabilities(features);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider
+          config={opts.door === 'demo' ? { mode: 'demo', hybrid: false } : API_ONLY}
+          capabilities={features}
+          migrated={features}
+        >
+          <AchillesProvider dataSource={seedWorkspaceDataSource}>
+            <TooltipProvider>
+              <Switcher />
+              <Harness teamId={team.id} />
+            </TooltipProvider>
+          </AchillesProvider>
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>
+  );
+  act(() => switchToUser!(lead.id));
+  return { calls, team };
 }
 
 function setup(opts: {
@@ -249,6 +327,22 @@ describe('ManageTeamDialog', () => {
             ],
             nextCursor: null,
           }),
+        'GET /v1/workspace/spaces?limit=100': () =>
+          Response.json({
+            data: snap.spaces.map((s) => ({
+              id: s.id,
+              name: s.name,
+              description: s.description,
+              visibility: s.visibility,
+              defaultAccess: s.defaultAccess,
+              teamId: s.teamId ?? null,
+              icon: s.icon,
+              access: { role: 'manager' },
+              createdAt: AT,
+              updatedAt: AT,
+            })),
+            nextCursor: null,
+          }),
         [`DELETE /v1/teams/${seededTeam.id}`]: () => new Response(null, { status: 204 }),
       },
       { migrated: features }
@@ -258,7 +352,7 @@ describe('ManageTeamDialog', () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <RuntimeProvider runtime={runtime}>
-          <AccessProvider config={API_ONLY} capabilities={features} migrated={features}>
+          <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={features} migrated={features}>
             <AchillesProvider dataSource={seedWorkspaceDataSource}>
               <TooltipProvider>
                 <Harness teamId={seededTeam.id} />
@@ -320,5 +414,56 @@ describe('ManageTeamDialog', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
       'This handle is already taken in this organization.'
     );
+  });
+
+  it('names a default Space outside the visible list and offers no None for it', async () => {
+    mountSeededDialog({
+      door: 'demo',
+      spaces: [spaceFixture('65b745b4-94e0-54c3-973e-c8f7d9271ecb', 'Finance & Ops')],
+    });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    const spaceSelect = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
+    await waitFor(() => expect(spaceSelect.textContent).toContain('A Space you cannot see'));
+    expect(spaceSelect.hasAttribute('data-disabled') || (spaceSelect as HTMLButtonElement).disabled).toBe(false);
+
+    await userEvent.click(spaceSelect);
+    const options = await screen.findAllByRole('option');
+    expect(options.some((o) => o.textContent?.trim() === 'A Space you cannot see')).toBe(true);
+    expect(options.some((o) => o.textContent?.includes('None'))).toBe(false);
+  });
+
+  it('locks the Space picker on the API door, shows the current Space, and saves members only', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls } = mountSeededDialog({
+      door: 'api',
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
+      extra: {
+        [`POST /v1/teams/${team.id}/members`]: (body) =>
+          Response.json(
+            { userId: (body as { userId: string }).userId, displayName: ALAN.displayName, email: ALAN.email, isLead: false, addedAt: AT },
+            { status: 201 }
+          ),
+      },
+    });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    const spaceSelect = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
+    expect(spaceSelect.hasAttribute('data-disabled') || (spaceSelect as HTMLButtonElement).disabled).toBe(true);
+    expect(spaceSelect.textContent).toContain('Product & Engineering');
+    expect(within(dialog).getByText("The team's Space cannot be changed here yet.")).toBeTruthy();
+    expect(within(dialog).getByText(`Team Lead self-service · Manage members for @${team.handle}.`)).toBeTruthy();
+    expect(within(dialog).getByText('Team Lead self-service · Members editable')).toBeTruthy();
+    expect(within(dialog).queryAllByText(/Members & Space editable/)).toHaveLength(0);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /Alan Turing/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect(calls.find((c) => c.key === `POST /v1/teams/${team.id}/members`)?.body).toEqual({ userId: ALAN.id });
+    expect(screen.getByTestId('default-space').textContent).toBe(team.defaultSpaceId);
   });
 });
