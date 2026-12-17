@@ -37,7 +37,7 @@ async function addPerson(dialog: HTMLElement, name: string, role: string) {
   await userEvent.type(within(dialog).getByLabelText('Filter people to add'), name);
   await userEvent.click(within(dialog).getByRole('combobox', { name: `Role for ${name}` }));
   await userEvent.click(await screen.findByRole('option', { name: role }));
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+  await userEvent.click(within(dialog).getByRole('button', { name: `Add ${name}` }));
 }
 
 describe('Space members', () => {
@@ -56,7 +56,7 @@ describe('Space members', () => {
       (r) => r.method === 'PUT' && r.path.includes('/members/')
     );
     // The row is still addable, not silently dropped.
-    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Add Taylor Scott' })).toBeTruthy();
   });
 
   it('adds a manager at once, refuses a member row on a team Space, then removes them', async () => {
@@ -68,7 +68,8 @@ describe('Space members', () => {
     await addPerson(dialog, 'David Kim', 'Manager');
 
     // David's own row appears, showing his role, changed by itself.
-    expect(await within(dialog).findByRole('combobox', { name: 'Role for David Kim' })).toBeTruthy();
+    expect(await within(dialog).findByRole('button', { name: 'Remove David Kim' })).toBeTruthy();
+    expect(within(dialog).queryAllByRole('button', { name: 'Add David Kim' })).toHaveLength(0);
     const put = await waitForRequest(recorded, (r) => r.method === 'PUT');
     expect(put.body).toEqual({ role: 'manager' });
 
@@ -80,9 +81,9 @@ describe('Space members', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Role for David Kim' })).toBeTruthy();
 
     // Remove is its own request too.
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove David Kim' }));
     // He can be added again, so he is in the list below and no longer a member.
-    expect(await within(dialog).findByRole('button', { name: 'Add' })).toBeTruthy();
+    expect(await within(dialog).findByRole('button', { name: 'Add David Kim' })).toBeTruthy();
     await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/members/'));
   });
 
@@ -101,20 +102,20 @@ describe('Space members', () => {
     await userEvent.type(within(dialog).getByLabelText('Filter people to add'), 'David');
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Role for David Kim' }));
     await userEvent.click(screen.getByRole('option', { name: 'Manager' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add David Kim' }));
     await waitForRequest(recorded, (r) => r.method === 'PUT');
 
     // Clearing the filter brings the other candidates back: theirs stay usable, David's does not.
     await userEvent.clear(within(dialog).getByLabelText('Filter people to add'));
     expect(within(dialog).getByText('Maya Patel')).toBeTruthy();
-    const addButtons = within(dialog).getAllByRole('button', { name: 'Add' });
-    expect(addButtons.some((b) => b.hasAttribute('disabled'))).toBe(true);
-    expect(addButtons.some((b) => !b.hasAttribute('disabled'))).toBe(true);
+    const add = (name: string) => within(dialog).getByRole('button', { name: `Add ${name}` });
+    expect(add('David Kim').hasAttribute('disabled')).toBe(true);
+    expect(add('Maya Patel').hasAttribute('disabled')).toBe(false);
     expect(within(dialog).getByRole('status')).toBeTruthy();
 
     release(null);
     expect(
-      await within(dialog).findByRole('combobox', { name: 'Role for David Kim' })
+      await within(dialog).findByRole('button', { name: 'Remove David Kim' })
     ).toBeTruthy();
   });
 
@@ -129,7 +130,27 @@ describe('Space members', () => {
     await userEvent.clear(filter);
     await addPerson(dialog, 'David Kim', 'Manager');
     await userEvent.clear(filter);
-    await waitFor(() => expect(within(dialog).getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0));
+    await within(dialog).findByRole('button', { name: 'Remove David Kim' });
     expect(within(dialog).getByRole('alert').textContent).toContain('non-guest');
+  });
+
+  it('Enter in the people filter neither saves the settings nor closes them', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountAs(JORDAN_ID, recorded);
+    const dialog = await openEngineeringSettings();
+    await userEvent.click(await within(dialog).findByLabelText('Space Name'));
+    await userEvent.paste(' Core');
+    await userEvent.type(within(dialog).getByLabelText('Filter people to add'), 'Dav{Enter}');
+    expect(dialog.isConnected).toBe(true);
+    expect(recorded.filter((r) => r.method === 'PATCH')).toHaveLength(0);
+  });
+
+  it('keeps the focus in the list when the used button goes away with its row', async () => {
+    mountAs(JORDAN_ID, []);
+    const dialog = await openEngineeringSettings();
+    await within(dialog).findByText('Add a member');
+    await addPerson(dialog, 'David Kim', 'Manager');
+    await within(dialog).findByRole('button', { name: 'Remove David Kim' });
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Members \(/));
   });
 });

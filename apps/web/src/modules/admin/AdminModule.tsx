@@ -304,7 +304,7 @@ export const AdminModule: React.FC = () => {
                   {
                     label: 'Spaces you can see',
                     value: spacesQuery.data?.length ?? null,
-                    sub: !spacesQuery.data ? 'Not loaded' : `${visibleSpaces.filter((s) => s.visibility === 'company').length} company · ${visibleSpaces.filter((s) => s.visibility === 'team').length} team · ${visibleSpaces.filter((s) => s.visibility === 'private').length} private`,
+                    sub: !spacesQuery.data ? (spacesQuery.isError ? 'Could not load' : 'Loading…') : `${visibleSpaces.filter((s) => s.visibility === 'company').length} company · ${visibleSpaces.filter((s) => s.visibility === 'team').length} team · ${visibleSpaces.filter((s) => s.visibility === 'private').length} private`,
                     Icon: Layers,
                     visible: canWorkspace,
                   },
@@ -440,7 +440,9 @@ export const AdminModule: React.FC = () => {
                                     </button>
                                   </Tooltip>
                                 ) : (
-                                  <span className="text-xs text-muted-foreground">No linked Space</span>
+                                  <span className="text-xs text-muted-foreground">
+                                    {spacesQuery.data ? 'No linked Space you can see' : '—'}
+                                  </span>
                                 )}
                               </td>
                             )}

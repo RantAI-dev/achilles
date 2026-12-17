@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
@@ -106,6 +106,7 @@ const MemberRow: React.FC<MemberRowProps> = ({
           size="sm"
           disabled={pending}
           onClick={isMember ? remove : () => save(addRole)}
+          aria-label={`${isMember ? 'Remove' : 'Add'} ${name}`}
         >
           {isMember ? 'Remove' : 'Add'}
         </Button>
@@ -145,6 +146,14 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
 
   const memberIds = useMemo(() => new Set(members.map((m) => m.userId)), [members]);
   const candidates = people.filter((p) => !memberIds.has(p.id));
+  // An added or removed person's row moves to the other list, and the button that was used goes with it.
+  const heading = useRef<HTMLSpanElement>(null);
+  const shown = useRef(memberIds);
+  useEffect(() => {
+    if (shown.current === memberIds) return;
+    shown.current = memberIds;
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [memberIds]);
   const q = search.trim().toLowerCase();
   const matches = (p: UserProfile) =>
     !q || p.name.toLowerCase().includes(q) || p.role.toLowerCase().includes(q);
@@ -152,7 +161,7 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-foreground">
+        <span ref={heading} tabIndex={-1} className="text-xs font-medium text-foreground outline-none">
           Members{membersQuery.isSuccess ? ` (${members.length})` : ''}
         </span>
         <span className="text-[11px] text-muted-foreground">Managers can manage this Space</span>

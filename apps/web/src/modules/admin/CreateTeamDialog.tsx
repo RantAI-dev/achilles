@@ -104,7 +104,14 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // While the create runs, closing would lose its refusal.
+        if (!next && createTeamMutation.isPending) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col" showCloseButton={false}>
         <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
           <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
@@ -119,7 +126,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
                 </DialogDescription>
               </div>
             </div>
-            <DialogClose />
+            <DialogClose disabled={createTeamMutation.isPending} />
           </div>
 
           <div className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
@@ -216,7 +223,13 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
           </div>
 
           <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
-            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={createTeamMutation.isPending}
+              onClick={() => onOpenChange(false)}
+            >
               Cancel
             </Button>
             <Button

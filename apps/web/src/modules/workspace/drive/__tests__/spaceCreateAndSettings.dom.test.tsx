@@ -6,6 +6,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
+import { useAchilles } from '../../../../store/AchillesContext';
 import {
   ALEX_ID,
   DAVID_ID,
@@ -71,10 +72,14 @@ describe('New Space visibility', () => {
   });
 
   it('a plain member gets no New Space button under admins_and_leads', async () => {
-    const recorded: RecordedRequest[] = [];
-    mountAs(DAVID_ID, recorded);
-    await waitForRequest(recorded, settingsRequest);
-    await screen.findByRole('heading', { level: 1 });
+    let answered = false;
+    const note: DemoRewrite = (req, body) => {
+      if (req.method === 'GET' && req.path.startsWith('/v1/workspace/settings')) answered = true;
+      return body;
+    };
+    mountAs(DAVID_ID, [], note);
+    await waitFor(() => expect(answered).toBe(true));
+    await screen.findByRole('button', { name: 'Engineering' });
     expect(screen.queryByRole('button', { name: 'New Space' }) === null).toBe(true);
   });
 });
@@ -282,7 +287,7 @@ describe('leaving a private Space', () => {
     // Leaving Private says the members go, then the save ends Jordan's management.
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Space visibility' }));
     await userEvent.click(await screen.findByRole('option', { name: /Company/ }));
-    expect(within(dialog).getByText(/removes every member/)).toBeTruthy();
+    expect(within(dialog).getByText(/removes every member listed below, managers too/)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Space Settings' }) === null).toBe(true));
@@ -295,6 +300,38 @@ describe('leaving a private Space', () => {
 
     const members = await demoRuntime!.fetch(`/v1/workspace/spaces/${council.id}/members`);
     expect(((await members.json()) as { data: unknown[] }).data).toEqual([]);
+  });
+
+  it('offers Team only to someone who has a team to name', async () => {
+    const created = await demoRuntime!.fetch('/v1/workspace/spaces', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'David Council', visibility: 'private', managerIds: [DAVID_ID] }),
+    });
+    expect(created.status).toBe(201);
+    mountAs(DAVID_ID, []);
+    await openSpace('David Council');
+    await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Space Settings' });
+    await userEvent.click(await within(dialog).findByRole('combobox', { name: 'Space visibility' }));
+    await screen.findByRole('option', { name: /^Company/ });
+    expect(screen.queryAllByRole('option', { name: /^Team/ })).toHaveLength(0);
+  });
+
+  it('does not follow the viewer to another Space', async () => {
+    let select: (id: string | null) => void = () => {};
+    const Probe = () => {
+      select = useAchilles().setSelectedSpaceId;
+      return <PersonaSwitcher />;
+    };
+    mountDrive(driveRuntime([]), { extra: <Probe /> });
+    await openSpace('Engineering');
+    await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
+    await screen.findByRole('dialog', { name: 'Space Settings' });
+    act(() => select(null));
+    act(() => select(ENGINEERING_SPACE_ID));
+    await screen.findByRole('heading', { level: 1, name: 'Engineering' });
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0);
   });
 
   it('closes when the viewer gives up their own manager role, and the settings button goes', async () => {

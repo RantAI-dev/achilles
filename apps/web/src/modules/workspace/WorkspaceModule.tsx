@@ -82,6 +82,8 @@ export const WorkspaceModule: React.FC = () => {
   const [linkingAsset, setLinkingAsset] = useState<LinkAssetTarget | null>(null);
   const [renamingAsset, setRenamingAsset] = useState<{ id: string; title: string } | null>(null);
   const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
+  // The dialog belongs to one Space; another one, or none, does not open with it.
+  useEffect(() => setSpaceSettingsOpen(false), [selectedSpaceId]);
 
   // The search box reaches the server 250 ms after the reader stops typing; trimmed, and an
   // empty box sends no q at all.
