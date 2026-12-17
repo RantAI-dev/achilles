@@ -9,6 +9,7 @@ const idOf = (email: string): string => usersFixture.find((u) => u.email === ema
 const ALEX = idOf('alex@rantai.test');
 const MAYA = idOf('maya@rantai.test');
 
+const ENGINEERING_TEAM = 'abba459e-8f2d-5ac3-900c-5b961a21b6ff';
 const ENTERPRISE_PILOT = '4140ff2f-b509-52b5-ace3-81d443f38abd';
 const NORTHSTAR_BRIEF = '0db64d98-e0dd-50f0-9ef7-1ca6b4477998';
 const NO_SUCH_ID = '00000000-0000-4000-8000-000000000000';
@@ -197,6 +198,24 @@ describe('PATCH workspace settings: the policy is read from the body', () => {
     const error = await errorOf(res);
     expect(error.code).toBe('invalid_request');
     expect(error.errors).toEqual([expect.objectContaining({ field: '/spaceCreationPolicy', code: 'invalid' })]);
+  });
+});
+
+describe('PATCH a team Space: teamId null clears the team', () => {
+  test('the owner moves a team Space to company with teamId null, and the server answers 200', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const created = await call(fetch, alex, 'POST', '/v1/workspace/spaces', {
+      name: 'Engineering extra',
+      visibility: 'team',
+      teamId: ENGINEERING_TEAM,
+    });
+    expect(created.status).toBe(201);
+    const { id: spaceId } = (await created.json()) as { id: string };
+
+    const patched = await call(fetch, alex, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { visibility: 'company', teamId: null });
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({ visibility: 'company', teamId: null });
   });
 });
 
