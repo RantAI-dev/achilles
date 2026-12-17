@@ -33,7 +33,7 @@ async fn a_socket_out_of_permits_resumes_reading_when_one_frees() {
     let ada = h.member(DocRole::Editor, "Ada");
     let carol = h.member(DocRole::Editor, "Carol");
     let mut ada_client = joined(&h, &ada).await;
-    let mut carol_client = joined(&h, &carol).await;
+    let carol_client = joined(&h, &carol).await;
 
     // Carol's update stalls the room in its blob check, holding the actor.
     h.handler.hold_blob_checks();

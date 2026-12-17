@@ -14,7 +14,6 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_auth::SessionContext;
 use achilles_collab::access::DocRole;
 use achilles_collab::config::CollabConfig;
 use achilles_collab::protocol::{
@@ -46,7 +45,7 @@ impl DocTransport for DelayedTransport {
         let outbound = self.outbound.clone();
         Box::pin(async move {
             tokio::time::sleep(SEND_DELAY).await;
-            outbound.send(frame).await.map_err(|_| TransportClosed)
+            outbound.send(frame).map_err(|_| TransportClosed)
         })
     }
 }
