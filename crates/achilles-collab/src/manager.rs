@@ -3,7 +3,7 @@
 //! manager finds it, opens it and drops it. Everything the rooms share lives in `Shared`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use achilles_auth::SessionContext;
@@ -50,8 +50,6 @@ pub(crate) struct Shared {
     /// Bounds how many rooms load at once (plan item 13).
     pub(crate) loads: Arc<Semaphore>,
     pub(crate) caps: Caps,
-    /// Set once shutdown starts: no room opens and no join is admitted after it.
-    pub(crate) closing: AtomicBool,
     /// Bumped by every recheck before it looks for members. A socket reads it before its access
     /// check and carries it in its join; a join under an older epoch is not admitted, so a
     /// recheck that raced the check is never passed by a stale grant.
@@ -95,7 +93,6 @@ impl RoomManager {
             )),
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
             rooms: Mutex::new(Rooms::default()),
-            closing: AtomicBool::new(false),
             access_epoch: AtomicU64::new(0),
             caps,
             config,
@@ -138,8 +135,13 @@ impl RoomManager {
     /// are awaited for at most `shutdown_checkpoint_wait` (plan item 16).
     pub async fn shutdown(&self) {
         let deadline = Instant::now() + self.shared.config.shutdown_checkpoint_wait;
-        self.shared.closing.store(true, Ordering::SeqCst);
-        let rooms = lock(&self.shared.rooms).senders_with_dirty();
+        // Closing is decided under the rooms lock, with the list: a route either opened its
+        // room before this and is on the list, or is refused after it.
+        let rooms = {
+            let mut rooms = lock(&self.shared.rooms);
+            rooms.begin_shutdown();
+            rooms.senders_with_dirty()
+        };
         let (dirty, clean): (Vec<_>, Vec<_>) = rooms.into_iter().partition(|(_, _, dirty)| *dirty);
         let phases: [Vec<(Uuid, UnboundedSender<RoomMsg>)>; 2] = [
             dirty
@@ -154,14 +156,15 @@ impl RoomManager {
         // Dirty rooms drain and checkpoint before the others. The whole call ends within one
         // wait since it started: room drains and checkpoint waits share the same deadline.
         for senders in phases {
-            if senders.is_empty() {
-                continue;
+            if !senders.is_empty() {
+                let _ = tokio::time::timeout_at(
+                    deadline,
+                    ask_all(senders, |done| RoomMsg::Shutdown { done }),
+                )
+                .await;
             }
-            let _ = tokio::time::timeout_at(
-                deadline,
-                ask_all(senders, |done| RoomMsg::Shutdown { done }),
-            )
-            .await;
+            // Always drain: a checkpoint of a room that ended just before shutdown spawned
+            // after the list was taken, and it is owed its wait too.
             self.shared.checkpoints.drain_until(deadline).await;
         }
     }
@@ -203,9 +206,6 @@ impl RoomManager {
         user_id: Uuid,
     ) -> Result<UnboundedSender<RoomMsg>, Close> {
         let shared = &self.shared;
-        if shared.closing.load(Ordering::SeqCst) {
-            return Err(Close::plain(CLOSE_GOING_AWAY));
-        }
         if lock(&shared.strikes)
             .banned_until(asset_id, user_id, Instant::now())
             .is_some()
@@ -217,6 +217,7 @@ impl RoomManager {
         };
         let found = lock(&shared.rooms).find_or_open(asset_id, org_id, shared.config.max_rooms);
         match found {
+            None if lock(&shared.rooms).is_closing() => Err(Close::plain(CLOSE_GOING_AWAY)),
             None => Err(Close::plain(CLOSE_TRY_AGAIN_LATER)),
             Some(Found::Open { tx, .. }) => Ok(tx),
             Some(Found::Opened { tx, rx, room_id }) => {
