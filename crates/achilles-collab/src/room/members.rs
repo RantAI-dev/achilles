@@ -192,8 +192,10 @@ impl Room {
         self.members.insert(conn, member);
         self.grace_due = None;
         if reply.send(JoinReply::Admitted).is_err() {
-            // The socket ended while it waited: it will never send its leave, so the room drops it now.
-            self.members.remove(&conn);
+            // The socket ended while it waited: it will never send its leave, so the room drops
+            // it now — through the same leave path, which also restores the grace timer the
+            // join cleared. Removing it bare would leave an empty room that never ends.
+            self.leave(conn);
         }
     }
 
