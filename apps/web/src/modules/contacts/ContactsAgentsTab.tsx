@@ -33,7 +33,7 @@ const AgentRow: React.FC<{ agent: AgentDefinition; canManage: boolean }> = ({ ag
               type="button"
               aria-label={`Configure ${agent.name}`}
               onClick={() => openAgent(agent.id, 'studio')}
-              className="relative z-10 grid h-8 w-8 place-items-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] duration-150 hover:bg-background hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="relative z-10 grid h-8 w-8 place-items-center rounded-full text-muted-foreground opacity-0 max-md:opacity-100 transition-[opacity,background-color] duration-150 hover:bg-background hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <Settings2 className="h-4 w-4" />
             </button>
