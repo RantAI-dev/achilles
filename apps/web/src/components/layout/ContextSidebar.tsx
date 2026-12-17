@@ -31,6 +31,9 @@ import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSe
 import { AdminSidebarSection } from './AdminSidebarSection';
 import { SidebarSectionAddButton } from './SidebarSectionAddButton';
 import { useEditorAsset } from '../../modules/workspace/drive/useEditorAsset';
+import { isRefused } from '../../api/errors';
+import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
+import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import { TasksSidebarSection } from '../../modules/tasks/TasksSidebarSection';
 import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
@@ -43,7 +46,6 @@ import { useSidebarWidth } from './sidebarWidth';
 import {
   canViewAgent,
   canViewApproval,
-  canViewAsset,
   canViewEmail,
   getAllowedAgentVisibilities,
   isApprovalPendingForUser,
@@ -80,8 +82,6 @@ export const ContextSidebar: React.FC<{
     openDocsSection,
     setActiveModule,
     // Workspace & Spaces
-    assets,
-    spaces,
     activeAssetId,
     // Base contextual tables
     baseRecords,
@@ -211,6 +211,28 @@ export const ContextSidebar: React.FC<{
   // The open Base as the page beside it reads it: the title and the rights come from the server.
   const { opened } = useEditorAsset(activeModule === 'workspace' ? activeAssetId : null);
   const openedBase = opened?.asset.type === 'base' ? opened : null;
+
+  // The Approvals sidebar's archive Base, read from the server: the first approval's named
+  // Base by id, else the first Base the server lists. The sidebar is always mounted, so
+  // the reads run only while its Approvals section is on screen.
+  const archiveCandidateId =
+    approvals.map((a) => a.archiveBaseId).find((id): id is string => Boolean(id)) ?? null;
+  const approvalsOnScreen = open && liveModule === 'approvals';
+  const archiveQuery = useWorkspaceAsset(archiveCandidateId, {
+    enabled: approvalsOnScreen && Boolean(archiveCandidateId),
+  });
+  const firstBaseQuery = useRecentWorkspaceAssets(
+    { kind: ['base'] },
+    {
+      enabled:
+        approvalsOnScreen &&
+        (!archiveCandidateId || (!archiveQuery.isPending && !archiveQuery.data)),
+    }
+  );
+  const archiveAsset =
+    (archiveQuery.data && !isRefused(archiveQuery.error) ? archiveQuery.data : undefined) ??
+    firstBaseQuery.assets[0];
+  const canOpenArchive = Boolean(archiveAsset);
 
   const viewableAgents = useMemo(
     () => agents.filter((a) => canViewAgent(currentUser, a, teams, projects)),
@@ -701,19 +723,6 @@ export const ContextSidebar: React.FC<{
               </div>
 
               {(() => {
-                const archiveAsset =
-                  approvals
-                    .map((a) => a.archiveBaseId)
-                    .filter((id): id is string => Boolean(id))
-                    .map((id) => assets.find((a) => a.id === id))
-                    .find(
-                      (a): a is (typeof assets)[number] =>
-                        Boolean(a && canViewAsset(currentUser, a, spaces, teams))
-                    ) ??
-                  assets.find((a) => a.type === 'base' && canViewAsset(currentUser, a, spaces, teams));
-                const canOpenArchive = Boolean(
-                  archiveAsset && canViewAsset(currentUser, archiveAsset, spaces, teams)
-                );
                 return (
                   <div className="rounded-lg border border-border bg-background/70 p-3">
                     <div className="flex items-center gap-2 text-sm font-semibold text-foreground">

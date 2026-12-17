@@ -14,7 +14,8 @@ import {
 import { useDirectory } from '../../api/queries/useContacts';
 import { useTeamMembers, useTeams } from '../../api/queries/useTeams';
 import type { SegmentedControlOption } from '../../components/ui/SegmentedControl';
-import { canViewAsset, canViewMeeting } from '../../lib/permissions';
+import { canViewMeeting } from '../../lib/permissions';
+import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import {
   TIMEZONE_UTC_OFFSETS,
   addDays,
@@ -61,9 +62,6 @@ export const CalendarModule: React.FC = () => {
     currentUser,
     users,
     meetings,
-    assets,
-    spaces,
-    teams: contextTeams,
     showToast,
   } = useAchilles();
 
@@ -162,6 +160,10 @@ export const CalendarModule: React.FC = () => {
   const calendarQueryClient = useCalendarQueryClient();
   const calendarTransport = useFeatureTransport('calendar');
   const sessionEpoch = useSessionEpoch();
+  // Smart Schedule's agenda is the first doc the server lists for this person (newest
+  // first); this screen is mounted only while Calendar is on screen, and the hook itself
+  // stays off without the workspace door.
+  const agendaDocs = useRecentWorkspaceAssets({ kind: ['doc'] });
 
   const rooms = useMemo(() => roomsQuery.data ?? [], [roomsQuery.data]);
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
@@ -303,9 +305,7 @@ export const CalendarModule: React.FC = () => {
 
   const handleSmartSchedule = async () => {
     const viewableMeeting = meetings.find((m) => canViewMeeting(currentUser, m));
-    const viewableAgenda = assets.find(
-      (a) => a.type === 'doc' && canViewAsset(currentUser, a, spaces, contextTeams)
-    );
+    const viewableAgenda = agendaDocs.assets[0];
 
     const attendeeIds = isGuest
       ? []
@@ -410,6 +410,13 @@ export const CalendarModule: React.FC = () => {
       setSelectedDate(chosenSlot.date);
       const label = `${formatShortDate(chosenSlot.date)} · ${formatHour(chosenSlot.startHour)}`;
       setSmartSlotByUser((prev) => ({ ...prev, [callerId]: label }));
+      if (!viewableAgenda) {
+        showToast(
+          'No agenda doc available',
+          'The smart slot was created without an agenda doc.',
+          'info'
+        );
+      }
     } catch (err) {
       showToast('Smart Schedule failed', formatMutationError(err), 'info');
     }

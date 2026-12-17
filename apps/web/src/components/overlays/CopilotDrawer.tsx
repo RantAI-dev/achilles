@@ -5,7 +5,8 @@ import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
-import { canViewAsset, canViewCopilotSession, canViewProject } from '../../lib/permissions';
+import { canViewCopilotSession, canViewProject } from '../../lib/permissions';
+import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import { Tooltip } from '../ui/tooltip';
 import { SidePanelDock } from '../layout/SidePanelDock';
 import { CopilotMessageList } from './CopilotMessageList';
@@ -19,8 +20,6 @@ export const CopilotDrawer: React.FC = () => {
     appMode,
     activeModule,
     currentUser,
-    assets,
-    spaces,
     teams,
     projects,
     activeProjectScope,
@@ -69,14 +68,15 @@ export const CopilotDrawer: React.FC = () => {
   const activeSession =
     scopedSessions.find((s) => s.id === activeCopilotSessionId) ?? scopedSessions[0];
 
-  const firstViewableSheet = useMemo(
-    () => assets.find((a) => a.type === 'sheet' && canViewAsset(currentUser, a, spaces, teams)),
-    [assets, currentUser, spaces, teams]
+  // The workspace quick prompts name the first sheet and doc the server lists (newest
+  // first). The drawer is always mounted in the shell, so the read runs only while the
+  // drawer is open on the Workspace module, where those prompts are shown.
+  const recentFiles = useRecentWorkspaceAssets(
+    { kind: ['sheet', 'doc'] },
+    { enabled: copilotOpen && activeModule === 'workspace' }
   );
-  const firstViewableDoc = useMemo(
-    () => assets.find((a) => a.type === 'doc' && canViewAsset(currentUser, a, spaces, teams)),
-    [assets, currentUser, spaces, teams]
-  );
+  const firstViewableSheet = recentFiles.assets.find((a) => a.kind === 'sheet');
+  const firstViewableDoc = recentFiles.assets.find((a) => a.kind === 'doc');
 
   const isPhone = useIsPhone();
   usePhoneBack(isPhone && copilotOpen, () => setCopilotOpen(false));
