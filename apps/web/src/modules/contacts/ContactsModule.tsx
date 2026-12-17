@@ -336,7 +336,6 @@ export const ContactsModule: React.FC = () => {
               agents={filteredAgents}
               search={search}
               isGuest={isGuest}
-              guestCollaboratorIds={guestCollaboratorIds}
             />
           )}
 
