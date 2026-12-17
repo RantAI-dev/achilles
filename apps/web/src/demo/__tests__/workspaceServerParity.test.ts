@@ -241,6 +241,22 @@ describe('GET assets: kind= is no filter, and each comma-separated kind is trimm
     expect(sheetOnly).toContain('Kind check sheet');
     expect(sheetOnly).not.toContain('Kind check doc');
   });
+
+  test('a cursor from one spelling of kind= pages a list asked with another', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    for (const title of ['Cursor check A', 'Cursor check B']) {
+      expect((await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc', title })).status).toBe(201);
+    }
+
+    const first = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=my_drive&limit=1&kind=doc,%20sheet');
+    expect(first.status).toBe(200);
+    const { nextCursor } = (await first.json()) as { nextCursor: string | null };
+    expect(nextCursor).not.toBeNull();
+
+    const second = await call(fetch, alex, 'GET', `/v1/workspace/assets?view=my_drive&limit=1&kind=sheet,doc&cursor=${nextCursor}`);
+    expect(second.status).toBe(200);
+  });
 });
 
 describe('a team Space names a team: a non-admin lead is refused 403 before any missing-team error', () => {
