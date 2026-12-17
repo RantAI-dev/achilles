@@ -1042,7 +1042,6 @@ async fn duplicate_races_organization_delete_without_deadlock() {
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
-    let who = caller(user, org);
     let (asset_id, _) = image_asset(&pool, &svc, org, user).await;
 
     let (delete, go, started) = organization_delete(pool.clone(), org);
