@@ -9,6 +9,7 @@ mod config;
 mod error;
 mod extract;
 mod hooks;
+mod lock_order;
 mod policy;
 mod read;
 mod snapshot;

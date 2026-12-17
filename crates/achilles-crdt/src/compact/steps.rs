@@ -2,8 +2,9 @@
 //! transaction and never begins or commits one. W4-3b (naming, restore, thinning) reuses them, so
 //! each is `pub(crate)`.
 //!
-//! Lock rule (plan decision 12). A commit locks the asset `FOR SHARE`, then the head `FOR UPDATE`,
-//! then the previous snapshot `FOR UPDATE`, then the blobs `FOR KEY SHARE`, then inserts the pins and
+//! Lock rule (plan decision 12). A commit locks the organization `FOR KEY SHARE` (see `lock_order`),
+//! then the asset `FOR SHARE`, then the head `FOR UPDATE`, then the previous snapshot `FOR UPDATE`,
+//! then the blobs `FOR KEY SHARE`, then inserts the pins and
 //! the scheduled jobs and outbox rows. A `crdt_snapshots` row is locked or deleted only after its
 //! asset's `crdt_heads` row is locked `FOR UPDATE` in the same transaction. Otherwise a delete of the
 //! current snapshot would invert against compaction through the head pointer's foreign key.
@@ -17,6 +18,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::CrdtError;
+use crate::lock_order::lock_organization;
 use crate::snapshot::{SnapshotMeta, SnapshotStore};
 
 const LOCK_ASSET_SQL: &str =
@@ -93,12 +95,16 @@ impl HeadLock {
     }
 }
 
-/// Locks the asset `FOR SHARE`. `false` when the asset does not exist in the org.
+/// Locks the organization `FOR KEY SHARE`, then the asset `FOR SHARE`. `false` when the organization
+/// or the asset is gone, so the commit refuses as a missing asset.
 pub(crate) async fn lock_asset(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<bool, CrdtError> {
+    if !lock_organization(conn, org_id).await? {
+        return Ok(false);
+    }
     let row: Option<i32> = sqlx::query_scalar(LOCK_ASSET_SQL)
         .bind(org_id)
         .bind(asset_id)
