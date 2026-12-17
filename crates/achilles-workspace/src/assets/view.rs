@@ -28,15 +28,16 @@ pub struct AccessContext {
 }
 
 impl AccessContext {
-    /// Loads the context with three `list_objects_shallow` calls on `space` (viewer,
-    /// editor, manager) plus `principals`, once per request. The listings run through the
-    /// permission service on its own pool connections; the private-Space read runs on `conn`.
+    /// Loads the context with three `list_objects_shallow_on` calls on `space` (viewer,
+    /// editor, manager) plus `principals`, once per request, all on `conn`: the listings
+    /// ask the permission service through the caller's own connection, so a caller holding
+    /// a transaction waits for no second pool connection.
     pub async fn load(
         conn: &mut PgConnection,
         ctx: &WorkspaceContext<'_>,
     ) -> Result<AccessContext, WorkspaceError> {
         let (viewer_space_ids, editor_space_ids, manager_space_ids, principals) =
-            Self::perm_listings(ctx).await?;
+            Self::perm_listings(conn, ctx).await?;
         let private_space_ids =
             Self::private_space_ids(&mut *conn, ctx.caller.org_id, &viewer_space_ids).await?;
         Ok(Self::assemble(
@@ -49,32 +50,23 @@ impl AccessContext {
         ))
     }
 
-    /// Loads the context without the caller holding any pool connection while the permission
-    /// service is asked: the listings need no connection, and the private-Space read takes
-    /// one from `pool` only after them. Callers that are about to lock a row on their
+    /// Loads the context on one pooled connection, taken and returned here: the listings
+    /// run on that connection through `list_objects_shallow_on`, so this load holds exactly
+    /// one connection and no other. Callers that are about to lock a row on their
     /// transaction connection load the context this way, before opening that transaction, so
-    /// the locked section never waits for a second pool connection.
+    /// the locked section needs no further connection at all.
     pub(crate) async fn load_from_pool(
         pool: &PgPool,
         ctx: &WorkspaceContext<'_>,
     ) -> Result<AccessContext, WorkspaceError> {
-        let (viewer_space_ids, editor_space_ids, manager_space_ids, principals) =
-            Self::perm_listings(ctx).await?;
-        let private_space_ids =
-            Self::private_space_ids(pool, ctx.caller.org_id, &viewer_space_ids).await?;
-        Ok(Self::assemble(
-            ctx,
-            viewer_space_ids,
-            editor_space_ids,
-            manager_space_ids,
-            private_space_ids,
-            principals,
-        ))
+        let mut conn = pool.acquire().await?;
+        Self::load(&mut conn, ctx).await
     }
 
     /// The three Space listings and the caller's principals, all through the permission
-    /// service and therefore on pool connections the caller does not hold.
+    /// service on the caller's connection.
     async fn perm_listings(
+        conn: &mut PgConnection,
         ctx: &WorkspaceContext<'_>,
     ) -> Result<(HashSet<Uuid>, HashSet<Uuid>, HashSet<Uuid>, Principals), WorkspaceError> {
         let caller = ctx.caller;
@@ -84,25 +76,25 @@ impl AccessContext {
         let viewer_relation = Relation::new("viewer")?;
         let viewer_space_ids: HashSet<Uuid> = ctx
             .perm
-            .list_objects_shallow(org, &subject, &viewer_relation, &space_type)
+            .list_objects_shallow_on(&mut *conn, org, &subject, &viewer_relation, &space_type)
             .await?
             .into_iter()
             .collect();
         let editor_relation = Relation::new("editor")?;
         let editor_space_ids: HashSet<Uuid> = ctx
             .perm
-            .list_objects_shallow(org, &subject, &editor_relation, &space_type)
+            .list_objects_shallow_on(&mut *conn, org, &subject, &editor_relation, &space_type)
             .await?
             .into_iter()
             .collect();
         let manager_relation = Relation::new("manager")?;
         let manager_space_ids: HashSet<Uuid> = ctx
             .perm
-            .list_objects_shallow(org, &subject, &manager_relation, &space_type)
+            .list_objects_shallow_on(&mut *conn, org, &subject, &manager_relation, &space_type)
             .await?
             .into_iter()
             .collect();
-        let principals = principals(ctx).await?;
+        let principals = principals(conn, ctx).await?;
         Ok((
             viewer_space_ids,
             editor_space_ids,

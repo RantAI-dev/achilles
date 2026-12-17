@@ -51,11 +51,12 @@ impl WorkspaceService {
         };
 
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
-        // The access context is loaded before the transaction opens: its permission listings
-        // run on pool connections of their own, and after lock_org_storage this request must
-        // need no second connection. With a small pool, nine attaches waiting on the org row
-        // would otherwise hold every connection while the holder waited for one to load its
-        // view, until the acquire timeout failed it.
+        // The access context is loaded before the transaction opens, on the one pooled
+        // connection load_from_pool takes and returns: its permission listings run on that
+        // connection, and after lock_org_storage this request must need no further
+        // connection. With a small pool, nine attaches waiting on the org row would
+        // otherwise hold every connection while the holder waited for one to load its view,
+        // until the acquire timeout failed it.
         let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The organization row first, before the Space or asset row create_asset locks: an
