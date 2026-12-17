@@ -1,5 +1,6 @@
 // Calendar workspace readers: the popover's agenda doc is read by id from the server, and
 // Smart Schedule picks its agenda from the server's first visible doc — never from seed data.
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Popover } from '@base-ui/react/popover';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -14,6 +15,7 @@ import { addDays, getTodayIso } from '../../../lib/schedule';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { CalendarModule } from '../CalendarModule';
+import { useSmartScheduleAgenda } from '../useSmartScheduleAgenda';
 import { EventPopoverBody } from '../EventPopoverContent';
 import { mapEventResponseToView } from '../calendarMappers';
 import {
@@ -193,6 +195,27 @@ describe('Smart Schedule agenda from the server', () => {
     expect(bodies[0].agendaDocId).toBeNull();
   });
 
+  it('a second click with slow reads sends the newer doc', async () => {
+    const bodies: { agendaDocId?: unknown }[] = [];
+    const setup = readerSetup(async (path, base, init) => {
+      if (path === '/v1/calendar/events' && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)) as { agendaDocId?: unknown });
+        return base(path, init);
+      }
+      if (path.includes('/v1/workspace/')) await tick(150);
+      return base(path, init);
+    });
+    const doc1 = await setup.createAsset('doc', 'First Agenda');
+    mountCalendar(setup);
+    await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await waitFor(() => expect(bodies.length).toBe(1), { timeout: 4000 });
+    expect(bodies[0].agendaDocId).toBe(doc1);
+    const doc2 = await setup.createAsset('doc', 'Newer Agenda');
+    await userEvent.click(screen.getByRole('button', { name: /Smart Schedule/i }));
+    await waitFor(() => expect(bodies.length).toBe(2), { timeout: 4000 });
+    expect(bodies[1].agendaDocId).toBe(doc2);
+  });
+
   it('when the files cannot load it still creates, without an agenda', async () => {
     const bodies: { agendaDocId?: unknown }[] = [];
     const setup = readerSetup((path, base, init) => {
@@ -207,5 +230,51 @@ describe('Smart Schedule agenda from the server', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
     await waitFor(() => expect(bodies.length).toBe(1));
     expect(bodies[0].agendaDocId).toBeNull();
+  });
+});
+
+function AgendaProbe() {
+  const load = useSmartScheduleAgenda();
+  const [result, setResult] = useState('not-loaded');
+  return (
+    <>
+      <button type="button" onClick={() => void load().then((r) => setResult(r.status))}>
+        Load agenda
+      </button>
+      <div data-testid="agenda-status">{result}</div>
+    </>
+  );
+}
+
+describe('agenda hook statuses', () => {
+  it('a 500 reading Spaces is error, not empty', async () => {
+    const setup = readerSetup((path, base, init) =>
+      path.includes('/v1/workspace/spaces') ? refused(500) : base(path, init)
+    );
+    renderOnDemo(setup, <AgendaProbe />);
+    await userEvent.click(screen.getByRole('button', { name: 'Load agenda' }));
+    await waitFor(() => expect(screen.getByTestId('agenda-status').textContent).toBe('error'));
+  });
+
+  it('a settled read with no docs is empty', async () => {
+    const setup = readerSetup((path) => {
+      if (path.includes('/v1/workspace/assets')) return Response.json({ data: [], nextCursor: null });
+      if (path.includes('/v1/workspace/spaces')) return Response.json({ data: [], nextCursor: null });
+      return null;
+    });
+    renderOnDemo(setup, <AgendaProbe />);
+    await userEvent.click(screen.getByRole('button', { name: 'Load agenda' }));
+    await waitFor(() => expect(screen.getByTestId('agenda-status').textContent).toBe('empty'));
+  });
+
+  it('without the workspace door the hook is off and sends nothing', async () => {
+    const setup = readerSetup();
+    renderOnDemo(setup, <AgendaProbe />, {
+      config: { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' },
+      capabilities: [],
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Load agenda' }));
+    await waitFor(() => expect(screen.getByTestId('agenda-status').textContent).toBe('off'));
+    expect(workspaceCalls(setup.recorded)).toEqual([]);
   });
 });
