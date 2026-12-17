@@ -101,9 +101,11 @@ export function handleListGrants(ctx: RequestContext): Response {
     after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
     if (after === null) return invalid(ctx.requestId, [fieldError('/cursor', 'invalid', 'Cursor is invalid.')]);
   }
+  // Newest first by creation sequence (the server's microsecond order key), padded so the
+  // cursor's string comparison keeps numeric order.
   const rows: KeyedRow<AssetGrantResponse>[] = ctx.store.workspace.grants
     .filter((g) => g.orgId === caller.orgId && g.assetId === assetId)
-    .map((g) => ({ id: g.id, k: [g.createdAt], item: describeGrant(ctx.store, g) }));
+    .map((g) => ({ id: g.id, k: [String(g.seq).padStart(16, '0')], item: describeGrant(ctx.store, g) }));
   const page = keysetPage(rows, true, after, limit.limit);
   const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
   return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
@@ -186,6 +188,7 @@ export async function handleCreateGrant(ctx: RequestContext): Promise<Response> 
       role,
       grantedBy: caller.userId,
       createdAt: ctx.store.nowIso(),
+      seq: ctx.store.nextSeq(),
     };
     ctx.store.workspace.grants.push(grant);
   }

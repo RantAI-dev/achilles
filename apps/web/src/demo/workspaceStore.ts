@@ -69,6 +69,8 @@ export interface AssetGrantRecord {
   role: GrantRole;
   grantedBy: string | null;
   createdAt: string;
+  /** Monotonic creation order: the millisecond `createdAt` ties where the server's microsecond key cannot. */
+  seq: number;
 }
 
 /** The star key of one (org, user, asset) row. */
@@ -145,6 +147,7 @@ export class WorkspaceStore {
         role: g.role as GrantRole,
         grantedBy: asset.ownerId,
         createdAt: now,
+        seq: store.nextSeq(),
       });
     }
   }
