@@ -10,6 +10,7 @@ use achilles_auth::OrgRole;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{CompactKind, CompactOutcome, CrdtDuplicateHook, CrdtStore};
 use achilles_workspace::WorkspaceHooks;
+use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::storage::{
     Contributors, PgUploadReservationReleaser, QuotaAssetCreateGuard,
 };
@@ -25,12 +26,13 @@ use crate::crdt_duplicate::{
 };
 use crate::support::Env;
 
-/// The hooks of both quota races: the CRDT duplicate hook, the real quota guard under a limit no
+/// The hooks of both quota races: both duplicate hooks, the real quota guard under a limit no
 /// test reaches with no contributors, and the real reservation releaser.
 fn quota_hooks() -> WorkspaceHooks {
     let contributors: Contributors = Arc::from(Vec::new());
     WorkspaceHooks::builder()
         .with_duplicate_hook(Arc::new(CrdtDuplicateHook::default()))
+        .with_duplicate_hook(Arc::new(DriveDuplicateHook))
         .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(u64::MAX, contributors)))
         .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
         .build()

@@ -21,6 +21,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::OrgRole;
+use achilles_core::asset_kind::AssetKind;
+use achilles_crdt::{CrdtDuplicateHook, CrdtStore, INITIAL_GENERATION};
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::CreateAssetInput;
@@ -53,13 +55,17 @@ async fn server_pool(db: &TestDb) -> PgPool {
         .unwrap()
 }
 
-fn service(pool: PgPool, quota_bytes: u64, drive_duplicate: bool) -> WorkspaceService {
+/// The service with the server's hooks. `duplicate_hooks` registers both duplicate hooks, the
+/// CRDT one for Docs, Sheets and Slides and the one for files, as `serve.rs` does.
+fn service(pool: PgPool, quota_bytes: u64, duplicate_hooks: bool) -> WorkspaceService {
     let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
     let mut builder = WorkspaceHooks::builder()
         .with_storage_quota_bytes(quota_bytes)
         .with_reservation_releaser(Arc::new(PgUploadReservationReleaser));
-    if drive_duplicate {
-        builder = builder.with_duplicate_hook(Arc::new(DriveDuplicateHook));
+    if duplicate_hooks {
+        builder = builder
+            .with_duplicate_hook(Arc::new(CrdtDuplicateHook::default()))
+            .with_duplicate_hook(Arc::new(DriveDuplicateHook));
     }
     let hooks = builder.build().unwrap();
     WorkspaceService::new(pool, perm, hooks)
@@ -961,6 +967,66 @@ async fn twenty_concurrent_duplicates_of_one_space_file_pool10() {
     db.finish().await;
 }
 
+/// Twenty copies of one Doc with content at once: the CRDT hook, like the file hook, must need
+/// no second connection.
+#[tokio::test]
+async fn twenty_concurrent_duplicates_of_one_space_doc_pool10() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let user = owner(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = owner_caller(user, org);
+    let space_id = shared_space(&svc, &who).await;
+    let source = svc
+        .create_asset(
+            &who,
+            CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Plan".to_owned(),
+                space_id: Some(space_id),
+            },
+        )
+        .await
+        .unwrap();
+    let update = {
+        use yrs::{Doc, Text, Transact};
+        let doc = Doc::new();
+        let text = doc.get_or_insert_text("body");
+        let mut txn = doc.transact_mut();
+        text.insert(&mut txn, 0, "Agenda");
+        txn.encode_update_v1()
+    };
+    CrdtStore::new(pool.clone())
+        .append_updates(org, source.id, INITIAL_GENERATION, &[update.as_slice()])
+        .await
+        .unwrap();
+
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let svc = svc.clone();
+        let who = who.clone();
+        handles.push(tokio::spawn(async move {
+            svc.duplicate_asset(&who, source.id, None).await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent doc duplicate");
+    }
+    let copied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM crdt_updates WHERE org_id = $1 AND asset_id <> $2 AND payload = $3",
+    )
+    .bind(org)
+    .bind(source.id)
+    .bind(&update)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(copied, 20, "every copy holds the source's content");
+    pool.close().await;
+    db.finish().await;
+}
+
 /// Holds the organization row `FOR UPDATE` in a transaction until `go` arrives, then deletes
 /// the organization. Returns the task and a sender for `go`.
 fn organization_delete(
@@ -1547,6 +1613,43 @@ async fn space_attach_races_organization_delete_without_deadlock() {
     assert!(
         matches!(attached, Err(WorkspaceError::NotFound)),
         "the Space is gone with its organization, no deadlock: {attached:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn my_drive_attach_races_organization_delete_and_is_not_found() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let user = owner(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let blob = ready_blob(&pool, org, user, 100, "text/plain", None).await;
+    reservation(&pool, org, blob, 100, 3600.0).await;
+
+    let (delete, go, started) = organization_delete(pool.clone(), org);
+    let _ = started.await;
+    let attach = {
+        let svc = svc.clone();
+        let who = owner_caller(user, org);
+        tokio::spawn(async move { svc.attach_file(&who, blob, None, None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = go.send(());
+    let deleted = tokio::time::timeout(Duration::from_secs(15), join(delete))
+        .await
+        .expect("organization delete finished");
+    assert!(
+        deleted.is_ok(),
+        "the delete itself must not deadlock: {deleted:?}"
+    );
+    let attached = tokio::time::timeout(Duration::from_secs(15), join(attach))
+        .await
+        .expect("attach finished");
+    assert!(
+        matches!(attached, Err(WorkspaceError::NotFound)),
+        "the organization is gone: {attached:?}"
     );
     pool.close().await;
     db.finish().await;
