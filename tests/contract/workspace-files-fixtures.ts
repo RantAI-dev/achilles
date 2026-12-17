@@ -181,6 +181,21 @@ export async function reclaimJobCount(orgId: string, blobId: string): Promise<nu
   return number(row?.n);
 }
 
+/** Gives a guest direct viewer and editor tuples on one Space, as a space membership grant would. */
+export async function grantGuestSpaceAccess(orgId: string, spaceId: string, guestUserId: string): Promise<void> {
+  for (const relation of ["viewer", "editor"]) {
+    await query(
+      "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) " +
+        "VALUES ($1, $2, 'space', $3, $4, 'guest', $5, NULL)",
+      crypto.randomUUID(),
+      orgId,
+      spaceId,
+      relation,
+      guestUserId,
+    );
+  }
+}
+
 /** The metadata of every workspace.file_version_created audit row in the org, oldest first. */
 export async function fileVersionCreatedAudit(orgId: string): Promise<{ blobId: string | null; versionNumber: string | null; sizeBytes: string | null }[]> {
   const rows = await query(
