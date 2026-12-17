@@ -6,6 +6,7 @@ pub mod asset_kind;
 mod axum_response;
 pub mod calls;
 pub mod config;
+pub mod crdt_config;
 pub mod error;
 pub mod error_codes;
 pub mod ip_cidr;
