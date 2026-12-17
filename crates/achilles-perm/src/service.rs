@@ -61,6 +61,23 @@ pub trait PermissionService: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
         self.list_objects(org, subject, relation, object_type)
     }
+
+    /// Like [`PermissionService::list_objects_shallow`], but reading through `conn` instead
+    /// of the service's own pool: a caller already holding a transaction connection lists on
+    /// that connection, so it never waits for a second pool connection while holding the
+    /// first. The default calls `list_objects_shallow`, which is right where there is no
+    /// pool to spare (the in-memory service); the PostgreSQL service overrides it and
+    /// shares one body with `list_objects_shallow`, on the same SQL.
+    fn list_objects_shallow_on<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object_type: &'a ObjectType,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
+        self.list_objects_shallow(org, subject, relation, object_type)
+    }
 }
 
 /// `Ok(())` only when `check` is true; `Err(PermError::Denied)` when it is false, and the store's

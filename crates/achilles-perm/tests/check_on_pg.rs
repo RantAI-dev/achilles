@@ -208,3 +208,146 @@ async fn check_on_sees_its_own_uncommitted_tuple() {
     assert!(after, "committed, both forms agree again");
     db.finish().await;
 }
+
+/// `list_objects_shallow` and `list_objects_shallow_on` side by side for one question.
+async fn both_list(
+    svc: &PgPermissionService,
+    pool: &sqlx::PgPool,
+    org: OrgId,
+    who: &achilles_perm::Subject,
+    relation: &str,
+    object_type: &achilles_perm::ObjectType,
+) -> (Vec<Uuid>, Vec<Uuid>) {
+    let relation = rel(relation);
+    let via_pool = svc
+        .list_objects_shallow(org, who, &relation, object_type)
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let via_on = svc
+        .list_objects_shallow_on(&mut conn, org, who, &relation, object_type)
+        .await
+        .unwrap();
+    (via_pool, via_on)
+}
+
+#[tokio::test]
+async fn list_objects_shallow_on_agrees_with_list_objects_shallow() {
+    let db = TestDb::new().await;
+    let svc = PgPermissionService::new(db.pool.clone());
+    let org_id = org(11);
+    let assets = ObjectType::new("asset").unwrap();
+
+    // Direct tuples, listed sorted in both forms.
+    let first = obj("asset", 11);
+    let second = obj("asset", 12);
+    write(
+        &db.pool,
+        org_id,
+        &[
+            grant(&first, "viewer", user(11)),
+            grant(&second, "viewer", user(11)),
+        ],
+    )
+    .await;
+    assert_eq!(
+        both_list(&svc, &db.pool, org_id, &user(11), "viewer", &assets).await,
+        (vec![id(11), id(12)], vec![id(11), id(12)])
+    );
+    assert_eq!(
+        both_list(&svc, &db.pool, org_id, &user(12), "viewer", &assets).await,
+        (vec![], vec![])
+    );
+
+    // A tuple through a group userset.
+    let grouped = obj("asset", 13);
+    let group = obj("group", 11);
+    write(
+        &db.pool,
+        org_id,
+        &[
+            grant_set(&grouped, "viewer", &group, "member"),
+            grant(&group, "member", user(13)),
+        ],
+    )
+    .await;
+    assert_eq!(
+        both_list(&svc, &db.pool, org_id, &user(13), "viewer", &assets).await,
+        (vec![id(13)], vec![id(13)])
+    );
+
+    // A guest's direct tuple, and one reached through a parent edge.
+    let guest_asset = obj("asset", 14);
+    let child = obj("asset", 15);
+    let parent = obj("asset", 16);
+    write(
+        &db.pool,
+        org_id,
+        &[
+            grant(&guest_asset, "viewer", guest(15)),
+            link(&child, "parent", &parent),
+            grant(&parent, "viewer", guest(15)),
+        ],
+    )
+    .await;
+    let (via_pool, via_on) = both_list(&svc, &db.pool, org_id, &guest(15), "viewer", &assets).await;
+    assert_eq!(via_pool, via_on, "both guest listings agree");
+    assert!(
+        via_pool.contains(&id(14)),
+        "the direct guest asset is listed"
+    );
+    assert!(
+        via_pool.contains(&id(15)),
+        "the parented guest asset is listed"
+    );
+
+    // Another org's tuples never count, for either form.
+    assert_eq!(
+        both_list(&svc, &db.pool, org(12), &user(11), "viewer", &assets).await,
+        (vec![], vec![])
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn list_objects_shallow_on_sees_its_own_uncommitted_tuple() {
+    let db = TestDb::new().await;
+    let svc = PgPermissionService::new(db.pool.clone());
+    let org = org(17);
+    let asset = obj("asset", 19);
+    let assets = ObjectType::new("asset").unwrap();
+
+    let mut tx = db.pool.begin().await.unwrap();
+    PgTupleWriter::write(
+        &mut tx,
+        org,
+        &system(),
+        &[grant(&asset, "viewer", user(19))],
+    )
+    .await
+    .unwrap();
+    let on_tx = svc
+        .list_objects_shallow_on(&mut tx, org, &user(19), &rel("viewer"), &assets)
+        .await
+        .unwrap();
+    assert_eq!(
+        on_tx,
+        vec![id(19)],
+        "the writing transaction sees its own tuple"
+    );
+    let via_pool = svc
+        .list_objects_shallow(org, &user(19), &rel("viewer"), &assets)
+        .await
+        .unwrap();
+    assert!(
+        via_pool.is_empty(),
+        "another connection must not see it yet"
+    );
+    tx.commit().await.unwrap();
+    let after = svc
+        .list_objects_shallow(org, &user(19), &rel("viewer"), &assets)
+        .await
+        .unwrap();
+    assert_eq!(after, vec![id(19)], "committed, both forms agree again");
+    db.finish().await;
+}
