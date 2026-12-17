@@ -1,0 +1,166 @@
+// Calendar workspace readers: the popover's agenda doc is read by id from the server, and
+// Smart Schedule picks its agenda from the server's first visible doc — never from seed data.
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { Popover } from '@base-ui/react/popover';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
+import { createAppRuntime } from '../../../api/runtime';
+import { SessionGate } from '../../../auth/SessionGate';
+import type { EventResponse } from '../../../api/clients/calendar';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { addDays, getTodayIso } from '../../../lib/schedule';
+import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { resetAllStores } from '../../../store/resetRegistry';
+import { CalendarModule } from '../CalendarModule';
+import { EventPopoverBody } from '../EventPopoverContent';
+import { mapEventResponseToView } from '../calendarMappers';
+import {
+  ALEX_ID,
+  JORDAN_ID,
+  dataSourceForUser,
+  setupMeetingPageEnvironment,
+} from '../../meetings/__tests__/meetingPageHarness';
+import {
+  readerSetup,
+  refused,
+  renderOnDemo,
+  tick,
+  workspaceCalls,
+  type ReaderSetup,
+} from '../../workspace/drive/__tests__/workspaceReadersHarness';
+
+const SEED_DOC_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
+
+beforeEach(setupMeetingPageEnvironment);
+afterEach(async () => {
+  cleanup();
+  resetAllStores();
+  await tick(20);
+});
+
+async function createEventWithAgenda(setup: ReaderSetup, agendaDocId: string) {
+  const created = await setup.api<{ id: string }>('POST', '/v1/calendar/events', {
+    title: 'Agenda sync',
+    attendeeIds: [JORDAN_ID],
+    agendaDocId,
+    isAllDay: false,
+    startLocal: '2036-02-01T09:00:00',
+    timeZone: 'UTC',
+    durationMinutes: 60,
+  });
+  const row = await setup.api<EventResponse>('GET', `/v1/calendar/events/${created.id}`);
+  return mapEventResponseToView(row, 'UTC');
+}
+
+function mountPopover(setup: ReaderSetup, view: ReturnType<typeof mapEventResponseToView>) {
+  setup.demo.fetch.setActingUser(ALEX_ID);
+  const runtime = createAppRuntime(
+    { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
+    setup.demo
+  );
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
+          <Popover.Root open onOpenChange={() => {}}>
+            <Popover.Trigger>Open event</Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner>
+                <Popover.Popup>
+                  <EventPopoverBody event={view} roomById={new Map()} onClose={() => {}} onEdit={() => {}} />
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        </SessionGate>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+describe('popover agenda doc from the server', () => {
+  it('a doc created on the server opens as the agenda', async () => {
+    const setup = readerSetup();
+    setup.demo.fetch.setActingUser(ALEX_ID);
+    const docId = await setup.createAsset('doc', 'Server Agenda Doc');
+    const view = await createEventWithAgenda(setup, docId);
+    mountPopover(setup, view);
+    expect(await screen.findByRole('button', { name: 'Agenda' })).toBeTruthy();
+  });
+
+  it('a refused agenda doc shows no Agenda button', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${SEED_DOC_ID}` ? refused(403) : null
+    );
+    setup.demo.fetch.setActingUser(ALEX_ID);
+    const view = await createEventWithAgenda(setup, SEED_DOC_ID);
+    mountPopover(setup, view);
+    expect(await screen.findByText('Agenda sync')).toBeTruthy();
+    await waitFor(() =>
+      expect(setup.recorded.some((p) => p.endsWith(`/v1/workspace/assets/${SEED_DOC_ID}`))).toBe(true)
+    );
+    await tick(150);
+    expect(screen.queryAllByRole('button', { name: 'Agenda' })).toHaveLength(0);
+  });
+});
+
+describe('Smart Schedule agenda from the server', () => {
+  function mountCalendar(setup: ReaderSetup) {
+    useCalendarUiStore.setState({
+      selectedDate: addDays(getTodayIso(), 7),
+      viewMode: 'week',
+      primaryTimezone: 'UTC (GMT+0)',
+      secondaryTimezone: 'none',
+      layers: { personal: true, team: true, rooms: true },
+      showNonWorkingDays: false,
+      createEventModalOpen: false,
+      createEventPrefill: null,
+    });
+    return renderOnDemo(setup, (
+      <>
+        <CalendarModule />
+        <Toaster />
+      </>
+    ));
+  }
+
+  it('creates the event with the server doc as its agenda', async () => {
+    const bodies: { agendaDocId?: unknown }[] = [];
+    const setup = readerSetup((path, base, init) => {
+      if (path === '/v1/calendar/events' && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)) as { agendaDocId?: unknown });
+      }
+      return base(path, init);
+    });
+    const docId = await setup.createAsset('doc', 'Fresh Smart Agenda');
+    mountCalendar(setup);
+    await waitFor(() => expect(workspaceCalls(setup.recorded).length).toBeGreaterThan(0));
+    await tick(200);
+    await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0].agendaDocId).toBe(docId);
+  });
+
+  it('with no server doc it says so and creates the event without an agenda', async () => {
+    const bodies: { agendaDocId?: unknown }[] = [];
+    const setup = readerSetup((path, base, init) => {
+      if (path === '/v1/calendar/events' && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)) as { agendaDocId?: unknown });
+        return base(path, init);
+      }
+      if (path.includes('/v1/workspace/assets')) return Response.json({ data: [], nextCursor: null });
+      if (path.includes('/v1/workspace/spaces')) return Response.json({ data: [], nextCursor: null });
+      return base(path, init);
+    });
+    mountCalendar(setup);
+    await waitFor(() => expect(workspaceCalls(setup.recorded).length).toBeGreaterThan(0));
+    await tick(200);
+    await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    expect(await screen.findByText('No agenda doc available')).toBeTruthy();
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0].agendaDocId).toBeNull();
+  });
+});

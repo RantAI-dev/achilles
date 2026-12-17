@@ -21,7 +21,11 @@ export const JORDAN_ID = personaId('jordan@rantai.test');
 export const ROADMAP_ID = 'b62e0f49-9497-5dc1-b67e-ab41b5e8633d';
 
 export type FetchFn = (path: string, init?: RequestInit) => Promise<Response>;
-export type Intercept = (path: string, base: FetchFn) => Promise<Response> | Response | null;
+export type Intercept = (
+  path: string,
+  base: FetchFn,
+  init?: RequestInit
+) => Promise<Response> | Response | null;
 
 export const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -53,7 +57,7 @@ export function readerSetup(intercept?: Intercept): ReaderSetup {
   const base = demo.fetch;
   const wrapped: FetchFn = async (path, init) => {
     recorded.push(path);
-    const hit = await intercept?.(path, base);
+    const hit = await intercept?.(path, base, init);
     return hit ?? base(path, init);
   };
   demo.fetch = Object.assign(wrapped, { reset: base.reset, setActingUser: base.setActingUser });

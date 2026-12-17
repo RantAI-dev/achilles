@@ -1,0 +1,65 @@
+// The embedded Base in a doc or deck is read from the server by id: a Base the sample data
+// has never heard of shows under its server title, and a refused read shows the screen's
+// unavailable state instead of the sample title.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { SEED_ASSETS } from '../../../../data/seedData';
+import { resetAllStores } from '../../../../store/resetRegistry';
+import { DocView } from '../../views/DocView';
+import { SlideView } from '../../views/SlideView';
+import { ROADMAP_ID, readerSetup, refused, renderOnDemo, tick } from './workspaceReadersHarness';
+
+const seedDoc = SEED_ASSETS.find((a) => a.id === '5006adc9-ab6f-58c6-9997-b44aacfa4ef0')!;
+const seedDeck = SEED_ASSETS.find((a) => a.id === '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af')!;
+
+afterEach(async () => {
+  cleanup();
+  resetAllStores();
+  await tick(10);
+});
+
+describe('embedded Base from the server', () => {
+  it('doc: a Base created on the server shows under its server title', async () => {
+    const setup = readerSetup();
+    const baseId = await setup.createAsset('base', 'Server Only Base');
+    renderOnDemo(setup, (
+      <DocView asset={{ ...seedDoc, embeddedBaseId: baseId }} canEdit canComment />
+    ));
+    expect(await screen.findByText(/Embedded Base · Server Only Base/)).toBeTruthy();
+    expect(screen.queryAllByText(/Embedded Base · Product Roadmap/)).toHaveLength(0);
+  });
+
+  it('doc: a refused Base shows unavailable, never the sample title', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(404) : null
+    );
+    renderOnDemo(setup, (
+      <DocView asset={{ ...seedDoc, embeddedBaseId: ROADMAP_ID }} canEdit canComment />
+    ));
+    expect(await screen.findByText('Embedded Base unavailable.')).toBeTruthy();
+    expect(screen.queryAllByText(/Embedded Base ·/)).toHaveLength(0);
+  });
+
+  it('deck: a Base created on the server badges the first slide', async () => {
+    const setup = readerSetup();
+    const baseId = await setup.createAsset('base', 'Server Slide Base');
+    renderOnDemo(setup, (
+      <SlideView asset={{ ...seedDeck, embeddedBaseId: baseId }} canEdit />
+    ));
+    expect(await screen.findByText('Server Slide Base')).toBeTruthy();
+  });
+
+  it('deck: a refused Base keeps the generic highlights slide', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(403) : null
+    );
+    renderOnDemo(setup, (
+      <SlideView asset={{ ...seedDeck, embeddedBaseId: ROADMAP_ID }} canEdit />
+    ));
+    await userEvent.click(screen.getByRole('button', { name: /Delivery & Milestone Snapshot/ }));
+    expect(await screen.findByText('Shared Delivery Focus')).toBeTruthy();
+    expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0);
+    expect(screen.queryAllByText(/Roadmap Stage Distribution/)).toHaveLength(0);
+  });
+});
