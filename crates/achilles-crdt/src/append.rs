@@ -9,6 +9,7 @@ use yrs::updates::decoder::Decode;
 
 use crate::config::CrdtConfig;
 use crate::error::CrdtError;
+use crate::lock_order::lock_organization;
 use crate::state::UpdateAck;
 use crate::store::CrdtStore;
 
@@ -31,10 +32,6 @@ const ASSET_TRASHED_SQL: &str =
 /// insert whose foreign key needs `FOR KEY SHARE` on the same row.
 const ASSET_TRASHED_LOCKED_SQL: &str =
     "SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR SHARE";
-
-/// The organization row, locked before any asset row by the first append. An organization delete
-/// locks the organization and then its assets, so the reverse order deadlocks (40P01).
-const LOCK_ORGANIZATION_SQL: &str = "SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE";
 
 /// Creates the head row of an asset that has none. A concurrent first append makes this a no-op.
 /// No conflict target: the head has two unique keys, `(org_id, asset_id)` and `(asset_id)`, and a
@@ -189,15 +186,6 @@ async fn check_not_trashed(
         Some(true) => Err(CrdtError::AssetTrashed),
         Some(false) => Ok(()),
     }
-}
-
-/// Locks the organization row. `false` when the organization is already gone.
-async fn lock_organization(conn: &mut PgConnection, org_id: Uuid) -> Result<bool, sqlx::Error> {
-    let locked: Option<Uuid> = sqlx::query_scalar(LOCK_ORGANIZATION_SQL)
-        .bind(org_id)
-        .fetch_optional(conn)
-        .await?;
-    Ok(locked.is_some())
 }
 
 async fn ensure_head(
