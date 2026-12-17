@@ -82,7 +82,14 @@ describe('New Space visibility', () => {
 describe('Create Space', () => {
   it('opens the new Space at once and invites members only for a private Space', async () => {
     const recorded: RecordedRequest[] = [];
-    mountAs(ALEX_ID, recorded);
+    // After the create no Space read answers: the screen has only what the create returned.
+    let created = false;
+    const held: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/spaces') created = true;
+      const spaceRead = req.method === 'GET' && req.path.startsWith('/v1/workspace/spaces');
+      return created && spaceRead ? new Promise(() => {}) : body;
+    };
+    mountAs(ALEX_ID, recorded, held);
     await userEvent.click(await screen.findByRole('button', { name: 'New Space' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create Space' });
 
@@ -288,5 +295,24 @@ describe('leaving a private Space', () => {
 
     const members = await demoRuntime!.fetch(`/v1/workspace/spaces/${council.id}/members`);
     expect(((await members.json()) as { data: unknown[] }).data).toEqual([]);
+  });
+
+  it('closes when the viewer gives up their own manager role, and the settings button goes', async () => {
+    const created = await demoRuntime!.fetch('/v1/workspace/spaces', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Shared Council', visibility: 'private', managerIds: [JORDAN_ID] }),
+    });
+    expect(created.status).toBe(201);
+    mountAs(JORDAN_ID, []);
+    await openSpace('Shared Council');
+    await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Space Settings' });
+    await userEvent.click(await within(dialog).findByRole('combobox', { name: 'Role for Jordan Lee' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Member' }));
+
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(screen.queryAllByRole('button', { name: 'Space settings' })).toHaveLength(0);
+    expect(screen.getByRole('heading', { level: 1, name: 'Shared Council' })).toBeTruthy();
   });
 });
