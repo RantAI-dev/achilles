@@ -178,3 +178,6 @@
 ^tests/scripts/ci_verdict_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
+# The merge lane's cases: a loosened case lets a loosened lane through. The lane's own scripts are
+# in the scripts row above, and the lane workflow is under .github/.
+^tests/scripts/merge_lane_test\.sh$
