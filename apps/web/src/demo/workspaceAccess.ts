@@ -1,0 +1,175 @@
+import type { components } from '../api/schema.gen';
+import type { CallerContext } from './handlers/auth';
+import { computeMembershipStatus, type DemoStore, type TeamRecord } from './store';
+import {
+  DEFAULT_SPACE_CREATION_POLICY,
+  type AssetRecord,
+  type SpaceCreationPolicy,
+  type SpaceMemberRecord,
+  type SpaceRecord,
+  type SpaceVisibility,
+  starKey,
+} from './workspaceStore';
+
+type SpaceResponse = components['schemas']['SpaceResponse'];
+type AssetResponse = components['schemas']['AssetResponse'];
+
+/** What the caller can do on one Space: derived from the org role, the team and the explicit rows. */
+export interface SpaceRelation {
+  manager: boolean;
+  viewer: boolean;
+  editor: boolean;
+}
+
+export function isOrgAdmin(role: CallerContext['role']): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+/** The Space with this id when it belongs to `orgId`: another org's Space is simply not there. */
+export function spaceOf(store: DemoStore, orgId: string, spaceId: string | null): SpaceRecord | undefined {
+  const space = spaceId === null ? undefined : store.workspace.spaces.get(spaceId);
+  return space && space.orgId === orgId ? space : undefined;
+}
+
+export function explicitRow(store: DemoStore, spaceId: string, userId: string): SpaceMemberRecord | undefined {
+  return store.workspace.spaceMembers.find((m) => m.spaceId === spaceId && m.userId === userId);
+}
+
+function teamOf(store: DemoStore, space: SpaceRecord): TeamRecord | undefined {
+  const team = space.teamId === null ? undefined : store.teams.get(space.teamId);
+  return team && team.orgId === space.orgId ? team : undefined;
+}
+
+/** An active team member, as the teams handler counts them: a membership that is not deactivated. */
+function isActiveTeamMember(store: DemoStore, orgId: string, teamId: string, userId: string): boolean {
+  const tm = store.teamMembers.some((m) => m.orgId === orgId && m.teamId === teamId && m.userId === userId);
+  const membership = store.findMembership(orgId, userId);
+  const user = store.users.get(userId);
+  return tm && membership !== undefined && user !== undefined && computeMembershipStatus(user, membership) !== 'deactivated';
+}
+
+/**
+ * The rules of crates/achilles-workspace (rules 1-10): a company Space is open to the non-guest org; a team
+ * Space follows its team; a private Space is only its explicit rows. Team and company Spaces give
+ * management to the org owner and admin; a private Space does not.
+ */
+export function spaceRelation(store: DemoStore, space: SpaceRecord, caller: CallerContext): SpaceRelation {
+  const row = explicitRow(store, space.id, caller.userId);
+  const admin = isOrgAdmin(caller.role);
+  const team = teamOf(store, space);
+  let manager = (row !== undefined && (row.role === 'manager' || row.orgAdmin));
+  if (space.visibility === 'company') manager = manager || admin;
+  if (space.visibility === 'team') manager = manager || admin || team?.leadId === caller.userId;
+  let viewer = manager || row !== undefined;
+  if (space.visibility === 'company') viewer = viewer || caller.role !== 'guest';
+  if (space.visibility === 'team' && team) viewer = viewer || isActiveTeamMember(store, caller.orgId, team.id, caller.userId);
+  const editor = manager || (viewer && space.defaultAccess === 'edit');
+  return { manager, viewer, editor };
+}
+
+export function canViewSpace(store: DemoStore, spaceId: string, caller: CallerContext): boolean {
+  const space = spaceOf(store, caller.orgId, spaceId);
+  return space !== undefined && spaceRelation(store, space, caller).viewer;
+}
+
+export function toSpaceResponse(store: DemoStore, space: SpaceRecord, caller: CallerContext): SpaceResponse {
+  const relation = spaceRelation(store, space, caller);
+  const role = relation.manager ? 'manager' : relation.editor ? 'editor' : 'viewer';
+  return {
+    id: space.id,
+    name: space.name,
+    description: space.description,
+    visibility: space.visibility,
+    defaultAccess: space.defaultAccess,
+    teamId: space.teamId,
+    icon: space.icon,
+    createdAt: space.createdAt,
+    updatedAt: space.updatedAt,
+    access: { role, canManage: relation.manager, canCreateAssets: relation.editor },
+  };
+}
+
+/** Whether `role` may create a Space under `policy`. A team lead counts for admins_and_leads only. */
+export function policyAllows(
+  policy: SpaceCreationPolicy,
+  role: CallerContext['role'],
+  isTeamLead: boolean,
+): boolean {
+  if (policy === 'all_members') return role !== 'guest';
+  if (isOrgAdmin(role)) return true;
+  return policy === 'admins_and_leads' && isTeamLead;
+}
+
+export function policyOf(store: DemoStore, orgId: string): SpaceCreationPolicy {
+  return store.workspace.policies.get(orgId) ?? DEFAULT_SPACE_CREATION_POLICY;
+}
+
+export function leadsAnyTeam(store: DemoStore, orgId: string, userId: string): boolean {
+  return [...store.teams.values()].some((t) => t.orgId === orgId && t.leadId === userId);
+}
+
+/**
+ * Whether the caller may create (or move a Space into) this visibility and team: the org's creation policy
+ * first, then a team Space needs its team's lead unless the caller is an owner or admin.
+ */
+export function mayCreateIn(store: DemoStore, caller: CallerContext, visibility: SpaceVisibility, teamId: string | null): boolean {
+  if (!policyAllows(policyOf(store, caller.orgId), caller.role, leadsAnyTeam(store, caller.orgId, caller.userId))) return false;
+  if (visibility !== 'team' || isOrgAdmin(caller.role)) return true;
+  return teamId !== null && store.teams.get(teamId)?.leadId === caller.userId;
+}
+
+/** The owner, the editor, the viewer and the manager facts of one asset for one caller. */
+export interface AssetRelation {
+  owner: boolean;
+  space: SpaceRecord | undefined;
+  spaceRel: SpaceRelation | undefined;
+  viewer: boolean;
+}
+
+export function assetRelation(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetRelation {
+  const owner = asset.orgId === caller.orgId && asset.ownerId === caller.userId;
+  const space = spaceOf(store, caller.orgId, asset.spaceId);
+  const spaceRel = space ? spaceRelation(store, space, caller) : undefined;
+  return { owner, space, spaceRel, viewer: asset.orgId === caller.orgId && (owner || (spaceRel?.viewer ?? false)) };
+}
+
+/** Whether the caller may see the asset at all: its owner, or a viewer of its Space. */
+export function canViewAsset(store: DemoStore, asset: AssetRecord, caller: CallerContext): boolean {
+  return assetRelation(store, asset, caller).viewer;
+}
+
+/** The access an asset grants the caller, as the server's `asset_view` computes it. */
+export function assetAccess(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetResponse['access'] {
+  const rel = assetRelation(store, asset, caller);
+  const inEditor = rel.spaceRel?.editor ?? false;
+  const inManager = rel.spaceRel?.manager ?? false;
+  const inViewer = rel.spaceRel?.viewer ?? false;
+  const guest = caller.role === 'guest';
+  const isPrivate = rel.space?.visibility === 'private';
+  return {
+    role: rel.owner ? 'owner' : inEditor ? 'editor' : 'viewer',
+    canRename: (rel.owner && !rel.space) || inEditor,
+    canMove: guest ? rel.owner : rel.space ? inEditor : rel.owner,
+    canShare: guest ? false : rel.owner ? true : !rel.space ? false : isPrivate ? inManager : inManager || inEditor,
+    canDuplicate: rel.owner || inViewer,
+  };
+}
+
+export function toAssetResponse(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetResponse {
+  const rel = assetRelation(store, asset, caller);
+  const owner = store.users.get(asset.ownerId);
+  const space = rel.space && rel.spaceRel?.viewer ? { id: rel.space.id, name: rel.space.name } : null;
+  return {
+    id: asset.id,
+    kind: asset.kind,
+    title: asset.title,
+    owner: { id: asset.ownerId, displayName: owner?.displayName ?? '' },
+    space,
+    isStarred: store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id)),
+    createdAt: asset.createdAt,
+    updatedAt: asset.updatedAt,
+    trashedAt: asset.trashedAt,
+    purgeAt: asset.purgeAt,
+    access: assetAccess(store, asset, caller),
+  };
+}

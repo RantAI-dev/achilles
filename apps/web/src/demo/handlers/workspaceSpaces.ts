@@ -1,0 +1,249 @@
+import type { components } from '../../api/schema.gen';
+import { randomUuid } from '../../lib/randomUuid';
+import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery, parseUuid, readJsonObject } from '../http';
+import { isOrgAdmin, mayCreateIn, spaceOf, spaceRelation, toSpaceResponse, type SpaceRelation } from '../workspaceAccess';
+import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
+import type { SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from '../workspaceStore';
+import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { isEligibleTeamMember } from './teamsValidate';
+import {
+  CREATE_SPACE_KEYS,
+  descriptionError,
+  nameError,
+  PATCH_SPACE_KEYS,
+  parseSpaceShape,
+  type SpaceWriteFields,
+} from './workspaceSpaceValidate';
+
+type SpaceResponse = components['schemas']['SpaceResponse'];
+
+const DEFAULT_ICON: Record<SpaceVisibility, string> = { company: 'book', team: 'users', private: 'lock' };
+
+function invalid(requestId: string, errors: FieldError[]): Response {
+  return errorResponse('invalid_request', requestId, { errors });
+}
+
+/** The Space the path names, when it belongs to the caller's org. */
+export function orgSpace(ctx: RequestContext, caller: CallerContext, spaceId: string): SpaceRecord | undefined {
+  return spaceOf(ctx.store, caller.orgId, spaceId);
+}
+
+/** The Space the path names, when the caller can view it: anything else is 404, never 403. */
+export function viewedSpace(ctx: RequestContext, caller: CallerContext, spaceId: string): { space: SpaceRecord; rel: SpaceRelation } | null {
+  const space = orgSpace(ctx, caller, spaceId);
+  if (!space) return null;
+  const rel = spaceRelation(ctx.store, space, caller);
+  return rel.viewer ? { space, rel } : null;
+}
+
+function isTeamDefault(ctx: RequestContext, space: SpaceRecord): boolean {
+  return space.teamId !== null && ctx.store.teams.get(space.teamId)?.defaultSpaceId === space.id;
+}
+
+/** The fields of a Space the caller may create: a team needs a team, a private Space lists its managers. */
+function createDomainErrors(fields: SpaceWriteFields): FieldError[] {
+  const errors: FieldError[] = [];
+  if (fields.name === undefined) errors.push(fieldError('/name', 'required', 'name is required.'));
+  else {
+    const error = nameError(fields.name);
+    if (error) errors.push(error);
+  }
+  if (fields.description !== undefined) {
+    const error = descriptionError(fields.description);
+    if (error) errors.push(error);
+  }
+  if (fields.visibility === undefined) errors.push(fieldError('/visibility', 'required', 'visibility is required.'));
+  if (fields.visibility === 'team' && fields.teamId === undefined) errors.push(fieldError('/teamId', 'required', 'A team Space needs a teamId.'));
+  if (fields.visibility !== 'team' && fields.teamId !== undefined) errors.push(fieldError('/teamId', 'invalid', 'Only a team Space names a team.'));
+  if (fields.visibility !== 'private' && (fields.memberIds?.length ?? 0) > 0) {
+    errors.push(fieldError('/memberIds', 'invalid', 'Only a private Space lists members.'));
+  }
+  return errors;
+}
+
+export function handleListSpaces(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const query = parseRawQuery(ctx.rawQuery);
+  const sort = query.values.get('sort') ?? 'name';
+  const errors: FieldError[] = [];
+  if (sort !== 'name' && sort !== '-name') errors.push(fieldError('/sort', 'invalid', 'Use name or -name.'));
+  const limit = parseWorkspaceLimit(query.values.get('limit'));
+  if (!limit.ok) errors.push(limit.error);
+  const scope = listScope({ sort });
+  let after = null;
+  if (query.values.has('cursor')) {
+    after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
+    if (after === null) errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+  }
+  if (errors.length > 0 || !limit.ok) return invalid(ctx.requestId, errors);
+
+  const caller = auth.caller;
+  const rows: KeyedRow<SpaceResponse>[] = [];
+  for (const space of ctx.store.workspace.spaces.values()) {
+    if (space.orgId !== caller.orgId || !spaceRelation(ctx.store, space, caller).viewer) continue;
+    rows.push({ id: space.id, k: [space.name], item: toSpaceResponse(ctx.store, space, caller) });
+  }
+  const page = keysetPage(rows, sort === '-name', after, limit.limit);
+  const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
+  return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
+}
+
+export async function handleCreateSpace(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const shape = parseSpaceShape(obj, CREATE_SPACE_KEYS, false);
+  if (!shape.ok) return invalid(ctx.requestId, shape.errors);
+
+  const caller = auth.caller;
+  if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
+  const fields = shape.fields;
+  const errors = createDomainErrors(fields);
+  if (errors.length > 0) return invalid(ctx.requestId, errors);
+
+  const visibility = fields.visibility as SpaceVisibility;
+  const teamId = visibility === 'team' ? (fields.teamId ?? null) : null;
+  const team = teamId === null ? undefined : ctx.store.teams.get(teamId);
+  if (teamId !== null && (!team || team.orgId !== caller.orgId)) {
+    return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'The team is not in this organization.')]);
+  }
+  if (!mayCreateIn(ctx.store, caller, visibility, teamId)) return errorResponse('permission_denied', ctx.requestId);
+
+  for (const [key, list] of [['managerIds', fields.managerIds ?? []], ['memberIds', fields.memberIds ?? []]] as const) {
+    for (const [index, userId] of list.entries()) {
+      if (!isEligibleTeamMember(ctx.store, caller.orgId, userId)) {
+        return invalid(ctx.requestId, [fieldError(`/${key}/${index}`, 'invalid', 'Use an active or invited non-guest member of this organization.')]);
+      }
+    }
+  }
+
+  const now = ctx.store.nowIso();
+  const space: SpaceRecord = {
+    id: randomUuid(),
+    orgId: caller.orgId,
+    name: (fields.name ?? '').trim(),
+    description: fields.description ?? '',
+    visibility,
+    defaultAccess: (fields.defaultAccess ?? (visibility === 'company' ? 'view' : 'edit')) as SpaceDefaultAccess,
+    teamId,
+    icon: fields.icon ?? DEFAULT_ICON[visibility],
+    createdAt: now,
+    updatedAt: now,
+  };
+  ctx.store.workspace.spaces.set(space.id, space);
+
+  // Managers are read first, so a person named twice is a manager; the private creator is a manager too.
+  const seen = new Set<string>();
+  const addRow = (userId: string, role: 'manager' | 'member') => {
+    if (seen.has(userId)) return;
+    seen.add(userId);
+    const orgAdmin = isOrgAdmin(ctx.store.findMembership(caller.orgId, userId)?.role ?? 'member');
+    ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId: space.id, userId, role, orgAdmin });
+  };
+  for (const userId of fields.managerIds ?? []) addRow(userId, 'manager');
+  for (const userId of fields.memberIds ?? []) addRow(userId, 'member');
+  if (visibility === 'private') addRow(caller.userId, 'manager');
+  ctx.store.audit(caller.orgId, 'workspace.space_created', 'space', space.id);
+
+  return jsonResponse(toSpaceResponse(ctx.store, space, caller), 201, ctx.requestId);
+}
+
+export function handleGetSpace(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const spaceId = parseUuid(ctx.params.spaceId ?? '');
+  if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  const seen = viewedSpace(ctx, auth.caller, spaceId);
+  if (!seen) return errorResponse('not_found', ctx.requestId);
+  return jsonResponse(toSpaceResponse(ctx.store, seen.space, auth.caller), 200, ctx.requestId);
+}
+
+export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const spaceId = parseUuid(ctx.params.spaceId ?? '');
+  if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  const shape = parseSpaceShape(obj, PATCH_SPACE_KEYS, true);
+  if (!shape.ok) return invalid(ctx.requestId, shape.errors);
+
+  const caller = auth.caller;
+  const seen = viewedSpace(ctx, caller, spaceId);
+  if (!seen) return errorResponse('not_found', ctx.requestId);
+  if (!seen.rel.manager) return errorResponse('permission_denied', ctx.requestId);
+  const { space } = seen;
+  const fields = shape.fields;
+
+  const errors: FieldError[] = [];
+  if (fields.name !== undefined) {
+    const error = nameError(fields.name);
+    if (error) errors.push(error);
+  }
+  if (fields.description !== undefined) {
+    const error = descriptionError(fields.description);
+    if (error) errors.push(error);
+  }
+  if (errors.length > 0) return invalid(ctx.requestId, errors);
+
+  const visibility = (fields.visibility ?? space.visibility) as SpaceVisibility;
+  const teamIdAsked = fields.teamId !== undefined ? fields.teamId : space.teamId;
+  const teamId = visibility === 'team' ? teamIdAsked : null;
+  const visibilityChanged = visibility !== space.visibility;
+  const teamChanged = teamId !== space.teamId;
+
+  // A team's default Space follows the team: its visibility and team are the team's to change.
+  if (isTeamDefault(ctx, space) && (visibilityChanged || teamChanged)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This Space belongs to a team. Change it from the team.' });
+  }
+  if (visibility === 'team' && teamId === null) {
+    return invalid(ctx.requestId, [fieldError('/teamId', 'required', 'A team Space needs a teamId.')]);
+  }
+  if (visibility !== 'team' && fields.teamId) {
+    return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'Only a team Space names a team.')]);
+  }
+  if (teamId !== null) {
+    const team = ctx.store.teams.get(teamId);
+    if (!team || team.orgId !== caller.orgId) {
+      return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'The team is not in this organization.')]);
+    }
+  }
+  if ((visibilityChanged || teamChanged) && !mayCreateIn(ctx.store, caller, visibility, teamId)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const nextName = fields.name !== undefined ? fields.name.trim() : space.name;
+  const nextDescription = fields.description ?? space.description;
+  const nextAccess = (fields.defaultAccess ?? space.defaultAccess) as SpaceDefaultAccess;
+  const nextIcon = fields.icon ?? space.icon;
+  const changed =
+    nextName !== space.name ||
+    nextDescription !== space.description ||
+    nextAccess !== space.defaultAccess ||
+    nextIcon !== space.icon ||
+    visibilityChanged ||
+    teamChanged;
+  if (!changed) return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
+
+  // Entering private adds the caller as its manager; leaving private drops the explicit rows.
+  if (visibility === 'private' && space.visibility !== 'private') {
+    const orgAdmin = isOrgAdmin(caller.role);
+    ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId: space.id, userId: caller.userId, role: 'manager', orgAdmin });
+  }
+  if (visibility !== 'private' && space.visibility === 'private') {
+    ctx.store.workspace.spaceMembers = ctx.store.workspace.spaceMembers.filter((m) => m.spaceId !== space.id);
+  }
+  Object.assign(space, {
+    name: nextName,
+    description: nextDescription,
+    defaultAccess: nextAccess,
+    icon: nextIcon,
+    visibility,
+    teamId,
+    updatedAt: ctx.store.nowIso(),
+  });
+  ctx.store.audit(caller.orgId, 'workspace.space_updated', 'space', space.id);
+  return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
+}
