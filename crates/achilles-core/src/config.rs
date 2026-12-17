@@ -30,6 +30,8 @@ pub struct Config {
     pub recording_template_url: Option<String>,
     /// `ACHILLES_WORKSPACE_ORG_QUOTA_BYTES`: the org's Workspace storage quota.
     pub workspace: WorkspaceConfig,
+    /// `ACHILLES_CRDT_MAX_FRAME_BYTES`: the document socket frame cap.
+    pub crdt: CrdtSettings,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -99,6 +101,8 @@ pub struct WsConfig {
     /// `ACHILLES_WS_ALLOWED_ORIGINS` is unset it is the web origin plus every CORS origin.
     pub allowed_origins: Vec<String>,
 }
+
+pub use crate::crdt_config::CrdtSettings;
 
 /// Re-exported so `config` names the whole config surface in one place.
 pub use crate::ip_cidr::IpCidr;
@@ -309,6 +313,7 @@ impl Config {
             crate::recording_config::parse(&non_empty, parsed_media.media.as_ref(), s3.as_ref())?;
         let recording_template_url = crate::recording_config::parse_template_url(&non_empty)?;
         let workspace = crate::workspace_config::parse(&non_empty)?;
+        let crdt = crate::crdt_config::parse(&non_empty)?;
 
         Ok(Self {
             host,
@@ -339,6 +344,7 @@ impl Config {
             recording,
             recording_template_url,
             workspace,
+            crdt,
         })
     }
 }
