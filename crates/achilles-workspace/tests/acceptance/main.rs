@@ -16,6 +16,7 @@ mod pg;
 
 mod assets;
 mod crdt_duplicate;
+mod crdt_duplicate_quota;
 mod lists;
 mod org_tuples;
 mod share_links;
