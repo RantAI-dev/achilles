@@ -9,8 +9,10 @@ mod config;
 mod duplicate;
 mod error;
 mod extract;
+mod handler;
 mod hooks;
 mod lock_order;
+mod places;
 mod policy;
 mod read;
 mod snapshot;
@@ -26,7 +28,15 @@ pub use config::{CompactionPolicy, CrdtConfig};
 pub use duplicate::CrdtDuplicateHook;
 pub use error::CrdtError;
 pub use extract::{CompactionExtractor, ExtractError, ExtractedContent};
+pub use handler::{
+    ApplyError, BlobCheckError, BoxFuture, ChangeRecorder, Changes, CrdtAssetHandler,
+    HandlerLimits, HandlerViolation, RootKind,
+};
 pub use hooks::{CrdtPurgeHook, CrdtQuotaContributor};
+pub use places::{
+    ExactPlace, LivenessCache, NominalPlace, PlaceIndex, Resolution, ResolvedBlock, StagedPlaces,
+    StagedRange, resolve_build, resolve_update,
+};
 pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
