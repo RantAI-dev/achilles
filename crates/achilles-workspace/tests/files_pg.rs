@@ -1332,3 +1332,93 @@ async fn thumbnail_commit_after_losing_editor_compensates() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn thumbnail_commit_refuses_when_editor_is_revoked_while_it_waits() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+
+    // Another transaction holds the asset row FOR UPDATE, then revokes the caller's editor
+    // tuple (leaving viewer) and commits only once the thumbnail commit is waiting on it.
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    let locker_pool = pool.clone();
+    let locker = tokio::spawn(async move {
+        let mut tx = locker_pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR UPDATE")
+            .bind(org)
+            .bind(asset_id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let _ = started_tx.send(());
+        let _ = go_rx.await;
+        sqlx::query(
+            "DELETE FROM permission_tuples \
+             WHERE org_id = $1 AND object_type = 'asset' AND object_id = $2 \
+               AND subject_type = 'user' AND subject_id = $3",
+        )
+        .bind(org)
+        .bind(asset_id)
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO permission_tuples \
+             (id, org_id, subject_type, subject_id, relation, object_type, object_id) \
+             VALUES ($1, $2, 'user', $3, 'viewer', 'asset', $4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(org)
+        .bind(user)
+        .bind(asset_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    });
+    let _ = started_rx.await;
+
+    let commit = {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        tokio::spawn(async move {
+            svc.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+                .await
+        })
+    };
+    // Let the commit reach the asset-row lock and wait there.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = go_tx.send(());
+    join(locker).await;
+    let refused = tokio::time::timeout(Duration::from_secs(15), join(commit))
+        .await
+        .expect("thumbnail commit finished");
+    assert!(
+        matches!(refused, Err(WorkspaceError::PermissionDenied)),
+        "the revoked editor is refused after the wait: {refused:?}"
+    );
+    let thumbnail_on_version: Option<Uuid> = sqlx::query_scalar(
+        "SELECT thumbnail_blob_id FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(thumbnail_on_version, None, "no preview was set");
+    assert_eq!(reservation_size(&pool, org, thumb).await, None);
+    assert_eq!(reclaim_count(&pool, org, thumb).await, 1);
+    assert_eq!(refs(&pool, org, thumb).await, None);
+    pool.close().await;
+    db.finish().await;
+}

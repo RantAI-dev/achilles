@@ -95,17 +95,12 @@ impl WorkspaceService {
         expected_version_id: Uuid,
         thumbnail_blob_id: Uuid,
     ) -> Result<AssetView, WorkspaceError> {
-        // The editor re-check and the access loading run right before the transaction, while
-        // this request holds no pool connection: both ask the permission service, which uses
-        // pool connections of its own. Inside the transaction, after the org row locks, only
-        // the asset lock and the version check remain, on the transaction's own connection.
+        // Only the access listings load before the transaction (they need pool connections
+        // of the permission service's own). The viewer and editor re-checks run inside the
+        // transaction, on its own connection, after the asset row locks: a grant removed
+        // while this commit waits for that row must refuse it, not slip through on the
+        // answer from before the wait.
         let attempt = async {
-            if !self.check_asset(caller, asset_id, "viewer").await? {
-                return Err(WorkspaceError::NotFound);
-            }
-            if !self.check_asset(caller, asset_id, "editor").await? {
-                return Err(WorkspaceError::PermissionDenied);
-            }
             let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
             let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
             self.commit_thumbnail_tx(
@@ -154,6 +149,18 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        if !self
+            .check_asset_on(&mut tx, caller, asset_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self
+            .check_asset_on(&mut tx, caller, asset_id, "editor")
+            .await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let current_version: Option<Uuid> = sqlx::query_scalar(
             "SELECT current_file_version_id FROM workspace_assets \
              WHERE org_id = $1 AND id = $2",
