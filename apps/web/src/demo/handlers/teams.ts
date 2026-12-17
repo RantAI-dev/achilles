@@ -22,6 +22,7 @@ import {
 } from './teamsValidate';
 import { removeTeamCalendarEvents } from './calendarTeamRemoval';
 import { randomUuid } from '../../lib/randomUuid';
+import { detachTeamSpaces, provisionTeamSpace } from '../workspaceTeamSpaces';
 
 type TeamResponse = components['schemas']['TeamResponse'];
 type TeamMemberResponse = components['schemas']['TeamMemberResponse'];
@@ -179,6 +180,7 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
     });
   }
 
+  if (team.autoSpace) provisionTeamSpace(ctx.store, team);
   ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.created', 'team', teamId);
 
@@ -258,8 +260,11 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   team.name = finalName;
   team.description = finalDescription;
   team.leadId = finalLeadId;
+  // Turning autoSpace on gives the team its Space; turning it off keeps every Space it has.
+  const turnedOn = finalAutoSpace && !team.autoSpace;
   team.autoSpace = finalAutoSpace;
   team.updatedAt = now;
+  if (turnedOn) provisionTeamSpace(ctx.store, team);
 
   if (finalLeadId !== oldLeadId) {
     const alreadyMember = ctx.store.teamMembers.some(
@@ -306,6 +311,7 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
     ctx.store.teams.delete(teamId);
     ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
+    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId);
   });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);
