@@ -21,9 +21,9 @@
 //! to the `CrdtStore` constructor at boot.
 //!
 //! Every function here runs on the caller's connection, inside the caller's transaction, and never
-//! begins or commits one, except [`prune_expired_committed`] and [`retry_after_prune`], which use
-//! the pool on purpose. Every reclaim goes through `achilles_blobs::schedule_blob_reclaim`, which
-//! waits the 24 hour grace period.
+//! begins or commits one, except [`prune_expired_committed`], [`retry_after_prune`] and
+//! [`reconcile_org`], which use the pool on purpose. Every reclaim goes through
+//! `achilles_blobs::schedule_blob_reclaim`, which waits the 24 hour grace period.
 
 use std::sync::Arc;
 
@@ -35,12 +35,17 @@ mod blob_guard;
 mod failure;
 mod ledger;
 mod prune;
+mod reconcile;
 mod retry;
 
 pub use asset_guard::QuotaAssetCreateGuard;
 pub use blob_guard::{PgBlobQuotaGuard, PgUploadReservationReleaser};
 pub use ledger::{OrgStorage, apply_ref_delta, lock_org_storage, used_bytes};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
+pub use reconcile::{
+    LedgerCorrection, ReconcileOutcome, STORAGE_RECONCILE_INTERVAL, reconcile_org,
+    run_storage_reconcile_loop, run_storage_reconcile_loop_with_page_size,
+};
 pub use retry::{IsStorageLimit, retry_after_prune};
 
 /// The storage quota contributors registered at boot, shared by every guard and the reconciler.

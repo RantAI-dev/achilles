@@ -1,0 +1,410 @@
+//! The daily storage reconciliation (W4-2c Behaviours 12 to 14, Decisions 10, 12 and 13).
+//!
+//! `workspace_org_storage` and `workspace_blob_refs` are derived from `workspace_file_versions`,
+//! `workspace_assets` and `workspace_upload_reservations`. The writers keep them in step under the
+//! org row lock (Decision 13). This pass rebuilds them from those rows, so a missed write or a hand
+//! edit lasts at most one day. Each org is one request transaction, so the request `lock_timeout`
+//! applies. Every reclaim goes through `achilles_blobs::schedule_blob_reclaim` (Decision 10).
+//!
+//! The loop needs no object storage, so the server runs it whether or not S3 is configured.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use achilles_blobs::schedule_blob_reclaim;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use super::failure::invariant;
+use super::ledger::{OrgStorage, lock_row};
+use super::prune::prune_expired;
+use crate::error::WorkspaceError;
+
+/// How often the server reconciles every organization: once a day.
+pub const STORAGE_RECONCILE_INTERVAL: Duration = Duration::from_secs(86_400);
+
+/// Organizations read per keyset page by [`run_storage_reconcile_loop`].
+const RECONCILE_PAGE_SIZE: usize = 100;
+
+/// The counters a pass found stored, and the counters the rows give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LedgerCorrection {
+    /// What the ledger held once its expired reservations were pruned.
+    pub stored: OrgStorage,
+    /// What the file versions, the reservations and the blob sizes give.
+    pub correct: OrgStorage,
+}
+
+/// What one pass repaired. Empty when the ledger already agreed with the rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReconcileOutcome {
+    /// The three counters, when any of them differed.
+    pub ledger: Option<LedgerCorrection>,
+    /// Blobs that got a refs row.
+    pub refs_added: Vec<Uuid>,
+    /// Blobs whose refs row held other counts or another size.
+    pub refs_changed: Vec<Uuid>,
+    /// Blobs whose refs row had no version behind it. Each got a `blob.reclaim`.
+    pub refs_deleted: Vec<Uuid>,
+}
+
+impl ReconcileOutcome {
+    /// Whether the pass repaired anything.
+    #[must_use]
+    pub fn has_drift(&self) -> bool {
+        self.ledger.is_some()
+            || !self.refs_added.is_empty()
+            || !self.refs_changed.is_empty()
+            || !self.refs_deleted.is_empty()
+    }
+}
+
+/// The refs row one blob should have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RefRow {
+    size_bytes: i64,
+    live: i32,
+    trashed: i32,
+}
+
+/// Rebuilds one org's ledger and refs rows from its file versions and reservations, in one request
+/// transaction, and returns what it repaired. Drift emits one `warn!` for the org; no drift emits
+/// nothing at the default level.
+pub async fn reconcile_org(
+    pool: &PgPool,
+    org_id: Uuid,
+) -> Result<ReconcileOutcome, WorkspaceError> {
+    let started = Instant::now();
+    let mut tx = achilles_db::begin_request(pool).await?;
+    let outcome = reconcile_in(&mut tx, org_id).await?;
+    tx.commit().await?;
+    tracing::debug!(%org_id, duration_ms = elapsed_ms(started), "storage reconcile finished");
+    if outcome.has_drift() {
+        log_drift(org_id, &outcome);
+    }
+    Ok(outcome)
+}
+
+/// One org's pass. The first statement takes the org row, so no ledger writer runs beside it.
+async fn reconcile_in(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<ReconcileOutcome, WorkspaceError> {
+    let locked = lock_row(conn, org_id).await?;
+    // prune_expired subtracts the expired reservations from reserved_bytes. A counter drifted below
+    // that sum would go negative and break its CHECK, so the pass first sets the counter to the sum
+    // of every reservation.
+    sqlx::query(
+        "UPDATE workspace_org_storage SET reserved_bytes = \
+         (SELECT COALESCE(SUM(size_bytes), 0) FROM workspace_upload_reservations WHERE org_id = $1) \
+         WHERE org_id = $1",
+    )
+    .bind(org_id)
+    .execute(&mut *conn)
+    .await?;
+    let pruned = prune_expired(conn, org_id).await?;
+    let stored = OrgStorage {
+        reserved_bytes: locked.reserved_bytes.saturating_sub(pruned.released_bytes),
+        ..locked
+    };
+
+    let refs = stored_refs(conn, org_id).await?;
+    let mut wanted = wanted_refs(conn, org_id).await?;
+    let (active_blob_bytes, trashed_blob_bytes) = partition(&wanted)?;
+    let correct = OrgStorage {
+        active_blob_bytes,
+        trashed_blob_bytes,
+        reserved_bytes: reserved_sum(conn, org_id).await?,
+    };
+
+    let mut outcome = ReconcileOutcome::default();
+    for (blob_id, stored_ref) in refs {
+        match wanted.remove(&blob_id) {
+            None => {
+                sqlx::query("DELETE FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = $2")
+                    .bind(org_id)
+                    .bind(blob_id)
+                    .execute(&mut *conn)
+                    .await?;
+                schedule_blob_reclaim(conn, org_id, blob_id).await?;
+                outcome.refs_deleted.push(blob_id);
+            }
+            Some(want) if want != stored_ref => {
+                write_refs_row(conn, org_id, blob_id, want).await?;
+                outcome.refs_changed.push(blob_id);
+            }
+            Some(_) => {}
+        }
+    }
+    for (blob_id, want) in wanted {
+        write_refs_row(conn, org_id, blob_id, want).await?;
+        outcome.refs_added.push(blob_id);
+    }
+
+    if correct != stored {
+        sqlx::query(
+            "UPDATE workspace_org_storage \
+             SET active_blob_bytes = $2, trashed_blob_bytes = $3, reserved_bytes = $4, \
+                 updated_at = now() \
+             WHERE org_id = $1",
+        )
+        .bind(org_id)
+        .bind(correct.active_blob_bytes)
+        .bind(correct.trashed_blob_bytes)
+        .bind(correct.reserved_bytes)
+        .execute(&mut *conn)
+        .await?;
+        outcome.ledger = Some(LedgerCorrection { stored, correct });
+    }
+    Ok(outcome)
+}
+
+/// The refs rows as stored, by blob, locked `FOR UPDATE` for the rest of the transaction.
+async fn stored_refs(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<Vec<(Uuid, RefRow)>, WorkspaceError> {
+    let rows: Vec<(Uuid, i64, i32, i32)> = sqlx::query_as(
+        "SELECT blob_id, size_bytes, live_ref_count, trashed_ref_count \
+         FROM workspace_blob_refs WHERE org_id = $1 ORDER BY blob_id FOR UPDATE",
+    )
+    .bind(org_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(blob_id, size_bytes, live, trashed)| {
+            (
+                blob_id,
+                RefRow {
+                    size_bytes,
+                    live,
+                    trashed,
+                },
+            )
+        })
+        .collect())
+}
+
+/// Every blob a file version names, as `blob_id` or as its thumbnail, with the versions of
+/// untrashed assets counted live and the versions of trashed assets counted trashed.
+const WANTED_REFS_SQL: &str = "\
+    WITH refs AS ( \
+        SELECT v.blob_id, a.trashed_at \
+        FROM workspace_file_versions v \
+        JOIN workspace_assets a ON a.org_id = v.org_id AND a.id = v.asset_id \
+        WHERE v.org_id = $1 \
+        UNION ALL \
+        SELECT v.thumbnail_blob_id, a.trashed_at \
+        FROM workspace_file_versions v \
+        JOIN workspace_assets a ON a.org_id = v.org_id AND a.id = v.asset_id \
+        WHERE v.org_id = $1 AND v.thumbnail_blob_id IS NOT NULL \
+    ) \
+    SELECT r.blob_id, b.size, \
+        COUNT(*) FILTER (WHERE r.trashed_at IS NULL), \
+        COUNT(*) FILTER (WHERE r.trashed_at IS NOT NULL) \
+    FROM refs r \
+    JOIN blobs b ON b.org_id = $1 AND b.id = r.blob_id \
+    GROUP BY r.blob_id, b.size";
+
+/// The refs rows the file versions give, by blob.
+async fn wanted_refs(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<BTreeMap<Uuid, RefRow>, WorkspaceError> {
+    let rows: Vec<(Uuid, i64, i64, i64)> = sqlx::query_as(WANTED_REFS_SQL)
+        .bind(org_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.into_iter()
+        .map(|(blob_id, size_bytes, live, trashed)| {
+            Ok((
+                blob_id,
+                RefRow {
+                    size_bytes,
+                    live: count(live)?,
+                    trashed: count(trashed)?,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The active and trashed bytes the refs rows give. A blob with a live version counts in active
+/// only; a blob with only trashed versions counts in trashed.
+fn partition(wanted: &BTreeMap<Uuid, RefRow>) -> Result<(i64, i64), WorkspaceError> {
+    let mut active = 0_i64;
+    let mut trashed = 0_i64;
+    for row in wanted.values() {
+        if row.live > 0 {
+            active = add(active, row.size_bytes)?;
+        } else if row.trashed > 0 {
+            trashed = add(trashed, row.size_bytes)?;
+        }
+    }
+    Ok((active, trashed))
+}
+
+/// The bytes of every reservation that is still unexpired after the prune.
+async fn reserved_sum(conn: &mut PgConnection, org_id: Uuid) -> Result<i64, WorkspaceError> {
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(size_bytes), 0)::bigint \
+         FROM workspace_upload_reservations WHERE org_id = $1",
+    )
+    .bind(org_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(total)
+}
+
+/// Creates or overwrites one refs row.
+async fn write_refs_row(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+    row: RefRow,
+) -> Result<(), WorkspaceError> {
+    sqlx::query(
+        "INSERT INTO workspace_blob_refs \
+         (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (org_id, blob_id) DO UPDATE \
+         SET size_bytes = EXCLUDED.size_bytes, \
+             live_ref_count = EXCLUDED.live_ref_count, \
+             trashed_ref_count = EXCLUDED.trashed_ref_count, \
+             updated_at = now()",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .bind(row.size_bytes)
+    .bind(row.live)
+    .bind(row.trashed)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+fn count(value: i64) -> Result<i32, WorkspaceError> {
+    i32::try_from(value).map_err(|_| WorkspaceError::Hook(invariant("a reference count overflows")))
+}
+
+fn add(total: i64, bytes: i64) -> Result<i64, WorkspaceError> {
+    total
+        .checked_add(bytes)
+        .ok_or_else(|| WorkspaceError::Hook(invariant("the org storage total overflows")))
+}
+
+/// The one drift event of an org: the counter deltas and how many refs rows changed.
+fn log_drift(org_id: Uuid, outcome: &ReconcileOutcome) {
+    let (active_delta, trashed_delta, reserved_delta) =
+        outcome.ledger.map_or((0, 0, 0), |correction| {
+            (
+                correction
+                    .correct
+                    .active_blob_bytes
+                    .saturating_sub(correction.stored.active_blob_bytes),
+                correction
+                    .correct
+                    .trashed_blob_bytes
+                    .saturating_sub(correction.stored.trashed_blob_bytes),
+                correction
+                    .correct
+                    .reserved_bytes
+                    .saturating_sub(correction.stored.reserved_bytes),
+            )
+        });
+    tracing::warn!(
+        metric = "workspace_storage_drift",
+        %org_id,
+        active_blob_bytes_delta = active_delta,
+        trashed_blob_bytes_delta = trashed_delta,
+        reserved_bytes_delta = reserved_delta,
+        refs_added = outcome.refs_added.len(),
+        refs_changed = outcome.refs_changed.len(),
+        refs_deleted = outcome.refs_deleted.len(),
+        "storage ledger drift repaired"
+    );
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Runs [`reconcile_org`] for every organization on a timer until `shutdown` signals. A pass starts
+/// at once and then every `interval`. A failing organization is logged and left for the next pass.
+pub async fn run_storage_reconcile_loop(
+    pool: PgPool,
+    interval: Duration,
+    shutdown: watch::Receiver<bool>,
+) {
+    run_storage_reconcile_loop_with_page_size(pool, interval, RECONCILE_PAGE_SIZE, shutdown).await;
+}
+
+/// [`run_storage_reconcile_loop`] with the keyset page size given, so a test can cross a page
+/// boundary with a few organizations.
+pub async fn run_storage_reconcile_loop_with_page_size(
+    pool: PgPool,
+    interval: Duration,
+    page_size: usize,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            () = reconcile_all_orgs(&pool, page_size) => {}
+        }
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            () = tokio::time::sleep(interval) => {}
+        }
+    }
+}
+
+/// One pass over every organization, in id order, `page_size` organizations at a time.
+async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) {
+    let limit = i64::try_from(page_size).unwrap_or(i64::MAX);
+    let mut after = Uuid::nil();
+    loop {
+        let page: Vec<Uuid> = match sqlx::query_scalar(
+            "SELECT id FROM organizations WHERE id > $1 ORDER BY id LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        {
+            Ok(page) => page,
+            Err(err) => {
+                tracing::warn!(error = %err, "storage reconcile could not list organizations");
+                return;
+            }
+        };
+        let Some(&last) = page.last() else {
+            return;
+        };
+        for org_id in &page {
+            if let Err(err) = reconcile_org(pool, *org_id).await {
+                tracing::warn!(%org_id, error = %err, "storage reconcile failed for an organization");
+            }
+        }
+        if page.len() < page_size {
+            return;
+        }
+        after = last;
+    }
+}
+
+/// Resolves when `shutdown` is `true` or its sender is gone.
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
+}
