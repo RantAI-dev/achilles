@@ -21,7 +21,7 @@ import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { parseAppRoute } from '../../lib/routing';
 import { ShareLinkOpener } from '../../modules/workspace/ShareLinkOpener';
-import { useShareLinkEnds } from '../../modules/workspace/shareLinkOpened';
+import { useShareLinkEnds, useShareLinkLeaves } from '../../modules/workspace/shareLinkOpened';
 import { useWorkspaceAssetRequest } from '../../modules/workspace/drive/workspaceNav';
 import { useIsPhone } from '../../lib/phone';
 import { PhoneDrawer } from './phone/PhoneDrawer';
@@ -180,22 +180,24 @@ export const AchillesShell: React.FC = () => {
   // Docs, a Drive section or Space, a file, or another person drops the token for good, so coming
   // back never opens the link again.
   const requestedAssetId = useWorkspaceAssetRequest();
+  const leaves = useShareLinkLeaves();
   const inWorkspace = effectiveModule === 'workspace';
-  const prevNavRef = useRef({ sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs });
+  const prevNavRef = useRef({ sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves });
   useEffect(() => {
     const prev = prevNavRef.current;
-    prevNavRef.current = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs };
+    prevNavRef.current = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves };
     const navigatedAway =
       prev.sessionEpoch !== sessionEpoch ||
       prev.userId !== currentUser.id ||
       prev.driveSection !== driveSection ||
       prev.selectedSpaceId !== selectedSpaceId ||
       prev.activeAssetId !== activeAssetId ||
+      prev.leaves !== leaves ||
       (prev.inWorkspace && !inWorkspace) ||
       (!prev.inDocs && inDocs);
     // A notification asks for a file through the Workspace module, which the opener stands in for.
     if (navigatedAway || requestedAssetId) setShareLinkToken(null);
-  }, [sessionEpoch, currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, requestedAssetId]);
+  }, [sessionEpoch, currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves, requestedAssetId]);
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>

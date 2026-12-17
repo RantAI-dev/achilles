@@ -320,6 +320,27 @@ describe('opening a share link: the review fixes', () => {
     expect(screen.queryAllByText(CONNECTION_LOST)).toHaveLength(0);
   });
 
+  it('5: Recent leaves the link, while it opens and after a refusal', async () => {
+    const { token } = await createLinkedDoc('viewer');
+    const { rewrite, settle } = gatedOpen();
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded, rewrite);
+    await waitFor(() => expect(screen.queryAllByText(/Opening link/).length).toBeGreaterThan(0));
+    await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/workspace');
+    await settle();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+    expect(opensOf(recorded)).toHaveLength(1);
+    cleanup();
+
+    mountShareLink(JORDAN_ID, 'no-such-link');
+    await screen.findByText('Not found.');
+    await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
+    expect(screen.queryAllByText('Not found.')).toHaveLength(0);
+  });
+
   it('a file asked for by a notification takes the place of the opener; refused later, it says so', async () => {
     const { assetId } = await createLinkedDoc('viewer');
     await grantJordan(assetId, 'viewer');
