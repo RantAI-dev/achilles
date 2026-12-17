@@ -70,6 +70,9 @@ pub async fn lock_ready_blob(
 /// - `extend` touches only `workspace_upload_reservations.expires_at`, setting it to
 ///   `GREATEST(expires_at, now() + interval '1 hour')`, so an upload completing near its deadline
 ///   is not pruned before its owner can attach it.
+/// - `has_reservation` only reports whether a reservation exists, without taking the org row
+///   lock, so `blob.reclaim` can defer a reserved blob instead of locking the org row and holding
+///   it across the S3 delete a release would precede.
 pub trait BlobQuotaGuard: Send + Sync {
     /// Reserves `size_bytes` of the organization's quota for `blob_id` until `ttl` elapses.
     fn reserve<'a>(
@@ -96,6 +99,17 @@ pub trait BlobQuotaGuard: Send + Sync {
         org_id: Uuid,
         blob_id: Uuid,
     ) -> BoxFuture<'a, Result<(), BlobError>>;
+
+    /// Whether `blob_id` still has a reservation, checked without locking the org row. The
+    /// default is `false`: a guard that never reserves never defers a reclaim.
+    fn has_reservation<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool, BlobError>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// The no-op [`BlobQuotaGuard`] used until a real quota implementation is wired in.
