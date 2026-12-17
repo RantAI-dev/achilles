@@ -7,6 +7,8 @@ interface RoomDockProps {
   open: boolean;
   /** Which content is open (a thread, the details, the pins). A change moves focus into the new content. */
   contentKey?: string;
+  /** Focus lands in the content's text field instead of the column, so you can type straight away. */
+  focusField?: boolean;
   children: React.ReactNode;
 }
 
@@ -34,7 +36,7 @@ const canMove = (el: HTMLElement) =>
  * list beside the room is not squeezed into a sliver.
  * Focus moves in on open and goes back where it was on close.
  */
-export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, children }) => {
+export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, focusField = false, children }) => {
   const frameRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   // The last open content stays on screen while the column closes.
@@ -62,7 +64,20 @@ export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, children }
       returnFocusRef.current = active;
     }
     frame.focus({ preventScroll: true });
-  }, [open, contentKey]);
+    if (!focusField) return;
+    // The composer can mount a frame or two after the column (the thread's root loads first), and a
+    // closing menu hands focus back to its trigger after this runs, so it is settled over a few frames.
+    let tries = 0;
+    let raf = 0;
+    const toField = () => {
+      const field = frame.querySelector<HTMLTextAreaElement>('textarea:not([disabled])');
+      const active = document.activeElement;
+      if (field && active !== field && (active === frame || !frame.contains(active))) field.focus({ preventScroll: true });
+      if (++tries < 20) raf = requestAnimationFrame(toField);
+    };
+    toField();
+    return () => cancelAnimationFrame(raf);
+  }, [open, contentKey, focusField]);
 
   useLayoutEffect(() => {
     if (open || !mounted) return;
