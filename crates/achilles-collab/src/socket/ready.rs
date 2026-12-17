@@ -97,7 +97,8 @@ impl Joined {
             // over-budget socket.
             DocInbound::Ping | DocInbound::Pong => {
                 if !self.budget.admit(0, Instant::now()) {
-                    self.outbox.close(Close::coded(CLOSE_RATE_LIMITED));
+                    self.outbox
+                        .close_dropping_queued(Close::coded(CLOSE_RATE_LIMITED));
                 }
             }
             DocInbound::Text(_) => self.invalid(),
@@ -107,11 +108,13 @@ impl Joined {
 
     fn on_frame(&mut self, bytes: Vec<u8>) {
         if bytes.len() > self.config.max_frame_bytes {
-            self.outbox.close(Close::plain(CLOSE_MESSAGE_TOO_BIG));
+            self.outbox
+                .close_dropping_queued(Close::plain(CLOSE_MESSAGE_TOO_BIG));
             return;
         }
         if !self.budget.admit(bytes.len(), Instant::now()) {
-            self.outbox.close(Close::coded(CLOSE_RATE_LIMITED));
+            self.outbox
+                .close_dropping_queued(Close::coded(CLOSE_RATE_LIMITED));
             return;
         }
         let Ok(frame) = decode_client_frame(&bytes) else {
@@ -149,7 +152,8 @@ impl Joined {
     /// A frame the protocol does not allow: the socket is closed 4400, and the user gets a strike.
     fn invalid(&self) {
         self.manager.record_strike(self.asset_id, self.user_id);
-        self.outbox.close(Close::coded(CLOSE_INVALID_FRAME));
+        self.outbox
+            .close_dropping_queued(Close::coded(CLOSE_INVALID_FRAME));
     }
 
     /// A permit for one frame. The loop only reads while one is free, so this fails only if the
@@ -158,7 +162,8 @@ impl Joined {
         if let Ok(permit) = Arc::clone(&self.inflight).try_acquire_owned() {
             Some(permit)
         } else {
-            self.outbox.close(Close::coded(CLOSE_RATE_LIMITED));
+            self.outbox
+                .close_dropping_queued(Close::coded(CLOSE_RATE_LIMITED));
             None
         }
     }
@@ -242,7 +247,7 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
             () = wait_permit(&inflight),
                 if inflight.available_permits() == 0 && !outbox.is_closed() => {},
             () = tokio::time::sleep_until(deadline), if !outbox.is_closed() => {
-                outbox.close(Close::coded(CLOSE_TIMEOUT))
+                outbox.close_dropping_queued(Close::coded(CLOSE_TIMEOUT))
             },
             _ = ping.tick(), if !outbox.is_closed() => {
                 let outcome = write_raced(

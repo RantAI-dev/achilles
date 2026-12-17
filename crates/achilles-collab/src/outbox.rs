@@ -73,20 +73,6 @@ impl Outbox {
         Ok(())
     }
 
-    /// Queues the last messages: the `ERROR` frame of a 44xx close, then the close. They are small
-    /// and go past the cap, so a full queue still closes. Nothing is queued after them.
-    pub(crate) fn close(&self, close: Close) {
-        let mut state = self.lock();
-        if state.closed {
-            return;
-        }
-        state.closed = true;
-        queue_close(&mut state, close);
-        drop(state);
-        let _ = self.closed_tx.send_replace(true);
-        self.wake.notify_one();
-    }
-
     /// Drops every frame still queued, then queues the close as the next thing written. A
     /// disconnect, a shutdown or a room close takes effect at once, ahead of what the peer has
     /// not read yet. A close already queued wins: the first close stands.
@@ -188,11 +174,10 @@ mod tests {
     }
 
     #[test]
-    fn a_close_goes_after_the_queued_frames_and_past_the_cap() {
+    fn a_close_past_a_full_queue_drops_the_queue_and_still_closes() {
         let queue = Outbox::new(4);
         queue.push(frame(4)).expect("fits");
-        queue.close(Close::plain(CLOSE_TRY_AGAIN_LATER));
-        assert!(matches!(queue.pop(), Some(DocOutbound::Binary(_))));
+        queue.close_dropping_queued(Close::plain(CLOSE_TRY_AGAIN_LATER));
         assert_eq!(
             queue.pop(),
             Some(DocOutbound::Close {
@@ -206,7 +191,7 @@ mod tests {
     #[test]
     fn a_44xx_close_queues_its_error_frame_right_before_the_close() {
         let queue = Outbox::new(4);
-        queue.close(Close::coded(crate::protocol::CLOSE_FORBIDDEN));
+        queue.close_dropping_queued(Close::coded(crate::protocol::CLOSE_FORBIDDEN));
         let error = queue.pop().expect("the error frame");
         assert!(matches!(error, DocOutbound::Binary(_)));
         assert!(matches!(
@@ -237,9 +222,9 @@ mod tests {
     #[test]
     fn nothing_is_queued_once_the_queue_is_closed() {
         let queue = Outbox::new(100);
-        queue.close(Close::plain(1001));
+        queue.close_dropping_queued(Close::plain(1001));
         assert_eq!(queue.push(frame(1)), Err(PushError::Closed));
-        queue.close(Close::plain(1013));
+        queue.close_dropping_queued(Close::plain(1013));
         let mut codes = Vec::new();
         while let Some(message) = queue.pop() {
             if let DocOutbound::Close { code, .. } = message {
