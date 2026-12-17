@@ -85,16 +85,18 @@ function mountSeededDialog(opts: {
   door: 'demo' | 'api';
   spaces: ReturnType<typeof spaceFixture>[];
   extra?: Record<string, Route>;
+  asLead?: boolean;
 }) {
   const snap = seedWorkspaceDataSource.loadInitialSnapshot();
   const team = snap.teams.find((t) => t.defaultSpaceId)!;
   const lead = snap.users.find((u) => u.id === team.leadId)!;
-  const features = ['contacts', 'workspace', 'presence'];
+  const features = ['admin', 'admin.teams', 'contacts', 'workspace', 'presence'];
   const { runtime, calls } = scriptedRuntime(
     {
       'GET /v1/contacts/directory?limit=200': () =>
         Response.json({
           data: [
+            { id: snap.defaultUserId, displayName: snap.users[0].name, email: snap.users[0].email, role: 'owner', managerId: null, teamIds: [team.id] },
             { id: lead.id, displayName: lead.name, email: lead.email, role: 'member', managerId: null, teamIds: [team.id] },
             GRACE,
             ALAN,
@@ -133,7 +135,7 @@ function mountSeededDialog(opts: {
       </RuntimeProvider>
     </QueryClientProvider>
   );
-  act(() => switchToUser!(lead.id));
+  act(() => switchToUser!(opts.asLead === false ? snap.defaultUserId : lead.id));
   return { calls, team };
 }
 
@@ -465,5 +467,54 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
     expect(calls.find((c) => c.key === `POST /v1/teams/${team.id}/members`)?.body).toEqual({ userId: ALAN.id });
     expect(screen.getByTestId('default-space').textContent).toBe(team.defaultSpaceId);
+  });
+
+  it('refreshes the Spaces reads when members change, when only part of a save lands, and when the team is deleted', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    let failAdd = false;
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
+      extra: {
+        [`PATCH /v1/teams/${team.id}`]: (body) => Response.json({ ...team, ...(body as object) }),
+        [`POST /v1/teams/${team.id}/members`]: (body) =>
+          failAdd
+            ? envelope(500, 'internal', { message: 'boom' })
+            : Response.json(
+                { userId: (body as { userId: string }).userId, displayName: ALAN.displayName, email: ALAN.email, isLead: false, addedAt: AT },
+                { status: 201 }
+              ),
+        [`DELETE /v1/teams/${team.id}`]: () => new Response(null, { status: 204 }),
+      },
+    });
+    const spacesCalls = () => calls.filter((c) => c.key === 'GET /v1/workspace/spaces?limit=100').length;
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    const beforeAdd = spacesCalls();
+    await userEvent.click(within(dialog).getByRole('button', { name: /Alan Turing/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(spacesCalls()).toBeGreaterThan(beforeAdd));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open team dialog' }));
+    const dialog2 = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog2).findByText('Grace Hopper');
+    failAdd = true;
+    const beforePartial = spacesCalls();
+    await userEvent.click(within(dialog2).getByRole('combobox', { name: 'Team Lead' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Alex Morgan/ }));
+    await userEvent.click(within(dialog2).getByRole('button', { name: /Alan Turing/ }));
+    await userEvent.click(within(dialog2).getByRole('button', { name: 'Save Changes' }));
+    expect((await within(dialog2).findByRole('alert')).textContent).toContain('boom');
+    await waitFor(() => expect(spacesCalls()).toBeGreaterThan(beforePartial));
+
+    const beforeDelete = spacesCalls();
+    await userEvent.click(within(dialog2).getByRole('button', { name: 'Delete Team' }));
+    await userEvent.click(within(dialog2).getByRole('button', { name: 'Confirm Delete' }));
+    await waitFor(() => expect(spacesCalls()).toBeGreaterThan(beforeDelete));
+    expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}`)).toBe(true);
   });
 });

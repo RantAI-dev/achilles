@@ -18,6 +18,7 @@ import { dirKeys, useDirectoryQueryClient } from './queryKeys';
 import { useCalendarQueryClient } from './calendarKeys';
 import { EVENT_READS } from './useCalendar';
 import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
+import { invalidateSpaceReads, useWorkspaceQueryClient } from './workspaceKeys';
 
 export function useTeams(options?: { enabled?: boolean }) {
   const transport = useFeatureTransport('contacts');
@@ -67,6 +68,13 @@ function useInvalidateTeams() {
     ]);
 }
 
+/** Team membership decides who sees the team's Space and its files, so Space reads refresh with it. */
+function useInvalidateSpaceReads() {
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+  return () => invalidateSpaceReads(queryClient, epoch);
+}
+
 export function useCreateTeam() {
   const transport = useFeatureTransport('admin.teams');
   const queryClient = useDirectoryQueryClient();
@@ -85,12 +93,16 @@ export function useUpdateTeam() {
   const transport = useFeatureTransport('admin.teams');
   const queryClient = useDirectoryQueryClient();
   const invalidate = useInvalidateTeams();
+  const invalidateSpaces = useInvalidateSpaceReads();
 
   return useMutation(
     {
       mutationFn: ({ teamId, patch }: { teamId: string; patch: PatchTeamRequest }) =>
         updateTeam(transport, teamId, patch),
-      onSuccess: (_data, vars) => invalidate(vars.teamId),
+      onSuccess: async (_data, vars) => {
+        await invalidate(vars.teamId);
+        await invalidateSpaces();
+      },
     },
     queryClient
   );
@@ -103,6 +115,7 @@ export function useDeleteTeam() {
   const meetingQueryClient = useMeetingQueryClient();
   const epoch = useSessionEpoch();
   const invalidate = useInvalidateTeams();
+  const invalidateSpaces = useInvalidateSpaceReads();
 
   return useMutation(
     {
@@ -115,6 +128,7 @@ export function useDeleteTeam() {
         await Promise.all([
           ...EVENT_READS.map((prefix) => calendarQueryClient.invalidateQueries({ queryKey: prefix(epoch) })),
           meetingQueryClient.invalidateQueries({ queryKey: meetingKeys.list(epoch) }),
+          invalidateSpaces(),
         ]);
       },
     },
@@ -126,12 +140,16 @@ export function useAddTeamMember() {
   const transport = useFeatureTransport('contacts');
   const queryClient = useDirectoryQueryClient();
   const invalidate = useInvalidateTeams();
+  const invalidateSpaces = useInvalidateSpaceReads();
 
   return useMutation(
     {
       mutationFn: ({ teamId, userId }: { teamId: string; userId: string }) =>
         addTeamMember(transport, teamId, { userId }),
-      onSuccess: (_data, vars) => invalidate(vars.teamId),
+      onSuccess: async (_data, vars) => {
+        await invalidate(vars.teamId);
+        await invalidateSpaces();
+      },
     },
     queryClient
   );
@@ -141,12 +159,16 @@ export function useRemoveTeamMember() {
   const transport = useFeatureTransport('contacts');
   const queryClient = useDirectoryQueryClient();
   const invalidate = useInvalidateTeams();
+  const invalidateSpaces = useInvalidateSpaceReads();
 
   return useMutation(
     {
       mutationFn: ({ teamId, userId }: { teamId: string; userId: string }) =>
         removeTeamMember(transport, teamId, userId),
-      onSuccess: (_data, vars) => invalidate(vars.teamId),
+      onSuccess: async (_data, vars) => {
+        await invalidate(vars.teamId);
+        await invalidateSpaces();
+      },
     },
     queryClient
   );
