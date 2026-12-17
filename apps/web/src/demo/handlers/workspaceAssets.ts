@@ -244,9 +244,6 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
   if (!assetAccess(ctx.store, asset, caller).canDuplicate) return errorResponse('permission_denied', ctx.requestId);
-  if (!DUPLICABLE_KINDS.includes(asset.kind)) {
-    return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
-  }
   let title: string;
   if (typeof obj.title === 'string') {
     const problem = titleError(obj.title);
@@ -255,6 +252,11 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   } else {
     // Rust's chars().take(255): count code points, as charLength does, never UTF-16 units.
     title = [...`Copy of ${asset.title}`].slice(0, 255).join('');
+  }
+  // The server checks the title before it looks for a copy hook, so a blank title on a form
+  // or base is 400 there, not the missing-hook conflict.
+  if (!DUPLICABLE_KINDS.includes(asset.kind)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
   }
   const seen = asset.spaceId !== null ? viewedSpace(ctx, caller, asset.spaceId) : null;
   const spaceId = seen?.rel.editor ? asset.spaceId : null;
