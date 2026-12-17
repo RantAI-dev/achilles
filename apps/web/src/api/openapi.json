@@ -12214,6 +12214,16 @@
               }
             }
           },
+          "403": {
+            "description": "A guest may not copy another person's asset into My Drive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Asset not found or not viewable",
             "content": {
