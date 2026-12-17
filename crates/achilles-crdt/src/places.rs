@@ -123,10 +123,10 @@ struct PlaceRun {
 /// branch is live is read from the document at check time, never stored.
 #[derive(Debug, Clone, Default)]
 pub struct PlaceIndex {
-    roots: Vec<Arc<str>>,
-    root_ids: HashMap<Arc<str>, u32>,
-    keys: Vec<Arc<str>>,
-    key_ids: HashMap<Arc<str>, u32>,
+    roots: Vec<InternKey>,
+    root_ids: HashMap<InternKey, u32>,
+    keys: Vec<InternKey>,
+    key_ids: HashMap<InternKey, u32>,
     runs: BTreeMap<u64, Vec<PlaceRun>>,
 }
 
@@ -135,8 +135,8 @@ thread_local! {
     static INTERN_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Hash probes intern performed on this thread, for the cost tests: one per lookup, so a
-/// scan in place of the hash map would count every element it compared instead.
+/// Name comparisons intern performed on this thread, for the cost tests. Every comparison
+/// goes through `InternKey`, so a scan in place of the hash map counts each element it reads.
 #[cfg(any(test, feature = "test-support"))]
 pub fn intern_comparisons() -> usize {
     INTERN_COMPARISONS.with(std::cell::Cell::get)
@@ -155,15 +155,35 @@ fn count_intern_comparison() {
 
 /// Interns `name` by hash, never by scanning: the index lives for the whole room, so a
 /// scan would make every later distinct name pay for all the ones before it.
-fn intern_in(list: &mut Vec<Arc<str>>, ids: &mut HashMap<Arc<str>, u32>, name: &Arc<str>) -> u32 {
-    count_intern_comparison();
-    if let Some(index) = ids.get(name.as_ref()) {
+fn intern_in(list: &mut Vec<InternKey>, ids: &mut HashMap<InternKey, u32>, name: &Arc<str>) -> u32 {
+    let key = InternKey(name.clone());
+    if let Some(index) = ids.get(&key) {
         return *index;
     }
     let index = u32::try_from(list.len()).unwrap_or(u32::MAX);
-    list.push(name.clone());
-    ids.insert(name.clone(), index);
+    list.push(key.clone());
+    ids.insert(key, index);
     index
+}
+
+/// An interned root name or key. Its equality is the only way names are compared in the
+/// index, so the cost tests see every comparison.
+#[derive(Debug, Clone)]
+struct InternKey(Arc<str>);
+
+impl PartialEq for InternKey {
+    fn eq(&self, other: &Self) -> bool {
+        count_intern_comparison();
+        arc_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for InternKey {}
+
+impl std::hash::Hash for InternKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
 }
 
 impl PlaceIndex {
@@ -175,12 +195,12 @@ impl PlaceIndex {
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
-            StoredPlace::Root(index) => {
-                Some(NominalPlace::Root(self.roots.get(*index as usize)?.clone()))
-            }
+            StoredPlace::Root(index) => Some(NominalPlace::Root(
+                self.roots.get(*index as usize)?.0.clone(),
+            )),
             StoredPlace::Child { parent, key } => Some(NominalPlace::child(
                 *parent,
-                key.and_then(|index| self.keys.get(index as usize).cloned()),
+                key.and_then(|index| self.keys.get(index as usize).map(|key| key.0.clone())),
             )),
             StoredPlace::Collected => Some(NominalPlace::Collected),
         }

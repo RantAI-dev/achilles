@@ -737,9 +737,8 @@ fn a_resent_deleted_block_over_alternating_runs_resolves_by_its_tail() {
 #[test]
 fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     // One map parent, 20,000 items each under its own distinct key, committed into the
-    // index: interning by hash keeps this linear. The probe counter proves it without
-    // wall time: one hash probe per interned name (20,001 names), where restoring the
-    // linear scan over the keys list would count about 200 million comparisons here.
+    // index: interning by hash keeps this linear. The comparison counter proves it without
+    // wall time.
     reset_intern_comparisons();
     let mut blocks = vec![RawBlock::item(BlockSpec::root(
         ContentSpec::TypeXmlElement("paragraph".into()),
@@ -758,7 +757,13 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     let mut index = PlaceIndex::empty();
     index.commit(resolution.take_staged());
     assert_eq!(index.known_clock(42), 20_001);
-    assert_eq!(intern_comparisons(), 20_001);
+    // A hash lookup compares a name only on a hash match; a scan would compare about
+    // 200 million times for these 20,001 distinct keys.
+    assert!(
+        intern_comparisons() <= 2 * 20_001,
+        "{} comparisons",
+        intern_comparisons()
+    );
     // A resent item under the last key still finds its stored place.
     let resent = UpdateSpec::one_client(
         42,
