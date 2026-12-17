@@ -44,16 +44,16 @@ the same list on the right, with the same row: avatar, name and title, departmen
 
 ## On a phone
 
-- Search is the round Search button at the top right of the title bar ("Search contacts"), as in Mail
-  and Chat. It swaps the header row for a search field with Cancel; Back closes it. The header row
-  itself holds only the list pill (and the org chart and team buttons where they apply).
+- There is no list pill and no header row. Lists are switched in the ☰ side drawer, which shows the Contacts
+  menu (picking one closes the drawer). The title bar names the current list: "Contacts" for Everyone
+  (and for guests), otherwise External, AI agents, a department, team or group, or Org chart.
+- The page's extra actions are round buttons in the title bar, left of Search: the Org chart toggle
+  (Everyone only, when departments exist) and a team's ⋯ menu. They hide while the search is open.
+- Search is the round Search button at the top right ("Search contacts"), as in Mail and Chat. It puts a
+  search field with Cancel under the title bar; Back closes it.
 - The page's primary action is a floating button at the bottom right, like Mail's Compose: **Add
   contact** on External, **New group chat** on every list of people, none on AI agents. Add contact
   opens its form as a bottom sheet, and Back closes it. The list scrolls clear of the button.
-- The list is the page title as a pill (name and count) with the page's actions beside it. The pill
-  opens a bottom sheet with every way to narrow the list (the same menu as the sidebar). The sheet
-  takes focus, and browser Back (or Android's back gesture) closes it. At 380 px and below the pill
-  drops the count so the name stays whole.
 - Rows show no hover actions and no presence column: anything but Available joins the title line.
   Message, Call and Email are on the profile.
 - The profile covers the list as its own page, with a round back button at the top left. Browser Back
