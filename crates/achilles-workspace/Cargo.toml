@@ -26,6 +26,10 @@ thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+achilles-crdt = { workspace = true, features = ["test-support"] }
+yrs.workspace = true
+
 [[test]]
 name = "acceptance"
 path = "tests/acceptance/main.rs"
