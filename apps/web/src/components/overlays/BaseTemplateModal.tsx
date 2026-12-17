@@ -47,7 +47,7 @@ const TEMPLATES: {
 ];
 
 export const BaseTemplateModal: React.FC = () => {
-  const { baseTemplateModalOpen, setBaseTemplateModalOpen } = useAchilles();
+  const { baseTemplateModalOpen, setBaseTemplateModalOpen, activeModule } = useAchilles();
   const { canAccess } = useAccess();
   const { createFile, pending } = useCreateFile();
   const [selectedTemplate, setSelectedTemplate] = useState<BaseTemplateId>('project');
@@ -67,7 +67,12 @@ export const BaseTemplateModal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
-    const result = await createFile('base', { title: name, template: selectedTemplate });
+    // Opened over the Workspace screen, the Base goes where its New menu would put a file.
+    const result = await createFile('base', {
+      title: name,
+      template: selectedTemplate,
+      fromWorkspace: activeModule === 'workspace',
+    });
     if (result.ok) {
       setBaseTemplateModalOpen(false);
     } else if (!('busy' in result) && result.error) {

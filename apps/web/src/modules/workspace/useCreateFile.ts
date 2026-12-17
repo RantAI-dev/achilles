@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
 import { workspaceKindKey } from '../../api/access';
@@ -10,6 +10,7 @@ import { useCreateAsset } from '../../api/queries/useWorkspaceAssets';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../api/queries/workspaceKeys';
 import { useAchilles } from '../../store/AchillesContext';
 import { getAssetContent, setAssetContent } from '../../store/assetContent';
+import { getLiveSession } from '../../store/liveSession';
 import type { BaseTemplateId, WorkspaceAssetType } from '../../types/achilles';
 import { CREATE_FILE_META } from './createKinds';
 
@@ -54,9 +55,9 @@ function readOnlyRefusal(spaceName: string): PlaceRefusal {
 
 /**
  * The only way to create a file: choose its place, POST it, write its prototype content, seed a
- * Base's rows, open it, and toast once. Place: an explicit Space; else, on the Workspace screen,
- * the selected Space; else a linked Form's Base Space when creating there is allowed; else the
- * scoped project's default Space when allowed; else My Drive. A guest without an explicit place
+ * Base's rows, open it, and toast once. Place: an explicit Space; else the Space of the Base a
+ * linked Form names, when creating there is allowed; else, on the Workspace screen, the selected
+ * Space; else the scoped project's default Space when allowed; else My Drive. A guest without an explicit place
  * always gets My Drive. An explicit or selected Space without the right is refused, never moved.
  */
 export function useCreateFile() {
@@ -80,24 +81,20 @@ export function useCreateFile() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  // The in-flight create reads the live person and screen, not the render that started it.
-  const epochRef = useRef(epoch);
-  epochRef.current = epoch;
-  const userIdRef = useRef(currentUser.id);
-  userIdRef.current = currentUser.id;
-  const activeModuleRef = useRef(activeModule);
-  activeModuleRef.current = activeModule;
-
   const createFile = async (
     kind: WorkspaceAssetType,
     options: CreateFileOptions = {}
   ): Promise<CreateFileResult> => {
     if (createInFlight) return { ok: false, busy: true };
 
-    const epoch0 = epochRef.current;
-    const userId0 = userIdRef.current;
-    const module0 = activeModuleRef.current;
-    const stale = () => epochRef.current !== epoch0 || userIdRef.current !== userId0;
+    // The live session, not this component: the caller may be gone when the answer comes.
+    const epoch0 = epoch;
+    const userId0 = currentUser.id;
+    const module0 = activeModule;
+    const stale = () => {
+      const now = getLiveSession();
+      return now.epoch !== epoch0 || now.userId !== userId0;
+    };
 
     const fail = (title: string, description: string, cause?: unknown): CreateFileResult => {
       const failure = cause ?? new Error(description);
@@ -214,11 +211,7 @@ export function useCreateFile() {
         const kindOf = (assetId: string) =>
           getAssetContent(assetId)?.templateKind ??
           bases.find((a) => a.id === assetId)?.templateKind;
-        const ordered = [
-          ...bases.filter((a) => kindOf(a.id) === 'feedback'),
-          ...bases.filter((a) => kindOf(a.id) !== 'feedback'),
-        ];
-        for (const base of ordered) {
+        for (const base of bases.filter((a) => kindOf(a.id) === 'feedback')) {
           if (await canReadAsset(base.id)) {
             backingBaseId = base.id;
             break;
@@ -226,7 +219,8 @@ export function useCreateFile() {
         }
       }
 
-      const place = await resolvePlace(backingBaseId);
+      // Only a Base the caller named places the Form; a default one does not move it.
+      const place = await resolvePlace(options.backingBaseId);
       if ('title' in place) return fail(place.title, place.description, place.error);
       if (stale()) return { ok: false, error: null };
 
@@ -266,7 +260,7 @@ export function useCreateFile() {
           ? `"${created.title}" created inside ${locationLabel}.`
           : `"${created.title}" opened in Workspace.`;
 
-      if (activeModuleRef.current !== module0) {
+      if (getLiveSession().activeModule !== module0) {
         toast.success(toastTitle, {
           description: toastDescription,
           action: { label: 'Open', onClick: () => openWorkspaceAsset(created.id) },

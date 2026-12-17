@@ -17,6 +17,8 @@ import type { AssetResponse } from '../api/clients/workspace';
 import { useWorkspaceQueryClient, workspaceKeys } from '../api/queries/workspaceKeys';
 import { effectiveRights } from '../modules/workspace/drive/editorAsset';
 import { getOpenedShareLink } from '../modules/workspace/shareLinkOpened';
+import { isRefused } from '../api/errors';
+import { useLiveSessionWriter } from './liveSession';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import { chatNav } from '../modules/chat/state/chatNav';
 import { historyStateFor } from '../modules/chat/state/chatRouteHistory';
@@ -2407,6 +2409,8 @@ export const AchillesProvider: React.FC<{
     );
   }, []);
 
+  useLiveSessionWriter(workspaceEpoch, currentUser.id, activeModule);
+
   // Any id opens the Workspace on that file; the server answers whether it may be seen.
   const openWorkspaceAsset = useCallback((assetId: string) => {
     setAppMode('prototype');
@@ -2501,10 +2505,11 @@ export const AchillesProvider: React.FC<{
   const assertCanEditBaseAsset = useCallback(
     (baseAssetId: string | undefined, actionLabel: string): boolean => {
       if (!baseAssetId) return false;
-      const cached =
-        workspaceQueryClient.getQueryData<AssetResponse>(
-          workspaceKeys.asset(workspaceEpoch, baseAssetId)
-        ) ?? null;
+      // A refused read keeps its old data in the cache; that data no longer gives a right.
+      const state = workspaceQueryClient.getQueryState<AssetResponse>(
+        workspaceKeys.asset(workspaceEpoch, baseAssetId)
+      );
+      const cached = state && !isRefused(state.error) ? (state.data ?? null) : null;
       const opened = getOpenedShareLink(workspaceEpoch, currentUser.id);
       const link = opened && opened.assetId === baseAssetId ? opened : null;
       const rights = effectiveRights(cached, link);
