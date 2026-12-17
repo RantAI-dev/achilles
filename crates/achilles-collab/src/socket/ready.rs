@@ -328,8 +328,8 @@ async fn after_write<T: DocTransport>(
             finish_urgent(transport, outbox, Close::plain(CLOSE_GOING_AWAY)).await;
             true
         }
-        // The room's close is already queued: the frame under way was abandoned, and the
-        // error frame and close behind it are what gets written now.
+        // The room's close is already queued and the frame under way finished: the error
+        // frame and close behind it are what gets written now.
         WriteOutcome::RoomClosed => {
             drain_close(transport, outbox).await;
             true
@@ -349,18 +349,18 @@ enum WriteOutcome {
     Disconnected,
     /// The registry shut down while the write was pending (or before it started).
     Shutdown,
-    /// The room queued a close while the write was pending: the frame is abandoned at once
-    /// and the close behind it is written instead.
+    /// The room queued a close while the write was pending (or before it started): the send
+    /// under way finished within its budget, and the close behind it is written now.
     RoomClosed,
-    /// A disconnect or shutdown arrived and the send under way did not finish within
-    /// [`CLOSE_BUDGET`]: the transport is dropped and nothing more is written on it.
+    /// A disconnect, a shutdown or a room close arrived and the send under way did not finish
+    /// within [`CLOSE_BUDGET`]: the transport is dropped and nothing more is written on it.
     Dropped,
 }
 
 /// Writes one frame, racing it against the disconnect, the shutdown, a room close and the
-/// write timeout. A disconnect or a shutdown gives the send under way a short budget to finish
-/// (dropping its future mid-write would leave a half frame in front of the close); a room
-/// close abandons it at once, since the close behind it matters more than the frame.
+/// write timeout. Any of the three signals gives the send under way a short budget to finish
+/// (dropping its future mid-write would leave a half frame in front of the close); the close
+/// is written only after the send has finished, or not at all if it has not.
 async fn write_raced<T: DocTransport>(
     transport: &mut T,
     frame: DocOutbound,
@@ -388,7 +388,7 @@ async fn write_raced<T: DocTransport>(
         },
         () = wait_true(disconnect) => WriteOutcome::Disconnected,
         () = wait_true(shutdown) => WriteOutcome::Shutdown,
-        () = wait_true(room_closed), if abort_on_room_close => return WriteOutcome::RoomClosed,
+        () = wait_true(room_closed), if abort_on_room_close => WriteOutcome::RoomClosed,
         () = tokio::time::sleep(WRITE_TIMEOUT) => return WriteOutcome::TimedOut,
     };
     match tokio::time::timeout(CLOSE_BUDGET, &mut send).await {
