@@ -183,8 +183,19 @@ expect "a skip in a file with a NUL byte is owner" owner \
   "printf 'it(\"x\", () => {});\0it.skip(\"y\", () => {});\n' > apps/web/src/lib/bin.test.ts"
 expect "a migration with a non-UTF-8 name is owner" owner \
   "f=\$(printf 'migrations/9999_z\377.sql') && printf 'create table z ();\n' > \"\$f\""
-expect "a large file hidden by a -diff attribute is owner" owner \
-  "printf '*.ts -diff\n' > .gitattributes && seq 1 700 | xargs -n 1 printf 'export const v%s = 1;\n' > apps/web/src/big.ts"
+# The base carries a -diff attribute: the change adds 700 lines the attribute would hide from
+# --numstat, and the lane must still count them.
+dir="$tmp/attrsize"
+if { [ -d "$tmp/template" ] || template; } && cp -a "$tmp/template" "$dir" && cd "$dir" && guard_repo \
+    && (printf '*.ts -diff\n' > .gitattributes && git add -A \
+    && git commit -qm "test main" && git switch -q -c pr \
+    && seq 1 700 | xargs -n 1 printf 'export const v%s = 1;\n' > apps/web/src/big.ts \
+    && git add -A && git commit -qm "test pr"); then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "a large file under a base -diff attribute is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [a large file under a base -diff attribute] the change could not be made"
+fi
 expect "a change that adds a file named HEAD is auto" auto \
   "printf 'x\n' > HEAD"
 expect "a .gitmodules change is owner" owner \
