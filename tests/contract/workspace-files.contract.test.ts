@@ -44,6 +44,7 @@ import {
   reservationSize,
   setOrgStorage,
   THUMBNAIL_MAX_BYTES,
+  thumbnailBlobCount,
   thumbnailReservationCount,
   viewSpace,
   webpBytes,
@@ -851,5 +852,58 @@ describeContract("workspace-files", (target) => {
     }
     expect(stranded).toBe(0);
     expect(reserved).toBe(0);
+  });
+
+  test("18: a thumbnail in a full organization is 409 workspace_storage_limit_reached and leaves nothing", async () => {
+    const org = await freshOrg(target());
+    const asset = await imageAsset(org.member, "jpeg");
+    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+
+    await expectErrorEnvelope(
+      await putThumbnail(target(), org.member, asset.id, webpBytes(320, 240), "image/webp"),
+      "workspace_storage_limit_reached",
+    );
+
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    expect(version?.thumbnailBlobId).toBeNull();
+    expect(await thumbnailBlobCount(org.orgId)).toBe(0);
+    expect(await thumbnailReservationCount(org.orgId)).toBe(0);
+    expect((await orgStorage(org.orgId)).reservedBytes).toBe(0);
+  });
+
+  test("18: a thumbnail succeeds once an expired reservation is pruned", async () => {
+    const org = await freshOrg(target());
+    const asset = await imageAsset(org.member, "jpeg");
+    const [source] = await fileVersionsOf(org.orgId, asset.id);
+    const thumb = webpBytes(320, 240);
+    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - thumb.length, 0, 1000);
+    await insertExpiredReservation(org.orgId, source?.blobId as string, 1000);
+
+    const updated = await json<FileAsset>(
+      await putThumbnail(target(), org.member, asset.id, thumb, "image/webp"),
+      200,
+    );
+    expect(currentVersionOf(updated).hasThumbnail).toBe(true);
+    expect((await orgStorage(org.orgId)).reservedBytes).toBe(0);
+  });
+
+  test("16: attach succeeds after an expired reservation is pruned, for a blob without one", async () => {
+    const org = await freshOrg(target());
+    const dummy = await readyPlainBlob(target(), org.member, {
+      filename: "dummy.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("dummy-mark"),
+    });
+    const blob = await readyPlainBlob(target(), org.member, {
+      filename: "real.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("real-bytes-here"),
+    });
+    const size = blob.bytes.length;
+    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - size, 0, 1000);
+    await insertExpiredReservation(org.orgId, dummy.blobId, 1000);
+
+    await expectAttached(await attachRaw(target(), org.member, { blobId: blob.blobId }));
+    expect((await orgStorage(org.orgId)).reservedBytes).toBe(0);
   });
 });
