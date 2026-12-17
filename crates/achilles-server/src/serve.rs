@@ -225,8 +225,11 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             Arc::clone(&contributors),
         )))
         .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .with_storage_quota_bytes(quota_limit)
+        .with_duplicate_hook(Arc::new(achilles_workspace::files::DriveDuplicateHook))
         .build()?;
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
+        .with_blobs(blobs.clone())
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
         .with_gateway(Arc::clone(&gateway))
