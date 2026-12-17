@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useRef } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
@@ -68,23 +68,19 @@ export function useRecentWorkspaceAssets(
     queryClient
   );
 
-  const byId = new Map<string, AssetResponse>();
-  for (const result of results) {
-    for (const asset of result.data?.data ?? []) {
-      if (!byId.has(asset.id)) byId.set(asset.id, asset);
-    }
+  // Callers memoize on this array, so it keeps its identity while every part answers with the
+  // same data object; the query cache shares unchanged answers, and any changed field is new data.
+  const pages = results.map((result) => result.data);
+  const mergedRef = useRef<{ pages: typeof pages; assets: AssetResponse[] } | null>(null);
+  const previous = mergedRef.current;
+  if (
+    !previous ||
+    previous.pages.length !== pages.length ||
+    pages.some((page, i) => page !== previous.pages[i])
+  ) {
+    mergedRef.current = { pages, assets: mergeNewestFirst(pages) };
   }
-  const merged = [...byId.values()].sort(
-    (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)
-  );
-  // Callers memoize on this array, so it keeps its identity while no part's rows changed.
-  const signature = merged
-    .map(
-      (a) =>
-        `${a.id}:${a.updatedAt}:${a.title}:${a.kind}:${a.owner.displayName}:${a.space?.name ?? ''}`
-    )
-    .join('|');
-  const assets = useMemo(() => merged, [signature]);
+  const assets = mergedRef.current!.assets;
 
   const error =
     spacesQuery.error ?? results.find((result) => result.error)?.error ?? null;
@@ -104,4 +100,16 @@ export function useRecentWorkspaceAssets(
       for (const result of results) void result.refetch();
     },
   };
+}
+
+function mergeNewestFirst(pages: ({ data: AssetResponse[] } | undefined)[]): AssetResponse[] {
+  const byId = new Map<string, AssetResponse>();
+  for (const page of pages) {
+    for (const asset of page?.data ?? []) {
+      if (!byId.has(asset.id)) byId.set(asset.id, asset);
+    }
+  }
+  return [...byId.values()].sort(
+    (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)
+  );
 }
