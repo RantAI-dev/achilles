@@ -38,6 +38,17 @@ async function heldBy(names: string[]): Promise<number> {
   return row.n;
 }
 
+/** The last count after waiting for zero: a backend can outlive its closed socket for a moment. */
+async function heldAfterClose(names: string[]): Promise<number> {
+  const deadline = Date.now() + 10_000;
+  let held = await heldBy(names);
+  while (held > 0 && Date.now() < deadline) {
+    await Bun.sleep(50);
+    held = await heldBy(names);
+  }
+  return held;
+}
+
 afterAll(async () => {
   await closePools();
   try {
@@ -102,6 +113,6 @@ describe("query", () => {
       expect(await heldBy([name]), `database ${i} while in use`).toBeLessThanOrEqual(PER_DATABASE);
     }
     await closePools();
-    expect(await heldBy(names)).toBe(0);
+    expect(await heldAfterClose(names)).toBe(0);
   }, SLOW);
 });
