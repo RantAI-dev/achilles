@@ -53,7 +53,7 @@ export function parseSpaceShape(obj: Record<string, unknown>, allowed: Set<strin
     } else if (key === 'teamId' && parseUuid(value) === null) {
       errors.push(fieldError('/teamId', 'invalid', 'Use a valid UUID.'));
     } else {
-      (fields as Record<string, string>)[key] = value;
+      (fields as Record<string, string>)[key] = key === 'teamId' ? parseUuid(value)! : value;
     }
   }
   for (const key of ID_LIST_KEYS) {
@@ -64,12 +64,13 @@ export function parseSpaceShape(obj: Record<string, unknown>, allowed: Set<strin
       errors.push(fieldError(`/${key}`, 'invalid_type', `${key} must be a list.`));
       continue;
     }
+    const ids: string[] = [];
     value.forEach((item, index) => {
-      if (typeof item !== 'string' || parseUuid(item) === null) {
-        errors.push(fieldError(`/${key}/${index}`, 'invalid', 'Use a valid UUID.'));
-      }
+      const id = typeof item === 'string' ? parseUuid(item) : null;
+      if (id !== null) ids.push(id);
+      else errors.push(fieldError(`/${key}/${index}`, typeof item === 'string' ? 'invalid' : 'invalid_type', 'Use a valid UUID.'));
     });
-    if (value.every((item) => typeof item === 'string')) fields[key] = value as string[];
+    fields[key] = ids;
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, fields };
 }
@@ -85,12 +86,16 @@ export function nameError(raw: string): FieldError | null {
 }
 
 export function descriptionError(raw: string): FieldError | null {
-  return charLength(raw) > 1000 ? fieldError('/description', 'invalid', 'Use at most 1000 characters.') : null;
+  if (charLength(raw) > 1000) return fieldError('/description', 'invalid', 'Use at most 1000 characters.');
+  return raw.includes('\0') ? fieldError('/description', 'invalid', 'Description cannot contain a NUL character.') : null;
 }
 
 const CREATE_PARSE_ORDER = ['/visibility', '/defaultAccess', '/icon', '/teamId', '/managerIds', '/memberIds'];
 
-/** The refusal the server answers with: an unknown or mistyped field, then the fields in its parse order. */
+/**
+ * The first refusal, in the server's order: an unknown or mistyped field, then the fields as it parses them.
+ * For the first kind the server names no field; the demo names it, as its other handlers do.
+ */
 export function firstParseError(errors: FieldError[]): FieldError {
   const rank = (error: FieldError): number =>
     error.code === 'invalid_type' ? -1 : CREATE_PARSE_ORDER.findIndex((field) => error.field === field || error.field.startsWith(`${field}/`));
