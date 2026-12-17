@@ -60,7 +60,7 @@ function fieldForPointer(pointer: string): SettingsField | null {
 function accessChangeText(base: SpaceResponse, visibility: SpaceVisibility, teamId: string): string | null {
   if (visibility === base.visibility) {
     return visibility === 'team' && base.teamId && teamId && teamId !== base.teamId
-      ? 'Members of the new team get access. People who are only in the old team lose it.'
+      ? 'Members of the new team get access, and its lead can manage this Space. People who are only in the old team lose access, its lead too.'
       : null;
   }
   if (visibility === 'private') {
@@ -69,14 +69,14 @@ function accessChangeText(base: SpaceResponse, visibility: SpaceVisibility, team
   const viewers =
     visibility === 'company'
       ? 'Everyone in the organization will see this Space.'
-      : 'Only members of the team will see this Space.';
+      : 'Only the team, its lead, and organization owners and admins will see this Space.';
   if (base.visibility === 'private') {
     const managers = visibility === 'team' ? 'the team lead, organization owners and admins' : 'organization owners and admins';
     return `${viewers} Saving removes every member listed below, managers too: only ${managers} can manage it then.`;
   }
   return visibility === 'team'
-    ? `${viewers} Everyone else loses access, except organization owners and admins and the managers listed below.`
-    : viewers;
+    ? `${viewers} Everyone else loses access, except the managers listed below.`
+    : `${viewers} The team lead can no longer manage it: only organization owners and admins and the managers listed below can.`;
 }
 
 export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
