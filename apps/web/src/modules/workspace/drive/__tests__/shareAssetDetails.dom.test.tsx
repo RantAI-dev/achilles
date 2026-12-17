@@ -69,6 +69,46 @@ describe('the share dialog in detail', () => {
     expect(await within(dialog).findByRole('button', { name: 'Remove David Kim' })).toBeTruthy();
   });
 
+  it('arrows go round the list both ways, and Tab closes it', async () => {
+    mountAs(ALEX_ID);
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    const field = await typePerson(dialog, '@rantai.test');
+    const options = await within(dialog).findAllByRole('option');
+    expect(options.length).toBeGreaterThan(1);
+    const chosen = () => options.findIndex((o) => o.id === field.getAttribute('aria-activedescendant'));
+    await userEvent.keyboard('{ArrowUp}');
+    expect(chosen()).toBe(options.length - 1);
+    await userEvent.keyboard('{ArrowDown}');
+    expect(chosen()).toBe(0);
+    await userEvent.keyboard('{ArrowUp}');
+    expect(chosen()).toBe(options.length - 1);
+    await userEvent.tab();
+    expect(within(dialog).queryAllByRole('option')).toHaveLength(0);
+    expect(field.hasAttribute('aria-controls')).toBe(false);
+  });
+
+  it('Escape closes the dialog when no suggestion is shown', async () => {
+    mountAs(ALEX_ID);
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    await typePerson(dialog, 'nobody by this name');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+  });
+
+  it('Enter that ends an input method composition adds nobody', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountAs(ALEX_ID, recorded);
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    const field = await typePerson(dialog, 'david@rantai.test');
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 });
+    await within(dialog).findByText('People with access');
+    expect(recorded.filter((r) => r.method === 'POST')).toEqual([]);
+    expect(field.value).toBe('david@rantai.test');
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 13 });
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path.endsWith('/grants'));
+  });
+
   it('does not suggest the sharer, the owner, or anyone who already has access', async () => {
     await grantViaApi(LAUNCH_PLAN_ID, { email: 'maya@rantai.test', role: 'viewer', notify: false });
     mountAs(JORDAN_ID);
@@ -80,23 +120,30 @@ describe('the share dialog in detail', () => {
     expect(names.filter((name) => /Jordan Lee|Alex Morgan|Maya Patel/.test(name ?? ''))).toEqual([]);
   });
 
-  it('Try again reads the later page that failed, so the list is complete', async () => {
+  it('Try again reads the later page that failed, also when answers take time', async () => {
     await revokedLinksViaApi(LAUNCH_PLAN_ID, 51, LINK);
     let failing = true;
-    const rewrite: DemoRewrite = (req, body) => {
-      if (!failing || req.method !== 'GET' || !/share-links\?.*cursor=/.test(req.path)) return body;
+    const recorded: RecordedRequest[] = [];
+    const rewrite: DemoRewrite = async (req, body) => {
+      if (!req.path.includes('/share-links')) return body;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (!failing || !req.path.includes('cursor=')) return body;
       throw new ApiError({ status: 500, code: 'internal_error', message: 'Boom.' });
     };
-    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
-    mountAs(ALEX_ID, [], rewrite, client);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mountAs(ALEX_ID, recorded, rewrite, client);
     const dialog = await openShareFromRow(LAUNCH_PLAN);
     await within(dialog).findByText('These lists may be out of date or incomplete.');
     const shown = within(dialog).getAllByText('Revoked').length;
     failing = false;
+    recorded.length = 0;
     fireEvent.click(within(dialog).getByText('Try again'));
     await waitFor(() => expect(within(dialog).getAllByText('Revoked').length).toBe(51));
     expect(shown).toBe(50);
     expect(within(dialog).queryAllByText('Try again')).toHaveLength(0);
+    // The first page is read again before the next one; asking for both at once would drop it.
+    const asked = recorded.filter((r) => r.path.includes('/share-links')).map((r) => r.path.includes('cursor='));
+    expect(asked).toEqual([false, true]);
   });
 
   it('closes when another person takes over the session, and nothing is asked as them', async () => {
@@ -147,8 +194,13 @@ describe('the share dialog in detail', () => {
     const remove = within(dialog).getByRole('button', { name: 'Remove David Kim' });
     await userEvent.click(remove);
     const alert = await within(dialog).findByRole('alert');
-    const row = remove.closest('.space-y-1\\.5')!;
-    expect(row.contains(alert)).toBe(true);
+    const grants = within(dialog).getAllByRole('button', { name: /^Remove / });
+    const others = grants.filter((button) => button !== remove);
+    // The smallest element around both the button and the message holds no other person.
+    let row: HTMLElement = remove;
+    while (!row.contains(alert)) row = row.parentElement!;
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.some((button) => row.contains(button))).toBe(false);
     expect(within(dialog).getAllByRole('alert')).toHaveLength(1);
     expect(within(dialog).getByRole('button', { name: 'Remove Maya Patel' })).toBeTruthy();
   });
@@ -208,19 +260,22 @@ describe('the share dialog in detail', () => {
         ...page,
         data: [
           { ...newest!, status: 'expired', expiresAt: '2026-12-01T08:00:00.000Z' },
-          { ...middle!, status: 'creator_inactive' },
+          { ...middle!, status: 'creator_inactive', expiresAt: '2026-12-02T08:00:00.000Z' },
           oldest!,
         ],
       };
     };
     mountAs(ALEX_ID, [], rewrite);
     const dialog = await openShareFromRow(LAUNCH_PLAN);
-    expect(await within(dialog).findByText(/ · Expired \w+ \d+, \d{4} · /)).toBeTruthy();
+    expect(await within(dialog).findAllByText(/ · Expired \w+ \d+, \d{4} · /)).toHaveLength(2);
+    expect(within(dialog).queryAllByText(/ · Expires /)).toHaveLength(0);
     expect(within(dialog).getByText('Creator no longer has access')).toBeTruthy();
     expect(within(dialog).getByText(/^People and guests in RantAI · No expiry/)).toBeTruthy();
-    // Only the live link has controls, and its Editor role is above the sharer's: text, shown once.
+    // Only the live link can change, and its Editor role is above the sharer's: text, shown once.
+    // The link whose creator lost access can be ended, because it works again once they have it back.
     expect(within(dialog).queryAllByRole('combobox', { name: /^Role for link/ })).toHaveLength(0);
-    expect(within(dialog).getAllByRole('button', { name: /^Revoke link/ })).toHaveLength(1);
+    expect(within(dialog).getAllByRole('combobox', { name: /^Expiry for link/ })).toHaveLength(1);
+    expect(within(dialog).getAllByRole('button', { name: /^Revoke link/ })).toHaveLength(2);
     expect(within(dialog).getAllByText('Editor')).toHaveLength(1);
   });
 

@@ -1,6 +1,5 @@
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
-import { isApiError } from '../errors';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   createGrant,
@@ -10,19 +9,16 @@ import {
   type CreateGrantRequest,
   type PatchGrantRequest,
 } from '../clients/workspace';
-import { invalidateAssetReads, invalidateGrantReads, useWorkspaceQueryClient, workspaceKeys } from './workspaceKeys';
+import {
+  invalidateAssetReads,
+  invalidateGrantReads,
+  useWorkspaceQueryClient,
+  workspaceKeys,
+  workspaceReadRetry,
+} from './workspaceKeys';
 
 /** Rows per grant list page; the server's default page size, under its cap of 200. */
 export const GRANT_PAGE_SIZE = 50;
-
-/**
- * A 403 or 404 on the grant list (the caller may not share, or cannot view the asset) is
- * final: retrying would only repeat the refusal. Other failures keep React Query's retries.
- */
-function retryGrantList(failureCount: number, error: unknown): boolean {
-  if (isApiError(error) && (error.status === 403 || error.status === 404)) return false;
-  return failureCount < 3;
-}
 
 /** Pages of one asset's grants, newest first. `fetchNextPage` loads the next cursor. */
 export function useWorkspaceGrants(assetId: string | null | undefined, options?: { enabled?: boolean }) {
@@ -37,7 +33,7 @@ export function useWorkspaceGrants(assetId: string | null | undefined, options?:
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) => listGrantsPage(transport, assetId!, pageParam, GRANT_PAGE_SIZE, signal),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
-      retry: retryGrantList,
+      retry: workspaceReadRetry(queryClient),
       enabled: Boolean(assetId) && (options?.enabled ?? true) && canAccess('workspace'),
     },
     queryClient
