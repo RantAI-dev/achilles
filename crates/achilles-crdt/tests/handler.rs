@@ -10,7 +10,7 @@
 //! paths any more: yrs lists every ancestor of a changed branch, so ids name the touched
 //! branches directly and formats and deleted siblings cannot shift an index.
 
-use achilles_crdt::{ChangeRecorder, RootKind};
+use achilles_crdt::{ChangeRecorder, RootKind, new_document};
 use yrs::branch::{Branch, BranchID};
 use yrs::{Doc, Map, Text, Transact, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
@@ -38,7 +38,7 @@ fn an_insert_at_a_root() {
         fragment.push_back(&mut txn, XmlElementPrelim::empty("heading"));
         txn.encode_update_v1()
     };
-    let dst = Doc::new();
+    let dst = new_document();
     let roots = [("default", RootKind::XmlFragment)];
     let changes = record(&dst, &roots, &edit);
     assert_eq!(changes.changed_roots, vec!["default".to_owned()]);
@@ -56,7 +56,7 @@ fn a_text_edit_two_levels_down() {
         let text = paragraph.push_back(&mut txn, XmlTextPrelim::new("hi"));
         (paragraph, text, txn.encode_update_v1())
     };
-    let dst = Doc::new();
+    let dst = new_document();
     let _ = record(&dst, &[("default", RootKind::XmlFragment)], &base);
     let edit = {
         let mut txn = src.transact_mut();
@@ -84,7 +84,7 @@ fn an_attribute_change_lists_the_element_branch() {
         let heading = fragment.push_back(&mut txn, XmlElementPrelim::empty("heading"));
         (heading, txn.encode_update_v1())
     };
-    let dst = Doc::new();
+    let dst = new_document();
     let _ = record(&dst, &[("default", RootKind::XmlFragment)], &base);
     let edit = {
         let mut txn = src.transact_mut();
@@ -112,7 +112,7 @@ fn a_write_to_an_already_existing_undeclared_root() {
         other.insert(&mut txn, "k2".to_owned(), "v2");
         txn.encode_update_v1()
     };
-    let dst = Doc::new();
+    let dst = new_document();
     // Load the root first, as some other replica's state would.
     dst.transact_mut()
         .apply_update(Update::decode_v1(&base).unwrap())
@@ -131,7 +131,7 @@ fn a_new_root_is_changed_and_new() {
         other.insert(&mut txn, "k".to_owned(), "v");
         txn.encode_update_v1()
     };
-    let dst = Doc::new();
+    let dst = new_document();
     let changes = record(&dst, &[("default", RootKind::XmlFragment)], &edit);
     assert!(changes.changed_roots.contains(&"other".to_owned()));
     assert_eq!(changes.new_roots, vec!["other".to_owned()]);

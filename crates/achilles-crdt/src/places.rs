@@ -19,58 +19,65 @@ use crate::wire::{Wid, WireBlock, WireBlockKind, WireContent, WireItem, WirePare
 /// its stack even though each level is small.
 pub const MAX_NEW_TYPE_DEPTH: u32 = 64;
 
-/// A place before liveness is read: what the neighbours claim, stored or in the update.
-/// Root names are shared: an origin chain of 50,000 items under one huge root name must
-/// not copy that name per item.
+/// Where an item sits: what the neighbours claim, stored or in the update. A child of a
+/// branch that is not live sits in collected ground instead, so one type serves before
+/// and after liveness is read. The attribute key belongs to the place: `title` and `src`
+/// of one image are different places, because yrs takes an item's key from its left
+/// neighbour while Yjs keeps the explicit one. Names and keys are shared `Arc`s, interned
+/// once per update, so equal names compare by pointer instead of copying 300 KB per item.
 #[derive(Debug, Clone, Eq)]
 pub enum NominalPlace {
     Root(Arc<str>),
-    Child { parent: Wid, keyed: bool },
+    Child {
+        parent: Wid,
+        keyed: bool,
+        key: Option<Arc<str>>,
+    },
     Collected,
 }
 
-/// A place after liveness: a child of a branch that is not live sits in collected ground.
-#[derive(Debug, Clone, Eq)]
-pub enum ExactPlace {
-    Root(Arc<str>),
-    Child { parent: Wid, keyed: bool },
-    Collected,
+/// The place after liveness is read: the same type, because liveness only ever turns a
+/// child of a dead branch into `Collected`; it never changes which key a place names.
+pub type ExactPlace = NominalPlace;
+
+impl NominalPlace {
+    fn child(parent: Wid, key: Option<Arc<str>>) -> Self {
+        Self::Child {
+            parent,
+            keyed: key.is_some(),
+            key,
+        }
+    }
+}
+
+fn arc_eq(left: &Arc<str>, right: &Arc<str>) -> bool {
+    Arc::ptr_eq(left, right) || (left.len() == right.len() && left.as_ref() == right.as_ref())
 }
 
 impl PartialEq for NominalPlace {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Root(left), Self::Root(right)) => Arc::ptr_eq(left, right) || left == right,
+            (Self::Root(left), Self::Root(right)) => arc_eq(left, right),
             (
                 Self::Child {
                     parent: left_parent,
                     keyed: left_keyed,
+                    key: left_key,
                 },
                 Self::Child {
                     parent: right_parent,
                     keyed: right_keyed,
+                    key: right_key,
                 },
-            ) => left_parent == right_parent && left_keyed == right_keyed,
-            (Self::Collected, Self::Collected) => true,
-            _ => false,
-        }
-    }
-}
-
-impl PartialEq for ExactPlace {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Root(left), Self::Root(right)) => Arc::ptr_eq(left, right) || left == right,
-            (
-                Self::Child {
-                    parent: left_parent,
-                    keyed: left_keyed,
-                },
-                Self::Child {
-                    parent: right_parent,
-                    keyed: right_keyed,
-                },
-            ) => left_parent == right_parent && left_keyed == right_keyed,
+            ) => {
+                left_parent == right_parent
+                    && left_keyed == right_keyed
+                    && match (left_key, right_key) {
+                        (None, None) => true,
+                        (Some(left), Some(right)) => arc_eq(left, right),
+                        _ => false,
+                    }
+            }
             (Self::Collected, Self::Collected) => true,
             _ => false,
         }
@@ -104,11 +111,11 @@ pub struct StagedPlaces {
 }
 
 /// The place stored for one run of clocks. Equal adjacent runs merge, so a run stays small:
-/// a root is a small integer into `roots`, not a string.
+/// a root or a key is a small integer into `roots` or `keys`, not a string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StoredPlace {
     Root(u32),
-    Child { parent: Wid, keyed: bool },
+    Child { parent: Wid, key: Option<u32> },
     Collected,
 }
 
@@ -124,7 +131,16 @@ struct PlaceRun {
 #[derive(Debug, Clone, Default)]
 pub struct PlaceIndex {
     roots: Vec<Arc<str>>,
+    keys: Vec<Arc<str>>,
     runs: BTreeMap<u64, Vec<PlaceRun>>,
+}
+
+fn intern_in(list: &mut Vec<Arc<str>>, name: &Arc<str>) -> u32 {
+    if let Some(index) = list.iter().position(|known| arc_eq(known, name)) {
+        return u32::try_from(index).unwrap_or(u32::MAX);
+    }
+    list.push(name.clone());
+    u32::try_from(list.len() - 1).unwrap_or(u32::MAX)
 }
 
 impl PlaceIndex {
@@ -132,31 +148,17 @@ impl PlaceIndex {
         Self::default()
     }
 
-    fn intern_root(&mut self, name: &Arc<str>) -> u32 {
-        if let Some(index) = self
-            .roots
-            .iter()
-            .position(|root| root.as_ref() == name.as_ref())
-        {
-            return u32::try_from(index).unwrap_or(u32::MAX);
-        }
-        self.roots.push(name.clone());
-        u32::try_from(self.roots.len() - 1).unwrap_or(u32::MAX)
-    }
-
-    fn root_name(&self, index: u32) -> Option<&Arc<str>> {
-        self.roots.get(index as usize)
-    }
-
     /// The stored place of one clock, before liveness is read.
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
-            StoredPlace::Root(index) => Some(NominalPlace::Root(self.root_name(*index)?.clone())),
-            StoredPlace::Child { parent, keyed } => Some(NominalPlace::Child {
-                parent: *parent,
-                keyed: *keyed,
-            }),
+            StoredPlace::Root(index) => {
+                Some(NominalPlace::Root(self.roots.get(*index as usize)?.clone()))
+            }
+            StoredPlace::Child { parent, key } => Some(NominalPlace::child(
+                *parent,
+                key.and_then(|index| self.keys.get(index as usize).cloned()),
+            )),
             StoredPlace::Collected => Some(NominalPlace::Collected),
         }
     }
@@ -185,8 +187,11 @@ impl PlaceIndex {
     pub fn commit(&mut self, staged: StagedPlaces) {
         for range in staged.ranges {
             let place = match range.nominal {
-                NominalPlace::Root(name) => StoredPlace::Root(self.intern_root(&name)),
-                NominalPlace::Child { parent, keyed } => StoredPlace::Child { parent, keyed },
+                NominalPlace::Root(name) => StoredPlace::Root(intern_in(&mut self.roots, &name)),
+                NominalPlace::Child { parent, key, .. } => StoredPlace::Child {
+                    parent,
+                    key: key.map(|name| intern_in(&mut self.keys, &name)),
+                },
                 NominalPlace::Collected => StoredPlace::Collected,
             };
             let runs = self.runs.entry(range.client).or_default();
@@ -262,13 +267,12 @@ impl Resolution {
         }
         let nominal = index.nominal_at(id).ok_or(HandlerViolation::Structural)?;
         Ok(match nominal {
-            NominalPlace::Root(name) => ExactPlace::Root(name),
-            NominalPlace::Collected => ExactPlace::Collected,
-            NominalPlace::Child { parent, keyed } => {
+            NominalPlace::Root(..) | NominalPlace::Collected => nominal,
+            child @ NominalPlace::Child { parent, .. } => {
                 if cache.is_live(doc, parent) {
-                    ExactPlace::Child { parent, keyed }
+                    child
                 } else {
-                    ExactPlace::Collected
+                    NominalPlace::Collected
                 }
             }
         })
@@ -314,12 +318,26 @@ enum ParentState {
     NotBranch,
 }
 
+/// The ids an item names as its left and right neighbours and its parent, in wire
+/// order: the one list the predecessor check and the dependency graph both walk.
+fn neighbours(item: &WireItem) -> [Option<Wid>; 3] {
+    [
+        item.origin,
+        item.right_origin,
+        match item.parent {
+            WireParent::Id(parent) => Some(parent),
+            _ => None,
+        },
+    ]
+}
+
 struct Ctx<'a> {
     txn: yrs::Transaction<'a>,
     index: Option<&'a PlaceIndex>,
     wire: &'a WireUpdate,
     client_offsets: Vec<usize>,
     parent_live: HashMap<Wid, bool>,
+    shared_names: HashMap<Arc<str>, Arc<str>>,
     resolved: Vec<Option<ResolvedBlock>>,
 }
 
@@ -348,6 +366,17 @@ impl<'a> Ctx<'a> {
 
     fn id_present(&self, id: Wid) -> bool {
         self.stored_shortcut(id) || self.wire.block_at(id).is_some()
+    }
+
+    /// The one shared `Arc` for a root name or attribute key in this update, so claims
+    /// from different neighbours compare by pointer instead of by content.
+    fn intern_name(&mut self, name: &str) -> Arc<str> {
+        if let Some(shared) = self.shared_names.get(name) {
+            return shared.clone();
+        }
+        let shared: Arc<str> = Arc::from(name);
+        self.shared_names.insert(shared.clone(), shared.clone());
+        shared
     }
 
     fn branch_live(&mut self, parent: Wid) -> bool {
@@ -395,19 +424,23 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn exact_of_child(&mut self, parent: Wid, keyed: bool) -> Result<ExactPlace, HandlerViolation> {
+    fn exact_of_child(
+        &mut self,
+        parent: Wid,
+        key: Option<Arc<str>>,
+    ) -> Result<ExactPlace, HandlerViolation> {
         match self.parent_state(parent)? {
-            ParentState::Live => Ok(ExactPlace::Child { parent, keyed }),
-            ParentState::Collected => Ok(ExactPlace::Collected),
+            ParentState::Live => Ok(NominalPlace::child(parent, key)),
+            ParentState::Collected => Ok(NominalPlace::Collected),
             ParentState::NotBranch => Err(HandlerViolation::Structural),
         }
     }
 
     fn exact_of_nominal(&mut self, nominal: &NominalPlace) -> Result<ExactPlace, HandlerViolation> {
         match nominal {
-            NominalPlace::Root(name) => Ok(ExactPlace::Root(name.clone())),
-            NominalPlace::Collected => Ok(ExactPlace::Collected),
-            NominalPlace::Child { parent, keyed } => self.exact_of_child(*parent, *keyed),
+            NominalPlace::Root(name) => Ok(NominalPlace::Root(name.clone())),
+            NominalPlace::Collected => Ok(NominalPlace::Collected),
+            NominalPlace::Child { parent, key, .. } => self.exact_of_child(*parent, key.clone()),
         }
     }
 
@@ -447,17 +480,7 @@ impl<'a> Ctx<'a> {
                 let Some(item) = block.item() else {
                     continue;
                 };
-                let mut neighbours: Vec<Wid> = Vec::new();
-                if let Some(origin) = item.origin {
-                    neighbours.push(origin);
-                }
-                if let Some(right_origin) = item.right_origin {
-                    neighbours.push(right_origin);
-                }
-                if let WireParent::Id(parent) = item.parent {
-                    neighbours.push(parent);
-                }
-                for neighbour in neighbours {
+                for neighbour in neighbours(item).into_iter().flatten() {
                     if !self.id_present(neighbour) {
                         return Err(HandlerViolation::Structural);
                     }
@@ -482,19 +505,13 @@ impl<'a> Ctx<'a> {
         let mut claims: Vec<(NominalPlace, ExactPlace)> = Vec::new();
         match &item.parent {
             WireParent::Root(name) => {
-                let shared: Arc<str> = Arc::from(name.as_str());
+                let shared = self.intern_name(name);
                 claims.push((NominalPlace::Root(shared.clone()), ExactPlace::Root(shared)));
             }
             WireParent::Id(parent) => {
-                let keyed = item.parent_sub.is_some();
-                let exact = self.exact_of_child(*parent, keyed)?;
-                claims.push((
-                    NominalPlace::Child {
-                        parent: *parent,
-                        keyed,
-                    },
-                    exact,
-                ));
+                let key = item.parent_sub.as_ref().map(|sub| self.intern_name(sub));
+                let exact = self.exact_of_child(*parent, key.clone())?;
+                claims.push((NominalPlace::child(*parent, key), exact));
             }
             WireParent::Inherited => {}
         }
@@ -524,6 +541,12 @@ impl<'a> Ctx<'a> {
         // update all seat the item in collected ground, wherever they nominally came from.
         // When they differ the staged place is Collected, because no live parent is named.
         if claims.iter().any(|(_, other_exact)| *other_exact != exact) {
+            return Err(HandlerViolation::Structural);
+        }
+        // Yjs writes a null right origin on keyed items, so one here means the writer
+        // seated the item by a neighbour yrs would read under a different key.
+        if item.right_origin.is_some() && matches!(exact, NominalPlace::Child { key: Some(_), .. })
+        {
             return Err(HandlerViolation::Structural);
         }
         let nominal = if claims.iter().all(|(other, _)| *other == first_nominal) {
@@ -565,17 +588,7 @@ impl<'a> Ctx<'a> {
         let Some(item) = block.item() else {
             return deps;
         };
-        let mut neighbours: Vec<Wid> = Vec::new();
-        if let Some(origin) = item.origin {
-            neighbours.push(origin);
-        }
-        if let Some(right_origin) = item.right_origin {
-            neighbours.push(right_origin);
-        }
-        if let WireParent::Id(parent) = item.parent {
-            neighbours.push(parent);
-        }
-        for neighbour in neighbours {
+        for neighbour in neighbours(item).into_iter().flatten() {
             if self.stored_shortcut(neighbour) {
                 continue;
             }
@@ -606,6 +619,7 @@ fn resolve_inner(
         wire,
         client_offsets: client_offsets.clone(),
         parent_live: HashMap::new(),
+        shared_names: HashMap::new(),
         resolved: (0..count).map(|_| None).collect(),
     };
     ctx.precheck()?;
