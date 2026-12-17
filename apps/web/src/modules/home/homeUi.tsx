@@ -39,6 +39,10 @@ export const HomeLink: React.FC<{ onClick: () => void; children: React.ReactNode
 export const ROW_BASE =
   'relative -mx-2 flex items-center gap-3 rounded-[10px] px-2 transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover';
 
+/** A quiet icon button that appears on row hover, for row actions like Summarize. */
+export const HOVER_SPARKLE_BTN =
+  'size-7 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-accent hover:text-primary inline-flex items-center justify-center transition-[opacity,transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0';
+
 export const HomeEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <p className="pb-2 pt-1 text-[13px] text-fg-2">{children}</p>
 );

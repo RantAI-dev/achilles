@@ -37,12 +37,14 @@ import { HomeComposer } from './HomeComposer';
 import { ComposerAskMenu } from './ComposerAskMenu';
 import { HistoryMenu } from './HomeComposerMenus';
 import { HomeOverview } from './HomeOverview';
+import { HomeRailFiles } from './HomeRailFiles';
+import { HOVER_SPARKLE_BTN } from './homeUi';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CopilotScope } from '../../types/achilles';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
-import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
+import { ASSET_META } from '../../components/ui/AssetBadge';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -56,7 +58,6 @@ import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import { isEnterToSend } from '../../lib/enterToSend';
 import {
   canViewAgent,
-  canViewAsset,
   canViewCopilotSession,
   canViewNotification,
   canViewProject,
@@ -75,14 +76,9 @@ type InboxSubFilter = 'all' | 'mentions' | 'approvals';
 const iconBtnClass =
   'size-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer';
 
-const hoverSparkleBtnClass =
-  'size-7 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-accent hover:text-primary inline-flex items-center justify-center transition-[opacity,transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0';
-
 export const HomeModule: React.FC = () => {
   const {
     currentUser,
-    assets,
-    spaces,
     teams,
     projects,
     activeProjectScope,
@@ -274,28 +270,6 @@ export const HomeModule: React.FC = () => {
     [todayCalendarEvents, currentUser.id, primaryIanaTz]
   );
 
-  const allAccessibleAssets = useMemo(
-    () => assets.filter((a) => canViewAsset(currentUser, a, spaces, teams)),
-    [assets, currentUser, spaces, teams]
-  );
-
-  const scopedAccessibleAssets = useMemo(
-    () =>
-      scopedProject
-        ? allAccessibleAssets.filter((a) => a.projectIds?.includes(scopedProject.id))
-        : allAccessibleAssets,
-    [allAccessibleAssets, scopedProject]
-  );
-
-  const recentAccessibleAssets = useMemo(
-    () => scopedAccessibleAssets.slice(0, 6),
-    [scopedAccessibleAssets]
-  );
-
-  const hiddenAssetsCount = scopedProject
-    ? allAccessibleAssets.length - scopedAccessibleAssets.length
-    : 0;
-
   const userNotifications = useMemo(
     () => notifications.filter((n) => canViewNotification(currentUser, n)),
     [notifications, currentUser]
@@ -451,7 +425,7 @@ export const HomeModule: React.FC = () => {
       notif={notif}
       actor={notif.actorId && !notif.isRestricted ? getUserById(notif.actorId) : null}
       compact={compact}
-      sparkleBtnClass={hoverSparkleBtnClass}
+      sparkleBtnClass={HOVER_SPARKLE_BTN}
       onOpen={(item) => {
         if (item.isRestricted) return;
         if (!item.isRead) markNotificationRead(item.id);
@@ -612,7 +586,6 @@ export const HomeModule: React.FC = () => {
     approvals: pendingApprovals,
     tasks: openTasks.slice(0, 5),
     dueTodayCount: openTasks.filter((t) => isTaskDueToday(t.dueDate, t.completed, t.status)).length,
-    assets: recentAccessibleAssets.slice(0, 4),
     scopedProject,
     liveMeetings: liveMeetings.map((m) => ({ id: m.id, title: m.title })),
     meetings: meetingsList,
@@ -912,7 +885,7 @@ export const HomeModule: React.FC = () => {
                                 'tasks'
                               )
                             }
-                            className={hoverSparkleBtnClass}
+                            className={HOVER_SPARKLE_BTN}
                           >
                             <Sparkles className="h-3.5 w-3.5" />
                           </button>
@@ -1049,7 +1022,7 @@ export const HomeModule: React.FC = () => {
                                     'tasks'
                                   )
                                 }
-                                className={hoverSparkleBtnClass}
+                                className={HOVER_SPARKLE_BTN}
                               >
                                 <Sparkles className="h-3.5 w-3.5" />
                               </button>
@@ -1168,104 +1141,14 @@ export const HomeModule: React.FC = () => {
           )}
 
           {railTab === 'files' && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Recent Files
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setActiveModule('workspace')}
-                  className="text-xs font-medium text-muted-foreground hover:text-foreground transition-colors inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <span>All files</span>
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              </div>
-
-              <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
-                {recentAccessibleAssets.length === 0 ? (
-                  <div className="px-3.5 py-6 text-center text-sm text-muted-foreground space-y-2">
-                    <p>
-                      {scopedProject
-                        ? `No files linked to ${scopedProject.name} yet.`
-                        : 'No accessible files yet.'}
-                    </p>
-                    {scopedProject && hiddenAssetsCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveProjectScope(null)}
-                        className="text-xs font-medium text-primary hover:underline cursor-pointer"
-                      >
-                        Show all projects
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  recentAccessibleAssets.map((asset) => {
-                    const space = asset.spaceId
-                      ? spaces.find((s) => s.id === asset.spaceId)
-                      : undefined;
-                    return (
-                      <div
-                        key={asset.id}
-                        className="group px-3.5 py-2.5 hover:bg-muted/35 flex items-center justify-between gap-2 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openWorkspaceAsset(asset.id)}
-                          className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
-                        >
-                          <AssetIcon type={asset.type} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-foreground truncate">
-                              {asset.title}
-                            </p>
-                            <div className="flex items-center gap-1.5 mt-0.5">
-                              {space && (
-                                <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground truncate max-w-[140px]">
-                                  {space.name}
-                                </span>
-                              )}
-                              <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
-                                {asset.updatedAt}
-                              </span>
-                            </div>
-                          </div>
-                        </button>
-
-                        <Tooltip content="Summarize with Copilot" side="left">
-                          <button
-                            type="button"
-                            aria-label={`Summarize ${asset.title} with Copilot`}
-                            onClick={() =>
-                              handleHandoffToCopilot(`Summarize ${asset.title}`, 'files')
-                            }
-                            className={hoverSparkleBtnClass}
-                          >
-                            <Sparkles className="h-3.5 w-3.5" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    );
-                  })
-                )}
-                {scopedProject && recentAccessibleAssets.length > 0 && hiddenAssetsCount > 0 && (
-                  <div className="px-3.5 py-2 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between gap-2 tabular-nums">
-                    <span>
-                      {hiddenAssetsCount} more in other projects
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveProjectScope(null)}
-                      className="font-medium text-primary hover:underline cursor-pointer shrink-0"
-                    >
-                      View all
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+            <HomeRailFiles
+              scopeProjectId={scopedProject?.id ?? null}
+              scopeProjectName={scopedProject?.name ?? null}
+              onOpen={openWorkspaceAsset}
+              onSummarize={(title) => handleHandoffToCopilot(`Summarize ${title}`, 'files')}
+              onClearScope={() => setActiveProjectScope(null)}
+              onAll={() => setActiveModule('workspace')}
+            />
           )}
         </div>
       </aside>

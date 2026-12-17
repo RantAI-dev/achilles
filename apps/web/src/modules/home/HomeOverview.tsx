@@ -8,10 +8,10 @@ import { canViewProject } from '../../lib/permissions';
 import { useIsPhone } from '../../lib/phone';
 import { getDynamicGreeting } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
-import type { ApprovalRequest, TaskItem, TaskProject, WorkspaceAsset } from '../../types/achilles';
+import type { ApprovalRequest, TaskItem, TaskProject } from '../../types/achilles';
 import { HomeBackdrop } from './HomeBackdrop';
 import { BackgroundMenu, GHOST_BTN, OUTLINE_BTN, PHONE_ICON_BTN, TemplatesMenu } from './HomeCustomize';
-import { HomeFiles } from './HomeFiles';
+import { HomeFilesCard } from './HomeFilesCard';
 import { HomeInbox } from './HomeInbox';
 import { HomeDueSoon, HomeSchedule } from './HomeSide';
 import { HomeSummary } from './HomeSummary';
@@ -30,7 +30,6 @@ interface HomeOverviewProps {
   /** Open tasks, soonest first; the Due soon widget shows as many as its size fits. */
   tasks: TaskItem[];
   dueTodayCount: number;
-  assets: WorkspaceAsset[];
   scopedProject: TaskProject | null;
   liveMeetings: { id: string; title: string }[];
   /** Every meeting the caller participates in, ended ones included, for the header count. */
@@ -51,7 +50,6 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   approvals,
   tasks,
   dueTodayCount,
-  assets,
   scopedProject,
   liveMeetings,
   meetings,
@@ -166,12 +164,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         );
       case 'files':
         return (
-          <HomeFiles
-            assets={assets}
+          <HomeFilesCard
             columns={w.size === 'm' ? 2 : w.size === 'l' ? 3 : 4}
-            getUser={getUserById}
+            scopeProjectId={scopedProject?.id ?? null}
             onOpen={openWorkspaceAsset}
             onAll={() => setActiveModule('workspace')}
+            onClearScope={() => setActiveProjectScope(null)}
           />
         );
       case 'agents':
