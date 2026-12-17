@@ -1,0 +1,163 @@
+// Admin "Teams & Spaces" on the API hooks: the Spaces list and its count card read the server
+// list (what this caller can see, never an org total), Manage follows the row's access, and the
+// creation policy writes through the settings hook with its refusal shown and reverted.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ApiError } from '../../../api/errors';
+import { useAchilles } from '../../../store/AchillesContext';
+import {
+  CHRIS_ID,
+  DAVID_ID,
+  ENGINEERING_SPACE_ID,
+  PersonaSwitcher,
+  driveRuntime,
+  mountDrive,
+  resetDemo,
+  switchToUser,
+  waitForRequest,
+  type DemoRewrite,
+  type RecordedRequest,
+} from '../../workspace/drive/__tests__/demoDriveHarness';
+
+type Achilles = ReturnType<typeof useAchilles>;
+let achilles: Achilles | null = null;
+
+function NavProbe() {
+  achilles = useAchilles();
+  return null;
+}
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+  achilles = null;
+});
+
+function mountAdminAs(personaId: string, recorded: RecordedRequest[], rewrite?: DemoRewrite) {
+  mountDrive(driveRuntime(recorded, rewrite), {
+    extra: (
+      <>
+        <PersonaSwitcher />
+        <NavProbe />
+      </>
+    ),
+  });
+  act(() => switchToUser!(personaId));
+  act(() => achilles!.setActiveModule('admin'));
+}
+
+const spacesListRequest = (r: RecordedRequest) =>
+  r.method === 'GET' && r.path.startsWith('/v1/workspace/spaces?');
+
+describe('Admin Spaces list', () => {
+  it('lists what the caller can see, counts it as such, and shows no asset counts', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountAdminAs(CHRIS_ID, recorded);
+
+    expect(await screen.findByRole('heading', { name: 'Workspace Spaces' })).toBeTruthy();
+    await waitForRequest(recorded, spacesListRequest);
+    expect(await screen.findByText('Engineering')).toBeTruthy();
+    expect(screen.getByText('Spaces you can see')).toBeTruthy();
+    expect(screen.queryByText(/^\d+ files?$/)).toBeNull();
+    // Every listed row is one Chris manages, so each carries Manage beside Open.
+    expect(screen.getAllByRole('button', { name: 'Manage' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /Open/ }).length).toBe(
+      screen.getAllByRole('button', { name: 'Manage' }).length
+    );
+  });
+
+  it('Manage appears only where the row access says canManage', async () => {
+    const recorded: RecordedRequest[] = [];
+    const rewrite: DemoRewrite = (req, body) => {
+      const page = body as { data?: Array<{ id: string; access: { canManage: boolean } }> };
+      if (req.method === 'GET' && Array.isArray(page?.data)) {
+        return {
+          ...page,
+          data: page.data.map((s) =>
+            s.id === ENGINEERING_SPACE_ID ? { ...s, access: { ...s.access, canManage: false } } : s
+          ),
+        };
+      }
+      return body;
+    };
+    mountAdminAs(CHRIS_ID, recorded, rewrite);
+    await screen.findByRole('heading', { name: 'Workspace Spaces' });
+    await waitForRequest(recorded, spacesListRequest);
+    await screen.findByText('Engineering');
+
+    const manageButtons = screen.getAllByRole('button', { name: 'Manage' });
+    const openButtons = screen.getAllByRole('button', { name: /Open/ });
+    expect(manageButtons.length).toBe(openButtons.length - 1);
+    expect(screen.queryByText(/files$/)).toBeNull();
+  });
+});
+
+describe('Space creation policy', () => {
+  it('a refused change shows the error and the old value', async () => {
+    const recorded: RecordedRequest[] = [];
+    const rewrite: DemoRewrite = (req, body) => {
+      if (req.method === 'PATCH' && req.path.startsWith('/v1/workspace/settings')) {
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: 'Only organization admins can change this policy.',
+        });
+      }
+      return body;
+    };
+    mountAdminAs(CHRIS_ID, recorded, rewrite);
+    const policy = await screen.findByRole('combobox', { name: 'Space creation policy' });
+    await userEvent.click(policy);
+    await userEvent.click(await screen.findByRole('option', { name: 'Org Admins Only' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Only organization admins can change this policy.'
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Space creation policy' }).textContent).toContain(
+        'Admins & Team Leads'
+      )
+    );
+  });
+
+  it('allowing all members makes New Space appear for a plain member', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountAdminAs(CHRIS_ID, recorded);
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Space creation policy' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'All Workspace Members' }));
+    const patch = await waitForRequest(
+      recorded,
+      (r) => r.method === 'PATCH' && r.path.startsWith('/v1/workspace/settings')
+    );
+    expect(patch.body).toEqual({ spaceCreationPolicy: 'all_members' });
+
+    act(() => switchToUser!(DAVID_ID));
+    act(() => achilles!.setActiveModule('workspace'));
+    expect(await screen.findByRole('button', { name: 'New Space' })).toBeTruthy();
+  });
+});
+
+describe('Create Team', () => {
+  it('sends autoSpace to the server and refreshes the Spaces list after', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountAdminAs(CHRIS_ID, recorded);
+    await screen.findByRole('heading', { name: 'Teams & Spaces' });
+    await waitForRequest(recorded, spacesListRequest);
+    const listsBefore = recorded.filter(spacesListRequest).length;
+
+    await userEvent.click(screen.getByRole('button', { name: 'New Team' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New Team' });
+    await userEvent.type(within(dialog).getByLabelText('Team Name'), 'Naval Ops');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Team' }));
+
+    const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/teams');
+    expect(post.body).toMatchObject({ name: 'Naval Ops', autoSpace: true });
+    await waitFor(() =>
+      expect(recorded.filter(spacesListRequest).length).toBeGreaterThan(listsBefore)
+    );
+    expect(
+      recorded.some((r) => r.method === 'POST' && r.path === '/v1/workspace/spaces')
+    ).toBe(false);
+  });
+});

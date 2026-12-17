@@ -113,6 +113,9 @@ function setupWithMigrated(features: string[], extra: Record<string, Route> = {}
           nextCursor: null,
         }),
       'GET /v1/teams?limit=200': () => Response.json({ data: [], nextCursor: null }),
+      'GET /v1/workspace/spaces?limit=100': () => Response.json({ data: [], nextCursor: null }),
+      'GET /v1/workspace/settings': () =>
+        Response.json({ spaceCreationPolicy: 'admins_and_leads', canCreateSpace: true }),
       ...extra,
     },
     { migrated: features }
@@ -152,7 +155,8 @@ describe('AdminModule Teams tab and CreateTeamDialog', () => {
 
     setupWithMigrated(['admin', 'admin.teams', 'contacts', 'workspace', 'tasks', 'calendar.settings']);
     expect(await screen.findByRole('heading', { name: 'Teams & Spaces' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'New Space' })).toBeTruthy();
+    // The header button waits for the settings read to say this caller may create.
+    expect(await screen.findByRole('button', { name: 'New Space' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Workspace Spaces' })).toBeTruthy();
     expect(screen.getByText('Linked Space')).toBeTruthy();
     expect(screen.getByRole('heading', { name: /Calendar, Working Hours/ })).toBeTruthy();

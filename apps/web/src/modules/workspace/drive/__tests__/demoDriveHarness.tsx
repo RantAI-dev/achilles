@@ -10,7 +10,28 @@ import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProv
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
-import { AchillesProvider } from '../../../../store/AchillesContext';
+import usersFixture from '../../../../demo/fixtures/users.json';
+import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+
+const personaId = (email: string) => usersFixture.find((u) => u.email === email)!.id;
+
+/** The fixture personas: owner, admins, leads, plain members and the guest. */
+export const ALEX_ID = personaId('alex@rantai.test');
+export const JORDAN_ID = personaId('jordan@rantai.test');
+export const MAYA_ID = personaId('maya@rantai.test');
+export const CHRIS_ID = personaId('chris@rantai.test');
+export const ELENA_ID = personaId('elena@rantai.test');
+export const DAVID_ID = personaId('david@rantai.test');
+export const TAYLOR_ID = personaId('taylor@northstar.test');
+
+/** Set by `PersonaSwitcher` on mount; call inside `act` to become another fixture persona. */
+export let switchToUser: ((userId: string) => void) | null = null;
+
+export function PersonaSwitcher() {
+  const { switchCurrentUser } = useAchilles();
+  switchToUser = switchCurrentUser;
+  return null;
+}
 
 export const ENGINEERING_SPACE_ID = '00637132-63b1-519f-89a2-5521e22275b6';
 export const PERSONAL_SCRATCHPAD_ID = '15718811-c6cc-56b4-b98e-0a813df1cda0';
@@ -58,7 +79,7 @@ export function driveRuntime(
   };
   return {
     router: { auth: transport, forFeature: () => transport, external: () => demo.fetch },
-    setActingUser: () => {},
+    setActingUser: (userId: string) => demo.fetch.setActingUser(userId),
     resetDemo: () => {},
   };
 }
