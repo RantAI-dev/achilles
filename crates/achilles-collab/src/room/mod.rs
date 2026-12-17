@@ -288,14 +288,14 @@ impl Room {
                 // that opened the room).
                 () = wait_until(grace_due), if grace_due.is_some() && rx.is_empty() => Flow::End(End::idle()),
                 _ = revalidate.tick() => {
-                    self.start_revalidation();
+                    self.start_revalidation().await;
                     Flow::Continue
                 }
                 // A finished round is applied before the next queued frame, so a frame handled
                 // after it obeys the new access.
                 checked = self.check_rx.recv(), if self.check_handle.is_some() => match checked {
                     Some(results) => {
-                        self.on_checks(results);
+                        self.on_checks(results).await;
                         Flow::Continue
                     }
                     None => Flow::Continue,
@@ -336,7 +336,7 @@ impl Room {
                 Flow::Continue
             }
             RoomMsg::Recheck { user, done } => {
-                self.start_checks(user, done);
+                self.start_checks(user, done).await;
                 Flow::Continue
             }
             RoomMsg::CloseAsset { done } => Flow::End(End {
