@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use crate::protocol::{Close, ServerFrame, encode_server_frame};
 use crate::transport::DocOutbound;
@@ -36,6 +36,7 @@ pub(crate) struct Outbox {
     cap: usize,
     state: Mutex<State>,
     wake: Notify,
+    closed_tx: watch::Sender<bool>,
 }
 
 impl Outbox {
@@ -48,6 +49,7 @@ impl Outbox {
                 closed: false,
             }),
             wake: Notify::new(),
+            closed_tx: watch::channel(false).0,
         })
     }
 
@@ -81,6 +83,7 @@ impl Outbox {
         state.closed = true;
         queue_close(&mut state, close);
         drop(state);
+        let _ = self.closed_tx.send_replace(true);
         self.wake.notify_one();
     }
 
@@ -97,12 +100,19 @@ impl Outbox {
         state.closed = true;
         queue_close(&mut state, close);
         drop(state);
+        let _ = self.closed_tx.send_replace(true);
         self.wake.notify_one();
     }
 
     /// Whether a close is already queued: nothing more will be pushed.
     pub(crate) fn is_closed(&self) -> bool {
         self.lock().closed
+    }
+
+    /// A signal that resolves once a close is queued, so a write under way can notice a room
+    /// close at once instead of finishing its frame first.
+    pub(crate) fn closed_signal(&self) -> watch::Receiver<bool> {
+        self.closed_tx.subscribe()
     }
 
     /// The next message to send, if any.
