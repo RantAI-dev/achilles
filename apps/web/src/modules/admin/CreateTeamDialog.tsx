@@ -3,6 +3,11 @@ import { Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
 import { useCreateTeam } from '../../api/queries/useTeams';
+import { useSessionEpoch } from '../../api/RuntimeProvider';
+import {
+  invalidateSpaceReads,
+  useWorkspaceQueryClient,
+} from '../../api/queries/workspaceKeys';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -33,8 +38,10 @@ export function slugifyHandle(input: string): string {
 }
 
 export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpenChange }) => {
-  const { currentUser, users, teams, createSpace, setTeamDefaultSpace } = useAchilles();
+  const { currentUser, users, teams } = useAchilles();
   const { canAccess } = useAccess();
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
   const canCreateWorkspaceSpace = canAccess('workspace');
   const directoryQuery = useDirectory({ enabled: open && canAccess('contacts') });
   const createTeamMutation = useCreateTeam();
@@ -80,7 +87,8 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
     const resolvedHandle = slugifyHandle(teamHandle || teamName) || `team-${teams.length + 1}`;
     const resolvedAutoSpace = canCreateWorkspaceSpace ? autoCreateSpace : false;
     try {
-      const created = await createTeamMutation.mutateAsync({
+      // Both doors provision the team's Space from `autoSpace`; nothing to create here.
+      await createTeamMutation.mutateAsync({
         name: teamName.trim(),
         handle: resolvedHandle,
         description: teamDescription.trim(),
@@ -88,20 +96,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
         memberIds: Array.from(new Set([teamLeadId, currentUser.id])),
         autoSpace: resolvedAutoSpace,
       });
-      if (resolvedAutoSpace) {
-        const space = createSpace({
-          name: created.name,
-          description:
-            created.description ||
-            `Dedicated workspace space for ${created.name} (@${created.handle}).`,
-          visibility: 'team',
-          defaultAccess: 'edit',
-          teamId: created.id,
-          managerIds: [created.leadId],
-          icon: 'users',
-        });
-        setTeamDefaultSpace(created.id, space.id);
-      }
+      if (resolvedAutoSpace) void invalidateSpaceReads(queryClient, epoch);
       onOpenChange(false);
     } catch (err) {
       setError(formatMutationError(err));
