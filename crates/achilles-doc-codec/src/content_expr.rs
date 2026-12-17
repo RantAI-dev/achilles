@@ -140,8 +140,32 @@ pub fn allowed_child_kinds(schema: &Schema, expr: &ContentExpr) -> BTreeSet<Stri
     allowed
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static ALLOWED_MAP_BUILDS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
+/// Allowed-map builds on this thread, for the cost tests: a caller that builds the map
+/// once per check reads 1 here, one that rebuilds per item reads one per item.
+#[cfg(any(test, feature = "test-support"))]
+pub fn allowed_map_builds() -> usize {
+    ALLOWED_MAP_BUILDS.with(std::cell::Cell::get)
+}
+
+/// Zeroes this thread's allowed-map build count. Test support only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_allowed_map_builds() {
+    ALLOWED_MAP_BUILDS.with(|count| count.set(0));
+}
+
+fn count_allowed_map_build() {
+    #[cfg(any(test, feature = "test-support"))]
+    ALLOWED_MAP_BUILDS.with(|count| count.set(count.get() + 1));
+}
+
 /// Builds the allowed-child set for every node with a content expression.
 pub fn allowed_map(schema: &Schema) -> std::collections::HashMap<String, BTreeSet<String>> {
+    count_allowed_map_build();
     let mut map = std::collections::HashMap::new();
     for (kind, spec) in &schema.nodes {
         if let Some(expr) = &spec.content
@@ -151,6 +175,17 @@ pub fn allowed_map(schema: &Schema) -> std::collections::HashMap<String, BTreeSe
         }
     }
     map
+}
+
+static ALLOWED_STATIC: std::sync::OnceLock<std::collections::HashMap<String, BTreeSet<String>>> =
+    std::sync::OnceLock::new();
+
+/// The allowed-child map of the one cached schema, built once for the process: every
+/// caller passes that schema, so the first caller's map serves them all.
+pub(crate) fn allowed_map_cached(
+    schema: &'static Schema,
+) -> &'static std::collections::HashMap<String, BTreeSet<String>> {
+    ALLOWED_STATIC.get_or_init(|| allowed_map(schema))
 }
 
 fn term_matches(schema: &Schema, term: &Term, child_kind: &str) -> bool {
