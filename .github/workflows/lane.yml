@@ -4,6 +4,10 @@ name: lane
 # owner lane needs the `owner-approved` label, given after reading the evidence in the pull request,
 # not the code. A required check of its own, beside ci-required: a label event reruns only this.
 # No paths filter and no job-level if: a skipped required check counts as passed.
+#
+# The scripts and the rules that decide the lane are read from the base branch, never from the
+# pull request: a pull request that edits or replaces them must not decide its own lane. A base
+# without them fails this check, and so does a lane that cannot decide, label or not.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
@@ -23,14 +27,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # The pull request's own head, not the test merge: the change is what it adds to its merge base.
+          ref: ${{ github.event.pull_request.head.sha }}
       - name: Merge lane
         env:
           BASE: origin/${{ github.base_ref }}
           APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved') }}
         run: |
-          if ! scripts/merge-lane.sh "$BASE"; then
-            [ "$APPROVED" = true ] || {
-              echo "Owner lane: a code owner adds the owner-approved label after reading the plan and the evidence."
-              exit 1
-            }
-          fi
+          set -uo pipefail
+          lane="$RUNNER_TEMP/lane-base"
+          rm -rf "$lane" && mkdir -p "$lane" || exit 1
+          # git archive fails when the base lacks one of these files, so the check fails.
+          git archive "$BASE" scripts/merge-lane.sh scripts/guard-diff.sh .agents/risky-paths .agents/protected-paths \
+            | tar -x -C "$lane" || { echo "The base $BASE has no merge lane scripts or rules, so the lane cannot be read."; exit 1; }
+          rc=0
+          bash "$lane/scripts/merge-lane.sh" "$BASE" || rc=$?
+          case "$rc" in
+            0) exit 0 ;;
+            10) ;;
+            *) echo "The merge lane could not decide (exit $rc)."; exit "$rc" ;;
+          esac
+          [ "$APPROVED" = true ] || {
+            echo "Owner lane: a code owner adds the owner-approved label after reading the plan and the evidence."
+            exit 1
+          }
