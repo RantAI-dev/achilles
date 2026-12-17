@@ -26,14 +26,10 @@ const OWNER_RIGHTS = { canEdit: true, canComment: true, canShare: false, canMove
 const ROLE_RANK: Record<string, number> = { viewer: 0, commenter: 1, editor: 2, owner: 3 };
 
 /**
- * The file one id names, read from the server with its prototype content and rights. The Base template
- * dialog, Home, the command palette and BaseView's intake form still create files in the Drive state of
- * this session, so a file with such an id is read from there, for its owner only, and the server is not
- * asked.
- *
- * A file a share link opened in this session is read from that answer when the normal read refuses
- * it: the link raises only the role, so Move and Share stay off for a link-only viewer. When the
- * normal read answers, it wins for everything except a higher role from the link.
+ * The file one id names, read from the server with its prototype content and rights. A file with
+ * a non-server id was made in this session's Drive state and is read from there, for its owner
+ * only. A share-link file is read from the link's answer when the normal read refuses it (the
+ * link raises only the role); when the normal read answers, it wins except a higher link role.
  */
 export function useEditorAsset(assetId: string | null | undefined) {
   const { currentUser, assets, spaces, setActiveAssetId } = useAchilles();
