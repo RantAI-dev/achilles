@@ -6,6 +6,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import { AddExternalContact } from '../AddExternalContact';
 import { ExternalContactsTab } from '../ExternalContactsTab';
 
 interface ExternalContact {
@@ -41,6 +42,7 @@ function setup(extra: (rows: ExternalContact[]) => Record<string, Route> = () =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/contacts', search: '' }}>
+        <AddExternalContact />
         <ExternalContactsTab />
       </SessionGate>
     </QueryClientProvider>
@@ -49,14 +51,29 @@ function setup(extra: (rows: ExternalContact[]) => Record<string, Route> = () =>
 }
 
 function row(email: string): Promise<HTMLElement> {
-  return screen.findByRole('row', { name: new RegExp(email.replace('.', '\\.')) }, { timeout: 4000 });
+  return screen.findByRole('listitem', { name: new RegExp(email.replace('.', '\\.')) }, { timeout: 4000 });
 }
 
-async function buttons(email: string): Promise<string[]> {
-  return within(await row(email))
-    .queryAllByRole('button')
-    .map((b) => b.textContent?.trim() ?? '')
-    .sort();
+/** The group a row sits in: Wants to connect, Connected, Invited or Blocked. */
+async function groupOf(email: string): Promise<string | null> {
+  return (await row(email)).closest('[role="group"]')?.getAttribute('aria-label') ?? null;
+}
+
+/** What a row offers: its round buttons, or the items of its ⋯ menu. */
+async function actions(email: string): Promise<string[]> {
+  const r = await row(email);
+  const more = within(r).queryByRole('button', { name: /^More for / });
+  if (!more) return within(r).queryAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '').sort();
+  await userEvent.click(more);
+  const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent?.trim() ?? '').sort();
+  await userEvent.keyboard('{Escape}');
+  await tick(20);
+  return items;
+}
+
+async function choose(email: string, item: string) {
+  await userEvent.click(within(await row(email)).getByRole('button', { name: /^More for / }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }));
 }
 
 afterEach(async () => {
@@ -64,17 +81,21 @@ afterEach(async () => {
 });
 
 describe('External contacts tab', () => {
-  it('offers the actions each row allows', async () => {
+  it('groups the contacts and offers the actions each row allows', async () => {
     setup();
-    expect(await buttons(INCOMING.email)).toEqual(['Accept', 'Block', 'Remove']);
-    expect(await buttons(OUTGOING.email)).toEqual(['Remove']);
-    expect(await buttons(ACCEPTED.email)).toEqual(['Block', 'Remove']);
-    expect(await buttons(BLOCKED.email)).toEqual(['Remove']);
+    expect(await groupOf(INCOMING.email)).toBe('Wants to connect');
+    expect(await groupOf(ACCEPTED.email)).toBe('Connected');
+    expect(await groupOf(OUTGOING.email)).toBe('Invited');
+    expect(await groupOf(BLOCKED.email)).toBe('Blocked');
+    expect(await actions(INCOMING.email)).toEqual(['Accept', 'Decline']);
+    expect(await actions(OUTGOING.email)).toEqual(['Cancel invite']);
+    expect(await actions(ACCEPTED.email)).toEqual(['Block', 'Remove']);
+    expect(await actions(BLOCKED.email)).toEqual(['Remove']);
     expect(within(await row(ACCEPTED.email)).getByText('Acey Accepted')).toBeTruthy();
     expect(within(await row(ACCEPTED.email)).getByText(/Northwind/)).toBeTruthy();
   });
 
-  it('sends a request and shows the pending row', async () => {
+  it('sends a request from Add contact and shows the invited row', async () => {
     const { calls } = setup((rows) => ({
       'POST /v1/contacts/external': (body) => {
         const created: ExternalContact = { id: 'c-new', direction: 'outgoing', status: 'pending', email: (body as { email: string }).email, contact: null, createdAt: AT, updatedAt: AT };
@@ -83,10 +104,11 @@ describe('External contacts tab', () => {
       },
     }));
     await row(INCOMING.email);
-    await userEvent.type(screen.getByLabelText('Email address'), 'newbie@northwind.test');
+    await userEvent.click(screen.getByRole('button', { name: 'Add contact' }));
+    await userEvent.type(await screen.findByLabelText('Email address'), 'newbie@northwind.test');
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
     expect(calls.find((c) => c.key === 'POST /v1/contacts/external')?.body).toEqual({ email: 'newbie@northwind.test' });
-    expect(await buttons('newbie@northwind.test')).toEqual(['Remove']);
+    expect(await groupOf('newbie@northwind.test')).toBe('Invited');
   });
 
   it('accepts, blocks and removes through the API', async () => {
@@ -106,15 +128,15 @@ describe('External contacts tab', () => {
     }));
     await userEvent.click(within(await row(INCOMING.email)).getByRole('button', { name: 'Accept' }));
     await tick(50);
-    expect(await buttons(INCOMING.email)).toEqual(['Block', 'Remove']);
+    expect(await groupOf(INCOMING.email)).toBe('Connected');
 
-    await userEvent.click(within(await row(ACCEPTED.email)).getByRole('button', { name: 'Block' }));
+    await choose(ACCEPTED.email, 'Block');
     await tick(50);
-    expect(await buttons(ACCEPTED.email)).toEqual(['Remove']);
+    expect(await groupOf(ACCEPTED.email)).toBe('Blocked');
 
-    await userEvent.click(within(await row(OUTGOING.email)).getByRole('button', { name: 'Remove' }));
+    await choose(OUTGOING.email, 'Cancel invite');
     await tick(50);
-    expect(screen.queryByRole('row', { name: /otto@northwind\.test/ })).toBeNull();
+    expect(screen.queryByRole('listitem', { name: /otto@northwind\.test/ })).toBeNull();
     expect(calls.map((c) => c.key)).toEqual(
       expect.arrayContaining(['POST /v1/contacts/external/c-in/accept', 'POST /v1/contacts/external/c-acc/block', 'DELETE /v1/contacts/external/c-out'])
     );

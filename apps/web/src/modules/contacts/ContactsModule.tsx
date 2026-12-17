@@ -18,6 +18,7 @@ import { canManageTeam, canViewAgent } from '../../lib/permissions';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
 import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsTab';
+import { AddExternalContact } from './AddExternalContact';
 import { OrgChartView } from './OrgChartView';
 import { OrgContactsTab } from './OrgContactsTab';
 import { PeopleSearch } from './PeopleSearch';
@@ -181,6 +182,7 @@ export const ContactsModule: React.FC = () => {
               <kbd className="ml-1 rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">/</kbd>
             </Button>
           )}
+          {effectiveTab === 'external' && <AddExternalContact />}
           {!isGuest && showChat && (
             <Button
               variant="default"
