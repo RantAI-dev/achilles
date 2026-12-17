@@ -7,6 +7,11 @@
 -- workspace_file_versions or a file asset's trashed_at locks the org's workspace_org_storage row
 -- FOR UPDATE before it writes its ledger delta, so the daily reconciliation never races it.
 
+-- Take every table lock the DDL needs up front, in request lock order, so a live transaction cannot deadlock with this migration.
+LOCK TABLE organizations IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE blobs IN SHARE ROW EXCLUSIVE MODE;
+
 -- One row per Drive file version. W4-2c writes version_number = 1 only; W4-2e adds more.
 CREATE TABLE workspace_file_versions (
     id uuid PRIMARY KEY,
