@@ -6,6 +6,7 @@ import { createConversationNameLookup } from './chatHelpers';
 import { Composer } from './Composer';
 import { GroupInfoPanel } from './GroupInfoPanel';
 import { PinnedPanel } from './PinnedPanel';
+import { RoomDock } from './RoomDock';
 import type { Buzz, ChatMessage, MentionCandidate } from './mentionBuzzTypes';
 import { chatNav } from './state/chatNav';
 import { clearReplyAfterSend } from './state/clearReplyAfterSend';
@@ -39,7 +40,7 @@ interface RoomSidePanelProps {
   onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
 }
 
-/** The room's right-hand panel: the open thread, or the pinned list. */
+/** The column beside the room: the open thread, the details, or the full pinned list. */
 export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   conversation,
   openThreadRootId,
@@ -61,8 +62,17 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   onBuzzReceiptsOpenChange,
 }) => {
   const thread = useThread(conversation.id, openThreadRootId);
-  const pins = usePins(conversation.id, pinsOpen && !openThreadRootId);
+  const pins = usePins(conversation.id, (pinsOpen || groupInfoOpen) && !openThreadRootId);
   const archived = useRoomArchived();
+
+  // A phone shows the panel over the whole room, so a jump from it closes the panel to show the message.
+  const jump = useCallback(
+    (messageId: string) => {
+      onJump(messageId);
+      if (!window.matchMedia?.('(min-width: 768px)').matches) chatNav.closeSidePanel();
+    },
+    [onJump]
+  );
 
   // The thread composer's reply bar (W2-17): per thread, cleared on a switch, kept on a failed send.
   const [replyTarget, setReplyTarget] = useState<QuoteReplyTarget | null>(null);
@@ -91,78 +101,84 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
     [thread, replyTarget]
   );
 
-  if (openThreadRootId) {
-    return (
-      <ThreadPanel
-        conversationId={conversation.id}
-        conversationKind={conversation.kind}
-        root={thread.root}
-        replies={thread.replies}
-        loading={thread.loading}
-        hasOlder={thread.hasOlder}
-        onLoadOlder={thread.loadOlderPage}
-        onClose={() => chatNav.setOpenThread(null)}
-        members={members}
-        usersById={usersById}
-        currentUser={currentUser}
-        isGuest={isGuest}
-        onQuoteReply={archived ? undefined : handleQuoteReply}
-        onJumpToMainQuoted={onJumpToQuoted}
-        onToggleReaction={onToggleReaction}
-        onTogglePin={onTogglePin}
-        onBuzz={onBuzz}
-        getBuzzReceipts={getBuzzReceipts}
-        onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-        renderComposer={(rootId) =>
-          archived ? (
-            <ArchivedComposerNotice />
-          ) : (
-            <Composer
-              conversation={conversation}
-              threadRootId={rootId}
-              mentionCandidates={mentionCandidates}
-              canMentionAll={!isGuest}
-              isGuest={isGuest}
-              replyTarget={replyTarget}
-              onCancelReply={() => setReplyTarget(null)}
-              onSend={handleThreadSend}
-            />
-          )
-        }
-      />
-    );
-  }
-
-  if (groupInfoOpen) {
-    return (
-      <GroupInfoPanel
-        conversation={conversation}
-        members={members}
-        usersById={usersById}
-        currentUserId={currentUser.id}
-        currentOrgRole={currentUser.orgRole}
-        isGuest={isGuest}
-        onAddMembers={onAddMembers}
-        onClose={() => chatNav.setGroupInfoOpen(false)}
-      />
-    );
-  }
-
-  if (!pinsOpen) return null;
-
   return (
-    <PinnedPanel
-      pins={pins.pins}
-      loading={pins.loading}
-      hasMore={pins.hasMore}
-      onLoadMore={pins.loadMore}
-      onJump={onJump}
-      onUnpin={isGuest ? undefined : (messageId) => onTogglePin(messageId, true)}
-      canUnpin={!isGuest}
-      onClose={() => chatNav.setPinsOpen(false)}
-      members={members}
-      usersById={usersById}
-      timeZone={timeZone}
-    />
+    <RoomDock
+      open={openThreadRootId !== null || groupInfoOpen || pinsOpen}
+      contentKey={openThreadRootId ? `thread:${openThreadRootId}` : groupInfoOpen ? 'details' : 'pins'}
+    >
+      {openThreadRootId ? (
+        <ThreadPanel
+          conversationId={conversation.id}
+          conversationKind={conversation.kind}
+          root={thread.root}
+          replies={thread.replies}
+          loading={thread.loading}
+          hasOlder={thread.hasOlder}
+          onLoadOlder={thread.loadOlderPage}
+          onClose={() => chatNav.setOpenThread(null)}
+          members={members}
+          usersById={usersById}
+          currentUser={currentUser}
+          isGuest={isGuest}
+          onQuoteReply={archived ? undefined : handleQuoteReply}
+          onJumpToMainQuoted={onJumpToQuoted}
+          onToggleReaction={onToggleReaction}
+          onTogglePin={onTogglePin}
+          onBuzz={onBuzz}
+          getBuzzReceipts={getBuzzReceipts}
+          onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+          renderComposer={(rootId) =>
+            archived ? (
+              <ArchivedComposerNotice />
+            ) : (
+              <Composer
+                conversation={conversation}
+                threadRootId={rootId}
+                mentionCandidates={mentionCandidates}
+                canMentionAll={!isGuest}
+                isGuest={isGuest}
+                replyTarget={replyTarget}
+                onCancelReply={() => setReplyTarget(null)}
+                onSend={handleThreadSend}
+              />
+            )
+          }
+        />
+      ) : groupInfoOpen ? (
+        <GroupInfoPanel
+          conversation={conversation}
+          members={members}
+          usersById={usersById}
+          currentUserId={currentUser.id}
+          currentOrgRole={currentUser.orgRole}
+          isGuest={isGuest}
+          onAddMembers={onAddMembers}
+          onClose={() => chatNav.setGroupInfoOpen(false)}
+          pins={pins.pins}
+          timeZone={timeZone}
+          onJump={jump}
+          onShowAllPins={() => chatNav.setPinsOpen(true)}
+          pinsFailed={pins.failed}
+          onRetryPins={pins.retry}
+        />
+      ) : (
+        <PinnedPanel
+          pins={pins.pins}
+          loading={pins.loading}
+          failed={pins.failed}
+          onRetry={pins.retry}
+          hasMore={pins.hasMore}
+          onLoadMore={pins.loadMore}
+          onJump={jump}
+          onUnpin={isGuest ? undefined : (messageId) => onTogglePin(messageId, true)}
+          canUnpin={!isGuest}
+          onClose={() => chatNav.setPinsOpen(false)}
+          onBack={() => chatNav.setGroupInfoOpen(true)}
+          members={members}
+          usersById={usersById}
+          timeZone={timeZone}
+        />
+      )}
+    </RoomDock>
   );
 };

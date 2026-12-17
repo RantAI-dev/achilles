@@ -16,6 +16,9 @@ import {
 export interface PinnedPanelProps {
   pins: readonly Message[];
   loading: boolean;
+  /** The list could not load; shows a Try again in place of "No pinned messages". */
+  failed?: boolean;
+  onRetry?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -23,6 +26,8 @@ export interface PinnedPanelProps {
   onUnpin?: (messageId: string) => void;
   canUnpin?: boolean;
   onClose: () => void;
+  /** Returns to the details panel the list was opened from. */
+  onBack?: () => void;
   members: readonly Member[];
   usersById: Map<string, UserProfile>;
   timeZone: string;
@@ -44,6 +49,8 @@ function previewForPinned(msg: Message): string {
 export const PinnedPanel: React.FC<PinnedPanelProps> = ({
   pins,
   loading,
+  failed = false,
+  onRetry,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -51,6 +58,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
   onUnpin,
   canUnpin = false,
   onClose,
+  onBack,
   members,
   usersById,
   timeZone,
@@ -78,23 +86,24 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
       aria-label="Pinned messages"
       tabIndex={-1}
       onKeyDown={handleKeyDown}
-      className="absolute inset-0 z-20 md:static md:inset-auto md:z-auto md:w-[360px] lg:w-[400px] md:border-l md:border-border bg-background flex flex-col shrink-0 outline-none"
+      className="flex h-full flex-col outline-none"
     >
-      <div className="h-14 px-3 md:px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Back"
-            onClick={onClose}
-            className="md:hidden shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <Pin className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 hidden md:block" />
+      <div className="h-14 px-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {onBack && (
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="Back to details"
+              onClick={onBack}
+              className="shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+          )}
           <h2 className="text-sm font-semibold text-foreground truncate">Pinned messages</h2>
           {pins.length > 0 && (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-mono text-muted-foreground tabular-nums">
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
               {pins.length}
             </span>
           )}
@@ -116,6 +125,15 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {loading && pins.length === 0 ? (
           <AchillesLoader label="Loading pinned messages…" className="py-12" />
+        ) : failed && pins.length === 0 ? (
+          <div role="status" className="py-12 px-4 text-center space-y-2">
+            <p className="text-sm font-medium text-foreground">Couldn't load the pinned messages</p>
+            {onRetry && (
+              <Button variant="outline" size="sm" onClick={onRetry}>
+                Try again
+              </Button>
+            )}
+          </div>
         ) : pins.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-2">
             <div className="mx-auto h-10 w-10 rounded-xl border border-border bg-muted/50 text-muted-foreground flex items-center justify-center">
@@ -140,7 +158,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
               return (
                 <div
                   key={msg.id}
-                  className="group/pin relative rounded-xl border border-border bg-card transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-primary/35 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/40"
+                  className="group/pin relative rounded-xl bg-muted transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-brand-soft-2"
                 >
                   <button
                     type="button"
@@ -155,7 +173,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
                         </span>
                       </div>
                       {timeLabel && (
-                        <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
+                        <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
                           {timeLabel}
                         </span>
                       )}
