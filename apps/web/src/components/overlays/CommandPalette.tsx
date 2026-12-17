@@ -27,7 +27,6 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import {
   canViewAgent,
   canViewApproval,
-  canViewAsset,
   canViewEmail,
   canViewProject,
   getAllowedAgentVisibilities,
@@ -37,13 +36,13 @@ import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/
 import { useCalendarTodayIso } from '../../modules/calendar/useCalendarTodayIso';
 import type { TaskProject } from '../../types/achilles';
 import { AgentAvatar } from '../ui/AgentAvatar';
-import { AssetIcon } from '../ui/AssetBadge';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { UserAvatar } from '../ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
 import { PeopleCommandItems, type PersonItem } from '../profile/PeopleCommandItems';
 import { buildQuickActions } from './buildQuickActions';
+import { CommandPaletteFiles, paletteValueFilter } from './CommandPaletteFiles';
 import { useCreateFile } from '../../modules/workspace/useCreateFile';
 
 export const CommandPalette: React.FC = () => {
@@ -51,8 +50,6 @@ export const CommandPalette: React.FC = () => {
     searchOpen,
     setSearchOpen,
     currentUser,
-    assets,
-    spaces,
     teams,
     projects,
     agents,
@@ -208,25 +205,6 @@ export const CommandPalette: React.FC = () => {
     [approvals, currentUser]
   );
 
-  const visibleAssets = useMemo(
-    () => assets.filter((a) => canViewAsset(currentUser, a, spaces, teams)),
-    [assets, currentUser, spaces, teams]
-  );
-
-  const orderedAssets = useMemo(() => {
-    if (!scopedProject) return visibleAssets;
-    const matches: typeof visibleAssets = [];
-    const rest: typeof visibleAssets = [];
-    for (const asset of visibleAssets) {
-      if (asset.projectIds?.includes(scopedProject.id)) {
-        matches.push(asset);
-      } else {
-        rest.push(asset);
-      }
-    }
-    return [...matches, ...rest];
-  }, [visibleAssets, scopedProject]);
-
   const orderedTasks = useMemo(() => {
     const viewable = tasks.filter((t) => {
       if (t.projectId) return projectMap.has(t.projectId);
@@ -261,6 +239,7 @@ export const CommandPalette: React.FC = () => {
       >
         <Command
           label="Global Workspace Command Palette"
+          filter={paletteValueFilter}
           className="flex flex-col w-full bg-popover text-popover-foreground"
         >
           <div className="flex items-center gap-2.5 px-4 h-12 border-b border-border">
@@ -428,59 +407,14 @@ export const CommandPalette: React.FC = () => {
               </Command.Group>
             )}
 
-            {canAccess('workspace') && orderedAssets.length > 0 && (
-              <Command.Group
-                heading="Workspace Assets"
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              {orderedAssets.map((a) => {
-                const linkedProjects = (a.projectIds ?? [])
-                  .map((id) => projectMap.get(id))
-                  .filter((p): p is TaskProject => Boolean(p));
-                return (
-                  <Command.Item
-                    key={a.id}
-                    value={`${a.title} ${a.type} ${a.folder} ${linkedProjects
-                      .map((p) => `${p.key} ${p.name}`)
-                      .join(' ')}`}
-                    onSelect={() => closeAnd(() => openWorkspaceAsset(a.id))}
-                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <AssetIcon type={a.type} size="sm" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">{a.title}</p>
-                          {linkedProjects.slice(0, 2).map((proj) => (
-                            <span
-                              key={proj.id}
-                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
-                                scopedProject?.id === proj.id
-                                  ? 'border-primary/35 bg-primary/10 text-primary'
-                                  : 'border-border bg-muted/60 text-muted-foreground'
-                              }`}
-                            >
-                              <span
-                                className="h-1.5 w-1.5 rounded-full shrink-0"
-                                style={{ backgroundColor: proj.color }}
-                              />
-                              <span>{proj.key}</span>
-                            </span>
-                          ))}
-                        </div>
-                        <p className="text-xs text-muted-foreground truncate">
-                          {a.type.toUpperCase()} · {a.folder}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {a.updatedAt}
-                    </span>
-                  </Command.Item>
-                );
-              })}
-              </Command.Group>
-            )}
+            <CommandPaletteFiles
+              query={query}
+              open={searchOpen}
+              currentUserId={currentUser.id}
+              scopedProjectId={scopedProject?.id ?? null}
+              projectsById={projectMap}
+              onOpen={(id) => closeAnd(() => openWorkspaceAsset(id))}
+            />
 
             {canChat && conversations.length > 0 && (
               <Command.Group
