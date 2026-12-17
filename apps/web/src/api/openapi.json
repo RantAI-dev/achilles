@@ -13150,7 +13150,7 @@
             }
           },
           "503": {
-            "description": "Blob storage is not configured",
+            "description": "Blob storage is not configured, or too many thumbnail uploads are running",
             "headers": {
               "Retry-After": {
                 "schema": {
