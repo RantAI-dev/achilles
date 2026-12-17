@@ -332,9 +332,9 @@ export const WorkspaceModule: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      {/* Single-Bar Canonical Header (h-14 flush with ContextSidebar); it wraps under the
-          title row below sm so every control stays reachable on a phone. */}
-      <div className="px-6 border-b border-border bg-card flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 sm:h-14 sm:py-0 shrink-0">
+      {/* One bar of 56px, flush with ContextSidebar. A long Space title or a phone wraps the toolbar
+          below it, and the bar grows with it: a fixed height would let the toolbar cover the list. */}
+      <div className="px-6 border-b border-border bg-card flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 min-h-14 shrink-0">
         <DriveTitleBar
           driveSection={driveSection}
           inSpace={Boolean(selectedSpaceId)}
