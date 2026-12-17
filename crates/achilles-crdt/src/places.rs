@@ -132,7 +132,7 @@ pub struct PlaceIndex {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static INTERN_COMPARISONS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static INTERN_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Hash probes intern performed on this thread, for the cost tests: one per lookup, so a
