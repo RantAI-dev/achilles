@@ -1063,3 +1063,28 @@ async fn a_paragraph_emptied_by_deleting_its_text_is_accepted() {
     );
     assert_eq!(room.run_spec(&rewrite), Ok(BTreeSet::new()));
 }
+
+#[tokio::test]
+async fn a_text_element_embedded_in_a_text_is_refused_by_check_update() {
+    // "text" is the schema's inline leaf for runs, never an element name: embedding
+    // one in a paragraph's XmlText is refused, also when deleted in the same update.
+    let embedded = |deletes: Vec<(u64, Vec<(u32, u32)>)>| {
+        UpdateSpec::one_client(
+            42,
+            0,
+            vec![
+                root_element("paragraph"),
+                xml_text(42, 0),
+                RawBlock::item(BlockSpec::child(
+                    (42, 1),
+                    ContentSpec::TypeXmlElement("text".into()),
+                )),
+            ],
+        )
+        .with_deletes(deletes)
+    };
+    let mut room = Room::new();
+    assert_eq!(room.check_spec(&embedded(Vec::new())), Err(S));
+    let mut room = Room::new();
+    assert_eq!(room.check_spec(&embedded(vec![(42, vec![(2, 1)])])), Err(S));
+}
