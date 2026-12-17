@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { MEDIA_TOPICS } from '../mediaSession';
 import { PRESENCE_TTL_MS } from '../roomPresence';
 
@@ -132,6 +132,11 @@ class FakeRoom {
   }
 }
 
+// A module mock outlives its file, and other files of the same run read the real client.
+const realClient = { ...(await import('livekit-client')) };
+afterAll(() => {
+  mock.module('livekit-client', () => realClient);
+});
 mock.module('livekit-client', () => ({
   Room: FakeRoom,
   RoomEvent,
