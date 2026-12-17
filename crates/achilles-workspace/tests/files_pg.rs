@@ -730,3 +730,44 @@ async fn twenty_concurrent_duplicates_of_one_file_pool10() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn duplicate_of_a_pinned_version_is_not_pinned() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    sqlx::query(
+        "UPDATE workspace_file_versions SET is_pinned = true WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let copy = svc.duplicate_asset(&who, asset_id, None).await.unwrap();
+    let copy_pinned: bool = sqlx::query_scalar(
+        "SELECT is_pinned FROM workspace_file_versions WHERE org_id = $1 AND asset_id = $2",
+    )
+    .bind(org)
+    .bind(copy.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!copy_pinned, "the copy version starts unpinned");
+    let source_pinned: bool = sqlx::query_scalar(
+        "SELECT is_pinned FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(source_pinned, "the source version keeps its pin");
+    pool.close().await;
+    db.finish().await;
+}
