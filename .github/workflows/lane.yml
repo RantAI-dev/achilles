@@ -5,9 +5,11 @@ name: lane
 # not the code. A required check of its own, beside ci-required: a label event reruns only this.
 # No paths filter and no job-level if: a skipped required check counts as passed.
 #
-# The scripts and the rules that decide the lane are read from the base branch, never from the
-# pull request: a pull request that edits or replaces them must not decide its own lane. A base
-# without them fails this check, and so does a lane that cannot decide, label or not.
+# The scripts, the rules and the diff base come from the repository's default branch, never from
+# the pull request or its base branch: a stacked pull request must not get a green lane for a
+# partial diff that stays on its head after a retarget to the default branch. A pull request that
+# edits or replaces them must not decide its own lane. A default branch without them fails this
+# check, and so does a lane that cannot decide, label or not.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
@@ -31,15 +33,19 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Merge lane
         env:
-          BASE: origin/${{ github.base_ref }}
+          # The full ref, so a tag named origin/main cannot win over the remote-tracking branch.
+          BASE: refs/remotes/origin/${{ github.event.repository.default_branch }}
           APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved') }}
         run: |
           set -uo pipefail
           lane="$RUNNER_TEMP/lane-base"
           rm -rf "$lane" && mkdir -p "$lane" || exit 1
-          # git archive fails when the base lacks one of these files, so the check fails.
-          git archive "$BASE" scripts/merge-lane.sh scripts/guard-diff.sh .agents/risky-paths .agents/protected-paths \
-            | tar -x -C "$lane" || { echo "The base $BASE has no merge lane scripts or rules, so the lane cannot be read."; exit 1; }
+          # git cat-file, not git archive: archive applies .gitattributes from the base tree.
+          for f in scripts/merge-lane.sh scripts/guard-diff.sh .agents/risky-paths .agents/protected-paths; do
+            mkdir -p "$lane/$(dirname "$f")" || exit 1
+            git cat-file blob "$BASE:$f" > "$lane/$f" \
+              || { echo "The default branch $BASE has no $f, so the lane cannot be read."; exit 1; }
+          done
           rc=0
           bash "$lane/scripts/merge-lane.sh" "$BASE" || rc=$?
           case "$rc" in
