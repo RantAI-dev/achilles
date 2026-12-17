@@ -4,10 +4,13 @@
 //! (40P01). Taking the organization first keeps one order for both.
 //!
 //! Writes that take it: the first append of an asset, every compaction commit (through
-//! `lock_asset`), and the purge. An append to an asset that already has a head does not. It locks
-//! the head row only, and `crdt_updates` has no foreign key to organizations. A new write that
-//! locks an asset or head row, or inserts a row with a foreign key to the organization, takes this
-//! lock first.
+//! `lock_asset`), the purge, and the duplicate (`duplicate.rs`). An append to an asset that already
+//! has a head does not. It locks the head row only, and `crdt_updates` has no foreign key to
+//! organizations. A new write that locks an asset or head row, or inserts a row with a foreign key to
+//! the organization, takes this lock first.
+//!
+//! Every writer that deletes or replaces a snapshot, or deletes the updates of an asset, locks the
+//! head `FOR UPDATE`. The duplicate's `FOR KEY SHARE` on the head relies on it.
 
 use sqlx::PgConnection;
 use uuid::Uuid;
