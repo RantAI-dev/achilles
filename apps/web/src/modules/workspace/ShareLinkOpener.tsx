@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatMutationError, formatUserFacingError, isApiError } from '../../api/errors';
 import { useOpenShareLink } from '../../api/queries/useWorkspaceShareLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
@@ -48,7 +48,8 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
   mutateRef.current = openLink.mutateAsync;
   resetRef.current = openLink.reset;
 
-  useEffect(() => {
+  // A layout effect ends with the commit that removes the opener; a plain one ends later.
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
