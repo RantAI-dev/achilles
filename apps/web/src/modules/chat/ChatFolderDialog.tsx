@@ -100,16 +100,30 @@ export const ChatFolderDialog: React.FC<ChatFolderDialogProps> = ({
               <label htmlFor="chat-folder-name" className="mb-1.5 block text-[13px] font-medium text-foreground">
                 Name
               </label>
-              <input
-                id="chat-folder-name"
-                type="text"
-                value={name}
-                maxLength={FOLDER_NAME_MAX}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Launch"
-                autoComplete="off"
-                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none max-md:h-11 max-md:text-base"
-              />
+              <div className="relative">
+                <input
+                  id="chat-folder-name"
+                  type="text"
+                  value={name}
+                  maxLength={FOLDER_NAME_MAX}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Launch"
+                  autoComplete="off"
+                  aria-describedby="chat-folder-name-count"
+                  className="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-14 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none max-md:h-11 max-md:text-base"
+                />
+                {/* A fixed slot with tabular figures, so the count does not shift as it changes. */}
+                <span
+                  id="chat-folder-name-count"
+                  aria-label={`${name.length} of ${FOLDER_NAME_MAX} characters`}
+                  className={cn(
+                    'pointer-events-none absolute inset-y-0 right-3 flex w-10 items-center justify-end text-xs tabular-nums transition-colors duration-150',
+                    name.length >= FOLDER_NAME_MAX ? 'text-foreground' : 'text-muted-foreground'
+                  )}
+                >
+                  {name.length}/{FOLDER_NAME_MAX}
+                </span>
+              </div>
             </div>
             <div>
               <p className="mb-1.5 text-[13px] font-medium text-foreground tabular-nums">
