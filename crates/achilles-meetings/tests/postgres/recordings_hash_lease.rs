@@ -873,7 +873,8 @@ async fn hash_once_does_not_claim_a_due_row_that_is_not_processing() {
             status,
         )
         .await;
-        // Due, but not `processing`: the claim must skip it anyway.
+        // Due, but not `processing`. The claim query filters on status and the locked row is
+        // checked again, so this fails only when both checks are gone.
         sqlx::query(
             "UPDATE meeting_recordings SET processing_next_at = now() - interval '1 minute' \
              WHERE id = $1",
