@@ -16,15 +16,16 @@ export function handleStarAsset(ctx: RequestContext): Response {
   return noContentResponse(ctx.requestId);
 }
 
-/** DELETE /assets/:id/star: allowed on a trashed asset, so a star can always be removed. */
+/**
+ * DELETE /assets/:id/star: the caller's own star goes, trashed or not, and whether or not the caller can still view
+ * the asset, as the server's unstar_asset does (no viewer check). No star of the caller's on it is a 404.
+ */
 export function handleUnstarAsset(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return errorResponse('invalid_request', ctx.requestId, { errors: [fieldError('/assetId', 'invalid', 'Use a valid UUID.')] });
-  const asset = ctx.store.workspace.assets.get(assetId);
-  if (!asset || !canViewAsset(ctx.store, asset, auth.caller)) return errorResponse('not_found', ctx.requestId);
-  const key = starKey(auth.caller.orgId, auth.caller.userId, asset.id);
+  const key = starKey(auth.caller.orgId, auth.caller.userId, assetId);
   if (!ctx.store.workspace.stars.has(key)) return errorResponse('not_found', ctx.requestId);
   ctx.store.workspace.stars.delete(key);
   return noContentResponse(ctx.requestId);
