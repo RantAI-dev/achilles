@@ -253,6 +253,32 @@ describe('a Space somebody else changes while its settings are open', () => {
   });
 });
 
+describe('a team lead who opens their Space to the company', () => {
+  it('is told that they can no longer manage it, and then cannot', async () => {
+    // Not the team's own default Space: that one changes from the team only.
+    const created = await demoRuntime!.fetch('/v1/workspace/spaces', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Release Room',
+        visibility: 'team',
+        teamId: 'abba459e-8f2d-5ac3-900c-5b961a21b6ff',
+      }),
+    });
+    expect(created.status).toBe(201);
+    mountAs(JORDAN_ID, []);
+    await openSpace('Release Room');
+    await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Space Settings' });
+    await userEvent.click(await within(dialog).findByRole('combobox', { name: 'Space visibility' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Company/ }));
+    expect(within(dialog).getByText(/The team lead can no longer manage it/)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Space settings' })).toHaveLength(0));
+  });
+});
+
 describe('leaving a private Space', () => {
   it('warns that members are removed, refuses the last-manager demotion, and closes on losing management', async () => {
     // Arrange, as the owner: a private Space whose only manager is Jordan, a plain member.
@@ -328,9 +354,10 @@ describe('leaving a private Space', () => {
     await openSpace('Engineering');
     await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
     await screen.findByRole('dialog', { name: 'Space Settings' });
-    act(() => select(null));
-    act(() => select(ENGINEERING_SPACE_ID));
-    await screen.findByRole('heading', { level: 1, name: 'Engineering' });
+    // Straight to another Space the viewer manages too, as a link elsewhere on the page would.
+    act(() => select('7a1e0000-0000-4000-8000-000000000001'));
+    await screen.findByRole('heading', { level: 1, name: 'Company handbook' });
+    await screen.findByRole('button', { name: 'Space settings' });
     expect(screen.queryAllByRole('dialog')).toHaveLength(0);
   });
 
