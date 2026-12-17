@@ -43,16 +43,14 @@ function isTeamDefault(ctx: RequestContext, space: SpaceRecord): boolean {
 /** The fields of a Space the caller may create: a team needs a team, a private Space lists its managers. */
 function createDomainErrors(fields: SpaceWriteFields): FieldError[] {
   const errors: FieldError[] = [];
-  if (fields.name === undefined) errors.push(fieldError('/name', 'required', 'name is required.'));
-  else {
-    const error = nameError(fields.name);
-    if (error) errors.push(error);
-  }
+  // A missing name reads as an empty one, which the server refuses as invalid on /name.
+  const nameProblem = nameError(fields.name ?? '');
+  if (nameProblem) errors.push(nameProblem);
   if (fields.description !== undefined) {
     const error = descriptionError(fields.description);
     if (error) errors.push(error);
   }
-  if (fields.visibility === 'team' && fields.teamId === undefined) errors.push(fieldError('/teamId', 'required', 'A team Space needs a teamId.'));
+  if (fields.visibility === 'team' && fields.teamId === undefined) errors.push(fieldError('/teamId', 'invalid', 'A team Space needs a teamId.'));
   if (fields.visibility !== 'team' && fields.teamId !== undefined) errors.push(fieldError('/teamId', 'invalid', 'Only a team Space names a team.'));
   if (fields.visibility !== 'private' && (fields.memberIds?.length ?? 0) > 0) {
     errors.push(fieldError('/memberIds', 'invalid', 'Only a private Space lists members.'));
@@ -214,7 +212,7 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
     return errorResponse('conflict', ctx.requestId, { message: 'This Space belongs to a team. Change it from the team.' });
   }
   if (visibility === 'team' && teamId === null) {
-    return invalid(ctx.requestId, [fieldError('/teamId', 'required', 'A team Space needs a teamId.')]);
+    return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'A team Space needs a teamId.')]);
   }
   if (visibility !== 'team' && fields.teamId) {
     return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'Only a team Space names a team.')]);

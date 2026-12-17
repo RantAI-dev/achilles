@@ -298,3 +298,30 @@ describe('POST a Space: the body is parsed before the guest is refused', () => {
   });
 });
 
+describe('field errors carry the server codes: a missing required field is invalid', () => {
+  test('a missing name, team, title, Space or move target is code invalid, never required', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+
+    const noTeam = await call(fetch, alex, 'POST', '/v1/workspace/spaces', { name: 'T', visibility: 'team' });
+    expect((await errorOf(noTeam)).errors).toEqual([expect.objectContaining({ field: '/teamId', code: 'invalid' })]);
+
+    const noName = await call(fetch, alex, 'POST', '/v1/workspace/spaces', { visibility: 'company' });
+    expect((await errorOf(noName)).errors).toEqual([expect.objectContaining({ field: '/name', code: 'invalid' })]);
+
+    const company = await call(fetch, alex, 'POST', '/v1/workspace/spaces', { name: 'Company T', visibility: 'company' });
+    const { id: spaceId } = (await company.json()) as { id: string };
+    const toTeam = await call(fetch, alex, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { visibility: 'team' });
+    expect((await errorOf(toTeam)).errors).toEqual([expect.objectContaining({ field: '/teamId', code: 'invalid' })]);
+
+    const noTitle = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc' });
+    expect((await errorOf(noTitle)).errors).toEqual([expect.objectContaining({ field: '/title', code: 'invalid' })]);
+
+    const noSpace = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=space&limit=10');
+    expect((await errorOf(noSpace)).errors).toEqual([expect.objectContaining({ field: '/spaceId', code: 'invalid' })]);
+
+    const doc = (await (await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc', title: 'Move target' })).json()) as { id: string };
+    const noMove = await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc.id}/move`, {});
+    expect((await errorOf(noMove)).errors).toEqual([expect.objectContaining({ field: '/spaceId', code: 'invalid' })]);
+  });
+});
