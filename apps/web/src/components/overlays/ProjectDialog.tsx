@@ -3,7 +3,8 @@ import { Archive, Check, FolderKanban, Globe, Lock, RotateCcw, Users } from 'luc
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ProjectVisibility } from '../../types/achilles';
-import { canManageProject, canViewSpace, isOrgAdmin, isTeamLead } from '../../lib/permissions';
+import { canManageProject, isOrgAdmin, isTeamLead } from '../../lib/permissions';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -47,7 +48,6 @@ export const ProjectDialog: React.FC = () => {
     projectDialogState,
     closeProjectDialog,
     projects,
-    spaces,
     teams,
     users,
     currentUser,
@@ -70,10 +70,10 @@ export const ProjectDialog: React.FC = () => {
     [isAdmin, teams, currentUser.id]
   );
 
-  const viewableSpaces = useMemo(
-    () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
-    [spaces, currentUser, teams]
-  );
+  // Default-Space choices come from the server list (only Spaces this person may see),
+  // read only while the dialog is open.
+  const spacesQuery = useWorkspaceSpaces({ enabled: open });
+  const viewableSpaces = useMemo(() => spacesQuery.data ?? [], [spacesQuery.data]);
 
   const [name, setName] = useState('');
   const [keyCode, setKeyCode] = useState('');
