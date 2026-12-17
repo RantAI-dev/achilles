@@ -29,9 +29,6 @@ impl OrgStorage {
     };
 }
 
-/// Creates the org's row when absent (`INSERT ... ON CONFLICT (org_id) DO NOTHING`), then locks it
-/// `FOR UPDATE` and returns its counters. A database error is returned as it is, for the callers
-/// that map it themselves.
 /// Locks the organization row `FOR KEY SHARE`, the same first lock `lock_row` takes; `false`
 /// when the organization is already gone. A write that will lock asset rows or insert rows
 /// under this organization takes it as its transaction's first statement: an organization
@@ -49,6 +46,9 @@ pub async fn lock_organization_share(
     Ok(locked.is_some())
 }
 
+/// Creates the org's row when absent (`INSERT ... ON CONFLICT (org_id) DO NOTHING`), then locks it
+/// `FOR UPDATE` and returns its counters. A database error is returned as it is, for the callers
+/// that map it themselves.
 pub(crate) async fn lock_row(
     conn: &mut PgConnection,
     org_id: Uuid,

@@ -57,17 +57,17 @@ async fn both(
 async fn check_on_agrees_with_check() {
     let db = TestDb::new().await;
     let svc = PgPermissionService::new(db.pool.clone());
-    let org = org(1);
+    let org_id = org(1);
 
     // A direct tuple.
     let asset = obj("asset", 1);
-    write(&db.pool, org, &[grant(&asset, "viewer", user(1))]).await;
+    write(&db.pool, org_id, &[grant(&asset, "viewer", user(1))]).await;
     assert_eq!(
-        both(&svc, &db.pool, org, &user(1), "viewer", &asset).await,
+        both(&svc, &db.pool, org_id, &user(1), "viewer", &asset).await,
         (true, true)
     );
     assert_eq!(
-        both(&svc, &db.pool, org, &user(2), "viewer", &asset).await,
+        both(&svc, &db.pool, org_id, &user(2), "viewer", &asset).await,
         (false, false)
     );
 
@@ -84,7 +84,7 @@ async fn check_on_agrees_with_check() {
     )
     .await;
     assert_eq!(
-        both(&svc, &db.pool, org, &user(3), "viewer", &grouped).await,
+        both(&svc, &db.pool, org_id, &user(3), "viewer", &grouped).await,
         (true, true)
     );
 
@@ -101,15 +101,15 @@ async fn check_on_agrees_with_check() {
     )
     .await;
     assert_eq!(
-        both(&svc, &db.pool, org, &user(4), "viewer", &child).await,
+        both(&svc, &db.pool, org_id, &user(4), "viewer", &child).await,
         (true, true)
     );
 
     // A guest's direct tuple.
     let guest_asset = obj("asset", 5);
-    write(&db.pool, org, &[grant(&guest_asset, "viewer", guest(5))]).await;
+    write(&db.pool, org_id, &[grant(&guest_asset, "viewer", guest(5))]).await;
     assert_eq!(
-        both(&svc, &db.pool, org, &guest(5), "viewer", &guest_asset).await,
+        both(&svc, &db.pool, org_id, &guest(5), "viewer", &guest_asset).await,
         (true, true)
     );
 
