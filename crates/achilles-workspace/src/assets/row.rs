@@ -142,18 +142,18 @@ where
     Ok(Subject::new(kind, owner_id)?)
 }
 
-/// Locks the organization `FOR KEY SHARE`. `NotFound` when it is gone. A duplicate takes it before
-/// the source row: an organization delete locks the organization, then cascades into the assets.
+/// Locks the organization `FOR KEY SHARE`. `NotFound` when it is gone. A duplicate, an attach and
+/// a thumbnail write take it before any asset row: an organization delete locks the organization,
+/// then cascades into the assets.
 pub async fn lock_organization_shared(
     conn: &mut PgConnection,
     org_id: Uuid,
 ) -> Result<(), WorkspaceError> {
-    let locked: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
-            .bind(org_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    locked.map(|_| ()).ok_or(WorkspaceError::NotFound)
+    if crate::storage::lock_organization_row(conn, org_id).await? {
+        Ok(())
+    } else {
+        Err(WorkspaceError::NotFound)
+    }
 }
 
 /// Locks the asset row `FOR UPDATE` and returns it: `NotFound` when absent,

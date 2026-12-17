@@ -10,15 +10,13 @@ use uuid::Uuid;
 use super::{from_blob_error, storage_limit_reached, within_limit};
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
-use crate::assets::row::{AssetRowLock, fetch_asset_row};
+use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::view::{AccessContext, AssetView, load_view_with_access};
 use crate::assets::{NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::hooks::AssetCreateSource;
-use crate::storage::{
-    apply_ref_delta, lock_org_storage, lock_organization_share, take_reservation, used_bytes,
-};
+use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
 
 impl WorkspaceService {
     /// Attaches `blob_id` as a new file asset owned by `caller`, in My Drive or in a Space
@@ -62,7 +60,7 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The organization row first, before the Space or asset row create_asset locks: an
         // organization delete takes it before cascading to those rows.
-        lock_organization_share(&mut tx, caller.org_id).await?;
+        lock_organization_shared(&mut tx, caller.org_id).await?;
         let copy = create_asset(
             &mut tx,
             &ctx,
