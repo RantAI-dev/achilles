@@ -129,7 +129,7 @@ async fn joined_socket(h: &Harness, session: &SessionContext) -> JoinedSocket {
     let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
     let log = Arc::new(Mutex::new(LogState::default()));
     let (gate_tx, _) = watch::channel(true);
-    let mut transport = RecordingTransport {
+    let transport = RecordingTransport {
         inbound: inbound_rx,
         log: Arc::clone(&log),
         gate: gate_tx.clone(),
@@ -143,7 +143,7 @@ async fn joined_socket(h: &Harness, session: &SessionContext) -> JoinedSocket {
         async move {
             run_document_socket(
                 manager,
-                &mut transport,
+                transport,
                 registry,
                 admission,
                 tickets,
