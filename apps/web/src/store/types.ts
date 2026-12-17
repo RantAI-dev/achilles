@@ -187,11 +187,6 @@ export interface AchillesContextValue {
   setDriveSection: (s: DriveSection) => void;
   selectedWikiSpace: string | null;
   setSelectedWikiSpace: (space: string | null) => void;
-  createWorkspaceAsset: (
-    type: WorkspaceAssetType,
-    customTitle?: string,
-    options?: { backingBaseId?: string; skipToast?: boolean; spaceId?: string }
-  ) => void;
   toggleStarAsset: (assetId: string) => void;
   setAssetProjects: (assetId: string, projectIds: string[]) => void;
   toggleAssetProject: (assetId: string, projectId: string) => void;
@@ -267,11 +262,6 @@ export interface AchillesContextValue {
   baseTemplateModalOpen: boolean;
   setBaseTemplateModalOpen: (open: boolean) => void;
   openBaseTemplateModal: () => void;
-  createBaseFromTemplate: (
-    template: BaseTemplateId,
-    customTitle?: string,
-    options?: { spaceId?: string }
-  ) => void;
   /** Seeds the template rows of a Base the server just created, under its server id. */
   seedBaseRecords: (template: BaseTemplateId, assetId: string) => void;
   updateBaseRecordStage: (recordId: string, stage: BaseStage) => void;
