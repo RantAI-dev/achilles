@@ -153,6 +153,12 @@ expect "a skip on a line that starts with ++ is owner" owner \
   "printf '++ it.skip(\"later\", () => {});\n' >> docs/notes.md"
 expect "a skip in a file with a NUL byte is owner" owner \
   "printf 'it(\"x\", () => {});\0it.skip(\"y\", () => {});\n' > apps/web/src/lib/bin.test.ts"
+expect "a migration with a non-UTF-8 name is owner" owner \
+  "f=\$(printf 'migrations/9999_z\377.sql') && printf 'create table z ();\n' > \"\$f\""
+expect "a large file hidden by a -diff attribute is owner" owner \
+  "printf '*.ts -diff\n' > .gitattributes && seq 1 700 | xargs -n 1 printf 'export const v%s = 1;\n' > apps/web/src/big.ts"
+expect "a change that adds a file named HEAD is auto" auto \
+  "printf 'x\n' > HEAD"
 
 echo "merge_lane_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]

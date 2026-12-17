@@ -24,12 +24,15 @@ rules="$here/../.agents"
 # The same pinned options as guard-diff.sh, which must stay identical to this list.
 pins=(--no-renames --no-color --no-ext-diff --no-textconv -a --src-prefix=a/ --dst-prefix=b/
       --diff-algorithm=myers --indent-heuristic --ignore-submodules=none)
+# Attributes come from the empty tree, never from the change: a .gitattributes in the change
+# (-diff) would otherwise hide lines from the size count. Needs git 2.41 or newer.
+attr_tree="$(git hash-object -t tree /dev/null)" || { echo "lane: cannot read an empty attribute tree" >&2; exit 2; }
 
 [ -f "$rules/risky-paths" ] || { echo "lane: $rules/risky-paths is missing" >&2; exit 2; }
 mb="$(git merge-base "$base" HEAD)" || { echo "lane: no merge base between $base and HEAD" >&2; exit 2; }
 work="$(mktemp -d)" || exit 2
 trap 'rm -rf "$work"' EXIT
-git diff "${pins[@]}" -z --name-only "$mb" HEAD > "$work/names" \
+git --attr-source="$attr_tree" diff "${pins[@]}" -z --name-only "$mb" HEAD -- > "$work/names" \
   || { echo "lane: git cannot list the change since $base" >&2; exit 2; }
 
 reasons=()
@@ -37,9 +40,14 @@ reasons=()
 while IFS= read -r pat; do
   case "$pat" in ''|'#'*) continue ;; esac
   # grep exits 2 on a bad pattern: that stops the lane, instead of reading as "nothing risky".
-  grep -zE -- "$pat" "$work/names" > "$work/hits"; hit=$?
+  # -a: a name that is not valid UTF-8 makes grep treat the list as binary and hide the match.
+  grep -azE -- "$pat" "$work/names" > "$work/hits"; hit=$?
   [ "$hit" -le 1 ] || { echo "lane: a line of $rules/risky-paths is not a valid regex: $pat" >&2; exit 2; }
-  while IFS= read -r -d '' f; do reasons+=("risky path: $f"); done < "$work/hits"
+  found=0
+  while IFS= read -r -d '' f; do reasons+=("risky path: $f"); found=$((found + 1)); done < "$work/hits"
+  if [ "$hit" -eq 0 ] && [ "$found" -eq 0 ]; then
+    echo "lane: a risky-paths pattern matched a name but no name could be read" >&2; exit 2
+  fi
 done < "$rules/risky-paths"
 
 guard_err=0
