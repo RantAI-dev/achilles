@@ -67,21 +67,21 @@ export const SpaceCreationPolicyCard: React.FC<{
           <p className="text-xs text-muted-foreground mt-0.5">
             Control who can create new Spaces. AI Copilot &amp; ⌘K Search strictly filter RAG context per signed-in user.
           </p>
-          {error && (
+          {(error ?? settingsQuery.error) && (
             <p role="alert" className="text-xs text-destructive font-medium mt-1">
-              {error}
+              {error ?? formatMutationError(settingsQuery.error)}
             </p>
           )}
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-        {showPolicy && (
+        {showPolicy && serverPolicy && (
           <div className="w-64">
             <Select
               size="sm"
-              value={policy ?? serverPolicy ?? 'admins_and_leads'}
-              disabled={updateSettings.isPending || settingsQuery.isPending}
+              value={policy ?? serverPolicy}
+              disabled={updateSettings.isPending}
               onValueChange={handleChange}
               options={SPACE_CREATION_POLICY_OPTIONS}
               aria-label="Space creation policy"
