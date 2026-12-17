@@ -66,6 +66,29 @@ fn a_non_string_value_inside_text_becomes_an_embed_node() {
 }
 
 #[test]
+fn an_empty_xml_text_converts_to_one_empty_text_node() {
+    // The node budget counts it (y_stats reads one for an empty run list), while the
+    // projection drops it: an emptied paragraph stays honest but cannot hide texts.
+    let doc = achilles_crdt::new_document();
+    let fragment = doc.get_or_insert_xml_fragment(ROOT);
+    {
+        let mut txn = doc.transact_mut();
+        let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        paragraph.push_back(&mut txn, XmlTextPrelim::new(""));
+    }
+    let txn = doc.transact();
+    let block = block_at(&fragment, 0, &txn).unwrap().unwrap();
+    let YNode::Element { ref children, .. } = block.node else {
+        panic!("the block is an element");
+    };
+    assert_eq!(children, &vec![YNode::Text { runs: Vec::new() }]);
+    assert_eq!(
+        achilles_doc_codec::y_stats(std::slice::from_ref(&block.node)).nodes,
+        2
+    );
+}
+
+#[test]
 fn formatted_chunks_keep_each_format_key_and_value() {
     let doc = achilles_crdt::new_document();
     let fragment = doc.get_or_insert_xml_fragment(ROOT);

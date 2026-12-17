@@ -248,6 +248,12 @@ fn convert_text(
     if !runs.is_empty() {
         nodes.push(YNode::Text { runs });
     }
+    if nodes.is_empty() {
+        // An empty XmlText is still one node: dropping it would let a leaf hold
+        // invisible text and let empties bypass the node budget. Inside a textblock
+        // it projects to nothing, so a paragraph emptied by deletion stays honest.
+        nodes.push(YNode::Text { runs: Vec::new() });
+    }
     Ok(nodes)
 }
 
