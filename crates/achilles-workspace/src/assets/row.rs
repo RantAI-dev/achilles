@@ -193,6 +193,29 @@ impl WorkspaceService {
         Ok(ObjectRef::new(ObjectType::new("asset")?, asset_id)?)
     }
 
+    /// The question both asset checks ask, built once so they can never differ in shape.
+    fn asset_check(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        relation_name: &str,
+    ) -> Result<
+        (
+            achilles_perm::OrgId,
+            achilles_perm::Subject,
+            Relation,
+            ObjectRef,
+        ),
+        WorkspaceError,
+    > {
+        Ok((
+            caller.org()?,
+            caller.subject()?,
+            Relation::new(relation_name)?,
+            self.asset_object(asset_id)?,
+        ))
+    }
+
     /// Whether `caller` holds `relation_name` on one asset, through committed tuples.
     pub(crate) async fn check_asset(
         &self,
@@ -200,11 +223,25 @@ impl WorkspaceService {
         asset_id: Uuid,
         relation_name: &str,
     ) -> Result<bool, WorkspaceError> {
-        let relation = Relation::new(relation_name)?;
-        let object = self.asset_object(asset_id)?;
+        let (org, subject, relation, object) = self.asset_check(caller, asset_id, relation_name)?;
+        Ok(self.perm.check(org, &subject, &relation, &object).await?)
+    }
+
+    /// Whether `caller` holds `relation_name` on one asset, asked on the caller's own
+    /// transaction connection: choose this inside a transaction that already holds a pool
+    /// connection, so the check never waits for a second one, and so it sees tuples as
+    /// committed by the time this transaction holds its locks.
+    pub(crate) async fn check_asset_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let (org, subject, relation, object) = self.asset_check(caller, asset_id, relation_name)?;
         Ok(self
             .perm
-            .check(caller.org()?, &caller.subject()?, &relation, &object)
+            .check_on(conn, org, &subject, &relation, &object)
             .await?)
     }
 }
