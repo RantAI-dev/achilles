@@ -8,6 +8,7 @@ mod compact;
 mod config;
 mod error;
 mod extract;
+mod handler;
 mod hooks;
 mod lock_order;
 mod policy;
@@ -23,6 +24,10 @@ pub use compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan,
 pub use config::{CompactionPolicy, CrdtConfig};
 pub use error::CrdtError;
 pub use extract::{CompactionExtractor, ExtractError, ExtractedContent};
+pub use handler::{
+    ApplyError, BlobCheckError, BoxFuture, ChangeRecorder, ChangedPath, Changes, CrdtAssetHandler,
+    HandlerLimits, HandlerViolation, PathSeg, RootKind,
+};
 pub use hooks::{CrdtPurgeHook, CrdtQuotaContributor};
 pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
