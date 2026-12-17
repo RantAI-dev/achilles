@@ -2,9 +2,9 @@
 //! the type stored in S3 at upload, while [`response_content_type`] and [`clamp_disposition`]
 //! decide what a presigned download may claim and whether it may render inline.
 //!
-//! The stored type is the declared type only when it is one of the eleven storage types;
+//! The stored type is the declared type only when it is one of the thirteen storage types;
 //! anything else (HTML, SVG, ZIP, ...) is stored as [`OCTET_STREAM`]. A download may claim a
-//! preview type only when the sniffed type proves it, and may render inline only for the nine
+//! preview type only when the sniffed type proves it, and may render inline only for the eleven
 //! inline-safe types, never PDF.
 
 use crate::validation::ContentDisposition;
@@ -12,8 +12,9 @@ use crate::validation::ContentDisposition;
 /// Media type stored and served whenever no allowlisted type applies.
 pub const OCTET_STREAM: &str = "application/octet-stream";
 
-/// The eleven types stored under their declared name at upload.
-pub const STORAGE_ALLOWLIST: [&str; 11] = [
+/// The thirteen types stored under their declared name at upload. `audio/mp4` and `audio/webm`
+/// are voice recordings; the sniff narrows a container to them only when it holds audio alone.
+pub const STORAGE_ALLOWLIST: [&str; 13] = [
     "image/jpeg",
     "image/png",
     "image/webp",
@@ -21,14 +22,16 @@ pub const STORAGE_ALLOWLIST: [&str; 11] = [
     "application/pdf",
     "video/mp4",
     "video/webm",
+    "audio/mp4",
+    "audio/webm",
     "audio/mpeg",
     "audio/ogg",
     "audio/wav",
     "text/plain",
 ];
 
-/// The ten types a download may claim: the storage list minus `text/plain`.
-pub const PREVIEW_ALLOWLIST: [&str; 10] = [
+/// The twelve types a download may claim: the storage list minus `text/plain`.
+pub const PREVIEW_ALLOWLIST: [&str; 12] = [
     "image/jpeg",
     "image/png",
     "image/webp",
@@ -36,19 +39,23 @@ pub const PREVIEW_ALLOWLIST: [&str; 10] = [
     "application/pdf",
     "video/mp4",
     "video/webm",
+    "audio/mp4",
+    "audio/webm",
     "audio/mpeg",
     "audio/ogg",
     "audio/wav",
 ];
 
-/// The nine types allowed to render inline: the preview list minus `application/pdf`.
-pub const INLINE_SAFE_ALLOWLIST: [&str; 9] = [
+/// The eleven types allowed to render inline: the preview list minus `application/pdf`.
+pub const INLINE_SAFE_ALLOWLIST: [&str; 11] = [
     "image/jpeg",
     "image/png",
     "image/webp",
     "image/gif",
     "video/mp4",
     "video/webm",
+    "audio/mp4",
+    "audio/webm",
     "audio/mpeg",
     "audio/ogg",
     "audio/wav",
@@ -109,7 +116,7 @@ mod tests {
     use crate::validation::ContentDisposition::{Attachment, Inline};
 
     #[test]
-    fn storage_keeps_exactly_the_eleven_types() {
+    fn storage_keeps_exactly_the_thirteen_types() {
         for kept in STORAGE_ALLOWLIST {
             assert_eq!(storage_content_type(kept), kept, "{kept}");
         }
@@ -129,9 +136,9 @@ mod tests {
 
     #[test]
     fn preview_and_inline_lists_are_the_storage_list_narrowed() {
-        assert_eq!(STORAGE_ALLOWLIST.len(), 11);
-        assert_eq!(PREVIEW_ALLOWLIST.len(), 10);
-        assert_eq!(INLINE_SAFE_ALLOWLIST.len(), 9);
+        assert_eq!(STORAGE_ALLOWLIST.len(), 13);
+        assert_eq!(PREVIEW_ALLOWLIST.len(), 12);
+        assert_eq!(INLINE_SAFE_ALLOWLIST.len(), 11);
         assert!(STORAGE_ALLOWLIST.contains(&"text/plain"));
         assert!(!PREVIEW_ALLOWLIST.contains(&"text/plain"));
         assert!(PREVIEW_ALLOWLIST.contains(&"application/pdf"));
@@ -193,7 +200,21 @@ mod tests {
     }
 
     #[test]
-    fn inline_survives_only_for_the_nine_safe_types() {
+    fn voice_recordings_keep_their_audio_type_through_storage_and_serving() {
+        for kind in ["audio/mp4", "audio/webm"] {
+            assert_eq!(storage_content_type(kind), kind);
+            assert_eq!(response_content_type(kind, Some(kind), false), kind);
+            assert_eq!(clamp_disposition(Inline, Some(kind)), Inline);
+        }
+        // A `.webm` sniffed as a video container never signs as the declared audio type.
+        assert_eq!(
+            response_content_type("audio/webm", Some("video/webm"), false),
+            OCTET_STREAM
+        );
+    }
+
+    #[test]
+    fn inline_survives_only_for_the_eleven_safe_types() {
         for kind in INLINE_SAFE_ALLOWLIST {
             assert_eq!(clamp_disposition(Inline, Some(kind)), Inline, "{kind}");
         }

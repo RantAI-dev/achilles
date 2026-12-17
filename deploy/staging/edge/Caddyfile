@@ -85,7 +85,7 @@ https://{$ACHILLES_STAGING_HOST}:8444 {
 	}
 	@s3_ct_ok {
 		method GET HEAD
-		vars_regexp {http.request.uri.query.response-content-type} "^(application/octet-stream|application/pdf|image/jpeg|image/png|image/webp|image/gif|video/mp4|video/webm|audio/mpeg|audio/ogg|audio/wav)$"
+		vars_regexp {http.request.uri.query.response-content-type} "^(application/octet-stream|application/pdf|image/jpeg|image/png|image/webp|image/gif|video/mp4|video/webm|audio/mp4|audio/webm|audio/mpeg|audio/ogg|audio/wav)$"
 		not vars_regexp {http.request.uri.query} "(^|&)response-content-type=[^&]*&.*response-content-type=|(^|&)response-content-type(&|$)"
 	}
 	@s3_read method GET HEAD
