@@ -32,6 +32,8 @@ type AssetResponse = components['schemas']['AssetResponse'];
 const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space'];
 const KINDS = ['file', 'doc', 'sheet', 'slide', 'form', 'base'];
 const CREATE_KINDS = ['doc', 'sheet', 'slide', 'form', 'base'];
+// The kinds the server's CRDT duplicate hook copies; every other kind has no copy hook yet.
+const DUPLICABLE_KINDS = ['doc', 'sheet', 'slide'];
 const SORT_KEYS = ['updatedAt', 'title', 'owner', 'kind', 'space'];
 const DEFAULT_SORT = '-updatedAt';
 const CREATE_KEYS = new Set(['kind', 'spaceId', 'title']);
@@ -53,6 +55,23 @@ function titleError(raw: string): FieldError | null {
   return charLength(title) < 1 || charLength(title) > 255 || hasControlChars(title)
     ? fieldError('/title', 'invalid', 'Use 1 to 255 characters, with no control characters.')
     : null;
+}
+
+/** A fresh live asset record owned by the caller: what create stores, and what a duplicate copies into. */
+function newAsset(ctx: RequestContext, caller: CallerContext, kind: string, title: string, spaceId: string | null): AssetRecord {
+  const now = ctx.store.nowIso();
+  return {
+    id: randomUuid(),
+    orgId: caller.orgId,
+    kind,
+    title,
+    ownerId: caller.userId,
+    spaceId,
+    trashedAt: null,
+    purgeAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 /** The asset the path names, when the caller can view it (trashed or not). */
@@ -156,19 +175,7 @@ export async function handleCreateAsset(ctx: RequestContext): Promise<Response> 
     if (!seen) return errorResponse('not_found', ctx.requestId);
     if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
   }
-  const now = ctx.store.nowIso();
-  const asset: AssetRecord = {
-    id: randomUuid(),
-    orgId: caller.orgId,
-    kind: obj.kind as string,
-    title: trimWhitespace(title),
-    ownerId: caller.userId,
-    spaceId,
-    trashedAt: null,
-    purgeAt: null,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const asset = newAsset(ctx, caller, obj.kind as string, trimWhitespace(title), spaceId);
   ctx.store.workspace.assets.set(asset.id, asset);
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller), 201, ctx.requestId);
@@ -232,8 +239,24 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
   if (!assetAccess(ctx.store, asset, caller).canDuplicate) return errorResponse('permission_denied', ctx.requestId);
-  // No copy hook exists for any kind yet, so the server answers every duplicate with a conflict.
-  return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
+  if (!DUPLICABLE_KINDS.includes(asset.kind)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
+  }
+  let title: string;
+  if (typeof obj.title === 'string') {
+    const problem = titleError(obj.title);
+    if (problem) return invalid(ctx.requestId, [problem]);
+    title = trimWhitespace(obj.title);
+  } else {
+    // Rust's chars().take(255): count code points, as charLength does, never UTF-16 units.
+    title = [...`Copy of ${asset.title}`].slice(0, 255).join('');
+  }
+  const seen = asset.spaceId !== null ? viewedSpace(ctx, caller, asset.spaceId) : null;
+  const spaceId = seen?.rel.editor ? asset.spaceId : null;
+  const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
+  ctx.store.workspace.assets.set(copy.id, copy);
+  ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
+  return jsonResponse(toAssetResponse(ctx.store, copy, caller), 201, ctx.requestId);
 }
 
 export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
