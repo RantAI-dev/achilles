@@ -134,7 +134,8 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
               onClick={() => actions.open(a.id)}
               className="group hover:bg-muted/35 transition-colors duration-150 cursor-pointer"
             >
-              <td className="py-3 pl-4 pr-4">
+              {/* On a phone the name takes what the actions leave and truncates, so they stay on screen. */}
+              <td className="py-3 pl-4 pr-4 w-full max-w-0 sm:w-auto sm:max-w-none">
                 <div className="flex items-center gap-3 min-w-0">
                   <AssetKindIcon kind={a.kind} />
                   <span className="text-sm font-medium text-foreground truncate group-hover:text-primary transition-colors">
