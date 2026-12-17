@@ -323,11 +323,10 @@ export const WorkspaceModule: React.FC = () => {
             loading={openedLoading}
             linkEnd={shareLinkEnd}
             error={openedQuery.error}
-            unsupported={openedQuery.data?.kind === 'file' || linkUnsupported}
-            onBack={() => {
-              clearShareLinkEnd(activeAssetId);
-              setActiveAssetId(null);
-            }}
+            unsupported={
+              (openedQuery.data?.kind === 'file' && !isRefused(openedQuery.error)) || linkUnsupported
+            }
+            onBack={() => setActiveAssetId(null)}
           />
         </div>
       );

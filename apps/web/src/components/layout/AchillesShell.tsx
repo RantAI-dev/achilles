@@ -22,6 +22,7 @@ import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { parseAppRoute } from '../../lib/routing';
 import { ShareLinkOpener } from '../../modules/workspace/ShareLinkOpener';
 import { useShareLinkEnds } from '../../modules/workspace/shareLinkOpened';
+import { useWorkspaceAssetRequest } from '../../modules/workspace/drive/workspaceNav';
 import { useIsPhone } from '../../lib/phone';
 import { PhoneDrawer } from './phone/PhoneDrawer';
 import { PHONE_LIST_MODULES, usePhoneModuleMenu } from './phone/phoneModuleMenu';
@@ -134,7 +135,7 @@ export const AchillesShell: React.FC = () => {
     typeof window !== 'undefined' ? parseAppRoute(window.location.pathname).shareLinkToken : null
   );
 
-  useShareLinkEnds();
+  useShareLinkEnds(activeAssetId);
 
   const canCopilot = canAccess('copilot');
   const canSearch = canAccess('search');
@@ -177,21 +178,24 @@ export const AchillesShell: React.FC = () => {
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
   // The opener lives only while the Workspace module is on screen: leaving it for another module,
   // Docs, a Drive section or Space, a file, or another person drops the token for good, so coming
-  // back never opens the link again. Compared while rendering, like the dialog screen above.
-  const prevNavRef = useRef({ sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, module: effectiveModule, docs: inDocs });
-  const prevNav = prevNavRef.current;
-  const navigatedAway =
-    prevNav.sessionEpoch !== sessionEpoch ||
-    prevNav.userId !== currentUser.id ||
-    prevNav.driveSection !== driveSection ||
-    prevNav.selectedSpaceId !== selectedSpaceId ||
-    prevNav.activeAssetId !== activeAssetId ||
-    (prevNav.module === 'workspace' && effectiveModule !== 'workspace') ||
-    (!prevNav.docs && inDocs);
-  if (shareLinkToken && navigatedAway) {
-    setShareLinkToken(null);
-  }
-  prevNavRef.current = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, module: effectiveModule, docs: inDocs };
+  // back never opens the link again.
+  const requestedAssetId = useWorkspaceAssetRequest();
+  const inWorkspace = effectiveModule === 'workspace';
+  const prevNavRef = useRef({ sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs });
+  useEffect(() => {
+    const prev = prevNavRef.current;
+    prevNavRef.current = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs };
+    const navigatedAway =
+      prev.sessionEpoch !== sessionEpoch ||
+      prev.userId !== currentUser.id ||
+      prev.driveSection !== driveSection ||
+      prev.selectedSpaceId !== selectedSpaceId ||
+      prev.activeAssetId !== activeAssetId ||
+      (prev.inWorkspace && !inWorkspace) ||
+      (!prev.inDocs && inDocs);
+    // A notification asks for a file through the Workspace module, which the opener stands in for.
+    if (navigatedAway || requestedAssetId) setShareLinkToken(null);
+  }, [sessionEpoch, currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, requestedAssetId]);
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
