@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use achilles_crdt::{BlobCheckError, ChangeRecorder, CrdtAssetHandler};
+use achilles_crdt::{BlobCheckError, ChangeRecorder, CrdtAssetHandler, WireUpdate};
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{ClientID, IdSet, ReadTxn, StateVector, Transact, Update};
@@ -42,7 +42,9 @@ struct Applied {
 enum Gate {
     /// The bytes decode as an empty update: acknowledge and store nothing.
     Empty,
-    /// The bytes do not decode, leave a clock gap, or write another user's client id.
+    /// The wire decoder or the handler check refused the bytes, the bytes do not decode for yrs,
+    /// they leave a clock gap, or they write another user's client id. Nothing was applied, so
+    /// the room is not rebuilt.
     Invalid,
     /// The update would take the document past its cap.
     TooBig,
@@ -94,12 +96,14 @@ impl Room {
         let bindings = self.bindings.clone();
         let max_document_bytes = limits.max_document_bytes;
         let handler = Arc::clone(&self.handler);
+        let asset_id = self.asset_id;
         let joined = tokio::task::spawn_blocking(move || {
             let gate = gate(
                 &mut live,
                 handler.as_ref(),
                 &bindings,
                 user,
+                asset_id,
                 &mut sizes,
                 max_document_bytes,
                 &bytes,
@@ -187,18 +191,29 @@ impl Room {
     }
 }
 
-/// Decodes one update and runs every check that reads the document, on the blocking pool. Nothing
-/// is applied unless the update passes: an empty, undecodable, gapped, foreign or oversized update
-/// leaves the document untouched.
+/// Decodes one update and runs every check that reads the document, on the blocking pool. The
+/// wire decoder reads the bytes first, so a shape yrs would walk recursively (a deeply nested
+/// `Any`) or read differently (info bit 4) never reaches yrs; the handler then checks the
+/// decoded update against the document before anything is applied. Nothing is applied unless
+/// the update passes: an empty, undecodable, gapped, foreign or oversized update leaves the
+/// document untouched.
 fn gate(
     live: &mut Live,
     handler: &dyn CrdtAssetHandler,
     bindings: &HashMap<ClientID, Uuid>,
     user: Uuid,
+    asset_id: Uuid,
     sizes: &mut Sizes,
     max_document_bytes: usize,
     bytes: &[u8],
 ) -> Gate {
+    let wire = match WireUpdate::decode(bytes) {
+        Ok(wire) => wire,
+        Err(error) => {
+            tracing::warn!(asset_id = %asset_id, reason = %error, "update refused by the wire decoder");
+            return Gate::Invalid;
+        }
+    };
     let Ok(update) = Update::decode_v1(bytes) else {
         return Gate::Invalid;
     };
@@ -223,6 +238,10 @@ fn gate(
         doc::measure(&live.doc)
     }) {
         return Gate::TooBig;
+    }
+    if let Err(violation) = handler.check_update(&live.doc, &wire, &mut *live.state) {
+        tracing::warn!(asset_id = %asset_id, violation = ?violation, "update refused by the handler check");
+        return Gate::Invalid;
     }
     match apply_update(live, handler, update) {
         Ok(applied) => Gate::Applied { applied, fresh },
