@@ -178,6 +178,7 @@
 ^crates/achilles-crdt/tests/wire\.rs$
 ^crates/achilles-crdt/tests/support/encoder\.rs$
 ^crates/achilles-crdt/tests/fixtures/(skip_gen\.ts|skip-[^/]*\.bin)$
+^crates/achilles-collab/tests/
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
