@@ -74,21 +74,27 @@ describe('the opened file follows the server', () => {
     expect(recorded.filter((r) => r.path.endsWith('/star')).map((r) => r.method)).toEqual(['DELETE']);
   });
 
-  it('a comment typed on one file is not on the next one', async () => {
+  it('a comment typed on one file is not on the next one, already read', async () => {
     let open: (id: string) => void = () => {};
     const Probe = () => {
       open = useAchilles().setActiveAssetId;
       return null;
     };
     mountDrive(driveRuntime([]), { extra: <Probe /> });
-    await openLaunchPlan();
-    await userEvent.type(screen.getByPlaceholderText('Add anchored comment...'), 'Only on the launch plan');
+    // The next file is read before, so no loader comes between the two and unmounts the editor.
+    await screen.findByText('Q4 Product Launch Plan');
+    act(() => open(HANDBOOK_ID));
+    await screen.findAllByRole('heading', { level: 1, name: 'Employee handbook' });
+    act(() => open(LAUNCH_PLAN_ID));
+    await screen.findAllByRole('heading', { level: 1, name: 'Q4 Product Launch Plan' });
+    await userEvent.click(screen.getByPlaceholderText('Add anchored comment...'));
+    await userEvent.paste('Only on the launch plan');
     await userEvent.click(screen.getByRole('button', { name: 'Post comment' }));
     expect(screen.getByText('Only on the launch plan')).toBeTruthy();
 
     act(() => open(HANDBOOK_ID));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Employee handbook' })).toBeTruthy();
-    expect(screen.queryByText('Only on the launch plan')).toBeNull();
+    await screen.findAllByRole('heading', { level: 1, name: 'Employee handbook' });
+    expect(document.body.textContent?.includes('Only on the launch plan')).toBe(false);
   });
 });
 
