@@ -52,7 +52,6 @@ function createDomainErrors(fields: SpaceWriteFields): FieldError[] {
     const error = descriptionError(fields.description);
     if (error) errors.push(error);
   }
-  if (fields.visibility === undefined) errors.push(fieldError('/visibility', 'required', 'visibility is required.'));
   if (fields.visibility === 'team' && fields.teamId === undefined) errors.push(fieldError('/teamId', 'required', 'A team Space needs a teamId.'));
   if (fields.visibility !== 'team' && fields.teamId !== undefined) errors.push(fieldError('/teamId', 'invalid', 'Only a team Space names a team.'));
   if (fields.visibility !== 'private' && (fields.memberIds?.length ?? 0) > 0) {
@@ -114,6 +113,10 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
   if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const shape = parseSpaceShape(obj, CREATE_SPACE_KEYS, false);
   if (!shape.ok) return invalid(ctx.requestId, shape.errors);
+  // The server's body parse names a missing visibility before its guest check, so a guest gets this 400 too.
+  if (shape.fields.visibility === undefined) {
+    return invalid(ctx.requestId, [fieldError('/visibility', 'invalid', 'Use company, team or private.')]);
+  }
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
