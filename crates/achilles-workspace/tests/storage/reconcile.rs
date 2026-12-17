@@ -47,7 +47,6 @@ struct Files {
     shared: Uuid,
     trashed: Uuid,
     trashed_thumb: Uuid,
-    reserved: Uuid,
 }
 
 /// Builds the fixture's assets, versions, blobs and reservation. Writes no refs row and no ledger
@@ -73,7 +72,6 @@ async fn files(pool: &PgPool) -> Files {
         shared,
         trashed,
         trashed_thumb,
-        reserved,
     }
 }
 
