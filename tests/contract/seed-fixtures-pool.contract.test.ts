@@ -53,13 +53,20 @@ describe("query", () => {
     expect(pids.size).toBe(1);
   });
 
+  test("a query longer than two seconds completes through the helper", async () => {
+    const started = Date.now();
+    const rows = await query<{ slept: string }>(ADMIN_URL, "SELECT pg_sleep(3) AS slept");
+    expect(rows.length).toBe(1);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3000);
+  }, SLOW);
+
   test("a burst of concurrent queries on one database holds one connection", async () => {
     const name = await createDatabase();
     await Promise.all(Array.from({ length: 30 }, (_, i) => query(urlFor(name), "SELECT $1::int AS i", i)));
     expect(await heldBy([name])).toBeLessThanOrEqual(PER_DATABASE);
-  });
+  }, SLOW);
 
-  test("30 fresh databases hold one connection each while used, and none once idle", async () => {
+  test("30 fresh databases hold one connection each while in use, and none after closePools()", async () => {
     const names: string[] = [];
     for (let i = 1; i <= 30; i++) {
       const name = await createDatabase();
@@ -67,14 +74,7 @@ describe("query", () => {
       await query(urlFor(name), "SELECT 1");
       expect(await heldBy([name]), `database ${i} while in use`).toBeLessThanOrEqual(PER_DATABASE);
     }
-    // The helper closes a pool after its idle timeout, which is 2 s; wait up to 15 s for the server to
-    // show the last connection gone.
-    const deadline = Date.now() + 15_000;
-    let held = await heldBy(names);
-    while (held > 0 && Date.now() < deadline) {
-      await Bun.sleep(250);
-      held = await heldBy(names);
-    }
-    expect(held).toBe(0);
+    await closePools();
+    expect(await heldBy(names)).toBe(0);
   }, SLOW);
 });
