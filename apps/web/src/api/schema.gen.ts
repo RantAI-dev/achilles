@@ -2443,9 +2443,16 @@ export interface components {
         AttachmentResponse: {
             blobId: string;
             contentType: string;
+            /**
+             * Format: int32
+             * @description A voice message's length in milliseconds. Absent unless the sender set it (W4-24).
+             */
+            durationMs?: number | null;
             filename: string;
             /** Format: int64 */
             sizeBytes: number;
+            /** @description One integer from 0 to 255 per waveform bar. Absent unless the sender set it. */
+            waveform?: number[] | null;
         };
         /** @description Wire representation of a blob record. */
         BlobResource: {
@@ -3714,13 +3721,33 @@ export interface components {
             rsvp: string;
             userId: string;
         };
+        /**
+         * @description One attachment of a send (W4-24). `durationMs` and `waveform` are for a voice message, and the
+         *     blob must be audio.
+         */
+        SendAttachmentRequest: {
+            blobId: string;
+            /**
+             * Format: int32
+             * @description The length in milliseconds, an integer from 1 to 86400000.
+             */
+            durationMs?: number | null;
+            /** @description One integer from 0 to 255 per bar: 1 to 256 bars. */
+            waveform?: number[] | null;
+        };
         /** @description Request body for `POST /v1/meetings/{id}/messages`. */
         SendMeetingMessageRequest: {
             body: string;
         };
         /** @description Request body for `POST /v1/conversations/{id}/messages`. */
         SendMessageRequest: {
+            /** @description Up to 10 ready blob ids. Not sent together with `attachments`. */
             attachmentIds?: string[] | null;
+            /**
+             * @description Up to 10 ready blobs, each with optional voice-message media (W4-24). Not sent together with
+             *     `attachmentIds`.
+             */
+            attachments?: components["schemas"]["SendAttachmentRequest"][] | null;
             body: string;
             hasMentionAll?: boolean | null;
             /** @description Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text. */
@@ -9121,7 +9148,7 @@ export interface operations {
                     "application/json": components["schemas"]["MessageResponse"];
                 };
             };
-            /** @description Invalid body, attachmentIds, or Idempotency-Key */
+            /** @description Invalid body, attachments, attachmentIds, or Idempotency-Key */
             400: {
                 headers: {
                     [name: string]: unknown;
