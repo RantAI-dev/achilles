@@ -710,6 +710,22 @@ describeContract("workspace-files", (target) => {
     expect((await orgStorage(org.orgId)).reservedBytes).toBe(before.reservedBytes);
   });
 
+  test("15: a viewer on a trashed Doc gets 403 permission_denied on upload-init (the editor gets asset_trashed)", async () => {
+    const org = await freshOrg(target());
+    const space = await viewSpace(target(), org.owner);
+    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Trashed view doc", spaceId: space.id });
+    await trashAsset(target(), doc.id);
+    const opts = {
+      filename: "embedded.png",
+      contentType: "image/png",
+      bytes: bytesOf("embedded"),
+      assetId: doc.id,
+    };
+
+    await expectErrorEnvelope(await initUpload(target(), org.member, opts), "permission_denied");
+    await expectErrorEnvelope(await initUpload(target(), org.owner, opts), "asset_trashed");
+  });
+
   test("trashed: a thumbnail on a trashed file is 409 asset_trashed", async () => {
     const org = await freshOrg(target());
     const asset = await imageAsset(org.member, "jpeg");
