@@ -167,6 +167,34 @@ describe('palette files from the server', () => {
     expect(screen.getByText('Beta Result')).toBeTruthy();
   });
 
+  it('typing reaches the server once, after it stops, with the whole word', async () => {
+    const { recorded } = mountPalette();
+    expect(await screen.findByText('Product Roadmap')).toBeTruthy();
+    await userEvent.type(input(), 'kick');
+    await tick(400);
+    const asked = workspaceCalls(recorded).flatMap((p) => p.match(/[?&]q=([^&]*)/)?.[1] ?? []);
+    expect(new Set(asked)).toEqual(new Set(['kick']));
+  });
+
+  it('the rows on screen stay while a newer search runs', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mountPalette({
+      intercept: async (path) => {
+        if (path.includes('/v1/workspace/assets') && path.includes('q=zeppelin')) await held;
+        return null;
+      },
+    });
+    expect(await screen.findByText('Product Roadmap')).toBeTruthy();
+    await userEvent.type(input(), 'zeppelin');
+    await tick(400);
+    expect(screen.getByText('Product Roadmap')).toBeTruthy();
+    release();
+    await waitFor(() => expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0));
+  });
+
   it('a failure shows one line in the group and the other groups keep working', async () => {
     mountPalette({
       intercept: (path) => (path.includes('/v1/workspace/assets') ? fail500() : null),

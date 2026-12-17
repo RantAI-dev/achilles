@@ -118,6 +118,8 @@ describe('Home recent files from the server', () => {
   it('shows a file created on the server newest first, under its server title', async () => {
     const setup = demoSetup();
     await setup.renameAsset(ROADMAP_ID, 'Renamed On Server');
+    // The demo stamps updatedAt in milliseconds; a tie would leave the order to the ids.
+    await tick(5);
     await setup.createAsset('doc', 'Fresh Server File');
     renderOnDemo(setup, <HomeFilesCard columns={4} scopeProjectId={null} onOpen={() => {}} onAll={() => {}} />);
     expect(await screen.findByText('Fresh Server File')).toBeTruthy();

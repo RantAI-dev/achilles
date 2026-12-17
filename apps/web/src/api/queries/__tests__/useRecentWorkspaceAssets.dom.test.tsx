@@ -14,29 +14,38 @@ const ENGINEERING_SPACE = '00637132-63b1-519f-89a2-5521e22275b6';
 
 afterEach(() => cleanup());
 
-/** The hook on a fresh demo door; `failEngineering` answers that Space's list with a 500. */
-function renderRecent(query: RecentAssetsQuery, failEngineering = false) {
+/**
+ * The hook on a fresh demo door; `failEngineering` answers that Space's list with a 500, and
+ * `flipStars.on` flips the star of every My Drive row in the answer, a change no other field shows.
+ */
+function renderRecent(
+  query: RecentAssetsQuery,
+  failEngineering = false,
+  flipStars = { on: false }
+) {
   const demo = createDemoRuntime();
-  if (failEngineering) {
-    const base = demo.fetch;
-    const wrapped = (path: string, init?: RequestInit) => {
-      if (path.includes('view=space') && path.includes(ENGINEERING_SPACE)) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              error: { code: 'internal', message: 'Boom.', requestId: 'test-1' },
-            }),
-            { status: 500, headers: { 'content-type': 'application/json' } }
-          )
-        );
-      }
-      return base(path, init);
-    };
-    demo.fetch = Object.assign(wrapped, {
-      reset: base.reset,
-      setActingUser: base.setActingUser,
-    });
-  }
+  const base = demo.fetch;
+  const wrapped = async (path: string, init?: RequestInit) => {
+    if (flipStars.on && path.includes('view=my_drive')) {
+      const page = await (await base(path, init)).json();
+      return Response.json({ ...page, data: page.data.map((a: { isStarred: boolean }) => ({ ...a, isStarred: !a.isStarred })) });
+    }
+    if (failEngineering && path.includes('view=space') && path.includes(ENGINEERING_SPACE)) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: { code: 'internal', message: 'Boom.', requestId: 'test-1' },
+          }),
+          { status: 500, headers: { 'content-type': 'application/json' } }
+        )
+      );
+    }
+    return base(path, init);
+  };
+  demo.fetch = Object.assign(wrapped, {
+    reset: base.reset,
+    setActingUser: base.setActingUser,
+  });
   const runtime = createAppRuntime(
     { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
     demo
@@ -89,6 +98,19 @@ describe('useRecentWorkspaceAssets', () => {
     expect(hook.result.current.assets).toBe(first);
     hook.rerender();
     expect(hook.result.current.assets).toBe(first);
+  });
+
+  it('hands out a new array when a refetch changes any field of a row', async () => {
+    const flipStars = { on: false };
+    const hook = renderRecent({}, false, flipStars);
+    const first = await settledAssets(hook);
+    const row = first.find((a) => a.title === 'Personal Q1 Leadership Scratchpad')!;
+    flipStars.on = true;
+    hook.result.current.refetch();
+    await waitFor(() =>
+      expect(hook.result.current.assets.find((a) => a.id === row.id)?.isStarred).toBe(!row.isStarred)
+    );
+    expect(hook.result.current.assets).not.toBe(first);
   });
 
   it('forwards the search text to every part', async () => {
