@@ -54,6 +54,17 @@ expect "an unknown job name fails it" 1 success '["repo"]' deploy-wasm-repo=succ
 expect "a planned value that is not a list fails it" 1 success 'web' web=success
 expect "an empty plan fails it" 1 success '[]' web=success
 expect "every job green with the repo part alone passes" 0 success '["repo"]' "${all_green[@]}"
+expect "the full six-part plan passes when every job succeeded" 0 success \
+  '["repo","web","rust","contract","deploy","wasm"]' "${all_green[@]}"
+# Each case below would pass if one rule were loosened: its mapping, the plan result, or repo.
+expect "a plan without repo fails it" 1 success '["web"]' web=success deploy-wasm-repo=skipped
+expect "a cancelled plan fails it, even when every job passed" 1 cancelled '["repo","web"]' \
+  web=success deploy-wasm-repo=success
+expect "a skipped contract part fails it, through the contract job" 1 success '["repo","rust","contract"]' \
+  rust=success contract=skipped deploy-wasm-repo=success
+expect "a planned deploy part is checked on deploy-wasm-repo, not web" 0 success '["repo","deploy"]' \
+  web=skipped deploy-wasm-repo=success
+expect "a failed deploy part fails it" 1 success '["repo","deploy"]' deploy-wasm-repo=failure
 
 echo "ci_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]

@@ -43,6 +43,9 @@ bad() { echo "ci-verdict: $*"; fail=1; }
 [ "$plan" = success ] || bad "the plan did not succeed (result: $plan), so no part was checked"
 
 if jq -e 'type == "array" and length > 0 and all(type == "string")' <<<"$planned" >/dev/null 2>&1; then
+  # check.sh --plan always lists repo, so a plan without it is broken, whatever else it lists.
+  jq -e 'index("repo") != null' <<<"$planned" >/dev/null 2>&1 \
+    || bad "the plan does not list repo, which check.sh --plan always lists"
   while IFS= read -r part; do
     if job="$(job_for_part "$part")"; then selected["$job"]=1
     else bad "the plan selected '$part', and no job runs that part"; fi
