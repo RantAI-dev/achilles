@@ -150,6 +150,18 @@ impl Room {
         self.on_checks(Vec::new()).await;
     }
 
+    /// The round task has ended, however it ended. Answers it sent before ending are applied
+    /// here: the channel can already hold them while the actor's `check_rx.recv()` was still
+    /// pending when the select polled it, and taking such a round for lost would leave the
+    /// answers queued to be read as the next round's, shifting every later round by one.
+    /// Only a round that answered nothing is lost.
+    pub(crate) async fn on_round_ended(&mut self) {
+        match self.check_rx.try_recv() {
+            Ok(results) => self.on_checks(results).await,
+            Err(_) => self.on_round_lost().await,
+        }
+    }
+
     /// Applies one round's answers, fires its dones, and starts the merged next round if a
     /// recheck arrived meanwhile.
     pub(crate) async fn on_checks(&mut self, results: Vec<Checked>) {
@@ -272,4 +284,234 @@ async fn join_all(checks: Vec<BoxFuture<'static, Checked>>) -> Vec<Checked> {
     })
     .await;
     slots.into_iter().filter_map(|(_, answer)| answer).collect()
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod tests {
+    use std::any::Any;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use achilles_auth::OrgRole;
+    use achilles_crdt::{
+        BlobCheckError, Changes, CompactOutcome, CompactionExtractor, CrdtAssetHandler, CrdtError,
+        DocState, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+        UpdateAck, WireUpdate,
+    };
+    use tokio::sync::{Semaphore, watch};
+    use yrs::Doc;
+
+    use super::*;
+    use crate::access::DocumentAccess;
+    use crate::checkpoint::Checkpoints;
+    use crate::config::CollabConfig;
+    use crate::manager::Shared;
+    use crate::outbox::Outbox;
+    use crate::room::Sizes;
+    use crate::room::members::{Member, Members};
+    use crate::rooms::{Caps, Rooms};
+    use crate::store::RoomStore;
+    use crate::strikes::Strikes;
+    use crate::transport::DocOutbound;
+
+    /// Never called: `on_round_ended` applies queued answers without touching the store.
+    struct StubStore;
+
+    impl RoomStore for StubStore {
+        fn load_state(
+            &self,
+            _org_id: Uuid,
+            _asset_id: Uuid,
+        ) -> BoxFuture<'_, Result<DocState, CrdtError>> {
+            Box::pin(async { Err(CrdtError::AssetNotFound) })
+        }
+
+        fn append_updates<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _asset_id: Uuid,
+            _expected_generation: i64,
+            _updates: &'a [&'a [u8]],
+        ) -> BoxFuture<'a, Result<UpdateAck, CrdtError>> {
+            Box::pin(async { Err(CrdtError::AssetNotFound) })
+        }
+
+        fn checkpoint(&self, _asset_id: Uuid) -> BoxFuture<'_, Result<CompactOutcome, CrdtError>> {
+            Box::pin(async { Err(CrdtError::AssetNotFound) })
+        }
+    }
+
+    /// Never called: the test queues the round's answers itself.
+    struct StubAccess;
+
+    impl AccessCheck for StubAccess {
+        fn document<'a>(
+            &'a self,
+            _session: &'a SessionContext,
+            _asset_id: Uuid,
+        ) -> BoxFuture<'a, Result<Option<DocumentAccess>, AccessError>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    /// Never called: the room holds no live document in this test.
+    struct StubHandler;
+
+    impl CompactionExtractor for StubHandler {
+        fn kind(&self) -> achilles_core::asset_kind::AssetKind {
+            unimplemented!("the handler is never called")
+        }
+
+        fn extract(&self, _doc: &Doc) -> Result<ExtractedContent, ExtractError> {
+            unimplemented!("the handler is never called")
+        }
+    }
+
+    impl CrdtAssetHandler for StubHandler {
+        fn limits(&self) -> HandlerLimits {
+            unimplemented!("the handler is never called")
+        }
+
+        fn roots(&self) -> &'static [(&'static str, RootKind)] {
+            unimplemented!("the handler is never called")
+        }
+
+        fn room_state(&self, _doc: &Doc) -> Box<dyn Any + Send> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn check_update(
+            &self,
+            _doc: &Doc,
+            _update: &WireUpdate,
+            _state: &mut (dyn Any + Send),
+        ) -> Result<(), HandlerViolation> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn validate_changes(
+            &self,
+            _doc: &Doc,
+            _changes: &Changes,
+            _state: &mut (dyn Any + Send),
+        ) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn check_blobs<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _ids: &'a BTreeSet<Uuid>,
+        ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
+            Box::pin(async move { unimplemented!("the handler is never called") })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_finished_rounds_queued_answers_are_applied_not_taken_for_lost() {
+        let org_id = Uuid::now_v7();
+        let asset_id = Uuid::now_v7();
+        let conn = Uuid::now_v7();
+        let user_id = Uuid::now_v7();
+        let session = SessionContext {
+            session_id: Uuid::now_v7(),
+            user_id,
+            org_id,
+            org_role: OrgRole::Member,
+        };
+        let store: Arc<dyn RoomStore> = Arc::new(StubStore);
+        let shared = Arc::new(Shared {
+            config: CollabConfig::default(),
+            checkpoints: Checkpoints::new(Arc::clone(&store), 1, Duration::from_secs(1)),
+            store,
+            access: Arc::new(StubAccess),
+            handlers: HashMap::new(),
+            rooms: Mutex::new(Rooms::default()),
+            strikes: Mutex::new(Strikes::new(
+                3,
+                Duration::from_secs(60),
+                Duration::from_secs(60),
+            )),
+            loads: Arc::new(Semaphore::new(1)),
+            caps: Caps {
+                max_rooms: 0,
+                byte_cap: 0,
+                org_cap: 0,
+            },
+            access_epoch: std::sync::atomic::AtomicU64::new(0),
+        });
+        let outbox = Outbox::new(1024);
+        let (check_tx, check_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (done_tx, mut done_rx) = oneshot::channel();
+        let mut room = Room {
+            shared,
+            asset_id,
+            org_id,
+            room_id: 1,
+            handler: Arc::new(StubHandler),
+            live: None,
+            generation: 1,
+            last_seq: 0,
+            members: Members::default(),
+            bindings: HashMap::new(),
+            verified_blobs: BTreeSet::new(),
+            sizes: Sizes::default(),
+            consecutive_failures: 0,
+            grace_due: None,
+            check_tx: check_tx.clone(),
+            check_rx,
+            check_handle: None,
+            round_dones: vec![done_tx],
+            pending_recheck: None,
+        };
+        let (_, session_rx) = watch::channel(session);
+        room.members.insert(
+            conn,
+            Member {
+                conn,
+                user_id,
+                role: DocRole::Editor,
+                display_name: "Ada".to_owned(),
+                session: session_rx,
+                outbox: Arc::clone(&outbox),
+                joined_seq: 0,
+                awareness: None,
+                awareness_seq: 0,
+                awareness_pending: false,
+                ever_aware: false,
+            },
+        );
+        // The round task answers (the member is revoked) and ends before the actor looks.
+        room.check_handle = Some(tokio::spawn(async move {
+            let _ = check_tx.send(vec![(conn, Ok(None))]);
+        }));
+        if let Some(handle) = room.check_handle.as_mut() {
+            let _ = handle.await;
+        }
+        room.on_round_ended().await;
+        assert!(
+            room.members.get(&conn).is_none(),
+            "the revoked member was closed out by the finished round's answers"
+        );
+        assert!(
+            matches!(outbox.pop(), Some(DocOutbound::Binary(_))),
+            "its ERROR frame is queued ahead of the close"
+        );
+        assert!(matches!(
+            outbox.pop(),
+            Some(DocOutbound::Close {
+                code: CLOSE_FORBIDDEN,
+                ..
+            })
+        ));
+        done_rx.try_recv().expect("the round's waiter fired");
+        assert!(room.check_handle.is_none(), "the next round can start");
+    }
 }
