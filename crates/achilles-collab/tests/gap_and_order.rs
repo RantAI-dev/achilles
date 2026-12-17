@@ -11,7 +11,8 @@
 mod support;
 
 use achilles_collab::access::DocRole;
-use support::{Client, GENERATION, Harness, Peer};
+use achilles_collab::config::CollabConfig;
+use support::{Client, GENERATION, Harness, Peer, TestHandler};
 
 /// A client that has sent its auth frame and HELLO, and has read its SYNC.
 async fn joined(h: &Harness, session: &achilles_auth::SessionContext) -> Client {
@@ -84,4 +85,64 @@ async fn an_internal_clock_gap_inside_one_update_is_refused_before_applying() {
         loads_before,
         "nothing was applied, so no rebuild"
     );
+}
+
+/// Fix 2: bytes that are not a Yjs update at all still meet the cheap checks first. A viewer's
+/// garbage is a role refusal (4403), not a decode failure (4400).
+#[tokio::test(start_paused = true)]
+async fn undecodable_bytes_from_a_viewer_close_4403_before_any_decode() {
+    let h = Harness::new();
+    let viewer = h.member(DocRole::Viewer, "Vic");
+    let mut client = joined(&h, &viewer).await;
+    client.update(GENERATION, vec![0xFF; 16]);
+    client.expect_close(4403).await;
+    assert_eq!(h.store.append_attempts(), 0);
+}
+
+/// Fix 2: an editor's garbage with a stale generation closes 4409, not 4400.
+#[tokio::test(start_paused = true)]
+async fn undecodable_bytes_with_a_stale_generation_close_4409_before_any_decode() {
+    let h = Harness::new();
+    let editor = h.member(DocRole::Editor, "Ada");
+    let mut client = joined(&h, &editor).await;
+    client.update(999, vec![0xFF; 16]);
+    client.expect_close(4409).await;
+    assert_eq!(h.store.append_attempts(), 0);
+}
+
+/// Fix 2: garbage longer than the update cap closes 1009, not 4400.
+#[tokio::test(start_paused = true)]
+async fn oversized_undecodable_bytes_close_1009_before_any_decode() {
+    let handler = TestHandler::with_limits(1000, 8_388_608);
+    let h = Harness::with_parts(CollabConfig::default(), handler);
+    let editor = h.member(DocRole::Editor, "Ada");
+    let mut client = joined(&h, &editor).await;
+    client.update(GENERATION, vec![0xFF; 1001]);
+    client.expect_close(1009).await;
+    assert_eq!(h.store.append_attempts(), 0);
+}
+
+/// Fix 2: the canonical empty update is acknowledged before every other check, generation
+/// included.
+#[tokio::test(start_paused = true)]
+async fn the_empty_update_is_acked_even_with_a_stale_generation() {
+    let h = Harness::new();
+    let viewer = h.member(DocRole::Viewer, "Vic");
+    let mut client = joined(&h, &viewer).await;
+    client.update(999, vec![0x00, 0x00]);
+    assert_eq!(client.expect_ack().await, 0);
+    assert_eq!(h.store.append_attempts(), 0);
+}
+
+/// Fix 2: an update whose bytes are not the canonical empty encoding but which decodes as empty
+/// is still acknowledged and stores nothing.
+#[tokio::test(start_paused = true)]
+async fn a_decoded_empty_update_is_acked_and_stores_nothing() {
+    let h = Harness::new();
+    let editor = h.member(DocRole::Editor, "Ada");
+    let mut client = joined(&h, &editor).await;
+    // Zero clients and zero deletes, with the zero client count in long varuint form.
+    client.update(GENERATION, vec![0x80, 0x00, 0x00]);
+    assert_eq!(client.expect_ack().await, 0);
+    assert_eq!(h.store.append_attempts(), 0);
 }
