@@ -14468,7 +14468,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Blob storage is not configured */
+            /** @description Blob storage is not configured, or too many thumbnail uploads are running */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */
