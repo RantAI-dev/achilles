@@ -33,7 +33,7 @@ import { useTaskPageOpen } from '../../modules/tasks/taskPageState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
 import { TopBar } from './TopBar';
-import { TOASTER_PLACEMENT } from './toasterPlacement';
+import { toasterPlacement } from './toasterPlacement';
 import { useNotificationActors } from './useNotificationActors';
 import { useOpenNotification } from './useOpenNotification';
 import { useShellModules } from './useShellModules';
@@ -238,7 +238,7 @@ export const AchillesShell: React.FC = () => {
             {canAgents && <AgentDialog />}
             {canDlp && <WatermarkOverlay />}
             <Toaster
-              {...TOASTER_PLACEMENT}
+              {...toasterPlacement(isPhone)}
               theme={darkMode ? 'dark' : 'light'}
               closeButton
               visibleToasts={3}
