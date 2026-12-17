@@ -19,6 +19,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
+use tracing::Instrument;
 use uuid::Uuid;
 
 use super::{
@@ -356,21 +357,39 @@ pub(crate) async fn set_asset_thumbnail(
     };
     let thumbnail_id = Uuid::now_v7();
     let bc = blob_caller(&org_caller);
-    let stored = retry_after_prune(
-        state.pool(),
-        ws_caller.org_id,
-        "workspace.thumbnail.upload",
-        || blobs.create_ready_with_quota(&bc, thumbnail_id, filename, &declared, bytes.clone()),
-    )
-    .await;
-    if let Err(err) = stored {
-        return ApiError::from(err).into_response();
-    }
-    match service
-        .commit_thumbnail(&ws_caller, asset_id, prep.version_id, thumbnail_id)
-        .await
-    {
-        Ok(asset) => (StatusCode::OK, Json(AssetResponse::from(asset))).into_response(),
-        Err(err) => ApiError::from(err).into_response(),
+    let pool = state.pool().clone();
+    let org_id = ws_caller.org_id;
+    let version_id = prep.version_id;
+    // The store and the commit run in one spawned task, under the request span: a client
+    // that disconnects drops this handler, and without the spawn the object written to S3
+    // between the store and the commit would stay for ever with no row and no reservation.
+    // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
+    // detaches the task, which still commits or compensates.
+    let span = tracing::Span::current();
+    let task = tokio::spawn(
+        async move {
+            let stored = retry_after_prune(&pool, org_id, "workspace.thumbnail.upload", || {
+                blobs.create_ready_with_quota(&bc, thumbnail_id, filename, &declared, bytes.clone())
+            })
+            .await;
+            match stored {
+                Err(err) => Err(ApiError::from(err)),
+                Ok(_) => service
+                    .commit_thumbnail(&ws_caller, asset_id, version_id, thumbnail_id)
+                    .await
+                    .map_err(ApiError::from),
+            }
+        }
+        .instrument(span),
+    );
+    match task.await {
+        Ok(Ok(asset)) => (StatusCode::OK, Json(AssetResponse::from(asset))).into_response(),
+        Ok(Err(err)) => err.into_response(),
+        Err(err) => {
+            tracing::error!(error = %err, "thumbnail upload task failed");
+            ApiError::new(ErrorCode::Internal)
+                .with_cause("the thumbnail upload task failed")
+                .into_response()
+        }
     }
 }
