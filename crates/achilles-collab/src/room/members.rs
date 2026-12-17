@@ -109,9 +109,9 @@ pub(crate) fn encoded(frame: &ServerFrame) -> Arc<[u8]> {
     encode_server_frame(frame).into()
 }
 
-/// Above this estimated document size a join SYNC is encoded on the blocking pool instead of
-/// the room actor.
-const SYNC_BLOCKING_THRESHOLD: usize = 256 * 1024;
+/// Above this estimated document size a join SYNC (and a rebuild diff) is encoded on the
+/// blocking pool instead of the room actor.
+pub(crate) const SYNC_BLOCKING_THRESHOLD: usize = 256 * 1024;
 
 impl Room {
     /// Admits a socket. Its SYNC is queued first, then the awareness of the members already there,
