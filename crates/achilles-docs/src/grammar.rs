@@ -31,7 +31,7 @@ enum Slot {
     ElementChild { parent: Arc<str> },
     Text,
     CodeBlockText,
-    Attribute,
+    Attribute { element: Arc<str>, key: Arc<str> },
     Gone { parent: Option<Arc<str>> },
 }
 
@@ -110,11 +110,13 @@ impl Grammar<'_> {
             }),
             ExactPlace::Child { parent, key, .. } => {
                 let parent = *parent;
-                let keyed = key.is_some();
                 let kind = self.parent_kind(parent);
-                if keyed {
+                if let Some(key_name) = key {
                     return match kind {
-                        Some(ParentKind::XmlElement(_)) => Ok(Slot::Attribute),
+                        Some(ParentKind::XmlElement(name)) => Ok(Slot::Attribute {
+                            element: name,
+                            key: key_name.clone(),
+                        }),
                         _ => Err(HandlerViolation::Structural),
                     };
                 }
@@ -247,19 +249,31 @@ impl Grammar<'_> {
                 }
                 _ => Err(HandlerViolation::Structural),
             },
-            Slot::Attribute => match &item.content {
-                WireContent::Deleted => Ok(()),
-                WireContent::Any(summary) => {
-                    if summary.has_buffer || summary.has_bigint {
-                        return Err(HandlerViolation::Structural);
-                    }
-                    if summary.count > 1 && !self.multi_value_deleted(block) {
-                        return Err(HandlerViolation::Structural);
-                    }
-                    Ok(())
+            Slot::Attribute { element, key } => {
+                // y-prosemirror writes only node.attrs as keys (marks travel as
+                // formats), so a key the schema does not define for this element is
+                // refused here, before its content is considered.
+                let known = schema
+                    .nodes
+                    .get(element.as_ref())
+                    .is_some_and(|spec| spec.attrs.contains_key(key.as_ref()));
+                if !known {
+                    return Err(HandlerViolation::Structural);
                 }
-                _ => Err(HandlerViolation::Structural),
-            },
+                match &item.content {
+                    WireContent::Deleted => Ok(()),
+                    WireContent::Any(summary) => {
+                        if summary.has_buffer || summary.has_bigint {
+                            return Err(HandlerViolation::Structural);
+                        }
+                        if summary.count > 1 && !self.multi_value_deleted(block) {
+                            return Err(HandlerViolation::Structural);
+                        }
+                        Ok(())
+                    }
+                    _ => Err(HandlerViolation::Structural),
+                }
+            }
             Slot::Gone { parent } => match &item.content {
                 WireContent::Type(WireTypeRef::XmlElement(name))
                     if element_name_ok(schema, name) =>
