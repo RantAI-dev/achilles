@@ -219,13 +219,14 @@ pub enum WireTypeRef {
 }
 
 /// What the grammar needs to know about an `Any` content block: how many values it
-/// holds and whether a buffer occurs anywhere inside them. The values themselves are
-/// walked and discarded by the decoder, so a large array of nulls costs its input
-/// bytes, not a stored tree many times their size.
+/// holds and whether a buffer or a `BigInt` occurs anywhere inside them. The values
+/// themselves are walked and discarded by the decoder, so a large array of nulls costs
+/// its input bytes, not a stored tree many times their size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnyValues {
     pub count: u32,
     pub has_buffer: bool,
+    pub has_bigint: bool,
 }
 
 impl WireUpdate {
@@ -503,10 +504,14 @@ enum AnyFrame {
 }
 
 /// Walks one `Any` value with a stack of remaining counts, discarding every payload
-/// except whether a buffer occurs. The depth limit is checked before a container
-/// frame is pushed, and counts are never pre-allocated: every element read consumes
-/// input bytes, so a huge declared count reaches the end of the input first.
-fn read_any_summary(cursor: &mut Cursor<'_>, has_buffer: &mut bool) -> Result<(), WireError> {
+/// except whether a buffer or a `BigInt` occurs. The depth limit is checked before a
+/// container frame is pushed, and counts are never pre-allocated: every element read
+/// consumes input bytes, so a huge declared count reaches the end of the input first.
+fn read_any_summary(
+    cursor: &mut Cursor<'_>,
+    has_buffer: &mut bool,
+    has_bigint: &mut bool,
+) -> Result<(), WireError> {
     let mut stack: Vec<AnyFrame> = Vec::new();
     loop {
         if let Some(AnyFrame::Map { key_read, .. }) = stack.last_mut()
@@ -529,6 +534,7 @@ fn read_any_summary(cursor: &mut Cursor<'_>, has_buffer: &mut bool) -> Result<()
             }
             122 => {
                 cursor.read_i64_be()?;
+                *has_bigint = true;
             }
             119 => {
                 cursor.skip_string()?;
@@ -634,13 +640,15 @@ fn read_content(cursor: &mut Cursor<'_>, ref_number: u8) -> Result<(WireContent,
             let count = cursor.read_var_u64()?;
             let len = u32::try_from(count).map_err(|_| WireError::LengthOverflow)?;
             let mut has_buffer = false;
+            let mut has_bigint = false;
             for _ in 0..count {
-                read_any_summary(cursor, &mut has_buffer)?;
+                read_any_summary(cursor, &mut has_buffer, &mut has_bigint)?;
             }
             Ok((
                 WireContent::Any(AnyValues {
                     count: len,
                     has_buffer,
+                    has_bigint,
                 }),
                 len,
             ))
