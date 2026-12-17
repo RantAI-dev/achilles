@@ -172,7 +172,7 @@
 ^crates/achilles-crdt/tests/policy\.rs$
 
 # W4-3 acceptance tests: what a document update may hold.
-^crates/achilles-crdt/tests/wire\.rs$
+^crates/achilles-crdt/tests/(handler|places|wire)\.rs$
 ^crates/achilles-crdt/tests/support/encoder\.rs$
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
