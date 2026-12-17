@@ -65,8 +65,9 @@ async fn a_bystander_pushed_out_by_a_leave_gets_1013_and_no_strike() {
 
     // Ada's garbage update closes her 4400; her leave announcement overflows Bob's queue.
     ada_client.update(GENERATION, vec![9, 9, 9]);
-    bob_client.resume();
     ada_client.expect_close(4400).await;
+
+    bob_client.resume();
     h.settle().await;
     bob_client.expect_close(1013).await;
 
