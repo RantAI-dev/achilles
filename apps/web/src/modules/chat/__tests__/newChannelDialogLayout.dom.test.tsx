@@ -11,6 +11,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { NewChannelDialog } from '../NewChannelDialog';
+import { asPhone } from './asPhone';
 
 type Req = { method: string; path: string; body?: unknown };
 
@@ -31,7 +32,7 @@ function makeRuntime(handler: (req: Req) => unknown): RuntimeHandle {
   } as RuntimeHandle;
 }
 
-function mountDialog(handler: (req: Req) => unknown) {
+function mountDialog(handler: (req: Req) => unknown, props: { onOpenChange?: (open: boolean) => void; onBack?: () => void } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
@@ -43,7 +44,7 @@ function mountDialog(handler: (req: Req) => unknown) {
             migrated={['chat', 'contacts']}
           >
             <AchillesProvider dataSource={seedWorkspaceDataSource}>
-              <NewChannelDialog open preselectedUserIds={[]} isGuest={false} onOpenChange={() => {}} />
+              <NewChannelDialog open preselectedUserIds={[]} isGuest={false} onOpenChange={props.onOpenChange ?? (() => {})} onBack={props.onBack} />
             </AchillesProvider>
           </AccessProvider>
         </RuntimeProvider>
@@ -125,5 +126,34 @@ describe('NewChannelDialog submits once', () => {
     });
     await screen.findByRole('button', { name: 'Creating…' });
     expect(creates).toBe(1);
+  });
+});
+
+describe('New group opened from New chat', () => {
+  it('goes back to New chat from the phone header instead of closing', async () => {
+    const restore = asPhone();
+    try {
+      const closes: boolean[] = [];
+      let backs = 0;
+      mountDialog(() => ({ data: [], nextCursor: null }), { onOpenChange: (o) => closes.push(o), onBack: () => (backs += 1) });
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      // The phone header comes first; the desktop footer, hidden on a phone, says the same.
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Back' }))[0]);
+      expect(backs).toBe(1);
+      expect(closes).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps Cancel when it was opened on its own', async () => {
+    const restore = asPhone();
+    try {
+      mountDialog(() => ({ data: [], nextCursor: null }));
+      expect((await screen.findAllByRole('button', { name: 'Cancel' })).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    } finally {
+      restore();
+    }
   });
 });

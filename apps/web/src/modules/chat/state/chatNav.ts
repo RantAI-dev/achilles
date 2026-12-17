@@ -3,7 +3,7 @@ import { registerStoreReset } from '../../../store/resetRegistry';
 import { startLiveRoomSession } from './liveRoomSession';
 
 export type ChatDialogRequest =
-  | { kind: 'group'; preselectedUserIds: string[] }
+  | { kind: 'group'; preselectedUserIds: string[]; fromDm?: boolean }
   | { kind: 'dm' }
   | { kind: 'members' };
 
@@ -95,10 +95,11 @@ export function closeSidePanel(): boolean {
   return true;
 }
 
-export function openGroupDialog(preselectedUserIds: string[] = []): void {
+/** `fromDm`: opened from New chat, so closing it without creating goes back to New chat. */
+export function openGroupDialog(preselectedUserIds: string[] = [], options: { fromDm?: boolean } = {}): void {
   state = {
     ...state,
-    dialog: { kind: 'group', preselectedUserIds: [...preselectedUserIds] },
+    dialog: { kind: 'group', preselectedUserIds: [...preselectedUserIds], ...(options.fromDm ? { fromDm: true } : {}) },
   };
   emit();
 }
