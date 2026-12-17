@@ -26,7 +26,8 @@ pub use access::FakeAccess;
 pub use client::{Client, Next, Synced, WAIT};
 pub use handler::{ROOT, TestHandler};
 pub use harness::{
-    EMPTY_STATE_VECTOR, FakeSessions, GENERATION, Harness, IP, ORIGIN, connect_socket, new_session,
+    EMPTY_STATE_VECTOR, FakeSessions, GENERATION, Harness, IP, ORIGIN, connect_socket,
+    issue_ticket, new_session, open_socket,
 };
 pub use peer::Peer;
 pub use store::{AppendFault, Call, FakeStore};
