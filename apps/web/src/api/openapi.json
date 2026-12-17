@@ -13065,9 +13065,14 @@
         ],
         "requestBody": {
           "content": {
-            "text/plain": {
+            "image/jpeg": {
               "schema": {
-                "type": "string"
+                "$ref": "#/components/schemas/ThumbnailBody"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "$ref": "#/components/schemas/ThumbnailBody"
               }
             }
           },
@@ -20105,6 +20110,11 @@
             "type": "string"
           }
         }
+      },
+      "ThumbnailBody": {
+        "type": "string",
+        "format": "binary",
+        "description": "The raw thumbnail image bytes of `PUT /v1/workspace/assets/{assetId}/thumbnail`, sent\nas `image/webp` or `image/jpeg`. Declared for the OpenAPI document only; the handler\nreads the bytes itself under its own size cap."
       },
       "TransferOwnershipRequest": {
         "type": "object",

@@ -1,4 +1,4 @@
-//! Drive files under `/v1/workspace/*` (W4-2c slice C): Workspace upload-init with a quota
+//! Drive files under `/v1/workspace/*`: Workspace upload-init with a quota
 //! reservation, attach of a ready blob as a file asset, and browser thumbnails. Without
 //! object storage every route answers 503 `unavailable` after the caller is authenticated,
 //! exactly like the `/v1/blobs` routes.
@@ -36,6 +36,7 @@ use crate::org::{OrgCaller, OrgState};
     components(schemas(
         WorkspaceUploadRequest,
         AttachFileRequest,
+        ThumbnailBody,
         CurrentVersionResponse,
         CreateBlobResponse,
         crate::blobs::handlers::BlobResource,
@@ -273,6 +274,14 @@ fn validate_thumbnail(bytes: &[u8], declared: &str) -> Result<(), WorkspaceError
     Ok(())
 }
 
+/// The raw thumbnail image bytes of `PUT /v1/workspace/assets/{assetId}/thumbnail`, sent
+/// as `image/webp` or `image/jpeg`. Declared for the OpenAPI document only; the handler
+/// reads the bytes itself under its own size cap.
+#[derive(utoipa::ToSchema)]
+#[schema(value_type = String, format = Binary)]
+#[allow(dead_code, reason = "declared for the OpenAPI document only")]
+pub(crate) struct ThumbnailBody(Vec<u8>);
+
 /// Sets a browser thumbnail on a Drive file: permission is judged before the body is read,
 /// the body is capped while it is read, and the checked bytes are stored as a ready blob
 /// reserved against the org quota before the commit transaction lands them on the version.
@@ -280,7 +289,10 @@ fn validate_thumbnail(bytes: &[u8], declared: &str) -> Result<(), WorkspaceError
     put,
     path = "/v1/workspace/assets/{assetId}/thumbnail",
     params(("assetId" = String, Path, description = "Asset id")),
-    request_body = String,
+    request_body(content(
+        (ThumbnailBody = "image/webp"),
+        (ThumbnailBody = "image/jpeg"),
+    )),
     responses(
         (status = 200, description = "Thumbnail set", body = AssetResponse),
         (status = 400, description = "Invalid asset id, content type or thumbnail bytes", body = ErrorEnvelope),
