@@ -48,6 +48,14 @@ impl Peer {
             .expect("the update applies cleanly");
     }
 
+    /// Inserts a paragraph holding `text` at index 0. Returns the update of the change.
+    pub fn paragraph_at_start(&self, text: &str) -> Vec<u8> {
+        self.edit(|txn, fragment| {
+            let block = fragment.insert(txn, 0, XmlElementPrelim::empty("paragraph"));
+            block.push_back(txn, XmlTextPrelim::new(text));
+        })
+    }
+
     /// Appends a paragraph holding `text`. Returns the update of the change.
     pub fn paragraph(&self, text: &str) -> Vec<u8> {
         self.edit(|txn, fragment| {
