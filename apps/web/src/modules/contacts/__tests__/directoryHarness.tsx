@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { createRef, useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -8,6 +8,7 @@ import groupFixtures from '../../../demo/fixtures/user-groups.json';
 import userFixtures from '../../../demo/fixtures/users.json';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { ContactsTab } from '../../../store/types';
+import { PhoneTitleBar } from '../../../components/layout/phone/PhoneTitleBar';
 import { CallsContext, idleCallsValue } from '../../calls/callsContext';
 import { useContactsStore } from '../contactsStore';
 import { ContactsModule } from '../ContactsModule';
@@ -95,6 +96,8 @@ export function mountDirectory(opts: {
   sidebar?: boolean;
   /** Offers calls, as the app does when chat, meetings and calls answer from one door. */
   calls?: boolean;
+  /** Renders the phone's floating top buttons, so the Search button at the top can be pressed. */
+  titleBar?: boolean;
 }) {
   const me = {
     ...ME,
@@ -116,6 +119,7 @@ export function mountDirectory(opts: {
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/contacts', search: '' }}>
         <ContactsSetup tab={opts.tab} departmentId={opts.departmentId ?? null} chart={opts.chart ?? false} />
         <CallsContext.Provider value={{ ...idleCallsValue, available: !!opts.calls }}>
+          {opts.titleBar && <PhoneTitleBar module="contacts" drawerOpen={false} onOpenDrawer={() => {}} openerRef={createRef()} />}
           {opts.sidebar && <ContactsSidebarSection />}
           <ContactsModule />
         </CallsContext.Provider>

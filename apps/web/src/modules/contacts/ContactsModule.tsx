@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { Button } from '../../components/ui/button';
 import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
+import { SearchInput } from '../../components/ui/SearchInput';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -18,7 +19,9 @@ import { canViewAgent } from '../../lib/permissions';
 import { AddExternalContact } from './AddExternalContact';
 import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
 import { setContactsPageOpen } from './contactsPageState';
+import { ContactsFab } from './ContactsFab';
 import { ContactsPhoneHeader } from './ContactsPhoneHeader';
+import { CONTACTS_SEARCH_ID, setContactsSearchOpen, useContactsSearchOpen } from './contactsSearchState';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
@@ -47,6 +50,7 @@ export const ContactsModule: React.FC = () => {
   const { profileId, setProfileId, chartOpen, setChartOpen } = useContactsStore();
   const [search, setSearch] = useState('');
   const isPhone = useIsPhone();
+  const searchOpen = useContactsSearchOpen();
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
 
   const { scope, people, loading, failed } = useScopedPeople();
@@ -106,6 +110,16 @@ export const ContactsModule: React.FC = () => {
   // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
   const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
   const listCovered = (isPhone || overlaysList) && !!profile && peopleTab && !showChart;
+  // The Search button at the top opens the field; a profile page would hide it, so the list comes back first.
+  const phoneSearching = isPhone && searchOpen && !showChart;
+  usePhoneBack(phoneSearching, () => setContactsSearchOpen(false));
+  useEffect(() => () => setContactsSearchOpen(false), []);
+  useEffect(() => {
+    if (!isPhone) setContactsSearchOpen(false);
+  }, [isPhone]);
+  useEffect(() => {
+    if (phoneSearching && profileId) closeProfile();
+  }, [phoneSearching, profileId, closeProfile]);
   const title =
     tab === 'agents'
       ? 'AI agents'
@@ -135,6 +149,11 @@ export const ContactsModule: React.FC = () => {
     setActiveModule('chat');
     chatNav.openGroupDialog(preselect);
   };
+
+  const searchLabel = tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people';
+  const canGroupChat = peopleTab && !isGuest && canAccess('chat');
+
+  const fab = !isPhone || phoneSearching ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
 
   const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
@@ -188,48 +207,52 @@ export const ContactsModule: React.FC = () => {
         className="flex min-w-0 flex-1 flex-col"
       >
         {isPhone ? (
-          <ContactsPhoneHeader title={title} count={count}>
-          {!showChart && (
-            <ExpandingSearch
-              value={search}
-              onChange={setSearch}
-              label={tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people'}
-            />
-          )}
-          {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
-            <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
+          phoneSearching ? (
+            <div id={CONTACTS_SEARCH_ID} className="flex h-14 shrink-0 items-center gap-2 px-4">
+              <SearchInput
+                autoFocus
+                className="min-w-0 flex-1"
+                inputClassName="h-12 rounded-full border-transparent bg-muted pl-11 text-base focus:border-transparent focus:ring-0"
+                value={search}
+                onChange={setSearch}
+                placeholder={searchLabel}
+              />
               <button
                 type="button"
-                aria-label="Org chart"
-                aria-pressed={chartOpen}
-                onClick={() => setChartOpen(!chartOpen)}
-                className={cn(
-                  'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                  chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
-                )}
+                onClick={() => {
+                  setSearch('');
+                  setContactsSearchOpen(false);
+                }}
+                className="h-11 shrink-0 cursor-pointer rounded-md px-1 text-[15px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Network className="h-4 w-4" />
+                Cancel
               </button>
-            </Tooltip>
-          )}
-          {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
-          {peopleTab && !isGuest && canAccess('chat') && (
-            <Tooltip content="New group chat" side="bottom">
-              <Button variant="default" size="icon" aria-label="New group chat" onClick={startGroupChat}>
-                <MessageSquarePlus className="h-4 w-4" />
-              </Button>
-            </Tooltip>
-          )}
-          {tab === 'external' && <AddExternalContact />}
-          </ContactsPhoneHeader>
+            </div>
+          ) : (
+            <ContactsPhoneHeader title={title} count={count}>
+              {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
+                <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
+                  <button
+                    type="button"
+                    aria-label="Org chart"
+                    aria-pressed={chartOpen}
+                    onClick={() => setChartOpen(!chartOpen)}
+                    className={cn(
+                      'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                      chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
+                    )}
+                  >
+                    <Network className="h-4 w-4" />
+                  </button>
+                </Tooltip>
+              )}
+              {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
+            </ContactsPhoneHeader>
+          )
         ) : (
           <PageHeader title={title} count={count} className="border-b border-border">
             {!showChart && (
-              <ExpandingSearch
-                value={search}
-                onChange={setSearch}
-                label={tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people'}
-              />
+              <ExpandingSearch value={search} onChange={setSearch} label={searchLabel} />
             )}
             {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
               <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
@@ -248,7 +271,7 @@ export const ContactsModule: React.FC = () => {
               </Tooltip>
             )}
             {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
-            {peopleTab && !isGuest && canAccess('chat') && (
+            {canGroupChat && (
               <Button variant="default" size="md" onClick={startGroupChat}>
                 <MessageSquarePlus className="h-4 w-4" />
                 New group chat
@@ -262,8 +285,18 @@ export const ContactsModule: React.FC = () => {
             Only people who share a channel, project or Space with you.
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">{body}</div>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto scroll-fade-y', fab && 'max-md:pb-16')}>{body}</div>
       </div>
+
+      {/* The page's primary action on a phone, floating over the list as Compose does in Mail. */}
+      {fab === 'group' && (
+        <ContactsFab
+          icon={<MessageSquarePlus aria-hidden="true" className="h-[18px] w-[18px]" />}
+          label="New group chat"
+          onClick={startGroupChat}
+        />
+      )}
+      {fab === 'external' && <AddExternalContact phone />}
 
       {profile && peopleTab && !showChart && <ContactProfilePanel key={profile.id} person={profile} onClose={closeProfile} />}
 

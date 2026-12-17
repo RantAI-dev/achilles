@@ -2,8 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PHONE_QUERY } from '../../../lib/phone';
-import { tick } from '../../../auth/__tests__/fakeServer';
-import { mountDirectory } from './directoryHarness';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render } from '@testing-library/react';
+import { useEffect } from 'react';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { RuntimeProvider } from '../../../api/RuntimeProvider';
+import { scriptedRuntime, tick } from '../../../auth/__tests__/fakeServer';
+import type { WorkspaceDataSource } from '../../../data/dataSource';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import { ContactsModule } from '../ContactsModule';
+import { directoryRoutes, listedPeople, mountDirectory } from './directoryHarness';
 
 const originalMatchMedia = window.matchMedia;
 const noMotion = document.createElement('style');
@@ -85,5 +94,92 @@ describe('Contacts on a phone', () => {
     window.history.back();
     await tick(50);
     expect(screen.queryByRole('dialog') === null).toBe(true);
+  }, 15000);
+
+  it('searches contacts from the Search button at the top, and Cancel closes the field', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
+    await screen.findByRole('button', { name: 'Show list: Everyone' });
+    expect(screen.queryByRole('button', { name: 'Search people' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
+    const field = await screen.findByRole('textbox', { name: 'Search people' });
+    expect(screen.queryByRole('button', { name: 'Show list: Everyone' })).toBeNull();
+    await userEvent.type(field, 'Jordan');
+    expect(listedPeople().every((name) => name.includes('Jordan'))).toBe(true);
+    expect(listedPeople().length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Show list: Everyone' })).toBeTruthy();
+    expect(listedPeople().length).toBeGreaterThan(1);
+  }, 15000);
+
+  it('closes the search field on browser back', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
+    await screen.findByRole('button', { name: 'Show list: Everyone' });
+    fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
+    await screen.findByRole('textbox', { name: 'Search people' });
+    await tick(20);
+    window.history.back();
+    await tick(50);
+    expect(screen.queryByRole('textbox', { name: 'Search people' })).toBeNull();
+  }, 15000);
+
+  it('floats New group chat on lists of people, and keeps it out of the header row', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'] });
+    const fab = await screen.findByRole('button', { name: 'New group chat' });
+    expect(fab.className).toContain('rounded-full');
+    expect(fab.className).toContain('bottom-[calc(var(--phone-tab-clear,18px)-2px)]');
+    expect(fab.textContent).toBe('New group chat');
+    expect(fab.closest('header')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add contact' })).toBeNull();
+  }, 15000);
+
+  it('floats Add contact on External and opens the form as a bottom sheet', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'external' });
+    expect(screen.queryByRole('button', { name: 'New group chat' })).toBeNull();
+    const fab = await screen.findByRole('button', { name: 'Add contact' });
+    expect(fab.className).toContain('rounded-full');
+    fireEvent.click(fab);
+    const sheet = await screen.findByRole('dialog');
+    await tick(50);
+    expect(sheet.getAttribute('aria-modal')).toBe('true');
+    expect(within(sheet).getByLabelText('Email address')).toBeTruthy();
+
+    window.history.back();
+    await tick(50);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }, 15000);
+
+  it('has no floating button on AI agents', async () => {
+    const features = ['contacts', 'contacts.departments', 'chat', 'agents'];
+    const { runtime } = scriptedRuntime({
+      ...directoryRoutes(),
+      'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
+    });
+    const dataSource: WorkspaceDataSource = {
+      id: 'contacts-phone-agents',
+      mode: 'api',
+      loadInitialSnapshot: () => seedWorkspaceDataSource.loadInitialSnapshot(),
+    } as WorkspaceDataSource;
+    function OpenAgents() {
+      const { setContactsTab } = useAchilles();
+      useEffect(() => setContactsTab('agents'), [setContactsTab]);
+      return null;
+    }
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={features} migrated={features}>
+            <AchillesProvider dataSource={dataSource}>
+              <OpenAgents />
+              <ContactsModule />
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    await screen.findByRole('button', { name: 'Show list: AI agents' });
+    expect(screen.queryByRole('button', { name: 'New group chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add contact' })).toBeNull();
   }, 15000);
 });
