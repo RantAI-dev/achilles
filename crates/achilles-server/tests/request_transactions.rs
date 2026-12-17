@@ -31,7 +31,6 @@ const BEGIN_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-db/src/outbox/dispatch.rs", 2, "background outbox dispatcher, including the savepoint inside its transaction"),
     ("achilles-notify/src/consumer.rs", 1, "background notification consumer poll; no request reaches it"),
     ("achilles-contacts/src/bootstrap.rs", 1, "one-time organization bootstrap command; no request reaches it"),
-    ("achilles-blobs/src/service/trusted_write.rs", 1, "trusted server-side writes such as seed-dev room photos; no request reaches it"),
     ("achilles-server/src/seed_dev/apply.rs", 3, "seed-dev command writes; no request reaches it"),
     ("achilles-calendar/src/settings.rs", 1, "seed_with_id only; the seed-dev command calls it, no request reaches it"),
 ];
