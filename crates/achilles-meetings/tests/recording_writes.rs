@@ -3,7 +3,7 @@
 //! Verifies that `meeting_recordings.status` and `meeting_recordings.ended_at` are only
 //! written in `achilles-meetings/src/recordings/transitions.rs`, and that server objects
 //! are registered only from the allowed files (see
-//! `egress_keys_register_only_from_allowed_files`).
+//! `egress_keys_register_only_by_the_recording_hash_worker`).
 
 use std::error::Error;
 use std::fs;
