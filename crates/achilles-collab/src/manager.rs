@@ -137,15 +137,33 @@ impl RoomManager {
     /// Drains the rooms at shutdown: each room is closed and checkpointed, and pending checkpoints
     /// are awaited for at most `shutdown_checkpoint_wait` (plan item 16).
     pub async fn shutdown(&self) {
+        let deadline = Instant::now() + self.shared.config.shutdown_checkpoint_wait;
         self.shared.closing.store(true, Ordering::SeqCst);
-        let senders = lock(&self.shared.rooms).senders(|_, _| true);
-        let limit = self.shared.config.store_timeout;
-        let _ =
-            tokio::time::timeout(limit, ask_all(senders, |done| RoomMsg::Shutdown { done })).await;
-        self.shared
-            .checkpoints
-            .drain(self.shared.config.shutdown_checkpoint_wait)
+        let rooms = lock(&self.shared.rooms).senders_with_dirty();
+        let (dirty, clean): (Vec<_>, Vec<_>) = rooms.into_iter().partition(|(_, _, dirty)| *dirty);
+        let phases: [Vec<(Uuid, UnboundedSender<RoomMsg>)>; 2] = [
+            dirty
+                .into_iter()
+                .map(|(asset_id, tx, _)| (asset_id, tx))
+                .collect(),
+            clean
+                .into_iter()
+                .map(|(asset_id, tx, _)| (asset_id, tx))
+                .collect(),
+        ];
+        // Dirty rooms drain and checkpoint before the others. The whole call ends within one
+        // wait since it started: room drains and checkpoint waits share the same deadline.
+        for senders in phases {
+            if senders.is_empty() {
+                continue;
+            }
+            let _ = tokio::time::timeout_at(
+                deadline,
+                ask_all(senders, |done| RoomMsg::Shutdown { done }),
+            )
             .await;
+            self.shared.checkpoints.drain_until(deadline).await;
+        }
     }
 
     pub(crate) fn config(&self) -> &CollabConfig {
