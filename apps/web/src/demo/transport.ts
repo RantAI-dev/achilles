@@ -109,6 +109,8 @@ import {
 } from './handlers/departments';
 import { CALL_ROUTE_SPECS } from './handlers/callRoutes';
 import { MEETING_ROUTE_SPECS } from './handlers/meetingRoutes';
+import { WORKSPACE_ROUTE_SPECS } from './handlers/workspaceRoutes';
+import { createWorkspaceContractHook } from './workspaceContract';
 import { handleUpdateMemberProfile } from './handlers/profile';
 import {
   handleAddTeamMember,
@@ -172,6 +174,7 @@ const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, method
 const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) =>
   route(pattern, caller, methods)
 );
+const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
   route('/v1/auth/me', false, { GET: handleMe }),
@@ -307,6 +310,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),
   ...MEETING_ROUTES,
   ...CALL_ROUTES,
+  ...WORKSPACE_ROUTES,
   route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
   route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
 ];
@@ -573,6 +577,8 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
     'meetings.recording',
     'notifications',
+    // W4-2w: Spaces, settings and assets, listed as the server lists it.
+    'workspace',
   ],
   browserSession: false,
 });
@@ -586,3 +592,4 @@ export const contractSocket = createContractSocketClass(contractStore);
 export const contractFixtures: ContractFixturesApi = contractStore.contractFixtures();
 
 export const contractRecordings = createRecordingContractHook(contractStore);
+export const contractWorkspace = createWorkspaceContractHook(contractStore);
