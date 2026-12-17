@@ -146,6 +146,26 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
             Ok(())
         })
     }
+
+    fn has_reservation<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        blob_id: Uuid,
+    ) -> BlobBoxFuture<'a, Result<bool, BlobError>> {
+        Box::pin(async move {
+            let reserved: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM workspace_upload_reservations \
+                 WHERE org_id = $1 AND blob_id = $2)",
+            )
+            .bind(org_id)
+            .bind(blob_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(internal)?;
+            Ok(reserved)
+        })
+    }
 }
 
 /// The Postgres `UploadReservationReleaser`: drops the reservations of blobs a compaction pins.

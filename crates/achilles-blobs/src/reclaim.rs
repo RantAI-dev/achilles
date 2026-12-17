@@ -155,6 +155,25 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                 return Ok(());
             }
 
+            // A blob that still has an upload reservation is left alone here: releasing it would
+            // lock the org row and hold that lock across the S3 delete below. This is safe
+            // because prune_expired (run by every 409 retry and by the daily reconciliation)
+            // deletes the expired reservation and schedules a fresh blob.reclaim for an
+            // unattached blob, so the blob is reclaimed then without this job holding the lock.
+            let reserved = self
+                .quota_guard
+                .has_reservation(&mut *conn, org_id, blob_id)
+                .await
+                .map_err(quota_error)?;
+            if reserved {
+                tracing::info!(
+                    %org_id,
+                    %blob_id,
+                    "blob.reclaim deferred: blob still has an upload reservation"
+                );
+                return Ok(());
+            }
+
             // The savepoint opens before the quota release and before the row lock, so a foreign
             // key that still references the blob rolls the release back together with the delete
             // attempt: a kept blob keeps its reservation. The release takes its locks in the
