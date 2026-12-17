@@ -8,13 +8,15 @@
 //! `lock_timeout` applies. Every reclaim goes through `achilles_blobs::schedule_blob_reclaim`
 //! (Decision 10).
 //!
-//! The loop needs no object storage, so the server runs it whether or not S3 is configured.
+//! The loop needs no object storage, so the server runs it whether or not S3 is configured. A
+//! session advisory lock guards one whole pass, so two servers never run one at the same time; the
+//! loser skips its pass.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use achilles_blobs::schedule_blob_reclaim;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -32,6 +34,10 @@ pub const STORAGE_RECONCILE_FIRST_DELAY: Duration = Duration::from_secs(3_600);
 
 /// Organizations read per keyset page by [`run_storage_reconcile_loop`].
 const RECONCILE_PAGE_SIZE: usize = 100;
+
+/// The session advisory lock one whole pass takes, so two servers never walk the organizations
+/// together and wait on each other's locks.
+const STORAGE_RECONCILE_LOCK_NAME: &str = "achilles_storage_reconcile";
 
 /// The counters a pass found stored, and the counters the rows give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,10 +377,17 @@ pub async fn run_storage_reconcile_loop_with_page_size(
         () = tokio::time::sleep(first_delay) => {}
     }
     loop {
+        // Racing the shutdown against the pass lets a mid-pass signal cancel it: cancelling drops
+        // the pass's detached lock connection, closing its TCP session, so PostgreSQL releases the
+        // advisory lock at once instead of waiting for the whole pass.
         tokio::select! {
             biased;
             () = wait_for_shutdown(&mut shutdown) => return,
-            () = reconcile_all_orgs(&pool, page_size) => {}
+            res = run_storage_reconcile_once_with_page_size(&pool, page_size) => {
+                if let Err(err) = res {
+                    tracing::warn!(error = %err, "storage reconcile pass failed");
+                }
+            }
         }
         tokio::select! {
             biased;
@@ -382,6 +395,46 @@ pub async fn run_storage_reconcile_loop_with_page_size(
             () = tokio::time::sleep(interval) => {}
         }
     }
+}
+
+/// Runs one pass over every organization under a session advisory lock, and returns whether the
+/// pass ran. When another server holds the lock the pass is skipped and `false` is returned.
+pub async fn run_storage_reconcile_once(pool: &PgPool) -> Result<bool, WorkspaceError> {
+    run_storage_reconcile_once_with_page_size(pool, RECONCILE_PAGE_SIZE).await
+}
+
+/// [`run_storage_reconcile_once`] with the keyset page size given, so the loop variant can cross a
+/// page boundary with a few organizations in a test.
+async fn run_storage_reconcile_once_with_page_size(
+    pool: &PgPool,
+    page_size: usize,
+) -> Result<bool, WorkspaceError> {
+    // Detach the lock session from the pool so cancelling or dropping this future closes the TCP
+    // connection at once instead of returning a locked session to the pool.
+    let mut lock_conn = pool.acquire().await?.detach();
+    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+        .bind(STORAGE_RECONCILE_LOCK_NAME)
+        .fetch_one(&mut lock_conn)
+        .await?;
+
+    if !acquired {
+        tracing::debug!("storage reconcile skipped: another pass holds the advisory lock");
+        let _ = lock_conn.close().await;
+        return Ok(false);
+    }
+
+    reconcile_all_orgs(pool, page_size).await;
+
+    if let Err(err) = sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
+        .bind(STORAGE_RECONCILE_LOCK_NAME)
+        .execute(&mut lock_conn)
+        .await
+    {
+        tracing::warn!(error = %err, "failed to release storage reconcile advisory lock");
+    }
+    let _ = lock_conn.close().await;
+
+    Ok(true)
 }
 
 /// One pass over every organization, in id order, `page_size` organizations at a time.
