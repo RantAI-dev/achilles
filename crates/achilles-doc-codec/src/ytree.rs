@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::content_expr::{self, allowed_map};
+use crate::content_expr::{self, allowed_map_cached};
 use crate::cv::{Cv, Drop, check_attr, repair_attr};
 use crate::sanitize::{enforce_limits, truncate_textblock};
 use crate::table_map::{map_width, repair_table_pm};
@@ -356,7 +356,7 @@ pub fn validate_y_fragment(root_children: &[YNode]) -> Result<YStats, Violations
             }]));
         }
     };
-    let allowed = allowed_map(schema);
+    let allowed = allowed_map_cached(schema);
     let mut violations: Vec<Violation> = Vec::new();
     let roots: Vec<YFrame<'_>> = root_children
         .iter()
@@ -368,7 +368,7 @@ pub fn validate_y_fragment(root_children: &[YNode]) -> Result<YStats, Violations
             parent: Some("doc".to_string()),
         })
         .collect();
-    let count = run_y_walk(schema, &allowed, roots, &mut violations);
+    let count = run_y_walk(schema, allowed, roots, &mut violations);
     if count > schema.limits.max_nodes_local
         || root_children.len() > schema.limits.max_top_level_block_nodes_local
     {
@@ -399,7 +399,27 @@ pub fn validate_y_element(
             }]));
         }
     };
-    let allowed = allowed_map(schema);
+    validate_y_element_with_allowed(el, parent, depth, allowed_map_cached(schema))
+}
+
+/// Incremental `Local` validation of one Yjs subtree against a caller-built allowed-child
+/// map, for callers that validate many subtrees against one schema: building the map
+/// once per check keeps the cost off every item.
+pub fn validate_y_element_with_allowed(
+    el: &YNode,
+    parent: Option<&str>,
+    depth: usize,
+    allowed: &HashMap<String, BTreeSet<String>>,
+) -> Result<(), Violations> {
+    let schema = match load_schema() {
+        Ok(s) => s,
+        Err(_) => {
+            return Err(Violations(vec![Violation {
+                path: vec![],
+                kind: ViolationKind::UnknownNode,
+            }]));
+        }
+    };
     let mut violations: Vec<Violation> = Vec::new();
     let roots = vec![YFrame {
         node: el,
@@ -407,7 +427,7 @@ pub fn validate_y_element(
         depth,
         parent: parent.map(ToString::to_string),
     }];
-    let count = run_y_walk(schema, &allowed, roots, &mut violations);
+    let count = run_y_walk(schema, allowed, roots, &mut violations);
     if count > schema.limits.max_nodes_local {
         push(&mut violations, vec![], ViolationKind::TooManyNodes);
     }
@@ -661,7 +681,7 @@ fn convert_y(
 /// validated, normalized `PmNode` document.
 pub fn y_to_pm(root_children: &[YNode]) -> Result<(PmNode, Repairs), CodecError> {
     let schema = load_schema()?;
-    let allowed = allowed_map(schema);
+    let allowed = allowed_map_cached(schema);
     let mut repairs = Repairs::default();
     let mut children: Vec<PmNode> = Vec::new();
     for child in root_children {
@@ -670,7 +690,7 @@ pub fn y_to_pm(root_children: &[YNode]) -> Result<(PmNode, Repairs), CodecError>
             1,
             Some("doc"),
             schema,
-            &allowed,
+            allowed,
             &mut repairs,
         ));
     }
@@ -715,7 +735,8 @@ pub fn y_to_pm(root_children: &[YNode]) -> Result<(PmNode, Repairs), CodecError>
     reason = "tests"
 )]
 mod tests {
-    use super::{validate_y_fragment, y_stats, y_to_pm};
+    use super::{validate_y_element, validate_y_fragment, y_stats, y_to_pm};
+    use crate::content_expr::{allowed_map_builds, reset_allowed_map_builds};
     use crate::validate::validate_doc;
     use crate::{ViolationKind, YAny, YNode, YRun};
     use std::collections::BTreeMap;
@@ -726,6 +747,27 @@ mod tests {
             attrs: BTreeMap::new(),
             children,
         }
+    }
+
+    #[test]
+    fn validate_y_element_builds_the_allowed_map_at_most_once() {
+        // The cache serves every call after the first on this thread: rebuilding per
+        // call would read one build per validation here.
+        reset_allowed_map_builds();
+        let node = paragraph(vec![YNode::Text {
+            runs: vec![YRun {
+                text: "x".to_string(),
+                format: BTreeMap::new(),
+            }],
+        }]);
+        for _ in 0..100 {
+            validate_y_element(&node, Some("doc"), 1).expect("valid paragraph");
+        }
+        assert!(
+            allowed_map_builds() <= 1,
+            "builds: {}",
+            allowed_map_builds()
+        );
     }
 
     #[test]
