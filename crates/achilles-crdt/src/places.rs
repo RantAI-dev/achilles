@@ -131,16 +131,22 @@ struct PlaceRun {
 #[derive(Debug, Clone, Default)]
 pub struct PlaceIndex {
     roots: Vec<Arc<str>>,
+    root_ids: HashMap<Arc<str>, u32>,
     keys: Vec<Arc<str>>,
+    key_ids: HashMap<Arc<str>, u32>,
     runs: BTreeMap<u64, Vec<PlaceRun>>,
 }
 
-fn intern_in(list: &mut Vec<Arc<str>>, name: &Arc<str>) -> u32 {
-    if let Some(index) = list.iter().position(|known| arc_eq(known, name)) {
-        return u32::try_from(index).unwrap_or(u32::MAX);
+/// Interns `name` by hash, never by scanning: the index lives for the whole room, so a
+/// scan would make every later distinct name pay for all the ones before it.
+fn intern_in(list: &mut Vec<Arc<str>>, ids: &mut HashMap<Arc<str>, u32>, name: &Arc<str>) -> u32 {
+    if let Some(index) = ids.get(name.as_ref()) {
+        return *index;
     }
+    let index = u32::try_from(list.len()).unwrap_or(u32::MAX);
     list.push(name.clone());
-    u32::try_from(list.len() - 1).unwrap_or(u32::MAX)
+    ids.insert(name.clone(), index);
+    index
 }
 
 impl PlaceIndex {
@@ -187,10 +193,12 @@ impl PlaceIndex {
     pub fn commit(&mut self, staged: StagedPlaces) {
         for range in staged.ranges {
             let place = match range.nominal {
-                NominalPlace::Root(name) => StoredPlace::Root(intern_in(&mut self.roots, &name)),
+                NominalPlace::Root(name) => {
+                    StoredPlace::Root(intern_in(&mut self.roots, &mut self.root_ids, &name))
+                }
                 NominalPlace::Child { parent, key, .. } => StoredPlace::Child {
                     parent,
-                    key: key.map(|name| intern_in(&mut self.keys, &name)),
+                    key: key.map(|name| intern_in(&mut self.keys, &mut self.key_ids, &name)),
                 },
                 NominalPlace::Collected => StoredPlace::Collected,
             };
