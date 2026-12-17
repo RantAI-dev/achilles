@@ -259,6 +259,7 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   const spaceId = seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
   ctx.store.workspace.assets.set(copy.id, copy);
+  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
   return jsonResponse(toAssetResponse(ctx.store, copy, caller), 201, ctx.requestId);
 }
