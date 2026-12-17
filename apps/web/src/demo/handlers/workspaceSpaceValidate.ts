@@ -26,7 +26,8 @@ export type ShapeResult = { ok: true; fields: SpaceWriteFields } | { ok: false; 
 
 /**
  * The shape of a create or PATCH body: unknown fields, wrong types, bad enum values and non-UUID ids are
- * 400s that name the field. On create an explicit null means the field is absent; on PATCH it is refused.
+ * 400s that name the field. On create an explicit null means the field is absent; on PATCH it is refused,
+ * except teamId, where null clears the team.
  */
 export function parseSpaceShape(obj: Record<string, unknown>, allowed: Set<string>, patch: boolean): ShapeResult {
   const errors: FieldError[] = collectUnknownFields(obj, allowed);
@@ -35,7 +36,8 @@ export function parseSpaceShape(obj: Record<string, unknown>, allowed: Set<strin
     if (!(key in obj)) continue;
     const value = obj[key];
     if (value === null) {
-      if (patch) errors.push(fieldError(`/${key}`, 'invalid', 'This field must not be null.'));
+      if (patch && key === 'teamId') fields.teamId = null;
+      else if (patch) errors.push(fieldError(`/${key}`, 'invalid', 'This field must not be null.'));
       continue;
     }
     if (typeof value !== 'string') {
