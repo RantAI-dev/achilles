@@ -790,7 +790,7 @@ async fn pool_exhaustion_answers_503_for_post_auth_service_calls_and_writes_noth
             channel.id,
             SendMessageInput {
                 body: "pool exhausted send".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("pool-svc-msg-1".to_owned()),
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),

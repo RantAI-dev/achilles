@@ -186,7 +186,7 @@ pub(crate) async fn send_message(
 
     let input = SendMessageInput {
         body: req.body,
-        attachments,
+        attachment_ids: attachments,
         idempotency_key,
         thread_root_id,
         mention_user_ids,

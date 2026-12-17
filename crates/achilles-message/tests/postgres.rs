@@ -246,7 +246,7 @@ async fn concurrent_sends_preserve_contiguous_seq_and_outbox_id_order() {
                 cid,
                 SendMessageInput {
                     body: format!("msg {i}"),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some(format!("k-{i}")),
                     thread_root_id: None,
                     ..Default::default()
@@ -310,7 +310,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
             channel.id,
             SendMessageInput {
                 body: "hello".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -328,7 +328,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
             channel.id,
             SendMessageInput {
                 body: "  hello  ".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -346,7 +346,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
             channel.id,
             SendMessageInput {
                 body: "changed".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -364,7 +364,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
             channel.id,
             SendMessageInput {
                 body: "   ".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("bad-msg".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -393,7 +393,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
             channel.id,
             SendMessageInput {
                 body: "hello".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -739,7 +739,7 @@ async fn ext_dm_between_same_two_users_in_different_org_pair_is_separate_and_ten
                 ext2.id,
                 SendMessageInput {
                     body: "cross org".to_owned(),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some("x".to_owned()),
                     thread_root_id: None,
                     ..Default::default()
@@ -769,7 +769,7 @@ async fn ext_dm_between_same_two_users_in_different_org_pair_is_separate_and_ten
                 ext1.id,
                 SendMessageInput {
                     body: "stale org pair".to_owned(),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some("stale".to_owned()),
                     thread_root_id: None,
                     ..Default::default()
@@ -900,7 +900,7 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
             channel_id,
             SendMessageInput {
                 body: "first".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some(msg1_id.to_string()),
                 thread_root_id: None,
                 ..Default::default()
@@ -1145,7 +1145,7 @@ async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_re
             channel.id,
             SendMessageInput {
                 body: "before leave".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("m1".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -1332,7 +1332,7 @@ async fn send_fails_with_not_found_and_rolls_back_when_member_row_is_deleted_mid
             cid,
             SendMessageInput {
                 body: "racing message".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("race-1".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -1393,7 +1393,7 @@ async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
                 dm.id,
                 SendMessageInput {
                     body: format!("msg {i}"),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some(format!("ext-{i}")),
                     thread_root_id: None,
                     ..Default::default()

@@ -84,7 +84,7 @@ fn with_media(
     waveform: Option<Vec<u8>>,
 ) -> SendMessageInput {
     SendMessageInput {
-        attachments: vec![AttachmentInput {
+        attachment_ids: vec![AttachmentInput {
             field: AttachmentField::Object(0),
             blob_id: Some(blob),
             duration_ms,
@@ -390,7 +390,7 @@ async fn attachment_objects_and_the_id_list_replay_under_one_key() {
         .await
         .unwrap();
     let by_id = SendMessageInput {
-        attachments: vec![AttachmentInput {
+        attachment_ids: vec![AttachmentInput {
             field: AttachmentField::Id(0),
             blob_id: Some(blob),
             duration_ms: None,

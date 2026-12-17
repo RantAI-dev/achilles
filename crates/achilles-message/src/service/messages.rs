@@ -176,7 +176,7 @@ impl MessageService {
         let attachments = parse_attachment_ids(&attachment_ids, &mut errors);
         let input = SendMessageInput {
             body,
-            attachments,
+            attachment_ids: attachments,
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
@@ -216,7 +216,7 @@ impl MessageService {
         let attachments = parse_attachment_ids(&attachment_ids, &mut errors);
         let input = SendMessageInput {
             body,
-            attachments,
+            attachment_ids: attachments,
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
@@ -326,7 +326,7 @@ impl MessageService {
         let reply_to_id = parse_reply_to_message_id(reply_to.as_deref(), &mut errors);
         let has_mention_type_error = errors.iter().any(|e| e.field == "/mentionUserIds");
         let client_msg_id = validate_idempotency_key(input.idempotency_key.as_deref(), &mut errors);
-        let has_attachments = !input.attachments.is_empty();
+        let has_attachments = !input.attachment_ids.is_empty();
         let stored_body = validate_message_body(&input.body, has_attachments, &mut errors);
         let thread_root_id = parse_thread_root_id(input.thread_root_id.as_deref(), &mut errors);
         let mention_user_ids = if has_mention_type_error {
@@ -336,7 +336,7 @@ impl MessageService {
         };
 
         let attachments = self
-            .validate_and_load_attachments(caller, &input.attachments, &mut errors)
+            .validate_and_load_attachments(caller, &input.attachment_ids, &mut errors)
             .await?;
 
         if !errors.is_empty() {

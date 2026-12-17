@@ -449,7 +449,8 @@ pub struct SendMessageInput {
     pub body: String,
     /// The attachments in request order, from `attachmentIds` or `attachments`. Parsed by the
     /// caller; an item that failed its own check has `blob_id: None` and an error already reported.
-    pub attachments: Vec<AttachmentInput>,
+    /// The name predates the voice media fields and is kept so the protected tests still build.
+    pub attachment_ids: Vec<AttachmentInput>,
     pub idempotency_key: Option<String>,
     pub thread_root_id: Option<String>,
     pub mention_user_ids: Vec<String>,
