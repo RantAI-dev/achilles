@@ -67,6 +67,19 @@ impl Room {
     fn run_spec(&mut self, update: &UpdateSpec) -> Result<BTreeSet<Uuid>, HandlerViolation> {
         self.run(&update.encode())
     }
+
+    /// `check_update` alone, for assertions that name the stage that refuses.
+    fn check_spec(&mut self, update: &UpdateSpec) -> Result<(), HandlerViolation> {
+        let wire = WireUpdate::decode(&update.encode()).map_err(|_| S)?;
+        self.handler
+            .check_update(&self.doc, &wire, &mut *self.state)
+    }
+}
+
+/// Asserts `check_update` refuses a one-block update from client 43 against `room`.
+fn check_refuses(room: &mut Room, block: RawBlock) {
+    let update = UpdateSpec::one_client(43, 0, vec![block]);
+    assert_eq!(room.check_spec(&update), Err(S));
 }
 
 fn root_element(name: &str) -> RawBlock {
@@ -95,6 +108,13 @@ fn format(client: u64, clock: u32, key: &str, value_json: &str) -> RawBlock {
             value_json: value_json.into(),
         },
     ))
+}
+
+/// A room holding one accepted paragraph from client 42: element 0, XmlText 1, text 2..
+fn room_with_paragraph() -> Room {
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&paragraph(42, "hi")), Ok(BTreeSet::new()));
+    room
 }
 
 /// A paragraph holding one XmlText holding `value`, clocks 0, 1, 2.. for `client`.
@@ -155,6 +175,16 @@ async fn blocker1_format_in_the_root_then_a_script_element_is_refused() {
         ],
     );
     assert_eq!(room.run_spec(&format_by_origin), Err(S));
+    // With the origin in an item already in the document: a script element seated at the
+    // root by its paragraph origin.
+    let mut room = room_with_paragraph();
+    check_refuses(
+        &mut room,
+        RawBlock::item(BlockSpec::inherited(
+            (42, 0),
+            ContentSpec::TypeXmlElement("script".into()),
+        )),
+    );
 }
 
 #[tokio::test]
@@ -181,6 +211,15 @@ async fn blocker2_text_written_into_the_root_is_refused() {
         ],
     );
     assert_eq!(room.run_spec(&by_origin), Err(S));
+    // With the origin in the stored paragraph element, still seated at the root.
+    let mut room = room_with_paragraph();
+    check_refuses(
+        &mut room,
+        RawBlock::item(BlockSpec::inherited(
+            (42, 0),
+            ContentSpec::Text("late".into()),
+        )),
+    );
 }
 
 #[tokio::test]
@@ -222,6 +261,15 @@ async fn blocker3_non_text_kinds_inside_an_xml_text_are_refused() {
         ],
     );
     assert_eq!(room.run_spec(&by_origin), Err(S));
+    // With the origin in the stored text item, seated in the stored XmlText.
+    let mut room = room_with_paragraph();
+    check_refuses(
+        &mut room,
+        RawBlock::item(BlockSpec::inherited(
+            (42, 2),
+            ContentSpec::Any(vec![AnySpec::Int(1)]),
+        )),
+    );
 }
 
 #[tokio::test]
@@ -252,24 +300,32 @@ async fn blocker4_attributes_on_an_xml_text_are_refused() {
         ],
     );
     assert_eq!(room.run_spec(&nested_map), Err(S));
-    // Inherited: a second keyed item whose origin is the first one's clock.
+    // Inherited, on its own: an `Any` whose origin is a plain text item of the XmlText.
+    // Every block before it is valid, so the refusal is this block's alone.
+    let mut room = Room::new();
     let by_origin = UpdateSpec::one_client(
         42,
         0,
         vec![
             root_element("paragraph"),
             xml_text(42, 0),
-            RawBlock::item(
-                BlockSpec::child((42, 1), ContentSpec::Any(vec![AnySpec::Text("en".into())]))
-                    .with_parent_sub("lang"),
-            ),
+            text(42, 1, "ab"),
             RawBlock::item(BlockSpec::inherited(
                 (42, 2),
                 ContentSpec::Any(vec![AnySpec::Text("fr".into())]),
             )),
         ],
     );
-    assert_eq!(room.run_spec(&by_origin), Err(S));
+    assert_eq!(room.check_spec(&by_origin), Err(S));
+    // With the parent in the document: a keyed `Any` on the stored XmlText.
+    let mut room = room_with_paragraph();
+    check_refuses(
+        &mut room,
+        RawBlock::item(
+            BlockSpec::child((42, 1), ContentSpec::Any(vec![AnySpec::Text("en".into())]))
+                .with_parent_sub("lang"),
+        ),
+    );
 }
 
 #[tokio::test]
@@ -322,6 +378,21 @@ async fn blocker5_a_format_with_a_parent_sub_is_refused() {
         )],
     );
     assert_eq!(room.run_spec(&on_root), Err(S));
+    // With the parent in the document: a format keyed on the stored paragraph element.
+    let mut room = room_with_paragraph();
+    check_refuses(
+        &mut room,
+        RawBlock::item(
+            BlockSpec::child(
+                (42, 0),
+                ContentSpec::Format {
+                    key: "bold".into(),
+                    value_json: "{}".into(),
+                },
+            )
+            .with_parent_sub("data"),
+        ),
+    );
 }
 
 #[tokio::test]
@@ -364,6 +435,19 @@ async fn blocker6_trailing_and_malformed_formats_in_a_text_are_refused() {
         ],
     );
     assert_eq!(room.run_spec(&by_origin), Err(S));
+    // With the origin in the stored text item: the same trailing format, seated by the
+    // document's own item instead of one in this update.
+    let mut room = room_with_paragraph();
+    check_refuses(
+        &mut room,
+        RawBlock::item(BlockSpec::inherited(
+            (42, 2),
+            ContentSpec::Format {
+                key: "ychange".into(),
+                value_json: "{}".into(),
+            },
+        )),
+    );
 }
 
 #[tokio::test]
@@ -534,42 +618,44 @@ async fn a_right_origin_under_another_parent_is_refused() {
 }
 
 #[tokio::test]
-async fn a_live_multi_value_attribute_any_is_refused() {
-    let attribute = |deletes: Vec<(u64, Vec<(u32, u32)>)>, origin_item: bool| {
-        let mut blocks = vec![
-            root_element("paragraph"),
-            RawBlock::item(
-                BlockSpec::child(
-                    (42, 0),
-                    ContentSpec::Any(vec![AnySpec::Int(1), AnySpec::Int(2)]),
-                )
-                .with_parent_sub("level"),
-            ),
-        ];
-        if origin_item {
-            blocks.push(RawBlock::item(BlockSpec::inherited(
-                (42, 1),
-                ContentSpec::Text("x".into()),
-            )));
-        }
-        UpdateSpec::one_client(42, 0, blocks).with_deletes(deletes)
+async fn a_live_multi_value_attribute_any_is_refused_by_check_update() {
+    // A heading's `level` with two live values: the codec would accept the surviving
+    // value, so only the grammar rule in `check_update` can refuse this.
+    let attribute = |deletes: Vec<(u64, Vec<(u32, u32)>)>| {
+        UpdateSpec::one_client(
+            42,
+            0,
+            vec![
+                root_element("heading"),
+                RawBlock::item(
+                    BlockSpec::child(
+                        (42, 0),
+                        ContentSpec::Any(vec![AnySpec::Int(2), AnySpec::Int(3)]),
+                    )
+                    .with_parent_sub("level"),
+                ),
+            ],
+        )
+        .with_deletes(deletes)
     };
-    // Alone, live.
     let mut room = Room::new();
-    assert_eq!(room.run_spec(&attribute(Vec::new(), false)), Err(S));
-    // With a second item whose origin is its first value.
-    let mut room = Room::new();
-    assert_eq!(room.run_spec(&attribute(Vec::new(), true)), Err(S));
-    // With only its first value deleted.
+    assert_eq!(room.check_spec(&attribute(Vec::new())), Err(S));
+    // With only its first value deleted, still live.
     let mut room = Room::new();
     assert_eq!(
-        room.run_spec(&attribute(vec![(42, vec![(1, 1)])], false)),
+        room.check_spec(&attribute(vec![(42, vec![(1, 1)])])),
         Err(S)
     );
-    // Wholly deleted in the same update passes, as an honest overwritten attribute does.
+    // Wholly deleted in the same update passes the check and the whole pipeline, as an
+    // honest overwritten attribute (the merged `[2, 3]` a client sends) does.
     let mut room = Room::new();
     assert_eq!(
-        room.run_spec(&attribute(vec![(42, vec![(1, 2)])], false)),
+        room.check_spec(&attribute(vec![(42, vec![(1, 2)])])),
+        Ok(())
+    );
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&attribute(vec![(42, vec![(1, 2)])])),
         Ok(BTreeSet::new())
     );
 }
@@ -683,6 +769,18 @@ async fn marks_in_code_block_and_paragraph_texts() {
     let mut room = Room::new();
     assert_eq!(
         room.run_spec(&para_update(vec![format(42, 1, "nosuchmark", "null")])),
+        Err(S)
+    );
+    // A null in a code block ends a mark and never becomes one: accepted for a known key,
+    // refused for an unknown one, exactly as in a paragraph.
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&code_update(vec![format(42, 1, "bold", "null")])),
+        Ok(BTreeSet::new())
+    );
+    let mut room = Room::new();
+    assert_eq!(
+        room.run_spec(&code_update(vec![format(42, 1, "nosuchmark", "null")])),
         Err(S)
     );
 }
@@ -834,4 +932,38 @@ async fn a_known_non_type_parent_is_collected_at_the_check_and_refused_by_the_ap
         recorder.apply(&room.doc, Update::decode_v1(&bytes).unwrap()),
         Err(ApplyError::Refused)
     );
+}
+
+#[tokio::test]
+async fn a_doc_element_is_refused_by_check_update() {
+    // "doc" is the schema's root node name, never an element name.
+    let mut room = Room::new();
+    assert_eq!(
+        room.check_spec(&UpdateSpec::one_client(42, 0, vec![root_element("doc")])),
+        Err(S)
+    );
+    assert_eq!(
+        room.check_spec(&UpdateSpec::one_client(42, 0, vec![root_element("text")])),
+        Err(S)
+    );
+}
+
+#[tokio::test]
+async fn two_clients_waiting_on_each_other_are_refused_by_check_update() {
+    // 100's first block is a child of 200's second block and vice versa, each second
+    // block a root: check_update refuses on the clock-order cycle.
+    let client = |id: u64, other: u64| ClientSpec {
+        client: id,
+        start_clock: 0,
+        blocks: vec![
+            RawBlock::item(BlockSpec::child((other, 1), ContentSpec::TypeXmlText)),
+            root_element("paragraph"),
+        ],
+    };
+    let update = UpdateSpec {
+        clients: vec![client(100, 200), client(200, 100)],
+        deletes: Vec::new(),
+    };
+    let mut room = Room::new();
+    assert_eq!(room.check_spec(&update), Err(S));
 }

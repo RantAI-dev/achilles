@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Doc, ReadTxn, Text, Transact, Update, XmlElementPrelim, XmlFragment, XmlFragmentRef,
+    Doc, ReadTxn, Text, Transact, Update, XmlElementPrelim, XmlFragment, XmlFragmentRef, XmlOut,
     XmlTextPrelim,
 };
 
@@ -205,5 +205,64 @@ async fn valid_edits_are_accepted_and_flips_never_panic_or_poison() {
             Err(S),
             "seed {seed} true mark value"
         );
+    }
+}
+
+/// Every paragraph text of `doc`, in fragment order: the texts `random_edit` may target,
+/// whichever client created them.
+fn paragraph_texts(doc: &Doc) -> Vec<yrs::XmlTextRef> {
+    let txn = doc.transact();
+    let fragment = txn.get_xml_fragment(ROOT).unwrap();
+    let mut out = Vec::new();
+    for child in fragment.children(&txn) {
+        if let XmlOut::Element(element) = child {
+            for inner in element.children(&txn) {
+                if let XmlOut::Text(text) = inner {
+                    out.push(text);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn two_clients_editing_in_turns_and_exchanging_updates_are_accepted() {
+    let handler = handler();
+    for seed in [1_u64, 7, 42] {
+        let mut rng = Rng(seed);
+        let server = Doc::new();
+        let mut state = build(&server);
+        let editors = [Doc::with_client_id(1001), Doc::with_client_id(2002)];
+        let fragments = [
+            editors[0].get_or_insert_xml_fragment(ROOT),
+            editors[1].get_or_insert_xml_fragment(ROOT),
+        ];
+        for turn in 0..24_usize {
+            let me = turn % 2;
+            let other = 1 - me;
+            let mut texts = paragraph_texts(&editors[me]);
+            let update = random_edit(&mut rng, &editors[me], &fragments[me], &mut texts);
+            assert_eq!(
+                apply_pipeline(&handler, &server, &mut state, &update),
+                Ok(BTreeSet::new()),
+                "seed {seed} turn {turn}"
+            );
+            editors[other]
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap();
+        }
+        let expected = {
+            let txn = editors[0].transact();
+            txn.encode_state_as_update_v1(&yrs::StateVector::default())
+        };
+        for doc in [&editors[1], &server] {
+            let got = {
+                let txn = doc.transact();
+                txn.encode_state_as_update_v1(&yrs::StateVector::default())
+            };
+            assert_eq!(got, expected, "seed {seed} documents converge");
+        }
     }
 }

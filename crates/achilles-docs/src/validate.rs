@@ -29,8 +29,24 @@ const MAX_NODES: usize = 200_000;
 /// brings `state` up to date. Returns the blob ids those blocks reference. A call without
 /// a preceding `check_update` is `Structural`. The staged places commit before the blocks
 /// are converted, so the index matches the applied document even when a codec limit then
-/// refuses it; the room rebuilds the whole state after any violation regardless.
+/// refuses it; the room rebuilds the whole state after any violation regardless. Every
+/// error poisons the state, so a caller that forgets that rebuild is refused at the next
+/// check instead of reading counts the failed validation left half-updated.
 pub(crate) fn validate_changes(
+    doc: &Doc,
+    changes: &Changes,
+    state: &mut (dyn Any + Send),
+) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+    let result = validate_changes_inner(doc, changes, state);
+    if result.is_err()
+        && let Some(state) = state.downcast_mut::<DocsRoomState>()
+    {
+        state.poisoned = true;
+    }
+    result
+}
+
+fn validate_changes_inner(
     doc: &Doc,
     changes: &Changes,
     state: &mut (dyn Any + Send),
