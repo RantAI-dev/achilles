@@ -377,6 +377,9 @@ mod url;
 mod validate;
 mod ytree;
 
+pub use crate::content_expr::allowed_map;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::content_expr::{allowed_map_builds, reset_allowed_map_builds};
 pub use crate::extract::{blob_refs, blob_refs_y, checklist, mentions, plain_text};
 pub use crate::md::export::{pm_to_markdown, pm_to_markdown_with_options};
 pub use crate::md::import::markdown_to_pm;
@@ -384,7 +387,9 @@ pub use crate::sanitize::{sanitize_fragment, sanitize_pm};
 pub use crate::schema::{parse_schema_manifest, schema};
 pub use crate::url::{parse_blob_ref, validate_url};
 pub use crate::validate::{normalize_doc, validate_doc, validate_fragment};
-pub use crate::ytree::{validate_y_element, validate_y_fragment, y_stats, y_to_pm};
+pub use crate::ytree::{
+    validate_y_element, validate_y_element_with_allowed, validate_y_fragment, y_stats, y_to_pm,
+};
 
 /// Parses a ProseMirror JSON payload up to `MAX_IMPORT_BYTES` (512 KiB).
 pub fn parse_pm_json(bytes: &[u8]) -> Result<PmNode, CodecError> {
