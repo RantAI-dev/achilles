@@ -65,18 +65,38 @@ export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, focusField
     }
     frame.focus({ preventScroll: true });
     if (!focusField) return;
-    // The composer can mount a frame or two after the column (the thread's root loads first), and a
-    // closing menu hands focus back to its trigger after this runs, so it is settled over a few frames.
+    // The composer can mount after the column: the thread's root may have to be fetched first. A
+    // closing menu also hands focus back to its trigger after this runs. So the field is settled over a
+    // few frames, and a late mount is caught by the observer (a React `autoFocus` would run before the
+    // opener is noted above and lose the way back).
+    let done = false;
     let tries = 0;
     let raf = 0;
     const toField = () => {
       const field = frame.querySelector<HTMLTextAreaElement>('textarea:not([disabled])');
       const active = document.activeElement;
-      if (field && active !== field && (active === frame || !frame.contains(active))) field.focus({ preventScroll: true });
-      if (++tries < 20) raf = requestAnimationFrame(toField);
+      if (!field || active === field || (active !== frame && frame.contains(active))) return;
+      field.focus({ preventScroll: true });
+      done = true;
     };
     toField();
-    return () => cancelAnimationFrame(raf);
+    const settle = () => {
+      toField();
+      if (++tries < 20) raf = requestAnimationFrame(settle);
+    };
+    raf = requestAnimationFrame(settle);
+    const observer = new MutationObserver(() => {
+      if (done) return;
+      toField();
+      if (done) observer.disconnect();
+    });
+    observer.observe(frame, { childList: true, subtree: true });
+    const giveUp = window.setTimeout(() => observer.disconnect(), 10_000);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      window.clearTimeout(giveUp);
+    };
   }, [open, contentKey, focusField]);
 
   useLayoutEffect(() => {

@@ -13,7 +13,8 @@ import { RoomArchivedProvider } from '../ArchivedRoom';
 import { DetailsPins } from '../DetailsPins';
 import { RoomDock } from '../RoomDock';
 import { RoomSidePanel } from '../RoomSidePanel';
-import { getChatNavSnapshot, setGroupInfoOpen, useChatNav } from '../state/chatNav';
+import { chatNav, getChatNavSnapshot, setGroupInfoOpen, useChatNav } from '../state/chatNav';
+import { PHONE_QUERY } from '../../../lib/phone';
 
 const AT = '2026-12-04T08:30:00.000Z';
 
@@ -84,6 +85,7 @@ const PIN = (id: string, body: string): Message => ({ ...makeMsg(id), body, pinn
 function makeRuntime(): RuntimeHandle {
   const transport: Transport = {
     async request<T>(req: TransportRequest): Promise<T> {
+      if (/\/messages\/root1$/.test(req.path)) return makeMsg('root1', { replyCount: 0 }) as T;
       if (req.path.includes('/pins')) {
         if (pinsFail) throw new Error('offline');
         return { data: [PIN('p1', 'First pin')], nextCursor: null } as T;
@@ -281,3 +283,94 @@ describe('RoomSidePanel details and pins', () => {
   });
 });
 
+describe('RoomSidePanel thread composer focus', () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const runtime = makeRuntime();
+  const conv = makeConv();
+  const self = makeProfile('u-self', 'Self User');
+  const users = new Map<string, UserProfile>([['u-alice', makeProfile('u-alice', 'Alice Chen')]]);
+
+  function Panel({ archived }: { archived: boolean }) {
+    const nav = useChatNav();
+    return (
+      <QueryClientProvider client={queryClient}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+            <TooltipProvider>
+              <RoomArchivedProvider archived={archived}>
+                <RoomSidePanel
+                  conversation={conv}
+                  openThreadRootId={nav.openThreadRootId}
+                  pinsOpen={nav.pinsOpen}
+                  groupInfoOpen={nav.groupInfoOpen}
+                  onAddMembers={() => {}}
+                  members={[]}
+                  usersById={users}
+                  currentUser={self}
+                  isGuest={false}
+                  timeZone="UTC"
+                  onJump={() => {}}
+                  onToggleReaction={() => {}}
+                  onTogglePin={() => {}}
+                />
+              </RoomArchivedProvider>
+            </TooltipProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  const withPhone = async (phone: boolean, run: () => Promise<void>) => {
+    const real = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === PHONE_QUERY ? phone : query.includes('min-width') ? !phone : false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      await run();
+    } finally {
+      window.matchMedia = real;
+      act(() => chatNav.setOpenThread(null));
+    }
+  };
+
+  const settle = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+
+  it('puts the cursor in the thread composer on a desktop', async () => {
+    queryClient.clear();
+    await withPhone(false, async () => {
+      render(<Panel archived={false} />);
+      act(() => chatNav.setOpenThread('root1'));
+      const field = await screen.findByRole('textbox', { name: 'Thread reply input' });
+      await waitFor(() => expect(document.activeElement).toBe(field));
+    });
+  });
+
+  it('leaves the cursor out of the thread composer on a phone, where the keyboard would hide the root', async () => {
+    queryClient.clear();
+    await withPhone(true, async () => {
+      render(<Panel archived={false} />);
+      act(() => chatNav.setOpenThread('root1'));
+      const field = await screen.findByRole('textbox', { name: 'Thread reply input' });
+      await settle();
+      expect(document.activeElement === field).toBe(false);
+    });
+  });
+
+  it('shows no composer to focus in an archived room', async () => {
+    queryClient.clear();
+    await withPhone(false, async () => {
+      render(<Panel archived />);
+      act(() => chatNav.setOpenThread('root1'));
+      await settle();
+      expect(screen.queryByRole('textbox', { name: 'Thread reply input' }) === null).toBe(true);
+      expect(document.activeElement instanceof HTMLTextAreaElement).toBe(false);
+    });
+  });
+});

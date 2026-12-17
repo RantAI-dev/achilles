@@ -1344,7 +1344,7 @@ It is shown only on hover-capable devices.
 
 ### Toasts
 
-On a desktop the app `Toaster` sits top right, level with the 48 px top bar (6 px from the top, 8 px
+On a desktop the app `Toaster` sits top right, level with the 48 px top bar (5 px from the top, 8 px
 from the right). By design it covers the bar's global icons (search, bell, Copilot) for a few seconds
 (`toasterPlacement.ts`); it never covers the room header's or the content's own actions (search, chips,
 New, Share). On a phone (below 48rem, the app's own breakpoint, not sonner's 600 px) toasts sit at the
@@ -1362,7 +1362,11 @@ Laid out like WhatsApp and Telegram (`MessageRunView.tsx`, `MessageBubble.tsx`, 
   The label ("Read by 2 of 5") is the ticks' accessible name and tooltip.
 - The avatar sits under a run's last bubble, which has a small tail pointing at it. The avatar's slot is
   as wide as the composer's + button (40 px, 46 px on a phone), so their centres and the text edges line up.
-- The thread panel keeps its own layout for now.
+- The thread panel draws the root and the replies with the same bubbles as the timeline.
+- Opening a thread on a desktop puts the cursor in the thread composer (`RoomDock`'s `focusField`),
+  as in Slack, also when the root has to be fetched first and the composer mounts late. On a phone the
+  keyboard would hide the root, and an archived room has no composer, so neither takes focus. Escape or
+  closing the panel returns focus to the control that opened it.
 
 ### Details, the dock and the Pins page
 
