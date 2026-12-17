@@ -3,7 +3,7 @@
 //! manager finds it, opens it and drops it. Everything the rooms share lives in `Shared`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use achilles_auth::SessionContext;
@@ -52,6 +52,10 @@ pub(crate) struct Shared {
     pub(crate) caps: Caps,
     /// Set once shutdown starts: no room opens and no join is admitted after it.
     pub(crate) closing: AtomicBool,
+    /// Bumped by every recheck before it looks for members. A socket reads it before its access
+    /// check and carries it in its join; a join under an older epoch is not admitted, so a
+    /// recheck that raced the check is never passed by a stale grant.
+    pub(crate) access_epoch: AtomicU64,
 }
 
 /// Locks a `std` mutex the rooms share. The lock is never held across an await.
@@ -92,6 +96,7 @@ impl RoomManager {
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
             rooms: Mutex::new(Rooms::default()),
             closing: AtomicBool::new(false),
+            access_epoch: AtomicU64::new(0),
             caps,
             config,
             store,
@@ -106,6 +111,8 @@ impl RoomManager {
     /// Runs the revalidation rule of plan item 17 on the matching members now. Returns once every
     /// matching member has been checked and, where it fails, closed.
     pub async fn recheck(&self, scope: RecheckScope) {
+        // Bump first: a join checked before this moment must not be admitted after it.
+        self.shared.access_epoch.fetch_add(1, Ordering::SeqCst);
         let user_id = match scope {
             RecheckScope::AssetUser { user_id, .. } | RecheckScope::OrgUser { user_id, .. } => {
                 Some(user_id)
@@ -143,6 +150,11 @@ impl RoomManager {
 
     pub(crate) fn config(&self) -> &CollabConfig {
         &self.shared.config
+    }
+
+    /// The current access epoch. A socket reads it before its access check.
+    pub(crate) fn access_epoch(&self) -> u64 {
+        self.shared.access_epoch.load(Ordering::SeqCst)
     }
 
     /// The permission check, bounded by the store timeout. `Unavailable` is not a refusal.

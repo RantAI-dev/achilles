@@ -116,6 +116,7 @@ impl Room {
         let Join {
             conn,
             user_id,
+            epoch,
             generation,
             state_vector,
             access,
@@ -123,6 +124,15 @@ impl Room {
             outbox,
             reply,
         } = join;
+        if epoch
+            != self
+                .shared
+                .access_epoch
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let _ = reply.send(JoinReply::StaleEpoch);
+            return;
+        }
         if generation != self.generation {
             let _ = reply.send(JoinReply::Refused(Close::coded(CLOSE_STALE_GENERATION)));
             return;
