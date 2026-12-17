@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAccess } from '../../api/AccessProvider';
 import type { ShareLinkResponse } from '../../api/clients/workspace';
 import { formatMutationError } from '../../api/errors';
@@ -12,6 +12,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../ui/button';
 import { Select } from '../ui/select';
 import { RowRequestStatus } from './memberRowParts';
+import { expiryDateRange, pickedExpiry, presetExpiry } from './shareExpiry';
 import { spacePeopleCandidates } from './spacePeople';
 import {
   clampShareRole,
@@ -21,8 +22,6 @@ import {
   shareRoleOptions,
   type ShareRole,
 } from './shareRoles';
-
-const DAY_MS = 86_400_000;
 
 const STATUS_LABELS: Record<string, string> = {
   live: 'Active',
@@ -48,34 +47,9 @@ function dateLabel(instant: string, withTime = false): string {
   }).format(new Date(instant));
 }
 
-function expiryLabel(expiresAt: string | null | undefined): string {
-  return expiresAt ? `Expires ${dateLabel(expiresAt)}` : 'No expiry';
-}
-
-function presetInstant(days: number): string {
-  return new Date(Date.now() + days * DAY_MS).toISOString();
-}
-
-/** The end of the picked day, so the link still opens on it, within the server's 365 days; or why not. */
-function customInstant(
-  date: string
-): { instant: string } | { error: string } {
-  if (!date) return { error: 'Pick a date for the expiry.' };
-  const picked = new Date(`${date}T23:59:59`);
-  const now = Date.now();
-  if (Number.isNaN(picked.getTime()) || picked.getTime() <= now) {
-    return { error: 'Pick a date in the future.' };
-  }
-  if (date > dateOnly(now + 365 * DAY_MS)) {
-    return { error: 'Pick a date at most 365 days ahead.' };
-  }
-  return { instant: new Date(Math.min(picked.getTime(), now + 365 * DAY_MS - 60_000)).toISOString() };
-}
-
-/** The local calendar day of an instant, as a date field holds it. */
-function dateOnly(instant: number): string {
-  const day = new Date(instant);
-  return new Date(instant - day.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+function expiryLabel({ expiresAt, status }: ShareLinkResponse): string {
+  if (!expiresAt) return 'No expiry';
+  return `${status === 'expired' ? 'Expired' : 'Expires'} ${dateLabel(expiresAt)}`;
 }
 
 interface LinkRowProps {
@@ -95,6 +69,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
   const updateLink = useUpdateShareLink();
   const revokeLink = useRevokeShareLink();
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const revokeButton = useRef<HTMLButtonElement>(null);
   const [expiryPick, setExpiryPick] = useState('');
   const [customDate, setCustomDate] = useState('');
   const [dateError, setDateError] = useState<string | null>(null);
@@ -104,20 +79,20 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
   const pending = updateLink.isPending || revokeLink.isPending;
   const error = dateError ?? updateLink.error ?? revokeLink.error;
 
-  const patch = (body: { role?: ShareRole; expiresAt?: string }) => {
+  const patch = (body: { role?: ShareRole; expiresAt?: string }, onSuccess?: () => void) => {
     revokeLink.reset();
     setDateError(null);
-    updateLink.mutate({ assetId, linkId: link.id, body });
+    updateLink.mutate({ assetId, linkId: link.id, body }, { onSuccess });
   };
 
   const setCustomExpiry = () => {
-    const result = customInstant(customDate);
+    const result = pickedExpiry(customDate);
     if ('error' in result) {
       setDateError(result.error);
       return;
     }
-    patch({ expiresAt: result.instant });
-    setExpiryPick('');
+    // The date field stays until the change is in, so a refused date can be fixed.
+    patch({ expiresAt: result.instant }, () => setExpiryPick(''));
   };
 
   return (
@@ -129,16 +104,12 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
         <span className="text-xs text-muted-foreground">{statusLabel(link.status)}</span>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        {audienceLabel(link.audience, orgName)} · {expiryLabel(link.expiresAt)} · Created by{' '}
+        {audienceLabel(link.audience, orgName)} · {expiryLabel(link)} · Created by{' '}
         {creatorName}, {dateLabel(link.createdAt, true)}
       </p>
       {live && (
         <div className="flex flex-wrap items-center gap-2">
-          {isAboveCeiling(link.role, ceiling) ? (
-            <span className="text-xs text-muted-foreground">
-              {shareRoleLabel(link.role)}
-            </span>
-          ) : (
+          {!isAboveCeiling(link.role, ceiling) && (
             <Select
               value={link.role as ShareRole}
               disabled={pending}
@@ -155,7 +126,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
             onValueChange={(value) => {
               // Back to the placeholder after a pick: the row's text says when the link expires.
               setExpiryPick(value === 'custom' ? value : '');
-              if (value !== 'custom') patch({ expiresAt: presetInstant(Number(value)) });
+              if (value !== 'custom') patch({ expiresAt: presetExpiry(Number(value)) });
             }}
             options={[
               { value: '7', label: '7 days' },
@@ -173,11 +144,10 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               <input
                 type="date"
                 value={customDate}
-                min={dateOnly(Date.now())}
-                max={dateOnly(Date.now() + 365 * DAY_MS)}
+                {...expiryDateRange()}
                 onChange={(e) => setCustomDate(e.target.value)}
                 aria-label={`Expiry date for ${linkName}`}
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-muted-foreground focus:outline-none focus:border-primary"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:border-primary"
               />
               <Button
                 type="button"
@@ -192,6 +162,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
             </>
           )}
           <Button
+            ref={revokeButton}
             type="button"
             variant="ghost"
             size="sm"
@@ -206,7 +177,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
       {live && confirmingRevoke && (
         <div className="space-y-1.5">
           <p className="text-xs text-foreground">
-            Revoke this link? Anyone using it will lose access.
+            Revoke this link? Anyone who has access only through it will lose access.
           </p>
           <div className="flex gap-2">
             <Button
@@ -216,6 +187,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               disabled={pending}
               onClick={() => {
                 updateLink.reset();
+                setDateError(null);
                 revokeLink.mutate({ assetId, linkId: link.id });
               }}
             >
@@ -226,14 +198,17 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               variant="ghost"
               size="sm"
               disabled={pending}
-              onClick={() => setConfirmingRevoke(false)}
+              onClick={() => {
+                setConfirmingRevoke(false);
+                revokeButton.current?.focus();
+              }}
             >
               Cancel
             </Button>
           </div>
         </div>
       )}
-      <RowRequestStatus pending={pending} error={error} />
+      <RowRequestStatus pending={pending} error={error} besideAvatar={false} />
     </div>
   );
 };
@@ -279,20 +254,30 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
   );
   const nameOf = (userId: string) => namesById.get(userId) ?? 'Unknown person';
 
+  // A revoked link takes its buttons with it; focus returns to the heading, as for people.
+  const heading = useRef<HTMLSpanElement>(null);
+  const liveCount = links.filter((link) => link.status === 'live').length;
+  const shownLive = useRef(liveCount);
+  useEffect(() => {
+    const fewer = liveCount < shownLive.current;
+    shownLive.current = liveCount;
+    if (fewer && document.activeElement === document.body) heading.current?.focus();
+  }, [liveCount]);
+
   const create = async () => {
     if (createLink.isPending) return;
     createLink.reset();
     setLocalError(null);
     let expiresAt: string | null = null;
     if (expiryPick === 'custom') {
-      const result = customInstant(customDate);
+      const result = pickedExpiry(customDate);
       if ('error' in result) {
         setLocalError(result.error);
         return;
       }
       expiresAt = result.instant;
     } else if (expiryPick !== 'none') {
-      expiresAt = presetInstant(Number(expiryPick));
+      expiresAt = presetExpiry(Number(expiryPick));
     }
     try {
       const created = await createLink.mutateAsync({
@@ -325,7 +310,9 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
 
   return (
     <section aria-label="Share links" className="space-y-2">
-      <span className="text-xs font-medium text-foreground block">Share links</span>
+      <span ref={heading} tabIndex={-1} className="text-xs font-medium text-foreground block outline-none">
+        Share links
+      </span>
       {links.length === 0 ? (
         <p className="rounded-lg border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
           No share links yet.
@@ -368,7 +355,7 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
               },
             ]}
             aria-label="Who can open a new link"
-            className="min-w-44 shrink-0"
+            className="min-w-44 max-w-full"
           />
           <Select
             value={expiryPick}
@@ -388,11 +375,10 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
             <input
               type="date"
               value={customDate}
-              min={dateOnly(Date.now())}
-              max={dateOnly(Date.now() + 365 * DAY_MS)}
+              {...expiryDateRange()}
               onChange={(e) => setCustomDate(e.target.value)}
               aria-label="Expiry date for new link"
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground focus:outline-none focus:border-primary"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:border-primary"
             />
           )}
           <Button

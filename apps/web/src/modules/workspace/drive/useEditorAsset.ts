@@ -8,7 +8,7 @@ import { isServerAssetId, toEditorAsset, type EditorAsset } from './editorAsset'
 /** An open file. `remote` is false for a file the Drive created in this session (see the hook). */
 export type OpenedFile = EditorAsset & { remote: boolean };
 
-/** What an owner may do with a file. Sharing is off in the open view, so `canShare` is off too. */
+/** What an owner may do with a file of this session. The server does not hold it, so it cannot be shared. */
 const OWNER_RIGHTS = { canEdit: true, canComment: true, canShare: false, canMove: true };
 
 /**

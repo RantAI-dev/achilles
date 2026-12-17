@@ -19,18 +19,20 @@ export const InitialsAvatar: React.FC<{ name: string }> = ({ name }) => (
  * The pending and refusal lines under one member or grant row. Each row owns its requests,
  * so a refusal shows under its own row only and never blocks the others.
  */
-export const RowRequestStatus: React.FC<{ pending: boolean; error: unknown }> = ({
-  pending,
-  error,
-}) => (
+export const RowRequestStatus: React.FC<{
+  pending: boolean;
+  error: unknown;
+  /** The row starts with an avatar, so its lines start where the name does. */
+  besideAvatar?: boolean;
+}> = ({ pending, error, besideAvatar = true }) => (
   <>
     {pending && (
-      <p role="status" className="text-[11px] text-muted-foreground pl-9">
+      <p role="status" className={`text-[11px] text-muted-foreground ${besideAvatar ? 'pl-9' : ''}`}>
         Saving…
       </p>
     )}
     {error != null && (
-      <p role="alert" className="text-xs text-destructive font-medium pl-9">
+      <p role="alert" className={`text-xs text-destructive font-medium ${besideAvatar ? 'pl-9' : ''}`}>
         {typeof error === 'string' ? error : formatMutationError(error)}
       </p>
     )}

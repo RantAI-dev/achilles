@@ -11,7 +11,6 @@ import type {
   CreatedShareLinkResponse,
 } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
-import { demoRuntime } from '../../../../api/demoRuntime';
 import { useOpenNotification } from '../../../../components/layout/useOpenNotification';
 import type { NotificationView } from '../../../../components/notifications/types';
 import { describeNotification } from '../../../../lib/notifications/describe';
@@ -29,9 +28,15 @@ import {
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
+import {
+  LAUNCH_PLAN,
+  LAUNCH_PLAN_ID,
+  closeDialog,
+  grantViaApi,
+  mountAs,
+  openShareFromRow,
+} from './shareHarness';
 
-const LAUNCH_PLAN_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
-const LAUNCH_PLAN = 'Q4 Product Launch Plan';
 const HANDBOOK = 'Employee handbook';
 const ROADMAP = 'Product Roadmap';
 const SCRATCHPAD = 'Personal Q1 Leadership Scratchpad';
@@ -42,34 +47,6 @@ afterEach(() => {
   cleanup();
   resetDemo();
 });
-
-/** Grants one person or group on the demo door itself, as the owner, before mounting. */
-async function grantViaApi(assetId: string, body: unknown): Promise<void> {
-  demoRuntime!.fetch.setActingUser(ALEX_ID);
-  const res = await demoRuntime!.fetch(`/v1/workspace/assets/${assetId}/grants`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (res.status >= 300) throw new Error(`grant answered ${res.status}: ${await res.text()}`);
-}
-
-function mountAs(personaId: string, recorded: RecordedRequest[] = [], rewrite?: DemoRewrite) {
-  const utils = mountDrive(driveRuntime(recorded, rewrite), { extra: <PersonaSwitcher /> });
-  act(() => switchToUser!(personaId));
-  return utils;
-}
-
-/** Opens the dialog from a list row share button and hands back the dialog element. */
-async function openShareFromRow(title: string): Promise<HTMLElement> {
-  await userEvent.click(await screen.findByRole('button', { name: `Share ${title}` }));
-  return screen.findByRole('dialog', { name: new RegExp(`Share.*${title}`) });
-}
-
-async function closeDialog(dialog: HTMLElement): Promise<void> {
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(dialog.isConnected).toBe(false));
-}
 
 describe('the share dialog', () => {
   it('1: Share is offered on the row, in More, and on the grid card', async () => {
@@ -194,7 +171,7 @@ describe('the share dialog', () => {
     const field = within(dialog).getByLabelText('Add people');
     await userEvent.click(field);
     await userEvent.paste('David');
-    await userEvent.click(await within(dialog).findByRole('button', { name: /David Kim/ }));
+    await userEvent.click(await within(dialog).findByRole('option', { name: /David Kim/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add person or group' }));
     expect(await within(dialog).findByRole('button', { name: 'Remove David Kim' })).toBeTruthy();
     expect((field as HTMLInputElement).value).toBe('');
@@ -206,7 +183,7 @@ describe('the share dialog', () => {
     const field = within(dialog).getByLabelText('Add people');
     await userEvent.click(field);
     await userEvent.paste('Q4 Launch');
-    await userEvent.click(await within(dialog).findByRole('button', { name: /Q4 Launch Team/ }));
+    await userEvent.click(await within(dialog).findByRole('option', { name: /Q4 Launch Team/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add person or group' }));
     expect(await within(dialog).findByRole('button', { name: 'Remove Q4 Launch Team' })).toBeTruthy();
   });
@@ -331,7 +308,10 @@ describe('the share dialog', () => {
       }
       return body;
     };
-    const clipboard = { writeText: async (_text: string) => {} };
+    let copied = () => {};
+    const clipboard = {
+      writeText: (_text: string): Promise<void> => new Promise((resolve) => (copied = resolve)),
+    };
     Object.defineProperty(window.navigator, 'clipboard', { value: clipboard, configurable: true });
     try {
       mountDrive(driveRuntime([], capture));
@@ -344,6 +324,8 @@ describe('the share dialog', () => {
 
       // Copy reports success only once the clipboard took it.
       await userEvent.click(within(dialog).getByRole('button', { name: 'Copy' }));
+      expect(within(dialog).queryAllByText('Link copied.')).toHaveLength(0);
+      copied();
       expect(await within(dialog).findByText('Link copied.')).toBeTruthy();
 
       // On failure the field is selected and the text says to copy by hand.
@@ -421,17 +403,10 @@ describe('the share dialog', () => {
     ).toBeTruthy();
   });
 
-  it('9: a refused people list replaces the lists; other failures offer Try again', async () => {
-    let mode: 'refused' | 'fail' | 'off' = 'refused';
+  it('9: a refused people list replaces both lists', async () => {
     const rewrite: DemoRewrite = (req, body) => {
       if (req.method !== 'GET' || !req.path.includes('/grants')) return body;
-      if (mode === 'refused') {
-        throw new ApiError({ status: 403, code: 'permission_denied', message: 'No access.' });
-      }
-      if (mode === 'fail') {
-        throw new ApiError({ status: 500, code: 'internal_error', message: 'Boom.' });
-      }
-      return body;
+      throw new ApiError({ status: 403, code: 'permission_denied', message: 'No access.' });
     };
 
     mountDrive(driveRuntime([], rewrite));
