@@ -128,14 +128,16 @@ export async function setAssetsUpdatedAt(target: ContractTarget, assetIds: strin
 }
 
 /**
- * Sets a share link's expiry, so the suite can make it expired without waiting. The demo transport has no
- * share links yet: its suites run on the server only, so the demo branch throws.
+ * Sets a share link's expiry `offsetSeconds` from now (negative is the past), so the suite can make it expired
+ * without waiting. The server offsets the database's now(), the clock its open check reads, so this process's
+ * clock never decides. The demo transport has no share links yet: its suites run on the server only, so the demo
+ * branch throws.
  */
-export async function setShareLinkExpiresAt(target: ContractTarget, linkId: string, expiresAt: string): Promise<void> {
+export async function setShareLinkExpiresAt(target: ContractTarget, linkId: string, offsetSeconds: number): Promise<void> {
   if (target.name === "demo") {
     const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
-    contractWorkspace.setShareLinkExpiresAt(linkId, expiresAt);
+    contractWorkspace.setShareLinkExpiresAt(linkId, new Date(Date.now() + offsetSeconds * 1000).toISOString());
     return;
   }
-  await exec("UPDATE workspace_share_links SET expires_at = $2::timestamptz WHERE id = $1", linkId, expiresAt);
+  await exec("UPDATE workspace_share_links SET expires_at = now() + make_interval(secs => $2) WHERE id = $1", linkId, offsetSeconds);
 }
