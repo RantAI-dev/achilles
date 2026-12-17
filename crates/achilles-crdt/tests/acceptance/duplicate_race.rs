@@ -3,6 +3,7 @@
 //! append does not. The copy keeps the state the duplicate read. A source snapshot that the pg store
 //! cannot read is refused, and an object store that serves its bytes lands the copy in pg.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 use crate::compaction_support::{
     self, Writer, append, body_text, content_updated_rows, doc_asset, head, key_names,
-    payload_rows, replay, restore_to_self, update_seqs,
+    payload_rows, pins_of, replay, restore_to_self, update_seqs,
 };
 use crate::duplicate::{SourceRows, dup_of, duplicate, open_duplicate, payload_of, snapshot_rows};
 use crate::support::{self, HeadSeed, Snap};
@@ -465,5 +466,66 @@ async fn a_lock_timeout_while_the_source_head_is_held_is_retryable() {
     assert_eq!(err.hook, "crdt");
     tx.rollback().await.unwrap();
     holder.rollback().await.unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_merge_of_the_copy_leaves_no_snapshot_without_its_pins() {
+    let (db, org, source) = doc_asset().await;
+    let store = compaction_support::store(&db.pool);
+    let first_blob = support::blob(&db.pool, org, 100).await;
+    let second_blob = support::blob(&db.pool, org, 100).await;
+    let mut writer = Writer::default();
+    append(
+        &store,
+        org,
+        source,
+        INITIAL_GENERATION,
+        &[writer.text("one"), writer.blob_entry("pic", first_blob)],
+    )
+    .await;
+    assert!(matches!(
+        store.compact(source, CompactKind::Working).await.unwrap(),
+        CompactOutcome::Compacted { .. }
+    ));
+    let source_snapshot = head(&db.pool, source)
+        .await
+        .unwrap()
+        .current_snapshot_id
+        .unwrap();
+    assert_eq!(
+        pins_of(&db.pool, source_snapshot).await,
+        BTreeSet::from([first_blob])
+    );
+    append(
+        &store,
+        org,
+        source,
+        INITIAL_GENERATION,
+        &[
+            writer.blob_remove("pic"),
+            writer.blob_entry("pic2", second_blob),
+        ],
+    )
+    .await;
+
+    let copy = duplicate(&db.pool, &CrdtDuplicateHook::default(), org, source)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.compact(copy, CompactKind::Working).await.unwrap(),
+        CompactOutcome::Compacted { .. }
+    ));
+
+    let copy_snapshots = snapshot_rows(&db.pool, copy).await;
+    assert_eq!(
+        copy_snapshots.len(),
+        1,
+        "the copied snapshot was replaced by the merge: {copy_snapshots:?}"
+    );
+    assert_eq!(
+        pins_of(&db.pool, copy_snapshots[0].id).await,
+        BTreeSet::from([second_blob])
+    );
     db.finish().await;
 }

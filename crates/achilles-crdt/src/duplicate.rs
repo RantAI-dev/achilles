@@ -42,15 +42,15 @@ const COPY_PENDING_SQL: &str = "INSERT INTO crdt_updates (id, org_id, asset_id, 
      WHERE org_id = $1 AND asset_id = $2 AND generation = $6 AND seq > $5 AND seq <= $7";
 
 /// The copy's head (B6). `$5` is the copy's last seq, `$6` its snapshot and `$7` and `$8` the
-/// pending count and bytes. The timestamps are set exactly when the copy has pending updates or a
-/// snapshot.
+/// pending count and bytes. The pending timestamps are set exactly when the copy has pending
+/// updates; `last_checkpoint_at` stays NULL, because the copied snapshot is working, not a checkpoint.
 const INSERT_HEAD_SQL: &str = "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, \
      compacted_seq, current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
      last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, next_compaction_at, \
      last_compacted_at) \
      VALUES ($1, $2, $3, $4, $5, 0, $6, $7::integer, $8, \
      CASE WHEN $5 > 0 THEN now() END, CASE WHEN $5 > 0 THEN now() END, \
-     CASE WHEN $5 > 0 THEN now() END, CASE WHEN $6 IS NOT NULL THEN now() END, \
+     CASE WHEN $5 > 0 THEN now() END, NULL, \
      $6 IS NOT NULL, 0, NULL, NULL)";
 
 /// Copies a CRDT asset's content on duplicate. Registered once for Doc, Sheet and Slide.
@@ -161,8 +161,9 @@ async fn read_source_head(
     ))
 }
 
-/// Copies the stored bytes of the source snapshot into a new `pg` checkpoint of the copy (B5), and
-/// returns its id. A store that cannot read the source fails here, before the copy writes a row.
+/// Copies the stored bytes of the source snapshot into a new `pg` working snapshot of the copy
+/// (B5), so the copy's first merge replaces it instead of leaving it unpinned beside the new one.
+/// Returns its id. A store that cannot read the source fails here, before the copy writes a row.
 async fn copy_snapshot(
     conn: &mut PgConnection,
     snapshots: &dyn SnapshotStore,
@@ -184,7 +185,7 @@ async fn copy_snapshot(
         conn,
         snapshots,
         &copy,
-        "checkpoint",
+        "working",
         INITIAL_GENERATION,
         0,
         &stored,

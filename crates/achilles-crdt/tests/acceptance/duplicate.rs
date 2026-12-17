@@ -249,7 +249,7 @@ async fn a_duplicate_copies_the_snapshot_and_the_pending_updates() {
     assert_eq!(copy_head.pending_bytes, byte_len(&pending));
     assert!(copy_head.pending_since && copy_head.dirty_since);
     assert!(copy_head.pins_incomplete);
-    assert!(copy_head.last_checkpoint_at);
+    assert!(!copy_head.last_checkpoint_at);
     assert!(!copy_head.last_compacted_at);
     assert_eq!(update_seqs(&db.pool, copy, 1).await, vec![1, 2]);
     let copied_updates: Vec<Vec<u8>> = update_rows(&db.pool, copy)
@@ -269,7 +269,7 @@ async fn a_duplicate_copies_the_snapshot_and_the_pending_updates() {
     let (original_snapshot, copy_snapshot) = (&original_snapshot[0], &copy_snapshots[0]);
     assert_eq!(Some(original_snapshot.id), source_head.current_snapshot_id);
     assert_ne!(copy_snapshot.id, original_snapshot.id, "a new snapshot id");
-    assert_eq!(copy_snapshot.kind, "checkpoint");
+    assert_eq!(copy_snapshot.kind, "working");
     assert_eq!(copy_snapshot.name, None);
     assert_eq!(copy_snapshot.storage_backend, "pg");
     assert_eq!(copy_snapshot.storage_key, None);
@@ -427,7 +427,7 @@ async fn a_head_with_a_snapshot_and_no_pending_update_copies_the_snapshot_only()
     assert_eq!(copy_head.pending_bytes, 0);
     assert!(!copy_head.pending_since);
     assert!(!copy_head.dirty_since);
-    assert!(copy_head.last_checkpoint_at);
+    assert!(!copy_head.last_checkpoint_at);
     assert!(copy_head.current_snapshot_id.is_some());
     assert!(update_rows(&db.pool, copy).await.is_empty());
     assert_eq!(snapshot_rows(&db.pool, copy).await.len(), 1);
@@ -486,7 +486,7 @@ async fn a_later_generation_is_renumbered_from_one() {
 }
 
 #[tokio::test]
-async fn a_named_snapshot_is_copied_as_an_unnamed_checkpoint() {
+async fn a_named_snapshot_is_copied_as_an_unnamed_working_snapshot() {
     let (db, org, source) = doc_asset().await;
     let store = store(&db.pool);
     let mut writer = Writer::default();
@@ -514,7 +514,7 @@ async fn a_named_snapshot_is_copied_as_an_unnamed_checkpoint() {
         .unwrap();
     let copy_snapshots = snapshot_rows(&db.pool, copy).await;
     assert_eq!(copy_snapshots.len(), 1);
-    assert_eq!(copy_snapshots[0].kind, "checkpoint");
+    assert_eq!(copy_snapshots[0].kind, "working");
     assert_eq!(copy_snapshots[0].name, None);
     let original = snapshot_rows(&db.pool, source).await;
     assert_eq!(original[0].kind, "named", "the source keeps its name");
