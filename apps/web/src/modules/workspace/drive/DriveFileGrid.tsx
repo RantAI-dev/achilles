@@ -2,7 +2,7 @@ import React from 'react';
 import { File, Folder, Share2, Star } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
-import { demoRuntime } from '../../../api/demoRuntime';
+import { useAllAssetContent } from '../../../store/assetContent';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import type { BaseRecord, TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetThumbnailPreview } from '../components/AssetThumbnailPreview';
@@ -34,7 +34,9 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
   projectIdsFor,
   usersById,
   currentUserId,
-}) => (
+}) => {
+  const allContent = useAllAssetContent();
+  return (
   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
     {assets.map((a) => {
       const owner = usersById.get(a.owner.id);
@@ -44,7 +46,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
             .filter((p): p is TaskProject => Boolean(p))
         : [];
       // The thumbnail takes the editor shape; a plain file has no preview of its own.
-      const preview = toEditorAsset(a, demoRuntime?.workspaceContent?.[a.id]);
+      const preview = toEditorAsset(a, allContent[a.id]);
       return (
         <div
           key={a.id}
@@ -159,4 +161,5 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
       );
     })}
   </div>
-);
+  );
+};
