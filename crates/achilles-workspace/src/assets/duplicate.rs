@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
 use crate::assets::row::{lock_live_asset_shared, lock_organization_shared};
-use crate::assets::view::{AccessContext, load_view_with_access};
+use crate::assets::view::{AccessContext, guest_copy_refused, load_view_with_access};
 use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
@@ -16,7 +16,10 @@ use crate::hooks::AssetCreateSource;
 impl WorkspaceService {
     /// Duplicates one live asset the caller can view: a new row owned by the caller in
     /// the source Space (when they can edit there) or their My Drive, content copied by
-    /// the registered hook. No hook for the kind is `409 conflict`.
+    /// the registered hook. No hook for the kind is `409 conflict`. A guest who does not
+    /// own the source and whose copy would land in My Drive is refused before the title
+    /// check, the quota and the hook lookup (`guest_copy_refused`): the copy would stay
+    /// in the organization after the guest's access ends.
     pub async fn duplicate_asset(
         &self,
         caller: &WorkspaceCaller,
@@ -36,13 +39,6 @@ impl WorkspaceService {
         // The organization is locked before the source row, the order every duplicate hook assumes.
         lock_organization_shared(&mut tx, caller.org_id).await?;
         let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
-        let title = match &title {
-            Some(raw) => valid_title(raw)?,
-            None => format!("Copy of {}", source.title)
-                .chars()
-                .take(255)
-                .collect::<String>(),
-        };
         let dest_space = match source.space_id {
             Some(space_id)
                 if self
@@ -52,6 +48,22 @@ impl WorkspaceService {
                 Some(space_id)
             }
             _ => None,
+        };
+        // Before the title check and create_asset, so the refusal wins over 400 /title,
+        // the quota guard and the missing-hook conflict.
+        if guest_copy_refused(
+            caller.is_guest(),
+            source.owner_id == caller.user_id,
+            dest_space.is_some(),
+        ) {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let title = match &title {
+            Some(raw) => valid_title(raw)?,
+            None => format!("Copy of {}", source.title)
+                .chars()
+                .take(255)
+                .collect::<String>(),
         };
         let copy = create_asset(
             &mut tx,

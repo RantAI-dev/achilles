@@ -225,14 +225,28 @@ pub struct AssetView {
     pub current_version: Option<CurrentVersionView>,
 }
 
+/// Whether a guest may not copy this asset into My Drive: a guest who does not own the
+/// source and whose copy would land there (`dest_is_space` false: the source is in My
+/// Drive, or the guest is not an editor of its Space). A direct editor grant on the asset
+/// does not put the copy in a Space, so it never counts. Both `duplicate_asset` and
+/// `can_duplicate` here read this one rule, so they cannot drift apart.
+pub(crate) const fn guest_copy_refused(
+    is_guest: bool,
+    is_owner: bool,
+    dest_is_space: bool,
+) -> bool {
+    is_guest && !is_owner && !dest_is_space
+}
+
 /// Computes one asset's view from the request context, its row, the caller's direct
 /// grant role on it (if any) and whether the caller starred it.
 ///
 /// The flags are the permission checks evaluated without a per-row read, so they agree
 /// with `check` (acceptance A14): `can_rename` is `editor` on the asset and
-/// `can_duplicate` is `viewer`. A My Drive owner holds an explicit `editor` tuple; in a
-/// Space, editing comes through `parent` from the Space's editors, or from a direct
-/// editor grant.
+/// `can_duplicate` is `viewer`, except that a guest who does not own the source and is
+/// not an editor of its Space never duplicates into My Drive (`guest_copy_refused`).
+/// A My Drive owner holds an explicit `editor` tuple; in a Space, editing comes through
+/// `parent` from the Space's editors, or from a direct editor grant.
 pub fn asset_view(
     ctx: &AccessContext,
     row: &AssetRow,
@@ -290,7 +304,8 @@ pub fn asset_view(
     } else {
         in_manager_space || in_editor_space
     };
-    let can_duplicate = owner || in_viewer_space || grant_role.is_some();
+    let can_duplicate = !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
+        && (owner || in_viewer_space || grant_role.is_some());
 
     let space = match (space_id, &row.space_name) {
         (Some(id), Some(name)) if ctx.viewer_space_ids.contains(&id) => Some(AssetSpace {

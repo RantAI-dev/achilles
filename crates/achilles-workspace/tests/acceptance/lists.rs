@@ -17,7 +17,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::support::{
-    Env, Person, asset_ref, check, create_space, create_team, new_space, query, view_space,
+    Env, Person, asset_ref, check, create_space, create_team, new_space, query, space_ref,
+    view_space,
 };
 
 async fn create_doc(env: &Env, caller: &Person, title: &str, space_id: Option<Uuid>) -> AssetView {
@@ -240,9 +241,29 @@ async fn a14_the_starred_predicate_and_the_access_flags_agree_with_check_on_ever
             if let Some(view) = page.data.iter().find(|view| view.id == asset) {
                 let can_rename = check(&env, person, "editor", &asset_ref(asset)).await;
                 assert_eq!(view.access.can_rename, can_rename, "canRename on {asset}");
+                // canDuplicate is viewer, except a guest who does not own the asset and
+                // is not an editor of its Space never copies it into My Drive. The guest
+                // viewer grant on `granted` is that pair: visible, yet not duplicable.
+                let is_owner = check(&env, person, "owner", &asset_ref(asset)).await;
+                let space_id = [
+                    (in_handbook.id, Some(handbook.id)),
+                    (in_leadership.id, Some(leadership.id)),
+                    (in_product.id, Some(product.id)),
+                    (in_platform.id, Some(platform.id)),
+                ]
+                .into_iter()
+                .find(|(asset_id, _)| *asset_id == asset)
+                .map(|(_, space_id)| space_id)
+                .unwrap_or_default();
+                let space_editor = match space_id {
+                    Some(space_id) => check(&env, person, "editor", &space_ref(space_id)).await,
+                    None => false,
+                };
+                let expected_can_duplicate =
+                    visible && (person.role != OrgRole::Guest || is_owner || space_editor);
                 assert_eq!(
-                    view.access.can_duplicate, visible,
-                    "canDuplicate is viewer on {asset}"
+                    view.access.can_duplicate, expected_can_duplicate,
+                    "canDuplicate on {asset}"
                 );
             }
         }
