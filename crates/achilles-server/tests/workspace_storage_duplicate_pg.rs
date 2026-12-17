@@ -2,10 +2,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! W4-2c slice A, Behaviour 9 for a duplicate doc, through HTTP against an in-process router.
-//! This target registers a no-op doc hook, which needs no CRDT rows, together with
-//! `QuotaAssetCreateGuard`, so at the org limit a duplicate is refused with
-//! `workspace_storage_limit_reached`, and an expired reservation that fills the quota is pruned
-//! and the duplicate then succeeds. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
+//! This target registers the real `CrdtDuplicateHook` together with `QuotaAssetCreateGuard`, so
+//! at the org limit a duplicate is refused with `workspace_storage_limit_reached`, and an expired
+//! reservation that fills the quota is pruned and the duplicate then succeeds. Needs
+//! `--features pg-tests` and `TEST_DATABASE_URL`. The source doc has no CRDT head, so the hook
+//! copies no content rows.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
@@ -18,11 +19,8 @@ use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
-use achilles_core::asset_kind::AssetKind;
 use achilles_core::config::{AppEnv, WebConfig};
-use achilles_core::workspace_hooks::{
-    AssetDuplicate, AssetDuplicateHook, BoxFuture, StorageHookError,
-};
+use achilles_crdt::CrdtDuplicateHook;
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
 };
@@ -117,28 +115,7 @@ impl NotificationSource for NoopSource {
     }
 }
 
-/// Does nothing: the duplicate only has to pass the quota guard and create the copy row.
-struct NoopDocDuplicateHook;
-
-impl AssetDuplicateHook<PgConnection> for NoopDocDuplicateHook {
-    fn name(&self) -> &'static str {
-        "test.noop_duplicate"
-    }
-
-    fn handles(&self, kind: AssetKind) -> bool {
-        matches!(kind, AssetKind::Doc)
-    }
-
-    fn duplicate<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-        _dup: &'a AssetDuplicate,
-    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-/// The hooks the booted server registers for the quota, plus the no-op doc duplicate hook.
+/// The hooks the booted server registers for the quota, plus the real CRDT duplicate hook.
 fn hooks() -> WorkspaceHooks {
     let contributors: Contributors = Arc::from(Vec::new());
     WorkspaceHooks::builder()
@@ -146,7 +123,7 @@ fn hooks() -> WorkspaceHooks {
             LIMIT_BYTES,
             contributors,
         )))
-        .with_duplicate_hook(Arc::new(NoopDocDuplicateHook))
+        .with_duplicate_hook(Arc::new(CrdtDuplicateHook::default()))
         .build()
         .expect("one duplicate hook per kind")
 }
