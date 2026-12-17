@@ -68,12 +68,7 @@ const created: string[] = [];
 /** A new empty database with every migration applied; returns its URL. */
 export async function freshDatabase(): Promise<string> {
   const name = `achilles_seed_${Bun.randomUUIDv7().replaceAll("-", "")}`;
-  const admin = new SQL(adminUrl());
-  try {
-    await admin.unsafe(`CREATE DATABASE "${name}"`);
-  } finally {
-    await admin.close();
-  }
+  await pool(adminUrl()).unsafe(`CREATE DATABASE "${name}"`);
   created.push(name);
   const url = new URL(adminUrl());
   url.pathname = `/${name}`;
@@ -84,11 +79,12 @@ export async function freshDatabase(): Promise<string> {
 
 /** Drops every database freshDatabase made in this file; register it with afterAll(..., SLOW). */
 export async function dropCreatedDatabases(): Promise<void> {
-  const admin = new SQL(adminUrl());
+  await closePools();
   try {
+    const admin = pool(adminUrl());
     for (const name of created) await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
   } finally {
-    await admin.close();
+    await closePools();
   }
 }
 
@@ -114,13 +110,29 @@ export function seed(databaseUrl: string, env = "development"): Run {
   return run(["seed-dev", FIXTURES], databaseUrl, { ACHILLES_ENV: env });
 }
 
-export async function query<T>(databaseUrl: string, text: string, ...params: unknown[]): Promise<T[]> {
-  const db = new SQL(databaseUrl);
-  try {
-    return (await db.unsafe(text, params)) as T[];
-  } finally {
-    await db.close();
+// One pool per URL for the life of the test process. A new client per call opened a socket for every
+// query, and snapshot() queries once per table: one seed-dev calendar run made about 15,000 connections
+// to PostgreSQL, which left that many TIME_WAIT sockets on the port.
+const pools = new Map<string, SQL>();
+
+function pool(databaseUrl: string): SQL {
+  let db = pools.get(databaseUrl);
+  if (!db) {
+    db = new SQL(databaseUrl);
+    pools.set(databaseUrl, db);
   }
+  return db;
+}
+
+/** Closes every pool this process opened; the next query opens a new one. */
+export async function closePools(): Promise<void> {
+  const open = [...pools.values()];
+  pools.clear();
+  await Promise.all(open.map((db) => db.close()));
+}
+
+export async function query<T>(databaseUrl: string, text: string, ...params: unknown[]): Promise<T[]> {
+  return (await pool(databaseUrl).unsafe(text, params)) as T[];
 }
 
 /** Every application table's full content, as one md5 per table. */
