@@ -41,19 +41,7 @@ export function useRecentWorkspaceAssets(
   const spacesQuery = useWorkspaceSpaces({ enabled: options?.enabled });
   const spaceIds = (spacesQuery.data ?? []).slice(0, RECENT_SPACES).map((s) => s.id);
 
-  const parts: AssetListQuery[] = [
-    { view: 'my_drive', q: query.q, kind: query.kind, sort: '-updatedAt' },
-    { view: 'shared_with_me', q: query.q, kind: query.kind, sort: '-updatedAt' },
-    ...spaceIds.map(
-      (spaceId): AssetListQuery => ({
-        view: 'space',
-        spaceId,
-        q: query.q,
-        kind: query.kind,
-        sort: '-updatedAt',
-      })
-    ),
-  ];
+  const parts = recentParts(query, spaceIds);
 
   const results = useQueries(
     {
@@ -102,7 +90,25 @@ export function useRecentWorkspaceAssets(
   };
 }
 
-function mergeNewestFirst(pages: ({ data: AssetResponse[] } | undefined)[]): AssetResponse[] {
+/** The parts the Recent list reads: My Drive, Shared with Me, then each Space given. */
+export function recentParts(query: RecentAssetsQuery, spaceIds: string[]): AssetListQuery[] {
+  return [
+    { view: 'my_drive', q: query.q, kind: query.kind, sort: '-updatedAt' },
+    { view: 'shared_with_me', q: query.q, kind: query.kind, sort: '-updatedAt' },
+    ...spaceIds.map(
+      (spaceId): AssetListQuery => ({
+        view: 'space',
+        spaceId,
+        q: query.q,
+        kind: query.kind,
+        sort: '-updatedAt',
+      })
+    ),
+  ];
+}
+
+/** The parts' rows, newest first, each file once (one file can arrive from two parts). */
+export function mergeNewestFirst(pages: ({ data: AssetResponse[] } | undefined)[]): AssetResponse[] {
   const byId = new Map<string, AssetResponse>();
   for (const page of pages) {
     for (const asset of page?.data ?? []) {
