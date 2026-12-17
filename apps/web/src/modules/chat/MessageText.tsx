@@ -11,6 +11,8 @@ export interface MessageTextProps {
   selfUserId?: string;
   nameOf?: (userId: string) => string | null;
   isPlain?: boolean;
+  /** Inline content after the last word, such as the room a bubble keeps for its time. */
+  after?: React.ReactNode;
 }
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
@@ -116,6 +118,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
   selfUserId = '',
   nameOf,
   isPlain = false,
+  after,
 }) => {
   const urlSpans = Array.from(body.matchAll(URL_PATTERN), (m) => {
     const start = m.index ?? 0;
@@ -173,6 +176,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
   return (
     <div className="text-[14.5px] leading-[1.55] text-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
       {nodes}
+      {after}
     </div>
   );
 };

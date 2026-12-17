@@ -1350,6 +1350,20 @@ from the right). By design it covers the bar's global icons (search, bell, Copil
 New, Share). On a phone (below 48rem, the app's own breakpoint, not sonner's 600 px) toasts sit at the
 top, below the floating round buttons and the safe area. A toast never covers the composer at the bottom of a conversation.
 
+### Bubbles
+
+Laid out like WhatsApp and Telegram (`MessageRunView.tsx`, `MessageBubble.tsx`, `BubbleStamp.tsx`):
+
+- In a channel, a run from another person opens with their name inside the first bubble, in the deep
+  shade of their avatar's tone. A direct message leaves the name out; the header already says who it is.
+- Every bubble carries its time in the bottom-right corner. The last line keeps room for it, so the time
+  never covers a word; under a card or a file the time takes its own line.
+- Own bubbles carry read ticks beside the time: one tick when nobody has read it, two when someone has.
+  The label ("Read by 2 of 5") is the ticks' accessible name and tooltip.
+- The avatar sits under a run's last bubble, which has a small tail pointing at it. The avatar's slot is
+  as wide as the composer's + button (40 px, 46 px on a phone), so their centres and the text edges line up.
+- The thread panel keeps its own layout for now.
+
 ### Details, the dock and the Pins page
 
 - The room's info lives in one **Details** panel (`GroupInfoPanel.tsx`) for groups and direct messages.

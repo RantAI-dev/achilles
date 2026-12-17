@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Pin, Zap } from 'lucide-react';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { BubbleAttachment } from './BubbleAttachment';
+import { BubbleStamp, BubbleStampRoom } from './BubbleStamp';
 import { BuzzReceipts } from './BuzzReceipts';
 import { busyIndexesFor, CardMessage } from './CardMessage';
 import { chatFeatures } from './chatFeatures';
@@ -28,6 +29,24 @@ const OWN_RADIUS: Record<BubblePosition, string> = {
   last: 'rounded-2xl rounded-tr-[5px]',
 };
 
+// With the avatar under a run, as in WhatsApp and Telegram, the last bubble's tail points at it.
+const OWN_TAIL_RADIUS: Record<BubblePosition, string> = {
+  single: 'rounded-2xl rounded-br-[4px]',
+  first: 'rounded-2xl rounded-br-[5px]',
+  middle: 'rounded-2xl rounded-tr-[5px] rounded-br-[5px]',
+  last: 'rounded-2xl rounded-tr-[5px] rounded-br-[4px]',
+};
+const OTHER_TAIL_RADIUS: Record<BubblePosition, string> = {
+  single: 'rounded-2xl rounded-bl-[4px]',
+  first: 'rounded-2xl rounded-bl-[5px]',
+  middle: 'rounded-2xl rounded-tl-[5px] rounded-bl-[5px]',
+  last: 'rounded-2xl rounded-tl-[5px] rounded-bl-[4px]',
+};
+const TAIL =
+  "after:pointer-events-none after:absolute after:bottom-0 after:h-3.5 after:w-2.5 after:content-[''] after:bg-[radial-gradient(circle_at_0_0,transparent_9.5px,var(--bubble-tail)_10px)]";
+const OWN_TAIL = `${TAIL} [--bubble-tail:var(--bubble-own)] after:-right-[7px] after:-scale-x-100`;
+const OTHER_TAIL = `${TAIL} [--bubble-tail:var(--muted)] after:-left-[7px]`;
+
 const OTHER_RADIUS: Record<BubblePosition, string> = {
   single: 'rounded-2xl',
   first: 'rounded-2xl rounded-bl-[5px]',
@@ -45,6 +64,12 @@ interface MessageBubbleProps {
   timeZone: string;
   /** The time, and for an own message who read it, on a line under the bubble. */
   showMeta?: boolean;
+  /** The time, and read ticks on an own message, in the bubble's corner; the run's last bubble gets a tail. */
+  stamped?: boolean;
+  /** The sender's name, on the first line inside the bubble. */
+  sender?: React.ReactNode;
+  /** What sits left of another person's bubble: the avatar under a run, or `null` for an empty slot. */
+  lead?: React.ReactNode;
   selfUserId?: string;
   canReply?: boolean;
   canPin?: boolean;
@@ -87,6 +112,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   members,
   timeZone,
   showMeta = false,
+  stamped = false,
+  sender,
+  lead,
   selfUserId = '',
   canReply,
   canPin = true,
@@ -144,7 +172,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     onBuzzReceiptsOpenChange?.(message.id, next);
   };
 
-  const radiusClass = isSelf ? OWN_RADIUS[position] : OTHER_RADIUS[position];
+  const radiusClass = stamped
+    ? (isSelf ? OWN_TAIL_RADIUS : OTHER_TAIL_RADIUS)[position]
+    : (isSelf ? OWN_RADIUS : OTHER_RADIUS)[position];
+  const tailClass = stamped && (position === 'last' || position === 'single') ? ` ${isSelf ? OWN_TAIL : OTHER_TAIL}` : '';
   const toneClass = isSelf
     ? 'bg-bubble-own'
     : 'bg-muted';
@@ -213,6 +244,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     )
   ) : null;
 
+  // The stamp floats over the last line when that line is text; under a card or a file it takes its own line.
+  const stampFloats = stamped && messageKind !== 'card' && Boolean(message.body) && message.attachments.length === 0;
   const enterClass = enters ? ` ${isSelf ? BUBBLE_ENTER_SELF_CLASS : BUBBLE_ENTER_CLASS}` : '';
   const bubbleNode = (
     <MessageContextMenu
@@ -238,7 +271,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       data-buzzed={isBuzzed ? 'true' : 'false'}
       data-enter-animation={enters ? 'true' : 'false'}
       style={continuedEnterMs ? { animationDelay: `-${Math.round(continuedEnterMs)}ms` } : undefined}
-      className={`group/bubble relative ${isSelf ? 'max-w-[min(85%,520px)] lg:@min-[720px]/timeline:max-w-[min(calc(100%-var(--toolbar-room)),520px)]' : 'max-w-[min(85%,560px)] lg:@min-[720px]/timeline:max-w-[min(calc(100%-var(--toolbar-room)),560px)]'} [--toolbar-room:11.5rem] px-[13px] py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${enterClass}`}
+      className={`group/bubble relative ${isSelf ? 'max-w-[min(85%,520px)] lg:@min-[720px]/timeline:max-w-[min(calc(100%-var(--toolbar-room)),520px)]' : 'max-w-[min(85%,560px)] lg:@min-[720px]/timeline:max-w-[min(calc(100%-var(--toolbar-room)),560px)]'} [--toolbar-room:11.5rem] px-[13px] py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${tailClass}${enterClass}`}
     >
       <MessageHoverToolbar
         isSelf={isSelf}
@@ -255,6 +288,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         onPin={allowPin ? () => onTogglePin?.(message.id, isPinned) : undefined}
         onBuzz={allowBuzz ? () => onBuzz?.(message.id) : undefined}
       />
+
+      {sender && <div className="mb-0.5">{sender}</div>}
 
       {(isPinned || urgentMarker) && (
         <div className="mb-1 flex flex-wrap items-center gap-2">
@@ -287,6 +322,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             hasMentionAll={message.hasMentionAll}
             selfUserId={selfUserId}
             nameOf={nameOf}
+            after={stampFloats ? <BubbleStampRoom withTicks={Boolean(receipt)} /> : undefined}
           />
         )
       )}
@@ -306,6 +342,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           ))}
         </div>
       )}
+      {stamped && <BubbleStamp createdAt={message.createdAt} timeZone={timeZone} receipt={receipt} floating={stampFloats} />}
       </div>
     </MessageContextMenu>
   );
@@ -345,6 +382,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       <div data-message-id={message.id} className="flex w-full min-w-0 flex-col items-end gap-1">
         <div className="flex w-full min-w-0 justify-end">{bubbleNode}</div>
         {belowBubble}
+        {metaNode}
+      </div>
+    );
+  }
+
+  if (lead !== undefined) {
+    return (
+      <div data-message-id={message.id} className="flex w-full min-w-0 flex-col items-start gap-1">
+        <div className="flex w-full min-w-0 items-end gap-2">
+          <div className="flex w-10 shrink-0 justify-center max-md:w-[46px]">{lead}</div>
+          {bubbleNode}
+        </div>
+        {belowBubble && <div className="pl-12 max-md:pl-[54px]">{belowBubble}</div>}
         {metaNode}
       </div>
     );

@@ -2,10 +2,11 @@ import React from 'react';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
-import { buildMemberDisplayProfile, formatFullDateTime, formatMessageTime } from './chatHelpers';
+import { toneClass, toneForColor } from '../../lib/calendarTone';
+import { buildMemberDisplayProfile } from './chatHelpers';
 import { MessageBubble, type BubblePosition } from './MessageBubble';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
-import { readState, type MessageRun } from './state/messageGroups';
+import type { MessageRun } from './state/messageGroups';
 import { SystemMessageRow } from './SystemMessageRow';
 
 interface MessageRunViewProps {
@@ -103,9 +104,17 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   const member = membersById.get(run.senderId);
   const { displayName, profile } = buildMemberDisplayProfile(run.senderId, member, usersById);
 
-  // Readers differ inside a run when some people read the first messages only; both lines then show.
-  const readersOf = (msg: ChatMessage | undefined) =>
-    msg ? readState({ seq: msg.seq, senderId: msg.senderId }, conversationKind, members)?.readers : undefined;
+  const senderLine = (
+    <span
+      className={`${toneClass(toneForColor(profile.avatarColor, profile.id))} flex flex-wrap items-baseline gap-2 text-[13px] font-semibold text-[var(--ce-text)]`}
+    >
+      {displayName}
+      {member?.isExternal && <span className="text-[11px] font-normal text-amber-700 dark:text-amber-300">External Contact</span>}
+      {!member?.isExternal && member?.isGuest && (
+        <span className="text-[11px] font-normal text-amber-700 dark:text-amber-300">External Guest</span>
+      )}
+    </span>
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -138,7 +147,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     position={positionFor(idx, count)}
                     members={members}
                     timeZone={timeZone}
-                    showMeta={idx === count - 1 || readersOf(msg) !== readersOf(segment.messages[idx + 1])}
+                    stamped
                     selfUserId={selfUserId}
                     canReply={allowReply}
                     canPin={canPin}
@@ -166,40 +175,10 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
           );
         }
 
-        const firstAt = segment.messages[0]?.createdAt;
+        // Like WhatsApp and Telegram: in a group the name opens the run, the avatar sits under its last bubble, in a slot as
+        // wide as the composer's + button so their centres and the text edges line up.
         return (
-          // The avatar sits in a slot as wide as the composer's + button, so their centres and the text edges line up.
-          <div key={segment.messages[0]?.id} className="flex items-start gap-2">
-            <div className="flex w-10 shrink-0 justify-center">
-              <UserAvatar
-                user={profile}
-                size="sm"
-                className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs"
-              />
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="text-[13px] font-semibold text-foreground">{displayName}</span>
-                {member?.isExternal && (
-                  <span className="text-[11px] text-amber-700 dark:text-amber-300">
-                    External Contact
-                  </span>
-                )}
-                {!member?.isExternal && member?.isGuest && (
-                  <span className="text-[11px] text-amber-700 dark:text-amber-300">
-                    External Guest
-                  </span>
-                )}
-                {firstAt && (
-                  <time
-                    dateTime={firstAt}
-                    title={formatFullDateTime(firstAt, timeZone)}
-                    className="text-xs text-muted-foreground tabular-nums"
-                  >
-                    {formatMessageTime(firstAt, timeZone)}
-                  </time>
-                )}
-              </div>
+          <div key={segment.messages[0]?.id} className="flex flex-col gap-[3px]">
               {segment.messages.map((msg, idx) => (
                 <MessageBubble
                   key={msg.id}
@@ -208,6 +187,17 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                   message={msg}
                   isSelf={false}
                   position={positionFor(idx, count)}
+                  stamped
+                  sender={idx === 0 && conversationKind === 'channel' ? senderLine : undefined}
+                  lead={
+                    idx === count - 1 ? (
+                      <UserAvatar
+                        user={profile}
+                        size="sm"
+                        className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs"
+                      />
+                    ) : null
+                  }
                   members={members}
                   timeZone={timeZone}
                   selfUserId={selfUserId}
@@ -227,7 +217,6 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                   onCardAction={onCardAction}
                 />
               ))}
-            </div>
           </div>
         );
       })}
