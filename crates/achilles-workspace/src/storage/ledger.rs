@@ -9,7 +9,7 @@ use achilles_core::workspace_hooks::{StorageHookError, StorageQuotaContributor};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::failure::invariant;
+use super::failure::{hook_failure, invariant};
 use crate::error::WorkspaceError;
 
 /// The three byte counters of one org's `workspace_org_storage` row.
@@ -245,6 +245,44 @@ async fn adjust_ledger(
         return Err(WorkspaceError::Hook(invariant(
             "the org storage row is missing under the ledger lock",
         )));
+    }
+    Ok(())
+}
+
+/// Lowers `reserved_bytes` by `size`, never below zero. The caller holds the org row, so the row
+/// exists. A drifted counter that cannot cover `size` would trip the `reserved_bytes >= 0` check
+/// and could never be repaired by removing its reservations, so the subtraction clamps at zero
+/// and the drift is logged for the reconciliation to report.
+pub(super) async fn subtract_reserved(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    size: i64,
+) -> Result<(), StorageHookError> {
+    let before: Option<i64> = sqlx::query_scalar(
+        "UPDATE workspace_org_storage s \
+         SET reserved_bytes = GREATEST(old.before - $2, 0), updated_at = now() \
+         FROM (SELECT org_id, reserved_bytes AS before FROM workspace_org_storage \
+               WHERE org_id = $1) old \
+         WHERE s.org_id = old.org_id \
+         RETURNING old.before",
+    )
+    .bind(org_id)
+    .bind(size)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(hook_failure)?;
+    let Some(before) = before else {
+        return Err(invariant(
+            "the org storage row is missing under the ledger lock",
+        ));
+    };
+    if before < size {
+        tracing::warn!(
+            %org_id,
+            reserved_before = before,
+            size_bytes = size,
+            "reserved_bytes is below the released reservations; clamped to zero"
+        );
     }
     Ok(())
 }

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::Contributors;
 use super::failure::{hook_failure, invariant};
-use super::ledger::{lock_row, used_total};
+use super::ledger::{lock_row, subtract_reserved, used_total};
 
 /// The Postgres `BlobQuotaGuard`: reserves against `workspace_org_storage` and
 /// `workspace_upload_reservations`.
@@ -199,29 +199,9 @@ impl UploadReservationReleaser<PgConnection> for PgUploadReservationReleaser {
                 .try_fold(0_i64, |sum, size| sum.checked_add(*size))
                 .ok_or_else(|| invariant("the released reservations overflow"))?;
             if total > 0 {
-                subtract_reserved(conn, org_id, total)
-                    .await
-                    .map_err(hook_failure)?;
+                subtract_reserved(conn, org_id, total).await?;
             }
             u64::try_from(total).map_err(|_| invariant("a released total is negative"))
         })
     }
-}
-
-/// Lowers `reserved_bytes` by `size`. The caller holds the org row.
-async fn subtract_reserved(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    size: i64,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE workspace_org_storage \
-         SET reserved_bytes = reserved_bytes - $2, updated_at = now() \
-         WHERE org_id = $1",
-    )
-    .bind(org_id)
-    .bind(size)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
 }
