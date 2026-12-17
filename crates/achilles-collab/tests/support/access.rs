@@ -15,6 +15,7 @@ use uuid::Uuid;
 pub struct FakeAccess {
     grants: Mutex<HashMap<(Uuid, Uuid), DocumentAccess>>,
     unavailable: AtomicBool,
+    panic_next_check: AtomicBool,
     gate: tokio::sync::watch::Sender<bool>,
     entered: AtomicUsize,
     concurrent: AtomicUsize,
@@ -26,6 +27,7 @@ impl Default for FakeAccess {
         Self {
             grants: Mutex::new(HashMap::new()),
             unavailable: AtomicBool::new(false),
+            panic_next_check: AtomicBool::new(false),
             gate: tokio::sync::watch::channel(true).0,
             entered: AtomicUsize::new(0),
             concurrent: AtomicUsize::new(0),
@@ -56,6 +58,11 @@ impl FakeAccess {
     /// Removes the grant.
     pub fn revoke(&self, asset_id: Uuid, user_id: Uuid) {
         self.lock().remove(&(asset_id, user_id));
+    }
+
+    /// The next check panics instead of answering. Only that one call panics.
+    pub fn panic_next_check(&self) {
+        self.panic_next_check.store(true, Ordering::SeqCst);
     }
 
     /// Makes every check fail with `AccessError::Unavailable` while `on` is true.
@@ -96,6 +103,9 @@ impl AccessCheck for FakeAccess {
     ) -> BoxFuture<'a, Result<Option<DocumentAccess>, AccessError>> {
         Box::pin(async move {
             self.entered.fetch_add(1, Ordering::SeqCst);
+            if self.panic_next_check.swap(false, Ordering::SeqCst) {
+                panic!("the access check panics");
+            }
             let seen = self.concurrent.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_concurrent.fetch_max(seen, Ordering::SeqCst);
             let mut gate = self.gate.subscribe();
