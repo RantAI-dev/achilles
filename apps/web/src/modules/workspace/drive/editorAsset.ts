@@ -21,8 +21,9 @@ export interface AssetRights {
 export interface EditorAsset {
   asset: WorkspaceAsset;
   rights: AssetRights;
-  /** The Space's name, or null for a file in My Drive. */
+  /** The Space's name, or null for a file in no Space the viewer can see. */
   spaceName: string | null;
+  ownerName: string;
 }
 
 /** The kinds the editors open. The server's `file` kind has no editor, so it is not one of them. */
@@ -72,5 +73,6 @@ export function toEditorAsset(
     },
     rights: assetRights(response.access),
     spaceName: response.space?.name ?? null,
+    ownerName: response.owner.displayName,
   };
 }

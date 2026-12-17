@@ -9,7 +9,8 @@ import type { DriveAssetActions } from './driveTypes';
 
 interface AssetHeaderProps {
   asset: WorkspaceAsset;
-  spaceName: string | null;
+  /** The Space's name, My Drive or Shared with Me. */
+  place: string;
   projects: TaskProject[];
   canEdit: boolean;
   canMove: boolean;
@@ -28,7 +29,7 @@ function updatedLabel(updatedAt: string): string {
 /** The header above an open file: its icon, title, badges, and the file's own actions. */
 export const AssetHeader: React.FC<AssetHeaderProps> = ({
   asset,
-  spaceName,
+  place,
   projects,
   canEdit,
   canMove,
@@ -69,7 +70,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
           ))}
         </div>
         <p className="text-xs leading-tight text-muted-foreground truncate tabular-nums mt-0.5">
-          {spaceName ?? 'My Drive'} · Updated {updatedLabel(asset.updatedAt)}
+          {place} · Updated {updatedLabel(asset.updatedAt)}
         </p>
       </div>
     </div>

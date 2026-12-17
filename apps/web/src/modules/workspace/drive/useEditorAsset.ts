@@ -30,11 +30,13 @@ export function useEditorAsset(assetId: string | null | undefined) {
     if (!onServer) {
       const own = assets.find((a) => a.id === assetId && a.ownerId === currentUser.id);
       const spaceName = spaces.find((s) => s.id === own?.spaceId)?.name ?? null;
-      return own ? { asset: own, rights: OWNER_RIGHTS, spaceName, remote: false } : null;
+      return own
+        ? { asset: own, rights: OWNER_RIGHTS, spaceName, ownerName: currentUser.name, remote: false }
+        : null;
     }
     const editor = data ? toEditorAsset(data, demoRuntime?.workspaceContent?.[assetId]) : null;
     return editor && { ...editor, remote: true };
-  }, [assetId, onServer, data, refused, assets, spaces, currentUser.id]);
+  }, [assetId, onServer, data, refused, assets, spaces, currentUser]);
 
   return { query, opened, loading: onServer && query.isPending };
 }

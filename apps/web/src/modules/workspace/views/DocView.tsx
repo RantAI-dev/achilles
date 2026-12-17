@@ -21,7 +21,6 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
 }) => {
   const {
     currentUser,
-    users,
     assets,
     spaces,
     teams,
@@ -36,28 +35,9 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
   const [docNote, setDocNote] = useState(
     'Our Q4 release brings together product, design, and customer operations around three customer-facing improvements: simplified onboarding, faster reporting, and clearer team handoffs across workspaces.'
   );
-  // Seed comment authors are the first two non-guest users other than the owner.
-  const seedCommenterId =
-    users.find((u) => u.id !== asset.ownerId && u.orgRole !== 'guest')?.id ?? asset.ownerId;
-  const secondSeedCommenterId =
-    users.find((u) => u.id !== asset.ownerId && u.id !== seedCommenterId && u.orgRole !== 'guest')
-      ?.id ?? seedCommenterId;
-  const [comments, setComments] = useState([
-    {
-      id: 'cm-1',
-      authorId: seedCommenterId,
-      time: '18m ago',
-      text: 'Confirmed: the mobile navigation updates are ready for beta testing next Tuesday.',
-      resolved: false,
-    },
-    {
-      id: 'cm-2',
-      authorId: secondSeedCommenterId,
-      time: '9m ago',
-      text: 'Love the embedded Product Roadmap widget right inside the doc — no more stale status tables!',
-      resolved: false,
-    },
-  ]);
+  const [comments, setComments] = useState<
+    { id: string; authorId: string; time: string; text: string; resolved: boolean }[]
+  >([]);
   const [newComment, setNewComment] = useState('');
 
   const embeddedBaseAsset = asset.embeddedBaseId
@@ -85,7 +65,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
       },
     ]);
     setNewComment('');
-    showToast('Comment added', 'Anchored to document section.', 'info');
+    showToast('Comment added', asset.title, 'info');
   };
 
   return (
@@ -192,12 +172,12 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
         </article>
       </div>
 
-      {/* Inline Comments Rail */}
+      {/* Comments Rail */}
       <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-card flex flex-col">
         <div className="px-4 py-3 border-b border-border flex items-center justify-between">
           <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground tabular-nums">
             <MessageSquare className="h-4 w-4 text-primary" />
-            Inline Comments ({comments.length})
+            Comments ({comments.length})
           </span>
         </div>
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
@@ -249,7 +229,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
             value={newComment}
             onChange={(e) => setNewComment(e.target.value)}
             disabled={!canComment}
-            placeholder={canComment ? 'Add anchored comment...' : 'View-only access (comments disabled)'}
+            placeholder={canComment ? 'Add a comment...' : 'View-only access (comments disabled)'}
             className="flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary disabled:opacity-60 disabled:cursor-not-allowed"
           />
           <Tooltip content="Post comment">

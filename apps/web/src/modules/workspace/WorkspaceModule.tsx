@@ -26,6 +26,7 @@ import { DriveFileList } from './drive/DriveFileList';
 import { DriveTitleBar } from './drive/DriveTitleBar';
 import { DriveToolbar } from './drive/DriveToolbar';
 import { HiddenKindCard } from './drive/HiddenKindCard';
+import { placeLabel } from './drive/driveCells';
 import {
   SHARE_OPENED_FILE,
   SORT_DEFAULT_DIR,
@@ -279,7 +280,8 @@ export const WorkspaceModule: React.FC = () => {
       );
     }
 
-    const { asset: activeAsset, rights, spaceName } = opened;
+    const { asset: activeAsset, rights, spaceName, ownerName } = opened;
+    const place = spaceName ?? placeLabel(activeAsset.ownerId, currentUser.id);
     // The header and BaseView each keep their own star control, so both use this one toggle. A file the
     // server does not hold is starred in this session only.
     const toggleOpenedStar = () =>
@@ -297,7 +299,7 @@ export const WorkspaceModule: React.FC = () => {
     const assetHeader = (
       <AssetHeader
         asset={activeAsset}
-        spaceName={spaceName}
+        place={place}
         projects={activeAssetProjects}
         canEdit={rights.canEdit}
         // Move goes to the server, which does not hold a file made in this session only.
@@ -325,9 +327,8 @@ export const WorkspaceModule: React.FC = () => {
           {assetHeader}
           <HiddenKindCard
             asset={activeAsset}
-            ownerName={usersById.get(activeAsset.ownerId)?.name ?? null}
-            spaceName={spaceName}
-            currentUserId={currentUser.id}
+            ownerName={ownerName}
+            place={place}
           />
           <MoveAndLinkDialogs
             movingAsset={movingAsset}
