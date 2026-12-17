@@ -4,6 +4,7 @@ import teams from '../fixtures/teams.json';
 import users from '../fixtures/users.json';
 import workspace from '../fixtures/workspace.json';
 import { DemoStore } from '../store';
+import { createDemoFetch } from '../transport';
 import { AUTO_SPACE_TEAM_ID } from '../workspaceStore';
 
 const userIds = new Set(users.map((u) => u.id));
@@ -60,6 +61,23 @@ describe('workspace fixture', () => {
     ]);
     for (const [id, name] of seeded) {
       expect(workspace.spaces.find((s) => s.id === id)?.name).toBe(name);
+    }
+  });
+
+  test('every star belongs to a user who can view the starred asset', async () => {
+    const fetch = createDemoFetch();
+    for (const asset of workspace.assets) {
+      for (const userId of asset.starredBy) {
+        const email = users.find((u) => u.id === userId)!.email;
+        const login = await fetch('/v1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password: 'anything' }),
+        });
+        const cookie = login.headers.getSetCookie().find((l) => l.startsWith('achilles_session='))!.split(';')[0];
+        const view = await fetch(`/v1/workspace/assets/${asset.id}`, { headers: { cookie } });
+        expect(view.status, `${email} starred ${asset.title}`).toBe(200);
+      }
     }
   });
 
