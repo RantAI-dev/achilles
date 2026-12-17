@@ -6492,7 +6492,7 @@
             }
           },
           "400": {
-            "description": "Invalid body, attachmentIds, or Idempotency-Key",
+            "description": "Invalid body, attachments, attachmentIds, or Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -14435,12 +14435,32 @@
           "contentType": {
             "type": "string"
           },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A voice message's length in milliseconds. Absent unless the sender set it (W4-24)."
+          },
           "filename": {
             "type": "string"
           },
           "sizeBytes": {
             "type": "integer",
             "format": "int64"
+          },
+          "waveform": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "One integer from 0 to 255 per waveform bar. Absent unless the sender set it."
           }
         }
       },
@@ -19156,6 +19176,43 @@
           }
         }
       },
+      "SendAttachmentRequest": {
+        "type": "object",
+        "description": "One attachment of a send (W4-24). `durationMs` and `waveform` are for a voice message, and the\nblob must be audio.",
+        "required": [
+          "blobId"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The length in milliseconds, an integer from 1 to 86400000.",
+            "maximum": 86400000,
+            "minimum": 1
+          },
+          "waveform": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "One integer from 0 to 255 per bar: 1 to 256 bars.",
+            "maxItems": 256,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "SendMeetingMessageRequest": {
         "type": "object",
         "description": "Request body for `POST /v1/meetings/{id}/messages`.",
@@ -19183,7 +19240,18 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Up to 10 ready blob ids. Not sent together with `attachments`."
+          },
+          "attachments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SendAttachmentRequest"
+            },
+            "description": "Up to 10 ready blobs, each with optional voice-message media (W4-24). Not sent together with\n`attachmentIds`."
           },
           "body": {
             "type": "string"
