@@ -113,6 +113,8 @@ pub(crate) struct Room {
     pub(crate) check_handle: Option<JoinHandle<()>>,
     /// Who waits for the round in flight to be applied.
     pub(crate) round_dones: Vec<oneshot::Sender<()>>,
+    /// The members the round in flight covers, for when its task ends without answering.
+    pub(crate) round_conns: Vec<Uuid>,
     /// The rechecks merged while a round is in flight: one next round.
     pub(crate) pending_recheck: Option<revalidate::PendingRecheck>,
 }
@@ -275,6 +277,7 @@ impl Room {
             check_rx,
             check_handle: None,
             round_dones: Vec::new(),
+            round_conns: Vec::new(),
             pending_recheck: None,
         })
     }
@@ -323,6 +326,12 @@ impl Room {
                     }
                     None => Flow::Continue,
                 },
+                // A round whose task ends without answering (it panicked) still completes:
+                // its members count as unavailable and the next round can start.
+                () = round_finished(&mut self.check_handle), if self.check_handle.is_some() => {
+                    self.on_round_lost().await;
+                    Flow::Continue
+                }
                 message = rx.recv() => match message {
                     Some(message) => self.handle(message).await,
                     None => Flow::End(End::idle()),
@@ -390,6 +399,18 @@ impl Room {
     pub(crate) fn doc(&self) -> Option<&Doc> {
         self.live.as_ref().map(|live| &live.doc)
     }
+}
+
+/// Resolves when the round task in `handle` has ended, however it ended. A poll of the handle
+/// itself reports a panic as a finished join, so the loop never waits on a round that is gone.
+async fn round_finished(handle: &mut Option<JoinHandle<()>>) {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    poll_fn(|cx| match handle.as_mut() {
+        Some(task) => Future::poll(std::pin::Pin::new(task), cx).map(|_| ()),
+        None => Poll::Pending,
+    })
+    .await;
 }
 
 /// Waits until `at`, or forever when there is no deadline. Used in `select!` branches that a guard
