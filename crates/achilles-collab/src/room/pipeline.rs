@@ -26,8 +26,6 @@ enum Failure {
     Apply,
     /// The handler refused the changes.
     Violation,
-    /// The apply panicked.
-    Panic,
 }
 
 /// What an apply that took the update found.
