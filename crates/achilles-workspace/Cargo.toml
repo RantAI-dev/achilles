@@ -50,6 +50,12 @@ name = "reclaim_reservation_pg"
 path = "tests/reclaim_reservation_pg.rs"
 required-features = ["pg-tests"]
 
+# W4-2c slice C: Drive attach, thumbnails and duplicate against PostgreSQL, under concurrency.
+[[test]]
+name = "files_pg"
+path = "tests/files_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"
