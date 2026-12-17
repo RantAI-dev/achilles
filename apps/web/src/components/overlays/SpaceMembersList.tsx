@@ -34,6 +34,96 @@ const InitialsAvatar: React.FC<{ name: string }> = ({ name }) => (
   </span>
 );
 
+interface MemberRowProps {
+  spaceId: string;
+  userId: string;
+  name: string;
+  subtitle?: string;
+  profile: UserProfile | undefined;
+  isYou: boolean;
+  /** The role this person holds now; undefined for someone who can still be added. */
+  memberRole?: string;
+  /** Filtered out: the row stays mounted, so a request that runs or failed is not lost. */
+  hidden?: boolean;
+}
+
+/** One person. Each row owns its requests, so two rows can run or fail side by side. */
+const MemberRow: React.FC<MemberRowProps> = ({
+  spaceId,
+  userId,
+  name,
+  subtitle,
+  profile,
+  isYou,
+  memberRole,
+  hidden,
+}) => {
+  const setMember = useSetSpaceMember();
+  const removeMember = useRemoveSpaceMember();
+  const [addRole, setAddRole] = useState('member');
+
+  const isMember = memberRole !== undefined;
+  const pending = setMember.isPending || removeMember.isPending;
+  const error = setMember.error ?? removeMember.error;
+  const save = (role: string) => {
+    removeMember.reset();
+    setMember.mutate({ spaceId, userId, body: { role } });
+  };
+  const remove = () => {
+    setMember.reset();
+    removeMember.mutate({ spaceId, userId });
+  };
+
+  return (
+    <div hidden={hidden} className="px-3 py-2 space-y-1.5">
+      <div className="flex items-center gap-2.5">
+        {profile ? (
+          <UserAvatar user={profile} size="xs" showPresence />
+        ) : (
+          <InitialsAvatar name={name} />
+        )}
+        <div className="min-w-0 flex-1">
+          <span className="text-xs font-medium text-foreground truncate block">
+            {name}
+            {isYou ? ' (You)' : ''}
+          </span>
+          {subtitle && (
+            <span className="text-[11px] text-muted-foreground truncate block">{subtitle}</span>
+          )}
+        </div>
+        <Select
+          value={memberRole ?? addRole}
+          disabled={pending}
+          onValueChange={isMember ? save : setAddRole}
+          options={ROLE_OPTIONS}
+          aria-label={`Role for ${name}`}
+          className="w-28 shrink-0"
+          size="sm"
+        />
+        <Button
+          type="button"
+          variant={isMember ? 'ghost' : 'outline'}
+          size="sm"
+          disabled={pending}
+          onClick={isMember ? remove : () => save(addRole)}
+        >
+          {isMember ? 'Remove' : 'Add'}
+        </Button>
+      </div>
+      {pending && (
+        <p role="status" className="text-[11px] text-muted-foreground pl-9">
+          Saving…
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive font-medium pl-9">
+          {formatMutationError(error)}
+        </p>
+      )}
+    </div>
+  );
+};
+
 /**
  * The explicit members of one Space, changed one row at a time: a role pick or a remove runs
  * its own request with its own pending state, never as part of the settings Save. Who may hold
@@ -44,11 +134,7 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
   const { canAccess } = useAccess();
   const membersQuery = useSpaceMembers(spaceId);
   const directoryQuery = useDirectory({ enabled: canAccess('contacts') });
-  const setMember = useSetSpaceMember();
-  const removeMember = useRemoveSpaceMember();
-
   const [search, setSearch] = useState('');
-  const [addRoles, setAddRoles] = useState<Record<string, string>>({});
 
   const members = membersQuery.data ?? [];
   const people = useMemo(
@@ -58,35 +144,10 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
   const memberIds = useMemo(() => new Set(members.map((m) => m.userId)), [members]);
-  const candidates = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return people.filter(
-      (p) =>
-        !memberIds.has(p.id) &&
-        (!q || p.name.toLowerCase().includes(q) || p.role.toLowerCase().includes(q))
-    );
-  }, [people, memberIds, search]);
-
-  const rowPending = (userId: string) =>
-    (setMember.isPending && setMember.variables?.userId === userId) ||
-    (removeMember.isPending && removeMember.variables?.userId === userId);
-
-  const rowError = (userId: string): string | null => {
-    if (setMember.isError && setMember.variables?.userId === userId) {
-      return formatMutationError(setMember.error);
-    }
-    if (removeMember.isError && removeMember.variables?.userId === userId) {
-      return formatMutationError(removeMember.error);
-    }
-    return null;
-  };
-
-  const renderPerson = (profile: UserProfile | undefined, name: string) =>
-    profile ? (
-      <UserAvatar user={profile} size="xs" showPresence />
-    ) : (
-      <InitialsAvatar name={name} />
-    );
+  const candidates = people.filter((p) => !memberIds.has(p.id));
+  const q = search.trim().toLowerCase();
+  const matches = (p: UserProfile) =>
+    !q || p.name.toLowerCase().includes(q) || p.role.toLowerCase().includes(q);
 
   return (
     <div className="space-y-2">
@@ -122,54 +183,17 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
             </p>
           ) : (
             <div className="rounded-lg border border-border divide-y divide-border">
-              {members.map((member) => {
-                const pending = rowPending(member.userId);
-                const error = rowError(member.userId);
-                const isYou = member.userId === currentUser.id;
-                return (
-                  <div key={member.userId} className="px-3 py-2 space-y-1.5">
-                    <div className="flex items-center gap-2.5">
-                      {renderPerson(usersById.get(member.userId), member.displayName)}
-                      <div className="min-w-0 flex-1">
-                        <span className="text-xs font-medium text-foreground truncate block">
-                          {member.displayName}
-                          {isYou ? ' (You)' : ''}
-                        </span>
-                      </div>
-                      <Select
-                        value={member.role}
-                        disabled={pending}
-                        onValueChange={(role) =>
-                          setMember.mutate({ spaceId, userId: member.userId, body: { role } })
-                        }
-                        options={ROLE_OPTIONS}
-                        aria-label={`Role for ${member.displayName}`}
-                        className="w-28 shrink-0"
-                        size="sm"
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => removeMember.mutate({ spaceId, userId: member.userId })}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                    {pending && (
-                      <p role="status" className="text-[11px] text-muted-foreground pl-9">
-                        Saving…
-                      </p>
-                    )}
-                    {error && (
-                      <p role="alert" className="text-xs text-destructive font-medium pl-9">
-                        {error}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
+              {members.map((member) => (
+                <MemberRow
+                  key={member.userId}
+                  spaceId={spaceId}
+                  userId={member.userId}
+                  name={member.displayName}
+                  profile={usersById.get(member.userId)}
+                  isYou={member.userId === currentUser.id}
+                  memberRole={member.role}
+                />
+              ))}
             </div>
           )}
 
@@ -187,63 +211,21 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
               />
             </div>
             <div className="rounded-lg border border-border divide-y divide-border max-h-44 overflow-y-auto">
-              {candidates.length === 0 ? (
+              {!candidates.some(matches) && (
                 <p className="px-3 py-2 text-xs text-muted-foreground">No one else to add.</p>
-              ) : (
-                candidates.map((person) => {
-                  const pending = rowPending(person.id);
-                  const error = rowError(person.id);
-                  const role = addRoles[person.id] ?? 'member';
-                  return (
-                    <div key={person.id} className="px-3 py-2 space-y-1.5">
-                      <div className="flex items-center gap-2.5">
-                        {renderPerson(usersById.get(person.id) ?? person, person.name)}
-                        <div className="min-w-0 flex-1">
-                          <span className="text-xs font-medium text-foreground truncate block">
-                            {person.name}
-                            {person.id === currentUser.id ? ' (You)' : ''}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground truncate block">
-                            {person.role}
-                          </span>
-                        </div>
-                        <Select
-                          value={role}
-                          disabled={pending}
-                          onValueChange={(next) =>
-                            setAddRoles((prev) => ({ ...prev, [person.id]: next }))
-                          }
-                          options={ROLE_OPTIONS}
-                          aria-label={`Role for ${person.name}`}
-                          className="w-28 shrink-0"
-                          size="sm"
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={pending}
-                          onClick={() =>
-                            setMember.mutate({ spaceId, userId: person.id, body: { role } })
-                          }
-                        >
-                          Add
-                        </Button>
-                      </div>
-                      {pending && (
-                        <p role="status" className="text-[11px] text-muted-foreground pl-9">
-                          Saving…
-                        </p>
-                      )}
-                      {error && (
-                        <p role="alert" className="text-xs text-destructive font-medium pl-9">
-                          {error}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })
               )}
+              {candidates.map((person) => (
+                <MemberRow
+                  key={person.id}
+                  spaceId={spaceId}
+                  userId={person.id}
+                  name={person.name}
+                  subtitle={person.role}
+                  profile={usersById.get(person.id) ?? person}
+                  isYou={person.id === currentUser.id}
+                  hidden={!matches(person)}
+                />
+              ))}
             </div>
           </div>
         </>
