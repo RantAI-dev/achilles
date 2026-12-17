@@ -2,7 +2,7 @@
 //! make the whole check unavailable.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use achilles_auth::SessionContext;
@@ -12,10 +12,26 @@ use achilles_core::asset_kind::AssetKind;
 use uuid::Uuid;
 
 /// Grants keyed by `(asset, user)`. A missing grant is no access.
-#[derive(Default)]
 pub struct FakeAccess {
     grants: Mutex<HashMap<(Uuid, Uuid), DocumentAccess>>,
     unavailable: AtomicBool,
+    gate: tokio::sync::watch::Sender<bool>,
+    entered: AtomicUsize,
+    concurrent: AtomicUsize,
+    max_concurrent: AtomicUsize,
+}
+
+impl Default for FakeAccess {
+    fn default() -> Self {
+        Self {
+            grants: Mutex::new(HashMap::new()),
+            unavailable: AtomicBool::new(false),
+            gate: tokio::sync::watch::channel(true).0,
+            entered: AtomicUsize::new(0),
+            concurrent: AtomicUsize::new(0),
+            max_concurrent: AtomicUsize::new(0),
+        }
+    }
 }
 
 impl FakeAccess {
@@ -47,6 +63,26 @@ impl FakeAccess {
         self.unavailable.store(on, Ordering::SeqCst);
     }
 
+    /// Holds every check open until `release_checks`: a check that cannot answer yet.
+    pub fn hold_checks(&self) {
+        self.gate.send_replace(false);
+    }
+
+    /// Lets held checks and every later check through.
+    pub fn release_checks(&self) {
+        self.gate.send_replace(true);
+    }
+
+    /// How many checks have been entered.
+    pub fn checks_entered(&self) -> usize {
+        self.entered.load(Ordering::SeqCst)
+    }
+
+    /// The most checks in flight at once so far.
+    pub fn max_concurrent_checks(&self) -> usize {
+        self.max_concurrent.load(Ordering::SeqCst)
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<(Uuid, Uuid), DocumentAccess>> {
         self.grants.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -59,6 +95,12 @@ impl AccessCheck for FakeAccess {
         asset_id: Uuid,
     ) -> BoxFuture<'a, Result<Option<DocumentAccess>, AccessError>> {
         Box::pin(async move {
+            self.entered.fetch_add(1, Ordering::SeqCst);
+            let seen = self.concurrent.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_concurrent.fetch_max(seen, Ordering::SeqCst);
+            let mut gate = self.gate.subscribe();
+            let _ = gate.wait_for(|open| *open).await;
+            self.concurrent.fetch_sub(1, Ordering::SeqCst);
             if self.unavailable.load(Ordering::SeqCst) {
                 return Err(AccessError::Unavailable);
             }
