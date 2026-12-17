@@ -28,6 +28,8 @@ pub struct Config {
     pub recording: RecordingConfig,
     /// `ACHILLES_RECORDING_TEMPLATE_URL`: the page Egress loads for a recording. `None` when unset.
     pub recording_template_url: Option<String>,
+    /// `ACHILLES_WORKSPACE_ORG_QUOTA_BYTES`: the org's Workspace storage quota.
+    pub workspace: WorkspaceConfig,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -103,6 +105,7 @@ pub use crate::ip_cidr::IpCidr;
 pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
 pub use crate::recording_config::RecordingConfig;
 pub use crate::s3_config::S3Config;
+pub use crate::workspace_config::WorkspaceConfig;
 
 /// Session lifetime bounds in seconds: 5 minutes to 90 days.
 const SESSION_SECONDS_MIN: u64 = 300;
@@ -305,6 +308,7 @@ impl Config {
         let recording =
             crate::recording_config::parse(&non_empty, parsed_media.media.as_ref(), s3.as_ref())?;
         let recording_template_url = crate::recording_config::parse_template_url(&non_empty)?;
+        let workspace = crate::workspace_config::parse(&non_empty)?;
 
         Ok(Self {
             host,
@@ -334,6 +338,7 @@ impl Config {
             env,
             recording,
             recording_template_url,
+            workspace,
         })
     }
 }
