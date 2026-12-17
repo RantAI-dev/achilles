@@ -8,6 +8,8 @@ export interface ParsedAppRoute {
   docsTab: DocsRouteTab;
   /** The open chat room from `/chat/<id>`, with its case kept; null for the bare list. */
   chatConversationId: string | null;
+  /** The share link's token from `/share/<token>`, kept as written; null elsewhere. */
+  shareLinkToken: string | null;
 }
 
 export const VALID_MODULES: readonly ModuleId[] = [
@@ -35,11 +37,25 @@ function decodeSegment(segment: string): string | null {
   }
 }
 
+const SHARE_RE = /^\/share\/([^/]+)\/?$/i;
+
 export function parseAppRoute(pathname: string): ParsedAppRoute {
+  // Like `auth/paths.ts`: case-insensitive prefix, at most one trailing slash, token verbatim.
+  // The workspace is the module it opens into; the opener consumes the token on arrival.
+  const share = SHARE_RE.exec(pathname);
+  if (share) {
+    return {
+      appMode: 'prototype',
+      activeModule: 'workspace',
+      docsTab: 'requirements',
+      chatConversationId: null,
+      shareLinkToken: share[1],
+    };
+  }
   const segments = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
   // Only the module and docs-tab segments are case-insensitive; a conversation id keeps its case.
   const head = segments[0]?.toLowerCase();
-  const base = { chatConversationId: null, docsTab: 'requirements' as DocsRouteTab };
+  const base = { chatConversationId: null, docsTab: 'requirements' as DocsRouteTab, shareLinkToken: null };
 
   if (head === undefined) {
     return { ...base, appMode: 'prototype', activeModule: 'home' };

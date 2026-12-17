@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { AppMode, ModuleId } from '../../types/achilles';
 import { buildAppRoute, parseAppRoute, type DocsRouteTab } from '../routing';
 
-const HOME = { appMode: 'prototype', activeModule: 'home', docsTab: 'requirements', chatConversationId: null };
+const HOME = { appMode: 'prototype', activeModule: 'home', docsTab: 'requirements', chatConversationId: null, shareLinkToken: null };
 
 describe('parseAppRoute', () => {
   it('maps the root path to the prototype home', () => {
@@ -15,20 +15,23 @@ describe('parseAppRoute', () => {
       appMode: 'prototype',
       activeModule: 'calendar',
       docsTab: 'requirements',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
     expect(parseAppRoute('/workspace')).toEqual({
       appMode: 'prototype',
       activeModule: 'workspace',
       docsTab: 'requirements',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
     expect(parseAppRoute('/admin')).toEqual({
       appMode: 'prototype',
       activeModule: 'admin',
       docsTab: 'requirements',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
   });
 
   it('recognises every module id', () => {
@@ -55,8 +58,9 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'requirements',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
   });
 
   it('maps /docs/requirements to the requirements tab', () => {
@@ -64,8 +68,9 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'requirements',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
   });
 
   it('maps /docs/architecture to the architecture tab', () => {
@@ -73,8 +78,9 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'architecture',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
   });
 
   it('ignores trailing slashes', () => {
@@ -90,8 +96,9 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'architecture',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
   });
 
   it('falls back to the prototype home for an unknown path', () => {
@@ -105,8 +112,9 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'requirements',
-    chatConversationId: null,
-  });
+      chatConversationId: null,
+      shareLinkToken: null,
+    });
   });
 });
 
@@ -141,7 +149,7 @@ describe('buildAppRoute', () => {
     ];
     for (const [appMode, activeModule, docsTab] of cases) {
       const path = buildAppRoute(appMode, activeModule, docsTab);
-      expect(parseAppRoute(path)).toEqual({ appMode, activeModule, docsTab, chatConversationId: null });
+      expect(parseAppRoute(path)).toEqual({ appMode, activeModule, docsTab, chatConversationId: null, shareLinkToken: null });
     }
   });
 });
@@ -153,6 +161,7 @@ describe('chat room in the path (W2-22)', () => {
       activeModule: 'chat',
       docsTab: 'requirements',
       chatConversationId: '0193b2c4-AbC',
+      shareLinkToken: null,
     });
   });
 
@@ -188,6 +197,7 @@ describe('chat room in the path (W2-22)', () => {
       activeModule: 'mail',
       docsTab: 'requirements',
       chatConversationId: null,
+      shareLinkToken: null,
     });
     expect(parseAppRoute('/calendar/2026-12-05').activeModule).toBe('calendar');
     expect(parseAppRoute('/calendar/2026-12-05').chatConversationId).toBeNull();
@@ -206,5 +216,32 @@ describe('chat room in the path (W2-22)', () => {
     expect(buildAppRoute('prototype', 'chat', 'requirements', null)).toBe('/chat');
     expect(buildAppRoute('prototype', 'mail', 'requirements', 'abc')).toBe('/mail');
     expect(buildAppRoute('docs', 'chat', 'architecture', 'abc')).toBe('/docs/architecture');
+  });
+});
+
+describe('share link in the path', () => {
+  it('parses /share/<token> to the workspace and keeps the token as written', () => {
+    expect(parseAppRoute('/share/AbC_dEf-123')).toEqual({
+      appMode: 'prototype',
+      activeModule: 'workspace',
+      docsTab: 'requirements',
+      chatConversationId: null,
+      shareLinkToken: 'AbC_dEf-123',
+    });
+  });
+
+  it('is case-insensitive in the prefix, allows one trailing slash, and refuses other shapes', () => {
+    expect(parseAppRoute('/SHARE/AbC/').shareLinkToken).toBe('AbC');
+    expect(parseAppRoute('/share')).toEqual(HOME);
+    expect(parseAppRoute('/share/')).toEqual(HOME);
+    expect(parseAppRoute('/share/a/b')).toEqual(HOME);
+    expect(parseAppRoute('/share/a//')).toEqual(HOME);
+    expect(parseAppRoute('/shares/a')).toEqual(HOME);
+  });
+
+  it('leaves every other route without a share token', () => {
+    expect(parseAppRoute('/workspace').shareLinkToken).toBeNull();
+    expect(parseAppRoute('/chat/abc').shareLinkToken).toBeNull();
+    expect(parseAppRoute('/').shareLinkToken).toBeNull();
   });
 });
