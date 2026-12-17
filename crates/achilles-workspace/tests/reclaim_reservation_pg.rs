@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use achilles_blobs::{
     BLOB_RECLAIM_JOB, BlobReclaimHandler, BoxFuture, ObjectStore, StoreError, VerifiedObject,
+    staging_key,
 };
 use achilles_core::workspace_hooks::StorageQuotaContributor;
 use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
@@ -233,6 +234,52 @@ async fn reclaim_of_a_reserved_blob_takes_no_org_lock_and_keeps_everything() {
         "the blob row is deleted"
     );
     assert!(!store.has(&key), "the object is deleted");
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn reclaim_of_a_pending_blob_deletes_its_staged_object() {
+    let db = TestDb::new().await;
+    let org = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Reclaim Org')")
+        .bind(org)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let blob = Uuid::now_v7();
+    // A pending blob whose client sent its PUT but never called complete: no
+    // `storage_key` yet, and no upload reservation.
+    sqlx::query(
+        "INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, status, \
+         storage_key, expires_at, uploaded_at) \
+         VALUES ($1, $2, $3, $4, 'image/png', 'picture.png', 'pending', NULL, \
+          now() + interval '1 hour', NULL)",
+    )
+    .bind(blob)
+    .bind(org)
+    .bind(vec![0_u8; 32])
+    .bind(SIZE)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let store = Arc::new(MemStore::default());
+    let key = staging_key(org, blob);
+    store.put(&key, b"staged-bytes");
+    let contributors: Contributors =
+        Arc::from(Vec::<Arc<dyn StorageQuotaContributor<PgConnection>>>::new());
+    let guard = PgBlobQuotaGuard::new(u64::MAX, contributors);
+    let handler = BlobReclaimHandler::new(store.clone()).with_quota_guard(Arc::new(guard));
+
+    run_reclaim(&db, &handler, org, blob).await;
+
+    assert_eq!(
+        blob_count(&db.pool, org, blob).await,
+        0,
+        "the blob row is deleted"
+    );
+    assert!(!store.has(&key), "the staged object is deleted");
 
     db.finish().await;
 }
