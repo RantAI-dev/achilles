@@ -88,6 +88,12 @@ name = "trash_purge_budget_pg"
 path = "tests/trash_purge_budget_pg.rs"
 required-features = ["pg-tests"]
 
+# document_access: the document socket's workspace access check, against PostgreSQL.
+[[test]]
+name = "document_access_pg"
+path = "tests/document_access_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"
