@@ -56,6 +56,16 @@ export function invalidateAssetReads(queryClient: QueryClient, epoch: number): P
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.assets(epoch) });
 }
 
+/**
+ * The `onError` of a sharing write. A refusal means that the rights on screen are old, so the file and its
+ * lists are read again. It does not wait: the message of the refusal shows at once.
+ */
+export function rereadWhenRefused(queryClient: QueryClient, epoch: number): (error: unknown) => void {
+  return (error) => {
+    if (isRefused(error)) void invalidateAssetReads(queryClient, epoch);
+  };
+}
+
 /** One asset's grant writes refresh its grant list; leaving also refreshes through `invalidateAssetReads`. */
 export function invalidateGrantReads(queryClient: QueryClient, epoch: number, assetId: string): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.grants(epoch, assetId) });

@@ -12,6 +12,7 @@ import {
 } from '../clients/workspace';
 import {
   invalidateShareLinkReads,
+  rereadWhenRefused,
   useWorkspaceQueryClient,
   workspaceKeys,
   workspaceReadRetry,
@@ -52,6 +53,7 @@ export function useCreateShareLink() {
       // The answer holds the address, which nothing may keep once its screen is gone.
       gcTime: 0,
       onSuccess: (_data, { assetId }) => invalidateShareLinkReads(queryClient, epoch, assetId),
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );
@@ -67,6 +69,7 @@ export function useUpdateShareLink() {
       mutationFn: ({ assetId, linkId, body }: { assetId: string; linkId: string; body: PatchShareLinkRequest }) =>
         updateShareLink(transport, assetId, linkId, body),
       onSuccess: (_data, { assetId }) => invalidateShareLinkReads(queryClient, epoch, assetId),
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );
@@ -82,6 +85,7 @@ export function useRevokeShareLink() {
       mutationFn: ({ assetId, linkId }: { assetId: string; linkId: string }) =>
         revokeShareLink(transport, assetId, linkId),
       onSuccess: (_data, { assetId }) => invalidateShareLinkReads(queryClient, epoch, assetId),
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );

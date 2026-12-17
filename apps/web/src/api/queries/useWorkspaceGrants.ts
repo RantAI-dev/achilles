@@ -12,6 +12,7 @@ import {
 import {
   invalidateAssetReads,
   invalidateGrantReads,
+  rereadWhenRefused,
   useWorkspaceQueryClient,
   workspaceKeys,
   workspaceReadRetry,
@@ -49,6 +50,7 @@ export function useCreateGrant() {
     {
       mutationFn: ({ assetId, body }: { assetId: string; body: CreateGrantRequest }) => createGrant(transport, assetId, body),
       onSuccess: (_data, { assetId }) => invalidateGrantReads(queryClient, epoch, assetId),
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );
@@ -64,6 +66,7 @@ export function useUpdateGrant() {
       mutationFn: ({ assetId, grantId, body }: { assetId: string; grantId: string; body: PatchGrantRequest }) =>
         updateGrant(transport, assetId, grantId, body),
       onSuccess: (_data, { assetId }) => invalidateGrantReads(queryClient, epoch, assetId),
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );
@@ -86,6 +89,7 @@ export function useRemoveGrant() {
         leaving
           ? Promise.all([invalidateGrantReads(queryClient, epoch, assetId), invalidateAssetReads(queryClient, epoch)])
           : invalidateGrantReads(queryClient, epoch, assetId),
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );

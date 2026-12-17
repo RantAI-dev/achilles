@@ -44,7 +44,8 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
 
   // Both lists are read in full: keep asking for the next page until none is left. Never during
   // another read of the list, which asking would cut off, and never after a failed one: Try again does.
-  const readOn = open && !assetQuery.data?.trashedAt;
+  const refused = [assetQuery, grantsQuery, linksQuery].some((query) => isRefused(query.error));
+  const readOn = open && !refused && assetQuery.isSuccess && !assetQuery.data.trashedAt;
   const loadAllGrants =
     readOn && grantsQuery.hasNextPage && !grantsQuery.isFetching && !grantsQuery.isError;
   useEffect(() => {
@@ -61,10 +62,10 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
   const asset = assetQuery.data;
   const grants = grantsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const links = linksQuery.data?.pages.flatMap((page) => page.data) ?? [];
-  const refused = [assetQuery, grantsQuery, linksQuery].some((query) => isRefused(query.error));
   const failed = [assetQuery, grantsQuery, linksQuery].some((query) => query.isError && !query.data);
   const stale = !failed && (assetQuery.isError || grantsQuery.isError || linksQuery.isError);
   const loading = assetQuery.isPending || grantsQuery.isPending || linksQuery.isPending;
+  const more = !stale && (grantsQuery.hasNextPage || linksQuery.hasNextPage);
   const close = () => onOpenChange(false);
   const retry = () => {
     void assetQuery.refetch();
@@ -121,6 +122,11 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
                     Try again
                   </Button>
                 </div>
+              )}
+              {more && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Loading more…
+                </p>
               )}
               {asset.space && (
                 <p className="text-xs text-muted-foreground">
