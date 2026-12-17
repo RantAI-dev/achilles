@@ -2,7 +2,7 @@ import React from 'react';
 import { MonitorUp, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import type { UserProfile, WorkspaceAsset } from '../../types/achilles';
+import type { UserProfile } from '../../types/achilles';
 import { MeetingWaitingView } from './MeetingWaitingView';
 import { describeMeeting } from './state/meetingPresentation';
 import { formatMeetingStatusLabel } from './state/statusLabel';
@@ -15,7 +15,7 @@ import type { StageViewState } from './stage/stageLayout';
 interface MeetingStageProps {
   meeting: MeetingDetail;
   sessionState: MeetingSessionState;
-  linkedAsset?: WorkspaceAsset;
+  linkedAsset?: { id: string; title: string };
   canViewLinkedAsset: boolean;
   onOpenAsset: (id: string) => void;
   getUserById: (id: string) => UserProfile;
@@ -47,7 +47,7 @@ function WaitingWithRecordings({
 const CO_VIEW_CLASS =
   'rounded-lg border border-white/15 hover:border-primary/70 bg-white/[0.04] hover:bg-white/[0.07] p-4 flex flex-col items-center justify-center text-center transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer';
 
-function CoViewButton({ asset, onOpen, className }: { asset: WorkspaceAsset; onOpen: (id: string) => void; className?: string }) {
+function CoViewButton({ asset, onOpen, className }: { asset: { id: string; title: string }; onOpen: (id: string) => void; className?: string }) {
   return (
     <button type="button" onClick={() => onOpen(asset.id)} className={`${CO_VIEW_CLASS} ${className ?? ''}`}>
       <MonitorUp className="h-5 w-5 text-primary mb-2" />

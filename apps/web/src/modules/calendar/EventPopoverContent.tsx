@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Building2, CalendarX, Eye, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
-import { formatMutationError } from '../../api/errors';
+import { formatMutationError, isRefused } from '../../api/errors';
+import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
 import {
   achillesConferenceOf,
   useCalendarEvent,
@@ -12,7 +13,6 @@ import {
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { canViewAsset } from '../../lib/permissions';
 import { formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
@@ -91,10 +91,6 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   onEdit,
 }) => {
   const {
-    currentUser,
-    assets,
-    spaces,
-    teams,
     setActiveModule,
     setActiveMeetingId,
     openWorkspaceAsset,
@@ -125,10 +121,13 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   const meetingRow = conf ? meetingsList?.find((m) => m.id === conf.meetingId) : undefined;
   const meetingAction = meetingRow ? describeMeeting(meetingRow).eventAction : 'Join Meeting';
 
-  const linkedAgenda = ev.agendaDocId ? assets.find((a) => a.id === ev.agendaDocId) : undefined;
-  const canOpenAgenda = linkedAgenda
-    ? canViewAsset(currentUser, linkedAgenda, spaces, teams)
-    : false;
+  // The agenda doc is read from the server by id: the button appears only after it answers.
+  const agendaQuery = useWorkspaceAsset(ev.agendaDocId ?? null, {
+    enabled: Boolean(ev.agendaDocId),
+  });
+  const linkedAgenda =
+    agendaQuery.data && !isRefused(agendaQuery.error) ? agendaQuery.data : undefined;
+  const canOpenAgenda = Boolean(linkedAgenda);
 
   const handleCancel = async () => {
     if (recurrenceOn && isSeriesOccurrence(ev)) {

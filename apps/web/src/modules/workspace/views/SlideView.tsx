@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { Play, X } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canViewAsset } from '../../../lib/permissions';
+import { isRefused } from '../../../api/errors';
+import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 
 export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = ({ asset, canEdit }) => {
-  const { organization, currentUser, assets, spaces, teams, baseRecords } = useAchilles();
+  const { organization, baseRecords } = useAchilles();
   const [activeSlide, setActiveSlide] = useState(0);
   const [presenterMode, setPresenterMode] = useState(false);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -19,12 +20,15 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
     'Walk the team through our phased rollout milestones from kickoff to customer launch.',
   ]);
 
-  const embeddedBaseAsset = asset.embeddedBaseId
-    ? assets.find((a) => a.id === asset.embeddedBaseId)
-    : undefined;
-  const canViewRoadmapBase = Boolean(
-    embeddedBaseAsset && canViewAsset(currentUser, embeddedBaseAsset, spaces, teams)
-  );
+  // The linked Base is read from the server by id (useWorkspaceAsset: the slide needs only
+  // the answered row). Until it answers, the roadmap slide waits on a quiet placeholder.
+  const embeddedQuery = useWorkspaceAsset(asset.embeddedBaseId ?? null);
+  const embeddedBaseAsset =
+    embeddedQuery.data && !isRefused(embeddedQuery.error) && embeddedQuery.data.kind === 'base'
+      ? embeddedQuery.data
+      : null;
+  const canViewRoadmapBase = Boolean(embeddedBaseAsset);
+  const roadmapLoading = Boolean(asset.embeddedBaseId) && embeddedQuery.isPending;
   const roadmap =
     embeddedBaseAsset && canViewRoadmapBase
       ? baseRecords.filter((r) => r.tableId === embeddedBaseAsset.id)
@@ -144,7 +148,15 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
             )}
           </div>
 
-          {canViewRoadmapBase ? (
+          {roadmapLoading ? (
+            <div
+              role="status"
+              aria-label="Loading linked Base"
+              className="rounded-lg border border-border bg-muted/35 px-4 py-6 text-center text-xs text-muted-foreground"
+            >
+              Loading linked Base…
+            </div>
+          ) : canViewRoadmapBase ? (
             <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2.5">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Roadmap Stage Distribution (Base)

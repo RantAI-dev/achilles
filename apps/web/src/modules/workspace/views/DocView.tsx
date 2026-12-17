@@ -8,7 +8,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canViewAsset } from '../../../lib/permissions';
+import { isRefused } from '../../../api/errors';
+import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
@@ -21,9 +22,6 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
 }) => {
   const {
     currentUser,
-    assets,
-    spaces,
-    teams,
     baseRecords,
     openWorkspaceAsset,
     getUserById,
@@ -40,16 +38,17 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
   >([]);
   const [newComment, setNewComment] = useState('');
 
-  const embeddedBaseAsset = asset.embeddedBaseId
-    ? assets.find((a) => a.id === asset.embeddedBaseId)
-    : undefined;
-  const canShowEmbeddedBase = Boolean(
-    embeddedBaseAsset && canViewAsset(currentUser, embeddedBaseAsset, spaces, teams)
-  );
-  const embeddedBasePreview =
-    embeddedBaseAsset && canShowEmbeddedBase
-      ? baseRecords.filter((r) => r.tableId === embeddedBaseAsset.id).slice(0, 4)
-      : [];
+  // The embed is read from the server by id: it shows only after the server answers for a
+  // Base, never under a sample title. useWorkspaceAsset, not the editor hook, because the
+  // embed needs only the answered row (title, kind), not share-link rights or editor content.
+  const embeddedQuery = useWorkspaceAsset(asset.embeddedBaseId ?? null);
+  const embeddedBase =
+    embeddedQuery.data && !isRefused(embeddedQuery.error) && embeddedQuery.data.kind === 'base'
+      ? embeddedQuery.data
+      : null;
+  const embeddedBasePreview = embeddedBase
+    ? baseRecords.filter((r) => r.tableId === embeddedBase.id).slice(0, 4)
+    : [];
 
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,19 +119,33 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
             />
           </div>
 
-          {/* Live Embedded Base Widget: shown when the doc links a Base the viewer can see */}
-          {embeddedBaseAsset && canShowEmbeddedBase && (
+          {/* Live Embedded Base Widget: shown only after the server answers for the linked Base */}
+          {asset.embeddedBaseId && embeddedQuery.isPending && (
+            <div
+              role="status"
+              aria-label="Loading embedded Base"
+              className="rounded-lg border border-border bg-background px-4 py-6 text-center text-xs text-muted-foreground"
+            >
+              Loading embedded Base…
+            </div>
+          )}
+          {asset.embeddedBaseId && !embeddedQuery.isPending && !embeddedBase && (
+            <p className="rounded-lg border border-border bg-background px-4 py-3 text-xs text-muted-foreground">
+              Embedded Base unavailable.
+            </p>
+          )}
+          {embeddedBase && (
             <div className="rounded-lg border border-border bg-background overflow-hidden">
               <div className="px-4 py-3 bg-muted/40 border-b border-border flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Database className="h-4 w-4 text-primary" />
                   <span className="text-sm font-semibold text-foreground">
-                    Embedded Base · {embeddedBaseAsset.title}
+                    Embedded Base · {embeddedBase.title}
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => openWorkspaceAsset(embeddedBaseAsset.id)}
+                  onClick={() => openWorkspaceAsset(embeddedBase.id)}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer"
                 >
                   Open Full Base <ExternalLink className="h-3.5 w-3.5" />
