@@ -195,6 +195,23 @@ describe('palette files from the server', () => {
     await waitFor(() => expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0));
   });
 
+  it('a command that matches the typed words stays highlighted above the files', async () => {
+    // The server finds a file for any search, so file rows are there while the words are typed.
+    mountPalette({
+      intercept: (path) =>
+        path.includes('/v1/workspace/assets') && path.includes('view=my_drive') && path.includes('q=')
+          ? pageWith(assetRow('44444444-4444-5444-8444-444444444444', 'Plain Notes'))
+          : null,
+    });
+    expect(await screen.findByText('Product Roadmap')).toBeTruthy();
+    await userEvent.type(input(), 'New');
+    expect(await screen.findByText('Plain Notes')).toBeTruthy();
+    await userEvent.type(input(), ' Issue');
+    await waitFor(() => expect(selectedRowText()).toContain('New Issue'));
+    await tick(400);
+    expect(selectedRowText()).toContain('New Issue');
+  });
+
   it('a failure shows one line in the group and the other groups keep working', async () => {
     mountPalette({
       intercept: (path) => (path.includes('/v1/workspace/assets') ? fail500() : null),

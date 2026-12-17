@@ -1,7 +1,7 @@
 // Home's files read the server through the Recent merge: the widget asks only while it is on
 // screen, the rail's Files tab only while it is active, and no door answers from seed data.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -314,6 +314,16 @@ describe('Home requests only where the files are', () => {
     await tick(250);
     expect(workspaceCalls(recorded)).toEqual([]);
     expect(screen.queryByRole('region', { name: 'Recent files' })).toBeNull();
+  });
+
+  it('browsing the widget gallery shows Recent files without asking the server', async () => {
+    window.localStorage.setItem(`achilles.home.layout.v1.${ALEX_ID}`, JSON.stringify([]));
+    const recorded = mountHomeModule();
+    await userEvent.click(await screen.findByRole('button', { name: 'Add widget' }));
+    const gallery = await screen.findByRole('dialog', { name: 'Add widget' });
+    expect(within(gallery).getAllByText('Recent files').length).toBeGreaterThan(0);
+    await tick(250);
+    expect(workspaceCalls(recorded)).toEqual([]);
   });
 
   it('the conversation view asks only on the Files tab', async () => {

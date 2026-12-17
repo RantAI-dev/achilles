@@ -11,7 +11,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { ApprovalRequest, TaskItem, TaskProject } from '../../types/achilles';
 import { HomeBackdrop } from './HomeBackdrop';
 import { BackgroundMenu, GHOST_BTN, OUTLINE_BTN, PHONE_ICON_BTN, TemplatesMenu } from './HomeCustomize';
-import { HomeFilesCard } from './HomeFilesCard';
+import { HomeFilesCard, HomeFilesPreview } from './HomeFilesCard';
 import { HomeInbox } from './HomeInbox';
 import { HomeDueSoon, HomeSchedule } from './HomeSide';
 import { HomeSummary } from './HomeSummary';
@@ -163,7 +163,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           />
         );
       case 'files':
-        return (
+        return preview ? (
+          <HomeFilesPreview />
+        ) : (
           <HomeFilesCard
             columns={w.size === 'm' ? 2 : w.size === 'l' ? 3 : 4}
             scopeProjectId={scopedProject?.id ?? null}
