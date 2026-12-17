@@ -365,20 +365,12 @@ pub(crate) async fn set_asset_thumbnail(
     // between the store and the commit would stay for ever with no row and no reservation.
     // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
     // detaches the task, which still commits or compensates.
-    // One permit, taken right before the spawn and held by the task: it caps how many
-    // detached thumbnail tasks run at once, and graceful shutdown waits on the same set.
-    let permit = match state.thumbnail_tasks().acquire().await {
-        Ok(permit) => permit,
-        Err(err) => {
-            return ApiError::new(ErrorCode::Internal)
-                .with_cause(err.to_string())
-                .into_response();
-        }
-    };
+    // Graceful shutdown waits for every task counted here.
+    let running = state.thumbnail_tasks().start();
     let span = tracing::Span::current();
     let task = tokio::spawn(
         async move {
-            let _permit = permit;
+            let _running = running;
             let stored = retry_after_prune(&pool, org_id, "workspace.thumbnail.upload", || {
                 blobs.create_ready_with_quota(&bc, thumbnail_id, filename, &declared, bytes.clone())
             })

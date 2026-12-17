@@ -230,7 +230,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .with_duplicate_hook(Arc::new(achilles_crdt::CrdtDuplicateHook::default()))
         .with_duplicate_hook(Arc::new(achilles_workspace::files::DriveDuplicateHook))
         .build()?;
-    let thumbnail_tasks = crate::PendingTasks::new();
+    let thumbnail_tasks = crate::PendingTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_thumbnail_tasks(thumbnail_tasks.clone())
         .with_blobs(blobs.clone())
@@ -443,7 +443,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 leftover_repair_handle,
                 recording_workers.join(),
             );
-            thumbnail_tasks.wait().await;
+            let _ = tokio::time::timeout(config.shutdown_timeout, thumbnail_tasks.wait()).await;
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
