@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use achilles_crdt::CrdtError;
 use uuid::Uuid;
-use yrs::StateVector;
+use yrs::{ClientID, StateVector};
 
 use super::members::encoded;
 use super::{End, Flow, Room};
@@ -19,8 +19,15 @@ use crate::protocol::{
 const FAILURES_TO_END: u32 = 2;
 
 impl Room {
-    /// Appends `bytes` and, once it is stored, broadcasts it and acknowledges the sender.
-    pub(crate) async fn commit(&mut self, conn: Uuid, bytes: Vec<u8>, pre_sv: StateVector) -> Flow {
+    /// Appends `bytes` and, once it is stored, binds the sender's fresh client ids, broadcasts
+    /// it and acknowledges the sender.
+    pub(crate) async fn commit(
+        &mut self,
+        conn: Uuid,
+        bytes: Vec<u8>,
+        pre_sv: StateVector,
+        fresh: &[ClientID],
+    ) -> Flow {
         let store = Arc::clone(&self.shared.store);
         let limit = self.shared.config.store_timeout;
         let batch = [bytes.as_slice()];
@@ -37,6 +44,12 @@ impl Room {
                 self.sizes.estimate = self.sizes.estimate.saturating_add(len);
                 self.sizes.applied_since = self.sizes.applied_since.saturating_add(len);
                 self.refresh_cost();
+                if let Some(member) = self.members.get(&conn) {
+                    let user = member.user_id;
+                    for client in fresh {
+                        self.bindings.entry(*client).or_insert(user);
+                    }
+                }
                 let frame = encoded(&ServerFrame::Update {
                     generation: self.generation,
                     update: bytes,
