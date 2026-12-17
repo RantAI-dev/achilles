@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
-use crate::assets::row::lock_live_asset_shared;
+use crate::assets::row::{lock_live_asset_shared, lock_organization_shared};
 use crate::assets::view::load_view;
 use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
@@ -28,6 +28,8 @@ impl WorkspaceService {
             return Err(WorkspaceError::NotFound);
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // The organization is locked before the source row, the order every duplicate hook assumes.
+        lock_organization_shared(&mut tx, caller.org_id).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
         let Some(hook) = self.hooks.duplicate_hook_for(source.kind) else {
