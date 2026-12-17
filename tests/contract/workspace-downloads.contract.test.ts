@@ -211,6 +211,32 @@ describeContract("workspace-downloads", (target) => {
     }
   });
 
+  test("PNG bytes declared as octet-stream are signed as image/png inline", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "declared.bin",
+      contentType: "application/octet-stream",
+      bytes: pngBytes(10, 10),
+    });
+
+    const { body } = await downloadAs(target, org.owner, asset.id, "?disposition=inline");
+    expect(signedParams(body.url).get("response-content-type")).toBe("image/png");
+    expect((signedParams(body.url).get("response-content-disposition") ?? "").startsWith("inline")).toBe(true);
+  });
+
+  test("HTML bytes declared as image/png are signed as octet-stream attachment", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "fake.png",
+      contentType: "image/png",
+      bytes: bytesOf("<!doctype html><html><body>not a png</body></html>"),
+    });
+
+    const { body } = await downloadAs(target, org.owner, asset.id, "?disposition=inline");
+    expect(signedParams(body.url).get("response-content-type")).toBe("application/octet-stream");
+    expect((signedParams(body.url).get("response-content-disposition") ?? "").startsWith("attachment")).toBe(true);
+  });
+
   test("a PDF asked for inline is attachment, with the PDF type signed", async () => {
     const org = await freshOrg(target());
     const bytes = bytesOf("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n");
@@ -475,12 +501,71 @@ describeContract("workspace-downloads", (target) => {
     await expectErrorEnvelope(await linkDownload(target(), org.member, { token: trashedLink.token }), "not_found");
   });
 
-  test("a share link on a doc is 409 conflict", async () => {
+  test("a share link on a doc is 409 conflict and records no link use", async () => {
     const org = await freshOrg(target());
     const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
     const link = await makeLink(target(), org.owner, doc.id);
 
     await expectErrorEnvelope(await linkDownload(target(), org.member, { token: link.token }), "conflict");
+    expect(await shareLinkUseCount(link.id, org.member.userId)).toBe(0);
+  });
+
+  test("a thumbnail variant through a link on a file without one is 404 and records no use or issued download", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("linked, no thumbnail"),
+    });
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    await expectErrorEnvelope(
+      await linkDownload(target(), org.member, { token: link.token, variant: "thumbnail" }),
+      "not_found",
+    );
+    expect(await shareLinkUseCount(link.id, org.member.userId)).toBe(0);
+    expect(await downloadIssuedShareLinkIds(org.orgId, version?.blobId as string)).toEqual([]);
+  });
+
+  test("after a link is revoked, downloading by link id is 404 share_link_revoked and issues no new download", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("linked then revoked"),
+    });
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const blobId = version?.blobId as string;
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const opened = await linkDownload(target(), org.member, { token: link.token });
+    expect(opened.status).toBe(200);
+    await opened.text();
+    expect(await shareLinkUseCount(link.id, org.member.userId)).toBe(1);
+    expect((await downloadIssuedShareLinkIds(org.orgId, blobId)).filter((id) => id === link.id)).toHaveLength(1);
+
+    expect(
+      (await api(target(), "DELETE", `${ASSETS_PATH}/${asset.id}/share-links/${link.id}`, { cookie: org.owner.cookie })).status,
+    ).toBe(204);
+
+    await expectErrorEnvelope(await linkDownload(target(), org.member, { linkId: link.id }), "share_link_revoked");
+    expect((await downloadIssuedShareLinkIds(org.orgId, blobId)).filter((id) => id === link.id)).toHaveLength(1);
+  });
+
+  test("an empty token is 400 invalid_request on /token", async () => {
+    const org = await freshOrg(target());
+    await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("linked"),
+    });
+
+    const envelope = await expectErrorEnvelope(
+      await linkDownload(target(), org.member, { token: "" }),
+      "invalid_request",
+    );
+    expect((envelope.error.errors ?? []).map((error) => error.field)).toContain("/token");
   });
 
   test("an unknown variant or disposition through a link is 400 invalid_request", async () => {
