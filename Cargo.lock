@@ -298,10 +298,12 @@ dependencies = [
  "achilles-auth",
  "achilles-blobs",
  "achilles-calendar",
+ "achilles-collab",
  "achilles-contacts",
  "achilles-core",
  "achilles-crdt",
  "achilles-db",
+ "achilles-docs",
  "achilles-meetings",
  "achilles-message",
  "achilles-notify",
@@ -326,6 +328,7 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "uuid",
+ "yrs",
 ]
 
 [[package]]
