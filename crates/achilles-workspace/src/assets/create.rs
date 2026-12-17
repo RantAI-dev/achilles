@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::WorkspaceService;
 use crate::assets::row::fetch_asset_row;
-use crate::assets::view::load_view;
+use crate::assets::view::{AccessContext, load_view_with_access};
 use crate::assets::{AssetRow, CreateAssetInput, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
@@ -127,8 +127,12 @@ impl WorkspaceService {
             ));
         }
         let title = valid_title(&input.title)?;
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        // Loaded before the transaction, for the same reason as in attach: the view's
+        // permission listings must not ask the pool for a second connection while this
+        // request holds one.
+        let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let row = create_asset(
             &mut tx,
             &ctx,
@@ -140,7 +144,7 @@ impl WorkspaceService {
             },
         )
         .await?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         tx.commit().await?;
         Ok(view)
     }
