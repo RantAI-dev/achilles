@@ -95,6 +95,21 @@ export function useWorkspaceSettings(options?: { enabled?: boolean }) {
   );
 }
 
+/**
+ * Puts one answered Space into the cached list and detail reads, so a screen that opens it at
+ * once never flashes "not available" while the invalidation refetch is still in flight.
+ */
+function seedSpace(
+  queryClient: ReturnType<typeof useWorkspaceQueryClient>,
+  epoch: number,
+  space: SpaceResponse
+): void {
+  queryClient.setQueryData<SpaceResponse[]>(workspaceKeys.spaces(epoch), (old) =>
+    old ? (old.some((s) => s.id === space.id) ? old.map((s) => (s.id === space.id ? space : s)) : [...old, space]) : old
+  );
+  queryClient.setQueryData<SpaceResponse>(workspaceKeys.space(epoch, space.id), space);
+}
+
 export function useCreateSpace() {
   const transport = useFeatureTransport('workspace');
   const queryClient = useWorkspaceQueryClient();
@@ -103,7 +118,10 @@ export function useCreateSpace() {
   return useMutation(
     {
       mutationFn: (body: CreateSpaceRequest) => createSpace(transport, body),
-      onSuccess: () => invalidateSpaceReads(queryClient, epoch),
+      onSuccess: (data) => {
+        seedSpace(queryClient, epoch, data);
+        void invalidateSpaceReads(queryClient, epoch);
+      },
     },
     queryClient
   );
@@ -118,7 +136,10 @@ export function useUpdateSpace() {
     {
       mutationFn: ({ spaceId, patch }: { spaceId: string; patch: PatchSpaceRequest }) =>
         updateSpace(transport, spaceId, patch),
-      onSuccess: () => invalidateSpaceReads(queryClient, epoch),
+      onSuccess: (data) => {
+        seedSpace(queryClient, epoch, data);
+        void invalidateSpaceReads(queryClient, epoch);
+      },
     },
     queryClient
   );
