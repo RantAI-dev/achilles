@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use achilles_crdt::{
-    ExactPlace, HandlerViolation, LivenessCache, PlaceIndex, Resolution, Wid, WireBlock,
-    WireContent, WireItem, WireTypeRef, WireUpdate,
+    ExactPlace, HandlerViolation, LivenessCache, NominalPlace, PlaceIndex, Resolution,
+    ResolvedBlock, Wid, WireBlock, WireContent, WireItem, WireTypeRef, WireUpdate,
 };
 use achilles_doc_codec::{YAny, YNode, YRun, allowed_map, schema, validate_y_element_with_allowed};
 use yrs::branch::BranchID;
@@ -25,14 +25,14 @@ enum ParentKind {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Slot {
     Root,
-    ElementChild,
+    ElementChild { parent: Arc<str> },
     Text,
     CodeBlockText,
     Attribute,
-    Gone,
+    Gone { parent: Option<Arc<str>> },
 }
 
 /// Whether the wire is a live update checked against the committed index, or the loaded
@@ -105,7 +105,9 @@ impl Grammar<'_> {
                 }
                 Ok(Slot::Root)
             }
-            ExactPlace::Collected => Ok(Slot::Gone),
+            ExactPlace::Collected => Ok(Slot::Gone {
+                parent: self.gone_element_parent(resolved),
+            }),
             ExactPlace::Child { parent, key, .. } => {
                 let parent = *parent;
                 let keyed = key.is_some();
@@ -117,7 +119,7 @@ impl Grammar<'_> {
                     };
                 }
                 match kind {
-                    Some(ParentKind::XmlElement(_)) => Ok(Slot::ElementChild),
+                    Some(ParentKind::XmlElement(name)) => Ok(Slot::ElementChild { parent: name }),
                     Some(ParentKind::XmlText) => {
                         let parent_place = self
                             .resolution
@@ -141,6 +143,26 @@ impl Grammar<'_> {
                 }
             }
         }
+    }
+
+    /// The element a collected item nominally sits under, when its nominal place names
+    /// one: the XmlText-under-a-leaf rule must hold there too, because a deleted element
+    /// is never converted, so nothing downstream would refuse it.
+    fn gone_element_parent(&mut self, resolved: &ResolvedBlock) -> Option<Arc<str>> {
+        let NominalPlace::Child { parent, .. } = &resolved.nominal else {
+            return None;
+        };
+        match self.parent_kind(*parent) {
+            Some(ParentKind::XmlElement(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether the schema lets `element` hold inline text directly.
+    fn holds_text(&self, element: &str) -> bool {
+        self.allowed
+            .get(element)
+            .is_some_and(|set| set.contains("text"))
     }
 
     fn parent_kind(&mut self, parent: Wid) -> Option<ParentKind> {
@@ -188,13 +210,15 @@ impl Grammar<'_> {
                 WireContent::Deleted => Ok(()),
                 _ => Err(HandlerViolation::Structural),
             },
-            Slot::ElementChild => match &item.content {
+            Slot::ElementChild { parent } => match &item.content {
                 WireContent::Type(WireTypeRef::XmlElement(name))
                     if element_name_ok(schema, name) =>
                 {
                     Ok(())
                 }
-                WireContent::Type(WireTypeRef::XmlText) => Ok(()),
+                // Empty or not, an XmlText sits only where the schema holds inline
+                // text: under a leaf it would vanish in conversion and never validate.
+                WireContent::Type(WireTypeRef::XmlText) if self.holds_text(&parent) => Ok(()),
                 WireContent::Deleted => Ok(()),
                 _ => Err(HandlerViolation::Structural),
             },
@@ -235,13 +259,17 @@ impl Grammar<'_> {
                 }
                 _ => Err(HandlerViolation::Structural),
             },
-            Slot::Gone => match &item.content {
+            Slot::Gone { parent } => match &item.content {
                 WireContent::Type(WireTypeRef::XmlElement(name))
                     if element_name_ok(schema, name) =>
                 {
                     Ok(())
                 }
-                WireContent::Type(WireTypeRef::XmlText) => Ok(()),
+                WireContent::Type(WireTypeRef::XmlText)
+                    if parent.as_deref().is_none_or(|name| self.holds_text(name)) =>
+                {
+                    Ok(())
+                }
                 WireContent::Text(_) | WireContent::Deleted => Ok(()),
                 WireContent::Format { key, value_json } => {
                     self.check_format(schema, key, value_json, false)

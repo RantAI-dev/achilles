@@ -1000,3 +1000,66 @@ async fn thousands_of_spellings_of_one_format_value_are_accepted() {
     let mut room = Room::new();
     assert_eq!(room.run_spec(&update), Ok(BTreeSet::new()));
 }
+
+#[tokio::test]
+async fn an_xml_text_under_a_leaf_element_is_refused_by_check_update() {
+    // Empty or not, and deleted in the same update or not: the grammar slot refuses an
+    // XmlText under an element whose schema content holds no inline text.
+    for name in ["image", "horizontalRule"] {
+        let empty = UpdateSpec::one_client(42, 0, vec![root_element(name), xml_text(42, 0)]);
+        let mut room = Room::new();
+        assert_eq!(room.check_spec(&empty), Err(S), "{name} empty");
+        let nonempty = UpdateSpec::one_client(
+            42,
+            0,
+            vec![root_element(name), xml_text(42, 0), text(42, 1, "x")],
+        );
+        let mut room = Room::new();
+        assert_eq!(room.check_spec(&nonempty), Err(S), "{name} nonempty");
+        let deleted = UpdateSpec::one_client(42, 0, vec![root_element(name), xml_text(42, 0)])
+            .with_deletes(vec![(42, vec![(0, 1)])]);
+        let mut room = Room::new();
+        assert_eq!(room.check_spec(&deleted), Err(S), "{name} deleted");
+    }
+}
+
+#[tokio::test]
+async fn many_empty_xml_texts_count_toward_the_node_budget() {
+    // 200,001 empty texts in one paragraph: each counts as a node, so the budget
+    // refuses the block instead of reading the paragraph as one node.
+    let mut blocks = Vec::with_capacity(200_002);
+    blocks.push(root_element("paragraph"));
+    for _ in 0..200_001 {
+        blocks.push(xml_text(42, 0));
+    }
+    let update = UpdateSpec::one_client(42, 0, blocks);
+    let mut room = Room::new();
+    assert_eq!(room.run_spec(&update), Err(HandlerViolation::TooManyNodes));
+}
+
+#[tokio::test]
+async fn a_paragraph_emptied_by_deleting_its_text_is_accepted() {
+    // The empty XmlText y-prosemirror leaves behind is honest: deleting all the text
+    // of a paragraph, then writing into that same text again, both pass.
+    let mut room = room_with_paragraph();
+    let delete = UpdateSpec {
+        clients: Vec::new(),
+        deletes: vec![(42, vec![(2, 2)])],
+    };
+    assert_eq!(room.run_spec(&delete), Ok(BTreeSet::new()));
+    let mut rebuilt = room.handler.room_state(&room.doc);
+    let empty = WireUpdate::decode(&[0, 0]).unwrap();
+    assert_eq!(
+        room.handler.check_update(&room.doc, &empty, &mut *rebuilt),
+        Ok(())
+    );
+    let rewrite = UpdateSpec::one_client(
+        43,
+        0,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 1),
+            ContentSpec::Text("again".into()),
+        ))],
+    );
+    assert_eq!(room.run_spec(&rewrite), Ok(BTreeSet::new()));
+}
