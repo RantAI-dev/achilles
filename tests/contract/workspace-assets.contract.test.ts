@@ -1,13 +1,20 @@
 // Contract for the W4-2a assets: My Drive, the move matrix, the trash gate, the list query and its
 // cursors, and the create and duplicate statuses. Written by the lead before the build; do not edit to
-// make them pass. Numbers (A4, A6, ...) refer to the W4-2a plan, section 8. Server target only.
+// make them pass. Numbers (A4, A6, ...) refer to the W4-2a plan, section 8. Both targets (W4-2w).
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { exec } from "./fixtures.ts";
 import type { ErrorEnvelope } from "./harness.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles, type Page, type Person } from "./org-fixtures.ts";
-import { type Asset, type AssetKind, type Space, syncOrgTuples } from "./workspace-fixtures.ts";
+import {
+  type Asset,
+  type AssetKind,
+  setAssetsUpdatedAt,
+  type Space,
+  starAssetBehindApi,
+  syncOrgTuples,
+  trashAsset,
+} from "./workspace-fixtures.ts";
 
 const ASSETS = "/v1/workspace/assets";
 const SPACES = "/v1/workspace/spaces";
@@ -59,15 +66,12 @@ describeContract("workspace-assets", (target) => {
 
   /** Trashes an asset behind the API, the way W4-2d will: the trash pair set by SQL. */
   async function trash(assetId: string): Promise<void> {
-    await exec(
-      "UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' WHERE id = $1",
-      assetId,
-    );
+    await trashAsset(target(), assetId);
   }
 
   test("A4: My Drive is the owner's alone; an org admin gets 404; a guest owner creates, views and renames", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const asset = await createAsset(org.owner, { kind: "doc", title: "Q3 plan" });
     expect(asset.space).toBeNull();
     expect(asset.owner.id).toBe(org.owner.userId);
@@ -90,7 +94,7 @@ describeContract("workspace-assets", (target) => {
 
   test("A6: an asset trashed in SQL refuses rename, move, duplicate and star with 409 asset_trashed, and writes nothing", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Launch", visibility: "company" });
     const asset = await createAsset(org.owner, { kind: "doc", title: "Old draft" });
     await trash(asset.id);
@@ -119,22 +123,16 @@ describeContract("workspace-assets", (target) => {
 
   test("A6: unstarring a trashed asset is allowed", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const asset = await createAsset(org.owner, { kind: "doc", title: "Starred then trashed" });
-    await exec(
-      "INSERT INTO workspace_asset_stars (id, org_id, user_id, asset_id) VALUES ($1, $2, $3, $4)",
-      Bun.randomUUIDv7(),
-      org.orgId,
-      org.owner.userId,
-      asset.id,
-    );
+    await starAssetBehindApi(target(), org.orgId, org.owner.userId, asset.id);
     await trash(asset.id);
     expect((await api(target(), "DELETE", assetPath(asset.id, "/star"), { cookie: org.owner.cookie })).status).toBe(204);
   });
 
   test("A7: the move matrix over source, destination and caller", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     // Company Spaces: members are editors of the edit Space and viewers of the view Space; guests see neither.
     const editSpace = await createSpace(org.owner, { name: "Editable", visibility: "company", defaultAccess: "edit" });
     const viewSpace = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
@@ -167,14 +165,13 @@ describeContract("workspace-assets", (target) => {
 
   test("A9: every view, filter and sort, across three pages with equal sort keys, is in id order", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const ids: string[] = [];
     for (let i = 0; i < 7; i += 1) {
       ids.push((await createAsset(org.owner, { kind: "doc", title: "Same title" })).id);
     }
     // Equal updated_at on every row, so the sort key ties and only the id tie-break orders the rows.
-    // Bun's SQL sends arrays as text, so pass the PostgreSQL array literal itself.
-    await exec("UPDATE workspace_assets SET updated_at = '2026-12-01T00:00:00Z' WHERE id = ANY($1::uuid[])", `{${ids.join(",")}}`);
+    await setAssetsUpdatedAt(target(), ids, "2026-12-01T00:00:00Z");
 
     const ascending = [...ids].sort();
     for (const sort of ["updatedAt", "title", "owner", "kind", "space"]) {
@@ -217,7 +214,7 @@ describeContract("workspace-assets", (target) => {
 
   test("A9: a cursor replayed with other filters or another sort is 400 on /cursor; spaceId with my_drive is 400 on /spaceId", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     for (const title of ["One", "Two", "Three", "Four"]) await createAsset(org.owner, { kind: "doc", title });
     const first = await list(org.owner, "view=my_drive&sort=title&limit=2");
     const cursor = first.nextCursor;
@@ -241,7 +238,7 @@ describeContract("workspace-assets", (target) => {
 
   test("A16 (assets): create statuses and field pointers, 404 and 403 on Spaces, duplicate with no hook is 409 conflict", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const readOnly = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
     const hidden = await createSpace(org.owner, { name: "Hidden", visibility: "private", managerIds: [org.owner.userId] });
 

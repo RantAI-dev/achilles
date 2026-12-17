@@ -1,7 +1,7 @@
 // Contract for the W4-2a Spaces: company, team and private visibility, the creation policy, the team
 // default Space, and the statuses, codes and shapes of /v1/workspace/spaces and /settings. Written by the
 // lead before the build; do not edit to make them pass. Numbers (A1, A2, ...) refer to the W4-2a plan,
-// section 8. Server target only: the demo door gets no workspace routes in this row.
+// section 8. Both targets: the demo door serves these routes (W4-2w).
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import type { ErrorEnvelope } from "./harness.ts";
@@ -50,7 +50,7 @@ describeContract("workspace-spaces", (target) => {
 
   test("A1: a company Space: members view it, guests do not, managers manage, and defaultAccess alone grants edit", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Company handbook", visibility: "company" });
     expect(space.defaultAccess).toBe("view");
     expect(space.teamId).toBeNull();
@@ -77,7 +77,7 @@ describeContract("workspace-spaces", (target) => {
 
   test("A2: a team Space follows the team's members and lead; a lead change moves manage rights with no Space write", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const lead = await person(target(), "member", org.orgId);
     const teamMate = await person(target(), "member", org.orgId);
     const outsider = await person(target(), "member", org.orgId);
@@ -110,7 +110,7 @@ describeContract("workspace-spaces", (target) => {
 
   test("A3: a private Space is hidden from an org admin who is not listed, and its last manager cannot leave", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const listed = await person(target(), "member", org.orgId);
     const space = await createSpace(org.owner, {
       name: "Board prep",
@@ -149,7 +149,7 @@ describeContract("workspace-spaces", (target) => {
 
   test("A10: the creation policy decides who creates a Space, for each caller role", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const lead = await person(target(), "member", org.orgId);
     await createTeam(target(), org.owner, { leadId: lead.userId, memberIds: [lead.userId] });
     const callers: Record<"owner" | "admin" | "lead" | "member" | "guest", Person> = {
@@ -180,7 +180,7 @@ describeContract("workspace-spaces", (target) => {
 
   test("A11: PATCH autoSpace false to true creates the team Space, true to false deletes nothing, and a team Space refuses visibility and teamId changes", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const lead = await person(target(), "member", org.orgId);
     const team = await createTeam(target(), org.owner, { leadId: lead.userId });
     expect(team.defaultSpaceId).toBeNull();
@@ -214,7 +214,7 @@ describeContract("workspace-spaces", (target) => {
 
   test("A16 (Spaces): statuses, codes, camelCase keys, list shape, 404 for anything unseen, guest rules", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const hidden = await createSpace(org.owner, { name: "Hidden", visibility: "private", managerIds: [org.owner.userId] });
     const company = await createSpace(org.owner, { name: "Shared", visibility: "company" });
 

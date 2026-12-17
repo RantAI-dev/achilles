@@ -4,11 +4,10 @@
 // to make them pass. Server target only.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { exec } from "./fixtures.ts";
 import type { ErrorEnvelope } from "./harness.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { api, deactivateInDb, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
-import { type Asset, syncOrgTuples } from "./workspace-fixtures.ts";
+import { type Asset, setShareLinkExpiresAt, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
 
 const ASSETS = "/v1/workspace/assets";
 const OPEN = "/v1/workspace/share-links/open";
@@ -84,7 +83,7 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 15: create is 201 with the token once, the url, camelCase keys, and members as the default audience", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     const created = await json<CreatedLink>(await postLink(org.owner, doc.id, { role: "viewer" }), 201);
@@ -98,7 +97,7 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 15: an expiry in the past or over 365 days ahead is 400 invalid_request on expiresAt; exactly 365 days is accepted", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     const past = new Date(Date.now() - 3_600_000).toISOString();
@@ -115,7 +114,7 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 15: an expiresAt that is not RFC 3339 with an offset is 400 invalid_request on expiresAt", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     // A future time with no offset is refused too: only the shape decides, not the clock.
@@ -128,7 +127,7 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 15: a guest gets 403 permission_denied on create, list and change", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const guestDoc = await createAsset(org.guest, "Guest notes");
     const doc = await createAsset(org.owner, "Q3 plan");
     const link = await makeLink(org.owner, doc.id);
@@ -143,7 +142,7 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 15: the 21st live link on one asset is 409 conflict", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     for (let n = 0; n < 20; n += 1) {
       await makeLink(org.owner, doc.id);
@@ -154,12 +153,12 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 16: the list is { data, nextCursor }, carries no token, and shows each status", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const live = await makeLink(org.owner, doc.id);
     const expired = await makeLink(org.owner, doc.id);
     const revoked = await makeLink(org.owner, doc.id);
-    await exec("UPDATE workspace_share_links SET expires_at = now() - interval '1 hour' WHERE id = $1", expired.id);
+    await setShareLinkExpiresAt(target(), expired.id, new Date(Date.now() - 60 * 60 * 1000).toISOString());
     expect((await api(target(), "DELETE", linksPath(doc.id, `/${revoked.id}`), { cookie: org.owner.cookie })).status).toBe(204);
 
     const list = await json<LinkList>(await api(target(), "GET", linksPath(doc.id), { cookie: org.owner.cookie }), 200);
@@ -179,7 +178,7 @@ describeContract("workspace-share-links", (target) => {
     const org = await orgWithRoles(target());
     const viewer = await person(target(), "member", org.orgId);
     const stranger = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     expect(
       (await api(target(), "POST", `${ASSETS}/${doc.id}/grants`, { cookie: org.owner.cookie, body: { email: viewer.email, role: "viewer" } })).status,
@@ -193,7 +192,7 @@ describeContract("workspace-share-links", (target) => {
   test("Behaviour 17: PATCH needs canShare and returns 200 when it lowers the role; DELETE is 204, and a second DELETE is also 204", async () => {
     const org = await orgWithRoles(target());
     const viewer = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const link = await makeLink(org.owner, doc.id, "editor");
     expect(
@@ -218,7 +217,7 @@ describeContract("workspace-share-links", (target) => {
   test("Behaviour 18: open is 401 without a session, and with one answers the asset view and the link", async () => {
     const org = await orgWithRoles(target());
     const member = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const link = await makeLink(org.owner, doc.id, "commenter");
 
@@ -237,7 +236,7 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 18: a link raises the role and never a can* flag: a member with no grant opens an editor link and every can* flag stays false", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const link = await makeLink(org.owner, doc.id, "editor");
 
@@ -252,7 +251,7 @@ describeContract("workspace-share-links", (target) => {
   test("Behaviour 19: an unknown token, another org's member, and a guest on a members link all get 404 not_found", async () => {
     const org = await orgWithRoles(target());
     const outsider = await person(target(), "member");
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const members = await makeLink(org.owner, doc.id);
 
@@ -263,25 +262,25 @@ describeContract("workspace-share-links", (target) => {
 
   test("Behaviour 19: a revoked link gives 404 share_link_revoked, an expired one 404 share_link_expired, and a trashed asset 404 not_found", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const revoked = await makeLink(org.owner, doc.id);
     expect((await api(target(), "DELETE", linksPath(doc.id, `/${revoked.id}`), { cookie: org.owner.cookie })).status).toBe(204);
     await expectErrorEnvelope(await openLink(revoked.token, org.member), "share_link_revoked");
 
     const expired = await makeLink(org.owner, doc.id);
-    await exec("UPDATE workspace_share_links SET expires_at = now() WHERE id = $1", expired.id);
+    await setShareLinkExpiresAt(target(), expired.id, new Date().toISOString());
     await expectErrorEnvelope(await openLink(expired.token, org.member), "share_link_expired");
 
     const trashedDoc = await createAsset(org.owner, "Old draft");
     const trashedLink = await makeLink(org.owner, trashedDoc.id);
-    await exec("UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' WHERE id = $1", trashedDoc.id);
+    await trashAsset(target(), trashedDoc.id);
     await expectErrorEnvelope(await openLink(trashedLink.token, org.member), "not_found");
   });
 
   test("Behaviour 19: a body without a token is 400 invalid_request on /token", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
 
     const envelope = await expectErrorEnvelope(
       await api(target(), "POST", OPEN, { cookie: org.member.cookie, body: {} }),

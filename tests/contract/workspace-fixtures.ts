@@ -1,9 +1,11 @@
-// Fixtures for the W4-2a workspace contract suites (workspace-spaces, workspace-assets) and the teams
-// suite's workspace check. Server target only. Written by the lead before the build; do not edit to make
-// the suites pass.
+// Fixtures for the W4-2a workspace contract suites (workspace-spaces, workspace-assets, and the sharing suites
+// that still run on the server only). Written by the lead before the build. Each helper takes the target: the
+// server runs the SQL it always ran, and the demo target calls `contractWorkspace` (apps/web/src/demo/
+// workspaceContract.ts), which writes the same rows into the demo store. Do not edit to make the suites pass.
 import { expect } from "bun:test";
 
 import { exec, postAdvanceJobs } from "./fixtures.ts";
+import type { ContractTarget } from "./harness.ts";
 import { json } from "./org-fixtures.ts";
 
 export type SpaceVisibility = "company" | "team" | "private";
@@ -67,9 +69,14 @@ export interface Asset {
 /**
  * Gives the members of `orgId` their org tuples the way the org member backfill job does after a deploy.
  * The job is scheduled one hour ahead and advanced by hand with the same hour, so the server's background
- * sweeper cannot claim it first (plan section 14, item 2).
+ * sweeper cannot claim it first (plan section 14, item 2). The demo derives access at read time: nothing to do.
  */
-export async function syncOrgTuples(orgId: string): Promise<void> {
+export async function syncOrgTuples(target: ContractTarget, orgId: string): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.syncOrgTuples(orgId);
+    return;
+  }
   await exec(
     `INSERT INTO scheduled_jobs (id, org_id, kind, dedupe_key, payload, run_at)
      VALUES ($1, $2, 'contacts.org_member_backfill', 'all', '{"afterUserId": null}'::jsonb, now() + interval '1 hour')`,
@@ -81,4 +88,54 @@ export async function syncOrgTuples(orgId: string): Promise<void> {
     200,
   );
   expect(report.succeeded).toBeGreaterThanOrEqual(1);
+}
+
+/** Trashes an asset behind the API, the way W4-2d will: the trash pair set by SQL, updated_at untouched. */
+export async function trashAsset(target: ContractTarget, assetId: string): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.trashAsset(assetId);
+    return;
+  }
+  await exec("UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' WHERE id = $1", assetId);
+}
+
+/** Stars an asset behind the API, as a star row the API would have written. */
+export async function starAssetBehindApi(target: ContractTarget, orgId: string, userId: string, assetId: string): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.starAssetBehindApi(orgId, userId, assetId);
+    return;
+  }
+  await exec(
+    "INSERT INTO workspace_asset_stars (id, org_id, user_id, asset_id) VALUES ($1, $2, $3, $4)",
+    Bun.randomUUIDv7(),
+    orgId,
+    userId,
+    assetId,
+  );
+}
+
+/** Sets updated_at on each asset to `isoTime`, so a sort key ties and only the id orders the rows. */
+export async function setAssetsUpdatedAt(target: ContractTarget, assetIds: string[], isoTime: string): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.setAssetsUpdatedAt(assetIds, isoTime);
+    return;
+  }
+  // Bun's SQL sends arrays as text, so pass the PostgreSQL array literal itself.
+  await exec("UPDATE workspace_assets SET updated_at = $1::timestamptz WHERE id = ANY($2::uuid[])", isoTime, `{${assetIds.join(",")}}`);
+}
+
+/**
+ * Sets a share link's expiry, so the suite can make it expired without waiting. The demo transport has no
+ * share links yet: its suites run on the server only, so the demo branch throws.
+ */
+export async function setShareLinkExpiresAt(target: ContractTarget, linkId: string, expiresAt: string): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.setShareLinkExpiresAt(linkId, expiresAt);
+    return;
+  }
+  await exec("UPDATE workspace_share_links SET expires_at = $2::timestamptz WHERE id = $1", linkId, expiresAt);
 }
