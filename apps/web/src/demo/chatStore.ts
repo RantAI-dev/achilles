@@ -81,6 +81,8 @@ export interface MessageRecord {
 export interface IdempotencyRecord {
   storedBody: string;
   attachmentIds: string[];
+  /** W4-24: the media of the first send, as `attachmentMediaSignature` gives it. Absent or null when none. */
+  attachmentMedia?: string | null;
   threadRootId: string | null;
   /** W2-17: the quoted message the first send named, compared like `threadRootId`. */
   quotedMessageId: string | null;
