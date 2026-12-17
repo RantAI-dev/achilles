@@ -110,16 +110,19 @@ export const MAX_BODY_BYTES = 16 * 1024;
  * 415), then 413 when it is over the limit. Null when the body may go on.
  */
 export function rejectBody(init: RequestInit, requestId: string): Response | null {
+  if (!hasJsonContentType(init)) return errorResponse('unsupported_media_type', requestId);
+  return isBodyTooLarge(init) ? errorResponse('payload_too_large', requestId) : null;
+}
+
+export function hasJsonContentType(init: RequestInit): boolean {
   const contentType = new Headers(init.headers).get('content-type') ?? '';
   const mime = contentType.split(';')[0].trim().toLowerCase();
-  if (!(mime === 'application/json' || (mime.startsWith('application/') && mime.endsWith('+json')))) {
-    return errorResponse('unsupported_media_type', requestId);
-  }
+  return mime === 'application/json' || (mime.startsWith('application/') && mime.endsWith('+json'));
+}
+
+export function isBodyTooLarge(init: RequestInit): boolean {
   const body = init.body;
-  if (typeof body === 'string' && body.length > 0 && new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
-    return errorResponse('payload_too_large', requestId);
-  }
-  return null;
+  return typeof body === 'string' && new TextEncoder().encode(body).length > MAX_BODY_BYTES;
 }
 
 export async function readJsonObject(

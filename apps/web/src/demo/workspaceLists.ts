@@ -1,4 +1,4 @@
-import { type FieldError, fieldError } from './http';
+import { type FieldError, fieldError, trimWhitespace } from './http';
 
 // The server's `parse_limit`: 50 by default, capped per list, and a whole number of at least 1.
 export const DEFAULT_WORKSPACE_LIMIT = 50;
@@ -7,8 +7,8 @@ export const MAX_GRANT_LIMIT = 200;
 
 function parseLimitUpTo(raw: string | undefined, max: number): { ok: true; limit: number } | { ok: false; error: FieldError } {
   if (raw === undefined) return { ok: true, limit: DEFAULT_WORKSPACE_LIMIT };
-  const text = raw.trim();
-  if (!/^\d+$/.test(text) || Number(text) === 0) {
+  const text = trimWhitespace(raw);
+  if (!/^\+?\d+$/.test(text) || Number(text) === 0) {
     return { ok: false, error: fieldError('/limit', 'invalid', 'Use a whole number of at least 1.') };
   }
   return { ok: true, limit: Math.min(Number(text), max) };

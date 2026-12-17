@@ -111,8 +111,6 @@ function trash(store: DemoStore, assetId: string): void {
   asset.purgeAt = store.nowIso();
 }
 
-const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('order of checks: guest, then viewable, then trashed, then canShare (sharing.rs per method)', () => {
   test('a guest is refused 403 on an asset they own, but a bad body is 400 before that', async () => {
     const { fetch } = setup();
@@ -203,7 +201,76 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     expect((await errorOf(badCursor)).errors).toEqual([expect.objectContaining({ field: '/cursor' })]);
     expect((await call(fetch, alex, 'GET', `${grantsPath(doc)}?limit=0`)).status).toBe(400);
     expect((await call(fetch, alex, 'GET', `${grantsPath(doc)}?limit=abc`)).status).toBe(400);
-    expect((await call(fetch, alex, 'GET', `${grantsPath(doc)}?limit=999`)).status).toBe(200);
+  });
+
+  test('the limit is capped at 200 and read as the server parses it', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Many grants');
+    for (let i = 0; i < 201; i += 1) {
+      store.workspace.grants.push({
+        id: crypto.randomUUID(), orgId: ORG_ID, assetId: doc, subjectType: 'group', subjectId: crypto.randomUUID(),
+        role: 'viewer', grantedBy: ALEX, createdAt: store.nowIso(), seq: store.nextSeq(),
+      });
+    }
+    const page = async (limit: string) => {
+      const res = await call(fetch, alex, 'GET', `${grantsPath(doc)}?limit=${limit}`);
+      return { status: res.status, body: (await res.json()) as { data: GrantBody[]; nextCursor: string | null } };
+    };
+
+    const capped = await page('999');
+    expect(capped.body.data).toHaveLength(200);
+    expect(capped.body.nextCursor).not.toBeNull();
+    // `raw.trim().parse::<i64>()`: a plus sign and U+0085 pass, U+FEFF does not.
+    expect((await page('%2B5')).body.data).toHaveLength(5);
+    expect((await page('%C2%855')).body.data).toHaveLength(5);
+    expect((await page('%EF%BB%BF5')).status).toBe(400);
+  });
+
+  test('a cursor holds a position and no asset, so another asset takes it', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const first = await createDoc(fetch, alex, 'Cursor source');
+    const second = await createDoc(fetch, alex, 'Cursor target');
+    for (const email of ['maya@rantai.test', 'jordan@rantai.test']) {
+      expect((await grant(fetch, alex, first, { email, role: 'viewer' })).status).toBe(201);
+    }
+    const { nextCursor } = (await (await call(fetch, alex, 'GET', `${grantsPath(first)}?limit=1`)).json()) as { nextCursor: string };
+    expect((await call(fetch, alex, 'GET', `${grantsPath(second)}?cursor=${nextCursor}`)).status).toBe(200);
+  });
+
+  test('the path ids come before the body, and its size before its type (read_json)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Body order');
+    const text = (method: string, path: string, body: string) =>
+      fetch(path, { method, headers: { cookie: alex, 'Content-Type': 'text/plain' }, body });
+
+    for (const [method, path] of [
+      ['POST', grantsPath('not-a-uuid')],
+      ['PATCH', grantsPath(doc, '/not-a-uuid')],
+      ['PATCH', '/v1/workspace/assets/not-a-uuid'],
+      ['PATCH', '/v1/workspace/spaces/not-a-uuid'],
+    ]) {
+      const res = await text(method, path, '{}');
+      expect(res.status, `${method} ${path}`).toBe(400);
+      expect((await errorOf(res)).code).toBe('invalid_request');
+    }
+    expect((await errorOf(await text('POST', grantsPath(doc), 'x'.repeat(17 * 1024)))).code).toBe('payload_too_large');
+    expect((await errorOf(await text('POST', grantsPath(doc), '{}'))).code).toBe('unsupported_media_type');
+  });
+
+  test('a grant that names the asset owner is a conflict to delete, as every grant write is', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const maya = await login(fetch, 'maya@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Changed owner');
+    const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
+    store.workspace.assets.get(doc)!.ownerId = MAYA;
+
+    const res = await call(fetch, maya, 'DELETE', grantsPath(doc, `/${grantId}`));
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('conflict');
   });
 });
 
@@ -333,6 +400,23 @@ describe('group changes count at once: leaving or deleting the group ends the ac
     expect(list.data[0]).toMatchObject({ subject: { type: 'group', id: crew, displayName: null, email: null } });
   });
 
+  test('a member demoted to guest loses what the team and Space rows gave', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const leadership = '7a1e0000-0000-4000-8000-000000000002';
+    const engineering = store.teams.get(ENGINEERING_TEAM)!;
+    const team = await call(fetch, alex, 'POST', '/v1/workspace/spaces', { name: 'Crew', visibility: 'team', teamId: ENGINEERING_TEAM });
+    const teamSpace = ((await team.json()) as { id: string }).id;
+    store.workspace.spaceMembers.push({ ...store.workspace.spaceMembers.find((m) => m.spaceId === leadership)!, userId: MAYA, role: 'member', orgAdmin: false });
+    engineering.leadId = MAYA;
+    const docs = [await createDoc(fetch, alex, 'Private one', leadership), await createDoc(fetch, alex, 'Team one', teamSpace)];
+    const maya = await login(fetch, 'maya@rantai.test');
+    for (const doc of docs) await assetView(fetch, maya, doc);
+
+    store.findMembership(ORG_ID, MAYA)!.role = 'guest';
+    for (const doc of docs) expect((await call(fetch, maya, 'GET', `/v1/workspace/assets/${doc}`)).status).toBe(404);
+  });
+
   test('a guest on a group roster gets nothing from a group grant', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
@@ -403,17 +487,37 @@ describe('notifications: a new or raised role notifies, everything else stays si
   });
 
   test('a group grant notifies each active non-guest member except the sharer', async () => {
-    const { fetch } = setup();
+    const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const jordan = await login(fetch, 'jordan@rantai.test');
     const doc = await createDoc(fetch, alex, 'Crew notify');
     const crew = await createGroup(fetch, alex, [MAYA, JORDAN, ALEX]);
+    store.findMembership(ORG_ID, JORDAN)!.deactivatedAt = store.nowIso();
     expect((await grant(fetch, alex, doc, { groupId: crew, role: 'viewer' })).status).toBe(201);
 
     expect(await shareNotifications(fetch, maya)).toHaveLength(1);
-    expect(await shareNotifications(fetch, jordan)).toHaveLength(1);
+    store.findMembership(ORG_ID, JORDAN)!.deactivatedAt = null;
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    expect(await shareNotifications(fetch, jordan)).toHaveLength(0);
     expect(await shareNotifications(fetch, alex)).toHaveLength(0);
+  });
+
+  test('the unread count drops with the grant and while the asset is trashed', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const maya = await login(fetch, 'maya@rantai.test');
+    const unread = async () => ((await (await call(fetch, maya, 'GET', '/v1/notifications/unread-count')).json()) as { unreadCount: number }).unreadCount;
+    const before = await unread();
+    const doc = await createDoc(fetch, alex, 'Counted draft');
+    const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
+    expect(await unread()).toBe(before + 1);
+
+    trash(store, doc);
+    expect(await unread()).toBe(before);
+    store.workspace.assets.get(doc)!.trashedAt = null;
+    expect(await unread()).toBe(before + 1);
+    expect((await call(fetch, alex, 'DELETE', grantsPath(doc, `/${grantId}`))).status).toBe(204);
+    expect(await unread()).toBe(before);
   });
 
   test('the row is hidden while the asset is trashed and readable again after', async () => {
@@ -498,9 +602,12 @@ describe('lists: a grant shows in shared_with_me and wherever the server shows i
   });
 
   test('the grant list is newest first and pages by cursor', async () => {
-    const { fetch } = setup();
+    const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const doc = await createDoc(fetch, alex, 'Paging grants');
+    // One clock reading for every grant: only the creation sequence can order them.
+    const now = store.nowIso();
+    store.nowIso = () => now;
     const crew = await createGroup(fetch, alex, []);
     for (const body of [
       { email: 'maya@rantai.test', role: 'viewer' },
@@ -508,7 +615,6 @@ describe('lists: a grant shows in shared_with_me and wherever the server shows i
       { groupId: crew, role: 'commenter' },
     ]) {
       expect((await grant(fetch, alex, doc, body)).status).toBe(201);
-      await tick(5);
     }
 
     const first = (await (await call(fetch, alex, 'GET', `${grantsPath(doc)}?limit=2`)).json()) as { data: GrantBody[]; nextCursor: string | null };

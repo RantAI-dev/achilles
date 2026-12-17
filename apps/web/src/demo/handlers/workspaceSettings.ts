@@ -1,7 +1,8 @@
 import type { components } from '../../api/schema.gen';
-import { collectUnknownFields, errorResponse, fieldError, jsonResponse, readJsonObject } from '../http';
+import { collectUnknownFields, errorResponse, fieldError, jsonResponse } from '../http';
 import { canCreateSpaceUnderPolicy, isOrgAdmin, policyOf } from '../workspaceAccess';
 import type { SpaceCreationPolicy } from '../workspaceStore';
+import { readWorkspaceBody } from '../workspaceBody';
 import { type RequestContext, resolveCaller } from './auth';
 
 type WorkspaceSettingsResponse = components['schemas']['WorkspaceSettingsResponse'];
@@ -23,8 +24,9 @@ export function handleGetWorkspaceSettings(ctx: RequestContext): Response {
 export async function handlePatchWorkspaceSettings(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const errors = collectUnknownFields(obj, PATCH_KEYS);
   // The policy is required: a body without a valid one is a 400 on the field, whatever the caller's role.
   const value = obj.spaceCreationPolicy;
