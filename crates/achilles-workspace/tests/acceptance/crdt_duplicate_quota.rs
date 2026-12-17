@@ -4,6 +4,7 @@
 //! `workspace_org_storage` while it holds the source head. Neither race may deadlock (40P01).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_core::asset_kind::AssetKind;
@@ -14,11 +15,13 @@ use achilles_workspace::storage::{
 };
 use sqlx::PgPool;
 use tokio::sync::Barrier;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::crdt_duplicate::{
-    Writer, append, body, crdt_store, create_asset, expect_delete, expect_duplicate, fresh_org,
-    join, replay, rows,
+    Writer, append, body, crdt_store, create_asset,
+    duplicate_and_delete_when_the_duplicate_waits_on_its_space, expect_delete, expect_duplicate,
+    fresh_org, join, replay, rows,
 };
 use crate::support::Env;
 
@@ -97,6 +100,58 @@ async fn reservations_of(pool: &PgPool, org: Uuid, blob: Uuid) -> i64 {
     .unwrap()
 }
 
+/// Deterministic form of the organization delete race with the storage quota live: the duplicate
+/// waits inside its transaction on the Space row the helper holds, holding the organization
+/// `FOR KEY SHARE`, so the delete that starts then waits on the duplicate. Once the Space row is
+/// released the duplicate runs the quota guard and the CRDT hook and returns Ok, and only then
+/// does the delete cascade through the storage row and the reservation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn organization_delete_waits_for_a_duplicate_that_passed_the_storage_quota_never_deadlock() {
+    let env = Env::with_hooks(quota_hooks()).await;
+    let pool = env.pool().clone();
+    let store = quota_store(&pool);
+    let fixture = fresh_org(&env, &store, 0).await;
+    let blob = ready_blob(&pool, fixture.org, 100).await;
+    reserve(&pool, fixture.org, blob, 100).await;
+
+    let (duplicate, delete) = duplicate_and_delete_when_the_duplicate_waits_on_its_space(
+        &pool,
+        &env.ws,
+        &fixture.editor,
+        fixture.source,
+        fixture.space,
+        fixture.org,
+    )
+    .await;
+    let copy = match duplicate {
+        Ok(copy) => copy,
+        Err(err) => panic!("the duplicate must copy once the Space row is released: {err:?}"),
+    };
+    assert_ne!(copy.id, fixture.source);
+    expect_delete(0, delete);
+    assert_eq!(
+        rows(&pool, "workspace_assets", fixture.org).await,
+        0,
+        "the delete leaves no asset"
+    );
+    assert_eq!(
+        rows(&pool, "crdt_heads", fixture.org).await,
+        0,
+        "the delete leaves no head"
+    );
+    assert_eq!(
+        rows(&pool, "workspace_org_storage", fixture.org).await,
+        0,
+        "the delete leaves no storage row"
+    );
+    assert_eq!(
+        rows(&pool, "workspace_upload_reservations", fixture.org).await,
+        0,
+        "the delete leaves no reservation"
+    );
+    env.finish().await;
+}
+
 /// 200 races between a duplicate and a compaction of the same doc, with the storage quota live on
 /// both sides. The guard reads the ledger without a lock before the duplicate hook takes the
 /// source head; the compaction pins a reserved ready blob, so its releaser locks
@@ -168,13 +223,17 @@ async fn duplicate_and_compaction_never_deadlock_with_the_storage_quota() {
 
 /// 100 races between a duplicate and the delete of its organization, with the storage quota live.
 /// Each organization has a `workspace_org_storage` row and one live upload reservation, so the
-/// delete cascades through them while the guard reads the ledger. Neither side may fail with
-/// 40P01, and the delete leaves no row behind.
+/// delete cascades through them while the guard reads the ledger. The delete is delayed by 1 ms
+/// per race number, from none to 99 ms, so early races let the delete win and late ones let the
+/// duplicate win; at least 10 duplicates must copy. Neither side may fail with 40P01, and the
+/// delete leaves no row behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn organization_delete_and_duplicate_never_deadlock_with_the_storage_quota() {
     let env = Env::with_hooks(quota_hooks()).await;
     let pool = env.pool().clone();
     let store = quota_store(&pool);
+    let mut copied = 0;
+    let mut not_found = 0;
     for race in 0..100 {
         let fixture = fresh_org(&env, &store, race).await;
         let blob = ready_blob(&pool, fixture.org, 100).await;
@@ -191,8 +250,10 @@ async fn organization_delete_and_duplicate_never_deadlock_with_the_storage_quota
         let deleting = tokio::spawn({
             let (pool, org) = (pool.clone(), fixture.org);
             let barrier = barrier.clone();
+            let delay = Duration::from_millis(race as u64);
             async move {
                 barrier.wait().await;
+                sleep(delay).await;
                 sqlx::query("DELETE FROM organizations WHERE id = $1")
                     .bind(org)
                     .execute(&pool)
@@ -200,7 +261,11 @@ async fn organization_delete_and_duplicate_never_deadlock_with_the_storage_quota
                     .map(|done| done.rows_affected())
             }
         });
-        expect_duplicate(race, join(duplicating).await);
+        if expect_duplicate(race, join(duplicating).await) {
+            copied += 1;
+        } else {
+            not_found += 1;
+        }
         expect_delete(race, join(deleting).await);
         assert_eq!(
             rows(&pool, "workspace_assets", fixture.org).await,
@@ -223,5 +288,9 @@ async fn organization_delete_and_duplicate_never_deadlock_with_the_storage_quota
             "race {race}"
         );
     }
+    println!(
+        "organization delete races with the storage quota: {copied} duplicates copied, {not_found} not found"
+    );
+    assert!(copied >= 10, "only {copied} of 100 duplicates copied");
     env.finish().await;
 }
