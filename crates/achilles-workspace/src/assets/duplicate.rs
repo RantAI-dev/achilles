@@ -62,7 +62,7 @@ impl WorkspaceService {
         .await?;
         // The hook is looked up only after create_asset, so the quota guard inside it refuses a
         // Doc duplicate in a full org with workspace_storage_limit_reached even while no
-        // duplicate hook exists for Docs (Behaviour 9). A missing hook still answers conflict
+        // duplicate hook exists for Docs. A missing hook still answers conflict
         // here, and returning the error rolls the new row, its tuples and its audit back.
         let Some(hook) = self.hooks.duplicate_hook_for(source.kind) else {
             return Err(WorkspaceError::Conflict(

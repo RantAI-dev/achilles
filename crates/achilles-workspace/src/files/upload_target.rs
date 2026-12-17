@@ -1,4 +1,4 @@
-//! Who may start a Workspace upload, and where (Behaviour 15, Decision 15). The permission
+//! Who may start a Workspace upload, and where. The permission
 //! answer comes before any quota reservation exists, so a refused upload reserves nothing.
 
 use achilles_core::asset_kind::AssetKind;
