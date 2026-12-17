@@ -531,7 +531,7 @@ async fn insert_ready_blob(f: &Fixture, org_id: Uuid, uploader: Uuid, name: &str
 
 fn with_attachment(body: &str, key: &str, blob: Uuid) -> SendMessageInput {
     SendMessageInput {
-        attachments: vec![AttachmentInput {
+        attachment_ids: vec![AttachmentInput {
             field: AttachmentField::Id(0),
             blob_id: Some(blob),
             duration_ms: None,

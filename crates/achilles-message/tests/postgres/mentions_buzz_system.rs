@@ -120,7 +120,7 @@ async fn p5_system_message_rejects_react_pin_and_reply() {
             room.id,
             SendMessageInput {
                 body: "replying to system".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("sys-reply".to_owned()),
                 thread_root_id: Some(sys_id.to_string()),
                 ..Default::default()
@@ -165,7 +165,7 @@ async fn p6_db_checks_enforce_kind_mentions_and_buzz_invariants() {
             room.id,
             SendMessageInput {
                 body: "plain text".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("ok-text".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -332,7 +332,7 @@ async fn p7_buzz_recipient_row_survives_recipient_leave() {
             room.id,
             SendMessageInput {
                 body: "urgent".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("b-leave".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -452,7 +452,7 @@ async fn p1_leave_racing_mention_all_never_targets_leaver_after_leave() {
                 room.id,
                 SendMessageInput {
                     body: "@all race".to_owned(),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some(format!("race-{round}")),
                     thread_root_id: None,
                     mention_user_ids: Vec::new(),
@@ -475,7 +475,7 @@ async fn p1_leave_racing_mention_all_never_targets_leaver_after_leave() {
                 room.id,
                 SendMessageInput {
                     body: "@all after".to_owned(),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some(format!("after-{round}")),
                     thread_root_id: None,
                     mention_user_ids: Vec::new(),
@@ -529,7 +529,7 @@ async fn p2_buzz_racing_sender_leave_never_writes_buzz_after_leave() {
             room.id,
             SendMessageInput {
                 body: "race".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("m".to_owned()),
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),
@@ -614,7 +614,7 @@ async fn p3_ack_racing_second_buzz_leaves_second_buzz_pending() {
             room.id,
             SendMessageInput {
                 body: "wake".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("m".to_owned()),
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),
@@ -725,7 +725,7 @@ async fn p4_targeted_outbox_rows_use_recipient_roster_org_id() {
             ext.id,
             SendMessageInput {
                 body: "hi @Bob".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("ext-m".to_owned()),
                 thread_root_id: None,
                 mention_user_ids: vec![u_b.to_string()],
@@ -904,7 +904,7 @@ async fn w2_12_group_mention_notifies_conversation_members_once_and_never_the_se
     // Ann is also mentioned directly, so she must still be notified only once.
     let input = SendMessageInput {
         body: "@engineers and @Ann look".to_owned(),
-        attachments: Vec::new(),
+        attachment_ids: Vec::new(),
         idempotency_key: Some("w212-group-once".to_owned()),
         thread_root_id: None,
         mention_user_ids: vec![u_a.to_string()],
@@ -970,7 +970,7 @@ async fn w2_12_group_mention_dedupes_with_mention_all_and_checks_the_hash() {
     insert_user_group(&f.db.pool, org_id, other_group).await;
     let send = |groups: Vec<Uuid>| SendMessageInput {
         body: "@all and @engineers".to_owned(),
-        attachments: Vec::new(),
+        attachment_ids: Vec::new(),
         idempotency_key: Some("w212-group-all".to_owned()),
         thread_root_id: None,
         mention_user_ids: Vec::new(),
@@ -1067,7 +1067,7 @@ async fn w2_15_group_deleted_after_resolution_is_not_stored_or_notified() {
             room.id,
             SendMessageInput {
                 body: "@engineers ship it".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("w215-deleted-group".to_owned()),
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),
@@ -1116,7 +1116,7 @@ async fn w2_15_replay_returns_the_first_group_notices() {
 
     let send = || SendMessageInput {
         body: "@engineers standup".to_owned(),
-        attachments: Vec::new(),
+        attachment_ids: Vec::new(),
         idempotency_key: Some("w215-replay-notices".to_owned()),
         thread_root_id: None,
         mention_user_ids: Vec::new(),
@@ -1174,7 +1174,7 @@ async fn w2_15_stored_notices_are_camel_case_and_legacy_or_unreadable_rows_still
 
     let send = || SendMessageInput {
         body: "@engineers shape".to_owned(),
-        attachments: Vec::new(),
+        attachment_ids: Vec::new(),
         idempotency_key: Some("w215-notices-shape".to_owned()),
         thread_root_id: None,
         mention_user_ids: Vec::new(),
@@ -1295,7 +1295,7 @@ async fn w2_15_group_check_runs_before_the_counter_lock() {
                 room_id,
                 SendMessageInput {
                     body: "@engineers first".to_owned(),
-                    attachments: Vec::new(),
+                    attachment_ids: Vec::new(),
                     idempotency_key: Some("w216-grouped".to_owned()),
                     thread_root_id: None,
                     mention_user_ids: Vec::new(),
@@ -1336,7 +1336,7 @@ async fn w2_15_group_check_runs_before_the_counter_lock() {
             room.id,
             SendMessageInput {
                 body: "no groups".to_owned(),
-                attachments: Vec::new(),
+                attachment_ids: Vec::new(),
                 idempotency_key: Some("w216-plain".to_owned()),
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),

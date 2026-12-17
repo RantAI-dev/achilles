@@ -156,7 +156,7 @@ impl Fixture {
                 conversation,
                 SendMessageInput {
                     body: body.to_owned(),
-                    attachments: attachment_ids
+                    attachment_ids: attachment_ids
                         .iter()
                         .enumerate()
                         .map(|(index, id)| AttachmentInput {
