@@ -19,7 +19,7 @@ use crate::recordings_hash_support::{
     storage_key_of, wait_for_blocked_lock_on_current_db,
 };
 use crate::recordings_support::{
-    create_recording_in_status, recording_status_and_reason, setup_live_meeting,
+    create_recording_in_status, insert_ready_blob, recording_status_and_reason, setup_live_meeting,
 };
 
 async fn run_two_workers_one_file_at_a_time_race(pool: &PgPool) {
@@ -742,4 +742,113 @@ async fn expired_lease_not_claimed_by_anyone_else_can_still_finish() {
     );
 
     db.finish().await;
+}
+
+/// Moves a `processing` row to `status` and keeps its lease and attempt, so the status check is the
+/// only guard left. The CHECK constraints fix `ended_at`, `end_reason` and `blob_id` per status.
+async fn set_status_keeping_lease(
+    pool: &PgPool,
+    org_id: Uuid,
+    recording_id: Uuid,
+    status: RecordingStatus,
+) {
+    let (sql, blob_id) = match status {
+        RecordingStatus::Starting => (
+            "UPDATE meeting_recordings SET status = 'starting', ended_at = NULL, end_reason = NULL \
+             WHERE id = $1",
+            None,
+        ),
+        RecordingStatus::Recording => (
+            "UPDATE meeting_recordings SET status = 'recording', ended_at = NULL, end_reason = NULL \
+             WHERE id = $1",
+            None,
+        ),
+        RecordingStatus::Stopping => (
+            "UPDATE meeting_recordings \
+             SET status = 'stopping', ended_at = NULL, end_reason = 'host_stopped' WHERE id = $1",
+            None,
+        ),
+        RecordingStatus::Failed => (
+            "UPDATE meeting_recordings SET status = 'failed' WHERE id = $1",
+            None,
+        ),
+        RecordingStatus::Ready => (
+            "UPDATE meeting_recordings SET status = 'ready', blob_id = $2 WHERE id = $1",
+            Some(insert_ready_blob(pool, org_id).await),
+        ),
+        RecordingStatus::Processing => panic!("the row is already processing"),
+    };
+    let mut query = sqlx::query(sql).bind(recording_id);
+    if let Some(blob_id) = blob_id {
+        query = query.bind(blob_id);
+    }
+    query.execute(pool).await.unwrap();
+}
+
+/// A worker that claimed a `processing` row registers no blob for it once the row has moved to any
+/// other state: the registration is refused, the outcome is a lost lease, and nothing is inserted.
+#[tokio::test]
+async fn egress_blob_registers_only_for_a_processing_row() {
+    for other in [
+        RecordingStatus::Starting,
+        RecordingStatus::Recording,
+        RecordingStatus::Stopping,
+        RecordingStatus::Failed,
+        RecordingStatus::Ready,
+    ] {
+        let db = TestDb::new().await;
+        let fix = setup_live_meeting(&db.pool, false).await;
+        let rec_id = create_recording_in_status(
+            &db.pool,
+            fix.org_id,
+            fix.meeting_id,
+            fix.session_number,
+            &fix.room_name,
+            Some(fix.host_id),
+            RecordingStatus::Processing,
+        )
+        .await;
+        let key = storage_key_of(&db.pool, rec_id).await;
+
+        let store = FakeRecordingBlobStore::new();
+        let gate = VerifyGate {
+            entered: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
+        };
+        store.push_verify(
+            &key,
+            VerifyBehavior::Gated {
+                gate: gate.clone(),
+                result: Ok(FakeRecordingBlobStore::default_verified()),
+            },
+        );
+        let deps = make_deps(db.pool.clone(), store.clone());
+        let worker = tokio::spawn(async move { hash_once(&deps).await.unwrap() });
+        tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+            .await
+            .expect("timed out waiting for the gated store call to start");
+
+        set_status_keeping_lease(&db.pool, fix.org_id, rec_id, other).await;
+
+        gate.release.notify_one();
+        assert_eq!(worker.await.unwrap(), HashOutcome::LeaseLost, "{other:?}");
+        assert!(
+            store.insert_calls().is_empty(),
+            "a blob registration was attempted for a {other:?} row"
+        );
+        let blobs_for_key: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM blobs WHERE storage_key = $1")
+                .bind(&key)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(blobs_for_key, 0, "{other:?}");
+        assert_eq!(
+            recording_status_and_reason(&db.pool, rec_id).await.0,
+            other,
+            "{other:?}"
+        );
+
+        db.finish().await;
+    }
 }
