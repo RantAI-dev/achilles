@@ -1829,7 +1829,12 @@ async fn twenty_concurrent_link_resolves_by_another_creator_all_succeed() {
 
     let space = svc
         .create_space(
-            &caller(owner, org),
+            &WorkspaceCaller {
+                user_id: owner,
+                org_id: org,
+                role: OrgRole::Owner,
+                request_id: None,
+            },
             CreateSpace {
                 name: "Shared".to_owned(),
                 description: None,
