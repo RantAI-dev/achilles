@@ -195,17 +195,34 @@ impl Grammar<'_> {
                 WireContent::Deleted => Ok(()),
                 _ => Err(HandlerViolation::Structural),
             },
-            Slot::Text | Slot::CodeBlockText => match &item.content {
+            Slot::Text => match &item.content {
                 WireContent::Text(_) | WireContent::Deleted => Ok(()),
                 WireContent::Format { key, value_json } => {
-                    self.check_format(schema, key, value_json, slot == Slot::CodeBlockText)
+                    self.check_format(schema, key, value_json, false)
+                }
+                // An inline leaf embedded in the text, as editors write hardBreak and
+                // mention: the codec reads these as inline nodes, so the grammar does.
+                WireContent::Type(WireTypeRef::XmlElement(name))
+                    if schema
+                        .nodes
+                        .get(name)
+                        .is_some_and(|spec| spec.is_inline && spec.is_leaf) =>
+                {
+                    Ok(())
+                }
+                _ => Err(HandlerViolation::Structural),
+            },
+            Slot::CodeBlockText => match &item.content {
+                WireContent::Text(_) | WireContent::Deleted => Ok(()),
+                WireContent::Format { key, value_json } => {
+                    self.check_format(schema, key, value_json, true)
                 }
                 _ => Err(HandlerViolation::Structural),
             },
             Slot::Attribute => match &item.content {
                 WireContent::Deleted => Ok(()),
                 WireContent::Any(summary) => {
-                    if summary.has_buffer {
+                    if summary.has_buffer || summary.has_bigint {
                         return Err(HandlerViolation::Structural);
                     }
                     if summary.count > 1 && !self.multi_value_deleted(block) {
@@ -227,7 +244,7 @@ impl Grammar<'_> {
                     self.check_format(schema, key, value_json, false)
                 }
                 WireContent::Any(summary) => {
-                    if summary.has_buffer {
+                    if summary.has_buffer || summary.has_bigint {
                         Err(HandlerViolation::Structural)
                     } else {
                         Ok(())
@@ -267,7 +284,12 @@ impl Grammar<'_> {
         value_json: &str,
         code_block: bool,
     ) -> Result<(), HandlerViolation> {
-        let cache_key = (key.to_owned(), value_json.to_owned(), code_block);
+        // The cache runs on the parsed value, in canonical form: whitespace and key
+        // order spellings of one value share a verdict, so the codec runs at most once
+        // per distinct value in the update, never once per spelling.
+        let parsed: serde_json::Value =
+            serde_json::from_str(value_json).map_err(|_| HandlerViolation::Structural)?;
+        let cache_key = (key.to_owned(), canonical_json(&parsed), code_block);
         if let Some(verdict) = self.formats.get(&cache_key) {
             return if *verdict {
                 Ok(())
@@ -275,7 +297,7 @@ impl Grammar<'_> {
                 Err(HandlerViolation::Structural)
             };
         }
-        let value = parse_format_value(value_json).ok_or(HandlerViolation::Structural)?;
+        let value = json_to_yany(&parsed);
         let verdict = if matches!(value, YAny::Null) {
             // A null ends a mark and never becomes one in the converted document, so it
             // passes for a known mark key in a code block too: clearing a mark is written
@@ -310,10 +332,51 @@ fn element_name_ok(schema: &achilles_doc_codec::Schema, name: &str) -> bool {
     name != "text" && name != "doc" && schema.nodes.contains_key(name)
 }
 
-/// A format value as the codec reads marks: JSON null, scalar, array or object.
-fn parse_format_value(value_json: &str) -> Option<YAny> {
-    let value: serde_json::Value = serde_json::from_str(value_json).ok()?;
-    Some(json_to_yany(&value))
+/// The parsed format value in one canonical spelling: object keys sorted at every
+/// depth, so two spellings of the same value map to one cache key.
+fn canonical_json(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    write_canonical(value, &mut out);
+    out
+}
+
+fn write_canonical(value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::Null => out.push_str("null"),
+        serde_json::Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        serde_json::Value::Number(number) => out.push_str(&number.to_string()),
+        serde_json::Value::String(text) => push_json_string(text, out),
+        serde_json::Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        serde_json::Value::Object(entries) => {
+            let mut keys: Vec<&String> = entries.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (index, key) in keys.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                push_json_string(key, out);
+                out.push(':');
+                write_canonical(&entries[*key], out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn push_json_string(text: &str, out: &mut String) {
+    if let Ok(encoded) = serde_json::to_string(text) {
+        out.push_str(&encoded);
+    }
 }
 
 fn json_to_yany(value: &serde_json::Value) -> YAny {

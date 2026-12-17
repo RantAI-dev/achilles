@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use achilles_crdt::{ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate};
+use achilles_crdt::{ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate, new_document};
 use sqlx::PgPool;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
@@ -125,9 +125,9 @@ async fn valid_edits_are_accepted_and_flips_never_panic_or_poison() {
     let handler = handler();
     for seed in [1_u64, 7, 42, 99] {
         let mut rng = Rng(seed);
-        let src = Doc::new();
+        let src = new_document();
         let fragment = src.get_or_insert_xml_fragment(ROOT);
-        let dst = Doc::new();
+        let dst = new_document();
         let mut state = build(&dst);
         let mut paragraphs: Vec<yrs::XmlTextRef> = Vec::new();
         let mut history: Vec<Vec<u8>> = Vec::new();
@@ -163,7 +163,7 @@ async fn valid_edits_are_accepted_and_flips_never_panic_or_poison() {
         for round in 0..60 {
             let base = &history[rng.below(history.len())];
             let bytes = flip(&mut rng, base);
-            let copy = Doc::new();
+            let copy = new_document();
             copy.transact_mut()
                 .apply_update(Update::decode_v1(&full_state).unwrap())
                 .unwrap();
@@ -231,9 +231,9 @@ async fn two_clients_editing_in_turns_and_exchanging_updates_are_accepted() {
     let handler = handler();
     for seed in [1_u64, 7, 42] {
         let mut rng = Rng(seed);
-        let server = Doc::new();
+        let server = new_document();
         let mut state = build(&server);
-        let editors = [Doc::with_client_id(1001), Doc::with_client_id(2002)];
+        let editors = [new_document(), new_document()];
         let fragments = [
             editors[0].get_or_insert_xml_fragment(ROOT),
             editors[1].get_or_insert_xml_fragment(ROOT),

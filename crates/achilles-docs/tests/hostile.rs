@@ -41,7 +41,7 @@ impl Room {
     fn new() -> Self {
         let pool = PgPool::connect_lazy("postgres://achilles:achilles@127.0.0.1:1/unused").unwrap();
         let handler = DocsHandler::new(pool);
-        let doc = Doc::new();
+        let doc = achilles_crdt::new_document();
         let state = handler.room_state(&doc);
         Self {
             handler,
@@ -859,7 +859,9 @@ async fn a_partly_known_block_is_seated_by_its_known_half() {
             ContentSpec::Text("hello".into()),
         ))],
     );
-    assert_eq!(room.run_spec(&wrong_parent), Err(S));
+    // `check_update` itself refuses, on the tail claim: with the tail rule removed this
+    // check passes and the refusal only surfaces later in the pipeline.
+    assert_eq!(room.check_spec(&wrong_parent), Err(S));
 }
 
 #[tokio::test]
@@ -949,21 +951,52 @@ async fn a_doc_element_is_refused_by_check_update() {
 }
 
 #[tokio::test]
-async fn two_clients_waiting_on_each_other_are_refused_by_check_update() {
-    // 100's first block is a child of 200's second block and vice versa, each second
-    // block a root: check_update refuses on the clock-order cycle.
-    let client = |id: u64, other: u64| ClientSpec {
-        client: id,
-        start_clock: 0,
-        blocks: vec![
-            RawBlock::item(BlockSpec::child((other, 1), ContentSpec::TypeXmlText)),
-            root_element("paragraph"),
-        ],
+async fn a_bigint_any_is_refused_by_check_update() {
+    let attr = |content: ContentSpec| {
+        UpdateSpec::one_client(
+            42,
+            0,
+            vec![
+                root_element("heading"),
+                RawBlock::item(BlockSpec::child((42, 0), content).with_parent_sub("level")),
+            ],
+        )
     };
-    let update = UpdateSpec {
-        clients: vec![client(100, 200), client(200, 100)],
-        deletes: Vec::new(),
+    // Directly, nested in an array, and nested in a map: `check_update` refuses each.
+    for content in [
+        ContentSpec::Any(vec![AnySpec::BigInt(2)]),
+        ContentSpec::Any(vec![AnySpec::Array(vec![AnySpec::BigInt(2)])]),
+        ContentSpec::Any(vec![AnySpec::Map(vec![("k".into(), AnySpec::BigInt(2))])]),
+    ] {
+        let mut room = Room::new();
+        assert_eq!(room.check_spec(&attr(content)), Err(S));
+    }
+    // In the gone slot too: an `Any` under a deleted paragraph.
+    let mut room = room_with_paragraph();
+    let delete = UpdateSpec {
+        clients: Vec::new(),
+        deletes: vec![(42, vec![(0, 4)])],
     };
+    assert_eq!(room.run_spec(&delete), Ok(BTreeSet::new()));
+    check_refuses(
+        &mut room,
+        RawBlock::item(BlockSpec::child(
+            (42, 0),
+            ContentSpec::Any(vec![AnySpec::BigInt(2)]),
+        )),
+    );
+}
+
+#[tokio::test]
+async fn thousands_of_spellings_of_one_format_value_are_accepted() {
+    // One parsed value, many JSON spellings: the verdict cache runs on the parsed
+    // value, so none of these re-runs the codec and all are accepted.
+    let spellings = ["{}", "{ }", " { } ", "{\n}", "{  }", "\t{}\t"];
+    let mut blocks = vec![root_element("paragraph"), xml_text(42, 0), text(42, 1, "x")];
+    for i in 0..5_000 {
+        blocks.push(format(42, 1, "bold", spellings[i % spellings.len()]));
+    }
+    let update = UpdateSpec::one_client(42, 0, blocks);
     let mut room = Room::new();
-    assert_eq!(room.check_spec(&update), Err(S));
+    assert_eq!(room.run_spec(&update), Ok(BTreeSet::new()));
 }

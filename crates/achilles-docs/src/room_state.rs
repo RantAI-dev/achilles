@@ -59,9 +59,10 @@ impl DocsRoomState {
 
 /// The state of the document as it stands. A document without the root is empty. A
 /// document built with garbage collection skipped is poisoned: the exact-place rule the
-/// index relies on only holds when deleted types are collected at commit.
+/// index relies on only holds when deleted types are collected at commit. So is one
+/// counting offsets in bytes instead of UTF-16 units, which splits surrogate pairs.
 pub(crate) fn build(doc: &Doc) -> DocsRoomState {
-    if doc.skip_gc() {
+    if doc.skip_gc() || doc.offset_kind() != yrs::OffsetKind::Utf16 {
         return DocsRoomState::poisoned();
     }
     let bytes = {
