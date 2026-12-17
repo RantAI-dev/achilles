@@ -52,6 +52,8 @@ pub(crate) type Checked = (Uuid, Result<Option<DocumentAccess>, AccessError>);
 pub(crate) struct Join {
     pub(crate) conn: Uuid,
     pub(crate) user_id: Uuid,
+    /// The access epoch the socket's check ran under. A recheck since then makes it stale.
+    pub(crate) epoch: u64,
     pub(crate) generation: i64,
     pub(crate) state_vector: StateVector,
     pub(crate) access: DocumentAccess,
@@ -67,4 +69,7 @@ pub(crate) enum JoinReply {
     Admitted,
     /// The socket is refused. Nothing was queued for it; the socket sends this close itself.
     Refused(Close),
+    /// A recheck ran since the socket's access check: it must check again and join anew.
+    /// Nothing was queued for it.
+    StaleEpoch,
 }
