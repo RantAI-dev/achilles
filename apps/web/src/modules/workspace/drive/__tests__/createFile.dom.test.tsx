@@ -1,16 +1,20 @@
 // One create hook for every caller: each screen posts the file to the server, the place rules
 // decide its Space, one create runs at a time, and a person switch mid-create opens nothing.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
+import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import type { AssetResponse, CreateAssetRequest, SpaceResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { getAssetContent, setAssetContent } from '../../../../store/assetContent';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import { useCreateFile, type CreateFileOptions, type CreateFileResult } from '../../useCreateFile';
 import {
+  CHRIS_ID,
   ENGINEERING_SPACE_ID,
   JORDAN_ID,
   Q4_LAUNCH_PROJECT_ID,
@@ -40,6 +44,7 @@ import {
 } from './shareLinkOpenHarness';
 
 const ROADMAP_BASE_ID = 'b62e0f49-9497-5dc1-b67e-ab41b5e8633d';
+const FEEDBACK_BASE_ID = 'd1b5191e-b674-5945-8df3-7201b71abf72';
 const LAUNCH_PLAN_DESCRIPTION =
   'Launch checklist, rollout timeline, and embedded Product Roadmap table for Q4.';
 
@@ -54,19 +59,35 @@ type ProbeCreate = (
   options?: CreateFileOptions
 ) => Promise<CreateFileResult>;
 let probeCreate: ProbeCreate | null = null;
-function CreateProbe() {
-  probeCreate = useCreateFile().createFile;
+let secondCreate: ProbeCreate | null = null;
+/** Unmounts both probes, as a screen that started a create and was then left. */
+let hideProbes: (() => void) | null = null;
+function CreateProbe({ second = false }: { second?: boolean }) {
+  const create = useCreateFile().createFile;
+  if (second) secondCreate = create;
+  else probeCreate = create;
   return null;
 }
+function Probes() {
+  const [shown, setShown] = useState(true);
+  hideProbes = () => setShown(false);
+  return shown ? (
+    <>
+      <CreateProbe />
+      <CreateProbe second />
+    </>
+  ) : null;
+}
 
-function mountWithProbe(recorded: RecordedRequest[] = [], rewrite?: DemoRewrite) {
+function mountWithProbe(recorded: RecordedRequest[] = [], rewrite?: DemoRewrite, client?: QueryClient) {
   return mountDrive(driveRuntime(recorded, rewrite), {
     extra: (
       <>
         <PersonaSwitcher />
-        <CreateProbe />
+        <Probes />
       </>
     ),
+    client,
   });
 }
 
@@ -204,6 +225,51 @@ describe('where a created file lands', () => {
     expect(await screen.findByText('Read-only Space')).toBeTruthy();
     expect(screen.getByText(/view-only access in/)).toBeTruthy();
     expect(createsOf(recorded)).toHaveLength(0);
+
+    // The refusal frees the app-wide guard: the next create posts.
+    act(() => setSelectedSpace!(null));
+    await act(async () => {
+      await probeCreate!('doc', { fromWorkspace: true });
+    });
+    expect(createBodies(recorded)).toEqual([{ kind: 'doc', title: 'Untitled Document', spaceId: null }]);
+  });
+
+  it('a Form from the Workspace screen lands in the selected Space, not beside its default Base', async () => {
+    // Chris's feedback Base sits in no Space; Alex may read it, so it becomes the default backing.
+    demoRuntime!.fetch.setActingUser(CHRIS_ID);
+    const granted = await demoRuntime!.fetch(`/v1/workspace/assets/${FEEDBACK_BASE_ID}/grants`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'alex@rantai.test', role: 'viewer', notify: false }),
+    });
+    expect(granted.status).toBe(201);
+    const recorded: RecordedRequest[] = [];
+    mountWithProbe(recorded);
+    await screen.findByText('Q4 Product Launch Plan');
+    act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
+    let result: CreateFileResult | null = null;
+    await act(async () => {
+      result = await probeCreate!('form', { fromWorkspace: true });
+    });
+    expect(createBodies(recorded)).toEqual([
+      { kind: 'form', title: 'Untitled Form', spaceId: ENGINEERING_SPACE_ID },
+    ]);
+    const created = (result as unknown as { asset: AssetResponse }).asset;
+    expect(getAssetContent(created.id)?.backingBaseId).toBe(FEEDBACK_BASE_ID);
+  });
+
+  it('the Base dialog opened over the Workspace screen uses its selected Space', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded), { extra: <PersonaSwitcher /> });
+    await screen.findByText('Q4 Product Launch Plan');
+    act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
+    await screen.findByRole('heading', { level: 1, name: /Engineering/ });
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Base' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New Base' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Base' }));
+    const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
+    expect((post.body as CreateAssetRequest).spaceId).toBe(ENGINEERING_SPACE_ID);
   });
 
   it('a scoped project default Space takes the file when creating there is allowed', async () => {
@@ -268,9 +334,10 @@ describe('one create at a time, and who may finish it', () => {
 
     let first: Promise<CreateFileResult> | null = null;
     let second: Promise<CreateFileResult> | null = null;
+    // Two screens, not one: the guard belongs to the app.
     act(() => {
       first = probeCreate!('doc');
-      second = probeCreate!('doc');
+      second = secondCreate!('sheet');
     });
     release();
     await act(async () => {
@@ -304,6 +371,8 @@ describe('one create at a time, and who may finish it', () => {
       pending = probeCreate!('doc');
     });
     await waitFor(() => expect(createsOf(recorded)).toHaveLength(1));
+    // The screen that asked is gone too, so only the live session can tell.
+    act(() => hideProbes!());
     act(() => switchToUser!(JORDAN_ID));
     release();
     await act(async () => {
@@ -336,6 +405,7 @@ describe('one create at a time, and who may finish it', () => {
       pending = probeCreate!('doc');
     });
     await waitFor(() => expect(createsOf(recorded)).toHaveLength(1));
+    act(() => hideProbes!());
     await userEvent.click(screen.getAllByRole('button', { name: 'Home' })[0]!);
     release();
     const result = await act(async () => pending);
@@ -440,6 +510,28 @@ describe('editing a Base by the server answer', () => {
     });
     expect(recordId).toBe('');
     expect(await screen.findByText('Read-only access')).toBeTruthy();
+  });
+
+  it('a Base whose read is refused later cannot be edited from the old answer', async () => {
+    let refuse = false;
+    const rewrite: DemoRewrite = (req, body) => {
+      if (refuse && req.method === 'GET' && req.path === `/v1/workspace/assets/${ROADMAP_BASE_ID}`) {
+        throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+      }
+      return body;
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mountDrive(driveRuntime([], rewrite), { extra: <PersonaSwitcher />, client });
+    await screen.findByText('Q4 Product Launch Plan');
+    act(() => openWorkspaceAsset!(ROADMAP_BASE_ID));
+    expect((await screen.findAllByText('Product Roadmap')).length).toBeGreaterThan(0);
+    refuse = true;
+    await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
+    let recordId = 'unset';
+    act(() => {
+      recordId = addBaseRecord!(ROADMAP_BASE_ID, 'Should not land', 'Product');
+    });
+    expect(recordId).toBe('');
   });
 
   it('an editor by share link may edit the Base the link opened', async () => {
