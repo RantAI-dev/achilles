@@ -2,48 +2,39 @@
 //! store-and-commit tasks): a client disconnect drops the handler, but the spawned work
 //! still owes a commit or a compensation, and graceful shutdown waits for it here.
 //!
-//! The cap is 8 permits, below the default pool of 10 connections: each detached task can
-//! hold one transaction connection while it commits, and eight of them leave the pool two
-//! connections of headroom for requests still being served. The ninth caller waits for a
-//! permit before its task starts.
+//! This only counts. It never makes a request wait, so a slow object store cannot hold up
+//! other organizations' requests or start queued work during a shutdown.
 
 use std::sync::Arc;
 
-use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::watch;
 
-/// How many detached tasks may run at once. See the module doc for why 8.
-const MAX_CONCURRENT: u32 = 8;
-
-/// A counting set of permits for detached tasks, with the wait that takes them all back.
-#[derive(Clone)]
+/// The number of detached tasks still running, shared by the handlers and the shutdown.
+#[derive(Clone, Default)]
 pub struct PendingTasks {
-    semaphore: Arc<Semaphore>,
+    running: Arc<watch::Sender<usize>>,
 }
 
-impl Default for PendingTasks {
-    fn default() -> Self {
-        Self::new()
+/// One running task. The task owns it, so the count falls when the task ends or panics.
+pub struct PendingTask(Arc<watch::Sender<usize>>);
+
+impl Drop for PendingTask {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n = n.saturating_sub(1));
     }
 }
 
 impl PendingTasks {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT as usize)),
-        }
+    /// Counts one task, until the returned value is dropped.
+    pub fn start(&self) -> PendingTask {
+        self.running.send_modify(|n| *n = n.saturating_add(1));
+        PendingTask(Arc::clone(&self.running))
     }
 
-    /// Takes one owned permit, waiting for a running task to free one. The permit moves
-    /// into the task and is returned when the task finishes or panics.
-    pub async fn acquire(&self) -> Result<OwnedSemaphorePermit, AcquireError> {
-        self.semaphore.clone().acquire_owned().await
-    }
-
-    /// Waits until every permit is back: every detached task has finished (or panicked).
+    /// Waits until no detached task is running.
     pub async fn wait(&self) {
-        // The semaphore is never closed, so this only ever resolves by collecting permits.
-        let _all = self.semaphore.acquire_many(MAX_CONCURRENT).await;
+        // An error means the sender is gone, which `self` rules out.
+        let _ = self.running.subscribe().wait_for(|n| *n == 0).await;
     }
 }
 
@@ -60,32 +51,31 @@ mod tests {
     use super::PendingTasks;
 
     #[tokio::test]
-    async fn wait_ends_only_when_the_permit_is_returned() {
-        let tasks = PendingTasks::new();
-        let permit = tasks.acquire().await.unwrap();
+    async fn wait_ends_only_when_the_last_task_ends() {
+        let tasks = PendingTasks::default();
+        let first = tasks.start();
+        let second = tasks.start();
+        drop(first);
         let waiting = {
             let tasks = tasks.clone();
             tokio::spawn(async move { tasks.wait().await })
         };
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(
-            !waiting.is_finished(),
-            "the wait is still blocked on the permit"
-        );
-        drop(permit);
+        assert!(!waiting.is_finished(), "one task is still running");
+        drop(second);
         tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
-            .expect("the wait ends once the permit is back")
+            .expect("the wait ends with the last task")
             .unwrap();
     }
 
     #[tokio::test]
     async fn wait_ends_when_the_holder_panics() {
-        let tasks = PendingTasks::new();
+        let tasks = PendingTasks::default();
         let holder = {
             let tasks = tasks.clone();
             tokio::spawn(async move {
-                let _permit = tasks.acquire().await.unwrap();
+                let _running = tasks.start();
                 panic!("holder exploded");
             })
         };
@@ -93,6 +83,6 @@ mod tests {
         assert!(joined.is_err_and(|err| err.is_panic()));
         tokio::time::timeout(Duration::from_secs(5), tasks.wait())
             .await
-            .expect("a panicked holder returns its permit on unwind");
+            .expect("a panicked task is no longer counted");
     }
 }
