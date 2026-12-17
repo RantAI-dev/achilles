@@ -30,9 +30,11 @@ export function createWorkspaceContractHook(store: DemoStore) {
         asset.updatedAt = isoTime;
       }
     },
-    /** Share links are not on the demo transport until the sharing task; their suites run on the server only. */
-    setShareLinkExpiresAt(linkId: string): never {
-      throw new Error(`the demo transport has no share links yet (${linkId}); the sharing task moves them to the demo`);
+    /** Sets one link's expiry; like the SQL, it leaves everything else alone. */
+    setShareLinkExpiresAt(linkId: string, isoTime: string): void {
+      const link = ws.shareLinks.find((row) => row.id === linkId);
+      if (!link) throw new Error(`no share link ${linkId} to date`);
+      link.expiresAt = isoTime;
     },
   };
 }

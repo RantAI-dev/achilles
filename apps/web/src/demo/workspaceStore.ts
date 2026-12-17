@@ -73,6 +73,38 @@ export interface AssetGrantRecord {
   seq: number;
 }
 
+/** Who may open a link: members of the org, or members and registered guests. */
+export type ShareLinkAudience = 'members' | 'members_and_guests';
+
+/**
+ * One share link on an asset (the server's `workspace_share_links` row). Only the token's
+ * SHA-256 hex is kept; the raw token exists solely in the create response.
+ */
+export interface ShareLinkRecord {
+  id: string;
+  orgId: string;
+  assetId: string;
+  tokenHash: string;
+  role: GrantRole;
+  audience: ShareLinkAudience;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  createdBy: string;
+  createdAt: string;
+  /** Monotonic creation order: the millisecond `createdAt` ties where the server's microsecond key cannot. */
+  seq: number;
+}
+
+/** One person's use of one link (the server's `workspace_share_link_uses` row). */
+export interface ShareLinkUseRecord {
+  orgId: string;
+  linkId: string;
+  userId: string;
+  firstUsedAt: string;
+  lastUsedAt: string;
+}
+
 /** The star key of one (org, user, asset) row. */
 export function starKey(orgId: string, userId: string, assetId: string): string {
   return `${orgId}\u0000${userId}\u0000${assetId}`;
@@ -84,6 +116,8 @@ export class WorkspaceStore {
   spaceMembers: SpaceMemberRecord[] = [];
   assets = new Map<string, AssetRecord>();
   grants: AssetGrantRecord[] = [];
+  shareLinks: ShareLinkRecord[] = [];
+  shareLinkUses: ShareLinkUseRecord[] = [];
   stars = new Set<string>();
   policies = new Map<string, SpaceCreationPolicy>();
 
@@ -94,6 +128,8 @@ export class WorkspaceStore {
     this.spaceMembers = [];
     this.assets.clear();
     this.grants = [];
+    this.shareLinks = [];
+    this.shareLinkUses = [];
     this.stars.clear();
     this.policies.clear();
 
