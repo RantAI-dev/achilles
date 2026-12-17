@@ -15,6 +15,8 @@ export const workspaceKeys = {
   assets: (epoch: number) => ['workspace', epoch, 'assets'] as const,
   assetList: (epoch: number, query: AssetListQuery) => ['workspace', epoch, 'assets', 'list', query] as const,
   asset: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'detail', assetId] as const,
+  grants: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'grants', assetId] as const,
+  grantList: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'grants', assetId, 'list'] as const,
 };
 
 export const workspaceQueryClient = createFallbackQueryClient('workspace');
@@ -36,6 +38,11 @@ export function invalidateSpaceReads(queryClient: QueryClient, epoch: number): P
 
 export function invalidateAssetReads(queryClient: QueryClient, epoch: number): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.assets(epoch) });
+}
+
+/** One asset's grant writes refresh its grant list; leaving also refreshes through `invalidateAssetReads`. */
+export function invalidateGrantReads(queryClient: QueryClient, epoch: number, assetId: string): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: workspaceKeys.grants(epoch, assetId) });
 }
 
 export function invalidateSettingsReads(queryClient: QueryClient, epoch: number): Promise<void> {
