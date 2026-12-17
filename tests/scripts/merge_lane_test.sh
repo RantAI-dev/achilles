@@ -21,7 +21,7 @@ tmp="$(cd "$tmp" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 passed=0; failures=0; n=0
 
-# The files lane.yml archives from the base branch. The lane reads nothing else.
+# The files lane.yml writes out from the base branch. The lane reads nothing else.
 lane_files=(scripts/merge-lane.sh scripts/guard-diff.sh .agents/risky-paths .agents/protected-paths)
 
 # guard_repo: stops the whole test unless git resolves the current directory to a repository under
@@ -56,12 +56,15 @@ new_case() {
   cp -a "$tmp/template" "$1" && cd "$1" && guard_repo && git switch -q -c pr
 }
 
-# lane_run <dir>: the base's copy of the lane, extracted from main as lane.yml extracts it, run in
-# the pull request checkout. Its output goes to stdout.
+# lane_run <dir>: the base's copy of the lane, written out with cat-file as lane.yml writes it,
+# run in the pull request checkout. Its output goes to stdout.
 lane_run() {
-  local dir="$1" copy="$1.lane"
+  local dir="$1" copy="$1.lane" f
   rm -rf "$copy" && mkdir -p "$copy" || return 99
-  git -C "$dir" archive main "${lane_files[@]}" | tar -x -C "$copy" || return 99
+  for f in "${lane_files[@]}"; do
+    mkdir -p "$copy/$(dirname "$f")" || return 99
+    git -C "$dir" cat-file blob "main:$f" > "$copy/$f" || return 99
+  done
   (cd "$dir" && bash "$copy/scripts/merge-lane.sh" main 2>&1)
 }
 
@@ -186,6 +189,8 @@ expect "a change that adds a file named HEAD is auto" auto \
   "printf 'x\n' > HEAD"
 expect "a .gitmodules change is owner" owner \
   "printf '[submodule \"x\"]\n\tpath = vendor/x\n' > .gitmodules"
+expect "changing .gitattributes is owner" owner \
+  "printf '*.ts diff\n' > .gitattributes"
 expect "a skip at the end of a very long line is owner" owner \
   "head -c 3000000 /dev/zero | tr '\000' 'x' > docs/long.md && printf ' it.skip(\"y\", () => {});\n' >> docs/long.md"
 

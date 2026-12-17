@@ -5,6 +5,8 @@
 ^\.agents/ratchet\.(tsv|lock)$
 ^\.agents/size-(baseline\.tsv|exempt)$
 ^\.agents/risky-paths$
+# A .gitattributes changes how every diff reads the change.
+(^|/)\.gitattributes$
 ^docs/conventions\.md$
 ^\.github/
 ^\.githooks/
