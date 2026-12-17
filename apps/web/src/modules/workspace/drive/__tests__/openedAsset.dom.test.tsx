@@ -1,10 +1,12 @@
 // The opened file on the demo door. The server's record decides what the open view shows: the rights
 // come from its `access`, the prototype content from the demo's workspace-content fixture.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { demoRuntime } from '../../../../api/demoRuntime';
+import { ApiError } from '../../../../api/errors';
 import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
@@ -25,11 +27,12 @@ afterEach(() => {
 });
 
 /** The demo door, except that one asset's record is answered as `rewrite` says (another role, say). */
-function servedWith(assetId: string, rewrite: (record: AssetResponse) => AssetResponse): RuntimeHandle {
+function servedWith(assetId: string, rewrite: (record: AssetResponse) => AssetResponse, onRequest?: (path: string) => void): RuntimeHandle {
   const demo = demoRuntime!;
   const demoTransport = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
   const transport: Transport = {
     async request<T>(req: TransportRequest): Promise<T> {
+      onRequest?.(req.path);
       const body = await demoTransport.request<T>(req);
       if (req.method === 'GET' && req.path === `/v1/workspace/assets/${assetId}`) {
         return rewrite(body as unknown as AssetResponse) as unknown as T;
@@ -44,7 +47,7 @@ function servedWith(assetId: string, rewrite: (record: AssetResponse) => AssetRe
   };
 }
 
-function mountDrive(runtime?: RuntimeHandle) {
+function mountDrive(runtime?: RuntimeHandle, client?: QueryClient) {
   window.history.replaceState(null, '', '/workspace');
   const shell = (
     <AchillesProvider dataSource={seedWorkspaceDataSource}>
@@ -53,7 +56,8 @@ function mountDrive(runtime?: RuntimeHandle) {
       </TooltipProvider>
     </AchillesProvider>
   );
-  return render(runtime ? <RuntimeProvider runtime={runtime}>{shell}</RuntimeProvider> : shell);
+  const routed = runtime ? <RuntimeProvider runtime={runtime}>{shell}</RuntimeProvider> : shell;
+  return render(client ? <QueryClientProvider client={client}>{routed}</QueryClientProvider> : routed);
 }
 
 function headingTexts(): (string | null)[] {
@@ -99,6 +103,45 @@ describe('opened file on the demo door', () => {
     await userEvent.click(items.find((item) => item.textContent?.trim() === 'Document')!);
     expect(await screen.findByText('Live Sync · 3 editors online')).toBeTruthy();
     expect(headingTexts()).toContain('Untitled Document');
+  });
+
+  it('a file the New menu creates opens at once with the app\'s retrying client, and the server is not asked', async () => {
+    const asked: string[] = [];
+    mountDrive(servedWith('', (record) => record, (path) => asked.push(path)), new QueryClient());
+    await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
+    const items = await screen.findAllByRole('menuitem');
+    await userEvent.click(items.find((item) => item.textContent?.trim() === 'Document')!);
+    expect(screen.getByText('Live Sync · 3 editors online')).toBeTruthy();
+    expect(asked.filter((path) => path.startsWith('/v1/workspace/assets/'))).toEqual([]);
+  });
+
+  it('closes the file when a later read is refused, although the first one is cached', async () => {
+    let refuse = false;
+    const client = new QueryClient();
+    const runtime = servedWith(PRODUCT_LAUNCH_PLAN, (record) => {
+      if (refuse) throw new ApiError({ status: 404, code: 'not_found', message: 'Not found' });
+      return record;
+    });
+    mountDrive(runtime, client);
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByText('Live Sync · 3 editors online')).toBeTruthy();
+    refuse = true;
+    await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(screen.queryByText('Live Sync · 3 editors online')).toBeNull();
+  });
+
+  it('names the Space and offers Move as the server says, not as the context says', async () => {
+    mountDrive(
+      servedWith(PRODUCT_LAUNCH_PLAN, (record) => ({
+        ...record,
+        space: { id: '7a1e0000-0000-4000-8000-0000000000ff', name: 'Only On The Server' },
+        access: { ...record.access, canMove: false },
+      }))
+    );
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByText(/^Only On The Server · Updated/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Move to Space' })).toBeNull();
   });
 
   it('starring from the opened header goes to the server, and the header shows the server record', async () => {

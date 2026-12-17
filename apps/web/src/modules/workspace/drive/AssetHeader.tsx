@@ -4,12 +4,12 @@ import { formatRelative } from '../../../lib/notifications/relativeTime';
 import { AssetIcon } from '../../../components/ui/AssetBadge';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
-import type { TaskProject, WorkspaceAsset, WorkspaceSpace } from '../../../types/achilles';
+import type { TaskProject, WorkspaceAsset } from '../../../types/achilles';
 import type { DriveAssetActions } from './driveTypes';
 
 interface AssetHeaderProps {
   asset: WorkspaceAsset;
-  space: WorkspaceSpace | undefined;
+  spaceName: string | null;
   projects: TaskProject[];
   canEdit: boolean;
   canMove: boolean;
@@ -27,7 +27,7 @@ function updatedLabel(updatedAt: string): string {
 /** The header above an open file: its icon, title, badges, and the file's own actions. */
 export const AssetHeader: React.FC<AssetHeaderProps> = ({
   asset,
-  space,
+  spaceName,
   projects,
   canEdit,
   canMove,
@@ -67,7 +67,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
           ))}
         </div>
         <p className="text-xs leading-tight text-muted-foreground truncate tabular-nums mt-0.5">
-          {space ? space.name : 'My Drive'} · Updated {updatedLabel(asset.updatedAt)}
+          {spaceName ?? 'My Drive'} · Updated {updatedLabel(asset.updatedAt)}
         </p>
       </div>
     </div>

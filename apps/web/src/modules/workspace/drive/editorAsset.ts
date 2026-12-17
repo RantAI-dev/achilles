@@ -3,10 +3,14 @@ import { isApiError } from '../../../api/errors';
 import type { WorkspaceAsset, WorkspaceAssetType } from '../../../types/achilles';
 import type { WorkspaceAssetContent } from '../../../types/workspaceAssetContent';
 
-/**
- * Whether the server holds no file under the id: a 404 for a file the viewer cannot see, or a 400 for
- * an id that is not a UUID, which the Drive gives the files it makes in this session.
- */
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** False for a file the Drive made in this session only: its id is not a UUID, so the server has no such file. */
+export function isServerAssetId(assetId: string): boolean {
+  return UUID.test(assetId);
+}
+
+/** Whether the server refuses to show the file: it is gone, or the viewer may not see it. */
 export function isMissingOnServer(error: unknown): boolean {
   return isApiError(error) && (error.status === 404 || error.status === 400);
 }
@@ -16,12 +20,15 @@ export interface AssetRights {
   canEdit: boolean;
   canComment: boolean;
   canShare: boolean;
+  canMove: boolean;
 }
 
 /** One open file in the shape the editors take, with the rights the server gave the viewer. */
 export interface EditorAsset {
   asset: WorkspaceAsset;
   rights: AssetRights;
+  /** The Space's name, or null for a file in My Drive. */
+  spaceName: string | null;
 }
 
 /** The kinds the editors open. The server's `file` kind has no editor, so it is not one of them. */
@@ -33,6 +40,7 @@ export function assetRights(access: AssetAccessResponse): AssetRights {
     canEdit,
     canComment: canEdit || access.role === 'commenter',
     canShare: access.canShare,
+    canMove: access.canMove,
   };
 }
 
@@ -69,5 +77,6 @@ export function toEditorAsset(
       sheetCells: content.sheetCells,
     },
     rights: assetRights(response.access),
+    spaceName: response.space?.name ?? null,
   };
 }

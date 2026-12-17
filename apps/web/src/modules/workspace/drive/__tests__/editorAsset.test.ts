@@ -35,6 +35,7 @@ describe('assetRights', () => {
       canEdit: true,
       canComment: true,
       canShare: true,
+      canMove: true,
     });
   });
 
@@ -43,6 +44,7 @@ describe('assetRights', () => {
       canEdit: true,
       canComment: true,
       canShare: false,
+      canMove: true,
     });
   });
 
@@ -51,6 +53,7 @@ describe('assetRights', () => {
       canEdit: false,
       canComment: true,
       canShare: false,
+      canMove: false,
     });
   });
 
@@ -59,6 +62,7 @@ describe('assetRights', () => {
       canEdit: false,
       canComment: false,
       canShare: true,
+      canMove: false,
     });
   });
 });
@@ -107,6 +111,7 @@ describe('toEditorAsset', () => {
       canEdit: false,
       canComment: false,
       canShare: false,
+      canMove: false,
     });
   });
 

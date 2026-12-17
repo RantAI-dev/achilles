@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskProject } from '../../types/achilles';
-import { canEditInSpace, canManageSpace, canMoveAsset as canMoveAssetPermission } from '../../lib/permissions';
+import { canEditInSpace, canManageSpace } from '../../lib/permissions';
 import { useStarAsset, useUnstarAsset } from '../../api/queries/useWorkspaceAssets';
 import { BaseView } from './views/BaseView';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
@@ -51,7 +51,7 @@ export const WorkspaceModule: React.FC = () => {
   const [linkingAssetId, setLinkingAssetId] = useState<string | null>(null);
 
   // The opened file comes from the server; the Drive list still reads the context.
-  const { query: openedQuery, opened } = useEditorAsset(activeAssetId);
+  const { query: openedQuery, opened, loading: openedLoading } = useEditorAsset(activeAssetId);
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
 
@@ -105,7 +105,7 @@ export const WorkspaceModule: React.FC = () => {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
           <OpenedAssetStatus
-            loading={openedQuery.isPending}
+            loading={openedLoading}
             error={openedQuery.error}
             onBack={() => setActiveAssetId(null)}
           />
@@ -113,23 +113,20 @@ export const WorkspaceModule: React.FC = () => {
       );
     }
 
-    const { asset: activeAsset, rights } = opened;
+    const { asset: activeAsset, rights, spaceName } = opened;
     // The header and BaseView each keep their own star control, so both use this one toggle. A file the
     // server does not hold is starred in this session only.
     const toggleOpenedStar = () => {
       if (opened.remote) (activeAsset.starred ? unstarAsset : starAsset).mutate(activeAsset.id);
       toggleStarAsset(activeAsset.id);
     };
-    const activeAssetSpace = activeAsset.spaceId
-      ? spaces.find((s) => s.id === activeAsset.spaceId)
-      : undefined;
-    const canMoveActiveAsset = canMoveAssetPermission(currentUser, activeAsset, spaces, teams);
     const canShareActiveAsset = SHARE_OPENED_FILE && rights.canShare;
 
     if (activeAsset.type === 'base') {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
           <BaseView
+            key={activeAsset.id}
             asset={activeAsset}
             canEdit={rights.canEdit}
             canShare={canShareActiveAsset}
@@ -147,17 +144,17 @@ export const WorkspaceModule: React.FC = () => {
       <div className="h-full flex flex-col bg-background overflow-hidden">
         <AssetHeader
           asset={activeAsset}
-          space={activeAssetSpace}
+          spaceName={spaceName}
           projects={activeAssetProjects}
           canEdit={rights.canEdit}
-          canMove={canMoveActiveAsset}
+          canMove={rights.canMove}
           canShare={canShareActiveAsset}
           actions={assetActions}
           onToggleStar={toggleOpenedStar}
         />
 
         {/* Route to appropriate asset engine */}
-        <AssetEditorRoute asset={activeAsset} rights={rights} />
+        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} />
 
         <MoveAndLinkDialogs
           movingAsset={movingAsset}
