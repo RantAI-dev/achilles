@@ -147,7 +147,7 @@ impl Room {
             let _ = reply.send(JoinReply::Refused(Close::plain(CLOSE_TRY_AGAIN_LATER)));
             return;
         };
-        let (server_sv, sync) = if self.sizes.estimate > SYNC_BLOCKING_THRESHOLD {
+        let (_server_sv, sync) = if self.sizes.estimate > SYNC_BLOCKING_THRESHOLD {
             let doc = doc.clone();
             let generation = self.generation;
             let role = access.role;
