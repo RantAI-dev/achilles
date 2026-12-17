@@ -15,6 +15,7 @@ use super::mentions::{
 use super::quote_reply::{check_quote_target, emit_quote_event};
 use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
 use crate::archive::ensure_writable;
+use crate::attachment_input::{AttachmentInput, compute_send_request_hash, parse_attachment_ids};
 use crate::caller::Caller;
 use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_message_page};
 use crate::error::MessageError;
@@ -31,9 +32,8 @@ use crate::types::{
     MessageKind, MessageListParams, Page, ResolvedMentionGroup, SendMessageInput, SendOutcome,
 };
 use crate::validation::{
-    compute_request_hash, field_error, parse_attachment_ids, parse_mention_user_ids,
-    parse_reply_to_message_id, parse_thread_root_id, validate_idempotency_key,
-    validate_message_body,
+    field_error, parse_mention_user_ids, parse_reply_to_message_id, parse_thread_root_id,
+    validate_idempotency_key, validate_message_body,
 };
 
 #[derive(Serialize)]
@@ -172,9 +172,11 @@ impl MessageService {
                 "Message id must not be nil.",
             ));
         }
+        let mut errors = Vec::new();
+        let attachments = parse_attachment_ids(&attachment_ids, &mut errors);
         let input = SendMessageInput {
             body,
-            attachment_ids,
+            attachments,
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
@@ -186,7 +188,7 @@ impl MessageService {
             conversation_id,
             Some(message_id),
             input,
-            Vec::new(),
+            errors,
             None,
         )
         .await
@@ -210,16 +212,18 @@ impl MessageService {
                 "Message id must not be nil.",
             ));
         }
+        let mut errors = Vec::new();
+        let attachments = parse_attachment_ids(&attachment_ids, &mut errors);
         let input = SendMessageInput {
             body,
-            attachment_ids,
+            attachments,
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
             mention_groups: Vec::new(),
             has_mention_all: false,
         };
-        self.prepare_send(caller, input, Vec::new(), None).await
+        self.prepare_send(caller, input, errors, None).await
     }
 
     /// Seed-only send inside the caller's transaction, from data prepared by
@@ -322,8 +326,7 @@ impl MessageService {
         let reply_to_id = parse_reply_to_message_id(reply_to.as_deref(), &mut errors);
         let has_mention_type_error = errors.iter().any(|e| e.field == "/mentionUserIds");
         let client_msg_id = validate_idempotency_key(input.idempotency_key.as_deref(), &mut errors);
-        let parsed_attachments = parse_attachment_ids(&input.attachment_ids, &mut errors);
-        let has_attachments = !input.attachment_ids.is_empty();
+        let has_attachments = !input.attachments.is_empty();
         let stored_body = validate_message_body(&input.body, has_attachments, &mut errors);
         let thread_root_id = parse_thread_root_id(input.thread_root_id.as_deref(), &mut errors);
         let mention_user_ids = if has_mention_type_error {
@@ -333,18 +336,17 @@ impl MessageService {
         };
 
         let attachments = self
-            .validate_and_load_attachments(caller, &parsed_attachments, &mut errors)
+            .validate_and_load_attachments(caller, &input.attachments, &mut errors)
             .await?;
 
         if !errors.is_empty() {
             return Err(MessageError::Invalid(errors));
         }
 
-        let attachment_ids: Vec<Uuid> = attachments.iter().map(|a| a.blob_id).collect();
         let group_ids: Vec<Uuid> = input.mention_groups.iter().map(|g| g.group_id).collect();
-        let request_hash = compute_request_hash(
+        let request_hash = compute_send_request_hash(
             &stored_body,
-            &attachment_ids,
+            &attachments,
             thread_root_id,
             &mention_user_ids,
             &group_ids,
@@ -465,10 +467,10 @@ impl MessageService {
     async fn validate_and_load_attachments(
         &self,
         caller: &Caller,
-        parsed: &[(usize, Option<Uuid>)],
+        inputs: &[AttachmentInput],
         errors: &mut Vec<FieldError>,
     ) -> Result<Vec<Attachment>, MessageError> {
-        let candidate_ids: Vec<Uuid> = parsed.iter().filter_map(|(_, id)| *id).collect();
+        let candidate_ids: Vec<Uuid> = inputs.iter().filter_map(|input| input.blob_id).collect();
         if candidate_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -492,6 +494,8 @@ impl MessageService {
                     filename,
                     content_type,
                     size_bytes,
+                    duration_ms: None,
+                    waveform: None,
                 },
             );
         }
@@ -502,13 +506,13 @@ impl MessageService {
         let blob_type = ObjectType::new("blob").map_err(MessageError::from)?;
 
         let mut valid_attachments = Vec::with_capacity(candidate_ids.len());
-        for (idx, maybe_id) in parsed {
-            let Some(blob_id) = *maybe_id else {
+        for input in inputs {
+            let Some(blob_id) = input.blob_id else {
                 continue;
             };
-            let Some(att) = ready_by_id.remove(&blob_id) else {
+            let Some(mut att) = ready_by_id.remove(&blob_id) else {
                 errors.push(field_error(
-                    &format!("/attachmentIds/{idx}"),
+                    &input.field.blob_id_path(),
                     "invalid",
                     "Attachment must be a ready blob in your organization.",
                 ));
@@ -517,12 +521,25 @@ impl MessageService {
             let obj = ObjectRef::new(blob_type.clone(), blob_id)?;
             if !self.perm.check(org, &subject, &viewer_rel, &obj).await? {
                 errors.push(field_error(
-                    &format!("/attachmentIds/{idx}"),
+                    &input.field.blob_id_path(),
                     "invalid",
                     "Caller lacks viewer permission on this blob.",
                 ));
                 continue;
             }
+            // The declared content type decides. A sniffed type can be None for valid audio.
+            if (input.duration_ms.is_some() || input.waveform.is_some())
+                && !att.content_type.starts_with("audio/")
+            {
+                errors.push(field_error(
+                    &input.field.item_path(),
+                    "invalid",
+                    "durationMs and waveform need an audio attachment.",
+                ));
+                continue;
+            }
+            att.duration_ms = input.duration_ms;
+            att.waveform.clone_from(&input.waveform);
             valid_attachments.push(att);
         }
 
@@ -706,8 +723,8 @@ pub(super) async fn send_core(
             .map_err(|_| MessageError::Internal("attachment position overflow".to_owned()))?;
         sqlx::query(
             "INSERT INTO message_attachments \
-             (id, message_id, conversation_id, blob_id, blob_org_id, position) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+             (id, message_id, conversation_id, blob_id, blob_org_id, position, duration_ms, waveform) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(Uuid::now_v7())
         .bind(message_id)
@@ -715,6 +732,8 @@ pub(super) async fn send_core(
         .bind(att.blob_id)
         .bind(caller.org_id)
         .bind(pos_i16)
+        .bind(att.duration_ms)
+        .bind(att.waveform.as_deref())
         .execute(&mut *conn)
         .await?;
     }

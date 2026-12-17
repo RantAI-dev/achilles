@@ -168,6 +168,27 @@ pub fn compute_request_hash(
     has_mention_all: bool,
     reply_to: Option<Uuid>,
 ) -> Result<[u8; 32], MessageError> {
+    digest_request_parts(&request_hash_parts(
+        stored_body,
+        attachment_ids,
+        thread_root_id,
+        mention_user_ids,
+        mention_group_ids,
+        has_mention_all,
+        reply_to,
+    ))
+}
+
+/// The parts of a send's request hash, as JSON values, before they are encoded.
+pub(crate) fn request_hash_parts(
+    stored_body: &str,
+    attachment_ids: &[Uuid],
+    thread_root_id: Option<Uuid>,
+    mention_user_ids: &[Uuid],
+    mention_group_ids: &[Uuid],
+    has_mention_all: bool,
+    reply_to: Option<Uuid>,
+) -> Vec<serde_json::Value> {
     let attachment_strings: Vec<String> = attachment_ids
         .iter()
         .map(|id| id.hyphenated().to_string())
@@ -204,7 +225,12 @@ pub fn compute_request_hash(
             quoted_id.hyphenated()
         )));
     }
-    let encoded = serde_json::to_vec(&serde_json::Value::Array(parts)).map_err(|err| {
+    parts
+}
+
+/// SHA-256 of a request hash's parts, encoded as one JSON array.
+pub(crate) fn digest_request_parts(parts: &[serde_json::Value]) -> Result<[u8; 32], MessageError> {
+    let encoded = serde_json::to_vec(parts).map_err(|err| {
         MessageError::Internal(format!("request hash serialization failed: {err}"))
     })?;
     let digest: [u8; 32] = Sha256::digest(&encoded).into();
@@ -418,50 +444,6 @@ pub fn ext_dm_key(org_a: Uuid, user_a: Uuid, org_b: Uuid, user_b: Uuid) -> Strin
     format!("ext:{min_p}:{max_p}")
 }
 
-/// Parses attachment UUIDs in request order, rejecting `> 10` items on `/attachmentIds` and
-/// duplicates or malformed UUIDs on `/attachmentIds/<i>`.
-pub(crate) fn parse_attachment_ids(
-    raw_ids: &[String],
-    errors: &mut Vec<FieldError>,
-) -> Vec<(usize, Option<Uuid>)> {
-    if raw_ids.len() > MAX_ATTACHMENTS_PER_MESSAGE {
-        errors.push(field_error(
-            "/attachmentIds",
-            "too_many",
-            "Attach at most 10 files per message.",
-        ));
-        return Vec::new();
-    }
-
-    let mut seen = HashSet::with_capacity(raw_ids.len());
-    let mut parsed = Vec::with_capacity(raw_ids.len());
-    for (idx, raw) in raw_ids.iter().enumerate() {
-        match Uuid::parse_str(raw) {
-            Ok(id) if !id.is_nil() => {
-                if seen.insert(id) {
-                    parsed.push((idx, Some(id)));
-                } else {
-                    errors.push(field_error(
-                        &format!("/attachmentIds/{idx}"),
-                        "duplicate",
-                        "Duplicate attachment id.",
-                    ));
-                    parsed.push((idx, None));
-                }
-            }
-            _ => {
-                errors.push(field_error(
-                    &format!("/attachmentIds/{idx}"),
-                    "invalid",
-                    "Use a valid attachment id.",
-                ));
-                parsed.push((idx, None));
-            }
-        }
-    }
-    parsed
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #[allow(clippy::indexing_slicing, reason = "tests")]
@@ -646,6 +628,8 @@ mod tests {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod quote_hash_tests {
     use super::*;
+    use crate::attachment_input::compute_send_request_hash;
+    use crate::types::Attachment;
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -671,6 +655,59 @@ mod quote_hash_tests {
         assert_eq!(
             hex(&mentioned),
             "dfbacc44b82a0fd8642792d9e4dfc91ba822c32da710dfc6ae67cbacb375541b"
+        );
+    }
+
+    fn voice(blob: Uuid, duration_ms: Option<i32>, waveform: Option<Vec<u8>>) -> Attachment {
+        Attachment {
+            blob_id: blob,
+            filename: "voice.webm".to_owned(),
+            content_type: "audio/webm".to_owned(),
+            size_bytes: 1,
+            duration_ms,
+            waveform,
+        }
+    }
+
+    /// W4-24: an attachment with no media hashes as the id list did, so `attachments:[{blobId}]`
+    /// and `attachmentIds:[blobId]` replay under one key.
+    #[test]
+    fn a_send_with_attachment_objects_and_no_media_hashes_as_before() {
+        let a = id(0x90);
+        let objects = compute_send_request_hash(
+            "hello",
+            &[voice(a, None, None)],
+            None,
+            &[],
+            &[],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            hex(&objects),
+            "ed4a2dbea83283977e0d65dd139bbad2dc3b2db8d526efd16826bfec3579f5ce"
+        );
+    }
+
+    /// W4-24: `["hello",["<a>"],["media",[["<a>",1500,[0,255]]]]]`, hashed outside the code under
+    /// test with sha256sum.
+    #[test]
+    fn a_send_with_media_appends_one_media_part_last() {
+        let a = id(0x90);
+        let media = compute_send_request_hash(
+            "hello",
+            &[voice(a, Some(1500), Some(vec![0, 255]))],
+            None,
+            &[],
+            &[],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            hex(&media),
+            "60d6abe4555044bd0f54287b71aae67d49ad5d9405d787dff246dfaf4f9811b4"
         );
     }
 

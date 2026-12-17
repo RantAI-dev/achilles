@@ -4,7 +4,8 @@
 
 use achilles_auth::OrgRole;
 use achilles_message::{
-    Caller, Conversation, CreateChannelInput, MessageError, MessageListParams, SendMessageInput,
+    AttachmentField, AttachmentInput, Caller, Conversation, CreateChannelInput, MessageError,
+    MessageListParams, SendMessageInput,
 };
 use sqlx::Row;
 use uuid::Uuid;
@@ -530,7 +531,12 @@ async fn insert_ready_blob(f: &Fixture, org_id: Uuid, uploader: Uuid, name: &str
 
 fn with_attachment(body: &str, key: &str, blob: Uuid) -> SendMessageInput {
     SendMessageInput {
-        attachment_ids: vec![blob.to_string()],
+        attachments: vec![AttachmentInput {
+            field: AttachmentField::Id(0),
+            blob_id: Some(blob),
+            duration_ms: None,
+            waveform: None,
+        }],
         ..text(body, key)
     }
 }
