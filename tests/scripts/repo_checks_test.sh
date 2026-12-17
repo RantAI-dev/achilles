@@ -319,7 +319,7 @@ check "all stubs present: steps ran in order" "size errors hooks scripts rules r
 run_repo "$fix" staged
 check "staged mode: no step failed" 0 "$(any_failure)"
 # Only ratchet and migrations are skipped; every other step still runs.
-check "staged mode: every step but ratchet and migrations runs" "size errors hooks scripts rules target" "$repo_ran"
+check "staged mode: every step but ratchet, migrations and the merge lane test runs" "size errors hooks scripts rules target" "$repo_ran"
 
 stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
 all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv)
@@ -379,7 +379,8 @@ make_barrier_fixture() { # make_barrier_fixture <fixture> <marker count>
 }
 # Parallel proof: every stub creates its marker, then waits for all the others. Run one after
 # another, the first stub never sees them and fails after its 10 s poll; side by side they pass.
-# Changed mode runs 11 stubs; staged runs 10 (ratchet is skipped, and migrations is a function).
+# The barrier wants 11 markers in changed mode and 10 in staged mode, where fewer stubs run
+# (ratchet and the merge lane test are skipped there, and migrations is a function).
 barrier_dir="$work/barrier-changed"
 make_barrier_fixture "$work/p2-barrier-changed" 11
 run_repo "$work/p2-barrier-changed" changed

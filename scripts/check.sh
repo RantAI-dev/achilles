@@ -494,7 +494,10 @@ run_repo_checks() {
   repo_step script-rust_reads bash tests/scripts/rust_reads_test.sh
   repo_step script-repo_checks bash tests/scripts/repo_checks_test.sh
   # The merge lane: who must approve a change, judged in temporary repositories (about 7 seconds).
-  repo_step script-merge_lane bash tests/scripts/merge_lane_test.sh
+  # Skipped in staged mode: alone it breaks the 15 second pre-commit budget.
+  if [ "$mode" != staged ]; then
+    repo_step script-merge_lane bash tests/scripts/merge_lane_test.sh
+  fi
   # The lane's rule files: every pattern must stay a valid grep -E pattern.
   echo rules >>"$work/repo.ran"; repo_step rules check_rules
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
@@ -510,9 +513,12 @@ run_repo_checks() {
   # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
   echo target >>"$work/repo.ran"; repo_step target bash tests/scripts/target_dir_test.sh
   for p in "${pids[@]}"; do wait "$p"; done
-  # The scripts step: the seven logs in order, and it passes only when all seven exited 0.
+  # The scripts step: the logs in order, and it passes only when every one exited 0. The merge
+  # lane test is not in the list in staged mode, where it did not run either.
+  local -a script_tests=(contract_files file_size web_select web_reads rust_reads repo_checks)
+  [ "$mode" != staged ] && script_tests+=(merge_lane)
   rc=0; : >"$work/repo-scripts.log"
-  for t in contract_files file_size web_select web_reads rust_reads repo_checks merge_lane; do
+  for t in "${script_tests[@]}"; do
     cat "$work/repo-script-$t.log" >>"$work/repo-scripts.log" 2>/dev/null
     [ "$(cat "$work/repo-script-$t.rc" 2>/dev/null)" = 0 ] || rc=1
   done
