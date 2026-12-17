@@ -255,7 +255,7 @@ fn multi_value_heading(values: Vec<AnySpec>, deletes: Vec<(u64, Vec<(u32, u32)>)
 
 #[tokio::test]
 async fn a_wholly_known_multi_value_attribute_passes_the_live_check() {
-    // Stored: heading (0), level (1), a second keyed item (2). The resent two-value
+    // Stored: heading (0), two `level` items (1, 2). The resent two-value
     // block covers clocks 1..3, all known: nothing of it is integrated, so the live
     // check passes it without consulting any delete set.
     let base = UpdateSpec::one_client(
@@ -272,7 +272,7 @@ async fn a_wholly_known_multi_value_attribute_passes_the_live_check() {
             ),
             RawBlock::item(
                 BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Text("x".into())]))
-                    .with_parent_sub("data"),
+                    .with_parent_sub("level"),
             ),
         ],
     );
