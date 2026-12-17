@@ -1,4 +1,4 @@
-//! Browser thumbnails (Behaviour 18, Decision 8): the server holds the bytes on their own
+//! Browser thumbnails: the server holds the bytes on their own
 //! route, checks permission before reading the body (the route does that), reserves quota
 //! for the thumbnail blob, then commits it onto the version read before the upload. A failed
 //! commit always runs the compensating transaction: release the reservation and schedule

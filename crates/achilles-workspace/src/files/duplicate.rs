@@ -1,4 +1,4 @@
-//! The Drive duplicate hook (Behaviour 19): copies the source's current version as version 1
+//! The Drive duplicate hook: copies the source's current version as version 1
 //! of the new asset, reusing its blob and thumbnail with 0 new bytes. It never checks the
 //! quota, so a duplicate succeeds when the org is full.
 

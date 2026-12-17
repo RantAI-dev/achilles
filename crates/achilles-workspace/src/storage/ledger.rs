@@ -1,6 +1,6 @@
 //! The org row of `workspace_org_storage`, the used-bytes sum, and the per-blob reference ledger
 //! `workspace_blob_refs`. The caller of every function that writes a counter holds the org row
-//! (Decision 13); see the module doc for the lock order.
+//! see the module doc for the lock order.
 
 use std::sync::Arc;
 
@@ -258,7 +258,7 @@ async fn adjust_ledger(
 /// Consumes one blob's upload reservation: deletes its row and lowers `reserved_bytes` by its
 /// size, returning that size, or `None` when the blob had no reservation. The caller holds the
 /// org row `FOR UPDATE`, so the delete and the subtraction are one ledger move (attach and the
-/// thumbnail commit; Decision 17: reserved plus active is unchanged by consuming).
+/// thumbnail commit; reserved plus active is unchanged by consuming).
 pub async fn take_reservation(
     conn: &mut PgConnection,
     org_id: Uuid,

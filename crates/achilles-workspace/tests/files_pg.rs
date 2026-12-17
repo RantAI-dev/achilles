@@ -6,7 +6,7 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! W4-2c slice C acceptance at the PostgreSQL level, for what HTTP tests cannot show:
+//! Drive files at the PostgreSQL level, for what HTTP tests cannot show:
 //! twenty concurrent attaches of one blob, attach and duplicate racing the reservation
 //! prune for many rounds, two concurrent thumbnail replaces, the thumbnail compensating
 //! transaction, and the duplicate hook lookup order. Needs `--features pg-tests` and

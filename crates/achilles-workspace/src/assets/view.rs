@@ -286,7 +286,7 @@ pub fn asset_view(
         owner
     };
     // A guest never shares, not even their own asset: the directory shows a guest only
-    // themselves, so a guest's email lookup would reveal who is a member (W4-2b, decision 4).
+    // themselves, so a guest's email lookup would reveal who is a member.
     let can_share = if ctx.caller_is_guest {
         false
     } else if owner {
@@ -378,7 +378,7 @@ pub(crate) async fn is_starred(
 }
 
 /// Builds one asset's view for `subject`, another person than the request's caller, with the
-/// request's permission service and hooks. The creator re-check of a share link (W4-2b, decision 9)
+/// request's permission service and hooks. The creator re-check of a share link
 /// asks what the link's creator may do now, so the grants, Space listings and principals are theirs.
 pub(crate) async fn load_view_as(
     conn: &mut PgConnection,
