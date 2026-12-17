@@ -9,6 +9,7 @@ import { isEligibleTeamMember } from './teamsValidate';
 import {
   CREATE_SPACE_KEYS,
   descriptionError,
+  firstParseError,
   nameError,
   PATCH_SPACE_KEYS,
   parseSpaceShape,
@@ -110,11 +111,12 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
   const obj = await readJsonObject(ctx.init.body);
   if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const shape = parseSpaceShape(obj, CREATE_SPACE_KEYS, false);
-  if (!shape.ok) return invalid(ctx.requestId, shape.errors);
-  // The server's body parse names a missing visibility before its guest check, so a guest gets this 400 too.
-  if (shape.fields.visibility === undefined) {
-    return invalid(ctx.requestId, [fieldError('/visibility', 'invalid', 'Use company, team or private.')]);
+  // The server parses the body before its guest check and answers with the first field it refuses.
+  const refused = shape.ok ? [] : [...shape.errors];
+  if (!('visibility' in obj) || obj.visibility === null) {
+    refused.push(fieldError('/visibility', 'invalid', 'Use company, team or private.'));
   }
+  if (!shape.ok || refused.length > 0) return invalid(ctx.requestId, [firstParseError(refused)]);
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
@@ -126,10 +128,6 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
   const teamId = visibility === 'team' ? (fields.teamId ?? null) : null;
   // The caller's standing comes before the team's existence: the server checks the team lead before its foreign key.
   if (!mayCreateIn(ctx.store, caller, visibility, teamId)) return errorResponse('permission_denied', ctx.requestId);
-  const team = teamId === null ? undefined : ctx.store.teams.get(teamId);
-  if (teamId !== null && (!team || team.orgId !== caller.orgId)) {
-    return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'The team is not in this organization.')]);
-  }
 
   for (const [key, list] of [['managerIds', fields.managerIds ?? []], ['memberIds', fields.memberIds ?? []]] as const) {
     for (const [index, userId] of list.entries()) {
@@ -137,6 +135,11 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
         return invalid(ctx.requestId, [fieldError(`/${key}/${index}`, 'invalid', 'Use an active or invited non-guest member of this organization.')]);
       }
     }
+  }
+  // Like the server's foreign key, a missing team fails only after every named person is checked.
+  const team = teamId === null ? undefined : ctx.store.teams.get(teamId);
+  if (teamId !== null && (!team || team.orgId !== caller.orgId)) {
+    return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'The team is not in this organization.')]);
   }
 
   const now = ctx.store.nowIso();

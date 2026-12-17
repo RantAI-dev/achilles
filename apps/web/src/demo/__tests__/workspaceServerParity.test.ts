@@ -341,3 +341,22 @@ describe('field errors carry the server codes: a missing required field is inval
     expect((await errorOf(noMove)).errors).toEqual([expect.objectContaining({ field: '/spaceId', code: 'invalid' })]);
   });
 });
+
+describe('POST a Space: the first refusal follows the server, not the demo', () => {
+  test('a missing visibility is named before a bad icon', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const res = await call(fetch, alex, 'POST', '/v1/workspace/spaces', { name: 'x', icon: 'bad' });
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field: '/visibility', code: 'invalid' })]);
+  });
+
+  test('a guest manager is named before a team that does not exist', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const body = { name: 'x', visibility: 'team', teamId: NO_SUCH_ID, managerIds: [idOf('taylor@northstar.test')] };
+    const res = await call(fetch, alex, 'POST', '/v1/workspace/spaces', body);
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field: '/managerIds/0' })]);
+  });
+});

@@ -87,3 +87,12 @@ export function nameError(raw: string): FieldError | null {
 export function descriptionError(raw: string): FieldError | null {
   return charLength(raw) > 1000 ? fieldError('/description', 'invalid', 'Use at most 1000 characters.') : null;
 }
+
+const CREATE_PARSE_ORDER = ['/visibility', '/defaultAccess', '/icon', '/teamId', '/managerIds', '/memberIds'];
+
+/** The refusal the server answers with: an unknown or mistyped field, then the fields in its parse order. */
+export function firstParseError(errors: FieldError[]): FieldError {
+  const rank = (error: FieldError): number =>
+    error.code === 'invalid_type' ? -1 : CREATE_PARSE_ORDER.findIndex((field) => error.field === field || error.field.startsWith(`${field}/`));
+  return errors.reduce((first, error) => (rank(error) < rank(first) ? error : first));
+}
