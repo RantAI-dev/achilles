@@ -103,11 +103,13 @@ fn truncated_and_trailing_bytes_are_refused() {
 
 #[test]
 fn an_oversized_client_id_is_refused_wherever_it_appears() {
+    // 2^53 is past the largest canonical varuint, so the integer bound refuses it before
+    // the client-id bound is even reached.
     let too_big = 1_u64 << 53;
     let header = UpdateSpec::one_client(too_big, 0, paragraph_blocks());
     assert_eq!(
         WireUpdate::decode(&header.encode()),
-        Err(WireError::ClientIdTooLarge)
+        Err(WireError::LengthOverflow)
     );
     // As an origin id.
     let mut blocks = paragraph_blocks();
@@ -118,15 +120,160 @@ fn an_oversized_client_id_is_refused_wherever_it_appears() {
     let origin = UpdateSpec::one_client(42, 0, blocks);
     assert_eq!(
         WireUpdate::decode(&origin.encode()),
-        Err(WireError::ClientIdTooLarge)
+        Err(WireError::LengthOverflow)
     );
     // In the delete set.
     let deletes = UpdateSpec::one_client(42, 0, paragraph_blocks())
         .with_deletes(vec![(too_big, vec![(0, 1)])]);
     assert_eq!(
         WireUpdate::decode(&deletes.encode()),
-        Err(WireError::ClientIdTooLarge)
+        Err(WireError::LengthOverflow)
     );
+}
+
+#[test]
+fn padded_varints_are_refused_in_every_position() {
+    // Value 1 in two bytes: only the canonical one-byte form is accepted.
+    let count = vec![0x81, 0x00, 0x00];
+    assert_eq!(
+        WireUpdate::decode(&count),
+        Err(WireError::NonCanonicalVarint)
+    );
+    let client = vec![1, 0, 0xaa, 0x00];
+    assert_eq!(
+        WireUpdate::decode(&client),
+        Err(WireError::NonCanonicalVarint)
+    );
+    let clock = vec![1, 0, 42, 0x80, 0x00];
+    assert_eq!(
+        WireUpdate::decode(&clock),
+        Err(WireError::NonCanonicalVarint)
+    );
+    let length = vec![1, 1, 42, 0, 0, 0x81, 0x00];
+    assert_eq!(
+        WireUpdate::decode(&length),
+        Err(WireError::NonCanonicalVarint)
+    );
+}
+
+#[test]
+fn the_largest_allowed_unsigned_integer_passes() {
+    let update = UpdateSpec::one_client((1_u64 << 53) - 1, 0, paragraph_blocks());
+    assert!(WireUpdate::decode(&update.encode()).is_ok());
+}
+
+#[test]
+fn hostile_any_integers_are_refused() {
+    // (a) magnitude 2^63, (b) a nonzero chunk past the 64-bit shift, (c) the same past 2^62.
+    let mut a = vec![125, 0xc0];
+    a.extend_from_slice(&[0x80; 8]);
+    a.push(0x02);
+    let mut b = vec![125];
+    b.extend_from_slice(&[0x80; 10]);
+    b.push(0x01);
+    let mut c = vec![125];
+    c.extend_from_slice(&[0x80; 8]);
+    c.extend_from_slice(&[0x81, 0x01]);
+    for bytes in [a, b, c] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(
+                ContentSpec::AnyRaw { count: 1, bytes },
+                "default",
+            ))],
+        );
+        assert_eq!(
+            WireUpdate::decode(&update.encode()),
+            Err(WireError::LengthOverflow)
+        );
+    }
+    // Padded signed form of 1.
+    let padded = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::AnyRaw {
+                count: 1,
+                bytes: vec![125, 0x81, 0x00],
+            },
+            "default",
+        ))],
+    );
+    assert_eq!(
+        WireUpdate::decode(&padded.encode()),
+        Err(WireError::NonCanonicalVarint)
+    );
+}
+
+#[test]
+fn signed_integer_bounds_pass_at_the_limit_and_refuse_past_it() {
+    let limit = (1_i64 << 53) - 1;
+    for value in [limit, -limit] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(
+                ContentSpec::Any(vec![AnySpec::Int(value)]),
+                "default",
+            ))],
+        );
+        assert!(WireUpdate::decode(&update.encode()).is_ok(), "{value}");
+    }
+    // -0 stays as it was: one byte, value 0.
+    let minus_zero = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::AnyRaw {
+                count: 1,
+                bytes: vec![125, 0x40],
+            },
+            "default",
+        ))],
+    );
+    assert!(WireUpdate::decode(&minus_zero.encode()).is_ok());
+    for value in [limit + 1, -(limit + 1)] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(
+                ContentSpec::Any(vec![AnySpec::Int(value)]),
+                "default",
+            ))],
+        );
+        assert_eq!(
+            WireUpdate::decode(&update.encode()),
+            Err(WireError::LengthOverflow),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_start_clock_past_i32_max_with_no_blocks_is_refused() {
+    let update = UpdateSpec {
+        clients: vec![ClientSpec {
+            client: 42,
+            start_clock: (i32::MAX as u32) + 1,
+            blocks: Vec::new(),
+        }],
+        deletes: Vec::new(),
+    };
+    assert_eq!(
+        WireUpdate::decode(&update.encode()),
+        Err(WireError::ClockOverflow)
+    );
+    // At the limit with no blocks it is accepted: no block counts offsets against it.
+    let at_limit = UpdateSpec {
+        clients: vec![ClientSpec {
+            client: 42,
+            start_clock: i32::MAX as u32,
+            blocks: Vec::new(),
+        }],
+        deletes: Vec::new(),
+    };
+    assert!(WireUpdate::decode(&at_limit.encode()).is_ok());
 }
 
 #[test]
@@ -321,6 +468,38 @@ fn other_type_refs_are_reported_and_weak_refs_refused() {
         WireUpdate::decode(&weak.encode()),
         Err(WireError::UnsupportedTypeRef)
     );
+    // Array, Text and XmlFragment refs are still reported as data.
+    for tag in [0_u8, 2, 4] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeOther(tag),
+                "default",
+            ))],
+        );
+        let decoded = WireUpdate::decode(&update.encode()).unwrap();
+        assert_eq!(
+            decoded.clients[0].blocks[0].item().unwrap().content,
+            WireContent::Type(WireTypeRef::Other(tag))
+        );
+    }
+    // XmlHook (5), Doc (9) and undefined (15) cannot be read back by Yjs: refused here.
+    for tag in [5_u8, 9, 15] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeOther(tag),
+                "default",
+            ))],
+        );
+        assert_eq!(
+            WireUpdate::decode(&update.encode()),
+            Err(WireError::UnsupportedTypeRef),
+            "ref {tag}"
+        );
+    }
 }
 
 #[test]

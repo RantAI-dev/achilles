@@ -12,6 +12,8 @@ use std::ops::Range;
 
 /// Client ids are 53-bit values: yrs masks anything at or above 2^53 onto another client's id.
 pub const MAX_CLIENT_ID: u64 = 1 << 53;
+/// The largest integer a canonical varint here may hold: 2^53 - 1, as lib0 and Yjs bound theirs.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 /// The deepest `Any` nesting the decoder walks. Mirrors the converter's depth bound.
 pub const MAX_ANY_DEPTH: usize = 64;
 /// yrs computes block offsets in `i32`, so a clock range ending past this cannot be trusted.
@@ -36,10 +38,9 @@ const TYPE_REF_MAP: u8 = 1;
 const TYPE_REF_TEXT: u8 = 2;
 const TYPE_REF_XML_ELEMENT: u8 = 3;
 const TYPE_REF_XML_FRAGMENT: u8 = 4;
-const TYPE_REF_XML_HOOK: u8 = 5;
 const TYPE_REF_XML_TEXT: u8 = 6;
-const TYPE_REF_DOC: u8 = 9;
-const TYPE_REF_UNDEFINED: u8 = 15;
+// Refs 5 (XmlHook), 9 (Doc) and 15 (undefined) are refused in `read_type_ref`: Yjs cannot
+// read them back, so reporting them as data would let a check pass bytes no client can apply.
 
 /// One block address: a raw client id and a clock. Mirrors `yrs::ID` without its masking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -103,6 +104,8 @@ pub enum WireError {
     BadJson,
     #[error("length does not fit")]
     LengthOverflow,
+    #[error("varint is not in canonical form")]
+    NonCanonicalVarint,
     #[error("delete range is empty")]
     EmptyDeleteRange,
     #[error("delete ranges overlap or are out of order")]
@@ -340,12 +343,15 @@ impl<'a> Cursor<'a> {
         self.buf.len() - self.pos
     }
 
-    /// Reads one varuint. Values past `u64` are refused instead of wrapping as yrs wraps.
+    /// Reads one varuint in canonical form only, at most 2^53 - 1: no encoder writes a longer
+    /// form or a larger value, and Yjs throws on the larger ones instead of reading them.
     fn read_var_u64(&mut self) -> Result<u64, WireError> {
         let mut num: u64 = 0;
         let mut shift: u32 = 0;
+        let mut bytes: u32 = 0;
         loop {
             let byte = self.read_u8()?;
+            bytes += 1;
             let chunk = u64::from(byte & 0b0111_1111);
             if shift >= 64 {
                 if chunk != 0 {
@@ -357,6 +363,12 @@ impl<'a> Cursor<'a> {
                 num |= chunk << shift;
             }
             if byte < 0b1000_0000 {
+                if bytes > 1 && byte == 0 {
+                    return Err(WireError::NonCanonicalVarint);
+                }
+                if num > MAX_SAFE_INTEGER {
+                    return Err(WireError::LengthOverflow);
+                }
                 return Ok(num);
             }
             shift += 7;
@@ -370,23 +382,41 @@ impl<'a> Cursor<'a> {
         u32::try_from(self.read_var_u64()?).map_err(|_| WireError::LengthOverflow)
     }
 
-    /// The lib0 signed varint, read exactly as yrs reads it.
+    /// The lib0 signed varint, in canonical form only with magnitude at most 2^53 - 1: yrs
+    /// wraps the magnitude past `i64` and panics negating it in debug, so it is never trusted.
     fn read_var_i64(&mut self) -> Result<i64, WireError> {
         let first = self.read_u8()?;
         let negative = first & 0b0100_0000 != 0;
-        let mut num = i64::from(first & 0b0011_1111);
-        let mut shift: u32 = 6;
+        let mut magnitude = u64::from(first & 0b0011_1111);
         if first & 0b1000_0000 == 0 {
-            return Ok(if negative { -num } else { num });
+            let value = magnitude as i64;
+            return Ok(if negative { -value } else { value });
         }
+        let mut shift: u32 = 6;
+        let mut bytes: u32 = 1;
         loop {
             let byte = self.read_u8()?;
-            if shift < 63 {
-                num |= i64::from(byte & 0b0111_1111) << shift;
+            bytes += 1;
+            let chunk = u64::from(byte & 0b0111_1111);
+            if shift >= 64 {
+                if chunk != 0 {
+                    return Err(WireError::LengthOverflow);
+                }
+            } else if chunk > (u64::MAX >> shift) {
+                return Err(WireError::LengthOverflow);
+            } else {
+                magnitude |= chunk << shift;
             }
             shift += 7;
             if byte < 0b1000_0000 {
-                return Ok(if negative { -num } else { num });
+                if bytes > 1 && byte == 0 {
+                    return Err(WireError::NonCanonicalVarint);
+                }
+                if magnitude > MAX_SAFE_INTEGER {
+                    return Err(WireError::LengthOverflow);
+                }
+                let value = magnitude as i64;
+                return Ok(if negative { -value } else { value });
             }
             if shift > 70 {
                 return Err(WireError::LengthOverflow);
@@ -565,13 +595,9 @@ fn read_type_ref(cursor: &mut Cursor<'_>) -> Result<WireTypeRef, WireError> {
     match tag {
         TYPE_REF_XML_ELEMENT => Ok(WireTypeRef::XmlElement(cursor.read_string()?)),
         TYPE_REF_XML_TEXT => Ok(WireTypeRef::XmlText),
-        TYPE_REF_ARRAY
-        | TYPE_REF_MAP
-        | TYPE_REF_TEXT
-        | TYPE_REF_XML_FRAGMENT
-        | TYPE_REF_XML_HOOK
-        | TYPE_REF_DOC
-        | TYPE_REF_UNDEFINED => Ok(WireTypeRef::Other(tag)),
+        TYPE_REF_ARRAY | TYPE_REF_MAP | TYPE_REF_TEXT | TYPE_REF_XML_FRAGMENT => {
+            Ok(WireTypeRef::Other(tag))
+        }
         // 7 is the weak-link ref, whose payload this build of yrs does not read either.
         _ => Err(WireError::UnsupportedTypeRef),
     }
@@ -722,6 +748,11 @@ impl WireUpdate {
                     }
                     _ => return Err(WireError::UnsupportedContent),
                 }
+            }
+            // With no blocks the per-block clock check never runs, so bound the written
+            // start clock itself: yrs counts offsets in `i32` against it.
+            if blocks.is_empty() && u64::from(start_clock) > I32_MAX {
+                return Err(WireError::ClockOverflow);
             }
             block_index.insert(client, clients.len());
             clients.push(WireClient {
