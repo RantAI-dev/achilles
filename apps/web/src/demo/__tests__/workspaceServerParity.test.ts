@@ -357,6 +357,19 @@ describe('POST a Space: the first refusal follows the server, not the demo', () 
     const body = { name: 'x', visibility: 'team', teamId: NO_SUCH_ID, managerIds: [idOf('taylor@northstar.test')] };
     const res = await call(fetch, alex, 'POST', '/v1/workspace/spaces', body);
     expect(res.status).toBe(400);
-    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field: '/managerIds/0' })]);
+    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field: '/managerIds/0', code: 'invalid' })]);
+  });
+
+  test.each([
+    ['a mistyped list item before a missing visibility', { managerIds: [5] }, '/managerIds/0'],
+    ['a bad name alone, although the team is missing too', { name: '', visibility: 'team' }, '/name'],
+    ['a missing team, when an eligible manager is written in capitals', { name: 'x', visibility: 'team', teamId: NO_SUCH_ID, managerIds: [idOf('alex@rantai.test').toUpperCase()] }, '/teamId'],
+    ['a NUL in the description', { name: 'x', visibility: 'company', description: 'a\0b' }, '/description'],
+  ])('%s', async (_, body, field) => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const res = await call(fetch, alex, 'POST', '/v1/workspace/spaces', body);
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field })]);
   });
 });

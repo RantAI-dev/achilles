@@ -122,7 +122,7 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
   const fields = shape.fields;
   const errors = createDomainErrors(fields);
-  if (errors.length > 0) return invalid(ctx.requestId, errors);
+  if (errors.length > 0) return invalid(ctx.requestId, [errors[0]]);
 
   const visibility = fields.visibility as SpaceVisibility;
   const teamId = visibility === 'team' ? (fields.teamId ?? null) : null;
