@@ -123,11 +123,12 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
 
   const visibility = fields.visibility as SpaceVisibility;
   const teamId = visibility === 'team' ? (fields.teamId ?? null) : null;
+  // The caller's standing comes before the team's existence: the server checks the team lead before its foreign key.
+  if (!mayCreateIn(ctx.store, caller, visibility, teamId)) return errorResponse('permission_denied', ctx.requestId);
   const team = teamId === null ? undefined : ctx.store.teams.get(teamId);
   if (teamId !== null && (!team || team.orgId !== caller.orgId)) {
     return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'The team is not in this organization.')]);
   }
-  if (!mayCreateIn(ctx.store, caller, visibility, teamId)) return errorResponse('permission_denied', ctx.requestId);
 
   for (const [key, list] of [['managerIds', fields.managerIds ?? []], ['memberIds', fields.memberIds ?? []]] as const) {
     for (const [index, userId] of list.entries()) {
@@ -215,14 +216,14 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
   if (visibility !== 'team' && fields.teamId) {
     return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'Only a team Space names a team.')]);
   }
+  if ((visibilityChanged || teamChanged) && !mayCreateIn(ctx.store, caller, visibility, teamId)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
   if (teamId !== null) {
     const team = ctx.store.teams.get(teamId);
     if (!team || team.orgId !== caller.orgId) {
       return invalid(ctx.requestId, [fieldError('/teamId', 'invalid', 'The team is not in this organization.')]);
     }
-  }
-  if ((visibilityChanged || teamChanged) && !mayCreateIn(ctx.store, caller, visibility, teamId)) {
-    return errorResponse('permission_denied', ctx.requestId);
   }
 
   const nextName = fields.name !== undefined ? fields.name.trim() : space.name;
