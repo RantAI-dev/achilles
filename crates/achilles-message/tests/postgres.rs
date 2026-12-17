@@ -38,6 +38,9 @@ mod calls_hooks;
 #[path = "postgres/group_request_key.rs"]
 mod group_request_key;
 
+#[path = "postgres/attachment_media.rs"]
+mod attachment_media;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};
