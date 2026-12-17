@@ -66,9 +66,8 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
   const close = () => onOpenChange(false);
   const retry = () => {
     void assetQuery.refetch();
-    // A failed later page is asked for again; a refetch would only read the pages that are here.
-    void (grantsQuery.isFetchNextPageError ? grantsQuery.fetchNextPage() : grantsQuery.refetch());
-    void (linksQuery.isFetchNextPageError ? linksQuery.fetchNextPage() : linksQuery.refetch());
+    void grantsQuery.refetch();
+    void linksQuery.refetch();
   };
 
   return (
