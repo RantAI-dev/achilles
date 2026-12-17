@@ -1,5 +1,11 @@
 //! The duplicate hook of CRDT assets: copies a Doc, Sheet or Slide's latest snapshot and pending
 //! updates into the new asset. Pins are not copied.
+//!
+//! The caller holds the organization `FOR KEY SHARE` and the source row `FOR SHARE` (see
+//! `lock_order`). The source head is read `FOR KEY SHARE`: a compaction or purge of the source waits
+//! for the copy to commit, and an append does not, because its head update is `NO KEY UPDATE`. The
+//! copy's rows follow the foreign keys: its snapshot and payload, then its head, its updates and the
+//! outbox row.
 
 use std::sync::Arc;
 
@@ -8,16 +14,48 @@ use achilles_core::workspace_hooks::{
     AssetDuplicate, AssetDuplicateHook, BoxFuture, StorageHookError,
 };
 use sqlx::PgConnection;
+use uuid::Uuid;
 
-use crate::snapshot::{PgSnapshotStore, SnapshotStore};
+use crate::INITIAL_GENERATION;
+use crate::compact::steps::{ContentUpdated, insert_content_updated, insert_snapshot};
+use crate::error::CrdtError;
+use crate::hooks::hook_error;
+use crate::lock_order::lock_organization;
+use crate::snapshot::{
+    PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend, snapshot_meta,
+};
+
+/// The source head under `FOR KEY SHARE`: `generation` (G), `last_seq` (L), `compacted_seq` (C) and
+/// the current snapshot (S).
+const READ_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id \
+     FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR KEY SHARE";
+
+/// The rows B7 copies, as a count and a byte sum. `$3` is G, `$4` is C and `$5` is L.
+const COUNT_PENDING_SQL: &str = "SELECT COUNT(*)::bigint, COALESCE(SUM(octet_length(payload)), 0)::bigint \
+     FROM crdt_updates WHERE org_id = $1 AND asset_id = $2 AND generation = $3 \
+     AND seq > $4 AND seq <= $5";
+
+/// Copies the same rows into the copy as generation `$4`, with seq `seq - $5`. `$3` is the copy,
+/// `$6` is G and `$7` is L.
+const COPY_PENDING_SQL: &str = "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
+     SELECT gen_random_uuid(), org_id, $3, $4, seq - $5, payload FROM crdt_updates \
+     WHERE org_id = $1 AND asset_id = $2 AND generation = $6 AND seq > $5 AND seq <= $7";
+
+/// The copy's head (B6). `$5` is the copy's last seq, `$6` its snapshot and `$7` and `$8` the
+/// pending count and bytes. The timestamps are set exactly when the copy has pending updates or a
+/// snapshot.
+const INSERT_HEAD_SQL: &str = "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, \
+     compacted_seq, current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
+     last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, next_compaction_at, \
+     last_compacted_at) \
+     VALUES ($1, $2, $3, $4, $5, 0, $6, $7::integer, $8, \
+     CASE WHEN $5 > 0 THEN now() END, CASE WHEN $5 > 0 THEN now() END, \
+     CASE WHEN $5 > 0 THEN now() END, CASE WHEN $6 IS NOT NULL THEN now() END, \
+     $6 IS NOT NULL, 0, NULL, NULL)";
 
 /// Copies a CRDT asset's content on duplicate. Registered once for Doc, Sheet and Slide.
 #[derive(Clone)]
 pub struct CrdtDuplicateHook {
-    #[allow(
-        dead_code,
-        reason = "W4-21 stub: the next slice reads the snapshot store"
-    )]
     snapshots: Arc<dyn SnapshotStore>,
 }
 
@@ -45,16 +83,170 @@ impl AssetDuplicateHook<PgConnection> for CrdtDuplicateHook {
 
     fn duplicate<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
-        _dup: &'a AssetDuplicate,
+        conn: &'a mut PgConnection,
+        dup: &'a AssetDuplicate,
     ) -> BoxFuture<'a, Result<(), StorageHookError>> {
         Box::pin(async move {
-            // W4-21: implemented in the next slice.
-            Err(StorageHookError {
-                hook: "crdt",
-                message: "not implemented".to_owned(),
-                is_retryable: false,
-            })
+            copy_asset(conn, self.snapshots.as_ref(), dup)
+                .await
+                .map_err(hook_error)
         })
     }
+}
+
+/// Copies the source into the new asset, in the order the lock rule and the foreign keys require.
+/// A source without a head writes nothing.
+async fn copy_asset(
+    conn: &mut PgConnection,
+    snapshots: &dyn SnapshotStore,
+    dup: &AssetDuplicate,
+) -> Result<(), CrdtError> {
+    if !lock_organization(&mut *conn, dup.org_id).await? {
+        return Err(CrdtError::AssetNotFound);
+    }
+    let Some(source) = read_source_head(&mut *conn, dup).await? else {
+        return Ok(());
+    };
+    // Read before anything is written, so a snapshot the store refuses leaves no row behind.
+    let snapshot = match source.current_snapshot_id {
+        Some(current) => Some(copy_snapshot(&mut *conn, snapshots, dup, current).await?),
+        None => None,
+    };
+    let (count, bytes) = count_pending(&mut *conn, dup, &source).await?;
+    insert_head(&mut *conn, dup, &source, (count, bytes), snapshot).await?;
+    copy_pending(&mut *conn, dup, &source).await?;
+    if let Some(snapshot_id) = snapshot {
+        insert_content_updated(
+            &mut *conn,
+            &ContentUpdated {
+                org_id: dup.org_id,
+                asset_id: dup.new_asset_id,
+                asset_kind: dup.kind,
+                generation: INITIAL_GENERATION,
+                snapshot_id,
+                compacted_seq: 0,
+                reason: "duplicate",
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The source head, locked `FOR KEY SHARE`. `None` when the source has no head.
+#[derive(Debug, Clone, Copy)]
+struct SourceHead {
+    generation: i64,
+    last_seq: i64,
+    compacted_seq: i64,
+    current_snapshot_id: Option<Uuid>,
+}
+
+async fn read_source_head(
+    conn: &mut PgConnection,
+    dup: &AssetDuplicate,
+) -> Result<Option<SourceHead>, CrdtError> {
+    let row: Option<(i64, i64, i64, Option<Uuid>)> = sqlx::query_as(READ_HEAD_SQL)
+        .bind(dup.org_id)
+        .bind(dup.source_asset_id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.map(
+        |(generation, last_seq, compacted_seq, current_snapshot_id)| SourceHead {
+            generation,
+            last_seq,
+            compacted_seq,
+            current_snapshot_id,
+        },
+    ))
+}
+
+/// Copies the stored bytes of the source snapshot into a new `pg` checkpoint of the copy (B5), and
+/// returns its id. A store that cannot read the source fails here, before the copy writes a row.
+async fn copy_snapshot(
+    conn: &mut PgConnection,
+    snapshots: &dyn SnapshotStore,
+    dup: &AssetDuplicate,
+    source_snapshot: Uuid,
+) -> Result<Uuid, CrdtError> {
+    let source = snapshot_meta(&mut *conn, dup.org_id, source_snapshot).await?;
+    let stored = snapshots.get(&mut *conn, &source).await?;
+    let copy = SnapshotMeta {
+        id: Uuid::now_v7(),
+        org_id: dup.org_id,
+        asset_id: dup.new_asset_id,
+        size_bytes: source.size_bytes,
+        sha256: source.sha256,
+        storage_backend: StorageBackend::Pg,
+        storage_key: None,
+    };
+    insert_snapshot(
+        conn,
+        snapshots,
+        &copy,
+        "checkpoint",
+        INITIAL_GENERATION,
+        0,
+        &stored,
+    )
+    .await?;
+    Ok(copy.id)
+}
+
+/// The number and the byte total of the pending rows B7 copies.
+async fn count_pending(
+    conn: &mut PgConnection,
+    dup: &AssetDuplicate,
+    source: &SourceHead,
+) -> Result<(i64, i64), CrdtError> {
+    let counted: (i64, i64) = sqlx::query_as(COUNT_PENDING_SQL)
+        .bind(dup.org_id)
+        .bind(dup.source_asset_id)
+        .bind(source.generation)
+        .bind(source.compacted_seq)
+        .bind(source.last_seq)
+        .fetch_one(conn)
+        .await?;
+    Ok(counted)
+}
+
+/// Inserts the copy's head (B6). It must exist before the copy's updates, which reference it.
+async fn insert_head(
+    conn: &mut PgConnection,
+    dup: &AssetDuplicate,
+    source: &SourceHead,
+    (count, bytes): (i64, i64),
+    snapshot: Option<Uuid>,
+) -> Result<(), CrdtError> {
+    sqlx::query(INSERT_HEAD_SQL)
+        .bind(Uuid::now_v7())
+        .bind(dup.org_id)
+        .bind(dup.new_asset_id)
+        .bind(INITIAL_GENERATION)
+        .bind(source.last_seq - source.compacted_seq)
+        .bind(snapshot)
+        .bind(count)
+        .bind(bytes)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Copies the pending rows into the copy as generation 1, with seqs renumbered from one (B7).
+async fn copy_pending(
+    conn: &mut PgConnection,
+    dup: &AssetDuplicate,
+    source: &SourceHead,
+) -> Result<(), CrdtError> {
+    sqlx::query(COPY_PENDING_SQL)
+        .bind(dup.org_id)
+        .bind(dup.source_asset_id)
+        .bind(dup.new_asset_id)
+        .bind(INITIAL_GENERATION)
+        .bind(source.compacted_seq)
+        .bind(source.generation)
+        .bind(source.last_seq)
+        .execute(conn)
+        .await?;
+    Ok(())
 }

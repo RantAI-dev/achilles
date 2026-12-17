@@ -7,7 +7,9 @@
 //! then the blobs `FOR KEY SHARE`, then inserts the pins and
 //! the scheduled jobs and outbox rows. A `crdt_snapshots` row is locked or deleted only after its
 //! asset's `crdt_heads` row is locked `FOR UPDATE` in the same transaction. Otherwise a delete of the
-//! current snapshot would invert against compaction through the head pointer's foreign key.
+//! current snapshot would invert against compaction through the head pointer's foreign key. Every
+//! writer that deletes or replaces a snapshot, or deletes the updates of an asset, locks the head
+//! `FOR UPDATE`. The duplicate's `FOR KEY SHARE` on the head relies on it.
 
 use std::time::Duration;
 
@@ -324,7 +326,8 @@ pub(crate) struct ContentUpdated {
     pub(crate) generation: i64,
     pub(crate) snapshot_id: Uuid,
     pub(crate) compacted_seq: i64,
-    /// `"working"` or `"checkpoint"`.
+    /// Why the row is written: `"working"` or `"checkpoint"` for a merge, `"duplicate"` for the
+    /// first snapshot of a duplicate's copy (see `duplicate.rs`).
     pub(crate) reason: &'static str,
 }
 
