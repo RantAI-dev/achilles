@@ -30,11 +30,6 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
-        let Some(hook) = self.hooks.duplicate_hook_for(source.kind) else {
-            return Err(WorkspaceError::Conflict(
-                "This type of file cannot be copied yet.",
-            ));
-        };
         let title = match &title {
             Some(raw) => valid_title(raw)?,
             None => format!("Copy of {}", source.title)
@@ -59,6 +54,15 @@ impl WorkspaceService {
             },
         )
         .await?;
+        // The hook is looked up only after create_asset, so the quota guard inside it refuses a
+        // Doc duplicate in a full org with workspace_storage_limit_reached even while no
+        // duplicate hook exists for Docs (Behaviour 9). A missing hook still answers conflict
+        // here, and returning the error rolls the new row, its tuples and its audit back.
+        let Some(hook) = self.hooks.duplicate_hook_for(source.kind) else {
+            return Err(WorkspaceError::Conflict(
+                "This type of file cannot be copied yet.",
+            ));
+        };
         hook.duplicate(
             &mut tx,
             &AssetDuplicate {

@@ -1,0 +1,54 @@
+//! Drive files (W4-2c slice C): who may start a Workspace upload, attaching a ready blob as
+//! version 1 of a file asset, browser thumbnails on their own route, and the Drive duplicate
+//! hook. Every transaction here follows the canonical lock order
+//! `organizations (FOR KEY SHARE) -> workspace_assets -> workspace_org_storage ->
+//! workspace_upload_reservations -> blobs -> workspace_blob_refs`, and every writer of the
+//! ledger locks the org's `workspace_org_storage` row before its delta (Decision 13).
+
+pub mod attach;
+pub mod duplicate;
+pub mod thumbnail;
+pub mod upload_target;
+
+pub use duplicate::DriveDuplicateHook;
+pub use thumbnail::ThumbnailPrep;
+
+use achilles_blobs::BlobError;
+use achilles_core::workspace_hooks::StorageHookError;
+
+use crate::error::WorkspaceError;
+use crate::hooks::AssetCreateRefusal;
+
+/// The storage-limit refusal: `409 workspace_storage_limit_reached`, and the one error
+/// `retry_after_prune` may cure by pruning expired reservations.
+pub(crate) fn storage_limit_reached() -> WorkspaceError {
+    WorkspaceError::CreateRefused(AssetCreateRefusal::StorageLimitReached)
+}
+
+/// Maps a blob failure onto the workspace error the caller answers with. Internal causes stay
+/// log-only hook errors; the client sees the registered code and message, never SQL or S3 text.
+pub(crate) fn from_blob_error(err: BlobError) -> WorkspaceError {
+    match err {
+        BlobError::NotFound => WorkspaceError::NotFound,
+        BlobError::Denied => WorkspaceError::PermissionDenied,
+        BlobError::Conflict => WorkspaceError::Conflict("This upload is not ready to use yet."),
+        BlobError::StorageLimitReached => storage_limit_reached(),
+        BlobError::Invalid(fields) => WorkspaceError::Invalid(fields),
+        BlobError::TooLarge => {
+            WorkspaceError::field("/body", "invalid", "The upload exceeds the maximum size.")
+        }
+        other => WorkspaceError::Hook(StorageHookError {
+            hook: "workspace_files",
+            message: other.to_string(),
+            is_retryable: false,
+        }),
+    }
+}
+
+/// Whether `used + size` fits `limit`; an overflowing sum never fits.
+pub(crate) fn within_limit(used: u64, size_bytes: i64, limit: u64) -> bool {
+    let Ok(size) = u64::try_from(size_bytes) else {
+        return false;
+    };
+    used.checked_add(size).is_some_and(|total| total <= limit)
+}

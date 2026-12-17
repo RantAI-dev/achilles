@@ -77,6 +77,7 @@ pub struct WorkspaceHooks {
     legal_hold_guard: Arc<dyn LegalHoldGuard<PgConnection>>,
     reservation_releaser: Arc<dyn UploadReservationReleaser<PgConnection>>,
     asset_create_guard: Arc<dyn AssetCreateGuard>,
+    storage_quota_bytes: Option<u64>,
 }
 
 impl Default for WorkspaceHooks {
@@ -88,6 +89,7 @@ impl Default for WorkspaceHooks {
             legal_hold_guard: Arc::new(NoopLegalHoldGuard),
             reservation_releaser: Arc::new(NoopUploadReservationReleaser),
             asset_create_guard: Arc::new(NoopAssetCreateGuard),
+            storage_quota_bytes: None,
         }
     }
 }
@@ -131,6 +133,13 @@ impl WorkspaceHooks {
     pub fn asset_create_guard(&self) -> &Arc<dyn AssetCreateGuard> {
         &self.asset_create_guard
     }
+
+    /// The org storage quota in bytes attach and thumbnail commits judge against, when boot
+    /// registered one. `None` means no limit was wired there (tests with default hooks).
+    #[must_use]
+    pub const fn storage_quota_bytes(&self) -> Option<u64> {
+        self.storage_quota_bytes
+    }
 }
 
 /// Builder for [`WorkspaceHooks`], with no-op defaults.
@@ -142,6 +151,7 @@ pub struct WorkspaceHooksBuilder {
     legal_hold_guard: Option<Arc<dyn LegalHoldGuard<PgConnection>>>,
     reservation_releaser: Option<Arc<dyn UploadReservationReleaser<PgConnection>>>,
     asset_create_guard: Option<Arc<dyn AssetCreateGuard>>,
+    storage_quota_bytes: Option<u64>,
 }
 
 impl WorkspaceHooksBuilder {
@@ -192,6 +202,14 @@ impl WorkspaceHooksBuilder {
         self
     }
 
+    /// Registers the org storage quota attach and thumbnail commits judge against. Boot passes
+    /// the same limit the quota guard and the asset-create guard judge with.
+    #[must_use]
+    pub const fn with_storage_quota_bytes(mut self, limit_bytes: u64) -> Self {
+        self.storage_quota_bytes = Some(limit_bytes);
+        self
+    }
+
     /// Builds the registry, refusing two duplicate hooks that handle the same asset kind.
     pub fn build(self) -> Result<WorkspaceHooks, WorkspaceHooksError> {
         for kind in AssetKind::ALL {
@@ -217,6 +235,7 @@ impl WorkspaceHooksBuilder {
             asset_create_guard: self
                 .asset_create_guard
                 .unwrap_or_else(|| Arc::new(NoopAssetCreateGuard)),
+            storage_quota_bytes: self.storage_quota_bytes,
         })
     }
 }
