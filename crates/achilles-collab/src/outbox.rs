@@ -19,6 +19,18 @@ pub(crate) enum PushError {
     Closed,
 }
 
+/// What the writer takes from the queue next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// A close is queued: no frame is taken as a normal message; the queued `ERROR` frame
+    /// and close are drained instead.
+    Closed,
+    /// The next frame to send.
+    Frame(DocOutbound),
+    /// Nothing is queued.
+    Empty,
+}
+
 struct Queued {
     message: DocOutbound,
     /// The bytes this entry counts against the cap. Control frames count none.
@@ -112,6 +124,24 @@ impl Outbox {
         let item = state.queue.pop_front()?;
         state.bytes = state.bytes.saturating_sub(item.counted);
         Some(item.message)
+    }
+
+    /// Takes the next message under one lock, deciding about a queued close in the same
+    /// lock. A close that lands since the writer last looked is therefore never missed by
+    /// a first read and then acted on by a second: the writer either takes a frame from
+    /// before the close, or is told to drain the close (its `ERROR` frame first).
+    pub(crate) fn next(&self) -> Next {
+        let mut state = self.lock();
+        if state.closed {
+            return Next::Closed;
+        }
+        match state.queue.pop_front() {
+            Some(item) => {
+                state.bytes = state.bytes.saturating_sub(item.counted);
+                Next::Frame(item.message)
+            }
+            None => Next::Empty,
+        }
     }
 
     /// Resolves when a message is queued, or the queue closes. A wake that came before the call is
@@ -232,6 +262,31 @@ mod tests {
             }
         }
         assert_eq!(codes, vec![1001], "the second close was ignored");
+    }
+
+    #[test]
+    fn a_close_taken_since_the_look_still_puts_the_error_frame_before_the_close() {
+        let queue = Outbox::new(100);
+        queue.push(frame(10)).expect("fits");
+        assert!(matches!(queue.next(), Next::Frame(DocOutbound::Binary(_))));
+        queue.push(frame(10)).expect("fits");
+        // The room's close lands after the writer queued its next read: `next()` decides
+        // under one lock, so the queued frame is not taken ahead of the close, and the
+        // close's ERROR frame is not stranded behind it.
+        queue.close_dropping_queued(Close::coded(crate::protocol::CLOSE_FORBIDDEN));
+        assert_eq!(queue.next(), Next::Closed);
+        assert!(matches!(queue.pop(), Some(DocOutbound::Binary(_))));
+        assert!(matches!(
+            queue.pop(),
+            Some(DocOutbound::Close { code: 4403, .. })
+        ));
+        assert_eq!(queue.next(), Next::Closed);
+    }
+
+    #[test]
+    fn next_on_an_empty_open_queue_is_empty() {
+        let queue = Outbox::new(100);
+        assert_eq!(queue.next(), Next::Empty);
     }
 
     #[tokio::test]
