@@ -82,6 +82,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-collab"
+version = "0.1.0"
+dependencies = [
+ "achilles-auth",
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-docs",
+ "achilles-realtime",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+ "yrs",
+]
+
+[[package]]
 name = "achilles-contacts"
 version = "0.1.0"
 dependencies = [
