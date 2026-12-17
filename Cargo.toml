@@ -19,6 +19,7 @@ achilles-core = { path = "crates/achilles-core" }
 achilles-crdt = { path = "crates/achilles-crdt" }
 achilles-db = { path = "crates/achilles-db" }
 achilles-doc-codec = { path = "crates/achilles-doc-codec" }
+achilles-docs = { path = "crates/achilles-docs" }
 achilles-meetings = { path = "crates/achilles-meetings" }
 achilles-message = { path = "crates/achilles-message" }
 achilles-notify = { path = "crates/achilles-notify" }

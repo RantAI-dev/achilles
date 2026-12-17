@@ -1,0 +1,107 @@
+[
+  {
+    "name": "typing",
+    "steps": [
+      "step-000.bin",
+      "step-001.bin",
+      "step-002.bin"
+    ]
+  },
+  {
+    "name": "split-paragraph",
+    "steps": [
+      "step-003.bin",
+      "step-004.bin"
+    ]
+  },
+  {
+    "name": "marks-on-off",
+    "steps": [
+      "step-005.bin",
+      "step-006.bin",
+      "step-007.bin",
+      "step-008.bin"
+    ]
+  },
+  {
+    "name": "attribute-changed-thrice",
+    "steps": [
+      "step-009.bin",
+      "step-010.bin",
+      "step-011.bin",
+      "step-012.bin"
+    ]
+  },
+  {
+    "name": "attribute-full-state-new-replica",
+    "steps": [
+      "step-013.bin"
+    ]
+  },
+  {
+    "name": "table-edit",
+    "steps": [
+      "step-014.bin",
+      "step-015.bin"
+    ]
+  },
+  {
+    "name": "undo-redo-deleted-block",
+    "steps": [
+      "step-016.bin",
+      "step-017.bin",
+      "step-018.bin",
+      "step-019.bin"
+    ]
+  },
+  {
+    "name": "concurrent-delete-applied-first",
+    "steps": [
+      "step-020.bin",
+      "step-021.bin",
+      "step-022.bin"
+    ]
+  },
+  {
+    "name": "concurrent-delete-applied-last",
+    "steps": [
+      "step-023.bin",
+      "step-024.bin",
+      "step-025.bin"
+    ]
+  },
+  {
+    "name": "added-and-deleted-before-send",
+    "steps": [
+      "step-026.bin"
+    ]
+  },
+  {
+    "name": "merge-updates",
+    "steps": [
+      "step-027.bin"
+    ]
+  },
+  {
+    "name": "whole-state-after-delete",
+    "steps": [
+      "step-028.bin",
+      "step-029.bin"
+    ]
+  },
+  {
+    "name": "resend-after-delete",
+    "steps": [
+      "step-030.bin",
+      "step-031.bin",
+      "step-032.bin"
+    ]
+  },
+  {
+    "name": "full-state-after-gc",
+    "steps": [
+      "step-033.bin",
+      "step-034.bin"
+    ]
+  }
+]
