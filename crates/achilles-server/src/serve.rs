@@ -24,6 +24,9 @@ use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{Gateway, GatewaySettings};
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
+use achilles_workspace::storage::{
+    Contributors, PgBlobQuotaGuard, PgUploadReservationReleaser, QuotaAssetCreateGuard,
+};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
@@ -170,6 +173,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     .with_capabilities(capabilities);
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
+    // The org's Workspace storage quota. No CRDT quota contributor is registered yet (W4-2d wires
+    // it), so the list is empty. One guard serves the blob service and the blob reclaim job.
+    let quota_limit = config.workspace.org_quota_bytes;
+    let contributors: Contributors = Arc::from(Vec::new());
+    let blob_quota_guard = Arc::new(PgBlobQuotaGuard::new(
+        quota_limit,
+        Arc::clone(&contributors),
+    ));
     // The object store is kept beside the blob service: the blob reclaim job deletes through it.
     let (blobs, blob_store) = match config.s3 {
         Some(s3_config) => {
@@ -178,7 +189,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             let blob_store: Arc<dyn ObjectStore> = store.clone();
             let blobs = Arc::new(
                 BlobService::new(db.pool().clone(), perm, store, s3_config)
-                    .with_outbox_wake(Arc::clone(&notify)),
+                    .with_outbox_wake(Arc::clone(&notify))
+                    .with_quota_guard(blob_quota_guard.clone()),
             );
             (Some(blobs), Some(blob_store))
         }
@@ -205,8 +217,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         blobs: blobs.clone(),
     });
     let job_wake = Arc::new(Notify::new());
-    // No storage hook is registered yet: duplicates answer 409 until a row registers one per kind.
-    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder().build()?;
+    // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
+    // checked at attach. Compaction releases the reservations of the blobs it pins.
+    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder()
+        .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(
+            quota_limit,
+            Arc::clone(&contributors),
+        )))
+        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .build()?;
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
@@ -299,7 +318,11 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     )?;
     // Without object storage there are no blobs to reclaim, so the job is not registered.
     let job_registry = match blob_store.clone() {
-        Some(store) => achilles_blobs::register_job_handlers(job_registry, store)?,
+        Some(store) => achilles_blobs::register_job_handlers_with_quota_guard(
+            job_registry,
+            store,
+            blob_quota_guard.clone(),
+        )?,
         None => job_registry,
     };
     let job_registry = Arc::new(job_registry);
