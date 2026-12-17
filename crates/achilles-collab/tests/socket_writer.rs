@@ -1,0 +1,117 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+//! Fix 7: the socket writer. Every write has a timeout, and while a write is pending or between
+//! frames a disconnect, a shutdown or a room close takes effect at once: frames still queued
+//! are dropped and the close is the next thing written.
+
+mod support;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_auth::SessionContext;
+use achilles_collab::access::DocRole;
+use achilles_collab::protocol::{ServerFrame, decode_server_frame};
+use achilles_collab::transport::DocOutbound;
+use support::{Client, GENERATION, Harness, Next, Peer, WAIT};
+
+/// A client that has sent its auth frame and HELLO, and has read its SYNC.
+async fn joined(h: &Harness, session: &SessionContext) -> Client {
+    let mut client = h.open(session);
+    client.expect_sync().await;
+    client
+}
+
+/// The kinds of everything the socket sends until it closes: "update", "error", "close:<code>".
+async fn until_close(client: &mut Client) -> Vec<String> {
+    let mut kinds = Vec::new();
+    loop {
+        match client.next(WAIT).await {
+            Next::Message(DocOutbound::Binary(bytes)) => {
+                let frame = decode_server_frame(&bytes).expect("a valid server frame");
+                kinds.push(match frame {
+                    ServerFrame::Update { .. } => "update".to_owned(),
+                    ServerFrame::Error { .. } => "error".to_owned(),
+                    other => format!("{other:?}"),
+                });
+            }
+            Next::Message(DocOutbound::Close { code, .. }) => {
+                kinds.push(format!("close:{code}"));
+                return kinds;
+            }
+            Next::Message(DocOutbound::Ping | DocOutbound::Text(_)) => {}
+            Next::Silent => panic!("no close within {WAIT:?}; saw {kinds:?}"),
+            Next::Gone => panic!("the socket ended without its close; saw {kinds:?}"),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disconnect_drops_queued_frames_and_the_close_is_next_written() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut ada_client = joined(&h, &ada).await;
+    let mut bob_client = joined(&h, &bob).await;
+    // Bob stops reading: his socket's writes wait at the gate with frames queued behind them.
+    bob_client.stall();
+    let peer = Peer::new(1);
+    for _ in 0..5 {
+        ada_client.update(GENERATION, peer.paragraph("queued"));
+        ada_client.expect_ack().await;
+    }
+    h.registry.disconnect_user(bob.user_id, None);
+    h.settle().await;
+    bob_client.resume();
+    let kinds = until_close(&mut bob_client).await;
+    assert_eq!(
+        kinds,
+        vec!["error".to_owned(), "close:4401".to_owned()],
+        "no queued update was written after the disconnect"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_registry_shutdown_drops_queued_frames_and_closes_1001() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut ada_client = joined(&h, &ada).await;
+    let mut bob_client = joined(&h, &bob).await;
+    bob_client.stall();
+    ada_client.update(GENERATION, Peer::new(1).paragraph("queued"));
+    ada_client.expect_ack().await;
+    let registry = Arc::clone(&h.registry);
+    tokio::spawn(async move { registry.shutdown(Duration::from_secs(60)).await });
+    h.settle().await;
+    bob_client.resume();
+    let kinds = until_close(&mut bob_client).await;
+    assert_eq!(kinds, vec!["close:1001".to_owned()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_that_never_completes_ends_the_socket_after_the_write_timeout() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut ada_client = joined(&h, &ada).await;
+    let mut bob_client = joined(&h, &bob).await;
+    bob_client.stall();
+    ada_client.update(GENERATION, Peer::new(1).paragraph("stuck"));
+    ada_client.expect_ack().await;
+    let started = tokio::time::Instant::now();
+    match bob_client.next(WAIT).await {
+        Next::Gone => {}
+        other => panic!("expected the socket to end after its write timeout, got {other:?}"),
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "the socket ended after {}",
+        started.elapsed().as_secs()
+    );
+}
