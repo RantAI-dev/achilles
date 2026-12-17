@@ -3,14 +3,14 @@
 //! is the Docs vocabulary on top of them. A format is checked by the codec's own rule, on a
 //! one-run paragraph (or code block) holding just that mark, once per distinct mark value.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use achilles_crdt::{
     ExactPlace, HandlerViolation, LivenessCache, PlaceIndex, Resolution, Wid, WireBlock,
     WireContent, WireItem, WireTypeRef, WireUpdate,
 };
-use achilles_doc_codec::{YAny, YNode, YRun, schema, validate_y_element};
+use achilles_doc_codec::{YAny, YNode, YRun, allowed_map, schema, validate_y_element_with_allowed};
 use yrs::branch::BranchID;
 use yrs::types::TypeRef;
 use yrs::{Doc, Transact};
@@ -55,6 +55,7 @@ struct Grammar<'a> {
     mode: CheckMode,
     parents: HashMap<Wid, Option<ParentKind>>,
     formats: HashMap<(String, String, bool), bool>,
+    allowed: HashMap<String, BTreeSet<String>>,
 }
 
 /// Checks every block of `wire` against the slot its resolved place gives it.
@@ -75,6 +76,8 @@ pub(crate) fn check_wire(
         mode,
         parents: HashMap::new(),
         formats: HashMap::new(),
+        // Built once per check: a format verdict must not rebuild the schema map per item.
+        allowed: allowed_map(schema),
     };
     let mut cache = LivenessCache::new();
     for (block, resolved) in wire.iter_blocks().zip(resolution.blocks()) {
@@ -315,7 +318,7 @@ impl Grammar<'_> {
                     }],
                 }],
             };
-            validate_y_element(&node, Some("doc"), 1).is_ok()
+            validate_y_element_with_allowed(&node, Some("doc"), 1, &self.allowed).is_ok()
         };
         self.formats.insert(cache_key, verdict);
         if verdict {
