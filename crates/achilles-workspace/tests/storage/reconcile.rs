@@ -789,3 +789,79 @@ async fn a_pass_skips_while_another_connection_holds_the_advisory_lock() {
     assert_eq!(support::ledger(pool, org).await, (40, 0, 0));
     db.finish().await;
 }
+
+#[tokio::test]
+async fn the_loop_returns_well_before_the_lock_timeout_when_shutdown_arrives_mid_pass() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = drifted_org(&pool).await;
+    let holder = support::hold_org_row(&pool, org).await;
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(run_storage_reconcile_loop(
+        pool.clone(),
+        Duration::ZERO,
+        HOUR,
+        shutdown,
+    ));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Another session, so its try-lock answers whether the pass holds the advisory lock.
+    let mut probe = pool.acquire().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let taken_by_probe: bool =
+            sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+                .bind("achilles_storage_reconcile")
+                .fetch_one(&mut *probe)
+                .await
+                .unwrap();
+        if !taken_by_probe {
+            break;
+        }
+        sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
+            .bind("achilles_storage_reconcile")
+            .execute(&mut *probe)
+            .await
+            .unwrap();
+        assert!(
+            Instant::now() < deadline,
+            "the pass never took the advisory lock"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let signalled = Instant::now();
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("the loop returns well before the 5 s lock timeout")
+        .expect("the loop does not panic");
+    assert!(signalled.elapsed() < Duration::from_secs(2));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let taken: bool =
+            sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+                .bind("achilles_storage_reconcile")
+                .fetch_one(&mut *probe)
+                .await
+                .unwrap();
+        if taken {
+            sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
+                .bind("achilles_storage_reconcile")
+                .execute(&mut *probe)
+                .await
+                .unwrap();
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the advisory lock was not released"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    holder.rollback().await.unwrap();
+    drop(probe);
+    db.finish().await;
+}
