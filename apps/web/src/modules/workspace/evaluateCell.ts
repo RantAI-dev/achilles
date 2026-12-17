@@ -2,10 +2,29 @@ const CELL_ERRORS = ['#CYCLE', '#ERR', '#FORMULA'];
 
 /**
  * What a sheet cell shows: its text, or the result of its formula. `path` holds the cells being
- * computed, so a formula that comes back to one of them is a cycle.
+ * computed, so a formula that comes back to one of them is a cycle. `done` holds the results so far:
+ * without it, cells that read the same cells again and again double the work at each step.
  */
-export function evaluateCell(ref: string, cells: Record<string, string>, path: string[] = []): string {
+export function evaluateCell(
+  ref: string,
+  cells: Record<string, string>,
+  path: string[] = [],
+  done = new Map<string, string>()
+): string {
   if (path.includes(ref)) return '#CYCLE';
+  const known = done.get(ref);
+  if (known !== undefined) return known;
+  const result = computeCell(ref, cells, path, done);
+  done.set(ref, result);
+  return result;
+}
+
+function computeCell(
+  ref: string,
+  cells: Record<string, string>,
+  path: string[],
+  done: Map<string, string>
+): string {
   const raw = cells[ref] ?? '';
   if (!raw.startsWith('=')) return raw;
   const expr = raw.slice(1).trim().toUpperCase();
@@ -14,7 +33,7 @@ export function evaluateCell(ref: string, cells: Record<string, string>, path: s
   let failed: string | null = null;
   const numOf = (cellRef: string): number => {
     if (failed) return 0;
-    const val = evaluateCell(cellRef, cells, [...path, ref]);
+    const val = evaluateCell(cellRef, cells, [...path, ref], done);
     if (CELL_ERRORS.includes(val)) failed = val;
     const parsed = parseFloat(val);
     return Number.isFinite(parsed) ? parsed : 0;
@@ -49,7 +68,8 @@ export function evaluateCell(ref: string, cells: Record<string, string>, path: s
     }
   }
 
-  // Replace cell refs and evaluate safe arithmetic
+  // Only arithmetic over cells is evaluated; anything else is not a formula this sheet knows.
+  if (!/^[0-9+\-*/().\s]+$/.test(expr.replace(/[A-E]\d+/g, '0'))) return '#FORMULA';
   try {
     const substituted = expr.replace(/([A-E]\d+)/g, (match) => String(numOf(match)));
     if (failed) return failed;
