@@ -262,7 +262,7 @@ Dumps stay on the VM's own disk. The object copy below is the only copy of files
 
 ### Object copy to a second bucket (W4-11)
 
-Uploaded files and meeting recordings live in the staging bucket: the SeaweedFS volume in local mode, the external bucket in external mode. After the dump and its restore test, `backup.sh` copies that bucket's `blobs/` and `egress/` prefixes to a second S3-compatible bucket, when the destination is set in `staging.env`. The copy runs with the staging lock released, so a deploy never waits for it. `uploads/` (uploads still in progress) and `exports/` are not copied.
+Uploaded files and meeting recordings live in the staging bucket: the SeaweedFS volume in local mode, the external bucket in external mode. After the dump and its restore test, `backup.sh` copies that bucket's `blobs/` and `egress/` prefixes to a second S3-compatible bucket, when the destination is set in `staging.env`. The copy runs with the staging lock released, so a deploy never waits for it. `uploads/` (uploads still in progress) and `exports/` are not copied. Meeting recordings are the `egress/` objects, so the copy takes them with the files, and a recording above 5 GiB is copied in parts (see below). While the destination is unset, the copy is skipped and no recording is copied off the VM.
 
 | `staging.env` key | Meaning |
 | :--- | :--- |

@@ -588,7 +588,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   recording, meeting, or organization schedules object deletion; a daily job removes `egress/` files
   older than 24 hours that belong to no blob and no running recording, as well as unreferenced recording
   blobs (cascades also delete pending removal rows). Before starting, the server enforces a per-org
-  storage limit with a default. Recordings are excluded from the staging backup (`docs/staging.md`).
+  storage limit with a default. Recordings are in the staging object copy, not the PostgreSQL dump
+  (`docs/staging.md`, "Object copy to a second bucket"): with the destination set in `staging.env`, the
+  copy takes `egress/` objects as it takes `blobs/`, in parts above 5 GiB. With it unset, no recording
+  is copied off the VM.
   The SeaweedFS `Write:<bucket>/egress/*` permission permits PUT/multipart and DELETE under
   `egress/*` (no READ/LIST/Admin and no access outside `egress/*`).
 - **Who watches.** Follows the in-meeting chat rule: a `meeting_participant_sessions` record for that
