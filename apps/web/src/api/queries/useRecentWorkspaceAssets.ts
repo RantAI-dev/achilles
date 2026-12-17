@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
@@ -73,9 +74,17 @@ export function useRecentWorkspaceAssets(
       if (!byId.has(asset.id)) byId.set(asset.id, asset);
     }
   }
-  const assets = [...byId.values()].sort(
+  const merged = [...byId.values()].sort(
     (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)
   );
+  // Callers memoize on this array, so it keeps its identity while no part's rows changed.
+  const signature = merged
+    .map(
+      (a) =>
+        `${a.id}:${a.updatedAt}:${a.title}:${a.kind}:${a.owner.displayName}:${a.space?.name ?? ''}`
+    )
+    .join('|');
+  const assets = useMemo(() => merged, [signature]);
 
   const error =
     spacesQuery.error ?? results.find((result) => result.error)?.error ?? null;

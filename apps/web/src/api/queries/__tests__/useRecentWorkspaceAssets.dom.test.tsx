@@ -81,6 +81,16 @@ describe('useRecentWorkspaceAssets', () => {
     expect(hook.result.current.hasPartialError).toBe(false);
   });
 
+  it('keeps the same assets array while no part changed', async () => {
+    const hook = renderRecent({});
+    await settledAssets(hook);
+    const first = hook.result.current.assets;
+    hook.rerender();
+    expect(hook.result.current.assets).toBe(first);
+    hook.rerender();
+    expect(hook.result.current.assets).toBe(first);
+  });
+
   it('forwards the search text to every part', async () => {
     const hook = renderRecent({ q: 'Kickoff' });
     const assets = await settledAssets(hook);
