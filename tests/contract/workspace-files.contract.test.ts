@@ -724,6 +724,24 @@ describeContract("workspace-files", (target) => {
     );
   });
 
+  test("guest duplicate: in a full org a guest viewer still gets 403, not the quota answer", async () => {
+    const org = await freshOrg(target());
+    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    await json(
+      await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/grants`, {
+        cookie: org.owner.cookie,
+        body: { email: org.guest.email, role: "viewer" },
+      }),
+      201,
+    );
+    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+
+    await expectErrorEnvelope(
+      await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/duplicate`, { cookie: org.guest.cookie, body: {} }),
+      "permission_denied",
+    );
+  });
+
   test("trashed: upload-init for a trashed Doc is 409 asset_trashed and reserves nothing", async () => {
     const org = await freshOrg(target());
     const doc = await createAssetAs(target(), org.member, { kind: "doc", title: "Trashed plan" });
