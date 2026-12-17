@@ -1,0 +1,91 @@
+//! Document sync routes (`/v1/crdt/{assetId}/*`): the scoped ticket, the whole-state
+//! read and the document socket. The room engine lives in `achilles-collab`; this module
+//! wires it to the store, the Docs handler and the workspace access check.
+
+pub mod access;
+pub mod boot;
+pub mod handlers;
+mod transport;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use achilles_collab::manager::RoomManager;
+use achilles_core::asset_kind::AssetKind;
+use achilles_crdt::CrdtStore;
+use achilles_realtime::gateway::Gateway;
+use achilles_realtime::ticket::TicketStore;
+use achilles_workspace::WorkspaceService;
+use axum::Router;
+use axum::extract::FromRef;
+use axum::routing::{get, post};
+use tokio::sync::Semaphore;
+
+use crate::auth::AuthState;
+
+/// How many state merges run at once. A merge applies every stored update in memory, so
+/// the bound keeps a burst of fresh loads from stacking up whole documents.
+const STATE_MERGE_PERMITS: usize = 4;
+
+/// Shared state for the document routes.
+#[derive(Clone)]
+pub struct CrdtState {
+    pub(crate) auth: AuthState,
+    pub(crate) workspace: WorkspaceService,
+    pub(crate) store: Arc<CrdtStore>,
+    pub(crate) manager: Arc<RoomManager>,
+    pub(crate) tickets: Arc<TicketStore>,
+    pub(crate) gateway: Arc<Gateway>,
+    pub(crate) allowed_origins: Vec<String>,
+    /// The asset kinds with a registered handler: the ticket and state routes answer the
+    /// same 404 for a kind without one as for a missing asset.
+    pub(crate) handler_kinds: HashSet<AssetKind>,
+    pub(crate) max_frame_bytes: usize,
+    pub(crate) merge_permits: Arc<Semaphore>,
+}
+
+impl CrdtState {
+    #[must_use]
+    pub fn new(
+        auth: AuthState,
+        workspace: WorkspaceService,
+        store: Arc<CrdtStore>,
+        manager: Arc<RoomManager>,
+        tickets: Arc<TicketStore>,
+        gateway: Arc<Gateway>,
+        allowed_origins: Vec<String>,
+        handler_kinds: HashSet<AssetKind>,
+        max_frame_bytes: usize,
+    ) -> Self {
+        Self {
+            auth,
+            workspace,
+            store,
+            manager,
+            tickets,
+            gateway,
+            allowed_origins,
+            handler_kinds,
+            max_frame_bytes,
+            merge_permits: Arc::new(Semaphore::new(STATE_MERGE_PERMITS)),
+        }
+    }
+}
+
+impl FromRef<CrdtState> for AuthState {
+    fn from_ref(state: &CrdtState) -> Self {
+        state.auth.clone()
+    }
+}
+
+/// The document routes, still carrying `CrdtState`; `router.rs` supplies the state and the
+/// layers. The socket route is served but not described in OpenAPI, like `/v1/ws`.
+pub fn router() -> Router<CrdtState> {
+    Router::new()
+        .route(
+            "/v1/crdt/{assetId}/ws-ticket",
+            post(handlers::issue_document_ticket),
+        )
+        .route("/v1/crdt/{assetId}/state", get(handlers::document_state))
+        .route("/v1/crdt/{assetId}/ws", get(handlers::document_socket))
+}

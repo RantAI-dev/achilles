@@ -19,9 +19,11 @@ pg-tests = []
 achilles-auth.workspace = true
 achilles-blobs.workspace = true
 achilles-calendar.workspace = true
+achilles-collab.workspace = true
 achilles-contacts.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-crdt.workspace = true
+achilles-docs.workspace = true
 achilles-db.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
@@ -43,6 +45,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
+yrs.workspace = true
 
 [dev-dependencies]
 achilles-audit.workspace = true
@@ -136,6 +139,11 @@ required-features = ["pg-tests"]
 # W4-2c slice A: a duplicated doc at the org storage limit, against an in-process router.
 [[test]]
 name = "workspace_storage_duplicate_pg"
+required-features = ["pg-tests"]
+
+# The document ticket route: one 404 for no access and for a missing asset, in-process.
+[[test]]
+name = "crdt_router_pg"
 required-features = ["pg-tests"]
 
 [lints]
