@@ -36,15 +36,17 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-/// A pool wide enough that twenty transactions holding the org row lock never starve the
-/// permission reads `load_view` makes on other pool connections.
+/// The production pool shape: exactly 10 connections with a 3 s acquire timeout. Twenty
+/// concurrent requests against the org row lock must make progress on this pool alone,
+/// without any of them asking the permission service for a second connection while locked.
 async fn wide_pool(db: &TestDb) -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL").unwrap();
     let options = PgConnectOptions::from_str(&url)
         .unwrap()
         .database(db.db_name());
     PgPoolOptions::new()
-        .max_connections(32)
+        .max_connections(10)
+        .acquire_timeout(Duration::from_secs(3))
         .connect_with(options)
         .await
         .unwrap()
@@ -583,6 +585,148 @@ async fn missing_duplicate_hook_rolls_back_and_quota_refusal_wins() {
         .await,
         assets_before
     );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn twenty_concurrent_attaches_of_twenty_blobs_all_succeed_pool10() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+
+    let mut blobs = Vec::new();
+    let mut total = 0_i64;
+    for i in 0..20_i64 {
+        let size = 100 + i;
+        total += size;
+        let blob = ready_blob(&pool, org, user, size, "text/plain", None).await;
+        reservation(&pool, org, blob, size, 3600.0).await;
+        blobs.push((blob, size));
+    }
+
+    let mut handles = Vec::new();
+    for (blob, _) in &blobs {
+        let blob = *blob;
+        let svc = svc.clone();
+        let who = caller(user, org);
+        handles.push(tokio::spawn(async move {
+            svc.attach_file(&who, blob, None, None).await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent attach");
+    }
+    for (blob, size) in &blobs {
+        assert_eq!(refs(&pool, org, *blob).await, Some((*size, 1, 0)));
+    }
+    assert_eq!(ledger(&pool, org).await, (total, 0, 0));
+    let outcome = reconcile_org(&pool, org).await.unwrap();
+    assert!(
+        !outcome.has_drift(),
+        "drift after concurrent attaches: {outcome:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn twenty_concurrent_thumbnail_commits_all_succeed_pool10() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+
+    let mut commits = Vec::new();
+    for _ in 0..20 {
+        let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+        let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+        assert_eq!(prep.version_id, version_id);
+        let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+        reservation(&pool, org, thumb, 30, 3600.0).await;
+        commits.push((asset_id, version_id, thumb));
+    }
+
+    let mut handles = Vec::new();
+    for (asset_id, version_id, thumb) in &commits {
+        let (asset_id, version_id, thumb) = (*asset_id, *version_id, *thumb);
+        let svc = svc.clone();
+        let who = caller(user, org);
+        handles.push(tokio::spawn(async move {
+            svc.commit_thumbnail(&who, asset_id, version_id, thumb)
+                .await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent thumbnail commit");
+    }
+    for (_, version_id, thumb) in &commits {
+        let current: Option<Uuid> = sqlx::query_scalar(
+            "SELECT thumbnail_blob_id FROM workspace_file_versions \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(org)
+        .bind(*version_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(current, Some(*thumb));
+        assert_eq!(refs(&pool, org, *thumb).await, Some((30, 1, 0)));
+    }
+    let outcome = reconcile_org(&pool, org).await.unwrap();
+    assert!(
+        !outcome.has_drift(),
+        "drift after concurrent thumbnails: {outcome:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn twenty_concurrent_duplicates_of_one_file_pool10() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+    svc.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await
+        .unwrap();
+    let main_blob: Uuid = sqlx::query_scalar(
+        "SELECT blob_id FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let active_before = ledger(&pool, org).await;
+
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        handles.push(tokio::spawn(async move {
+            svc.duplicate_asset(&who, asset_id, None).await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent duplicate");
+    }
+    assert_eq!(refs(&pool, org, main_blob).await, Some((200, 21, 0)));
+    assert_eq!(refs(&pool, org, thumb).await, Some((30, 21, 0)));
+    assert_eq!(ledger(&pool, org).await, active_before);
+    let outcome = reconcile_org(&pool, org).await.unwrap();
+    assert!(!outcome.has_drift(), "drift after duplicates: {outcome:?}");
     pool.close().await;
     db.finish().await;
 }

@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
 use crate::assets::row::lock_live_asset_shared;
-use crate::assets::view::load_view;
+use crate::assets::view::{AccessContext, load_view_with_access};
 use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
@@ -27,8 +27,12 @@ impl WorkspaceService {
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
         }
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        // The access context is loaded before the transaction and its duplicate hook: the
+        // hook locks the org row, and afterwards this request must need no second pool
+        // connection for the permission listings in its answer view.
+        let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
         let title = match &title {
             Some(raw) => valid_title(raw)?,
@@ -83,7 +87,7 @@ impl WorkspaceService {
                 json!({ "sourceAssetId": asset_id }),
             )
             .await?;
-        let view = load_view(&mut tx, &ctx, &copy).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &copy).await?;
         tx.commit().await?;
         Ok(view)
     }
