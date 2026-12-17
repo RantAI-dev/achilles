@@ -26,7 +26,7 @@ const PING_INTERVAL: Duration = Duration::from_secs(25);
 use crate::budget::SocketBudget;
 use crate::config::CollabConfig;
 use crate::manager::RoomManager;
-use crate::outbox::Outbox;
+use crate::outbox::{Next, Outbox};
 use crate::protocol::{
     CLOSE_GOING_AWAY, CLOSE_INVALID_FRAME, CLOSE_MESSAGE_TOO_BIG, CLOSE_RATE_LIMITED,
     CLOSE_TIMEOUT, CLOSE_TRY_AGAIN_LATER, CLOSE_UNAUTHORIZED, ClientFrame, Close,
@@ -263,28 +263,28 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                 }
             }
             () = wait_queued(&outbox) => {
-                // A close is queued (by the room or by the idle branch): the error frame and
-                // the close share one deadline however they got there, then the socket ends.
-                if outbox.is_closed() {
-                    drain_close(transport, &outbox).await;
-                    break;
-                }
-                if let Some(message) = outbox.pop() {
-                    let was_close = matches!(message, DocOutbound::Close { .. });
-                    let outcome = write_raced(
-                        transport,
-                        message,
-                        &mut disconnect,
-                        &mut shutdown,
-                        &mut room_closed,
-                    )
-                    .await;
-                    if outcome == WriteOutcome::Written && was_close {
+                // One lock decides what happens next: a close queued since the wait began
+                // (by the room or by the idle branch) goes to drain_close, so its ERROR
+                // frame is written ahead of the close; otherwise the next frame is written.
+                match outbox.next() {
+                    Next::Closed => {
+                        drain_close(transport, &outbox).await;
                         break;
                     }
-                    if after_write(outcome, transport, &outbox).await {
-                        break;
+                    Next::Frame(message) => {
+                        let outcome = write_raced(
+                            transport,
+                            message,
+                            &mut disconnect,
+                            &mut shutdown,
+                            &mut room_closed,
+                        )
+                        .await;
+                        if after_write(outcome, transport, &outbox).await {
+                            break;
+                        }
                     }
+                    Next::Empty => {}
                 }
             }
         }
