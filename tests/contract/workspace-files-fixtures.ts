@@ -147,6 +147,15 @@ export async function thumbnailReservationCount(orgId: string): Promise<number> 
   return number(row?.n);
 }
 
+/** Ready thumbnail blobs (`thumbnail.*` filenames) in the org. */
+export async function thumbnailBlobCount(orgId: string): Promise<number> {
+  const [row] = await query(
+    "SELECT count(*)::int AS n FROM blobs WHERE org_id = $1 AND filename LIKE 'thumbnail.%'",
+    orgId,
+  );
+  return number(row?.n);
+}
+
 /** The refs row for one blob, or null when no live or trashed version references it. */
 export async function refsRow(orgId: string, blobId: string): Promise<RefsRow | null> {
   const [row] = await query(

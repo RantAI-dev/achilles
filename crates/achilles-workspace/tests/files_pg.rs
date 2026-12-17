@@ -1422,3 +1422,45 @@ async fn thumbnail_commit_refuses_when_editor_is_revoked_while_it_waits() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn thumbnail_commit_without_reservation_in_a_full_org_compensates() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    // No reservation for this thumbnail, and an org one byte short of fitting it:
+    // active is the 200-byte main blob, the thumbnail needs 30 more.
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    let tight = service(pool.clone(), 229, true);
+
+    let refused = tight
+        .commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(WorkspaceError::CreateRefused(
+                AssetCreateRefusal::StorageLimitReached
+            ))
+        ),
+        "a full org refuses the thumbnail: {refused:?}"
+    );
+    assert_eq!(reclaim_count(&pool, org, thumb).await, 1);
+    assert_eq!(refs(&pool, org, thumb).await, None);
+    let thumbnail_on_version: Option<Uuid> = sqlx::query_scalar(
+        "SELECT thumbnail_blob_id FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(thumbnail_on_version, None);
+    pool.close().await;
+    db.finish().await;
+}
