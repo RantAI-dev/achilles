@@ -507,6 +507,7 @@ describe('ManageTeamDialog', () => {
             { userId: ALAN.id, displayName: ALAN.displayName, email: ALAN.email, isLead: false, addedAt: AT },
             { status: 201 }
           ),
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
         [`DELETE /v1/teams/${team.id}`]: () => new Response(null, { status: 204 }),
       },
     });
@@ -534,6 +535,23 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(again).getByRole('button', { name: /Alan Turing/ }));
     await userEvent.click(within(again).getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(spacesReads()).toBeGreaterThan(reopened));
+  });
+
+  it('reads the Spaces again after a member is removed', async () => {
+    const { calls, team, dialog, spacesReads, before } = await openForWrites();
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
+    expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${GRACE.id}`)).toBe(true);
+  });
+
+  it('leaves the Space alone when nobody picked one, also if it changed while the dialog was open', async () => {
+    const { dialog } = await openForWrites();
+    fireEvent.change(within(dialog).getByLabelText('Team Name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByText('Change the Space elsewhere'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(screen.getByTestId('default-space').textContent).toBe('changed-elsewhere');
   });
 
   it('reads the Spaces again when the new lead is saved but a member is refused', async () => {

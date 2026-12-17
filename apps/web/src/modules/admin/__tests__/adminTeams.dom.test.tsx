@@ -269,7 +269,8 @@ describe('AdminModule Teams tab and CreateTeamDialog', () => {
     await userEvent.type(within(dialog).getByLabelText('Team Name'), 'Naval Ops');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create Team' }));
     expect((calls.find((c) => c.key === 'POST /v1/teams')?.body as { autoSpace: boolean }).autoSpace).toBe(true);
-    expect(await screen.findByText('Naval Ops')).toBeTruthy();
+    // Only a row of the Spaces list has this button.
+    expect(await screen.findByRole('button', { name: 'Open Naval Ops' })).toBeTruthy();
   });
 
   it('navigates from AdminSidebarSection Users button to UsersTab', async () => {

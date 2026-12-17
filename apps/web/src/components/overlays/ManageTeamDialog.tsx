@@ -74,7 +74,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [description, setDescription] = useState('');
   const [leadId, setLeadId] = useState('');
   const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [defaultSpaceId, setDefaultSpaceId] = useState<string>('__none__');
+  /** The Space picked in this dialog; null while nobody picked, so a save never writes back an old one. */
+  const [pickedSpaceId, setPickedSpaceId] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +91,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     setDescription(team.description);
     setLeadId(team.leadId);
     setMemberIds(Array.from(new Set([team.leadId, ...team.memberIds])));
-    setDefaultSpaceId(team.defaultSpaceId ?? '__none__');
+    setPickedSpaceId(null);
     setMemberSearch('');
     setConfirmDelete(false);
     setError(null);
@@ -211,11 +212,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         await removeMemberMutation.mutateAsync({ teamId: team.id, userId });
       }
 
-      if (spaceEditable) {
-        const nextDefaultSpaceId = defaultSpaceId === '__none__' ? null : defaultSpaceId;
-        if (nextDefaultSpaceId !== (team.defaultSpaceId ?? null)) {
-          setTeamDefaultSpace(team.id, nextDefaultSpaceId);
-        }
+      if (spaceEditable && pickedSpaceId !== null) {
+        setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
 
       onOpenChange(false);
@@ -396,8 +394,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       Linked Default Space
                     </span>
                     <Select
-                      value={defaultSpaceId}
-                      onValueChange={setDefaultSpaceId}
+                      value={pickedSpaceId ?? team.defaultSpaceId ?? '__none__'}
+                      onValueChange={setPickedSpaceId}
                       options={spaceOptions}
                       disabled={spaceLocked || !spacesQuery.data}
                       aria-label="Linked Default Space"
