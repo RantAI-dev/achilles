@@ -155,6 +155,10 @@ describe('grant writes', () => {
     const { result } = renderHook(() => ({ list: useWorkspaceGrants(ASSET), remove: useRemoveGrant() }), { wrapper });
     await waitFor(() => expect(result.current.list.data?.pages).toHaveLength(1));
     const assetKey = workspaceKeys.asset(0, ASSET);
+    const listKey = workspaceKeys.assetList(0, { view: 'shared_with_me' });
+    const otherPersonaKey = workspaceKeys.grantList(1, ASSET);
+    queryClient.setQueryData(listKey, { pages: [], pageParams: [] });
+    queryClient.setQueryData(otherPersonaKey, { pages: [], pageParams: [] });
 
     queryClient.setQueryData(assetKey, { id: ASSET, title: 'Draft' });
     await act(async () => {
@@ -162,12 +166,15 @@ describe('grant writes', () => {
     });
     await waitFor(() => expect(listCalls(calls)).toHaveLength(2));
     expect(queryClient.getQueryState(assetKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
 
     queryClient.setQueryData(assetKey, { id: ASSET, title: 'Draft' });
     await act(async () => {
       await result.current.remove.mutateAsync({ assetId: ASSET, grantId: 'g1', leaving: true });
     });
     await waitFor(() => expect(queryClient.getQueryState(assetKey)?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(otherPersonaKey)?.isInvalidated).toBe(false);
   });
 
   it('removing percent-encodes the ids', async () => {

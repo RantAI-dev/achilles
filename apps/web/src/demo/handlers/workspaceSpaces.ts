@@ -1,9 +1,10 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
-import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery, parseUuid, readJsonObject } from '../http';
+import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery, parseUuid } from '../http';
 import { isOrgAdmin, mayCreateIn, spaceOf, spaceRelation, toSpaceResponse, type SpaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import type { SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from '../workspaceStore';
+import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { isEligibleTeamMember } from './teamsValidate';
 import {
@@ -108,8 +109,9 @@ export function handleListSpaces(ctx: RequestContext): Response {
 export async function handleCreateSpace(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = parseSpaceShape(obj, CREATE_SPACE_KEYS, false);
   // The server parses the body before its guest check and answers with the first field it refuses.
   const refused = shape.ok ? [] : [...shape.errors];
@@ -179,10 +181,11 @@ export function handleGetSpace(ctx: RequestContext): Response {
 export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const spaceId = parseUuid(ctx.params.spaceId ?? '');
   if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = parseSpaceShape(obj, PATCH_SPACE_KEYS, true);
   if (!shape.ok) return invalid(ctx.requestId, shape.errors);
 

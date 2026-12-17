@@ -53,9 +53,11 @@ function isActiveTeamMember(store: DemoStore, orgId: string, teamId: string, use
 /**
  * The rules of crates/achilles-workspace (rules 1-10): a company Space is open to the non-guest org; a team
  * Space follows its team; a private Space is only its explicit rows. Team and company Spaces give
- * management to the org owner and admin; a private Space does not.
+ * management to the org owner and admin; a private Space does not. A guest has no standing on any Space:
+ * rows and team memberships left from before a demotion name the `user` subject, which a guest is not.
  */
 export function spaceRelation(store: DemoStore, space: SpaceRecord, caller: CallerContext): SpaceRelation {
+  if (caller.role === 'guest') return { manager: false, viewer: false, editor: false };
   const row = explicitRow(store, space.id, caller.userId);
   const admin = isOrgAdmin(caller.role);
   const team = teamOf(store, space);
@@ -63,7 +65,7 @@ export function spaceRelation(store: DemoStore, space: SpaceRecord, caller: Call
   if (space.visibility === 'company') manager = manager || admin;
   if (space.visibility === 'team') manager = manager || admin || team?.leadId === caller.userId;
   let viewer = manager || row !== undefined;
-  if (space.visibility === 'company') viewer = viewer || caller.role !== 'guest';
+  if (space.visibility === 'company') viewer = true;
   if (space.visibility === 'team' && team) viewer = viewer || isActiveTeamMember(store, caller.orgId, team.id, caller.userId);
   const editor = manager || (viewer && space.defaultAccess === 'edit');
   return { manager, viewer, editor };
@@ -156,6 +158,12 @@ export function assetRelation(store: DemoStore, asset: AssetRecord, caller: Call
 /** Whether the caller may see the asset at all: its owner, a viewer of its Space, or a direct grantee. */
 export function canViewAsset(store: DemoStore, asset: AssetRecord, caller: CallerContext): boolean {
   return assetRelation(store, asset, caller).viewer;
+}
+
+/** The asset with this id when the caller can view it (trashed or not). */
+export function viewedAsset(store: DemoStore, caller: CallerContext, assetId: string): AssetRecord | undefined {
+  const asset = store.workspace.assets.get(assetId);
+  return asset && canViewAsset(store, asset, caller) ? asset : undefined;
 }
 
 /**

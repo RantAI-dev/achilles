@@ -10,7 +10,6 @@ import {
   jsonResponse,
   parseRawQuery,
   parseUuid,
-  readJsonObject,
   trimWhitespace,
 } from '../http';
 import {
@@ -21,10 +20,12 @@ import {
   spaceOf,
   spaceRelation,
   toAssetResponse,
+  viewedAsset,
 } from '../workspaceAccess';
 import { directGrantRole } from '../workspaceGrantAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import { starKey, type AssetRecord } from '../workspaceStore';
+import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { orgSpace, viewedSpace } from './workspaceSpaces';
 
@@ -73,12 +74,6 @@ function newAsset(ctx: RequestContext, caller: CallerContext, kind: string, titl
     createdAt: now,
     updatedAt: now,
   };
-}
-
-/** The asset the path names, when the caller can view it (trashed or not). */
-function viewedAsset(ctx: RequestContext, caller: CallerContext, assetId: string): AssetRecord | undefined {
-  const asset = ctx.store.workspace.assets.get(assetId);
-  return asset && asset.orgId === caller.orgId && canViewAsset(ctx.store, asset, caller) ? asset : undefined;
 }
 
 function sortKeys(ctx: RequestContext, sort: string, asset: AssetRecord, caller: CallerContext): string[] {
@@ -157,8 +152,9 @@ export function handleListAssets(ctx: RequestContext): Response {
 export async function handleCreateAsset(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const errors = collectUnknownFields(obj, CREATE_KEYS);
   if (obj.kind === undefined || obj.kind === null || typeof obj.kind !== 'string' || !CREATE_KINDS.includes(obj.kind)) {
     errors.push(fieldError('/kind', 'invalid', 'Use doc, sheet, slide, form or base.'));
@@ -189,7 +185,7 @@ export function handleGetAsset(ctx: RequestContext): Response {
   if (!auth.ok) return auth.response;
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
-  const asset = viewedAsset(ctx, auth.caller, assetId);
+  const asset = viewedAsset(ctx.store, auth.caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   return jsonResponse(toAssetResponse(ctx.store, asset, auth.caller), 200, ctx.requestId);
 }
@@ -205,15 +201,16 @@ function patchFieldErrors(obj: Record<string, unknown>, allowed: Set<string>, fi
 export async function handleRenameAsset(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = patchFieldErrors(obj, RENAME_KEYS, 'title');
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
   const caller = auth.caller;
-  const asset = viewedAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (!assetAccess(ctx.store, asset, caller).canRename) return errorResponse('permission_denied', ctx.requestId);
   const title = typeof obj.title === 'string' ? obj.title : '';
@@ -230,10 +227,11 @@ export async function handleRenameAsset(ctx: RequestContext): Promise<Response> 
 export async function handleDuplicateAsset(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   // The server reads a null title as no title and copies, so only a non-string non-null title fails here.
   const shape = collectUnknownFields(obj, DUPLICATE_KEYS);
   if ('title' in obj && obj.title !== null && typeof obj.title !== 'string') {
@@ -242,7 +240,7 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
   const caller = auth.caller;
-  const asset = viewedAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
   if (!assetAccess(ctx.store, asset, caller).canDuplicate) return errorResponse('permission_denied', ctx.requestId);
@@ -270,10 +268,11 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
 export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = collectUnknownFields(obj, MOVE_KEYS);
   if (!('spaceId' in obj) || obj.spaceId === undefined) {
     shape.push(fieldError('/spaceId', 'invalid', 'spaceId is required; use null for My Drive.'));
@@ -283,7 +282,7 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
   const caller = auth.caller;
-  const asset = viewedAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
 
