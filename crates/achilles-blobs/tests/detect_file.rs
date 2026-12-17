@@ -8,7 +8,7 @@
 )]
 #![allow(clippy::indexing_slicing, reason = "tests")]
 
-use achilles_blobs::sniff::{SNIFF_PREFIX_BYTES, detect_file};
+use achilles_blobs::sniff::{MEDIA_PROBE_BYTES, SNIFF_PREFIX_BYTES, detect_file};
 
 #[test]
 fn recognises_all_eleven_types() {
@@ -120,4 +120,26 @@ fn only_the_first_64_bytes_count() {
     ebml[0..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]);
     ebml.extend_from_slice(b"webm");
     assert_eq!(detect_file(&ebml), None);
+}
+
+#[test]
+fn an_ftyp_with_the_m4a_brand_is_audio_mp4() {
+    // ftyp (size 20, brand "M4A ", minor version 0, compatible "M4A " and "isom"), then an mdat.
+    let head = b"\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00M4A isom\x00\x00\x00\x08mdat";
+    assert_eq!(detect_file(head), Some("audio/mp4"));
+    // The other audio brand is not a sniffed type, and an unknown brand still returns None.
+    assert_eq!(
+        detect_file(b"\x00\x00\x00\x14ftypM4B \x00\x00\x00\x00"),
+        None
+    );
+    assert_eq!(
+        detect_file(b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00"),
+        None
+    );
+}
+
+#[test]
+fn the_probe_keeps_sixteen_kib_for_upload_sniffing() {
+    assert_eq!(MEDIA_PROBE_BYTES, 16 * 1024);
+    assert!(MEDIA_PROBE_BYTES > SNIFF_PREFIX_BYTES);
 }

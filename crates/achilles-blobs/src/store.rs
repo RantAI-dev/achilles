@@ -19,7 +19,7 @@ use sha2_011::{Digest, Sha256};
 
 use crate::error::BlobError;
 use crate::sigv4::{self, Credentials};
-use crate::sniff::SNIFF_PREFIX_BYTES;
+use crate::sniff::MEDIA_PROBE_BYTES;
 
 #[path = "store/list.rs"]
 mod list;
@@ -51,7 +51,7 @@ pub enum StoreError {
 pub struct VerifiedObject {
     pub length: u64,
     pub sha256: [u8; 32],
-    /// The first `SNIFF_PREFIX_BYTES` bytes of the object, collected across body frames.
+    /// The first `MEDIA_PROBE_BYTES` bytes of the object, collected across body frames.
     pub prefix: Vec<u8>,
     pub content_type: Option<String>,
     pub content_disposition: Option<String>,
@@ -228,7 +228,7 @@ impl S3ObjectStore {
         let mut hasher = Sha256::new();
         let mut total: u64 = 0;
         let stop_at = max_bytes.saturating_add(1);
-        let mut prefix = Vec::with_capacity(SNIFF_PREFIX_BYTES);
+        let mut prefix = Vec::with_capacity(MEDIA_PROBE_BYTES);
 
         loop {
             let frame_opt = match frame_idle_timeout {
@@ -251,7 +251,7 @@ impl S3ObjectStore {
                 if let Some(slice) = chunk.get(..take) {
                     hasher.update(slice);
                     total = total.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
-                    let want = SNIFF_PREFIX_BYTES.saturating_sub(prefix.len());
+                    let want = MEDIA_PROBE_BYTES.saturating_sub(prefix.len());
                     let take = want.min(slice.len());
                     prefix.extend_from_slice(slice.get(..take).unwrap_or_default());
                 }
@@ -716,7 +716,12 @@ mod tests {
         let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{body}");
         let ep = serve_once(Box::leak(response.into_boxed_str()).as_bytes()).await;
         let verified = test_store(ep).read_verified("k", 1000).await.unwrap();
-        assert_eq!(verified.prefix, body.as_bytes().get(..64).unwrap());
+        assert_eq!(
+            verified.prefix,
+            body.as_bytes()
+                .get(..MEDIA_PROBE_BYTES.min(body.len()))
+                .unwrap()
+        );
 
         // Declared Content-Length 20 but server closes after 5 bytes -> mid-stream read error.
         let truncated_ep = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nhello").await;

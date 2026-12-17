@@ -1,8 +1,12 @@
 //! Media type recognised from an object's first bytes. Only the first [`SNIFF_PREFIX_BYTES`] count,
 //! so a rule never reads past the prefix the store keeps.
 
-/// Number of leading object bytes [`detect`] reads.
+/// Number of leading object bytes [`detect`] and [`detect_file`] read.
 pub const SNIFF_PREFIX_BYTES: usize = 64;
+
+/// Number of leading object bytes the store keeps for [`detect_upload`]. A browser recording's
+/// Tracks element or `moov` box can sit past [`SNIFF_PREFIX_BYTES`], so this is larger.
+pub const MEDIA_PROBE_BYTES: usize = 16384;
 
 // Major brands accepted for video/mp4. "M4V " keeps its trailing space (4 bytes, as stored).
 const MP4_BRANDS: [&[u8; 4]; 10] = [
@@ -43,9 +47,10 @@ pub fn detect(prefix: &[u8]) -> Option<&'static str> {
 /// Returns the file media type the first bytes of an object announce, or `None` for any other
 /// content.
 ///
-/// Recognises the eleven storage types: the five [`detect`] types plus `image/gif`,
-/// `application/pdf`, `audio/mpeg`, `audio/ogg`, `audio/wav` and `application/zip`. Like
-/// [`detect`], only the first [`SNIFF_PREFIX_BYTES`] bytes of `prefix` count.
+/// Recognises the five [`detect`] types plus `image/gif`, `application/pdf`, `audio/mpeg`,
+/// `audio/ogg`, `audio/wav`, `application/zip`, and `audio/mp4` for an `ftyp` box whose major
+/// brand is `M4A `. Like [`detect`], only the first [`SNIFF_PREFIX_BYTES`] bytes of `prefix`
+/// count. [`detect_upload`] narrows the WebM and MP4 answers further.
 #[must_use]
 pub fn detect_file(prefix: &[u8]) -> Option<&'static str> {
     let head = prefix.get(..SNIFF_PREFIX_BYTES.min(prefix.len()))?;
@@ -53,8 +58,12 @@ pub fn detect_file(prefix: &[u8]) -> Option<&'static str> {
     if let Some(declared) = detect(head) {
         return Some(declared);
     }
-    // An `ftyp` box with a brand [`detect`] rejects never falls through to another rule.
+    // An `ftyp` box with a brand [`detect`] rejects never falls through to another rule, except
+    // the audio brand `M4A `.
     if head.get(4..8) == Some(b"ftyp".as_slice()) {
+        if head.get(8..12) == Some(b"M4A ".as_slice()) {
+            return Some("audio/mp4");
+        }
         return None;
     }
     if head.starts_with(b"%PDF-") {
