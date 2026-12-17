@@ -22,7 +22,7 @@ use achilles_workspace::{WorkspaceContext, WorkspaceError, WorkspaceHooks};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::support::{Env, Person, create_space, new_space, query};
+use crate::support::{Env, Person, create_space, new_space, query, view_space};
 
 /// A My Drive document created by `caller`.
 async fn create_doc(env: &Env, caller: &Person, title: &str, space_id: Option<Uuid>) -> AssetView {
@@ -594,9 +594,34 @@ async fn a8_the_duplicate_lands_in_the_source_space_for_an_editor_and_in_my_driv
         Some(product.id)
     );
 
-    let in_drive = env
+    // A guest keeps no copy of someone else's asset: refused, no hook call, no new row.
+    let count = "SELECT count(*) FROM workspace_assets WHERE org_id = $1";
+    let rows_before: i64 = sqlx::query_scalar(count)
+        .bind(env.org)
+        .fetch_one(env.pool())
+        .await
+        .unwrap();
+    let refused = env
         .ws
         .duplicate_asset(&env.caller(&guest), doc.id, None)
+        .await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::PermissionDenied)),
+        "a guest viewer is refused: {refused:?}"
+    );
+    let rows_after: i64 = sqlx::query_scalar(count)
+        .bind(env.org)
+        .fetch_one(env.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows_after, rows_before, "the refusal adds no asset");
+    assert_eq!(seen.lock().unwrap().len(), 1, "the refusal runs no hook");
+
+    let handbook = create_space(&env, &owner, view_space("Handbook")).await;
+    let page = create_doc(&env, &owner, "Handbook page", Some(handbook.id)).await;
+    let in_drive = env
+        .ws
+        .duplicate_asset(&env.caller(&editor), page.id, None)
         .await
         .unwrap();
     assert!(
