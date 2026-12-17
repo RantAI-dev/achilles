@@ -121,6 +121,8 @@ impl BlobService {
 
     /// Inserts a pre-verified `ready` server object row into `blobs` inside `conn`, writing zero
     /// `permission_tuples` rows and recording a system `blob.uploaded` audit event.
+    ///
+    /// A key under `egress/` may be registered only by the recording hash worker.
     pub async fn insert_server_object_in_tx(
         &self,
         conn: &mut PgConnection,
@@ -135,6 +137,8 @@ impl BlobService {
     /// Safe only when the caller holds a database row that makes the `egress/` clean-up keep
     /// this key from before the verify until the commit (here the `processing` recording row),
     /// so the object cannot disappear between the verify and this insert.
+    ///
+    /// A key under `egress/` may be registered only by the recording hash worker.
     pub async fn insert_verified_object_in_tx(
         &self,
         conn: &mut PgConnection,
@@ -283,6 +287,8 @@ impl BlobService {
 
     /// Verifies an existing S3 object with no DB connection held, then registers it in `blobs`
     /// inside one short transaction.
+    ///
+    /// A key under `egress/` may be registered only by the recording hash worker.
     pub async fn register_server_object(
         &self,
         org_id: Uuid,

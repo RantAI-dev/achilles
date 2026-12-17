@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! Verifies that `meeting_recordings.status` is only written in
-//! `achilles-meetings/src/recordings/transitions.rs`.
+//! Verifies that `meeting_recordings.status` and `meeting_recordings.ended_at` are only
+//! written in `achilles-meetings/src/recordings/transitions.rs`, and that server objects
+//! are registered only from the allowed files (see
+//! `egress_keys_register_only_from_allowed_files`).
 
 use std::error::Error;
 use std::fs;
@@ -267,7 +269,13 @@ fn table_at(tokens: &[Token], idx: usize) -> Option<(&str, usize)> {
     }
 }
 
-fn scan_set_list_for_status(tokens: &[Token], start: usize, violations: &mut Vec<Violation>) {
+fn scan_set_list_for_column(
+    tokens: &[Token],
+    start: usize,
+    column: &str,
+    reason: &str,
+    violations: &mut Vec<Violation>,
+) {
     let mut j = start;
     let mut depth = 0usize;
     let mut expect_lhs = true;
@@ -301,10 +309,10 @@ fn scan_set_list_for_status(tokens: &[Token], start: usize, violations: &mut Vec
                 if depth == 0 && matches!(w.as_str(), "where" | "from" | "returning") {
                     break;
                 }
-                if ((depth == 0 && expect_lhs) || (depth == 1 && in_tuple_lhs)) && w == "status" {
+                if ((depth == 0 && expect_lhs) || (depth == 1 && in_tuple_lhs)) && w == column {
                     violations.push(Violation {
                         line: *ln,
-                        reason: "SET list writes meeting_recordings.status".to_owned(),
+                        reason: reason.to_owned(),
                     });
                 }
             }
@@ -358,7 +366,20 @@ fn scan_text(src: &str, allow_writes: bool) -> Vec<Violation> {
                 j += 1;
             }
             if let Some(("set", _)) = word_at(&tokens, j) {
-                scan_set_list_for_status(&tokens, j + 1, &mut violations);
+                scan_set_list_for_column(
+                    &tokens,
+                    j + 1,
+                    "status",
+                    "SET list writes meeting_recordings.status",
+                    &mut violations,
+                );
+                scan_set_list_for_column(
+                    &tokens,
+                    j + 1,
+                    "ended_at",
+                    "SET list writes meeting_recordings.ended_at",
+                    &mut violations,
+                );
             }
         }
 
@@ -381,7 +402,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn Er
 }
 
 #[test]
-fn scan_rejects_recording_status_writes_and_allows_other_updates_and_tables() {
+fn scan_rejects_recording_status_and_ended_at_writes_and_allows_other_updates_and_tables() {
     for forbidden in [
         "INSERT INTO meeting_recordings (id, status) VALUES ($1, 'starting')",
         "INSERT INTO public.meeting_recordings (id, status) VALUES ($1, 'starting')",
@@ -390,6 +411,9 @@ fn scan_rejects_recording_status_writes_and_allows_other_updates_and_tables() {
         "UPDATE ONLY meeting_recordings SET \"status\" = 'stopping' WHERE id = $1",
         "UPDATE meeting_recordings SET (updated_at, status) = (now(), 'failed') WHERE id = $1",
         "MERGE INTO meeting_recordings USING s ON true WHEN MATCHED THEN UPDATE SET status = 'failed'",
+        "UPDATE meeting_recordings SET ended_at = now() WHERE id = $1",
+        "UPDATE meeting_recordings SET (updated_at, ended_at) = (now(), now()) WHERE id = $1",
+        "UPDATE public.meeting_recordings AS r SET end_reason = 'egress_lost', ended_at = NULL WHERE id = $1",
     ] {
         assert_eq!(
             scan_text(&format!("r#\"{forbidden}\"#"), false).len(),
@@ -408,7 +432,10 @@ fn scan_rejects_recording_status_writes_and_allows_other_updates_and_tables() {
 
     for allowed in [
         "UPDATE meetings SET status = 'live' WHERE id = $1",
+        "UPDATE meetings SET ended_at = now() WHERE id = $1",
         "UPDATE blobs SET status = 'ready' WHERE id = $1",
+        "UPDATE meeting_recordings SET updated_at = CASE WHEN ended_at IS NULL THEN now() ELSE ended_at END WHERE id = $1",
+        "SELECT ended_at FROM meeting_recordings WHERE ended_at > now() - interval '24 hours'",
         "UPDATE meeting_recordings SET processing_lease_until = now(), processing_attempts = processing_attempts + 1 WHERE id = $1 AND status = 'processing'",
         "UPDATE meeting_recordings SET egress_id = $2, updated_at = now() WHERE id = $1 AND egress_id IS NULL",
         "UPDATE meeting_recordings SET updated_at = CASE WHEN status = 'processing' THEN now() ELSE updated_at END WHERE id = $1",
@@ -423,7 +450,7 @@ fn scan_rejects_recording_status_writes_and_allows_other_updates_and_tables() {
 }
 
 #[test]
-fn crates_only_write_recording_status_in_transitions() -> Result<(), Box<dyn Error>> {
+fn crates_only_write_recording_status_and_ended_at_in_transitions() -> Result<(), Box<dyn Error>> {
     let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("crates dir missing")?;
@@ -449,6 +476,178 @@ fn crates_only_write_recording_status_in_transitions() -> Result<(), Box<dyn Err
     assert!(
         all_violations.is_empty(),
         "forbidden recording status SQL writes found:\n{}",
+        all_violations.join("\n")
+    );
+    Ok(())
+}
+
+/// Function names that register a server object in `blobs`. Only the files in
+/// `EGRESS_REGISTRATION_ALLOWED_FILES` may call them in production code.
+const EGRESS_REGISTRATION_FUNCTIONS: [&str; 3] = [
+    "register_server_object",
+    "insert_server_object_in_tx",
+    "insert_verified_object_in_tx",
+];
+
+/// Production files allowed to call the functions above, relative to the `crates/` directory:
+/// the `achilles-blobs` definitions themselves and the recording hash worker's blob adapter.
+const EGRESS_REGISTRATION_ALLOWED_FILES: [&str; 2] = [
+    "achilles-blobs/src/service/server_object.rs",
+    "achilles-server/src/recordings/blob_store.rs",
+];
+
+/// If a `#[cfg(test)] mod name {` attribute starts at `idx`, returns the index of its `{`.
+fn cfg_test_mod_open_brace(tokens: &[Token], idx: usize) -> Option<usize> {
+    if !is_delim(tokens, idx, '#') || !is_delim(tokens, idx + 1, '[') {
+        return None;
+    }
+    if word_at(tokens, idx + 2).map(|(w, _)| w) != Some("cfg") {
+        return None;
+    }
+    if !is_delim(tokens, idx + 3, '(') || word_at(tokens, idx + 4).map(|(w, _)| w) != Some("test") {
+        return None;
+    }
+    let mut j = idx + 5;
+    // Skip any further `cfg` arguments, then the closing `)]`.
+    let mut depth = 1usize;
+    while let Some(tok) = tokens.get(j) {
+        match tok {
+            Token::Delim('(') => depth += 1,
+            Token::Delim(')') => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    if !is_delim(tokens, j, ')') || !is_delim(tokens, j + 1, ']') {
+        return None;
+    }
+    j += 2;
+    if word_at(tokens, j).map(|(w, _)| w) != Some("mod") {
+        return None;
+    }
+    j += 1;
+    // Skip the module name (and any `::` path segments are not valid here).
+    let _ = word_at(tokens, j)?;
+    j += 1;
+    if is_delim(tokens, j, '{') {
+        Some(j)
+    } else {
+        None
+    }
+}
+
+fn scan_egress_registration(src: &str, allowed_file: bool) -> Vec<Violation> {
+    if allowed_file {
+        return Vec::new();
+    }
+    let (norm, lines) = normalize_with_lines(src);
+    let tokens = tokenize(&norm, &lines);
+    let mut violations = Vec::new();
+    let mut i = 0;
+
+    while i < tokens.len() {
+        if let Some(open) = cfg_test_mod_open_brace(&tokens, i) {
+            // Skip the whole `#[cfg(test)] mod … { … }` block, braces balanced.
+            let mut depth = 0usize;
+            let mut j = open;
+            while let Some(tok) = tokens.get(j) {
+                match tok {
+                    Token::Delim('{') => depth += 1,
+                    Token::Delim('}') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if let Some((w, ln)) = word_at(&tokens, i)
+            && EGRESS_REGISTRATION_FUNCTIONS.contains(&w)
+        {
+            violations.push(Violation {
+                line: ln,
+                reason: format!(
+                    "calls {w}: a key under `egress/` may be registered only by the \
+                     recording hash worker"
+                ),
+            });
+        }
+        i += 1;
+    }
+
+    violations
+}
+
+#[test]
+fn scan_rejects_new_egress_registration_callers_and_skips_cfg_test_modules() {
+    for forbidden in [
+        "let blob = svc.register_server_object(org_id, key, name, ct, 1024).await;",
+        "svc.insert_server_object_in_tx(&mut tx, input).await",
+        "svc.insert_verified_object_in_tx(&mut tx, input).await",
+        "#[cfg(test)] mod tests { fn t() { svc.register_server_object(a, b, c, d, e); } } \
+         svc.insert_verified_object_in_tx(&mut tx, input).await",
+    ] {
+        assert_eq!(
+            scan_egress_registration(forbidden, false).len(),
+            1,
+            "{forbidden}"
+        );
+    }
+    for allowed in [
+        "#[cfg(test)] mod tests { fn t() { svc.register_server_object(a, b, c, d, e); } }",
+        "let blob = svc.verify_server_object(key, ct, 1024).await;",
+    ] {
+        assert!(
+            scan_egress_registration(allowed, false).is_empty(),
+            "{allowed}"
+        );
+    }
+    assert!(scan_egress_registration("svc.register_server_object(a, b, c, d, e)", true).is_empty());
+}
+
+#[test]
+fn egress_keys_register_only_by_the_recording_hash_worker() -> Result<(), Box<dyn Error>> {
+    let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("crates dir missing")?;
+    let mut rs_files = Vec::new();
+    for entry in fs::read_dir(crates_dir)? {
+        let src_dir = entry?.path().join("src");
+        if src_dir.is_dir() {
+            collect_rs_files(&src_dir, &mut rs_files)?;
+        }
+    }
+    rs_files.sort();
+    assert!(!rs_files.is_empty());
+
+    let mut all_violations = Vec::new();
+    for path in rs_files {
+        let rel = path
+            .strip_prefix(crates_dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let src = fs::read_to_string(&path)?;
+        let allowed = EGRESS_REGISTRATION_ALLOWED_FILES.contains(&rel.as_str());
+        for v in scan_egress_registration(&src, allowed) {
+            all_violations.push(format!("{}:{}: {}", path.display(), v.line, v.reason));
+        }
+    }
+
+    assert!(
+        all_violations.is_empty(),
+        "forbidden egress registration calls found (a key under `egress/` may be \
+         registered only by the recording hash worker):\n{}",
         all_violations.join("\n")
     );
     Ok(())
