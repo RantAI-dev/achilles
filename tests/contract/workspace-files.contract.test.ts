@@ -348,7 +348,7 @@ describeContract("workspace-files", (target) => {
   test("16: attaching a blob from another org is 404 not_found (its owner still can)", async () => {
     const org = await freshOrg(target());
     const outsider = await person(target(), "owner");
-    await syncOrgTuples(outsider.orgId);
+    await syncOrgTuples(target(), outsider.orgId);
     const ready = await readyPlainBlob(target(), outsider, {
       filename: "foreign.txt",
       contentType: "text/plain",
