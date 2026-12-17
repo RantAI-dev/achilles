@@ -3,12 +3,17 @@
 //! queued, the peer goes, or the room is gone. Its last act is to leave the room.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_realtime::registry::SocketLease;
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc::UnboundedSender, watch};
 use tokio::time::Instant;
 use uuid::Uuid;
+
+/// How long one write may take before the socket ends. A peer that stops reading must not hold
+/// its socket (or outlive its logout) forever.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 use crate::budget::SocketBudget;
 use crate::config::CollabConfig;
@@ -159,7 +164,9 @@ fn awareness_state(json: &[u8], max_bytes: usize) -> Option<Value> {
     }
 }
 
-/// Runs the ready loop until the socket closes, then tells the room the member has left.
+/// Runs the ready loop until the socket closes, then tells the room the member has left. Queued
+/// frames are written one at a time, each racing the disconnect, the shutdown and the write
+/// timeout, so a peer that stops reading never delays a close that matters.
 pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined) {
     let outbox = Arc::clone(&joined.outbox);
     let room = joined.room.clone();
@@ -167,19 +174,46 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let mut disconnect = joined.lease.disconnect_rx();
     let mut shutdown = joined.lease.shutdown_rx();
     loop {
-        if !flush(transport, &outbox).await {
-            break;
+        if let Some(message) = outbox.pop() {
+            let was_close = matches!(message, DocOutbound::Close { .. });
+            match write_raced(transport, message, &mut disconnect, &mut shutdown).await {
+                WriteOutcome::Written => {
+                    if was_close {
+                        break;
+                    }
+                    continue;
+                }
+                WriteOutcome::Failed | WriteOutcome::TimedOut => break,
+                WriteOutcome::Disconnected => {
+                    finish_urgent(transport, &outbox, Close::coded(CLOSE_UNAUTHORIZED)).await;
+                    break;
+                }
+                WriteOutcome::Shutdown => {
+                    finish_urgent(transport, &outbox, Close::plain(CLOSE_GOING_AWAY)).await;
+                    break;
+                }
+            }
         }
         let deadline = joined.deadline;
         tokio::select! {
             biased;
-            () = outbox.notified() => {}
-            () = wait_true(&mut disconnect) => outbox.close(Close::coded(CLOSE_UNAUTHORIZED)),
-            () = wait_true(&mut shutdown) => outbox.close(Close::plain(CLOSE_GOING_AWAY)),
-            () = room.closed(), if outbox.is_empty() => {
-                outbox.close(Close::plain(CLOSE_TRY_AGAIN_LATER));
+            () = wait_true(&mut disconnect) => {
+                finish_urgent(transport, &outbox, Close::coded(CLOSE_UNAUTHORIZED)).await;
+                break;
+            }
+            () = wait_true(&mut shutdown) => {
+                finish_urgent(transport, &outbox, Close::plain(CLOSE_GOING_AWAY)).await;
+                break;
+            }
+            // A room that ended without closing this member (or before its close was queued)
+            // closes it at once, dropping what is still queued. A close the room already
+            // queued is drained above instead.
+            () = room.closed(), if !outbox.is_closed() => {
+                finish_urgent(transport, &outbox, Close::plain(CLOSE_TRY_AGAIN_LATER)).await;
+                break;
             }
             () = tokio::time::sleep_until(deadline) => outbox.close(Close::coded(CLOSE_TIMEOUT)),
+            () = outbox.notified() => {}
             inbound = transport.recv(), if inflight.available_permits() > 0 => match inbound {
                 Some(inbound) => joined.on_inbound(inbound),
                 None => break,
@@ -189,11 +223,70 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let _ = joined.room.send(RoomMsg::Leave { conn: joined.conn });
 }
 
-/// Writes every queued message. False once the socket is closed: a close was sent, or the peer went.
+/// Writes the queued urgent close (dropping every frame still queued) and ends the socket. Each
+/// write is bounded; a peer that never reads again ends the socket by timeout instead.
+async fn finish_urgent<T: DocTransport>(transport: &mut T, outbox: &Outbox, close: Close) {
+    outbox.close_dropping_queued(close);
+    while let Some(message) = outbox.pop() {
+        let last = matches!(message, DocOutbound::Close { .. });
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, transport.send(message)).await;
+        if last {
+            break;
+        }
+    }
+}
+
+/// How a raced write went.
+enum WriteOutcome {
+    Written,
+    /// The transport failed: the peer has gone.
+    Failed,
+    /// The write took longer than [`WRITE_TIMEOUT`].
+    TimedOut,
+    /// The session was disconnected while the write was pending (or before it started).
+    Disconnected,
+    /// The registry shut down while the write was pending (or before it started).
+    Shutdown,
+}
+
+/// Writes one frame, racing it against the disconnect, the shutdown and the write timeout. A
+/// signal that fires first abandons the write: the frame is dropped, never half-delivered late.
+async fn write_raced<T: DocTransport>(
+    transport: &mut T,
+    frame: DocOutbound,
+    disconnect: &mut watch::Receiver<bool>,
+    shutdown: &mut watch::Receiver<bool>,
+) -> WriteOutcome {
+    if *disconnect.borrow() {
+        return WriteOutcome::Disconnected;
+    }
+    if *shutdown.borrow() {
+        return WriteOutcome::Shutdown;
+    }
+    let send = transport.send(frame);
+    tokio::pin!(send);
+    tokio::select! {
+        biased;
+        result = &mut send => match result {
+            Ok(()) => WriteOutcome::Written,
+            Err(_) => WriteOutcome::Failed,
+        },
+        () = wait_true(disconnect) => WriteOutcome::Disconnected,
+        () = wait_true(shutdown) => WriteOutcome::Shutdown,
+        () = tokio::time::sleep(WRITE_TIMEOUT) => WriteOutcome::TimedOut,
+    }
+}
+
+/// Writes every queued message, each within the write timeout. False once the socket is closed:
+/// a close was sent, the peer went, or a write timed out.
 pub(super) async fn flush<T: DocTransport>(transport: &mut T, outbox: &Outbox) -> bool {
     while let Some(message) = outbox.pop() {
         let last = matches!(message, DocOutbound::Close { .. });
-        if transport.send(message).await.is_err() || last {
+        match tokio::time::timeout(WRITE_TIMEOUT, transport.send(message)).await {
+            Ok(Ok(())) => {}
+            _ => return false,
+        }
+        if last {
             return false;
         }
     }
