@@ -42,10 +42,10 @@ impl WorkspaceService {
                 if !self.check_asset(caller, asset_id, "viewer").await? {
                     return Err(WorkspaceError::NotFound);
                 }
-                let mut tx = achilles_db::begin_request(&self.pool).await?;
-                let row =
-                    fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None).await?;
-                tx.commit().await?;
+                // One read needs no transaction: the row comes straight from the pool, so
+                // nothing awaits after a commit here.
+                let row = fetch_asset_row(&self.pool, caller.org_id, asset_id, AssetRowLock::None)
+                    .await?;
                 let Some(row) = row else {
                     return Err(WorkspaceError::NotFound);
                 };
