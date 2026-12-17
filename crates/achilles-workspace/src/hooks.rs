@@ -39,10 +39,10 @@ pub enum AssetCreateRefusal {
 /// rolls the create back as `409 conflict` (later rows refine the code).
 ///
 /// With source `Duplicate` the guard runs before the duplicate hook takes a CRDT head. So the guard
-/// takes no lock on `workspace_org_storage` or on any later row of the canonical order (lock_order
-/// in `achilles-core`). It checks read-only, like `CrdtQuotaContributor`. Otherwise a duplicate
-/// (org storage, then the head) and a compaction (the head, then `release_pinned` on org storage)
-/// deadlock.
+/// takes no lock on `workspace_org_storage` or on any later row of the canonical order (the module
+/// doc of `achilles_core::workspace_hooks`). It checks read-only, like `CrdtQuotaContributor`.
+/// Otherwise a duplicate (org storage, then the head) and a compaction (the head, then
+/// `release_pinned` on org storage) deadlock.
 pub trait AssetCreateGuard: Send + Sync {
     fn check<'a>(
         &'a self,
