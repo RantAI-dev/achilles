@@ -59,10 +59,12 @@ impl Checkpoints {
     }
 
     /// Waits for the checkpoints spawned so far, for at most `wait`.
-    pub(crate) async fn drain(&self, wait: Duration) {
+    /// Waits for the checkpoints spawned so far, at most until `deadline`. Handles taken here
+    /// are awaited here; a checkpoint spawned after the take is the caller's next drain.
+    pub(crate) async fn drain_until(&self, deadline: tokio::time::Instant) {
         let handles =
             std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner));
-        let _ = tokio::time::timeout(wait, async {
+        let _ = tokio::time::timeout_at(deadline, async {
             for handle in handles {
                 let _ = handle.await;
             }
