@@ -96,14 +96,12 @@ impl Room {
         let bindings = self.bindings.clone();
         let max_document_bytes = limits.max_document_bytes;
         let handler = Arc::clone(&self.handler);
-        let asset_id = self.asset_id;
         let joined = tokio::task::spawn_blocking(move || {
             let gate = gate(
                 &mut live,
                 handler.as_ref(),
                 &bindings,
                 user,
-                asset_id,
                 &mut sizes,
                 max_document_bytes,
                 &bytes,
@@ -202,7 +200,6 @@ fn gate(
     handler: &dyn CrdtAssetHandler,
     bindings: &HashMap<ClientID, Uuid>,
     user: Uuid,
-    asset_id: Uuid,
     sizes: &mut Sizes,
     max_document_bytes: usize,
     bytes: &[u8],
@@ -210,7 +207,7 @@ fn gate(
     let wire = match WireUpdate::decode(bytes) {
         Ok(wire) => wire,
         Err(error) => {
-            tracing::warn!(asset_id = %asset_id, reason = %error, "update refused by the wire decoder");
+            tracing::warn!(reason = %error, "update refused by the wire decoder");
             return Gate::Invalid;
         }
     };
@@ -240,7 +237,7 @@ fn gate(
         return Gate::TooBig;
     }
     if let Err(violation) = handler.check_update(&live.doc, &wire, &mut *live.state) {
-        tracing::warn!(asset_id = %asset_id, violation = ?violation, "update refused by the handler check");
+        tracing::warn!(violation = ?violation, "update refused by the handler check");
         return Gate::Invalid;
     }
     match apply_update(live, handler, update) {
