@@ -446,7 +446,7 @@ check_migrations() {
 check_rules() {
   local fail=0 f pat rc
   for f in .agents/risky-paths .agents/protected-paths; do
-    [ -f "$f" ] || { echo "check: rules: $f is missing"; return 1; }
+    [ -r "$f" ] || { echo "check: rules: $f is missing or cannot be read"; return 1; }
     while IFS= read -r pat || [ -n "$pat" ]; do
       case "$pat" in ''|'#'*) continue ;; esac
       grep -Eq -- "$pat" <<<""; rc=$?

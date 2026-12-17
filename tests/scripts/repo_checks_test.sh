@@ -322,7 +322,7 @@ check "staged mode: no step failed" 0 "$(any_failure)"
 check "staged mode: every step but ratchet, migrations and the merge lane test runs" "size errors hooks scripts rules target" "$repo_ran"
 
 stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
-all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv)
+all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv .agents/risky-paths .agents/protected-paths)
 i=0
 for p in "${all_paths[@]}"; do
   i=$((i + 1)); fix="$work/p2-del-$i"; copy_fixture "$fix"; rm -f "$fix/$p"
@@ -379,10 +379,10 @@ make_barrier_fixture() { # make_barrier_fixture <fixture> <marker count>
 }
 # Parallel proof: every stub creates its marker, then waits for all the others. Run one after
 # another, the first stub never sees them and fails after its 10 s poll; side by side they pass.
-# The barrier wants 11 markers in changed mode and 10 in staged mode, where fewer stubs run
+# The barrier wants 12 markers in changed mode and 10 in staged mode, where fewer stubs run
 # (ratchet and the merge lane test are skipped there, and migrations is a function).
 barrier_dir="$work/barrier-changed"
-make_barrier_fixture "$work/p2-barrier-changed" 11
+make_barrier_fixture "$work/p2-barrier-changed" 12
 run_repo "$work/p2-barrier-changed" changed
 check "parallel steps (changed): no step failed" 0 "$(any_failure)"
 
