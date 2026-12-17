@@ -40,10 +40,6 @@ import {
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useEditorAsset } from './drive/useEditorAsset';
-import {
-  clearWorkspaceAssetRequest,
-  useWorkspaceAssetRequest,
-} from './drive/workspaceNav';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
@@ -96,14 +92,6 @@ export const WorkspaceModule: React.FC = () => {
     setLinkingAsset(null);
     setRenamingAsset(null);
   }
-
-  // A notification asked for one file: open it here, as the Drive does, then drop the ask.
-  const requestedAssetId = useWorkspaceAssetRequest();
-  useEffect(() => {
-    if (!requestedAssetId) return;
-    if (requestedAssetId !== activeAssetId) setActiveAssetId(requestedAssetId);
-    clearWorkspaceAssetRequest();
-  }, [requestedAssetId, activeAssetId]);
 
   // The search box reaches the server 250 ms after the reader stops typing; trimmed, and an
   // empty box sends no q at all.

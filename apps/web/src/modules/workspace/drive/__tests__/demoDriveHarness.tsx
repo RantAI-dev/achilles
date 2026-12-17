@@ -26,10 +26,32 @@ export const TAYLOR_ID = personaId('taylor@northstar.test');
 
 /** Set by `PersonaSwitcher` on mount; call inside `act` to become another fixture persona. */
 export let switchToUser: ((userId: string) => void) | null = null;
+/** The context's navigation and create-place setters, captured for tests that drive the shell. */
+export let navigateToEntity: ((module: string, entityId?: string) => void) | null = null;
+export let openWorkspaceAsset: ((assetId: string) => void) | null = null;
+export let setSelectedSpace: ((spaceId: string | null) => void) | null = null;
+export let setProjectScope: ((projectId: string | null) => void) | null = null;
+export let addBaseRecord: ((tableId: string, title: string, department: string) => string) | null =
+  null;
+export let resetDemoData: (() => void) | null = null;
 
 export function PersonaSwitcher() {
-  const { switchCurrentUser } = useAchilles();
+  const {
+    switchCurrentUser,
+    navigateToEntity: navigate,
+    openWorkspaceAsset: openAsset,
+    setSelectedSpaceId,
+    setActiveProjectScope,
+    addBaseRecord: addRecord,
+    resetDemoData: reset,
+  } = useAchilles();
   switchToUser = switchCurrentUser;
+  navigateToEntity = navigate as (module: string, entityId?: string) => void;
+  openWorkspaceAsset = openAsset;
+  setSelectedSpace = setSelectedSpaceId;
+  setProjectScope = setActiveProjectScope;
+  addBaseRecord = addRecord;
+  resetDemoData = reset;
   return null;
 }
 

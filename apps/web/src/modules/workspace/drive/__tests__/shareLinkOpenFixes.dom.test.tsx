@@ -10,8 +10,7 @@ import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { resetShareLinkSession } from '../../shareLinkOpened';
-import { clearWorkspaceAssetRequest, setWorkspaceAssetRequest } from '../workspaceNav';
-import { ALEX_ID, JORDAN_ID, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
+import { ALEX_ID, JORDAN_ID, navigateToEntity, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 import {
   LINK_DOC,
   NOT_AVAILABLE,
@@ -37,7 +36,6 @@ afterEach(() => {
   cleanup();
   resetDemo();
   resetShareLinkSession();
-  clearWorkspaceAssetRequest();
   window.localStorage?.removeItem(PERSISTENCE_STORAGE_KEY);
 });
 
@@ -316,7 +314,7 @@ describe('opening a share link: the review fixes', () => {
     expect(await screen.findByText(CONNECTION_LOST)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
-    act(() => setWorkspaceAssetRequest(assetId));
+    act(() => navigateToEntity!('workspace', assetId));
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
     expect(screen.queryAllByText(CONNECTION_LOST)).toHaveLength(0);
   });
@@ -354,7 +352,7 @@ describe('opening a share link: the review fixes', () => {
     const client = new QueryClient();
     mountShareLink(JORDAN_ID, 'no-such-link', [], rewrite, { client });
     await screen.findByText(UNKNOWN_LINK);
-    act(() => setWorkspaceAssetRequest(assetId));
+    act(() => navigateToEntity!('workspace', assetId));
     expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
     refuse = true;
     await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));

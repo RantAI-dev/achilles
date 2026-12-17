@@ -22,7 +22,6 @@ import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { parseAppRoute } from '../../lib/routing';
 import { ShareLinkOpener } from '../../modules/workspace/ShareLinkOpener';
 import { useShareLinkEnds, useShareLinkLeaves } from '../../modules/workspace/shareLinkOpened';
-import { useWorkspaceAssetRequest } from '../../modules/workspace/drive/workspaceNav';
 import { useIsPhone } from '../../lib/phone';
 import { PhoneDrawer } from './phone/PhoneDrawer';
 import { PHONE_LIST_MODULES, usePhoneModuleMenu } from './phone/phoneModuleMenu';
@@ -179,7 +178,6 @@ export const AchillesShell: React.FC = () => {
   // The opener lives only while the Workspace module is on screen: leaving it for another module,
   // Docs, a Drive section or Space, a file, or another person drops the token for good, so coming
   // back never opens the link again.
-  const requestedAssetId = useWorkspaceAssetRequest();
   const leaves = useShareLinkLeaves();
   const inWorkspace = effectiveModule === 'workspace';
   const nav = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves };
@@ -192,14 +190,13 @@ export const AchillesShell: React.FC = () => {
       nav.userId === prevNav.userId &&
       nav.driveSection === prevNav.driveSection &&
       nav.selectedSpaceId === prevNav.selectedSpaceId &&
+      // A notification asking for a file changes this too.
       nav.activeAssetId === prevNav.activeAssetId &&
       nav.leaves === prevNav.leaves &&
       (inWorkspace || !prevNav.inWorkspace) &&
       (!inDocs || prevNav.inDocs);
     if (!stayed) setShareLinkToken(null);
   }
-  // A notification asks for a file through the Workspace module, which the opener stands in for.
-  if (shareLinkToken && requestedAssetId) setShareLinkToken(null);
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>

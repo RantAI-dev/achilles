@@ -3,7 +3,6 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
 import type { ModuleId } from '../../types/achilles';
-import { setWorkspaceAssetRequest } from '../../modules/workspace/drive/workspaceNav';
 
 const DIRECT_TARGET_MODULES: Readonly<Record<string, ModuleId>> = {
   task: 'tasks',
@@ -72,10 +71,7 @@ export function openNotificationTarget(
     return true;
   }
   if (n.target.type === 'asset') {
-    // A server file is not in the context list navigateToEntity checks, so the id is asked
-    // for through the workspace nav store and the module opened without an entity id.
-    setWorkspaceAssetRequest(n.target.id);
-    navigateToEntity('workspace');
+    navigateToEntity('workspace', n.target.id);
     return true;
   }
   if (n.target.type === 'calendar_event') {
