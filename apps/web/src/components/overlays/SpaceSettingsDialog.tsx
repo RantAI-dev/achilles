@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Globe, Lock, Users } from 'lucide-react';
-import type { PatchSpaceRequest } from '../../api/clients/workspace';
+import type { PatchSpaceRequest, SpaceResponse } from '../../api/clients/workspace';
 import { formatMutationError, isApiError } from '../../api/errors';
 import {
   useUpdateSpace,
@@ -77,24 +77,42 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
   const [topError, setTopError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<SettingsField, string>>>({});
 
-  // Seed the form when the dialog opens on a Space, or its first read lands; later refetches
-  // (a member row changed) must not wipe what is being edited.
-  const spaceKey = space ? `${space.id}:${space.updatedAt}` : null;
-  const [seededKey, setSeededKey] = useState<string | null>(null);
+  // `base` is the Space the form was filled from. Save sends what differs from it, so a change
+  // somebody else made meanwhile is not sent back to its old value.
+  const [base, setBase] = useState<SpaceResponse | null>(null);
+  const patch = useMemo<PatchSpaceRequest>(() => {
+    if (!base) return {};
+    const changed: PatchSpaceRequest = {};
+    if (name.trim() !== base.name) changed.name = name.trim();
+    if (description.trim() !== base.description) changed.description = description.trim();
+    if (icon !== base.icon) changed.icon = icon;
+    if (defaultAccess !== base.defaultAccess) changed.defaultAccess = defaultAccess;
+    if (visibility !== base.visibility) changed.visibility = visibility;
+    const nextTeamId = visibility === 'team' ? teamId || null : null;
+    if (nextTeamId !== (base.teamId ?? null)) changed.teamId = nextTeamId;
+    return changed;
+  }, [base, name, description, icon, defaultAccess, visibility, teamId]);
+  const edited = Object.keys(patch).length > 0;
+
+  // Fill the form when the dialog opens on a Space; a newer read fills it again only while
+  // nothing was edited.
   useEffect(() => {
-    if (open && space && spaceKey !== seededKey) {
-      setSeededKey(spaceKey);
-      setName(space.name);
-      setDescription(space.description);
-      setIcon(space.icon as WorkspaceSpace['icon']);
-      setVisibility(space.visibility as SpaceVisibility);
-      setDefaultAccess(space.defaultAccess as SpaceAccessLevel);
-      setTeamId(space.teamId ?? '');
-      setTopError(null);
-      setFieldErrors({});
+    if (!open) {
+      setBase(null);
+      return;
     }
-    if (!open) setSeededKey(null);
-  }, [open, space, spaceKey, seededKey]);
+    if (!space || space === base) return;
+    if (base?.id === space.id && (edited || base.updatedAt === space.updatedAt)) return;
+    setBase(space);
+    setName(space.name);
+    setDescription(space.description);
+    setIcon(space.icon as WorkspaceSpace['icon']);
+    setVisibility(space.visibility as SpaceVisibility);
+    setDefaultAccess(space.defaultAccess as SpaceAccessLevel);
+    setTeamId(space.teamId ?? '');
+    setTopError(null);
+    setFieldErrors({});
+  }, [open, space, base, edited]);
 
   // A change that ends the viewer's own management closes the dialog; the Drive then shows
   // what the server still allows. A 404 read means the Space itself is gone from view.
@@ -136,15 +154,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!space || !name.trim() || pending) return;
-    const patch: PatchSpaceRequest = {};
-    if (name.trim() !== space.name) patch.name = name.trim();
-    if (description.trim() !== space.description) patch.description = description.trim();
-    if (icon !== space.icon) patch.icon = icon;
-    if (defaultAccess !== space.defaultAccess) patch.defaultAccess = defaultAccess;
-    if (visibility !== space.visibility) patch.visibility = visibility;
-    const nextTeamId = visibility === 'team' ? teamId || null : null;
-    if (nextTeamId !== (space.teamId ?? null)) patch.teamId = nextTeamId;
-    if (Object.keys(patch).length === 0) {
+    if (!edited) {
       onOpenChange(false);
       return;
     }
