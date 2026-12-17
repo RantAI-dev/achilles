@@ -31,6 +31,8 @@ export type FeatureKey =
   // (W3-4w), on the same door as `calendar`.
   | 'calendar.rsvp'
   | 'calendar.notifications'
+  // Spaces, settings and asset routes (W4-2w); no view mounts on it yet, so no module key is listed.
+  | 'workspace'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */
