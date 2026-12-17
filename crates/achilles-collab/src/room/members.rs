@@ -109,10 +109,16 @@ pub(crate) fn encoded(frame: &ServerFrame) -> Arc<[u8]> {
     encode_server_frame(frame).into()
 }
 
+/// Above this estimated document size a join SYNC is encoded on the blocking pool instead of
+/// the room actor.
+const SYNC_BLOCKING_THRESHOLD: usize = 256 * 1024;
+
 impl Room {
     /// Admits a socket. Its SYNC is queued first, then the awareness of the members already there,
-    /// so the joiner is current before any later frame reaches it.
-    pub(crate) fn on_join(&mut self, join: Join) {
+    /// so the joiner is current before any later frame reaches it. A large SYNC is encoded on
+    /// the blocking pool; the join is still one actor step, so no update lands between adding
+    /// the member and computing its SYNC.
+    pub(crate) async fn on_join(&mut self, join: Join) {
         let Join {
             conn,
             user_id,
@@ -141,19 +147,47 @@ impl Room {
             let _ = reply.send(JoinReply::Refused(Close::plain(CLOSE_TRY_AGAIN_LATER)));
             return;
         };
-        let (server_sv, diff) = {
-            let txn = doc.transact();
-            (
-                txn.state_vector(),
-                txn.encode_state_as_update_v1(&state_vector),
-            )
+        let (server_sv, sync) = if self.sizes.estimate > SYNC_BLOCKING_THRESHOLD {
+            let doc = doc.clone();
+            let generation = self.generation;
+            let role = access.role;
+            let client_sv = state_vector.clone();
+            match tokio::task::spawn_blocking(move || {
+                let txn = doc.transact();
+                let server_sv = txn.state_vector();
+                let diff = txn.encode_state_as_update_v1(&client_sv);
+                let sync = encoded(&ServerFrame::Sync {
+                    generation,
+                    role,
+                    state_vector: server_sv.encode_v1(),
+                    diff,
+                });
+                (server_sv, sync)
+            })
+            .await
+            {
+                Ok(pair) => pair,
+                Err(_) => {
+                    let _ = reply.send(JoinReply::Refused(Close::plain(CLOSE_TRY_AGAIN_LATER)));
+                    return;
+                }
+            }
+        } else {
+            let (server_sv, diff) = {
+                let txn = doc.transact();
+                (
+                    txn.state_vector(),
+                    txn.encode_state_as_update_v1(&state_vector),
+                )
+            };
+            let sync = encoded(&ServerFrame::Sync {
+                generation: self.generation,
+                role: access.role,
+                state_vector: server_sv.encode_v1(),
+                diff,
+            });
+            (server_sv, sync)
         };
-        let sync = encoded(&ServerFrame::Sync {
-            generation: self.generation,
-            role: access.role,
-            state_vector: server_sv.encode_v1(),
-            diff,
-        });
         let cap = self.shared.config.outbound_queue_bytes;
         if sync.len() > cap {
             let _ = reply.send(JoinReply::Refused(Close::state_refetch()));
