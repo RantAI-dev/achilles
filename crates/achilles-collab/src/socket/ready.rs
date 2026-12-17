@@ -174,11 +174,8 @@ fn awareness_state(json: &[u8], max_bytes: usize) -> Option<Value> {
     }
 }
 
-/// Runs the ready loop until the socket closes, then tells the room the member has left. Queued
-/// frames are written one at a time, each racing the disconnect, the shutdown and the write
-/// timeout, so a peer that stops reading never delays a close that matters.
-/// Sends the member's `Leave` when the socket ends, however it ends: a task abort or panic
-/// never reaches the end of `serve`, and without this the room would keep the member forever.
+/// Sends the member's `Leave` when the guard drops: a task abort or panic never reaches the end
+/// of `serve`, and without this the room would keep the member forever.
 struct LeaveGuard {
     room: UnboundedSender<RoomMsg>,
     conn: Uuid,
@@ -190,6 +187,9 @@ impl Drop for LeaveGuard {
     }
 }
 
+/// Runs the ready loop until the socket closes. Queued frames are written one at a time, each
+/// racing the disconnect, the shutdown and the write timeout, so a peer that stops reading never
+/// delays a close that matters.
 pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined) {
     let _leave_guard = LeaveGuard {
         room: joined.room.clone(),
