@@ -269,7 +269,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn after_shutdown_begins_no_new_room_opens_but_the_open_one_is_still_found() {
         let mut rooms = Rooms::default();
         let (asset, org) = (Uuid::now_v7(), Uuid::now_v7());
