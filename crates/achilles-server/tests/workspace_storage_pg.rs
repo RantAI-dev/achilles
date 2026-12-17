@@ -234,3 +234,169 @@ async fn a_new_doc_in_an_org_at_its_storage_limit_answers_409_with_the_standard_
     drop(server);
     db.finish().await;
 }
+
+/// `POST /v1/workspace/assets/{id}/duplicate` with an empty body, as the signed-in owner.
+fn duplicate_asset(port: u16, cookie: &str, asset_id: &str) -> Reply {
+    send(
+        port,
+        &format!(
+            "POST /v1/workspace/assets/{asset_id}/duplicate HTTP/1.1\r\nHost: localhost\r\n\
+             Origin: {WEB_ORIGIN}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\n\
+             Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    )
+    .expect("the server answers the duplicate")
+}
+
+/// The org's owner user id, for the `uploaded_by` of a blob row seeded by plain SQL.
+async fn owner_user_id(pool: &PgPool, org: Uuid) -> Uuid {
+    sqlx::query_scalar("SELECT user_id FROM org_members WHERE org_id = $1 LIMIT 1")
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Writes an already-expired upload reservation of `size` bytes (its blob row included) and adds
+/// `size` to the org's `reserved_bytes`, as the quota guard would have.
+async fn seed_expired_reservation(pool: &PgPool, org: Uuid, size: i64) {
+    let blob = Uuid::now_v7();
+    let user = owner_user_id(pool, org).await;
+    sqlx::query(
+        "INSERT INTO blobs \
+         (id, org_id, sha256, size, content_type, filename, uploaded_by, status, \
+          storage_key, detected_type, uploaded_at, expires_at) \
+         VALUES ($1, $2, $3, $4, 'application/octet-stream', 'expired.bin', $5, 'ready', $6, \
+          NULL, now(), now() + interval '1 hour')",
+    )
+    .bind(blob)
+    .bind(org)
+    .bind(vec![7_u8; 32])
+    .bind(size)
+    .bind(user)
+    .bind(format!("blobs/{org}/{blob}"))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_upload_reservations (org_id, blob_id, size_bytes, expires_at) \
+         VALUES ($1, $2, $3, now() - interval '1 hour')",
+    )
+    .bind(org)
+    .bind(blob)
+    .bind(size)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_org_storage (org_id, reserved_bytes) VALUES ($1, $2) \
+         ON CONFLICT (org_id) DO UPDATE \
+         SET reserved_bytes = workspace_org_storage.reserved_bytes + EXCLUDED.reserved_bytes",
+    )
+    .bind(org)
+    .bind(size)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn reservation_count(pool: &PgPool, org: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM workspace_upload_reservations WHERE org_id = $1")
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The bytes an expired reservation holds in these tests: slack under the limit that only the
+/// prune frees, wide enough for any contributor bytes a created doc carries.
+const EXPIRED_BYTES: i64 = 100_000;
+
+#[tokio::test]
+async fn a_new_doc_succeeds_after_pruning_an_expired_reservation_at_the_limit() {
+    let db = pg::TestDb::new().await;
+    let (org, cookie) = owner_session(&db.pool).await;
+    // At the limit only because of the expired reservation: the first attempt is refused, the
+    // prune frees 100_000 bytes, and the retry creates the doc (Behaviour 9).
+    set_active_bytes(&db.pool, org, LIMIT_BYTES - EXPIRED_BYTES).await;
+    seed_expired_reservation(&db.pool, org, EXPIRED_BYTES).await;
+    let server = start_server(db.db_name());
+
+    let created = create_asset(
+        server.port,
+        &cookie,
+        r#"{"kind":"doc","title":"After the prune"}"#,
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    assert_eq!(
+        reservation_count(&db.pool, org).await,
+        0,
+        "the expired reservation is gone"
+    );
+
+    drop(server);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn duplicating_a_doc_succeeds_after_pruning_an_expired_reservation_at_the_limit() {
+    let db = pg::TestDb::new().await;
+    let (org, cookie) = owner_session(&db.pool).await;
+    let server = start_server(db.db_name());
+    let source = create_asset(
+        server.port,
+        &cookie,
+        r#"{"kind":"doc","title":"Source doc"}"#,
+    );
+    assert_eq!(source.status, 201, "{}", source.body);
+    let source_id = source.body["id"].as_str().expect("the new asset id");
+
+    set_active_bytes(&db.pool, org, LIMIT_BYTES - EXPIRED_BYTES).await;
+    seed_expired_reservation(&db.pool, org, EXPIRED_BYTES).await;
+    let duplicated = duplicate_asset(server.port, &cookie, source_id);
+    assert_eq!(duplicated.status, 201, "{}", duplicated.body);
+    assert_eq!(
+        reservation_count(&db.pool, org).await,
+        0,
+        "the expired reservation is gone"
+    );
+
+    drop(server);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn duplicating_a_doc_at_the_limit_answers_409_workspace_storage_limit_reached() {
+    let db = pg::TestDb::new().await;
+    let (org, cookie) = owner_session(&db.pool).await;
+    let server = start_server(db.db_name());
+    let source = create_asset(
+        server.port,
+        &cookie,
+        r#"{"kind":"doc","title":"Source doc"}"#,
+    );
+    assert_eq!(source.status, 201, "{}", source.body);
+    let source_id = source.body["id"].as_str().expect("the new asset id");
+
+    // Truly at the limit: nothing expired for a prune to free.
+    set_active_bytes(&db.pool, org, LIMIT_BYTES).await;
+    let duplicated = duplicate_asset(server.port, &cookie, source_id);
+    assert_eq!(duplicated.status, 409, "{}", duplicated.body);
+    assert_eq!(
+        duplicated.body["error"]["code"],
+        "workspace_storage_limit_reached"
+    );
+    assert!(
+        duplicated.body["error"]["message"].is_string(),
+        "{}",
+        duplicated.body
+    );
+    assert!(
+        duplicated.body["error"].get("requestId").is_some(),
+        "{}",
+        duplicated.body
+    );
+
+    drop(server);
+    db.finish().await;
+}
