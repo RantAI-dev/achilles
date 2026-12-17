@@ -230,10 +230,11 @@ impl Grammar<'_> {
                 // An inline leaf embedded in the text, as editors write hardBreak and
                 // mention: the codec reads these as inline nodes, so the grammar does.
                 WireContent::Type(WireTypeRef::XmlElement(name))
-                    if schema
-                        .nodes
-                        .get(name)
-                        .is_some_and(|spec| spec.is_inline && spec.is_leaf) =>
+                    if element_name_ok(schema, name)
+                        && schema
+                            .nodes
+                            .get(name)
+                            .is_some_and(|spec| spec.is_inline && spec.is_leaf) =>
                 {
                     Ok(())
                 }
