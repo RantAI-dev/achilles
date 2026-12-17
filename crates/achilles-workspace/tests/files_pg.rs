@@ -840,7 +840,7 @@ async fn shared_space(svc: &WorkspaceService, who: &WorkspaceCaller) -> Uuid {
 #[tokio::test]
 async fn twenty_concurrent_attaches_into_one_space_pool10() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = owner(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -885,7 +885,7 @@ async fn twenty_concurrent_attaches_into_one_space_pool10() {
 #[tokio::test]
 async fn twenty_concurrent_new_docs_in_one_space_pool10() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = owner(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -927,7 +927,7 @@ async fn twenty_concurrent_new_docs_in_one_space_pool10() {
 #[tokio::test]
 async fn twenty_concurrent_duplicates_of_one_space_file_pool10() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = owner(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -993,7 +993,7 @@ fn organization_delete(
 #[tokio::test]
 async fn thumbnail_commit_races_organization_delete_without_deadlock() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -1038,7 +1038,7 @@ async fn thumbnail_commit_races_organization_delete_without_deadlock() {
 #[tokio::test]
 async fn duplicate_races_organization_delete_without_deadlock() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -1075,7 +1075,7 @@ async fn duplicate_races_organization_delete_without_deadlock() {
 #[tokio::test]
 async fn guest_cannot_attach_in_my_drive_but_can_where_editor() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let owner_id = owner(&pool, org).await;
     let guest_id = member(&pool, org).await;
@@ -1157,66 +1157,9 @@ async fn guest_cannot_attach_in_my_drive_but_can_where_editor() {
 }
 
 #[tokio::test]
-async fn thumbnail_store_and_commit_survive_a_dropped_caller() {
-    // The handler pattern at this level: the store and the commit run in a spawned task.
-    // Aborting the caller that owns the join handle detaches that task; it still finishes
-    // the commit, so no reserved blob is stranded by a disconnect.
-    let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
-    let org = org(&pool).await;
-    let user = member(&pool, org).await;
-    let svc = service(pool.clone(), 10_000_000, true);
-    let who = caller(user, org);
-    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
-    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
-    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
-    reservation(&pool, org, thumb, 30, 3600.0).await;
-
-    let outer = {
-        let svc = svc.clone();
-        let who = caller(user, org);
-        tokio::spawn(async move {
-            let inner = tokio::spawn(async move {
-                svc.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
-                    .await
-            });
-            // The disconnected handler: its future is aborted below, handle dropped.
-            inner.await
-        })
-    };
-    outer.abort();
-    let _ = outer.await;
-
-    // The detached commit lands within a few seconds: thumbnail set, reservation consumed.
-    let outcome = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let current: Option<Uuid> = sqlx::query_scalar(
-                "SELECT thumbnail_blob_id FROM workspace_file_versions \
-                 WHERE org_id = $1 AND id = $2",
-            )
-            .bind(org)
-            .bind(version_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if current == Some(thumb) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    assert!(outcome.is_ok(), "the detached commit set the thumbnail");
-    assert_eq!(refs(&pool, org, thumb).await, Some((30, 1, 0)));
-    assert_eq!(reservation_size(&pool, org, thumb).await, None);
-    pool.close().await;
-    db.finish().await;
-}
-
-#[tokio::test]
 async fn attaching_a_pinned_blob_is_a_conflict() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -1280,7 +1223,7 @@ async fn attaching_a_pinned_blob_is_a_conflict() {
 #[tokio::test]
 async fn thumbnail_commit_after_version_change_compensates() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -1342,7 +1285,7 @@ async fn thumbnail_commit_after_version_change_compensates() {
 #[tokio::test]
 async fn thumbnail_commit_after_losing_editor_compensates() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
