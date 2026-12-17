@@ -323,10 +323,11 @@ impl Room {
                     }
                     None => Flow::Continue,
                 },
-                // A round whose task ends without answering (it panicked) still completes:
-                // its members count as unavailable and the next round can start.
+                // A round whose task has ended is applied from the channel when it answered
+                // (its answers can be queued while the recv above was pending); a round that
+                // ended without answering (it panicked) counts as unavailable instead.
                 () = round_finished(&mut self.check_handle), if self.check_handle.is_some() => {
-                    self.on_round_lost().await;
+                    self.on_round_ended().await;
                     Flow::Continue
                 }
                 message = rx.recv() => match message {
