@@ -49,6 +49,7 @@ pub struct FakeStore {
     state: Mutex<State>,
     load_gate: watch::Sender<bool>,
     checkpoint_gate: watch::Sender<bool>,
+    append_delay: Mutex<std::time::Duration>,
 }
 
 impl FakeStore {
@@ -63,6 +64,7 @@ impl FakeStore {
             }),
             load_gate: watch::channel(true).0,
             checkpoint_gate: watch::channel(true).0,
+            append_delay: Mutex::new(std::time::Duration::ZERO),
         }
     }
 
@@ -131,6 +133,14 @@ impl FakeStore {
     /// Moves the head to `generation`, so the room's generation is stale.
     pub fn set_generation(&self, generation: i64) {
         self.lock().generation = generation;
+    }
+
+    /// Every plain commit waits `delay` before storing. Zero (the default) never waits.
+    pub fn set_append_delay(&self, delay: std::time::Duration) {
+        *self
+            .append_delay
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = delay;
     }
 
     /// The next append takes this fault.
@@ -211,6 +221,13 @@ impl RoomStore for FakeStore {
                 Some(AppendFault::CommitThenFail(error)) => Some(error),
                 None => None,
             };
+            let delay = *self
+                .append_delay
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             let mut state = self.lock();
             if expected_generation != state.generation {
                 return Err(CrdtError::StaleGeneration {

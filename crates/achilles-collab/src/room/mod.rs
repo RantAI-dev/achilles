@@ -253,12 +253,10 @@ impl Room {
         loop {
             let flush_due = self.members.flush_due;
             let grace_due = self.grace_due;
+            // Biased with the timers first: while messages keep arriving, a due flush, grace or
+            // revalidation must still be served before the next message is read.
             let flow = tokio::select! {
                 biased;
-                message = rx.recv() => match message {
-                    Some(message) => self.handle(message).await,
-                    None => Flow::End(End::idle()),
-                },
                 () = wait_until(flush_due), if flush_due.is_some() => {
                     self.flush_awareness();
                     Flow::Continue
@@ -268,6 +266,10 @@ impl Room {
                     self.start_revalidation().await;
                     Flow::Continue
                 }
+                message = rx.recv() => match message {
+                    Some(message) => self.handle(message).await,
+                    None => Flow::End(End::idle()),
+                },
             };
             if let Flow::End(end) = flow {
                 return end;
