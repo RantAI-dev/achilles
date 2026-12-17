@@ -65,6 +65,9 @@ expect "a skipped contract part fails it, through the contract job" 1 success '[
 expect "a planned deploy part is checked on deploy-wasm-repo, not web" 0 success '["repo","deploy"]' \
   web=skipped deploy-wasm-repo=success
 expect "a failed deploy part fails it" 1 success '["repo","deploy"]' deploy-wasm-repo=failure
+# repo runs on deploy-wasm-repo. A mapping to a job name that does not exist would pass this, because
+# no skipped job is then selected.
+expect "repo is checked on deploy-wasm-repo, so a skipped one fails it" 1 success '["repo"]' deploy-wasm-repo=skipped
 
 echo "ci_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]

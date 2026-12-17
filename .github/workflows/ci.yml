@@ -33,9 +33,7 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       rust: ${{ steps.plan.outputs.rust }}
       contract: ${{ steps.plan.outputs.contract }}
-      deploy: ${{ steps.plan.outputs.deploy }}
       wasm: ${{ steps.plan.outputs.wasm }}
-      repo: ${{ steps.plan.outputs.repo }}
     steps:
       # A manual run on another branch would turn this check green on that branch's head without the
       # pull request guards below or the lane.
@@ -108,9 +106,7 @@ jobs:
             echo "web=$(has web)"
             echo "rust=$(has rust)"
             echo "contract=$(has contract)"
-            echo "deploy=$(has deploy)"
             echo "wasm=$(has wasm)"
-            echo "repo=$(has repo)"
           } >> "$GITHUB_OUTPUT"
 
   # Each part runs in its own job, with only the setup it needs, and calls scripts/check.sh --part.
