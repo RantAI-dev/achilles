@@ -1,60 +1,96 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { LinkToProjectDialog } from '../../../components/overlays/LinkToProjectDialog';
 import { MoveToSpaceDialog } from '../../../components/overlays/MoveToSpaceDialog';
-import { SpaceSettingsDialog } from '../../../components/overlays/SpaceSettingsDialog';
-import type { WorkspaceAsset, WorkspaceSpace } from '../../../types/achilles';
+import type { WorkspaceAsset, WorkspaceAssetType } from '../../../types/achilles';
+import { ASSET_META } from '../../../components/ui/AssetBadge';
+import type { AssetActionTarget, LinkAssetTarget } from './driveTypes';
+import { RenameAssetDialog } from './RenameAssetDialog';
+import { useAssetProjectLinks } from './projectLinks';
+
+/** The editor shape the project dialog takes, from the least of a file its row carries. */
+function toLinkableAsset(target: LinkAssetTarget, projectIds: string[]): WorkspaceAsset {
+  const type: WorkspaceAssetType =
+    target.kind in ASSET_META ? (target.kind as WorkspaceAssetType) : 'doc';
+  return {
+    id: target.id,
+    title: target.title,
+    type,
+    folder: '',
+    driveSection: 'my-drive',
+    spaceId: target.spaceId ?? undefined,
+    ownerId: target.ownerId,
+    updatedAt: '',
+    starred: false,
+    linkAccess: 'private',
+    disableDownload: false,
+    guests: [],
+    description: '',
+    projectIds,
+  };
+}
 
 interface MoveAndLinkDialogsProps {
-  movingAsset: WorkspaceAsset | null;
-  linkingAsset: WorkspaceAsset | null;
+  movingAsset: AssetActionTarget | null;
+  linkingAsset: LinkAssetTarget | null;
   onMoveClose: () => void;
   onLinkClose: () => void;
 }
 
-/** The two asset dialogs, shared by the Drive browser and the open-asset view. */
+/** The move and link dialogs, shared by the Drive browser and the open-asset view. */
 export const MoveAndLinkDialogs: React.FC<MoveAndLinkDialogsProps> = ({
   movingAsset,
   linkingAsset,
   onMoveClose,
   onLinkClose,
-}) => (
-  <>
-    <MoveToSpaceDialog
-      asset={movingAsset}
-      open={Boolean(movingAsset)}
-      onOpenChange={(open) => {
-        if (!open) onMoveClose();
-      }}
-    />
+}) => {
+  const projectIdsFor = useAssetProjectLinks();
+  const linkable = useMemo(
+    () =>
+      linkingAsset
+        ? toLinkableAsset(linkingAsset, projectIdsFor(linkingAsset.id))
+        : null,
+    [linkingAsset, projectIdsFor]
+  );
 
-    <LinkToProjectDialog
-      asset={linkingAsset}
-      open={Boolean(linkingAsset)}
-      onOpenChange={(open) => {
-        if (!open) onLinkClose();
-      }}
-    />
-  </>
-);
+  return (
+    <>
+      <MoveToSpaceDialog
+        asset={movingAsset}
+        open={Boolean(movingAsset)}
+        onOpenChange={(open) => {
+          if (!open) onMoveClose();
+        }}
+      />
+
+      <LinkToProjectDialog
+        asset={linkable}
+        open={Boolean(linkable)}
+        onOpenChange={(open) => {
+          if (!open) onLinkClose();
+        }}
+      />
+    </>
+  );
+};
 
 interface DriveDialogsProps extends MoveAndLinkDialogsProps {
-  activeSpace: WorkspaceSpace | null;
-  spaceSettingsOpen: boolean;
-  onSpaceSettingsOpenChange: (open: boolean) => void;
+  renamingAsset: { id: string; title: string } | null;
+  onRenameClose: () => void;
 }
 
-/** Dialogs the Drive browser owns: space settings, move to space, and link to project. */
+/** Dialogs the Drive browser owns: move to space, link to project, and rename. */
 export const DriveDialogs: React.FC<DriveDialogsProps> = ({
-  activeSpace,
-  spaceSettingsOpen,
-  onSpaceSettingsOpenChange,
+  renamingAsset,
+  onRenameClose,
   ...assetDialogs
 }) => (
   <>
-    <SpaceSettingsDialog
-      space={activeSpace}
-      open={spaceSettingsOpen && Boolean(activeSpace)}
-      onOpenChange={onSpaceSettingsOpenChange}
+    <RenameAssetDialog
+      asset={renamingAsset}
+      open={Boolean(renamingAsset)}
+      onOpenChange={(open) => {
+        if (!open) onRenameClose();
+      }}
     />
 
     <MoveAndLinkDialogs {...assetDialogs} />

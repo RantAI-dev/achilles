@@ -11,9 +11,10 @@ export type OpenedFile = EditorAsset & { remote: boolean };
 const OWNER_RIGHTS = { canEdit: true, canComment: true, canShare: false, canMove: true };
 
 /**
- * The file one id names, read from the server with its prototype content and rights. The New menu
- * still creates files in the Drive state of this session, so a file with such an id is read from
- * there, for its owner only, and the server is not asked.
+ * The file one id names, read from the server with its prototype content and rights. The Base template
+ * dialog, Home, the command palette and BaseView's intake form still create files in the Drive state of
+ * this session, so a file with such an id is read from there, for its owner only, and the server is not
+ * asked.
  */
 export function useEditorAsset(assetId: string | null | undefined) {
   const { currentUser, assets, spaces } = useAchilles();

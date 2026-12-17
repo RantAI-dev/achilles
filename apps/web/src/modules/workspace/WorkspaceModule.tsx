@@ -1,8 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
-import type { TaskProject } from '../../types/achilles';
-import { canEditInSpace, canManageSpace } from '../../lib/permissions';
-import { useStarAsset, useUnstarAsset } from '../../api/queries/useWorkspaceAssets';
+import type { TaskProject, WorkspaceAssetType } from '../../types/achilles';
+import { useAccess } from '../../api/AccessProvider';
+import { formatMutationError, formatUserFacingError } from '../../api/errors';
+import type { AssetListQuery } from '../../api/clients/workspace';
+import {
+  useCreateAsset,
+  useDuplicateAsset,
+  useStarAsset,
+  useUnstarAsset,
+  useWorkspaceAssets,
+} from '../../api/queries/useWorkspaceAssets';
+import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
+import { Button } from '../../components/ui/button';
 import { BaseView } from './views/BaseView';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
 import { AssetHeader } from './drive/AssetHeader';
@@ -12,68 +23,91 @@ import { DriveFileGrid } from './drive/DriveFileGrid';
 import { DriveFileList } from './drive/DriveFileList';
 import { DriveTitleBar } from './drive/DriveTitleBar';
 import { DriveToolbar } from './drive/DriveToolbar';
-import type { DriveAssetActions } from './drive/driveTypes';
+import {
+  SHARE_OPENED_FILE,
+  SORT_DEFAULT_DIR,
+  type AssetActionTarget,
+  type DriveAssetActions,
+  type DriveSortDir,
+  type DriveSortKey,
+  type DriveTypeFilter,
+  type LinkAssetTarget,
+} from './drive/driveTypes';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useEditorAsset } from './drive/useEditorAsset';
+import { useAssetProjectLinks } from './drive/projectLinks';
 
-// Sharing moves to the API in a later task, so no opened file offers Share yet. This is the one switch:
-// set it to true to bring Share back in the opened header and in BaseView, where the file's rights allow it.
-const SHARE_OPENED_FILE = false;
+/** The titles the New menu creates each kind with, as the Drive has always named them. */
+const NEW_TITLES: Record<Exclude<WorkspaceAssetType, 'base'>, string> = {
+  doc: 'Untitled Document',
+  sheet: 'Untitled Spreadsheet',
+  slide: 'Untitled Presentation',
+  form: 'Untitled Form',
+};
+
+/** The rows of skeleton shown while the first page loads. */
+const SKELETON_ROWS = [0, 1, 2, 3, 4];
 
 export const WorkspaceModule: React.FC = () => {
   const {
     currentUser,
-    assets,
     baseRecords,
-    spaces,
     teams,
     projects,
+    users,
     activeProjectScope,
     setActiveProjectScope,
     activeAssetId,
     setActiveAssetId,
-    workspaceTypeFilter,
-    setWorkspaceTypeFilter,
     driveSection,
+    setDriveSection,
     selectedSpaceId,
-    toggleStarAsset,
+    setSelectedSpaceId,
     setShareModalAssetId,
-    createWorkspaceAsset,
     openBaseTemplateModal,
-    getUserById,
+    toggleStarAsset,
+    showToast,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const [layout, setLayout] = useState<'grid' | 'list'>('list');
   const [searchQuery, setSearchQuery] = useState('');
-  const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
-  const [movingAssetId, setMovingAssetId] = useState<string | null>(null);
-  const [linkingAssetId, setLinkingAssetId] = useState<string | null>(null);
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [typeFilter, setTypeFilter] = useState<DriveTypeFilter>('all');
+  const [sortKey, setSortKey] = useState<DriveSortKey>('updatedAt');
+  const [sortDir, setSortDir] = useState<DriveSortDir>('desc');
+  const [movingAsset, setMovingAsset] = useState<AssetActionTarget | null>(null);
+  const [linkingAsset, setLinkingAsset] = useState<LinkAssetTarget | null>(null);
+  const [renamingAsset, setRenamingAsset] = useState<{ id: string; title: string } | null>(null);
 
-  // The opened file comes from the server; the Drive list still reads the context.
-  const { query: openedQuery, opened, loading: openedLoading } = useEditorAsset(activeAssetId);
-  const starAsset = useStarAsset();
-  const unstarAsset = useUnstarAsset();
+  // The search box reaches the server 250 ms after the reader stops typing; trimmed, and an
+  // empty box sends no q at all.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(searchQuery.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  const movingAsset = movingAssetId ? assets.find((a) => a.id === movingAssetId) ?? null : null;
-  const linkingAsset = linkingAssetId ? assets.find((a) => a.id === linkingAssetId) ?? null : null;
-
-  const { projectMap, scopedProject, filteredAssets } = useDriveFilters({
+  const showProjects = canAccess('tasks');
+  const scopeActive = showProjects && activeProjectScope ? activeProjectScope : null;
+  const projectIdsFor = useAssetProjectLinks();
+  const { projectMap, scopedProject } = useDriveFilters({
     currentUser,
-    assets,
-    spaces,
     teams,
     projects,
-    activeProjectScope,
-    selectedSpaceId,
-    driveSection,
-    workspaceTypeFilter,
-    searchQuery,
+    activeProjectScope: scopeActive,
   });
 
+  const spacesQuery = useWorkspaceSpaces();
   const activeSpace = useMemo(
-    () => (selectedSpaceId ? spaces.find((s) => s.id === selectedSpaceId) ?? null : null),
-    [spaces, selectedSpaceId]
+    () =>
+      selectedSpaceId
+        ? spacesQuery.data?.find((s) => s.id === selectedSpaceId) ?? null
+        : null,
+    [spacesQuery.data, selectedSpaceId]
+  );
+  const spaceUnavailable = Boolean(
+    selectedSpaceId && spacesQuery.isSuccess && activeSpace === null
   );
 
   const activeSpaceTeam = useMemo(
@@ -81,23 +115,142 @@ export const WorkspaceModule: React.FC = () => {
     [teams, activeSpace]
   );
 
-  const canManageActiveSpace = useMemo(
-    () => (activeSpace ? canManageSpace(currentUser, activeSpace, teams) : false),
-    [activeSpace, currentUser, teams]
-  );
+  const canEditActiveSpace = spaceUnavailable
+    ? false
+    : activeSpace
+      ? activeSpace.access.canCreateAssets
+      : true;
 
-  const canEditActiveSpace = useMemo(
-    () => (activeSpace ? canEditInSpace(currentUser, activeSpace, teams) : true),
-    [activeSpace, currentUser, teams]
-  );
+  const kind = typeFilter === 'all' ? undefined : [typeFilter];
+  const q = debouncedQ === '' ? undefined : debouncedQ;
+  const sortParam = sortDir === 'desc' ? `-${sortKey}` : sortKey;
+
+  // Recent (the context's `all`) has no server view; every other section names one.
+  const listQueryParam: AssetListQuery | null = selectedSpaceId
+    ? { view: 'space', spaceId: selectedSpaceId, q, kind, sort: sortParam }
+    : driveSection === 'my-drive'
+      ? { view: 'my_drive', q, kind, sort: sortParam }
+      : driveSection === 'shared-with-me'
+        ? { view: 'shared_with_me', q, kind, sort: sortParam }
+        : driveSection === 'starred'
+          ? { view: 'starred', q, kind, sort: sortParam }
+          : null;
+  const isRecent = listQueryParam === null;
+
+  const listQuery = useWorkspaceAssets(listQueryParam ?? { view: 'my_drive' }, {
+    enabled: !isRecent && !spaceUnavailable,
+  });
+  const recentQuery = useRecentWorkspaceAssets({ q, kind }, { enabled: isRecent });
+
+  // A project scope filters the loaded rows here, so keep loading pages until the filter is
+  // complete; the scope is ignored entirely where projects may not be shown.
+  const isFetchingNextPage = listQuery.isFetchingNextPage;
+  const hasNextPage = listQuery.hasNextPage ?? false;
+  const pageCount = listQuery.data?.pages.length ?? 0;
+  useEffect(() => {
+    if (scopeActive && !isRecent && hasNextPage && !isFetchingNextPage) {
+      void listQuery.fetchNextPage();
+    }
+  }, [scopeActive, isRecent, hasNextPage, isFetchingNextPage, pageCount]);
+
+  const rawRows = isRecent
+    ? recentQuery.assets
+    : (listQuery.data?.pages.flatMap((page) => page.data) ?? []);
+  const rows = scopeActive
+    ? rawRows.filter((a) => projectIdsFor(a.id).includes(scopeActive))
+    : rawRows;
+
+  const isPending = isRecent ? recentQuery.isPending : listQuery.isPending;
+  const loadError = isRecent ? recentQuery.error : listQuery.error;
+  const hasPartialError = isRecent && recentQuery.hasPartialError;
+  const showLoading = isPending || (Boolean(scopeActive) && !isRecent && hasNextPage);
+
+  const retryLoad = () => {
+    if (isRecent) {
+      recentQuery.refetch();
+    } else if (listQuery.isFetchNextPageError) {
+      void listQuery.fetchNextPage();
+    } else {
+      void listQuery.refetch();
+    }
+  };
+
+  const usersById = useMemo(() => {
+    const map = new Map(users.map((u) => [u.id, u]));
+    return map;
+  }, [users]);
+
+  // The opened file comes from the server; the Drive list reads the same hooks.
+  const { query: openedQuery, opened, loading: openedLoading } = useEditorAsset(activeAssetId);
+  const starAsset = useStarAsset();
+  const unstarAsset = useUnstarAsset();
+  const duplicateAsset = useDuplicateAsset();
+  const createAsset = useCreateAsset();
+
+  const failToast = (title: string, err: unknown) =>
+    showToast(title, formatMutationError(err), 'info');
 
   const assetActions: DriveAssetActions = {
     open: setActiveAssetId,
-    toggleStar: toggleStarAsset,
+    toggleStar: (asset) => {
+      void (asset.isStarred ? unstarAsset : starAsset)
+        .mutateAsync(asset.id)
+        .catch((err) => failToast('Could not update star', err));
+    },
     share: setShareModalAssetId,
-    linkToProject: setLinkingAssetId,
-    moveToSpace: setMovingAssetId,
+    linkToProject: setLinkingAsset,
+    moveToSpace: setMovingAsset,
+    rename: setRenamingAsset,
+    duplicate: (asset) => {
+      void duplicateAsset
+        .mutateAsync({ assetId: asset.id, body: {} })
+        .catch((err) => failToast('Could not duplicate file', err));
+    },
   };
+
+  const handleSortKeyChange = (key: DriveSortKey) => {
+    setSortKey(key);
+    setSortDir(SORT_DEFAULT_DIR[key]);
+  };
+
+  const handleHeaderSort = (key: DriveSortKey) => {
+    if (key === sortKey) {
+      setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
+    } else {
+      handleSortKeyChange(key);
+    }
+  };
+
+  // Document, Spreadsheet, Presentation and Form are created on the server and opened by the id
+  // it returns. Base keeps the template dialog for now (see DriveNewMenu).
+  const handleCreateAsset = (type: WorkspaceAssetType) => {
+    if (type === 'base') return;
+    void createAsset
+      .mutateAsync({
+        kind: type,
+        title: NEW_TITLES[type],
+        spaceId: selectedSpaceId ?? null,
+      })
+      .then((created) => setActiveAssetId(created.id))
+      .catch((err) => failToast('Could not create file', err));
+  };
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setTypeFilter('all');
+  };
+
+  const hasFilters = Boolean(debouncedQ) || typeFilter !== 'all';
+
+  const fallbackLocation = selectedSpaceId
+    ? (activeSpace?.name ?? 'Space')
+    : driveSection === 'my-drive'
+      ? 'My Drive'
+      : driveSection === 'shared-with-me'
+        ? 'Shared with Me'
+        : driveSection === 'starred'
+          ? 'Starred'
+          : 'My Drive';
 
   // Active Asset Interactive Editor/Preview
   if (activeAssetId) {
@@ -117,8 +270,13 @@ export const WorkspaceModule: React.FC = () => {
     // The header and BaseView each keep their own star control, so both use this one toggle. A file the
     // server does not hold is starred in this session only.
     const toggleOpenedStar = () => {
-      if (opened.remote) (activeAsset.starred ? unstarAsset : starAsset).mutate(activeAsset.id);
-      toggleStarAsset(activeAsset.id);
+      if (!opened.remote) {
+        toggleStarAsset(activeAsset.id);
+        return;
+      }
+      void (activeAsset.starred ? unstarAsset : starAsset)
+        .mutateAsync(activeAsset.id)
+        .catch((err) => failToast('Could not update star', err));
     };
     const canShareActiveAsset = SHARE_OPENED_FILE && rights.canShare;
 
@@ -136,9 +294,11 @@ export const WorkspaceModule: React.FC = () => {
       );
     }
 
-    const activeAssetProjects = (activeAsset.projectIds ?? [])
-      .map((pid) => projectMap.get(pid))
-      .filter((p): p is TaskProject => Boolean(p));
+    const activeAssetProjects = showProjects
+      ? (activeAsset.projectIds ?? [])
+          .map((pid) => projectMap.get(pid))
+          .filter((p): p is TaskProject => Boolean(p))
+      : [];
 
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
@@ -159,8 +319,8 @@ export const WorkspaceModule: React.FC = () => {
         <MoveAndLinkDialogs
           movingAsset={movingAsset}
           linkingAsset={linkingAsset}
-          onMoveClose={() => setMovingAssetId(null)}
-          onLinkClose={() => setLinkingAssetId(null)}
+          onMoveClose={() => setMovingAsset(null)}
+          onLinkClose={() => setLinkingAsset(null)}
         />
       </div>
     );
@@ -168,70 +328,146 @@ export const WorkspaceModule: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      {/* Single-Bar Canonical Header (h-14 flush with ContextSidebar) */}
-      <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-4 shrink-0">
+      {/* Single-Bar Canonical Header (h-14 flush with ContextSidebar); it wraps under the
+          title row below sm so every control stays reachable on a phone. */}
+      <div className="px-6 border-b border-border bg-card flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 sm:h-14 sm:py-0 shrink-0">
         <DriveTitleBar
           driveSection={driveSection}
           activeSpace={activeSpace}
           activeSpaceTeam={activeSpaceTeam}
           canEditActiveSpace={canEditActiveSpace}
-          canManageActiveSpace={canManageActiveSpace}
-          itemCount={filteredAssets.length}
-          onOpenSpaceSettings={() => setSpaceSettingsOpen(true)}
+          itemCount={rows.length}
+          hasMore={!isRecent && hasNextPage}
         />
 
         <DriveToolbar
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
-          workspaceTypeFilter={workspaceTypeFilter}
-          setWorkspaceTypeFilter={setWorkspaceTypeFilter}
+          typeFilter={typeFilter}
+          setTypeFilter={setTypeFilter}
           layout={layout}
           setLayout={setLayout}
           canEditActiveSpace={canEditActiveSpace}
-          onCreateAsset={createWorkspaceAsset}
+          onCreateAsset={handleCreateAsset}
           onOpenBaseTemplate={openBaseTemplateModal}
+          showSort={!isRecent}
+          inSpace={Boolean(selectedSpaceId)}
+          sortKey={sortKey}
+          onSortKeyChange={handleSortKeyChange}
         />
       </div>
 
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
-        {filteredAssets.length === 0 ? (
-          <DriveEmptyState
-            scopedProject={scopedProject}
-            onClearProjectFilter={() => setActiveProjectScope(null)}
-          />
-        ) : layout === 'list' ? (
-          <DriveFileList
-            assets={filteredAssets}
-            currentUser={currentUser}
-            spaces={spaces}
-            teams={teams}
-            projectMap={projectMap}
-            getUserById={getUserById}
-            actions={assetActions}
-          />
+        {spaceUnavailable ? (
+          <div className="py-16 text-center space-y-3">
+            <p className="text-sm text-muted-foreground">This Space is not available</p>
+            <div className="flex items-center justify-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelectedSpaceId(null);
+                  setDriveSection('my-drive');
+                  setActiveAssetId(null);
+                }}
+              >
+                Go to My Drive
+              </Button>
+            </div>
+          </div>
+        ) : showLoading ? (
+          <div className="space-y-2" role="status" aria-label="Loading files">
+            {SKELETON_ROWS.map((row) => (
+              <div
+                key={row}
+                className="h-12 rounded-lg bg-muted/40 animate-pulse motion-reduce:animate-none"
+              />
+            ))}
+          </div>
+        ) : loadError && rows.length === 0 ? (
+          <div className="py-16 text-center space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {formatUserFacingError(loadError, 'Could not load files.')}
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={retryLoad}>
+                Try again
+              </Button>
+            </div>
+          </div>
         ) : (
-          <DriveFileGrid
-            assets={filteredAssets}
-            baseRecords={baseRecords}
-            currentUser={currentUser}
-            spaces={spaces}
-            teams={teams}
-            projectMap={projectMap}
-            getUserById={getUserById}
-            actions={assetActions}
-          />
+          <>
+            {(hasPartialError || (loadError && rows.length > 0)) && (
+              <div className="mb-3 flex items-center gap-2">
+                <p role="alert" className="text-sm text-muted-foreground">
+                  {hasPartialError && rows.length > 0
+                    ? 'Some files could not be loaded.'
+                    : formatUserFacingError(loadError, 'Could not load more files.')}
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={retryLoad}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {rows.length === 0 ? (
+              <DriveEmptyState
+                scopedProject={scopedProject}
+                onClearProjectFilter={() => setActiveProjectScope(null)}
+                hasFilters={hasFilters}
+                onClearFilters={clearFilters}
+              />
+            ) : layout === 'list' ? (
+              <DriveFileList
+                assets={rows}
+                actions={assetActions}
+                showProjects={showProjects}
+                projectMap={projectMap}
+                projectIdsFor={projectIdsFor}
+                usersById={usersById}
+                fallbackLocation={fallbackLocation}
+                sortable={!isRecent}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={handleHeaderSort}
+              />
+            ) : (
+              <DriveFileGrid
+                assets={rows}
+                baseRecords={baseRecords}
+                actions={assetActions}
+                showProjects={showProjects}
+                projectMap={projectMap}
+                projectIdsFor={projectIdsFor}
+                usersById={usersById}
+                fallbackLocation={fallbackLocation}
+              />
+            )}
+            {!isRecent && hasNextPage && (
+              <div className="mt-4 flex justify-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={listQuery.isFetchingNextPage}
+                  onClick={() => void listQuery.fetchNextPage()}
+                >
+                  Show more
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <DriveDialogs
-        activeSpace={activeSpace}
-        spaceSettingsOpen={spaceSettingsOpen}
-        onSpaceSettingsOpenChange={setSpaceSettingsOpen}
         movingAsset={movingAsset}
         linkingAsset={linkingAsset}
-        onMoveClose={() => setMovingAssetId(null)}
-        onLinkClose={() => setLinkingAssetId(null)}
+        renamingAsset={renamingAsset}
+        onMoveClose={() => setMovingAsset(null)}
+        onLinkClose={() => setLinkingAsset(null)}
+        onRenameClose={() => setRenamingAsset(null)}
       />
     </div>
   );

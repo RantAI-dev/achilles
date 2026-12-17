@@ -1,31 +1,47 @@
 import React from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { ExternalLink, FolderInput, FolderKanban, MoreHorizontal, Share2, Star } from 'lucide-react';
+import {
+  Copy,
+  ExternalLink,
+  FolderInput,
+  FolderKanban,
+  MoreHorizontal,
+  Pencil,
+  Star,
+} from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
-import { canMoveAsset as canMoveAssetPermission, canShareAsset } from '../../../lib/permissions';
-import type { Team, UserProfile, WorkspaceAsset, WorkspaceSpace } from '../../../types/achilles';
-import type { DriveAssetActions } from './driveTypes';
+import type { AssetResponse } from '../../../api/clients/workspace';
+import { SHARE_OPENED_FILE, type DriveAssetActions } from './driveTypes';
 
 interface AssetMoreMenuProps {
-  asset: WorkspaceAsset;
+  asset: AssetResponse;
   compact?: boolean;
-  currentUser: UserProfile;
-  spaces: WorkspaceSpace[];
-  teams: Team[];
+  /** Whether project UI may render (the tasks door); Link to Project follows it. */
+  showProjects: boolean;
   actions: DriveAssetActions;
 }
 
-/** The "More actions" menu on a list row or a grid card. */
+const itemClass =
+  'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent';
+
+/**
+ * The "More actions" menu on a list row or a grid card. What it offers is what the server's
+ * `access` allows for this viewer; Share stays out under `SHARE_OPENED_FILE` until sharing
+ * moves to the API.
+ */
 export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
   asset: a,
   compact = false,
-  currentUser,
-  spaces,
-  teams,
+  showProjects,
   actions,
 }) => {
-  const movable = canMoveAssetPermission(currentUser, a, spaces, teams);
-  const shareable = canShareAsset(currentUser, a, spaces, teams);
+  const target = {
+    id: a.id,
+    title: a.title,
+    kind: a.kind,
+    spaceId: a.space?.id ?? null,
+    ownerId: a.owner.id,
+  };
   return (
     <Menu.Root>
       <Tooltip content="More actions">
@@ -39,46 +55,43 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
       <Menu.Portal>
         <Menu.Positioner sideOffset={4} align="end" className="z-50">
           <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-            <Menu.Item
-              onClick={() => actions.open(a.id)}
-              className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
+            <Menu.Item onClick={() => actions.open(a.id)} className={itemClass}>
               <ExternalLink className="h-4 w-4 text-muted-foreground" />
               <span>Open</span>
             </Menu.Item>
-            {movable && (
-              <Menu.Item
-                onClick={() => actions.linkToProject(a.id)}
-                className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-              >
-                <FolderKanban className="h-4 w-4 text-muted-foreground" />
-                <span>Link to Project...</span>
+            {a.access.canRename && (
+              <Menu.Item onClick={() => actions.rename(a)} className={itemClass}>
+                <Pencil className="h-4 w-4 text-muted-foreground" />
+                <span>Rename</span>
               </Menu.Item>
             )}
-            {movable && (
-              <Menu.Item
-                onClick={() => actions.moveToSpace(a.id)}
-                className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-              >
+            {a.access.canDuplicate && (
+              <Menu.Item onClick={() => actions.duplicate(a)} className={itemClass}>
+                <Copy className="h-4 w-4 text-muted-foreground" />
+                <span>Duplicate</span>
+              </Menu.Item>
+            )}
+            {a.access.canMove && (
+              <Menu.Item onClick={() => actions.moveToSpace(target)} className={itemClass}>
                 <FolderInput className="h-4 w-4 text-muted-foreground" />
                 <span>Move to Space...</span>
               </Menu.Item>
             )}
-            {shareable && (
-              <Menu.Item
-                onClick={() => actions.share(a.id)}
-                className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-              >
-                <Share2 className="h-4 w-4 text-muted-foreground" />
+            {showProjects && a.access.canMove && (
+              <Menu.Item onClick={() => actions.linkToProject(target)} className={itemClass}>
+                <FolderKanban className="h-4 w-4 text-muted-foreground" />
+                <span>Link to Project...</span>
+              </Menu.Item>
+            )}
+            {/* Share returns under SHARE_OPENED_FILE; see driveTypes. */}
+            {SHARE_OPENED_FILE && a.access.canShare && (
+              <Menu.Item onClick={() => actions.share(a.id)} className={itemClass}>
                 <span>Share</span>
               </Menu.Item>
             )}
-            <Menu.Item
-              onClick={() => actions.toggleStar(a.id)}
-              className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
+            <Menu.Item onClick={() => actions.toggleStar(a)} className={itemClass}>
               <Star className="h-4 w-4 text-muted-foreground" />
-              <span>{a.starred ? 'Unstar' : 'Star'}</span>
+              <span>{a.isStarred ? 'Unstar' : 'Star'}</span>
             </Menu.Item>
           </Menu.Popup>
         </Menu.Positioner>

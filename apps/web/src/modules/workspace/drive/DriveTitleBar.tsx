@@ -1,19 +1,19 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import NumberFlow from '@number-flow/react';
-import { Globe, Info, Lock, Settings, Users } from 'lucide-react';
+import { Globe, Info, Lock, Users } from 'lucide-react';
 import { SpaceIcon } from '../../../components/ui/SpaceIcon';
-import { Tooltip } from '../../../components/ui/tooltip';
+import type { SpaceResponse } from '../../../api/clients/workspace';
 import type { DriveSection, Team, WorkspaceSpace } from '../../../types/achilles';
 
 interface DriveTitleBarProps {
   driveSection: DriveSection;
-  activeSpace: WorkspaceSpace | null;
+  activeSpace: SpaceResponse | null;
   activeSpaceTeam: Team | null;
   canEditActiveSpace: boolean;
-  canManageActiveSpace: boolean;
+  /** Rows loaded so far; `hasMore` adds the `+` while further pages exist. */
   itemCount: number;
-  onOpenSpaceSettings: () => void;
+  hasMore: boolean;
 }
 
 /** Left half of the Drive header: the section or space name, its count, and the space badges. */
@@ -22,21 +22,18 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
   activeSpace,
   activeSpaceTeam,
   canEditActiveSpace,
-  canManageActiveSpace,
   itemCount,
-  onOpenSpaceSettings,
+  hasMore,
 }) => {
   const sectionTitle = activeSpace
     ? activeSpace.name
-    : driveSection === 'all'
-      ? 'All Files'
-      : driveSection === 'starred'
-        ? 'Starred'
-        : driveSection === 'my-drive'
-          ? 'My Drive'
-          : driveSection === 'shared-with-me'
-            ? 'Shared with Me'
-            : 'Shared Drives';
+    : driveSection === 'starred'
+      ? 'Starred'
+      : driveSection === 'my-drive'
+        ? 'My Drive'
+        : driveSection === 'shared-with-me'
+          ? 'Shared with Me'
+          : 'Recent';
 
   const SpaceBadgeIcon =
     activeSpace?.visibility === 'company'
@@ -57,7 +54,10 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
     <div className="flex items-center gap-2.5 min-w-0">
       {activeSpace && (
         <div className="h-7 w-7 rounded-md border border-border bg-muted/50 text-foreground flex items-center justify-center shrink-0">
-          <SpaceIcon icon={activeSpace.icon} className="h-3.5 w-3.5 text-muted-foreground" />
+          <SpaceIcon
+            icon={activeSpace.icon as WorkspaceSpace['icon']}
+            className="h-3.5 w-3.5 text-muted-foreground"
+          />
         </div>
       )}
       <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
@@ -65,6 +65,7 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
       </h1>
       <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
         <NumberFlow value={itemCount} />
+        {hasMore && <span>+</span>}
       </span>
       {activeSpace && spaceVisibilityLabel && (
         <>
@@ -114,12 +115,10 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
                         <span>Visible to all organization members</span>
                       ) : activeSpace.visibility === 'team' && activeSpaceTeam ? (
                         <span className="tabular-nums">
-                          Owned by <strong className="font-medium text-foreground">{activeSpaceTeam.name}</strong> (@{activeSpaceTeam.handle}) · {activeSpaceTeam.memberIds.length} members
+                          Owned by <strong className="font-medium text-foreground">{activeSpaceTeam.name}</strong> (@{activeSpaceTeam.handle})
                         </span>
                       ) : (
-                        <span className="tabular-nums">
-                          Restricted · {(activeSpace.memberIds?.length ?? activeSpace.managerIds.length)} authorized members
-                        </span>
+                        <span>Restricted Space</span>
                       )}
                     </div>
                     <div>
@@ -132,18 +131,7 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
               </Popover.Positioner>
             </Popover.Portal>
           </Popover.Root>
-          {canManageActiveSpace && (
-            <Tooltip content="Space settings">
-              <button
-                type="button"
-                onClick={onOpenSpaceSettings}
-                aria-label="Space settings"
-                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted/80 hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
-              >
-                <Settings className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-          )}
+          {/* Space settings moves to the API in the next change; the button is not rendered yet. */}
         </>
       )}
     </div>

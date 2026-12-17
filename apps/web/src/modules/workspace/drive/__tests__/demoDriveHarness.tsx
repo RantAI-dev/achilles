@@ -1,0 +1,98 @@
+// The shared mounting pieces of the API Drive tests: the full shell on the demo door, with
+// every request recorded and, where a test needs it, rewritten (a viewer role, a refused move).
+import type { ReactNode } from 'react';
+import { render, waitFor } from '@testing-library/react';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
+import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
+import { AchillesShell } from '../../../../components/layout/AchillesShell';
+import { TooltipProvider } from '../../../../components/ui/tooltip';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { AchillesProvider } from '../../../../store/AchillesContext';
+
+export const ENGINEERING_SPACE_ID = '00637132-63b1-519f-89a2-5521e22275b6';
+export const PERSONAL_SCRATCHPAD_ID = '15718811-c6cc-56b4-b98e-0a813df1cda0';
+export const Q4_LAUNCH_PROJECT_ID = 'cd2950df-214e-5dc4-9888-99cb2f27d926';
+
+export interface RecordedRequest {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+/** Rewrites one demo answer before the hook sees it. Throwing refuses the request. */
+export type DemoRewrite = (req: TransportRequest, body: unknown) => unknown;
+
+/** The demo store outlives one test, so each test starts from the fixtures. */
+export function resetDemo(): void {
+  demoRuntime!.fetch.reset();
+}
+
+/** The demo door as a runtime handle, recording requests and applying `rewrite` if given. */
+export function driveRuntime(
+  recorded: RecordedRequest[],
+  rewrite?: DemoRewrite
+): RuntimeHandle {
+  const demo = demoRuntime!;
+  const demoTransport = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
+  const transport: Transport = {
+    async request<T>(req: TransportRequest): Promise<T> {
+      recorded.push({ method: req.method, path: req.path, body: req.body });
+      const body = await demoTransport.request<unknown>(req);
+      return (rewrite ? rewrite(req, body) : body) as T;
+    },
+  };
+  return {
+    router: { auth: transport, forFeature: () => transport, external: () => demo.fetch },
+    setActingUser: () => {},
+    resetDemo: () => {},
+  };
+}
+
+interface MountOptions {
+  /** An api-mode door with these capabilities: the branch way to lose the tasks door. */
+  access?: { capabilities: string[]; migrated: string[] };
+  /** A test-only probe rendered inside the providers, beside the shell. */
+  extra?: ReactNode;
+}
+
+/** The Drive on the demo door, at /workspace, optionally behind a restricted AccessProvider. */
+export function mountDrive(runtime?: RuntimeHandle, options: MountOptions = {}) {
+  window.history.replaceState(null, '', '/workspace');
+  const shell = (
+    <AchillesProvider dataSource={seedWorkspaceDataSource}>
+      <TooltipProvider>
+        {options.extra}
+        <AchillesShell />
+      </TooltipProvider>
+    </AchillesProvider>
+  );
+  const placed = options.access ? (
+    <AccessProvider
+      config={{ mode: 'api', hybrid: false }}
+      capabilities={options.access.capabilities}
+      migrated={options.access.migrated}
+    >
+      {shell}
+    </AccessProvider>
+  ) : (
+    shell
+  );
+  return render(
+    runtime ? <RuntimeProvider runtime={runtime}>{placed}</RuntimeProvider> : placed
+  );
+}
+
+/** Waits until a recorded request matches, and hands it back. */
+export async function waitForRequest(
+  recorded: RecordedRequest[],
+  matches: (req: RecordedRequest) => boolean
+): Promise<RecordedRequest> {
+  let found: RecordedRequest | undefined;
+  await waitFor(() => {
+    found = recorded.find(matches);
+    if (!found) throw new Error('request not recorded yet');
+  });
+  return found!;
+}
