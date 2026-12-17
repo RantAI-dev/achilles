@@ -8,13 +8,11 @@ import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useChatQueryClient } from '../../api/queries/chatKeys';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
-import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
 import type { UserProfile } from '../../types/achilles';
-import { buildMemberDisplayProfile, createConversationNameLookup } from './chatHelpers';
+import { createConversationNameLookup } from './chatHelpers';
 import { DaySeparator } from './DaySeparator';
-import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, membersWhoCanSee, resolveIanaTimeZone } from './state/messageGroups';
@@ -221,9 +219,11 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     onClose();
   };
 
-  const rootSender = root
-    ? buildMemberDisplayProfile(root.senderId, membersById.get(root.senderId), usersById)
-    : null;
+  // The root is laid out as a one-message run, so it looks like the same message in the main timeline.
+  const rootRun = useMemo(
+    () => (root ? { senderId: root.senderId, isSelf: root.senderId === currentUser.id, messages: [root] } : null),
+    [root, currentUser.id]
+  );
 
   return (
     <aside
@@ -281,45 +281,33 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             </div>
           ) : (
             <>
-              <div
-                data-thread-root="true"
-                className={`space-y-1.5 rounded-md ${
-                  root && highlightId === root.id ? 'ring-2 ring-primary/60' : ''
-                }`}
-              >
-                {rootSender && (
-                  <div className="flex items-center gap-2">
-                    <UserAvatar user={rootSender.profile} size="xs" showPresence />
-                    <span className="text-xs font-medium text-foreground">
-                      {rootSender.displayName}
-                    </span>
-                  </div>
+              <div data-thread-root="true">
+                {rootRun && (
+                  <MessageRunView
+                    conversationId={conversationId}
+                    conversationKind={conversationKind}
+                    run={rootRun}
+                    members={members}
+                    membersById={membersById}
+                    usersById={usersById}
+                    timeZone={timeZone}
+                    selfUserId={currentUser.id}
+                    isGuest={isGuest}
+                    allowReply={false}
+                    allowPin={!isGuest}
+                    allowBuzz={!isGuest}
+                    highlightedMessageId={highlightId}
+                    nameOf={nameOf}
+                    groupHandleOf={groupHandleOf}
+                    onQuoteReply={onQuoteReply}
+                    onQuotedClick={onJumpToMainQuoted}
+                    onToggleReaction={onToggleReaction}
+                    onTogglePin={onTogglePin}
+                    onBuzz={onBuzz}
+                    getBuzzReceipts={getBuzzReceipts}
+                    onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                  />
                 )}
-                <MessageBubble
-                  conversationId={conversationId}
-                  conversationKind={conversationKind}
-                  message={root}
-                  isSelf={root.senderId === currentUser.id}
-                  position="single"
-                  members={members}
-                  timeZone={timeZone}
-                  showMeta
-                  selfUserId={currentUser.id}
-                  canReply={false}
-                  canPin={!isGuest}
-                  canBuzz={!isGuest}
-                  nameOf={nameOf}
-                  groupHandleOf={groupHandleOf}
-                  onQuoteReply={onQuoteReply}
-                  onQuotedClick={onJumpToMainQuoted}
-                  onToggleReaction={onToggleReaction}
-                  onTogglePin={onTogglePin}
-                  onBuzz={onBuzz}
-                  buzzes={getBuzzReceipts?.(root.id)?.buzzes}
-                  buzzesLoading={getBuzzReceipts?.(root.id)?.loading}
-                  buzzReceiptsOpen={getBuzzReceipts?.(root.id)?.open}
-                  onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-                />
               </div>
 
               <div className="flex items-center gap-2 py-1">
