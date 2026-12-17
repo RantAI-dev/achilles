@@ -70,6 +70,7 @@ Subcommands log to stderr.
 | `ACHILLES_TRUSTED_PROXIES` | server | Comma-separated proxy IPs or CIDRs whose `X-Forwarded-For` may be trusted. Default empty: never trust the header. |
 | `ACHILLES_CORS_ALLOWED_ORIGINS` | server | Origins allowed to call `/v1` with credentials. |
 | `ACHILLES_WS_ALLOWED_ORIGINS` | server | Origins allowed to open the WebSocket at `/v1/ws`. |
+| `ACHILLES_CRDT_MAX_FRAME_BYTES` | server | Largest binary frame of a document socket at `/v1/crdt/{assetId}/ws`, in bytes. Default 1048576. Range 65536 to 16777216. |
 | `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. Set it to `false` for the local trial over plain `http://localhost`, or the browser drops the cookie. |
 | `ACHILLES_S3_ENDPOINT` | server | S3 origin the server calls. Set this with bucket and keys to enable blob storage. |
 | `ACHILLES_S3_PUBLIC_ENDPOINT` | server | S3 origin that presigned URLs use in the browser. Defaults to `ACHILLES_S3_ENDPOINT`. It must be its own origin, never `ACHILLES_WEB_ORIGIN` or any `ACHILLES_CORS_ALLOWED_ORIGINS` entry, because uploaded HTML must not run on the app's origin. |
