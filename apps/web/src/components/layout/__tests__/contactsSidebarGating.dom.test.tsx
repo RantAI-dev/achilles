@@ -11,6 +11,7 @@ import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import type { ContactsTab } from '../../../store/types';
 import { TooltipProvider } from '../../ui/tooltip';
 import { ContextSidebar } from '../ContextSidebar';
+import { directoryRoutes } from '../../../modules/contacts/__tests__/directoryHarness';
 
 const ALL_FEATURES = ['contacts', 'contacts.departments', 'contacts.groups', 'chat', 'agents'];
 
@@ -43,7 +44,7 @@ function mountSidebar(opts: {
   role?: 'owner' | 'guest';
   tab?: ContactsTab;
 }) {
-  const { runtime } = scriptedRuntime({});
+  const { runtime } = scriptedRuntime(directoryRoutes());
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RuntimeProvider runtime={runtime}>
@@ -68,72 +69,60 @@ afterEach(async () => {
   await tick(10);
 });
 
+const item = (name: RegExp) => screen.getByRole('button', { name });
+const active = (name: RegExp) => item(name).getAttribute('aria-current') === 'page';
+
 describe('ContextSidebar contacts section gating', () => {
-  it('hides User Groups, AI Agents and Departments when those capabilities are absent, and highlights Org Chart on hidden tab fallback', () => {
-    mountSidebar({
-      capabilities: ['contacts'],
-      tab: 'groups',
-    });
-
-    const orgButton = screen.getByRole('button', { name: 'Org Chart' });
-    expect(orgButton.className).toContain('bg-brand-soft');
-    expect(screen.getByRole('button', { name: 'Teams' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'External Contacts' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'User Groups' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /AI Agents/ })).toBeNull();
+  it('hides Groups, AI agents and Departments when those capabilities are absent, and marks Everyone on a hidden tab', () => {
+    mountSidebar({ capabilities: ['contacts'], tab: 'groups' });
+    expect(active(/^Everyone/)).toBe(true);
+    expect(screen.getByText('Teams')).toBeTruthy();
+    expect(item(/^External/)).toBeTruthy();
+    expect(screen.queryByText('Groups')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^AI agents/ })).toBeNull();
     expect(screen.queryByText('Departments')).toBeNull();
   });
 
-  it('shows User Groups, AI Agents and Departments when enabled', () => {
-    mountSidebar({
-      capabilities: ALL_FEATURES,
-      tab: 'org',
-    });
-
-    expect(screen.getByRole('button', { name: 'User Groups' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /AI Agents/ })).toBeTruthy();
-    expect(screen.getByText('Departments')).toBeTruthy();
+  // Departments and groups come from the API, so their sections are covered behind the session gate in
+  // modules/contacts/__tests__/ContactsModule.dom.test.tsx.
+  it('shows AI agents when enabled', () => {
+    mountSidebar({ capabilities: ALL_FEATURES, tab: 'org' });
+    expect(item(/^AI agents/)).toBeTruthy();
   });
 
-  it('hides Teams, User Groups, External Contacts and Departments for guests and highlights Collaborators on fallback', () => {
-    mountSidebar({
-      capabilities: ALL_FEATURES,
-      role: 'guest',
-      tab: 'external',
-    });
-
-    const collabButton = screen.getByRole('button', { name: 'Collaborators' });
-    expect(collabButton.className).toContain('bg-brand-soft');
-    expect(screen.getByRole('button', { name: /AI Agents/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Teams' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'User Groups' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'External Contacts' })).toBeNull();
+  it('hides Teams, Groups, External and Departments for guests and marks Collaborators on fallback', () => {
+    mountSidebar({ capabilities: ALL_FEATURES, role: 'guest', tab: 'external' });
+    expect(active(/^Collaborators/)).toBe(true);
+    expect(item(/^AI agents/)).toBeTruthy();
+    expect(screen.queryByText('Teams')).toBeNull();
+    expect(screen.queryByText('Groups')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^External/ })).toBeNull();
     expect(screen.queryByText('Departments')).toBeNull();
   });
-  // These fallbacks were asserted on the TopBar breadcrumb before the shell revamp removed it; the
-  // selected module-menu row is now where the effective tab shows.
+
+  // The selected module-menu row is where the effective tab shows.
   it('falls back hidden guest tabs (teams, external, groups) to Collaborators', () => {
     for (const tab of ['teams', 'external', 'groups'] as const) {
       const view = mountSidebar({ capabilities: ['contacts', 'chat'], role: 'guest', tab });
-      expect(screen.getByRole('button', { name: 'Collaborators' }).className).toContain('bg-brand-soft');
+      expect(active(/^Collaborators/)).toBe(true);
       view.unmount();
     }
   });
 
-  it('falls back groups without contacts.groups and agents without agents to Org Chart', () => {
+  it('falls back groups without contacts.groups and agents without agents to Everyone', () => {
     const groupsHidden = mountSidebar({ capabilities: ['contacts'], tab: 'groups' });
-    expect(screen.getByRole('button', { name: 'Org Chart' }).className).toContain('bg-brand-soft');
+    expect(active(/^Everyone/)).toBe(true);
     groupsHidden.unmount();
 
     const groupsVisible = mountSidebar({ capabilities: ['contacts', 'contacts.groups'], tab: 'groups' });
-    expect(screen.getByRole('button', { name: 'User Groups' }).className).toContain('bg-brand-soft');
+    expect(active(/^Everyone/)).toBe(false);
     groupsVisible.unmount();
 
     const agentsHidden = mountSidebar({ capabilities: ['contacts'], tab: 'agents' });
-    expect(screen.getByRole('button', { name: 'Org Chart' }).className).toContain('bg-brand-soft');
+    expect(active(/^Everyone/)).toBe(true);
     agentsHidden.unmount();
 
     mountSidebar({ capabilities: ['contacts', 'agents'], tab: 'agents' });
-    expect(screen.getByRole('button', { name: /AI Agents/ }).className).toContain('bg-brand-soft');
+    expect(active(/^AI agents/)).toBe(true);
   });
 });
