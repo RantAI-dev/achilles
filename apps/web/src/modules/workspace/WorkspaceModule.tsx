@@ -91,6 +91,17 @@ export const WorkspaceModule: React.FC = () => {
   const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
   // The dialog belongs to one Space; another one, or none, does not open with it.
   useEffect(() => setSpaceSettingsOpen(false), [selectedSpaceId]);
+  // A file's dialog belongs to the person and the screen it was opened on. It closes while rendering:
+  // an effect would first let the dialog ask the server as the next person.
+  const screenKey = `${currentUser.id}/${activeAssetId}`;
+  const [dialogScreen, setDialogScreen] = useState(screenKey);
+  if (dialogScreen !== screenKey) {
+    setDialogScreen(screenKey);
+    setSharingAssetId(null);
+    setMovingAsset(null);
+    setLinkingAsset(null);
+    setRenamingAsset(null);
+  }
 
   // A notification asked for one file: open it here, as the Drive does, then drop the ask.
   const requestedAssetId = useWorkspaceAssetRequest();

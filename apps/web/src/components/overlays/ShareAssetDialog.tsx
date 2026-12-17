@@ -66,8 +66,9 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
   const close = () => onOpenChange(false);
   const retry = () => {
     void assetQuery.refetch();
-    void grantsQuery.refetch();
-    void linksQuery.refetch();
+    // A failed later page is asked for again; a refetch would only read the pages that are here.
+    void (grantsQuery.isFetchNextPageError ? grantsQuery.fetchNextPage() : grantsQuery.refetch());
+    void (linksQuery.isFetchNextPageError ? linksQuery.fetchNextPage() : linksQuery.refetch());
   };
 
   return (
@@ -104,6 +105,10 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
             <p role="status" className="text-sm text-muted-foreground">
               Loading…
             </p>
+          ) : asset.trashedAt ? (
+            <p className="text-sm text-foreground">
+              This file is in the trash, so its sharing cannot be changed.
+            </p>
           ) : (
             <>
               {stale && (
@@ -125,6 +130,7 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
                 key={`people-${asset.id}`}
                 assetId={asset.id}
                 assetTitle={asset.title}
+                inSpace={Boolean(asset.space)}
                 owner={asset.owner}
                 accessRole={asset.access.role}
                 grants={grants}

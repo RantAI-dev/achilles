@@ -49,6 +49,7 @@ export function toEditorAsset(
 ): EditorAsset | null {
   const type = EDITOR_TYPES.find((t) => t === response.kind);
   if (type === undefined) return null;
+  const rights = assetRights(response.access);
   return {
     asset: {
       id: response.id,
@@ -71,7 +72,8 @@ export function toEditorAsset(
       projectIds: content.projectIds,
       sheetCells: content.sheetCells,
     },
-    rights: assetRights(response.access),
+    // The server refuses every sharing change on a file in the trash.
+    rights: { ...rights, canShare: rights.canShare && !response.trashedAt },
     spaceName: response.space?.name ?? null,
     ownerName: response.owner.displayName,
   };

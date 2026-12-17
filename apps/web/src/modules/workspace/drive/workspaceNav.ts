@@ -38,11 +38,7 @@ export function clearWorkspaceAssetRequest(): void {
   emit();
 }
 
-export function resetWorkspaceAssetRequest(): void {
-  clearWorkspaceAssetRequest();
-}
-
-registerStoreReset(resetWorkspaceAssetRequest);
+registerStoreReset(clearWorkspaceAssetRequest);
 
 /** The file an outside caller asked the Workspace module to open, or null. */
 export function useWorkspaceAssetRequest(): string | null {

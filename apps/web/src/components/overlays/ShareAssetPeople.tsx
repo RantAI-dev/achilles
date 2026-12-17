@@ -16,6 +16,7 @@ import { Select } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { UserAvatar } from '../ui/UserAvatar';
 import { InitialsAvatar, RowRequestStatus } from './memberRowParts';
+import { ShareSubjectField, type SubjectSuggestion } from './ShareSubjectField';
 import { spacePeopleCandidates } from './spacePeople';
 import {
   clampShareRole,
@@ -47,6 +48,8 @@ const Mark: React.FC<{ children: string }> = ({ children }) => (
 interface GrantRowProps {
   assetId: string;
   assetTitle: string;
+  /** The file sits in a Space the caller can see. */
+  inSpace: boolean;
   grant: AssetGrantResponse;
   ceiling: ShareRole;
   currentUserId: string;
@@ -63,6 +66,7 @@ interface GrantRowProps {
 const GrantRow: React.FC<GrantRowProps> = ({
   assetId,
   assetTitle,
+  inSpace,
   grant,
   ceiling,
   currentUserId,
@@ -72,6 +76,7 @@ const GrantRow: React.FC<GrantRowProps> = ({
   const updateGrant = useUpdateGrant();
   const removeGrant = useRemoveGrant();
   const [confirmingLeave, setConfirmingLeave] = useState(false);
+  const leaveButton = useRef<HTMLButtonElement>(null);
 
   const name = subjectName(grant);
   const isOwn = grant.subject.type === 'user' && grant.subject.id === currentUserId;
@@ -129,6 +134,7 @@ const GrantRow: React.FC<GrantRowProps> = ({
         )}
         {isOwn ? (
           <Button
+            ref={leaveButton}
             type="button"
             variant="outline"
             size="sm"
@@ -154,7 +160,8 @@ const GrantRow: React.FC<GrantRowProps> = ({
       {isOwn && confirmingLeave && (
         <div className="pl-9 space-y-1.5">
           <p className="text-xs text-foreground">
-            Leave this file? You can open it again only if its Space or a group you are in lets you.
+            Leave this file? You can open it again only if {inSpace ? 'its Space, ' : ''}a group you
+            are in or a share link lets you.
           </p>
           <div className="flex gap-2">
             <Button
@@ -171,7 +178,10 @@ const GrantRow: React.FC<GrantRowProps> = ({
               variant="ghost"
               size="sm"
               disabled={pending}
-              onClick={() => setConfirmingLeave(false)}
+              onClick={() => {
+                setConfirmingLeave(false);
+                leaveButton.current?.focus();
+              }}
             >
               Cancel
             </Button>
@@ -186,6 +196,8 @@ const GrantRow: React.FC<GrantRowProps> = ({
 interface ShareAssetPeopleProps {
   assetId: string;
   assetTitle: string;
+  /** The file sits in a Space the caller can see. */
+  inSpace: boolean;
   owner: { id: string; displayName: string };
   /** The sharer's fixed access role; what may be given comes from its ceiling. */
   accessRole: string;
@@ -202,6 +214,7 @@ interface ShareAssetPeopleProps {
 export const ShareAssetPeople: React.FC<ShareAssetPeopleProps> = ({
   assetId,
   assetTitle,
+  inSpace,
   owner,
   accessRole,
   grants,
@@ -258,6 +271,8 @@ export const ShareAssetPeople: React.FC<ShareAssetPeopleProps> = ({
   const candidates = people.filter(
     (p) =>
       p.id !== owner.id &&
+      // The server refuses a grant to oneself.
+      p.id !== currentUser.id &&
       !grantedPeople.has(p.id) &&
       !grantedEmails.has(p.email.toLowerCase()) &&
       matchesPerson(p)
@@ -303,7 +318,29 @@ export const ShareAssetPeople: React.FC<ShareAssetPeopleProps> = ({
 
   const createError = localError ?? (createGrant.error ? formatMutationError(createGrant.error) : null);
   const ownerProfile = peopleById.get(owner.id);
-  const showSuggestions = !picked && q.length > 0 && (candidates.length > 0 || groups.length > 0);
+  const suggestions: SubjectSuggestion[] =
+    picked || !q
+      ? []
+      : [
+          ...candidates.map((person) => ({
+            key: person.id,
+            label: person.name,
+            detail: person.email,
+            onPick: () => {
+              setPicked({ kind: 'person', email: person.email, label: person.name });
+              setText(person.name);
+            },
+          })),
+          ...groups.map((group) => ({
+            key: group.id,
+            label: group.name,
+            detail: 'Group',
+            onPick: () => {
+              setPicked({ kind: 'group', groupId: group.id, label: group.name });
+              setText(group.name);
+            },
+          })),
+        ];
 
   return (
     <section aria-label="People with access" className="space-y-2">
@@ -331,6 +368,7 @@ export const ShareAssetPeople: React.FC<ShareAssetPeopleProps> = ({
             key={grant.id}
             assetId={assetId}
             assetTitle={assetTitle}
+            inSpace={inSpace}
             grant={grant}
             ceiling={ceiling}
             currentUserId={currentUser.id}
@@ -344,57 +382,15 @@ export const ShareAssetPeople: React.FC<ShareAssetPeopleProps> = ({
         <label htmlFor="share-add-person" className="text-xs font-medium text-foreground block">
           Add people
         </label>
-        <div className="relative">
-          <input
-            id="share-add-person"
-            type="text"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              if (picked && e.target.value !== picked.label) setPicked(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            placeholder="Name, group or email address"
-            className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-          />
-          {showSuggestions && (
-            <div className="absolute z-10 mt-1 w-full max-h-44 overflow-y-auto rounded-lg border border-border bg-popover shadow-lg divide-y divide-border">
-              {candidates.map((person) => (
-                <button
-                  key={person.id}
-                  type="button"
-                  onClick={() => {
-                    setPicked({ kind: 'person', email: person.email, label: person.name });
-                    setText(person.name);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-accent cursor-pointer"
-                >
-                  <span className="text-xs font-medium text-foreground block truncate">{person.name}</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">{person.email}</span>
-                </button>
-              ))}
-              {groups.map((group) => (
-                <button
-                  key={group.id}
-                  type="button"
-                  onClick={() => {
-                    setPicked({ kind: 'group', groupId: group.id, label: group.name });
-                    setText(group.name);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-accent cursor-pointer"
-                >
-                  <span className="text-xs font-medium text-foreground block truncate">{group.name}</span>
-                  <span className="text-[11px] text-muted-foreground block">Group</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <ShareSubjectField
+          text={text}
+          onTextChange={(next) => {
+            setText(next);
+            if (picked && next !== picked.label) setPicked(null);
+          }}
+          suggestions={suggestions}
+          onSubmit={submit}
+        />
         <div className="flex flex-wrap items-center gap-2">
           <Select
             value={effectiveRole}
