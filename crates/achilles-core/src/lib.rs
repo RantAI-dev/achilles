@@ -20,4 +20,5 @@ pub mod team_space;
 #[cfg(test)]
 mod test_support;
 pub mod time;
+pub mod workspace_config;
 pub mod workspace_hooks;

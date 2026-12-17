@@ -13,6 +13,7 @@ pub mod lists;
 pub mod settings;
 pub mod share_links;
 pub mod spaces;
+pub mod storage;
 pub mod team_space;
 pub mod tuples;
 
