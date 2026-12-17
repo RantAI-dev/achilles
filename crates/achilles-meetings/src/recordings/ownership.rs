@@ -37,8 +37,8 @@ pub async fn recording_owned_keys(
 pub(crate) enum KeyClaim {
     /// No blob and no recording owns the key, so its file is an orphan and the drain deletes it.
     Free,
-    /// A blob, or a recording row in a state that uses the file, owns the key. The drain drops
-    /// the entry and keeps the file.
+    /// A blob, or any row that is not `failed`, owns the key. The drain drops the entry and keeps
+    /// the file.
     InUse,
     /// Only a `failed` row younger than 24 hours owns the key. The drain keeps both the entry and
     /// the file, and the batch skips the entry until the row ages out.

@@ -101,8 +101,8 @@ pub(crate) async fn handle_egress_event(
 
     // A start this row gave up on (an ambiguous or refused retry) may still have produced a job
     // that nothing names. Its file under this recording's key is an orphan. The orphan drain deletes
-    // the file once no row owns the key (`recording_owned_keys`), which happens 24 hours after a
-    // failed row ends. `egress_gc` applies the same rule.
+    // the file once no row owns the key, which happens 24 hours after a failed row ends. The drain
+    // and `egress_gc` both apply the rule in `ownership.rs` (`OWNS_STORAGE_KEY`).
     if is_ended_event
         && job.finished_file().is_some()
         && locked.row.storage_key == requested_key
