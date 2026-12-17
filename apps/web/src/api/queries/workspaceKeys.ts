@@ -20,6 +20,9 @@ export const workspaceKeys = {
   asset: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'detail', assetId] as const,
   grants: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'grants', assetId] as const,
   grantList: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'grants', assetId, 'list'] as const,
+  shareLinks: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'share-links', assetId] as const,
+  shareLinkList: (epoch: number, assetId: string) =>
+    ['workspace', epoch, 'assets', 'share-links', assetId, 'list'] as const,
 };
 
 export const workspaceQueryClient = createFallbackQueryClient('workspace');
@@ -56,6 +59,16 @@ export function invalidateAssetReads(queryClient: QueryClient, epoch: number): P
 /** One asset's grant writes refresh its grant list; leaving also refreshes through `invalidateAssetReads`. */
 export function invalidateGrantReads(queryClient: QueryClient, epoch: number, assetId: string): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.grants(epoch, assetId) });
+}
+
+/** One asset's share-link writes refresh its link list. */
+export function invalidateShareLinkReads(queryClient: QueryClient, epoch: number, assetId: string): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: workspaceKeys.shareLinks(epoch, assetId) });
+}
+
+/** Every share-link list of the session: an open names no asset the list keys could key on. */
+export function invalidateAllShareLinkReads(queryClient: QueryClient, epoch: number): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: ['workspace', epoch, 'assets', 'share-links'] });
 }
 
 export function invalidateSettingsReads(queryClient: QueryClient, epoch: number): Promise<void> {
