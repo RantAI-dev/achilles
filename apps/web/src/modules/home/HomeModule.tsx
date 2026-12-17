@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { creatableKinds } from '../workspace/createKinds';
+import { useCreateFile } from '../workspace/useCreateFile';
 import {
   flattenNotificationPages,
   newestLoadedOccurredAt,
@@ -87,7 +88,6 @@ export const HomeModule: React.FC = () => {
     activeProjectScope,
     setActiveProjectScope,
     openWorkspaceAsset,
-    createWorkspaceAsset,
     openBaseTemplateModal,
     approvals,
     decideApproval,
@@ -115,6 +115,7 @@ export const HomeModule: React.FC = () => {
     setHomeSelectedAgentId,
     invokeAgentPrompt,
   } = useAchilles();
+  const { createFile } = useCreateFile();
   const { canAccess } = useAccess();
   const canNotifications = canAccess('notifications');
   const notificationsQuery = useNotificationsList({ enabled: canNotifications });
@@ -488,7 +489,7 @@ export const HomeModule: React.FC = () => {
                 return (
                   <Menu.Item
                     key={type}
-                    onClick={() => createWorkspaceAsset(type)}
+                    onClick={() => void createFile(type)}
                     className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
                   >
                     <meta.Icon className={`h-4 w-4 ${meta.colorClass}`} />

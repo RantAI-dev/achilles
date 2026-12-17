@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../../api/AccessProvider';
 import { useAchilles } from '../../../store/AchillesContext';
+import { useCreateFile } from '../useCreateFile';
 import type {
   BaseAccount,
   BaseMilestone,
@@ -105,10 +106,9 @@ export const BaseView: React.FC<{
     runAiFillOnBase,
     addBaseRecord,
     updateBaseMilestoneStatus,
-    createWorkspaceAsset,
-    showToast,
     getUserById,
   } = useAchilles();
+  const { createFile } = useCreateFile();
   const { canAccess } = useAccess();
 
   const view = activeBaseViewMode;
@@ -427,15 +427,10 @@ export const BaseView: React.FC<{
                       {canAccess('workspace.form') && (
                         <Menu.Item
                           onClick={() => {
-                            createWorkspaceAsset('form', `${asset.title} Intake Form`, {
+                            void createFile('form', {
+                              title: `${asset.title} Intake Form`,
                               backingBaseId: asset.id,
-                              skipToast: true,
                             });
-                            showToast(
-                              `Intake Form generated & linked to ${asset.title}`,
-                              'Submissions write directly into this Base.',
-                              'success'
-                            );
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
                         >
