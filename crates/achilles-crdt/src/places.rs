@@ -171,20 +171,6 @@ impl PlaceIndex {
         if id.clock < run.end { Some(run) } else { None }
     }
 
-    /// The runs overlapping `[start, end)` for one client, in clock order. Runs are
-    /// sorted and disjoint, so the first overlapping run is a binary search away and
-    /// the walk stops at the interval's end instead of scanning the client's whole map.
-    fn overlapping_runs(&self, client: u64, start: u32, end: u32) -> Vec<&PlaceRun> {
-        let Some(runs) = self.runs.get(&client) else {
-            return Vec::new();
-        };
-        let from = runs.partition_point(|run| run.end <= start);
-        let Some(rest) = runs.get(from..) else {
-            return Vec::new();
-        };
-        rest.iter().take_while(|run| run.start < end).collect()
-    }
-
     /// The first clock after this client's stored ranges, 0 for an unseen client.
     pub fn known_clock(&self, client: u64) -> u32 {
         self.runs
@@ -333,14 +319,14 @@ struct Ctx<'a> {
     index: Option<&'a PlaceIndex>,
     wire: &'a WireUpdate,
     client_offsets: Vec<usize>,
-    known: HashMap<u64, u32>,
     parent_live: HashMap<Wid, bool>,
     resolved: Vec<Option<ResolvedBlock>>,
 }
 
 impl<'a> Ctx<'a> {
     fn known_clock(&self, client: u64) -> u32 {
-        self.known.get(&client).copied().unwrap_or(0)
+        // Without an index nothing is known: a build's encoded state starts every client at clock 0.
+        self.index.map_or(0, |index| index.known_clock(client))
     }
 
     fn stored_nominal(&self, id: Wid) -> Option<NominalPlace> {
@@ -518,19 +504,17 @@ impl<'a> Ctx<'a> {
         if let Some(right_origin) = item.right_origin {
             claims.push(self.place_of_id(right_origin)?);
         }
-        // The known part of a resent block seats its new tail wherever the document
-        // already has it, whatever this copy of the block claims.
+        // Only the new tail of a resent block is integrated, right after the last known
+        // clock, so only that clock's stored place must agree with the claims: one lookup
+        // instead of walking every stored run the block covers.
         let known = self.known_clock(block.id.client);
-        if block.id.clock < known {
-            let overlap_end = block.end_clock().min(known);
-            if let Some(index) = self.index {
-                for run in index.overlapping_runs(block.id.client, block.id.clock, overlap_end) {
-                    let at = Wid::new(block.id.client, run.start.max(block.id.clock));
-                    let nominal = index.nominal_at(at).ok_or(HandlerViolation::Structural)?;
-                    let exact = self.exact_of_nominal(&nominal)?;
-                    claims.push((nominal, exact));
-                }
-            }
+        if block.id.clock < known
+            && let Some(index) = self.index
+        {
+            let at = Wid::new(block.id.client, block.end_clock().min(known) - 1);
+            let nominal = index.nominal_at(at).ok_or(HandlerViolation::Structural)?;
+            let exact = self.exact_of_nominal(&nominal)?;
+            claims.push((nominal, exact));
         }
         let Some((first_nominal, exact)) = claims.first().cloned() else {
             return Err(HandlerViolation::Structural);
@@ -609,12 +593,6 @@ fn resolve_inner(
     wire: &WireUpdate,
 ) -> Result<Resolution, HandlerViolation> {
     let txn = doc.transact();
-    let mut known: HashMap<u64, u32> = HashMap::new();
-    if index.is_some() {
-        for (client, clock) in txn.state_vector().iter() {
-            known.insert(client.get(), *clock);
-        }
-    }
     let mut client_offsets = Vec::with_capacity(wire.clients.len());
     let mut flats: Vec<&WireBlock> = Vec::new();
     for entry in &wire.clients {
@@ -627,12 +605,23 @@ fn resolve_inner(
         index,
         wire,
         client_offsets: client_offsets.clone(),
-        known,
         parent_live: HashMap::new(),
         resolved: (0..count).map(|_| None).collect(),
     };
     ctx.precheck()?;
-    let deps_all: Vec<Vec<usize>> = flats.iter().map(|block| ctx.deps_of(block)).collect();
+    // yrs integrates one client's blocks in order, so each block also depends on its
+    // predecessor in the same entry: without that edge two clients waiting on each
+    // other would pass here and fail only as pending at the apply.
+    let mut deps_all: Vec<Vec<usize>> = Vec::with_capacity(count);
+    let mut previous_client: Option<u64> = None;
+    for (flat, block) in flats.iter().enumerate() {
+        let mut deps = ctx.deps_of(block);
+        if previous_client == Some(block.id.client) {
+            deps.push(flat - 1);
+        }
+        previous_client = Some(block.id.client);
+        deps_all.push(deps);
+    }
     // 0 = untouched, 1 = on the stack, 2 = resolved. A neighbour still on the stack is a cycle.
     let mut state = vec![0_u8; count];
     for start in 0..count {
@@ -685,11 +674,7 @@ fn resolve_inner(
     let mut staged = StagedPlaces::default();
     let mut added_roots = Vec::new();
     for (block, resolved) in flats.iter().zip(blocks.iter()) {
-        let known = if index.is_some() {
-            ctx.known.get(&block.id.client).copied().unwrap_or(0)
-        } else {
-            0
-        };
+        let known = index.map_or(0, |index| index.known_clock(block.id.client));
         let new_start = block.id.clock.max(known);
         if block.end_clock() > new_start {
             staged.ranges.push(StagedRange {
