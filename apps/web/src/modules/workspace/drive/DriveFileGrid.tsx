@@ -1,5 +1,5 @@
 import React from 'react';
-import { File, Folder, Star } from 'lucide-react';
+import { File, Folder, Share2, Star } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { demoRuntime } from '../../../api/demoRuntime';
@@ -80,6 +80,18 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                   />
                 </button>
               </Tooltip>
+              {a.access.canShare && (
+                <Tooltip content="Share">
+                  <button
+                    type="button"
+                    onClick={() => actions.share(a.id)}
+                    aria-label={`Share ${a.title}`}
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              )}
               <AssetMoreMenu asset={a} compact showProjects={showProjects} actions={actions} />
             </div>
           </div>

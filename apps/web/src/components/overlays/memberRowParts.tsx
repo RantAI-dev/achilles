@@ -31,7 +31,7 @@ export const RowRequestStatus: React.FC<{ pending: boolean; error: unknown }> = 
     )}
     {error != null && (
       <p role="alert" className="text-xs text-destructive font-medium pl-9">
-        {formatMutationError(error)}
+        {typeof error === 'string' ? error : formatMutationError(error)}
       </p>
     )}
   </>

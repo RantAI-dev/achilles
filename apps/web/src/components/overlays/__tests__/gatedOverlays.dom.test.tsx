@@ -10,7 +10,6 @@ import { AgentDialog } from '../AgentDialog';
 import { BaseTemplateModal } from '../BaseTemplateModal';
 import { CommandPalette } from '../CommandPalette';
 import { CopilotDrawer } from '../CopilotDrawer';
-import { GuestShareModal } from '../GuestShareModal';
 import { ProjectDialog } from '../ProjectDialog';
 import { WatermarkOverlay } from '../WatermarkOverlay';
 
@@ -91,29 +90,23 @@ describe('overlay feature gates', () => {
     expect(screen.getAllByText(/ACHILLES DLP/).length).toBeGreaterThan(0);
   });
 
-  it('hides BaseTemplateModal and GuestShareModal when workspace is hidden', () => {
+  // The share dialog is owned by the Workspace module now and is covered there; the
+  // context's share fields stay in place because this probe was their only other caller.
+  it('hides BaseTemplateModal when workspace is hidden', () => {
     const OpenWorkspaceModals = () => {
-      const { assets, setBaseTemplateModalOpen, setShareModalAssetId } = useAchilles();
+      const { setBaseTemplateModalOpen } = useAchilles();
       useEffect(() => {
         setBaseTemplateModalOpen(true);
-        if (assets[0]) setShareModalAssetId(assets[0].id);
-      }, [assets, setBaseTemplateModalOpen, setShareModalAssetId]);
-      return (
-        <>
-          <BaseTemplateModal />
-          <GuestShareModal />
-        </>
-      );
+      }, [setBaseTemplateModalOpen]);
+      return <BaseTemplateModal />;
     };
 
     const hiddenView = mountWithAccess(['tasks'], <OpenWorkspaceModals />);
     expect(screen.queryByText('Create Base')).toBeNull();
-    expect(screen.queryByText(/Guest Sharing/)).toBeNull();
     hiddenView.unmount();
 
     mountWithAccess(['workspace', 'workspace.base'], <OpenWorkspaceModals />);
     expect(screen.getByText('Create Base')).toBeTruthy();
-    expect(screen.getByText(/Guest Sharing/)).toBeTruthy();
   });
 
   it('hides ProjectDialog when tasks is hidden', () => {
