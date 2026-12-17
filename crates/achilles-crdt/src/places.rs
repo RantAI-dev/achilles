@@ -30,12 +30,9 @@ pub const MAX_PARENT_SUB_KEY_BYTES: usize = 1_024;
 /// once per update, so equal names compare by pointer instead of copying 300 KB per item.
 #[derive(Debug, Clone, Eq)]
 pub enum NominalPlace {
+    // A handler with map roots must carry the map key here too, not only the root name.
     Root(Arc<str>),
-    Child {
-        parent: Wid,
-        keyed: bool,
-        key: Option<Arc<str>>,
-    },
+    Child { parent: Wid, key: Option<Arc<str>> },
     Collected,
 }
 
@@ -45,11 +42,7 @@ pub type ExactPlace = NominalPlace;
 
 impl NominalPlace {
     fn child(parent: Wid, key: Option<Arc<str>>) -> Self {
-        Self::Child {
-            parent,
-            keyed: key.is_some(),
-            key,
-        }
+        Self::Child { parent, key }
     }
 }
 
@@ -64,17 +57,14 @@ impl PartialEq for NominalPlace {
             (
                 Self::Child {
                     parent: left_parent,
-                    keyed: left_keyed,
                     key: left_key,
                 },
                 Self::Child {
                     parent: right_parent,
-                    keyed: right_keyed,
                     key: right_key,
                 },
             ) => {
                 left_parent == right_parent
-                    && left_keyed == right_keyed
                     && match (left_key, right_key) {
                         (None, None) => true,
                         (Some(left), Some(right)) => arc_eq(left, right),
