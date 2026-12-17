@@ -346,6 +346,26 @@ describe('opening a share link', () => {
     });
     expect(await screen.findByText('This share link was revoked.')).toBeTruthy();
     expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
+  });
+
+  it('7: a link that now gives less ends too, also while another module is on screen', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('editor');
+    const fake = fakeWsTransport();
+    mountShareLink(JORDAN_ID, token, [], undefined, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getAllByRole('button', { name: 'Home' })[0]!);
+    await waitFor(() => expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0));
+    act(() => {
+      fake.emit({
+        type: 'event',
+        event: { id: 'e-lowered', type: 'share_link.revoked', data: { shareLinkId: linkId, assetId, reason: 'role_lowered' } },
+      });
+    });
+    await userEvent.click(screen.getAllByRole('button', { name: 'Workspace' })[0]!);
+    expect(await screen.findByText('This share link was changed. Open it again to see the file.')).toBeTruthy();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
   });
 
   it('8: a link-opened file offers no Move, Share or star to a member without a grant', async () => {

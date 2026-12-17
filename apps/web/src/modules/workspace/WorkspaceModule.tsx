@@ -45,7 +45,7 @@ import {
   useWorkspaceAssetRequest,
 } from './drive/workspaceNav';
 import { useAssetProjectLinks } from './drive/projectLinks';
-import { clearRevokedShareLinkNotice, useRevokedShareLinkNotice } from './shareLinkOpened';
+import { useShareLinkEnd } from './shareLinkOpened';
 
 /** The titles the New menu creates each kind with, as the Drive has always named them. */
 const NEW_TITLES: Record<Exclude<WorkspaceAssetType, 'base'>, string> = {
@@ -221,7 +221,7 @@ export const WorkspaceModule: React.FC = () => {
 
   // The opened file comes from the server; the Drive list reads the same hooks.
   const { query: openedQuery, opened, loading: openedLoading, linkUnsupported } = useEditorAsset(activeAssetId);
-  const revokedNotice = useRevokedShareLinkNotice();
+  const shareLinkEnd = useShareLinkEnd(activeAssetId);
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
@@ -308,6 +308,7 @@ export const WorkspaceModule: React.FC = () => {
         <div className="h-full flex flex-col bg-background overflow-hidden">
           <OpenedAssetStatus
             loading={openedLoading}
+            linkEnd={shareLinkEnd}
             error={openedQuery.error}
             unsupported={openedQuery.data?.kind === 'file' || linkUnsupported}
             onBack={() => setActiveAssetId(null)}
@@ -409,20 +410,6 @@ export const WorkspaceModule: React.FC = () => {
           onLinkClose={() => setLinkingAsset(null)}
         />
         {shareDialog}
-      </div>
-    );
-  }
-
-  // A revoked share link closed the file it opened; say so instead of the Drive list.
-  if (revokedNotice) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
-        <p role="alert" className="text-sm font-medium text-foreground">
-          This share link was revoked.
-        </p>
-        <Button type="button" variant="outline" size="md" onClick={clearRevokedShareLinkNotice}>
-          Go to Workspace
-        </Button>
       </div>
     );
   }

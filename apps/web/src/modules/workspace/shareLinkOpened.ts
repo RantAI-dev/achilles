@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { AssetResponse } from '../../api/clients/workspace';
 import { useRuntime } from '../../api/RuntimeProvider';
 import { asRecord } from '../../lib/frameRecord';
@@ -18,18 +18,19 @@ export interface OpenedShareLink {
   userId: string;
 }
 
-/** What the Workspace module shows after a revocation closed the file it opened. */
-export interface RevokedShareLinkNotice {
+/** Why a file a link opened is open no longer; the open view of that file shows `message`. */
+interface EndedShareLink {
   assetId: string;
-  title: string;
+  message: string;
 }
 
 interface ShareLinkSessionState {
   opened: OpenedShareLink | null;
-  revokedNotice: RevokedShareLinkNotice | null;
+  ended: EndedShareLink | null;
 }
 
-let state: ShareLinkSessionState = { opened: null, revokedNotice: null };
+const NOTHING: ShareLinkSessionState = { opened: null, ended: null };
+let state = NOTHING;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -45,35 +46,14 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function getOpenedShareLink(): OpenedShareLink | null {
-  return state.opened;
-}
-
 export function setOpenedShareLink(opened: OpenedShareLink): void {
-  state = { opened, revokedNotice: null };
-  emit();
-}
-
-export function clearOpenedShareLink(): void {
-  if (state.opened === null) return;
-  state = { ...state, opened: null };
-  emit();
-}
-
-export function setRevokedShareLinkNotice(notice: RevokedShareLinkNotice): void {
-  state = { ...state, revokedNotice: notice };
-  emit();
-}
-
-export function clearRevokedShareLinkNotice(): void {
-  if (state.revokedNotice === null) return;
-  state = { ...state, revokedNotice: null };
+  state = { opened, ended: null };
   emit();
 }
 
 export function resetShareLinkSession(): void {
-  if (state.opened === null && state.revokedNotice === null) return;
-  state = { opened: null, revokedNotice: null };
+  if (state === NOTHING) return;
+  state = NOTHING;
   emit();
 }
 
@@ -85,38 +65,37 @@ export function useOpenedShareLink(epoch: number, userId: string): OpenedShareLi
   return opened && opened.epoch === epoch && opened.userId === userId ? opened : null;
 }
 
-/** The revoked-link notice of this session, or null. */
-export function useRevokedShareLinkNotice(): RevokedShareLinkNotice | null {
-  return useSyncExternalStore(subscribe, () => state.revokedNotice, () => state.revokedNotice);
+/** Why this file, opened by a link earlier in the session, is open no longer, or null. */
+export function useShareLinkEnd(assetId: string | null): string | null {
+  const ended = useSyncExternalStore(subscribe, () => state.ended, () => state.ended);
+  return ended && ended.assetId === assetId ? ended.message : null;
 }
 
-/** One `share_link.revoked` frame's payload: the link and asset it names, never a token. */
-export interface ShareLinkRevokedFrame {
-  shareLinkId: string;
-  assetId: string;
-}
-
-/** Parses an incoming socket frame into a share-link revocation, or null if unrelated. */
-export function parseShareLinkRevokedFrame(frame: unknown): ShareLinkRevokedFrame | null {
+/**
+ * The server sends `share_link.revoked` for a revoke and also when the link now gives less (a lower
+ * role, an earlier end). The token is not kept, so the new access cannot be asked for: in each case
+ * what the link gave ends here, and the person opens the link again.
+ */
+function endShareLink(frame: unknown): void {
   const obj = asRecord(frame);
-  if (!obj || obj.type !== 'event') return null;
-  const event = asRecord(obj.event);
-  if (!event || event.type !== 'share_link.revoked') return null;
-  const data = asRecord(event.data);
-  if (!data || typeof data.shareLinkId !== 'string' || typeof data.assetId !== 'string') return null;
-  return { shareLinkId: data.shareLinkId, assetId: data.assetId };
+  const event = obj?.type === 'event' ? asRecord(obj.event) : null;
+  const data = event?.type === 'share_link.revoked' ? asRecord(event.data) : null;
+  if (!data || !state.opened || data.shareLinkId !== state.opened.linkId) return;
+  state = {
+    opened: null,
+    ended: {
+      assetId: state.opened.assetId,
+      message:
+        data.reason === 'revoked'
+          ? 'This share link was revoked.'
+          : 'This share link was changed. Open it again to see the file.',
+    },
+  };
+  emit();
 }
 
-/** Calls `onRevoked` for every share-link revocation frame the client's socket delivers. */
-export function useShareLinkRevokedFrames(onRevoked: (frame: ShareLinkRevokedFrame) => void): void {
+/** Follows the link's end for as long as the shell is there, whichever module is on screen. */
+export function useShareLinkEnds(): void {
   const ws = useRuntime().ws;
-  const latest = useRef(onRevoked);
-  latest.current = onRevoked;
-  useEffect(() => {
-    if (!ws) return;
-    return ws.onFrame((frame) => {
-      const parsed = parseShareLinkRevokedFrame(frame);
-      if (parsed) latest.current(parsed);
-    });
-  }, [ws]);
+  useEffect(() => ws?.onFrame(endShareLink), [ws]);
 }
