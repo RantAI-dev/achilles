@@ -960,3 +960,114 @@ async fn twenty_concurrent_duplicates_of_one_space_file_pool10() {
     pool.close().await;
     db.finish().await;
 }
+
+/// Holds the organization row `FOR UPDATE` in a transaction until `go` arrives, then deletes
+/// the organization. Returns the task and a sender for `go`.
+fn organization_delete(
+    pool: PgPool,
+    org: Uuid,
+) -> (
+    tokio::task::JoinHandle<Result<(), sqlx::Error>>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+) {
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        let _ = started_tx.send(());
+        let _ = go_rx.await;
+        sqlx::query("DELETE FROM organizations WHERE id = $1")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
+    });
+    (handle, go_tx, started_rx)
+}
+
+#[tokio::test]
+async fn thumbnail_commit_races_organization_delete_without_deadlock() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+
+    let (delete, go, started) = organization_delete(pool.clone(), org);
+    let _ = started.await;
+    let commit = {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        tokio::spawn(async move {
+            svc.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+                .await
+        })
+    };
+    // Let the commit reach its first lock (the organization row, with the fix in place).
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = go.send(());
+    let deleted = tokio::time::timeout(Duration::from_secs(15), join(delete))
+        .await
+        .expect("organization delete finished");
+    assert!(
+        deleted.is_ok(),
+        "the delete itself must not deadlock: {deleted:?}"
+    );
+    let committed = tokio::time::timeout(Duration::from_secs(15), join(commit))
+        .await
+        .expect("thumbnail commit finished");
+    assert!(
+        matches!(committed, Err(WorkspaceError::NotFound)),
+        "the asset is gone with its organization, no deadlock: {committed:?}"
+    );
+    let _ = version_id;
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn duplicate_races_organization_delete_without_deadlock() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, _) = image_asset(&pool, &svc, org, user).await;
+
+    let (delete, go, started) = organization_delete(pool.clone(), org);
+    let _ = started.await;
+    let duplicate = {
+        let svc = svc.clone();
+        let who = caller(user, org);
+        tokio::spawn(async move { svc.duplicate_asset(&who, asset_id, None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = go.send(());
+    let deleted = tokio::time::timeout(Duration::from_secs(15), join(delete))
+        .await
+        .expect("organization delete finished");
+    assert!(
+        deleted.is_ok(),
+        "the delete itself must not deadlock: {deleted:?}"
+    );
+    let duplicated = tokio::time::timeout(Duration::from_secs(15), join(duplicate))
+        .await
+        .expect("duplicate finished");
+    assert!(
+        matches!(duplicated, Err(WorkspaceError::NotFound)),
+        "the asset is gone with its organization, no deadlock: {duplicated:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}

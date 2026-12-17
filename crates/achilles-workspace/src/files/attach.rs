@@ -16,7 +16,9 @@ use crate::assets::{NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::hooks::AssetCreateSource;
-use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
+use crate::storage::{
+    apply_ref_delta, lock_org_storage, lock_organization_share, take_reservation, used_bytes,
+};
 
 impl WorkspaceService {
     /// Attaches `blob_id` as a new file asset owned by `caller`, in My Drive or in a Space
@@ -52,6 +54,9 @@ impl WorkspaceService {
         // view, until the acquire timeout failed it.
         let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // The organization row first, before the Space or asset row create_asset locks: an
+        // organization delete takes it before cascading to those rows.
+        lock_organization_share(&mut tx, caller.org_id).await?;
         let copy = create_asset(
             &mut tx,
             &ctx,

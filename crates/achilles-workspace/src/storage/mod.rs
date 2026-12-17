@@ -40,7 +40,10 @@ mod retry;
 
 pub use asset_guard::QuotaAssetCreateGuard;
 pub use blob_guard::{PgBlobQuotaGuard, PgUploadReservationReleaser};
-pub use ledger::{OrgStorage, apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
+pub use ledger::{
+    OrgStorage, apply_ref_delta, lock_org_storage, lock_organization_share, take_reservation,
+    used_bytes,
+};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
 pub use reconcile::{
     LedgerCorrection, ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_INTERVAL,
