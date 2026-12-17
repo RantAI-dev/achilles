@@ -6,12 +6,13 @@ import { DirectoryStore } from './directoryStore';
 import { DemoEventBus } from './eventBus';
 import externalFixture from './fixtures/external.json';
 import orgFixture from './fixtures/org.json';
-import teamsFixture from './fixtures/teams.json';
 import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
 import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
 import { runScheduledJobs } from './scheduledJobs';
+import { seedTeams } from './teamSeed';
+import { WorkspaceStore } from './workspaceStore';
 import { randomUuid } from '../lib/randomUuid';
 
 export type OrgRole = components['schemas']['OrgRole'];
@@ -175,6 +176,7 @@ export class DemoStore {
   readonly calendar = new CalendarStore();
   readonly meetings = new MeetingsStore();
   readonly calls = new CallsStore();
+  readonly workspace = new WorkspaceStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -248,31 +250,8 @@ export class DemoStore {
       });
     }
 
-    for (const t of teamsFixture) {
-      this.teams.set(t.id, {
-        id: t.id,
-        orgId: orgFixture.id,
-        handle: t.handle,
-        name: t.name,
-        description: t.description,
-        leadId: t.leadId,
-        autoSpace: false,
-        defaultSpaceId: t.defaultSpaceId ?? null,
-        createdAt: now,
-        updatedAt: now,
-      });
-      const seen = new Set<string>([t.leadId]);
-      const roster = [t.leadId, ...t.memberIds.filter((id) => (seen.has(id) ? false : (seen.add(id), true)))];
-      for (const userId of roster) {
-        this.teamMembers.push({
-          id: randomUuid(),
-          orgId: orgFixture.id,
-          teamId: t.id,
-          userId,
-          addedAt: now,
-        });
-      }
-    }
+    seedTeams(this, now);
+    this.workspace.reset(this);
 
     for (const extOrg of externalFixture.organizations) {
       this.orgs.set(extOrg.id, { id: extOrg.id, name: extOrg.name });
