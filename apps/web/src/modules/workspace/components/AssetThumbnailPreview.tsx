@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lock } from 'lucide-react';
 import { ASSET_META } from '../../../components/ui/AssetBadge';
+import { evaluateCell } from '../evaluateCell';
 import type { BaseRecord, BaseStage, WorkspaceAsset } from '../../../types/achilles';
 
 interface AssetThumbnailPreviewProps {
@@ -55,7 +56,7 @@ function sheetPreviewRows(cells: Record<string, string> | undefined): string[][]
   const cols = [...new Set(rows.flatMap((row) => [...byRow.get(row)!.keys()]))]
     .sort((a, b) => a.length - b.length || a.localeCompare(b))
     .slice(0, 4);
-  return rows.slice(0, 4).map((row) => cols.map((col) => byRow.get(row)!.get(col) ?? ''));
+  return rows.slice(0, 4).map((row) => cols.map((col) => evaluateCell(`${col}${row}`, cells)));
 }
 
 export const AssetThumbnailPreview: React.FC<AssetThumbnailPreviewProps> = ({
@@ -123,26 +124,16 @@ export const AssetThumbnailPreview: React.FC<AssetThumbnailPreviewProps> = ({
   }
 
   if (asset.type === 'slide') {
-    const roadmapCount = asset.embeddedBaseId
-      ? baseRecords.filter((r) => r.tableId === asset.embeddedBaseId).length
-      : 0;
-    if (!description && !asset.embeddedBaseId) return <KindFallback asset={asset} />;
+    if (!description) return <KindFallback asset={asset} />;
     return (
       <div className={CARD_CLASS}>
         <div className="p-3 space-y-1.5">
           <p className="text-[10.5px] font-bold tracking-[-0.02em] text-foreground leading-tight truncate">
             {asset.title}
           </p>
-          {description && (
-            <p className="text-[8.5px] leading-[1.45] text-muted-foreground line-clamp-3">
-              {description}
-            </p>
-          )}
-          {asset.embeddedBaseId && (
-            <p className="pt-0.5 text-[8px] font-medium text-muted-foreground tabular-nums">
-              {roadmapCount} roadmap items
-            </p>
-          )}
+          <p className="text-[8.5px] leading-[1.45] text-muted-foreground line-clamp-3">
+            {description}
+          </p>
         </div>
         <div className={FADE_CLASS} />
       </div>
@@ -150,26 +141,16 @@ export const AssetThumbnailPreview: React.FC<AssetThumbnailPreviewProps> = ({
   }
 
   if (asset.type === 'form') {
-    const responseCount = asset.backingBaseId
-      ? baseRecords.filter((r) => r.tableId === asset.backingBaseId).length
-      : 0;
-    if (!description && !asset.backingBaseId) return <KindFallback asset={asset} />;
+    if (!description) return <KindFallback asset={asset} />;
     return (
       <div
         className={`${CARD_CLASS} border-t-2 border-t-rose-500/80`}
       >
         <div className="p-3 space-y-1.5">
           <p className="text-[9.5px] font-semibold text-foreground/90 truncate">{asset.title}</p>
-          {description && (
-            <p className="text-[8.5px] leading-[1.45] text-muted-foreground line-clamp-3">
-              {description}
-            </p>
-          )}
-          {asset.backingBaseId && (
-            <p className="pt-0.5 text-[8px] font-medium text-muted-foreground tabular-nums">
-              {responseCount} responses
-            </p>
-          )}
+          <p className="text-[8.5px] leading-[1.45] text-muted-foreground line-clamp-3">
+            {description}
+          </p>
         </div>
         <div className={FADE_CLASS} />
       </div>

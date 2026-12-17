@@ -27,6 +27,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { useAccess } from '../../../api/AccessProvider';
 import { useAchilles } from '../../../store/AchillesContext';
 import type {
   BaseAccount,
@@ -107,6 +108,7 @@ export const BaseView: React.FC<{
     showToast,
     getUserById,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const view = activeBaseViewMode;
   const setView = setActiveBaseViewMode;
@@ -421,23 +423,25 @@ export const BaseView: React.FC<{
                           </span>
                         )}
                       </Menu.Item>
-                      <Menu.Item
-                        onClick={() => {
-                          createWorkspaceAsset('form', `${asset.title} Intake Form`, {
-                            backingBaseId: asset.id,
-                            skipToast: true,
-                          });
-                          showToast(
-                            `Intake Form generated & linked to ${asset.title}`,
-                            'Submissions write directly into this Base.',
-                            'success'
-                          );
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
-                      >
-                        <ClipboardList className="h-3.5 w-3.5 text-primary" />
-                        <span>Generate Linked Form</span>
-                      </Menu.Item>
+                      {canAccess('workspace.form') && (
+                        <Menu.Item
+                          onClick={() => {
+                            createWorkspaceAsset('form', `${asset.title} Intake Form`, {
+                              backingBaseId: asset.id,
+                              skipToast: true,
+                            });
+                            showToast(
+                              `Intake Form generated & linked to ${asset.title}`,
+                              'Submissions write directly into this Base.',
+                              'success'
+                            );
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
+                        >
+                          <ClipboardList className="h-3.5 w-3.5 text-primary" />
+                          <span>Generate Linked Form</span>
+                        </Menu.Item>
+                      )}
                       <Menu.Separator className="my-1 h-px bg-border" />
                     </>
                   )}
@@ -714,7 +718,7 @@ export const BaseView: React.FC<{
                     </h2>
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Multi-table PostgreSQL schema with live Foreign Key joins, Rollup aggregations, and AI Fields.
+                    The tables of this Base and how their fields link.
                   </p>
                 </div>
                 <Button size="sm" onClick={() => setView('apps')}>

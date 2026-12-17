@@ -15,7 +15,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
   const closePresenterBtnRef = useRef<HTMLButtonElement | null>(null);
   const [notes, setNotes] = useState<string[]>([
     'Highlight our top Q4 goals: ship the unified team workspace, simplify customer onboarding, and keep cross-team handoffs clear.',
-    'Point out that this KPI bar chart summarizes Q4 priorities across Product, Design, and Operations.',
+    'Point out that this bar chart summarizes Q4 priorities across Product, Design, and Operations.',
     'Walk the team through our phased rollout milestones from kickoff to customer launch.',
   ]);
 
@@ -24,9 +24,6 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
     : undefined;
   const canViewRoadmapBase = Boolean(
     embeddedBaseAsset && canViewAsset(currentUser, embeddedBaseAsset, spaces, teams)
-  );
-  const linkedSheet = assets.find(
-    (a) => a.type === 'sheet' && canViewAsset(currentUser, a, spaces, teams)
   );
   const roadmap =
     embeddedBaseAsset && canViewRoadmapBase
@@ -120,34 +117,14 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
             {slides[0].title}
           </h2>
           <p className="text-sm text-muted-foreground max-w-xl">{slides[0].subtitle}</p>
-          <div className="grid grid-cols-3 gap-3 pt-2 max-w-xl">
-            <div className="rounded-lg border border-border bg-muted/35 p-3.5">
+          {canViewRoadmapBase && (
+            <div className="inline-block rounded-lg border border-border bg-muted/35 p-3.5">
               <p className="text-xl font-bold text-primary font-mono tabular-nums">
-                <NumberFlow value={94} />%
+                <NumberFlow value={roadmap.length} /> Items
               </p>
-              <p className="text-xs text-muted-foreground mt-0.5">Customer CSAT Target</p>
+              <p className="text-xs text-muted-foreground mt-0.5">{embeddedBaseAsset?.title}</p>
             </div>
-            <div className="rounded-lg border border-border bg-muted/35 p-3.5">
-              <p className="text-xl font-bold text-primary font-mono tabular-nums">
-                <NumberFlow value={4} /> Teams
-              </p>
-              <p className="text-xs text-muted-foreground mt-0.5">Aligned on Q4 Goals</p>
-            </div>
-            <div className="rounded-lg border border-border bg-muted/35 p-3.5">
-              <p className="text-xl font-bold text-primary font-mono tabular-nums">
-                {canViewRoadmapBase ? (
-                  <>
-                    <NumberFlow value={roadmap.length} /> Items
-                  </>
-                ) : (
-                  'Q4 Rollout'
-                )}
-              </p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {canViewRoadmapBase ? 'Active Roadmap Track' : 'Shared Release Track'}
-              </p>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -168,7 +145,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
           </div>
 
           {canViewRoadmapBase ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
               <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2.5">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Roadmap Stage Distribution (Base)
@@ -198,31 +175,6 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
                   </div>
                 ))}
               </div>
-
-              <div className="rounded-lg border border-border bg-muted/35 p-4 flex flex-col justify-between">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {linkedSheet ? `${linkedSheet.title} Snapshot` : 'Budget Snapshot'}
-                </p>
-                <div className="space-y-2 my-2">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">Planned Budget</span>
-                    <span className="font-mono font-semibold text-foreground/85 tabular-nums">$19,000</span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">Actual Spent</span>
-                    <span className="font-mono font-semibold text-primary tabular-nums">$13,950</span>
-                  </div>
-                  <div className="pt-2 border-t border-border flex justify-between text-sm font-bold">
-                    <span className="text-foreground">Remaining Buffer</span>
-                    <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                      $5,050 (26.6%)
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Source: {linkedSheet?.title ?? 'Workspace Sheet'}
-                </p>
-              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -231,7 +183,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
                   Shared Delivery Focus
                 </p>
                 <p className="text-sm text-foreground/90 leading-relaxed">
-                  Phased onboarding, partner enablement, and shared customer readiness reviews are tracking on schedule for Q4.
+                  Phased onboarding, partner enablement, and shared customer readiness reviews.
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2">

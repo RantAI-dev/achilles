@@ -64,6 +64,8 @@ describe('file kinds without an editor', () => {
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => item.textContent?.trim())).toEqual(['Document']);
+    // One group only, so nothing to separate.
+    expect(screen.getByRole('menu').querySelectorAll('.border-t')).toHaveLength(0);
   });
 
   it('Home, the palette and the Base dialog gate their create entries by kind', async () => {
@@ -142,6 +144,22 @@ describe('file kinds without an editor', () => {
     expect(screen.queryAllByRole('button', { name: /^(Un)?star Base$/ })).toHaveLength(0);
   });
 
+  it('the header and the card name the owner and the place the server sends, for someone else\'s file too', async () => {
+    const outsider: DemoRewrite = (req, body) =>
+      req.method === 'GET' && req.path === `/v1/workspace/assets/${LAUNCH_PLAN_ID}`
+        ? {
+            ...(body as AssetResponse),
+            space: null,
+            owner: { ...(body as AssetResponse).owner, id: 'someone-else', displayName: 'Dana Outside' },
+          }
+        : body;
+    mountDrive(driveRuntime([], outsider), { access: WORKSPACE_ONLY });
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByText('Dana Outside')).toBeTruthy();
+    expect(screen.getByText(/^Shared with Me · Last changed/)).toBeTruthy();
+    expect(screen.getByText(/^Shared with Me · Updated/)).toBeTruthy();
+  });
+
   it('an editor on the prototype while the Drive is on the server carries one quiet note, and the demo door carries none', async () => {
     const hybrid = mountDrive(driveRuntime([]), {
       access: { ...WORKSPACE_ONLY, hybrid: true },
@@ -193,10 +211,14 @@ describe('file kinds without an editor', () => {
     expect(screen.queryAllByText(/3 editors online/)).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: /Suggestion Mode/ })).toHaveLength(0);
     expect(screen.queryAllByText(/Tracked Suggestion/)).toHaveLength(0);
+    // Nobody commented, so the rail says none.
+    expect(screen.getByText('Comments (0)')).toBeTruthy();
 
     act(() => openAsset!(DECK_ID));
     expect(await screen.findByRole('button', { name: 'Presenter Mode' })).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: 'Refresh Live Data' })).toHaveLength(0);
+    // The deck shows what its Base holds, and no amount or target that nothing holds.
+    expect(screen.queryAllByText(/CSAT|Aligned on Q4 Goals|Planned Budget/)).toHaveLength(0);
     demo.unmount();
 
     mountDrive(driveRuntime([], viewer));
@@ -213,6 +235,9 @@ describe('file kinds without an editor', () => {
     // The sheet shows its first real cells, not made-up amounts.
     expect(await screen.findByText('Social Media Campaigns')).toBeTruthy();
     expect(screen.getByText('Budget Category')).toBeTruthy();
+    // A formula shows its result, as the editor does.
+    expect(screen.queryAllByText(/^=/)).toHaveLength(0);
+    expect(screen.getByText('1300')).toBeTruthy();
     // The document shows its own description.
     expect(
       screen.getByText(

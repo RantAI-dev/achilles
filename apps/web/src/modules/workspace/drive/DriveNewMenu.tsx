@@ -5,9 +5,9 @@ import { Button, buttonVariants } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { ASSET_META } from '../../../components/ui/AssetBadge';
 import { useAccess } from '../../../api/AccessProvider';
-import { workspaceKindKey } from '../../../api/access';
 import { cn } from '../../../lib/cn';
 import type { WorkspaceAssetType } from '../../../types/achilles';
+import { creatableKinds } from '../createKinds';
 
 interface DriveNewMenuProps {
   canEdit: boolean;
@@ -18,14 +18,7 @@ interface DriveNewMenuProps {
 /** The "New" menu of the Drive header, or a read-only stand-in where the space forbids creating. */
 export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({ canEdit, onCreateAsset, onOpenBaseTemplate }) => {
   const { canAccess } = useAccess();
-  const kinds = (
-    [
-      { type: 'doc', label: 'Document' },
-      { type: 'sheet', label: 'Spreadsheet' },
-      { type: 'slide', label: 'Presentation' },
-      { type: 'form', label: 'Form' },
-    ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
-  ).filter(({ type }) => canAccess(workspaceKindKey(type)));
+  const kinds = creatableKinds(canAccess);
   const showBase = canAccess('workspace.base');
   if (!canEdit) {
     return (

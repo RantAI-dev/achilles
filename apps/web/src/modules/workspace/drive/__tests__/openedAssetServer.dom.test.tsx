@@ -139,7 +139,7 @@ describe('the opened file follows the server', () => {
     await screen.findAllByRole('heading', { level: 1, name: 'Employee handbook' });
     act(() => open(LAUNCH_PLAN_ID));
     await screen.findAllByRole('heading', { level: 1, name: 'Q4 Product Launch Plan' });
-    await userEvent.click(screen.getByPlaceholderText('Add anchored comment...'));
+    await userEvent.click(screen.getByPlaceholderText('Add a comment...'));
     await userEvent.paste('Only on the launch plan');
     await userEvent.click(screen.getByRole('button', { name: 'Post comment' }));
     expect(screen.getByText('Only on the launch plan')).toBeTruthy();
