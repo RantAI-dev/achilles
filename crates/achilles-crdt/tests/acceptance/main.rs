@@ -22,6 +22,7 @@ mod compaction_support;
 mod concurrency;
 mod duplicate;
 mod duplicate_race;
+mod duplicate_rules;
 mod org_delete_race;
 mod quota_purge;
 mod reservation_ledger;
