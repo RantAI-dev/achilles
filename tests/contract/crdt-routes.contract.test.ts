@@ -30,19 +30,29 @@ import {
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+/**
+ * Each refusal below is a 4xx that an unknown route also gives, so it first proves the route exists:
+ * the same request with a valid Origin and no query upgrades.
+ */
+async function expectUpgradeAccepted(assetId: string): Promise<void> {
+  expect((await rawUpgrade({ pathAndQuery: `${CRDT}/${assetId}/ws`, origins: [WEB_ORIGIN] })).status).toBe(101);
+}
+
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
 setDefaultTimeout(30_000);
 
 describeContract("crdt-routes", (target) => {
   describe("1: POST /v1/crdt/{assetId}/ws-ticket", () => {
     test("1: no session is 401 unauthenticated", async () => {
-      const { asset } = await ownedDoc(target());
+      const { owner, asset } = await ownedDoc(target());
+      await docTicket(target(), owner, asset.id);
       const res = await target().fetch(`${CRDT}/${asset.id}/ws-ticket`, { method: "POST", headers: { origin: WEB_ORIGIN } });
       await expectErrorEnvelope(res, "unauthenticated");
     });
 
     test("1: a session with a foreign, null or missing Origin is 403 permission_denied", async () => {
       const { owner, asset } = await ownedDoc(target());
+      await docTicket(target(), owner, asset.id);
       for (const origin of [EVIL_ORIGIN, "null", undefined]) {
         const headers: Record<string, string> = { cookie: `achilles_session=${owner.cookie}` };
         if (origin !== undefined) headers.origin = origin;
@@ -63,6 +73,7 @@ describeContract("crdt-routes", (target) => {
 
     test("1: a member with no grant, a missing asset and another organization's asset are 404 not_found", async () => {
       const { owner, asset } = await ownedDoc(target());
+      await docTicket(target(), owner, asset.id);
       const stranger = await person(target(), "member", owner.orgId);
       const foreign = await ownedDoc(target());
       const cases = [
@@ -77,6 +88,7 @@ describeContract("crdt-routes", (target) => {
 
     test("1: a trashed asset, and a sheet or a form asset, are 404 not_found even for the owner", async () => {
       const { owner, asset } = await ownedDoc(target());
+      await docTicket(target(), owner, asset.id);
       await trashAsset(asset.id);
       await expectErrorEnvelope(await api(target(), "POST", `${CRDT}/${asset.id}/ws-ticket`, { cookie: owner.cookie }), "not_found");
       for (const kind of ["sheet", "form"] as const) {
@@ -94,13 +106,15 @@ describeContract("crdt-routes", (target) => {
 
   describe("2: GET /v1/crdt/{assetId}/state", () => {
     test("2: no session is 401 unauthenticated", async () => {
-      const { asset } = await ownedDoc(target());
+      const { owner, asset } = await ownedDoc(target());
+      await fetchState(target(), owner, asset.id);
       const res = await target().fetch(`${CRDT}/${asset.id}/state`, { headers: { origin: WEB_ORIGIN } });
       await expectErrorEnvelope(res, "unauthenticated");
     });
 
     test("2: the same 404 not_found rule as the ticket route, for a stranger, a missing, foreign, trashed, sheet or form asset", async () => {
       const { owner, asset } = await ownedDoc(target());
+      await fetchState(target(), owner, asset.id);
       const stranger = await person(target(), "member", owner.orgId);
       const foreign = await ownedDoc(target());
       const sheet = await createAsset(target(), owner, "sheet");
@@ -142,6 +156,7 @@ describeContract("crdt-routes", (target) => {
   describe("3: GET /v1/crdt/{assetId}/ws upgrade checks", () => {
     test("3: a ticket or token in the query is 400 invalid_request, even with an allowed Origin", async () => {
       const { asset } = await ownedDoc(target());
+      await expectUpgradeAccepted(asset.id);
       for (const query of ["?ticket=abc", "?token=abc", "?a=1&ticket="]) {
         const res = await rawUpgrade({ pathAndQuery: `${CRDT}/${asset.id}/ws${query}`, origins: [WEB_ORIGIN] });
         await expectErrorEnvelope(asResponse(res), "invalid_request");
@@ -150,6 +165,7 @@ describeContract("crdt-routes", (target) => {
 
     test("3: a missing, null, foreign or repeated Origin is 403 permission_denied", async () => {
       const { asset } = await ownedDoc(target());
+      await expectUpgradeAccepted(asset.id);
       for (const origins of [[], ["null"], [EVIL_ORIGIN], [WEB_ORIGIN, CORS_ORIGIN]]) {
         const res = await rawUpgrade({ pathAndQuery: `${CRDT}/${asset.id}/ws`, origins });
         await expectErrorEnvelope(asResponse(res), "permission_denied");
@@ -164,6 +180,7 @@ describeContract("crdt-routes", (target) => {
 
     test("3: a plain GET that is not an upgrade is 400 invalid_request", async () => {
       const { asset } = await ownedDoc(target());
+      await expectUpgradeAccepted(asset.id);
       const res = await rawUpgrade({ pathAndQuery: `${CRDT}/${asset.id}/ws`, origins: [WEB_ORIGIN], upgrade: false });
       await expectErrorEnvelope(asResponse(res), "invalid_request");
     });
