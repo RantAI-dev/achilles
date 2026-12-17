@@ -149,14 +149,14 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
 
-        let storage = lock_org_storage(&mut *tx, caller.org_id).await?;
-        let consumed = take_reservation(&mut *tx, caller.org_id, thumbnail_blob_id).await?;
-        let ready = lock_ready_blob(&mut *tx, caller.org_id, thumbnail_blob_id)
+        let storage = lock_org_storage(&mut tx, caller.org_id).await?;
+        let consumed = take_reservation(&mut tx, caller.org_id, thumbnail_blob_id).await?;
+        let ready = lock_ready_blob(&mut tx, caller.org_id, thumbnail_blob_id)
             .await
             .map_err(from_blob_error)?;
         if consumed.is_none() {
             let used = used_bytes(
-                &mut *tx,
+                &mut tx,
                 caller.org_id,
                 &storage,
                 self.hooks.quota_contributors(),
@@ -197,7 +197,7 @@ impl WorkspaceService {
         }
         deltas.sort_by_key(|(blob_id, _, _)| *blob_id);
         for (blob_id, size_bytes, delta) in deltas {
-            apply_ref_delta(&mut *tx, caller.org_id, blob_id, size_bytes, delta, 0).await?;
+            apply_ref_delta(&mut tx, caller.org_id, blob_id, size_bytes, delta, 0).await?;
         }
 
         let updated = sqlx::query(
@@ -219,7 +219,7 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let view = load_view(&mut *tx, &ctx, &row).await?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
         tx.commit().await?;
         Ok(view)
     }
@@ -242,10 +242,10 @@ impl WorkspaceService {
         .fetch_one(&mut *tx)
         .await?;
         if reserved {
-            lock_org_storage(&mut *tx, org_id).await?;
-            take_reservation(&mut *tx, org_id, thumbnail_blob_id).await?;
+            lock_org_storage(&mut tx, org_id).await?;
+            take_reservation(&mut tx, org_id, thumbnail_blob_id).await?;
         }
-        schedule_blob_reclaim(&mut *tx, org_id, thumbnail_blob_id).await?;
+        schedule_blob_reclaim(&mut tx, org_id, thumbnail_blob_id).await?;
         tx.commit().await?;
         Ok(())
     }
