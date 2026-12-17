@@ -428,3 +428,42 @@ async fn updates_of_an_older_generation_are_not_copied() {
     );
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_lock_timeout_while_the_source_head_is_held_is_retryable() {
+    let (db, org, source) = doc_asset().await;
+    let store = compaction_support::store(&db.pool);
+    let mut writer = Writer::default();
+    append(
+        &store,
+        org,
+        source,
+        INITIAL_GENERATION,
+        &[writer.text("one")],
+    )
+    .await;
+
+    // A second transaction holds the source head row lock the duplicate reads under FOR KEY SHARE.
+    let mut holder = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT generation FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE")
+        .bind(org)
+        .bind(source)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+
+    let (mut tx, copy, kind) = open_duplicate(&db.pool, org, source).await;
+    sqlx::query("SET LOCAL lock_timeout = '200ms'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let err = CrdtDuplicateHook::default()
+        .duplicate(&mut *tx, &dup_of(org, source, copy, kind))
+        .await
+        .expect_err("the held head refuses the duplicate");
+    assert!(err.is_retryable, "{err}");
+    assert_eq!(err.hook, "crdt");
+    tx.rollback().await.unwrap();
+    holder.rollback().await.unwrap();
+    db.finish().await;
+}
