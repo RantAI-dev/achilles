@@ -168,3 +168,6 @@
 # W4-3a acceptance tests, written before the build.
 ^crates/achilles-crdt/tests/acceptance/
 ^crates/achilles-crdt/tests/policy\.rs$
+
+# W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
+^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
