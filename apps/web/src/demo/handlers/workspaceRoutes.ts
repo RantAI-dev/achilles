@@ -8,6 +8,7 @@ import {
   handleRenameAsset,
 } from './workspaceAssets';
 import { handleStarAsset, handleUnstarAsset } from './workspaceAssetStars';
+import { handleCreateGrant, handleDeleteGrant, handleListGrants, handleUpdateGrant } from './workspaceGrants';
 import { handleGetWorkspaceSettings, handlePatchWorkspaceSettings } from './workspaceSettings';
 import {
   handleListSpaceMembers,
@@ -34,4 +35,10 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/assets/:assetId/duplicate', true, { POST: [handleDuplicateAsset, 'json'] }],
   ['/v1/workspace/assets/:assetId/move', true, { POST: [handleMoveAsset, 'json'] }],
   ['/v1/workspace/assets/:assetId/star', true, { PUT: handleStarAsset, DELETE: handleUnstarAsset }],
+  ['/v1/workspace/assets/:assetId/grants', true, { GET: handleListGrants, POST: [handleCreateGrant, 'json'] }],
+  [
+    '/v1/workspace/assets/:assetId/grants/:grantId',
+    true,
+    { PATCH: [handleUpdateGrant, 'json'], DELETE: handleDeleteGrant },
+  ],
 ];
