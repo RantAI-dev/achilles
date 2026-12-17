@@ -7,7 +7,7 @@ use std::sync::Arc;
 use achilles_crdt::CrdtError;
 use yrs::{ReadTxn, StateVector, Transact};
 
-use super::members::encoded;
+use super::members::{SYNC_BLOCKING_THRESHOLD, encoded};
 use super::{End, Flow, Room, Sizes, doc};
 use crate::protocol::{
     CLOSE_FORBIDDEN, CLOSE_STALE_GENERATION, CLOSE_TRY_AGAIN_LATER, Close, ServerFrame,
@@ -60,7 +60,27 @@ impl Room {
                 done: None,
             });
         };
-        let diff = live.doc.transact().encode_state_as_update_v1(&pre_sv);
+        // Above the join threshold the diff is encoded on the blocking pool, not the actor.
+        let diff = if real > SYNC_BLOCKING_THRESHOLD {
+            let doc = live.doc.clone();
+            match tokio::task::spawn_blocking(move || {
+                doc.transact().encode_state_as_update_v1(&pre_sv)
+            })
+            .await
+            {
+                Ok(diff) => diff,
+                Err(_) => {
+                    return Flow::End(End {
+                        members: Some(Close::plain(CLOSE_TRY_AGAIN_LATER)),
+                        joins: Some(Close::plain(CLOSE_TRY_AGAIN_LATER)),
+                        checkpoint: true,
+                        done: None,
+                    });
+                }
+            }
+        } else {
+            live.doc.transact().encode_state_as_update_v1(&pre_sv)
+        };
         self.live = Some(live);
         self.last_seq = last_seq;
         self.sizes = Sizes {
