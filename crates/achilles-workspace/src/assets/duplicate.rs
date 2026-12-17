@@ -83,6 +83,8 @@ impl WorkspaceService {
             .await?;
         let view = load_view(&mut tx, &ctx, &copy).await?;
         tx.commit().await?;
+        // The hook may have written an asset.content_updated outbox row.
+        self.wake_outbox();
         Ok(view)
     }
 }
