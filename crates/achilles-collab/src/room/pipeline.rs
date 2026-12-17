@@ -48,10 +48,10 @@ enum Gate {
     TooBig,
     /// The apply refused the update; the document may hold part of it and must be rebuilt.
     Refused(Failure),
-    /// The update is applied: its blobs, and every client id it carries.
+    /// The update is applied: its blobs, and the client ids it writes above the room's clock.
     Applied {
         applied: Applied,
-        clients: Vec<ClientID>,
+        fresh: Vec<ClientID>,
     },
 }
 
@@ -114,7 +114,7 @@ impl Room {
         };
         self.live = Some(live);
         self.sizes = sizes;
-        let (applied, clients) = match gate {
+        let (applied, fresh_clients) = match gate {
             Gate::Empty => {
                 self.ack(conn);
                 return Flow::Continue;
@@ -133,7 +133,7 @@ impl Room {
                     .recover(conn, Close::coded(CLOSE_INVALID_FRAME), pre_sv)
                     .await;
             }
-            Gate::Applied { applied, clients } => (applied, clients),
+            Gate::Applied { applied, fresh } => (applied, fresh),
         };
         if applied.noop {
             self.ack(conn);
@@ -175,10 +175,7 @@ impl Room {
                 }
             }
         }
-        for client in clients {
-            self.bindings.entry(client).or_insert(user);
-        }
-        self.commit(conn, bytes, pre_sv).await
+        self.commit(conn, bytes, pre_sv, &fresh_clients).await
     }
 
     /// Closes the sender with `close`, then reloads the room so its document holds only what the
@@ -212,7 +209,14 @@ fn gate(
     if !predecessors(&known, &inserted) || !owns(bindings, &known, &inserted, user) {
         return Gate::Invalid;
     }
-    let clients: Vec<ClientID> = inserted.iter().map(|(client, _)| *client).collect();
+    let fresh: Vec<ClientID> = inserted
+        .iter()
+        .filter(|(client, ranges)| {
+            let held = known.get(client);
+            ranges.iter().any(|range| range.end > held)
+        })
+        .map(|(client, _)| *client)
+        .collect();
     let adds_content = !update.insertions(false).is_empty();
     if !fits(sizes, bytes.len(), adds_content, max_document_bytes, || {
         doc::measure(&live.doc)
@@ -220,7 +224,7 @@ fn gate(
         return Gate::TooBig;
     }
     match apply_update(live, handler, update) {
-        Ok(applied) => Gate::Applied { applied, clients },
+        Ok(applied) => Gate::Applied { applied, fresh },
         Err(failure) => Gate::Refused(failure),
     }
 }
