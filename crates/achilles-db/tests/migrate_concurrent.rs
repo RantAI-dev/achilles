@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use achilles_core::config::DbConfig;
-use achilles_db::{Db, migrate};
+use achilles_db::{Db, DbError, migrate};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, ConnectOptions};
 use uuid::Uuid;
@@ -52,8 +52,10 @@ async fn racing_first_migrations_of_a_fresh_database_all_succeed() {
             .collect();
         let mut failures = Vec::new();
         for racer in racers {
-            if let Err(err) = racer.await.expect("join a migrator") {
-                failures.push(err);
+            match racer.await {
+                Ok(Ok(_applied)) => {}
+                Ok(Err(err)) => failures.push(err),
+                Err(err) => failures.push(format!("migrator task panicked: {err}")),
             }
         }
         sqlx::raw_sql(AssertSqlSafe(format!(
@@ -102,4 +104,27 @@ async fn migrate_succeeds_with_a_single_pooled_connection() {
         applied.is_ok(),
         "migrate with one pooled connection: {applied:?}"
     );
+}
+
+/// A server that never answers must not hang the first start. The listener takes the TCP connection
+/// into its backlog and never reads the PostgreSQL startup message.
+#[tokio::test]
+async fn migrate_gives_up_when_the_server_never_answers() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a silent listener");
+    let port = listener.local_addr().expect("listener address").port();
+    let db = Db::connect_lazy(&DbConfig {
+        url: format!("postgres://achilles:achilles@127.0.0.1:{port}/achilles_test"),
+        max_connections: 1,
+        acquire_timeout: Duration::from_millis(500),
+    })
+    .expect("parse the database URL");
+    let outcome = tokio::time::timeout(Duration::from_secs(20), migrate(&db)).await;
+    drop(listener);
+    match outcome {
+        Ok(result) => assert!(
+            matches!(result, Err(DbError::Timeout)),
+            "expected a timeout, got {result:?}"
+        ),
+        Err(_) => panic!("migrate did not return within 20 s of an unanswered connect"),
+    }
 }
