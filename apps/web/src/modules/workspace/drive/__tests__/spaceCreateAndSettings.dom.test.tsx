@@ -2,6 +2,7 @@
 // the settings button, and what a settings save sends — as owner, team lead, plain member and
 // a Space manager who is not an admin.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -208,6 +209,35 @@ describe('Space settings button and save', () => {
     await userEvent.click(within(again).getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Space Settings' }) === null).toBe(true));
     expect(recorded.filter(patchRequest)).toHaveLength(1);
+  });
+});
+
+describe('a Space somebody else changes while its settings are open', () => {
+  it('keeps what was typed, and Save does not undo the other change', async () => {
+    const recorded: RecordedRequest[] = [];
+    const client = new QueryClient();
+    const detail = `/v1/workspace/spaces/${ENGINEERING_SPACE_ID}`;
+    let elsewhere = {};
+    const rewrite: DemoRewrite = (req, body) =>
+      req.method === 'GET' && req.path === detail ? { ...(body as object), ...elsewhere } : body;
+    mountDrive(driveRuntime(recorded, rewrite), { client, extra: <PersonaSwitcher /> });
+    act(() => switchToUser!(JORDAN_ID));
+    await openSpace('Engineering');
+    await userEvent.click(await screen.findByRole('button', { name: 'Space settings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Space Settings' });
+    const name = await within(dialog).findByLabelText<HTMLInputElement>('Space Name');
+    await waitFor(() => expect(name.value).toBe('Engineering'));
+    await userEvent.click(name);
+    await userEvent.paste(' Core');
+
+    elsewhere = { description: 'Changed elsewhere', updatedAt: '2030-01-01T00:00:00.000Z' };
+    const reads = recorded.filter((r) => r.path === detail).length;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(recorded.filter((r) => r.path === detail).length).toBeGreaterThan(reads));
+    expect(name.value).toBe('Engineering Core');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect((await waitForRequest(recorded, patchRequest)).body).toEqual({ name: 'Engineering Core' });
   });
 });
 

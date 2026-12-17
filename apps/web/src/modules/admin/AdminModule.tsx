@@ -112,9 +112,8 @@ export const AdminModule: React.FC = () => {
 
   // The Spaces this caller can see and the creation policy come from the server reads;
   // the Spaces list itself reads the same query in AdminSpacesSection.
-  const visibleSpaces = useWorkspaceSpaces({
-    enabled: canWorkspace && activeTab === 'teams',
-  }).data ?? [];
+  const spacesQuery = useWorkspaceSpaces({ enabled: canWorkspace && activeTab === 'teams' });
+  const visibleSpaces = spacesQuery.data ?? [];
   const workspaceSettings = useWorkspaceSettings({
     enabled: canWorkspace && activeTab === 'teams',
   });
@@ -123,7 +122,6 @@ export const AdminModule: React.FC = () => {
     () => (managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null),
     [teams, managingTeamId]
   );
-
 
   const filteredLogs = useMemo(() => {
     const q = auditQuery.trim().toLowerCase();
@@ -305,8 +303,8 @@ export const AdminModule: React.FC = () => {
                   },
                   {
                     label: 'Spaces you can see',
-                    value: visibleSpaces.length,
-                    sub: `${visibleSpaces.filter((s) => s.visibility === 'company').length} company · ${visibleSpaces.filter((s) => s.visibility === 'team').length} team · ${visibleSpaces.filter((s) => s.visibility === 'private').length} private`,
+                    value: spacesQuery.data?.length ?? null,
+                    sub: !spacesQuery.data ? 'Not loaded' : `${visibleSpaces.filter((s) => s.visibility === 'company').length} company · ${visibleSpaces.filter((s) => s.visibility === 'team').length} team · ${visibleSpaces.filter((s) => s.visibility === 'private').length} private`,
                     Icon: Layers,
                     visible: canWorkspace,
                   },
@@ -336,7 +334,7 @@ export const AdminModule: React.FC = () => {
                         <kpi.Icon className="h-3.5 w-3.5 opacity-75" />
                       </div>
                       <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                        <NumberFlow value={kpi.value} />
+                        {kpi.value === null ? '—' : <NumberFlow value={kpi.value} />}
                       </p>
                       <p className="text-[11px] text-muted-foreground tabular-nums truncate">
                         {kpi.sub}
