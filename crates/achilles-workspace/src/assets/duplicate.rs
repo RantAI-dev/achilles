@@ -12,6 +12,7 @@ use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::hooks::AssetCreateSource;
+use crate::storage::lock_organization_share;
 
 impl WorkspaceService {
     /// Duplicates one live asset the caller can view: a new row owned by the caller in
@@ -33,6 +34,9 @@ impl WorkspaceService {
         // connection for the permission listings in its answer view.
         let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // The organization row first, before the source asset row below: an organization
+        // delete takes it before cascading to the asset.
+        lock_organization_share(&mut tx, caller.org_id).await?;
         let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
         let title = match &title {
             Some(raw) => valid_title(raw)?,
