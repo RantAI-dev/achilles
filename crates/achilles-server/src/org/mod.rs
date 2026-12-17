@@ -65,7 +65,7 @@ pub struct OrgState {
     workspace_hooks: WorkspaceHooks,
     /// Creates a team's default Space inside team transactions; the production provisioner by default.
     team_space_provisioner: Arc<dyn TeamSpaceProvisioner<PgConnection>>,
-    /// Permits for detached thumbnail tasks, so shutdown can wait for them by name.
+    /// Counts the detached thumbnail tasks, so shutdown can wait for them.
     thumbnail_tasks: crate::PendingTasks,
 }
 
@@ -87,7 +87,7 @@ impl OrgState {
             blobs: None,
             workspace_hooks: WorkspaceHooks::default(),
             team_space_provisioner: Arc::new(PgTeamSpaceProvisioner::new()),
-            thumbnail_tasks: crate::PendingTasks::new(),
+            thumbnail_tasks: crate::PendingTasks::default(),
         }
     }
 
@@ -103,8 +103,8 @@ impl OrgState {
         self.blobs.clone()
     }
 
-    /// Attaches the detached-task permits graceful shutdown waits for. Boot passes the same
-    /// set it waits on itself; every other construction keeps its own.
+    /// Attaches the detached-task count graceful shutdown waits for. Boot passes the same
+    /// one it waits on itself; every other construction keeps its own.
     #[must_use]
     pub fn with_thumbnail_tasks(mut self, thumbnail_tasks: crate::PendingTasks) -> Self {
         self.thumbnail_tasks = thumbnail_tasks;
