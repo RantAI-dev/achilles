@@ -4,6 +4,7 @@
 //! cannot read is refused, and an object store that serves its bytes lands the copy in pg.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use achilles_core::workspace_hooks::{AssetDuplicateHook, BoxFuture};
@@ -255,5 +256,124 @@ async fn a_snapshot_store_that_serves_s3_bytes_lands_the_copy_in_pg() {
         head(&db.pool, copy).await.unwrap().current_snapshot_id,
         Some(copy_snapshot.id)
     );
+    db.finish().await;
+}
+
+/// The payloads of `asset` in `generation`, oldest first.
+async fn payloads_in(pool: &PgPool, asset: Uuid, generation: i64) -> Vec<Vec<u8>> {
+    sqlx::query_scalar(
+        "SELECT payload FROM crdt_updates WHERE asset_id = $1 AND generation = $2 ORDER BY seq",
+    )
+    .bind(asset)
+    .bind(generation)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// A snapshot store that commits one append to the source the first time it reads a snapshot, on a
+/// separate connection, then delegates to the pg store. The duplicate has already read the source
+/// head by then, so the appended update takes a seq past the range the copy is built from.
+struct AppendOnReadStore {
+    pg: PgSnapshotStore,
+    pool: PgPool,
+    org: Uuid,
+    source: Uuid,
+    payload: Vec<u8>,
+    appended: AtomicBool,
+}
+
+impl SnapshotStore for AppendOnReadStore {
+    fn put<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        meta: &'a SnapshotMeta,
+        bytes: &'a [u8],
+    ) -> BoxFuture<'a, Result<(), CrdtError>> {
+        self.pg.put(conn, meta, bytes)
+    }
+
+    fn get<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        meta: &'a SnapshotMeta,
+    ) -> BoxFuture<'a, Result<Vec<u8>, CrdtError>> {
+        Box::pin(async move {
+            if !self.appended.swap(true, Ordering::SeqCst) {
+                compaction_support::store(&self.pool)
+                    .append_updates(
+                        self.org,
+                        self.source,
+                        INITIAL_GENERATION,
+                        &[self.payload.as_slice()],
+                    )
+                    .await?;
+            }
+            self.pg.get(conn, meta).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_append_committed_during_the_copy_is_left_out() {
+    let (db, org, source) = doc_asset().await;
+    let store = compaction_support::store(&db.pool);
+    let mut writer = Writer::default();
+    append(
+        &store,
+        org,
+        source,
+        INITIAL_GENERATION,
+        &[writer.text("one")],
+    )
+    .await;
+    assert!(matches!(
+        store.compact(source, CompactKind::Working).await.unwrap(),
+        CompactOutcome::Compacted { .. }
+    ));
+    let pending = [writer.text(" two"), writer.key("kept", "yes")];
+    append(&store, org, source, INITIAL_GENERATION, &pending).await;
+    let late = writer.key("late", "yes");
+
+    let hook = CrdtDuplicateHook::new(Arc::new(AppendOnReadStore {
+        pg: PgSnapshotStore,
+        pool: db.pool.clone(),
+        org,
+        source,
+        payload: late.clone(),
+        appended: AtomicBool::new(false),
+    }));
+    let copy = duplicate(&db.pool, &hook, org, source).await.unwrap();
+
+    // Two updates were pending when the duplicate read the head; the late append is past them.
+    let copy_head = head(&db.pool, copy).await.unwrap();
+    assert_eq!(copy_head.last_seq, 2);
+    assert_eq!(copy_head.pending_count, 2);
+    assert_eq!(
+        update_seqs(&db.pool, copy, INITIAL_GENERATION).await,
+        vec![1, 2]
+    );
+    let copied = payloads_in(&db.pool, copy, INITIAL_GENERATION).await;
+    assert_eq!(copied, pending.to_vec());
+    assert!(!copied.contains(&late), "the appended payload stayed out");
+    let in_source = payloads_in(&db.pool, source, INITIAL_GENERATION).await;
+    assert!(
+        in_source.contains(&late),
+        "the appended payload is in the source"
+    );
+    let source_state = replay(&store.load_state(org, source).await.unwrap());
+    assert!(key_names(&source_state).contains("late"));
+    let copy_state = replay(&store.load_state(org, copy).await.unwrap());
+    assert!(!key_names(&copy_state).contains("late"));
+
+    let ack = append(
+        &store,
+        org,
+        copy,
+        INITIAL_GENERATION,
+        &[support::key_update("after", "copy")],
+    )
+    .await;
+    assert_eq!(ack.first_seq, 3, "the next seq after the copied two");
     db.finish().await;
 }
