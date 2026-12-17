@@ -19,6 +19,9 @@ use crate::wire::{Wid, WireBlock, WireBlockKind, WireContent, WireItem, WirePare
 /// its stack even though each level is small.
 pub const MAX_NEW_TYPE_DEPTH: u32 = 64;
 
+/// The longest `parent_sub` key an update may name: yrs hashes the parent map for every later item, so one huge key makes a whole update quadratic.
+pub const MAX_PARENT_SUB_KEY_BYTES: usize = 1_024;
+
 /// Where an item sits: what the neighbours claim, stored or in the update. A child of a
 /// branch that is not live sits in collected ground instead, so one type serves before
 /// and after liveness is read. The attribute key belongs to the place: `title` and `src`
@@ -470,6 +473,20 @@ impl<'a> Ctx<'a> {
     }
 
     fn precheck(&self) -> Result<(), HandlerViolation> {
+        // Refused here, before any interning or comparison: a longer key would be hashed
+        // and compared at a cost no later item can bound.
+        for entry in &self.wire.clients {
+            for block in &entry.blocks {
+                if let Some(item) = block.item()
+                    && item
+                        .parent_sub
+                        .as_ref()
+                        .is_some_and(|key| key.len() > MAX_PARENT_SUB_KEY_BYTES)
+                {
+                    return Err(HandlerViolation::Structural);
+                }
+            }
+        }
         for entry in &self.wire.clients {
             if entry.start_clock > self.known_clock(entry.client) {
                 return Err(HandlerViolation::Structural);
