@@ -123,7 +123,6 @@ describe('the share dialog in detail', () => {
   it('Try again reads the later page that failed, also when answers take time', async () => {
     await revokedLinksViaApi(LAUNCH_PLAN_ID, 51, LINK);
     let failing = true;
-    const recorded: RecordedRequest[] = [];
     const rewrite: DemoRewrite = async (req, body) => {
       if (!req.path.includes('/share-links')) return body;
       await new Promise((resolve) => setTimeout(resolve, 40));
@@ -131,19 +130,17 @@ describe('the share dialog in detail', () => {
       throw new ApiError({ status: 500, code: 'internal_error', message: 'Boom.' });
     };
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    mountAs(ALEX_ID, recorded, rewrite, client);
+    mountAs(ALEX_ID, [], rewrite, client);
     const dialog = await openShareFromRow(LAUNCH_PLAN);
     await within(dialog).findByText('These lists may be out of date or incomplete.');
     const shown = within(dialog).getAllByText('Revoked').length;
-    failing = false;
-    recorded.length = 0;
-    fireEvent.click(within(dialog).getByText('Try again'));
-    await waitFor(() => expect(within(dialog).getAllByText('Revoked').length).toBe(51));
     expect(shown).toBe(50);
+    // A link made meanwhile is on the first page, so the list is complete only if that page is read again too.
+    await revokedLinksViaApi(LAUNCH_PLAN_ID, 1, LINK);
+    failing = false;
+    fireEvent.click(within(dialog).getByText('Try again'));
+    await waitFor(() => expect(within(dialog).getAllByText('Revoked').length).toBe(52));
     expect(within(dialog).queryAllByText('Try again')).toHaveLength(0);
-    // The first page is read again before the next one; asking for both at once would drop it.
-    const asked = recorded.filter((r) => r.path.includes('/share-links')).map((r) => r.path.includes('cursor='));
-    expect(asked).toEqual([false, true]);
   });
 
   it('closes when another person takes over the session, and nothing is asked as them', async () => {
