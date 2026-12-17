@@ -12,9 +12,12 @@
 mod pg;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_blobs::BlobQuotaGuard;
-use achilles_workspace::storage::{Contributors, PgBlobQuotaGuard, PruneOutcome, prune_expired};
+use achilles_workspace::storage::{
+    Contributors, PgBlobQuotaGuard, PruneOutcome, prune_expired, prune_expired_committed,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -223,5 +226,47 @@ async fn release_clamps_a_drifted_reserved_bytes_at_zero() {
 
     assert_eq!(reservation_count(pool, org).await, 0);
     assert_eq!(reserved_bytes(pool, org).await, 0);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn prune_expired_committed_waits_for_the_organization_before_the_storage_row() {
+    let db = pg::TestDb::new().await;
+    let pool = &db.pool;
+    let org = org(pool).await;
+    sqlx::query("INSERT INTO workspace_org_storage (org_id) VALUES ($1)")
+        .bind(org)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE")
+        .bind(org)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+
+    let prune_pool = db.pool.clone();
+    let prune = tokio::spawn(async move { prune_expired_committed(&prune_pool, org).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        !prune.is_finished(),
+        "the prune should wait on the organization lock"
+    );
+
+    // While the prune waits it holds no ledger lock yet: a third connection
+    // takes the storage row NOWAIT.
+    let mut third = pool.begin().await.unwrap();
+    sqlx::query("SELECT org_id FROM workspace_org_storage WHERE org_id = $1 FOR UPDATE NOWAIT")
+        .bind(org)
+        .fetch_one(&mut *third)
+        .await
+        .unwrap();
+    third.rollback().await.unwrap();
+
+    holder.rollback().await.unwrap();
+    let outcome = prune.await.unwrap().unwrap();
+    assert_eq!(outcome, PruneOutcome::default());
     db.finish().await;
 }
