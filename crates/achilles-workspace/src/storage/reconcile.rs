@@ -42,7 +42,8 @@ const STORAGE_RECONCILE_LOCK_NAME: &str = "achilles_storage_reconcile";
 /// The counters a pass found stored, and the counters the rows give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LedgerCorrection {
-    /// What the ledger held once its expired reservations were pruned.
+    /// What the ledger held once its expired reservations were pruned. Its `reserved_bytes` can
+    /// be negative when the counter was lower than the pruned reservations.
     pub stored: OrgStorage,
     /// What the file versions, the reservations and the blob sizes give.
     pub correct: OrgStorage,
@@ -105,16 +106,18 @@ async fn reconcile_in(
 ) -> Result<ReconcileOutcome, WorkspaceError> {
     let locked = lock_row(conn, org_id).await?;
     // prune_expired subtracts the expired reservations from reserved_bytes and logs a clamp when the
-    // counter cannot cover them. The pass reports drift itself, once, so it first sets the counter to
-    // the sum of every reservation.
-    sqlx::query(
-        "UPDATE workspace_org_storage SET reserved_bytes = \
-         (SELECT COALESCE(SUM(size_bytes), 0) FROM workspace_upload_reservations WHERE org_id = $1) \
-         WHERE org_id = $1",
-    )
-    .bind(org_id)
-    .execute(&mut *conn)
-    .await?;
+    // counter cannot cover them. The pass reports drift itself, once, so it first sets a drifted
+    // counter to the sum of every reservation; a clean org's row is not written at all.
+    if reserved_sum(conn, org_id).await? != locked.reserved_bytes {
+        sqlx::query(
+            "UPDATE workspace_org_storage SET reserved_bytes = \
+             (SELECT COALESCE(SUM(size_bytes), 0) FROM workspace_upload_reservations WHERE org_id = $1) \
+             WHERE org_id = $1",
+        )
+        .bind(org_id)
+        .execute(&mut *conn)
+        .await?;
+    }
     let pruned = prune_expired(conn, org_id).await?;
     let stored = OrgStorage {
         reserved_bytes: locked.reserved_bytes.saturating_sub(pruned.released_bytes),
