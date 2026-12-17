@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::Contributors;
 use super::failure::{hook_failure, invariant};
-use super::ledger::{lock_row, subtract_reserved, used_total};
+use super::ledger::{lock_row, subtract_reserved, take_reservation, used_total};
 
 /// The Postgres `BlobQuotaGuard`: reserves against `workspace_org_storage` and
 /// `workspace_upload_reservations`.
@@ -99,20 +99,9 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
             }
 
             lock_row(conn, org_id).await.map_err(internal)?;
-            let released: Option<i64> = sqlx::query_scalar(
-                "DELETE FROM workspace_upload_reservations \
-                 WHERE org_id = $1 AND blob_id = $2 RETURNING size_bytes",
-            )
-            .bind(org_id)
-            .bind(blob_id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(internal)?;
-            if let Some(size) = released {
-                subtract_reserved(conn, org_id, size)
-                    .await
-                    .map_err(internal)?;
-            }
+            take_reservation(conn, org_id, blob_id)
+                .await
+                .map_err(internal)?;
             Ok(())
         })
     }

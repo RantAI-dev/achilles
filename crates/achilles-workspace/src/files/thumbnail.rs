@@ -7,6 +7,7 @@
 use achilles_blobs::lock_ready_blob;
 use achilles_blobs::schedule_blob_reclaim;
 use achilles_core::asset_kind::AssetKind;
+use achilles_core::workspace_hooks::UploadReservationReleaser;
 use uuid::Uuid;
 
 use super::{from_blob_error, storage_limit_reached, within_limit};
@@ -247,18 +248,10 @@ impl WorkspaceService {
         thumbnail_blob_id: Uuid,
     ) -> Result<(), WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let reserved: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM workspace_upload_reservations \
-             WHERE org_id = $1 AND blob_id = $2)",
-        )
-        .bind(org_id)
-        .bind(thumbnail_blob_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if reserved {
-            lock_org_storage(&mut tx, org_id).await?;
-            take_reservation(&mut tx, org_id, thumbnail_blob_id).await?;
-        }
+        self.hooks
+            .reservation_releaser()
+            .release_pinned(&mut tx, org_id, &[thumbnail_blob_id])
+            .await?;
         schedule_blob_reclaim(&mut tx, org_id, thumbnail_blob_id).await?;
         tx.commit().await?;
         Ok(())
