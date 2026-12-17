@@ -27,6 +27,7 @@ impl Room {
         bytes: Vec<u8>,
         pre_sv: StateVector,
         fresh: &[ClientID],
+        has_deletes: bool,
     ) -> Flow {
         let store = Arc::clone(&self.shared.store);
         let limit = self.shared.config.store_timeout;
@@ -43,7 +44,11 @@ impl Room {
                 self.last_seq = ack.last_seq;
                 self.sizes.estimate = self.sizes.estimate.saturating_add(len);
                 self.sizes.applied_since = self.sizes.applied_since.saturating_add(len);
+                if has_deletes {
+                    self.sizes.deleted_since = true;
+                }
                 self.refresh_cost();
+                lock(&self.shared.rooms).mark_dirty(self.asset_id, self.room_id);
                 if let Some(member) = self.members.get(&conn) {
                     let user = member.user_id;
                     for client in fresh {

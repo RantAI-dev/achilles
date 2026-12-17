@@ -53,6 +53,9 @@ pub(crate) struct Sizes {
     pub(crate) estimate: usize,
     pub(crate) real: usize,
     pub(crate) applied_since: usize,
+    /// An update with a non-empty delete set was applied since the last full encode: the
+    /// estimate may overstate a document that was edited down, so the next refusal re-encodes.
+    pub(crate) deleted_since: bool,
 }
 
 /// How a room ends: the close every member gets, the refusal every queued join gets, whether the
