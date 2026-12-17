@@ -55,7 +55,7 @@ impl WorkspaceService {
                     ));
                 }
                 if row.trashed_at.is_some() {
-                    return Err(WorkspaceError::Conflict("This file is in Trash."));
+                    return Err(WorkspaceError::AssetTrashed);
                 }
                 if !self.check_asset(caller, asset_id, "editor").await? {
                     return Err(WorkspaceError::PermissionDenied);
