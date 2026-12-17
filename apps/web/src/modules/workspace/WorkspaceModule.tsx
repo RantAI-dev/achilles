@@ -45,6 +45,7 @@ import {
   useWorkspaceAssetRequest,
 } from './drive/workspaceNav';
 import { useAssetProjectLinks } from './drive/projectLinks';
+import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useShareLinkEnd } from './shareLinkOpened';
 
 /** The titles the New menu creates each kind with, as the Drive has always named them. */
@@ -221,7 +222,8 @@ export const WorkspaceModule: React.FC = () => {
 
   // The opened file comes from the server; the Drive list reads the same hooks.
   const { query: openedQuery, opened, loading: openedLoading, linkUnsupported } = useEditorAsset(activeAssetId);
-  const shareLinkEnd = useShareLinkEnd(activeAssetId);
+  const sessionEpoch = useSessionEpoch();
+  const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();

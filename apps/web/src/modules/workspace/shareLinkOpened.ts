@@ -14,13 +14,19 @@ export interface OpenedShareLink {
   assetId: string;
   /** The open answer's asset, as the caller sees it through the link. */
   asset: AssetResponse;
+  /** The role the link itself gives; the caller may already hold a stronger one. */
+  linkRole: string;
+  /** When the link ends, as the open answer gave it; null when it never ends by time. */
+  expiresAt: string | null;
   epoch: number;
   userId: string;
 }
 
-/** Why a file a link opened is open no longer; the open view of that file shows `message`. */
+/** Why a file a link opened is open no longer; belongs to the session and person it ended for. */
 interface EndedShareLink {
   assetId: string;
+  epoch: number;
+  userId: string;
   message: string;
 }
 
@@ -32,6 +38,16 @@ interface ShareLinkSessionState {
 const NOTHING: ShareLinkSessionState = { opened: null, ended: null };
 let state = NOTHING;
 const listeners = new Set<() => void>();
+
+export const SHARE_LINK_EXPIRED_MESSAGE = 'This share link has expired.';
+export const SHARE_LINK_CONNECTION_LOST_MESSAGE =
+  'The connection was lost. Open the share link again to see the file.';
+
+// A timeout longer than this wraps to firing at once, so a far-off end is waited out in steps.
+const MAX_TIMER_MS = 2_147_483_647;
+// The page's first `ready` can land just after a link opened a moment before it; only a later
+// `ready` means the socket came back and frames in between may have been lost.
+let readySeen = false;
 
 function emit(): void {
   for (const listener of [...listeners]) {
@@ -46,14 +62,58 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+function expiryMs(opened: OpenedShareLink): number | null {
+  if (!opened.expiresAt) return null;
+  const ms = Date.parse(opened.expiresAt);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function isExpired(opened: OpenedShareLink): boolean {
+  const expires = expiryMs(opened);
+  return expires !== null && expires <= Date.now();
+}
+
+/** Ends what the link gave, keeping the why for this epoch and person. */
+function endOpenedShareLink(message: string): void {
+  if (!state.opened) return;
+  state = {
+    opened: null,
+    ended: {
+      assetId: state.opened.assetId,
+      epoch: state.opened.epoch,
+      userId: state.opened.userId,
+      message,
+    },
+  };
+  emit();
+}
+
 export function setOpenedShareLink(opened: OpenedShareLink): void {
   state = { opened, ended: null };
   emit();
 }
 
 export function resetShareLinkSession(): void {
+  readySeen = false;
   if (state === NOTHING) return;
   state = NOTHING;
+  emit();
+}
+
+/** Forgets why one file's link ended, when that file is left or normal access keeps it open. */
+export function clearShareLinkEnd(assetId: string): void {
+  if (state.ended?.assetId !== assetId) return;
+  state = { opened: state.opened, ended: null };
+  emit();
+}
+
+/** After an unstar succeeds, the link-opened copy must agree: the star is gone for both views. */
+export function markOpenedShareLinkUnstarred(assetId: string): void {
+  if (state.opened?.assetId !== assetId || !state.opened.asset.isStarred) return;
+  state = {
+    opened: { ...state.opened, asset: { ...state.opened.asset, isStarred: false } },
+    ended: state.ended,
+  };
   emit();
 }
 
@@ -62,13 +122,18 @@ registerStoreReset(resetShareLinkSession);
 /** The link-opened file for this session epoch and person, or null for any other session. */
 export function useOpenedShareLink(epoch: number, userId: string): OpenedShareLink | null {
   const opened = useSyncExternalStore(subscribe, () => state.opened, () => state.opened);
-  return opened && opened.epoch === epoch && opened.userId === userId ? opened : null;
+  if (!opened || opened.epoch !== epoch || opened.userId !== userId || isExpired(opened)) {
+    return null;
+  }
+  return opened;
 }
 
-/** Why this file, opened by a link earlier in the session, is open no longer, or null. */
-export function useShareLinkEnd(assetId: string | null): string | null {
+/** Why this file, opened by a link earlier in this session by this person, is open no longer. */
+export function useShareLinkEnd(assetId: string | null, epoch: number, userId: string): string | null {
   const ended = useSyncExternalStore(subscribe, () => state.ended, () => state.ended);
-  return ended && ended.assetId === assetId ? ended.message : null;
+  return ended && ended.assetId === assetId && ended.epoch === epoch && ended.userId === userId
+    ? ended.message
+    : null;
 }
 
 /**
@@ -81,21 +146,72 @@ function endShareLink(frame: unknown): void {
   const event = obj?.type === 'event' ? asRecord(obj.event) : null;
   const data = event?.type === 'share_link.revoked' ? asRecord(event.data) : null;
   if (!data || !state.opened || data.shareLinkId !== state.opened.linkId) return;
-  state = {
-    opened: null,
-    ended: {
-      assetId: state.opened.assetId,
-      message:
-        data.reason === 'revoked'
-          ? 'This share link was revoked.'
-          : 'This share link was changed. Open it again to see the file.',
-    },
-  };
-  emit();
+  endOpenedShareLink(
+    data.reason === 'revoked'
+      ? 'This share link was revoked.'
+      : 'This share link was changed. Open it again to see the file.'
+  );
 }
 
-/** Follows the link's end for as long as the shell is there, whichever module is on screen. */
+/** A `ready` after the page's first means a reconnect: frames sent meanwhile could be lost. */
+function onReadyFrame(frame: unknown): void {
+  if (asRecord(frame)?.type !== 'ready') return;
+  if (!readySeen) {
+    readySeen = true;
+    return;
+  }
+  endOpenedShareLink(SHARE_LINK_CONNECTION_LOST_MESSAGE);
+}
+
+/**
+ * Follows the link's end for as long as the shell is there, whichever module is on screen: its
+ * frames, missed frames after a drop or a resync, and its end by time.
+ */
 export function useShareLinkEnds(): void {
   const ws = useRuntime().ws;
-  useEffect(() => ws?.onFrame(endShareLink), [ws]);
+  const opened = useSyncExternalStore(subscribe, () => state.opened, () => state.opened);
+
+  useEffect(() => {
+    if (!ws) return;
+    const offFrame = ws.onFrame((frame) => {
+      endShareLink(frame);
+      onReadyFrame(frame);
+    });
+    // Frames may be lost from here: what the link gave ends, and normal access alone keeps the file.
+    const offResync = ws.onResync(() => endOpenedShareLink(SHARE_LINK_CONNECTION_LOST_MESSAGE));
+    return () => {
+      offFrame();
+      offResync();
+    };
+  }, [ws]);
+
+  useEffect(() => {
+    if (!opened?.expiresAt) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      if (state.opened && isExpired(state.opened)) {
+        endOpenedShareLink(SHARE_LINK_EXPIRED_MESSAGE);
+      }
+    };
+    const schedule = () => {
+      const expires = state.opened ? expiryMs(state.opened) : null;
+      if (expires === null) return;
+      const delay = Math.min(Math.max(expires - Date.now(), 0), MAX_TIMER_MS);
+      timer = setTimeout(() => {
+        check();
+        if (state.opened) schedule();
+      }, delay);
+    };
+    check();
+    if (state.opened) schedule();
+    // A hidden tab's timers wait; coming back to the page checks the end again.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [opened]);
 }

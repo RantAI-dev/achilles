@@ -46,6 +46,8 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
         linkId: opened.link.id,
         assetId: opened.asset.id,
         asset: opened.asset,
+        linkRole: opened.link.role,
+        expiresAt: opened.link.expiresAt ?? null,
         epoch,
         userId: currentUser.id,
       });
