@@ -155,6 +155,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-docs"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-doc-codec",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "yrs",
+]
+
+[[package]]
 name = "achilles-meetings"
 version = "0.1.0"
 dependencies = [

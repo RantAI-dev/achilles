@@ -1,0 +1,33 @@
+[package]
+name = "achilles-docs"
+description = "Docs handler for the document sync socket: the yrs to YNode bridge and the CrdtAssetHandler for Docs assets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# PostgreSQL acceptance tests (the blob check). scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = []
+
+[dependencies]
+achilles-core.workspace = true
+achilles-crdt.workspace = true
+achilles-doc-codec.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[test]]
+name = "blobs_pg"
+path = "tests/blobs_pg.rs"
+required-features = ["pg-tests"]
+
+[lints]
+workspace = true
