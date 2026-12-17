@@ -183,7 +183,7 @@ impl Drop for Registration {
 
 impl Room {
     /// Loads the asset and builds its document. A failure is the room's end, with the refusal its
-    /// queued joins get.
+    /// queued joins get. Nothing was edited, so a failed open spawns no checkpoint.
     async fn open(
         shared: Arc<Shared>,
         asset_id: Uuid,
@@ -200,21 +200,21 @@ impl Room {
         let limit = shared.config.store_timeout;
         // The permit is held until the document is built: the load bound covers its build too.
         let Ok(_permit) = Arc::clone(&shared.loads).acquire_owned().await else {
-            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
+            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), false));
         };
         let loaded = tokio::time::timeout(limit, shared.store.load_state(org_id, asset_id)).await;
         let state = match loaded {
             Ok(Ok(state)) => state,
             Ok(Err(CrdtError::AssetNotFound | CrdtError::AssetTrashed)) => {
-                return Err(refuse(Close::coded(CLOSE_FORBIDDEN), true));
+                return Err(refuse(Close::coded(CLOSE_FORBIDDEN), false));
             }
             Ok(Err(error)) => {
                 tracing::warn!(asset_id = %asset_id, error = %error, "room load failed");
-                return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
+                return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), false));
             }
             Err(_) => {
                 tracing::warn!(asset_id = %asset_id, "room load timed out");
-                return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
+                return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), false));
             }
         };
         let generation = state.generation;
@@ -236,14 +236,14 @@ impl Room {
             .unwrap_or(u64::MAX)
             .saturating_mul(shared.config.memory_multiple);
         if !lock(&shared.rooms).admit_cost(asset_id, room_id, stored_cost, shared.caps) {
-            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
+            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), false));
         }
         let built_with = Arc::clone(&handler);
         let built =
             tokio::task::spawn_blocking(move || doc::build_live(&state, built_with.as_ref())).await;
         let Ok(Some((live, real))) = built else {
             tracing::warn!(asset_id = %asset_id, "room document does not rebuild");
-            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
+            return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), false));
         };
         let cost = u64::try_from(real)
             .unwrap_or(u64::MAX)
