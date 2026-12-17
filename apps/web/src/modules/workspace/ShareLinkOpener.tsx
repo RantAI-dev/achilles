@@ -5,7 +5,7 @@ import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { Button } from '../../components/ui/button';
 import { useAchilles } from '../../store/AchillesContext';
-import { setOpenedShareLink } from './shareLinkOpened';
+import { setOpenedShareLink, shareLinkGeneration } from './shareLinkOpened';
 
 /** The open refusals that name the link itself: the server's message is the page's text. */
 const REFUSED_CODES = new Set(['share_link_expired', 'share_link_revoked', 'not_found', 'permission_denied']);
@@ -60,10 +60,12 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
 
   const open = useCallback(async () => {
     const startSession = liveSessionRef.current;
+    const startGeneration = shareLinkGeneration();
     const attempt = (attemptRef.current += 1);
     const isCurrent = () =>
       mountedRef.current &&
       attemptRef.current === attempt &&
+      shareLinkGeneration() === startGeneration &&
       liveSessionRef.current.epoch === startSession.epoch &&
       liveSessionRef.current.userId === startSession.userId;
     try {

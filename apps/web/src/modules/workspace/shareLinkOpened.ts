@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { AssetResponse } from '../../api/clients/workspace';
 import { useRuntime } from '../../api/RuntimeProvider';
+import type { WsTransport } from '../../api/ws';
 import { asRecord } from '../../lib/frameRecord';
 import { registerStoreReset } from '../../store/resetRegistry';
 
@@ -48,6 +49,8 @@ const MAX_TIMER_MS = 2_147_483_647;
 // The page's first `ready` can land just after a link opened a moment before it; only a later
 // `ready` means the socket came back and frames in between may have been lost.
 let readySeen = false;
+let readySocket: WsTransport | null = null;
+let generation = 0;
 
 function emit(): void {
   for (const listener of [...listeners]) {
@@ -93,14 +96,20 @@ export function setOpenedShareLink(opened: OpenedShareLink): void {
   emit();
 }
 
+/** Changes with every store reset, so an answer asked for before a sign-out can tell that it came too late. */
+export function shareLinkGeneration(): number {
+  return generation;
+}
+
 export function resetShareLinkSession(): void {
+  generation += 1;
   readySeen = false;
   if (state === NOTHING) return;
   state = NOTHING;
   emit();
 }
 
-/** Forgets why one file's link ended, when that file is left or normal access keeps it open. */
+/** Forgets why one file's link ended, when normal access keeps it open. */
 export function clearShareLinkEnd(assetId: string): void {
   if (state.ended?.assetId !== assetId) return;
   state = { opened: state.opened, ended: null };
@@ -165,14 +174,24 @@ function onReadyFrame(frame: unknown): void {
 
 /**
  * Follows the link's end for as long as the shell is there, whichever module is on screen: its
- * frames, missed frames after a drop or a resync, and its end by time.
+ * frames, missed frames after a drop or a resync, and its end by time. Why it ended is forgotten once
+ * another file, or none, is the active one.
  */
-export function useShareLinkEnds(): void {
+export function useShareLinkEnds(activeAssetId: string | null): void {
   const ws = useRuntime().ws;
   const opened = useSyncExternalStore(subscribe, () => state.opened, () => state.opened);
+  const ended = useSyncExternalStore(subscribe, () => state.ended, () => state.ended);
+
+  useEffect(() => {
+    if (ended && ended.assetId !== activeAssetId) clearShareLinkEnd(ended.assetId);
+  }, [ended, activeAssetId]);
 
   useEffect(() => {
     if (!ws) return;
+    if (readySocket !== ws) {
+      readySocket = ws;
+      readySeen = false;
+    }
     const offFrame = ws.onFrame((frame) => {
       endShareLink(frame);
       onReadyFrame(frame);
@@ -194,6 +213,7 @@ export function useShareLinkEnds(): void {
       }
     };
     const schedule = () => {
+      clearTimeout(timer);
       const expires = state.opened ? expiryMs(state.opened) : null;
       if (expires === null) return;
       const delay = Math.min(Math.max(expires - Date.now(), 0), MAX_TIMER_MS);
@@ -204,14 +224,18 @@ export function useShareLinkEnds(): void {
     };
     check();
     if (state.opened) schedule();
-    // A hidden tab's timers wait; coming back to the page checks the end again.
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') check();
+    // Timers stand still while the computer sleeps: back on the page, the wait is measured again.
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      check();
+      if (state.opened) schedule();
     };
-    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
     return () => {
-      if (timer !== undefined) clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
     };
   }, [opened]);
 }

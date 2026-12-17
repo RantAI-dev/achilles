@@ -10,6 +10,7 @@ import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { resetShareLinkSession } from '../../shareLinkOpened';
+import { clearWorkspaceAssetRequest, setWorkspaceAssetRequest } from '../workspaceNav';
 import { ALEX_ID, JORDAN_ID, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 import {
   LINK_DOC,
@@ -35,6 +36,7 @@ afterEach(() => {
   cleanup();
   resetDemo();
   resetShareLinkSession();
+  clearWorkspaceAssetRequest();
   window.localStorage?.removeItem(PERSISTENCE_STORAGE_KEY);
 });
 
@@ -95,7 +97,7 @@ describe('opening a share link: the review fixes', () => {
 
   it('3: an open answering after a persona switch does nothing for the next person', async () => {
     const { token } = await createLinkedDoc('editor');
-    const { rewrite, release } = gatedOpen();
+    const { rewrite, settle } = gatedOpen();
     const recorded: RecordedRequest[] = [];
     mountShareLink(JORDAN_ID, token, recorded, rewrite);
     await waitFor(() =>
@@ -106,7 +108,7 @@ describe('opening a share link: the review fixes', () => {
     await act(async () => {
       switchToUser!(ALEX_ID);
     });
-    release();
+    await settle();
     await waitFor(
       () => expect(screen.queryAllByRole('heading', { level: 1, name: 'Recent' }).length).toBeGreaterThan(0),
       { timeout: 3000 }
@@ -146,7 +148,7 @@ describe('opening a share link: the review fixes', () => {
 
   it('5: leaving the Workspace while opening drops the link for good', async () => {
     const { token } = await createLinkedDoc();
-    const { rewrite, release } = gatedOpen();
+    const { rewrite, settle } = gatedOpen();
     const recorded: RecordedRequest[] = [];
     mountShareLink(JORDAN_ID, token, recorded, rewrite);
     await waitFor(() =>
@@ -162,7 +164,8 @@ describe('opening a share link: the review fixes', () => {
     );
     await userEvent.click(screen.getAllByRole('button', { name: 'Workspace' })[0]!);
     expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
-    release();
+    await settle();
+    expect(screen.queryAllByRole('heading', { level: 1, name: 'Recent' }).length).toBeGreaterThan(0);
     expect(opensOf(recorded)).toHaveLength(1);
     cleanup();
 
@@ -182,7 +185,8 @@ describe('opening a share link: the review fixes', () => {
       ).toBe(false)
     );
     expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
-    second.release();
+    await second.settle();
+    expect(screen.queryAllByRole('heading', { level: 1, name: 'My Drive' }).length).toBeGreaterThan(0);
     expect(opensOf(recorded2)).toHaveLength(1);
   });
 
@@ -196,6 +200,53 @@ describe('opening a share link: the review fixes', () => {
       { timeout: 4000 }
     );
     expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+  });
+
+  it('6: the end is measured again after the computer slept, and a far end is waited out in steps', async () => {
+    const HOUR = 3_600_000;
+    const realNow = Date.now;
+    const realSetTimeout = globalThis.setTimeout;
+    let delays: number[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      delays.push(ms ?? 0);
+      return realSetTimeout(fn, ms, ...(rest as []));
+    }) as typeof setTimeout;
+    try {
+      const soon = await createLinkedDoc('viewer', 'members', { expiresAt: new Date(realNow() + 4 * HOUR).toISOString() });
+      mountShareLink(JORDAN_ID, soon.token, []);
+      expect((await findDocHeadings()).length).toBeGreaterThan(0);
+      // Three hours pass, in which no timer ran.
+      Date.now = () => realNow() + 3 * HOUR;
+      delays = [];
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      expect(delays.some((ms) => ms > 0.9 * HOUR && ms <= HOUR)).toBe(true);
+      Date.now = () => realNow() + 4 * HOUR + 1000;
+      act(() => void window.dispatchEvent(new Event('focus')));
+      expect(await screen.findByText('This share link has expired.')).toBeTruthy();
+      Date.now = realNow;
+      cleanup();
+
+      delays = [];
+      const far = await createLinkedDoc('viewer', 'members', { expiresAt: new Date(realNow() + 40 * 24 * HOUR).toISOString() });
+      mountShareLink(JORDAN_ID, far.token, []);
+      expect((await findDocHeadings()).length).toBeGreaterThan(0);
+      expect(Math.max(...delays)).toBe(2_147_483_647);
+    } finally {
+      Date.now = realNow;
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+
+  it('7: normal access keeps the file after missed frames', async () => {
+    const { assetId, token } = await createLinkedDoc('editor');
+    await grantJordan(assetId, 'viewer');
+    const fake = fakeWsTransport();
+    mountShareLink(JORDAN_ID, token, [], undefined, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    await findEnabledEditor();
+    act(() => fake.emitResync());
+    await findDisabledEditor();
+    expect(screen.queryAllByText(CONNECTION_LOST)).toHaveLength(0);
   });
 
   it('7: missed frames end what the link gave, but the page’s first ready does not', async () => {
@@ -226,7 +277,7 @@ describe('opening a share link: the review fixes', () => {
   });
 
   it('8: normal access keeping the file forgets why the link ended', async () => {
-    const { assetId, linkId, token } = await createLinkedDoc('viewer');
+    const { assetId, linkId, token } = await createLinkedDoc('editor');
     await grantJordan(assetId, 'viewer');
     let refuse = false;
     const rewrite: DemoRewrite = (req, body) => {
@@ -239,18 +290,63 @@ describe('opening a share link: the review fixes', () => {
     const client = new QueryClient();
     mountShareLink(JORDAN_ID, token, [], rewrite, { ws: fake.ws, client });
     expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    await findEnabledEditor();
     act(() => {
       fake.emit({
         type: 'event',
         event: { id: 'e-revoked', type: 'share_link.revoked', data: { shareLinkId: linkId, assetId, reason: 'revoked' } },
       });
     });
-    // Normal access keeps the file open past the link's end.
+    // Normal access keeps the file open past the link's end, with the role it gives.
+    await findDisabledEditor();
     expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC }).length).toBeGreaterThan(0);
     refuse = true;
     await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
     expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(0);
+  });
+
+  it('8: leaving the file forgets why its link ended', async () => {
+    const { assetId, token } = await createLinkedDoc('viewer');
+    const fake = fakeWsTransport();
+    mountShareLink(JORDAN_ID, token, [], undefined, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    act(() => fake.emitResync());
+    expect(await screen.findByText(CONNECTION_LOST)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
+    act(() => setWorkspaceAssetRequest(assetId));
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(screen.queryAllByText(CONNECTION_LOST)).toHaveLength(0);
+  });
+
+  it('a file asked for by a notification takes the place of the opener; refused later, it says so', async () => {
+    const { assetId } = await createLinkedDoc('viewer');
+    await grantJordan(assetId, 'viewer');
+    let refuse = false;
+    const rewrite: DemoRewrite = (req, body) => {
+      if (req.method !== 'GET' || req.path !== `/v1/workspace/assets/${assetId}`) return body;
+      if (refuse) throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+      return { ...(body as AssetResponse), kind: 'file' };
+    };
+    const client = new QueryClient();
+    mountShareLink(JORDAN_ID, 'no-such-link', [], rewrite, { client });
+    await screen.findByText('Not found.');
+    act(() => setWorkspaceAssetRequest(assetId));
+    expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
+    refuse = true;
+    await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+  });
+
+  it('an answer that comes after the stores were reset, as on a sign-out, opens nothing', async () => {
+    const { token } = await createLinkedDoc('viewer');
+    const { rewrite, settle } = gatedOpen();
+    mountShareLink(JORDAN_ID, token, [], rewrite);
+    await waitFor(() => expect(screen.queryAllByText(/Opening link/).length).toBeGreaterThan(0));
+    act(() => resetShareLinkSession());
+    await settle();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
   });
 
   it('9: a file kind opened by a link cannot be opened here yet', async () => {

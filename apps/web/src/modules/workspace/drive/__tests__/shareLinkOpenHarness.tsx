@@ -2,7 +2,7 @@
 // at `/share/<token>`, with every request recorded and, where a test needs it, rewritten.
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import type { WsTransport } from '../../../../api/ws';
@@ -137,7 +137,7 @@ export function fakeWsTransport() {
   };
 }
 
-/** Holds the open answer until `release`, so the loading state and address timing are visible. */
+/** Holds the open answer until `settle`, so the loading state and address timing are visible. */
 export function gatedOpen() {
   let release: () => void = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -147,7 +147,13 @@ export function gatedOpen() {
     if (req.method === 'POST' && req.path.endsWith('/share-links/open')) await gate;
     return body;
   };
-  return { rewrite, release: () => release() };
+  /** Lets the answer go and waits until whatever it does has happened. */
+  const settle = () =>
+    act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+  return { rewrite, release: () => release(), settle };
 }
 
 /** The document editor's own text field (three rows), among any other text boxes on screen. */
