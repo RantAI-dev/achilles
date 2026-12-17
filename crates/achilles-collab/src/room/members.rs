@@ -188,6 +188,17 @@ impl Room {
             });
             (server_sv, sync)
         };
+        // The blocking encode above awaited: a recheck may have bumped the epoch meanwhile.
+        // Check it once more before anything is queued for this joiner.
+        if epoch
+            != self
+                .shared
+                .access_epoch
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let _ = reply.send(JoinReply::StaleEpoch);
+            return;
+        }
         let cap = self.shared.config.outbound_queue_bytes;
         if sync.len() > cap {
             let _ = reply.send(JoinReply::Refused(Close::state_refetch()));
