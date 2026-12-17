@@ -1,0 +1,36 @@
+[package]
+name = "achilles-collab"
+description = "Real-time document rooms: the Yjs binary wire codec, the room manager and the document socket loop. No HTTP."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# PostgreSQL acceptance test of one room on the real CrdtStore. scripts/contract.sh enables it where
+# TEST_DATABASE_URL is set.
+pg-tests = []
+
+[dependencies]
+achilles-auth.workspace = true
+achilles-core.workspace = true
+achilles-crdt.workspace = true
+achilles-realtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+# The PostgreSQL test builds the real Docs handler; the other tests use a test handler.
+achilles-docs.workspace = true
+sqlx.workspace = true
+# tokio::time::pause and advance drive every timer in the acceptance tests.
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
