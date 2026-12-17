@@ -1,10 +1,9 @@
 #![cfg(feature = "pg-tests")]
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! W4-2c slice A, Behaviour 9 for a duplicate doc, through HTTP against an in-process router:
-//! no `AssetDuplicateHook` for `doc` is registered at boot yet, so the booted server answers
-//! `409 conflict` before the quota guard runs. This target registers a no-op doc hook together
-//! with `QuotaAssetCreateGuard`, so at the org limit a duplicate is refused with
+//! W4-2c slice A, Behaviour 9 for a duplicate doc, through HTTP against an in-process router.
+//! This target registers a no-op doc hook, which needs no CRDT rows, together with
+//! `QuotaAssetCreateGuard`, so at the org limit a duplicate is refused with
 //! `workspace_storage_limit_reached`, and an expired reservation that fills the quota is pruned
 //! and the duplicate then succeeds. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
 
