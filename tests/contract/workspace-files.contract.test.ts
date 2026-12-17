@@ -6,7 +6,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectErrorEnvelope, type ErrorEnvelope } from "./harness.ts";
 import { api, json, person, type Person } from "./org-fixtures.ts";
-import { syncOrgTuples } from "./workspace-fixtures.ts";
+import { syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
 import {
   ASSETS_PATH,
   attachedFile,
@@ -683,6 +683,35 @@ describeContract("workspace-files", (target) => {
     await expectErrorEnvelope(
       await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
       "workspace_storage_limit_reached",
+    );
+  });
+
+  test("trashed: upload-init for a trashed Doc is 409 asset_trashed and reserves nothing", async () => {
+    const org = await freshOrg(target());
+    const doc = await createAssetAs(target(), org.member, { kind: "doc", title: "Trashed plan" });
+    await trashAsset(target(), doc.id);
+    const before = await orgStorage(org.orgId);
+
+    await expectErrorEnvelope(
+      await initUpload(target(), org.member, {
+        filename: "embedded.png",
+        contentType: "image/png",
+        bytes: bytesOf("embedded"),
+        assetId: doc.id,
+      }),
+      "asset_trashed",
+    );
+    expect((await orgStorage(org.orgId)).reservedBytes).toBe(before.reservedBytes);
+  });
+
+  test("trashed: a thumbnail on a trashed file is 409 asset_trashed", async () => {
+    const org = await freshOrg(target());
+    const asset = await imageAsset(org.member, "jpeg");
+    await trashAsset(target(), asset.id);
+
+    await expectErrorEnvelope(
+      await putThumbnail(target(), org.member, asset.id, webpBytes(320, 240), "image/webp"),
+      "asset_trashed",
     );
   });
 });

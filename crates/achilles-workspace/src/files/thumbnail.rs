@@ -60,7 +60,10 @@ impl WorkspaceService {
         .await?;
         tx.commit().await?;
 
-        if row.trashed_at.is_some() || row.kind != AssetKind::File {
+        if row.trashed_at.is_some() {
+            return Err(WorkspaceError::AssetTrashed);
+        }
+        if row.kind != AssetKind::File {
             return Err(WorkspaceError::Conflict(
                 "Only a live Drive file can have a thumbnail.",
             ));
@@ -160,10 +163,10 @@ impl WorkspaceService {
         .fetch_optional(&mut *tx)
         .await?
         .flatten();
-        if row.trashed_at.is_some()
-            || row.kind != AssetKind::File
-            || current_version != Some(expected_version_id)
-        {
+        if row.trashed_at.is_some() {
+            return Err(WorkspaceError::AssetTrashed);
+        }
+        if row.kind != AssetKind::File || current_version != Some(expected_version_id) {
             return Err(WorkspaceError::Conflict(
                 "This file has changed; upload the thumbnail again.",
             ));
