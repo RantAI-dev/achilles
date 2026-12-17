@@ -32,6 +32,10 @@ pub const STORAGE_RECONCILE_INTERVAL: Duration = Duration::from_secs(86_400);
 /// beside the boot traffic, and a deployment that restarts daily still reconciles.
 pub const STORAGE_RECONCILE_FIRST_DELAY: Duration = Duration::from_secs(3_600);
 
+/// How long the loop waits after a failed pass before the next one: 15 minutes, so a database
+/// outage that clears soon after does not lose a whole day of reconciliation.
+pub const STORAGE_RECONCILE_RETRY_DELAY: Duration = Duration::from_secs(900);
+
 /// Organizations read per keyset page by [`run_storage_reconcile_loop`].
 const RECONCILE_PAGE_SIZE: usize = 100;
 
@@ -348,7 +352,8 @@ fn elapsed_ms(started: Instant) -> u64 {
 
 /// Runs [`reconcile_org`] for every organization on a timer until `shutdown` signals. The first
 /// pass waits `first_delay`, then a pass runs every `interval`. A failing organization is logged
-/// and left for the next pass.
+/// and left for the next pass. A failed pass waits [`STORAGE_RECONCILE_RETRY_DELAY`] (or the
+/// interval, when that is shorter) instead.
 pub async fn run_storage_reconcile_loop(
     pool: PgPool,
     first_delay: Duration,
@@ -360,18 +365,20 @@ pub async fn run_storage_reconcile_loop(
         first_delay,
         interval,
         RECONCILE_PAGE_SIZE,
+        STORAGE_RECONCILE_RETRY_DELAY,
         shutdown,
     )
     .await;
 }
 
-/// [`run_storage_reconcile_loop`] with the keyset page size given, so a test can cross a page
-/// boundary with a few organizations.
+/// [`run_storage_reconcile_loop`] with the keyset page size and the failed-pass retry delay
+/// given, so a test can cross a page boundary with a few organizations and retry quickly.
 pub async fn run_storage_reconcile_loop_with_page_size(
     pool: PgPool,
     first_delay: Duration,
     interval: Duration,
     page_size: usize,
+    retry_delay: Duration,
     mut shutdown: watch::Receiver<bool>,
 ) {
     tokio::select! {
@@ -383,25 +390,33 @@ pub async fn run_storage_reconcile_loop_with_page_size(
         // Racing the shutdown against the pass lets a mid-pass signal cancel it: cancelling drops
         // the pass's detached lock connection, closing its TCP session, so PostgreSQL releases the
         // advisory lock at once instead of waiting for the whole pass.
+        let mut failed = false;
         tokio::select! {
             biased;
             () = wait_for_shutdown(&mut shutdown) => return,
             res = run_storage_reconcile_once_with_page_size(&pool, page_size) => {
                 if let Err(err) = res {
+                    failed = true;
                     tracing::warn!(error = %err, "storage reconcile pass failed");
                 }
             }
         }
+        let wait = if failed {
+            retry_delay.min(interval)
+        } else {
+            interval
+        };
         tokio::select! {
             biased;
             () = wait_for_shutdown(&mut shutdown) => return,
-            () = tokio::time::sleep(interval) => {}
+            () = tokio::time::sleep(wait) => {}
         }
     }
 }
 
 /// Runs one pass over every organization under a session advisory lock, and returns whether the
-/// pass ran. When another server holds the lock the pass is skipped and `false` is returned.
+/// pass ran. When another server holds the lock the pass is skipped and `false` is returned. A
+/// failure to list the organizations is returned as an error, after the lock is released.
 pub async fn run_storage_reconcile_once(pool: &PgPool) -> Result<bool, WorkspaceError> {
     run_storage_reconcile_once_with_page_size(pool, RECONCILE_PAGE_SIZE).await
 }
@@ -426,7 +441,7 @@ async fn run_storage_reconcile_once_with_page_size(
         return Ok(false);
     }
 
-    reconcile_all_orgs(pool, page_size).await;
+    let result = reconcile_all_orgs(pool, page_size).await;
 
     if let Err(err) = sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
         .bind(STORAGE_RECONCILE_LOCK_NAME)
@@ -437,30 +452,24 @@ async fn run_storage_reconcile_once_with_page_size(
     }
     let _ = lock_conn.close().await;
 
+    result?;
     Ok(true)
 }
 
-/// One pass over every organization, in id order, `page_size` organizations at a time.
-async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) {
+/// One pass over every organization, in id order, `page_size` organizations at a time. A failure
+/// to list the organizations fails the pass; a failing organization is logged and skipped.
+async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) -> Result<(), WorkspaceError> {
     let limit = i64::try_from(page_size).unwrap_or(i64::MAX);
     let mut after = Uuid::nil();
     loop {
-        let page: Vec<Uuid> = match sqlx::query_scalar(
-            "SELECT id FROM organizations WHERE id > $1 ORDER BY id LIMIT $2",
-        )
-        .bind(after)
-        .bind(limit)
-        .fetch_all(pool)
-        .await
-        {
-            Ok(page) => page,
-            Err(err) => {
-                tracing::warn!(error = %err, "storage reconcile could not list organizations");
-                return;
-            }
-        };
+        let page: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM organizations WHERE id > $1 ORDER BY id LIMIT $2")
+                .bind(after)
+                .bind(limit)
+                .fetch_all(pool)
+                .await?;
         let Some(&last) = page.last() else {
-            return;
+            return Ok(());
         };
         for org_id in &page {
             if let Err(err) = reconcile_org(pool, *org_id).await {
@@ -468,7 +477,7 @@ async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) {
             }
         }
         if page.len() < page_size {
-            return;
+            return Ok(());
         }
         after = last;
     }

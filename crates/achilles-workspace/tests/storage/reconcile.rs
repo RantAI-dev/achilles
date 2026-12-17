@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::storage::{
-    ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, reconcile_org, run_storage_reconcile_loop,
-    run_storage_reconcile_loop_with_page_size, run_storage_reconcile_once,
+    ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_RETRY_DELAY, reconcile_org,
+    run_storage_reconcile_loop, run_storage_reconcile_loop_with_page_size,
+    run_storage_reconcile_once,
 };
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::watch;
@@ -213,6 +214,15 @@ impl Events {
             .iter()
             .filter_map(|event| event.field("org_id"))
             .collect()
+    }
+
+    /// Whether a whole pass failed, which the loop logs as a `warn!` carrying the `error`.
+    fn pass_failed(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.level == Level::WARN && event.field("error").is_some())
     }
 }
 
@@ -598,6 +608,7 @@ async fn the_loop_reconciles_every_org_in_id_order_across_keyset_pages() {
         Duration::ZERO,
         HOUR,
         2,
+        STORAGE_RECONCILE_RETRY_DELAY,
         shutdown,
     ));
 
@@ -648,6 +659,7 @@ async fn the_loop_keeps_going_after_one_org_fails() {
         Duration::ZERO,
         HOUR,
         2,
+        STORAGE_RECONCILE_RETRY_DELAY,
         shutdown,
     ));
 
@@ -660,6 +672,41 @@ async fn the_loop_keeps_going_after_one_org_fails() {
         expected,
         "the other four orgs are repaired, in order"
     );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_loop_retries_soon_after_a_pass_fails_to_list_organizations() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = drifted_org(&pool).await;
+    let events = Events::default();
+    let _guard = events.install();
+    // The pass lists the organizations first, so without that table it fails before the org.
+    sqlx::query("ALTER TABLE organizations RENAME TO organizations_hidden_by_reconcile_test")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
+        pool.clone(),
+        Duration::ZERO,
+        HOUR,
+        100,
+        Duration::from_millis(250),
+        shutdown,
+    ));
+
+    wait_until(|| events.pass_failed()).await;
+    sqlx::query("ALTER TABLE organizations_hidden_by_reconcile_test RENAME TO organizations")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wait_until(|| events.drift_orgs() == vec![org.to_string()]).await;
+    stop.send(true).unwrap();
+    join_within(task).await;
+
+    assert_eq!(support::ledger(&pool, org).await, (40, 0, 0));
     db.finish().await;
 }
 
