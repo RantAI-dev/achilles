@@ -14,6 +14,11 @@ use uuid::Uuid;
 /// How long one write may take before the socket ends. A peer that stops reading must not hold
 /// its socket (or outlive its logout) forever.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a send already under way may still take to finish once a disconnect or a shutdown
+/// arrives, and the one deadline the closing writes share. The gateway's close budget
+/// (`achilles_realtime` settings): dropping the send's future mid-write would leave a half
+/// frame in front of the close on a real transport.
+const CLOSE_BUDGET: Duration = Duration::from_secs(1);
 /// How often the server pings a joined socket. Any inbound message is activity; a peer that
 /// only reads is kept alive by answering these, well inside its 90 s idle timeout.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
@@ -200,12 +205,24 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let inflight = Arc::clone(&joined.inflight);
     let mut disconnect = joined.lease.disconnect_rx();
     let mut shutdown = joined.lease.shutdown_rx();
+    let mut room_closed = outbox.closed_signal();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         if let Some(message) = outbox.pop() {
             let was_close = matches!(message, DocOutbound::Close { .. });
-            let outcome = write_raced(transport, message, &mut disconnect, &mut shutdown).await;
+            // A frame popped before its close was queued is abandoned when that close lands;
+            // a frame of the close itself (popped after) is written through.
+            let abort_on_room_close = !outbox.is_closed();
+            let outcome = write_raced(
+                transport,
+                message,
+                &mut disconnect,
+                &mut shutdown,
+                &mut room_closed,
+                abort_on_room_close,
+            )
+            .await;
             if outcome == WriteOutcome::Written && was_close {
                 break;
             }
@@ -241,9 +258,15 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
             // The ping runs last: a queued or inbound frame goes first, so a ping never delays
             // a member's own traffic. A peer flooding frames is not idle anyway.
             _ = ping.tick() => {
-                let outcome =
-                    write_raced(transport, DocOutbound::Ping, &mut disconnect, &mut shutdown)
-                        .await;
+                let outcome = write_raced(
+                    transport,
+                    DocOutbound::Ping,
+                    &mut disconnect,
+                    &mut shutdown,
+                    &mut room_closed,
+                    true,
+                )
+                .await;
                 if after_write(outcome, transport, &outbox).await {
                     break;
                 }
@@ -253,13 +276,23 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     // The leave itself is the guard's drop, just below.
 }
 
-/// Writes the queued urgent close (dropping every frame still queued) and ends the socket. Each
-/// write is bounded; a peer that never reads again ends the socket by timeout instead.
+/// Writes the queued urgent close (dropping every frame still queued) and ends the socket.
 async fn finish_urgent<T: DocTransport>(transport: &mut T, outbox: &Outbox, close: Close) {
     outbox.close_dropping_queued(close);
+    drain_close(transport, outbox).await;
+}
+
+/// Writes what is left of a closed queue — the error frame and the close — under one deadline
+/// for all of them, stopping at the first failure or timeout: after that the transport is
+/// dropped and nothing more is written on it.
+async fn drain_close<T: DocTransport>(transport: &mut T, outbox: &Outbox) {
+    let deadline = Instant::now() + CLOSE_BUDGET;
     while let Some(message) = outbox.pop() {
         let last = matches!(message, DocOutbound::Close { .. });
-        let _ = tokio::time::timeout(WRITE_TIMEOUT, transport.send(message)).await;
+        match tokio::time::timeout_at(deadline, transport.send(message)).await {
+            Ok(Ok(())) => {}
+            _ => break,
+        }
         if last {
             break;
         }
@@ -275,13 +308,20 @@ async fn after_write<T: DocTransport>(
 ) -> bool {
     match outcome {
         WriteOutcome::Written => false,
-        WriteOutcome::Failed | WriteOutcome::TimedOut => true,
+        // The transport is dropped: nothing more is written on it.
+        WriteOutcome::Failed | WriteOutcome::TimedOut | WriteOutcome::Dropped => true,
         WriteOutcome::Disconnected => {
             finish_urgent(transport, outbox, Close::coded(CLOSE_UNAUTHORIZED)).await;
             true
         }
         WriteOutcome::Shutdown => {
             finish_urgent(transport, outbox, Close::plain(CLOSE_GOING_AWAY)).await;
+            true
+        }
+        // The room's close is already queued: the frame under way was abandoned, and the
+        // error frame and close behind it are what gets written now.
+        WriteOutcome::RoomClosed => {
+            drain_close(transport, outbox).await;
             true
         }
     }
@@ -299,15 +339,25 @@ enum WriteOutcome {
     Disconnected,
     /// The registry shut down while the write was pending (or before it started).
     Shutdown,
+    /// The room queued a close while the write was pending: the frame is abandoned at once
+    /// and the close behind it is written instead.
+    RoomClosed,
+    /// A disconnect or shutdown arrived and the send under way did not finish within
+    /// [`CLOSE_BUDGET`]: the transport is dropped and nothing more is written on it.
+    Dropped,
 }
 
-/// Writes one frame, racing it against the disconnect, the shutdown and the write timeout. A
-/// signal that fires first abandons the write: the frame is dropped, never half-delivered late.
+/// Writes one frame, racing it against the disconnect, the shutdown, a room close and the
+/// write timeout. A disconnect or a shutdown gives the send under way a short budget to finish
+/// (dropping its future mid-write would leave a half frame in front of the close); a room
+/// close abandons it at once, since the close behind it matters more than the frame.
 async fn write_raced<T: DocTransport>(
     transport: &mut T,
     frame: DocOutbound,
     disconnect: &mut watch::Receiver<bool>,
     shutdown: &mut watch::Receiver<bool>,
+    room_closed: &mut watch::Receiver<bool>,
+    abort_on_room_close: bool,
 ) -> WriteOutcome {
     if *disconnect.borrow() {
         return WriteOutcome::Disconnected;
@@ -315,17 +365,26 @@ async fn write_raced<T: DocTransport>(
     if *shutdown.borrow() {
         return WriteOutcome::Shutdown;
     }
+    if abort_on_room_close && *room_closed.borrow() {
+        return WriteOutcome::RoomClosed;
+    }
     let send = transport.send(frame);
     tokio::pin!(send);
-    tokio::select! {
+    let reason = tokio::select! {
         biased;
-        result = &mut send => match result {
+        result = &mut send => return match result {
             Ok(()) => WriteOutcome::Written,
             Err(_) => WriteOutcome::Failed,
         },
         () = wait_true(disconnect) => WriteOutcome::Disconnected,
         () = wait_true(shutdown) => WriteOutcome::Shutdown,
-        () = tokio::time::sleep(WRITE_TIMEOUT) => WriteOutcome::TimedOut,
+        () = wait_true(room_closed), if abort_on_room_close => return WriteOutcome::RoomClosed,
+        () = tokio::time::sleep(WRITE_TIMEOUT) => return WriteOutcome::TimedOut,
+    };
+    match tokio::time::timeout(CLOSE_BUDGET, &mut send).await {
+        Ok(Ok(())) => reason,
+        Ok(Err(_)) => WriteOutcome::Failed,
+        Err(_) => WriteOutcome::Dropped,
     }
 }
 
