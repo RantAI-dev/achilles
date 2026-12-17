@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Globe, Layers, Lock, Users } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
+import type { SpaceResponse } from '../../api/clients/workspace';
+import { formatMutationError, isApiError } from '../../api/errors';
+import { useDirectory } from '../../api/queries/useContacts';
+import { useCreateSpace } from '../../api/queries/useWorkspaceSpaces';
 import { useAchilles } from '../../store/AchillesContext';
-import type { SpaceAccessLevel, SpaceVisibility, WorkspaceSpace } from '../../types/achilles';
-import { isOrgAdmin, isTeamLead } from '../../lib/permissions';
+import type { SpaceAccessLevel, SpaceVisibility } from '../../types/achilles';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -13,11 +17,12 @@ import {
 } from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
+import { spacePeopleCandidates } from './spacePeople';
 
 interface CreateSpaceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated?: (space: WorkspaceSpace) => void;
+  onCreated?: (space: SpaceResponse) => void;
   defaultVisibility?: SpaceVisibility;
   defaultTeamId?: string;
 }
@@ -33,6 +38,19 @@ const DEFAULT_ACCESS_OPTIONS: SelectOption<SpaceAccessLevel>[] = [
   { value: 'view', label: 'View Only — Read-only for non-managers' },
 ];
 
+/** Where a refused create shows: the field it names (`/memberIds/2`), or the dialog's top line. */
+type CreateField = 'name' | 'description' | 'visibility' | 'defaultAccess' | 'team' | 'members';
+
+function fieldForPointer(pointer: string): CreateField | null {
+  const head = pointer.split('/')[1];
+  if (head === 'name' || head === 'description' || head === 'visibility' || head === 'defaultAccess') {
+    return head;
+  }
+  if (head === 'teamId') return 'team';
+  if (head === 'memberIds' || head === 'managerIds') return 'members';
+  return null;
+}
+
 export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   open,
   onOpenChange,
@@ -40,12 +58,22 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   defaultVisibility = 'team',
   defaultTeamId,
 }) => {
-  const { currentUser, users, teams, createSpace } = useAchilles();
-  const isAdmin = isOrgAdmin(currentUser);
+  const { currentUser, users, teams } = useAchilles();
+  const { canAccess } = useAccess();
+  const createSpace = useCreateSpace();
+  const pending = createSpace.isPending;
+  const directoryQuery = useDirectory({ enabled: open && canAccess('contacts') });
 
+  // The team choice the server allows: owners and admins any team, a team lead only their own.
+  // The server still refuses anything else; this only narrows what the dialog offers.
+  const isAdmin = currentUser.orgRole === 'owner' || currentUser.orgRole === 'admin';
   const eligibleTeams = useMemo(
-    () => (isAdmin ? teams : teams.filter((t) => isTeamLead(currentUser.id, t))),
+    () => (isAdmin ? teams : teams.filter((t) => t.leadId === currentUser.id)),
     [isAdmin, teams, currentUser.id]
+  );
+  const people = useMemo(
+    () => spacePeopleCandidates(directoryQuery.data, users),
+    [directoryQuery.data, users]
   );
 
   const visibilityOptions = useMemo(
@@ -57,9 +85,7 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   );
 
   const resolvedDefaultVisibility: SpaceVisibility =
-    defaultVisibility === 'team' && eligibleTeams.length === 0
-      ? 'private'
-      : defaultVisibility;
+    defaultVisibility === 'team' && eligibleTeams.length === 0 ? 'private' : defaultVisibility;
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -67,6 +93,8 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   const [defaultAccess, setDefaultAccess] = useState<SpaceAccessLevel>('edit');
   const [teamId, setTeamId] = useState<string>(defaultTeamId ?? eligibleTeams[0]?.id ?? '');
   const [memberIds, setMemberIds] = useState<string[]>([currentUser.id]);
+  const [topError, setTopError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<CreateField, string>>>({});
 
   useEffect(() => {
     if (open) {
@@ -76,6 +104,8 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
       setDefaultAccess(resolvedDefaultVisibility === 'company' ? 'view' : 'edit');
       setTeamId(defaultTeamId ?? eligibleTeams[0]?.id ?? '');
       setMemberIds([currentUser.id]);
+      setTopError(null);
+      setFieldErrors({});
     }
   }, [open, resolvedDefaultVisibility, defaultTeamId, eligibleTeams, currentUser.id]);
 
@@ -89,7 +119,8 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   );
 
   const toggleMember = (userId: string) => {
-    if (userId === currentUser.id) return;
+    if (userId === currentUser.id || pending) return;
+    setFieldErrors((prev) => ({ ...prev, members: undefined }));
     setMemberIds((prev) =>
       prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
     );
@@ -98,30 +129,64 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
   const HeaderIcon =
     visibility === 'company' ? Globe : visibility === 'private' ? Lock : Users;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    const icon: WorkspaceSpace['icon'] =
-      visibility === 'company' ? 'book' : visibility === 'private' ? 'lock' : 'layers';
-    const created = createSpace({
-      name: name.trim(),
-      description: description.trim(),
-      visibility,
-      defaultAccess,
-      managerIds: [currentUser.id],
-      memberIds:
-        visibility === 'private'
-          ? Array.from(new Set([currentUser.id, ...memberIds]))
-          : undefined,
-      teamId: visibility === 'team' ? teamId || undefined : undefined,
-      icon,
-    });
-    onOpenChange(false);
-    onCreated?.(created);
+    if (!name.trim() || pending) return;
+    setTopError(null);
+    setFieldErrors({});
+    try {
+      const created = await createSpace.mutateAsync({
+        name: name.trim(),
+        description: description.trim(),
+        visibility,
+        defaultAccess,
+        managerIds: [currentUser.id],
+        memberIds:
+          visibility === 'private' ? memberIds.filter((id) => id !== currentUser.id) : undefined,
+        teamId: visibility === 'team' ? teamId || undefined : undefined,
+        icon: visibility === 'company' ? 'book' : visibility === 'private' ? 'lock' : 'layers',
+      });
+      onOpenChange(false);
+      onCreated?.(created);
+    } catch (err) {
+      if (isApiError(err) && err.fieldErrors.length > 0) {
+        const next: Partial<Record<CreateField, string>> = {};
+        let unfielded: string[] = [];
+        for (const fieldError of err.fieldErrors) {
+          const field = fieldForPointer(fieldError.field);
+          if (field) next[field] = fieldError.message;
+          else unfielded = [...unfielded, fieldError.message];
+        }
+        setFieldErrors(next);
+        setTopError(unfielded.length > 0 ? unfielded.join(' ') : null);
+      } else {
+        setTopError(formatMutationError(err));
+      }
+    }
   };
 
+  const clearField = (field: CreateField) =>
+    setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+
+  const fieldErrorText = (field: CreateField) =>
+    fieldErrors[field] ? (
+      <p role="alert" className="text-xs text-destructive font-medium">
+        {fieldErrors[field]}
+      </p>
+    ) : null;
+
+  const inputClass =
+    'w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-50';
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // While the create runs, closing would lose its refusal; the dialog stays until it answers.
+        if (!next && pending) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-md p-0 overflow-hidden max-h-[88vh] flex flex-col" showCloseButton={false}>
         <form onSubmit={handleSubmit} className="flex flex-col min-h-0 max-h-[88vh]">
           <div className="px-5 py-4 border-b border-border flex items-start gap-3 shrink-0">
@@ -134,10 +199,15 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                 Organize Docs, Bases, Sheets, and Slides in a flat Workspace container.
               </DialogDescription>
             </div>
-            <DialogClose />
+            <DialogClose disabled={pending} />
           </div>
 
           <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+            {topError && (
+              <p role="alert" className="text-xs text-destructive font-medium">
+                {topError}
+              </p>
+            )}
             <div className="space-y-1.5">
               <label htmlFor="create-space-name" className="text-xs font-medium text-foreground block">
                 Space Name
@@ -147,11 +217,16 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                 type="text"
                 autoFocus
                 required
+                disabled={pending}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearField('name');
+                }}
                 placeholder="e.g., Design Systems, Client Portal"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+                className={inputClass}
               />
+              {fieldErrorText('name')}
             </div>
 
             <div className="space-y-1.5">
@@ -161,19 +236,26 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
               <input
                 id="create-space-desc"
                 type="text"
+                disabled={pending}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  clearField('description');
+                }}
                 placeholder="What lives in this Space?"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+                className={inputClass}
               />
+              {fieldErrorText('description')}
             </div>
 
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-foreground block">Visibility</span>
               <Select
                 value={visibility}
+                disabled={pending}
                 onValueChange={(nextVis) => {
                   setVisibility(nextVis);
+                  clearField('visibility');
                   if (nextVis === 'company') {
                     setDefaultAccess('view');
                   } else if (nextVis === 'private' || nextVis === 'team') {
@@ -190,17 +272,23 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                   </span>
                 )}
               />
+              {fieldErrorText('visibility')}
             </div>
 
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-foreground block">Default Member Access</span>
               <Select
                 value={defaultAccess}
-                onValueChange={setDefaultAccess}
+                disabled={pending}
+                onValueChange={(nextAccess) => {
+                  setDefaultAccess(nextAccess);
+                  clearField('defaultAccess');
+                }}
                 options={DEFAULT_ACCESS_OPTIONS}
                 aria-label="Default member access"
                 className="w-full"
               />
+              {fieldErrorText('defaultAccess')}
             </div>
 
             {visibility === 'team' && teamOptions.length > 0 && (
@@ -208,11 +296,16 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                 <span className="text-xs font-medium text-foreground block">Owner Team</span>
                 <Select
                   value={teamId}
-                  onValueChange={setTeamId}
+                  disabled={pending}
+                  onValueChange={(nextTeam) => {
+                    setTeamId(nextTeam);
+                    clearField('team');
+                  }}
                   options={teamOptions}
                   aria-label="Owner team"
                   className="w-full"
                 />
+                {fieldErrorText('team')}
               </div>
             )}
 
@@ -227,14 +320,14 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                   </span>
                 </div>
                 <div className="rounded-lg border border-border divide-y divide-border max-h-36 overflow-y-auto">
-                  {users.map((u) => {
+                  {people.map((u) => {
                     const isCreator = u.id === currentUser.id;
                     const selected = isCreator || memberIds.includes(u.id);
                     return (
                       <button
                         key={u.id}
                         type="button"
-                        disabled={isCreator}
+                        disabled={isCreator || pending}
                         onClick={() => toggleMember(u.id)}
                         className={`w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors duration-150 ${
                           isCreator
@@ -269,6 +362,7 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                     );
                   })}
                 </div>
+                {fieldErrorText('members')}
               </div>
             )}
           </div>
@@ -278,11 +372,12 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
               type="button"
               variant="ghost"
               size="sm"
+              disabled={pending}
               onClick={() => onOpenChange(false)}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="default" size="sm" disabled={!name.trim()}>
+            <Button type="submit" variant="default" size="sm" disabled={!name.trim() || pending}>
               Create Space
             </Button>
           </div>
