@@ -89,6 +89,8 @@ impl CrdtStore {
             .map_err(|_| CrdtError::UpdateTooLarge)?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // The head path takes no org lock: crdt_updates has no foreign key to organizations.
+        // If one is added, or an outbox insert, lock the org first (see lock_order).
         let last_seq =
             match advance_head(&mut tx, org_id, asset_id, expected_generation, count, bytes).await?
             {
