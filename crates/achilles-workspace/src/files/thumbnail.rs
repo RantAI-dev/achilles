@@ -1,0 +1,252 @@
+//! Browser thumbnails (Behaviour 18, Decision 8): the server holds the bytes on their own
+//! route, checks permission before reading the body (the route does that), reserves quota
+//! for the thumbnail blob, then commits it onto the version read before the upload. A failed
+//! commit always runs the compensating transaction: release the reservation and schedule
+//! the reclaim, so a changed asset never strands a reserved blob.
+
+use achilles_blobs::lock_ready_blob;
+use achilles_blobs::schedule_blob_reclaim;
+use achilles_core::asset_kind::AssetKind;
+use uuid::Uuid;
+
+use super::{from_blob_error, storage_limit_reached, within_limit};
+use crate::WorkspaceService;
+use crate::assets::row::{AssetRowLock, fetch_asset_row};
+use crate::assets::view::{AssetView, load_view};
+use crate::caller::{WorkspaceCaller, WorkspaceContext};
+use crate::error::WorkspaceError;
+use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
+
+/// What the caller may thumbnail, read before the thumbnail bytes are uploaded: the current
+/// version the commit must still find current.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThumbnailPrep {
+    pub version_id: Uuid,
+}
+
+impl WorkspaceService {
+    /// Judges a thumbnail upload and reads the version it will land on: editor on the asset
+    /// (404 when the caller cannot view it, 403 when viewer only), a live `file` asset whose
+    /// current blob announced an image type (else 409 `conflict`).
+    pub async fn prepare_thumbnail(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+    ) -> Result<ThumbnailPrep, WorkspaceError> {
+        if !self.check_asset(caller, asset_id, "viewer").await? {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self.check_asset(caller, asset_id, "editor").await? {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let row = fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::None)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let prep = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(
+            "SELECT v.id, b.detected_type \
+             FROM workspace_assets a \
+             LEFT JOIN workspace_file_versions v \
+               ON v.org_id = a.org_id AND v.asset_id = a.id \
+               AND v.id = a.current_file_version_id \
+             LEFT JOIN blobs b ON b.org_id = v.org_id AND b.id = v.blob_id \
+             WHERE a.org_id = $1 AND a.id = $2",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .fetch_optional(&mut tx)
+        .await?;
+        tx.commit().await?;
+
+        if row.trashed_at.is_some() || row.kind != AssetKind::File {
+            return Err(WorkspaceError::Conflict(
+                "Only a live Drive file can have a thumbnail.",
+            ));
+        }
+        let Some((Some(version_id), detected_type)) = prep else {
+            return Err(WorkspaceError::Conflict(
+                "This file has no uploaded content yet.",
+            ));
+        };
+        if !detected_type
+            .as_deref()
+            .is_some_and(|kind| kind.starts_with("image/"))
+        {
+            return Err(WorkspaceError::Conflict(
+                "Thumbnails are only available for image files.",
+            ));
+        }
+        Ok(ThumbnailPrep { version_id })
+    }
+
+    /// Commits an uploaded thumbnail blob onto the version read by
+    /// [`Self::prepare_thumbnail`]. When the commit transaction fails for any reason, the
+    /// compensating transaction releases the thumbnail's reservation and schedules its
+    /// reclaim before the error is returned.
+    pub async fn commit_thumbnail(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        expected_version_id: Uuid,
+        thumbnail_blob_id: Uuid,
+    ) -> Result<AssetView, WorkspaceError> {
+        match self
+            .commit_thumbnail_tx(caller, asset_id, expected_version_id, thumbnail_blob_id)
+            .await
+        {
+            Ok(view) => Ok(view),
+            Err(err) => {
+                if let Err(cause) = self
+                    .compensate_thumbnail(caller.org_id, thumbnail_blob_id)
+                    .await
+                {
+                    tracing::warn!(
+                        org_id = %caller.org_id,
+                        thumbnail_blob_id = %thumbnail_blob_id,
+                        error = %cause,
+                        "releasing a failed thumbnail upload failed"
+                    );
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn commit_thumbnail_tx(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        expected_version_id: Uuid,
+        thumbnail_blob_id: Uuid,
+    ) -> Result<AssetView, WorkspaceError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+
+        let row = fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::Update)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let current_version: Option<Uuid> = sqlx::query_scalar(
+            "SELECT current_file_version_id FROM workspace_assets \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .fetch_optional(&mut tx)
+        .await?
+        .flatten();
+        if row.trashed_at.is_some()
+            || row.kind != AssetKind::File
+            || current_version != Some(expected_version_id)
+        {
+            return Err(WorkspaceError::Conflict(
+                "This file has changed; upload the thumbnail again.",
+            ));
+        }
+        if !self.check_asset(caller, asset_id, "viewer").await? {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self.check_asset(caller, asset_id, "editor").await? {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+
+        let storage = lock_org_storage(&mut tx, caller.org_id).await?;
+        let consumed = take_reservation(&mut tx, caller.org_id, thumbnail_blob_id).await?;
+        let ready = lock_ready_blob(&mut tx, caller.org_id, thumbnail_blob_id)
+            .await
+            .map_err(from_blob_error)?;
+        if consumed.is_none() {
+            let used = used_bytes(
+                &mut tx,
+                caller.org_id,
+                &storage,
+                self.hooks.quota_contributors(),
+            )
+            .await?;
+            let limit = self.hooks.storage_quota_bytes().unwrap_or(u64::MAX);
+            if !within_limit(used, ready.size_bytes, limit) {
+                return Err(storage_limit_reached());
+            }
+        }
+
+        let previous: Option<Uuid> = sqlx::query_scalar(
+            "SELECT thumbnail_blob_id FROM workspace_file_versions \
+             WHERE org_id = $1 AND asset_id = $2 AND id = $3",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .bind(expected_version_id)
+        .fetch_optional(&mut tx)
+        .await?
+        .flatten();
+        let previous_size = match previous {
+            Some(previous_id) => {
+                sqlx::query_scalar("SELECT size FROM blobs WHERE org_id = $1 AND id = $2")
+                    .bind(caller.org_id)
+                    .bind(previous_id)
+                    .fetch_optional(&mut tx)
+                    .await?
+                    .unwrap_or(0)
+            }
+            None => 0,
+        };
+
+        // Two blobs in one transaction are locked in id order, by their refs rows here.
+        let mut deltas: Vec<(Uuid, i64, i32)> = vec![(thumbnail_blob_id, ready.size_bytes, 1)];
+        if let Some(previous_id) = previous.filter(|id| *id != thumbnail_blob_id) {
+            deltas.push((previous_id, previous_size, -1));
+        }
+        deltas.sort_by_key(|(blob_id, _, _)| *blob_id);
+        for (blob_id, size_bytes, delta) in deltas {
+            apply_ref_delta(&mut tx, caller.org_id, blob_id, size_bytes, delta, 0).await?;
+        }
+
+        let updated = sqlx::query(
+            "UPDATE workspace_file_versions SET thumbnail_blob_id = $4, updated_at = now() \
+             WHERE org_id = $1 AND asset_id = $2 AND id = $3",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .bind(expected_version_id)
+        .bind(thumbnail_blob_id)
+        .execute(&mut tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(WorkspaceError::Conflict(
+                "This file has changed; upload the thumbnail again.",
+            ));
+        }
+
+        let row = fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::None)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
+        tx.commit().await?;
+        Ok(view)
+    }
+
+    /// The compensating transaction of a failed thumbnail commit: release the thumbnail's
+    /// upload reservation (taking the org row only when one exists) and schedule the blob's
+    /// reclaim, in one short committed transaction.
+    pub async fn compensate_thumbnail(
+        &self,
+        org_id: Uuid,
+        thumbnail_blob_id: Uuid,
+    ) -> Result<(), WorkspaceError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let reserved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workspace_upload_reservations \
+             WHERE org_id = $1 AND blob_id = $2)",
+        )
+        .bind(org_id)
+        .bind(thumbnail_blob_id)
+        .fetch_one(&mut tx)
+        .await?;
+        if reserved {
+            lock_org_storage(&mut tx, org_id).await?;
+            take_reservation(&mut tx, org_id, thumbnail_blob_id).await?;
+        }
+        schedule_blob_reclaim(&mut tx, org_id, thumbnail_blob_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
