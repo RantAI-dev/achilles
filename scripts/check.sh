@@ -449,7 +449,7 @@ check_rules() {
     [ -f "$f" ] || { echo "check: rules: $f is missing"; return 1; }
     while IFS= read -r pat || [ -n "$pat" ]; do
       case "$pat" in ''|'#'*) continue ;; esac
-      printf '' | grep -Eq -- "$pat"; rc=$?
+      grep -Eq -- "$pat" <<<""; rc=$?
       if [ "$rc" -gt 1 ]; then
         echo "check: rules: a line of $f is not a valid grep -E pattern: $pat"
         fail=1
