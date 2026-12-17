@@ -172,6 +172,7 @@ async fn failed_start_failed_row_under_23_hours_recovers_to_processing_and_hashe
     let deps = make_deps(db.pool.clone(), store.clone());
     drain_orphan_recording_keys(&deps).await.unwrap();
     assert!(store.delete_calls().is_empty());
+    assert_eq!(orphan_entries(&db.pool, &key).await, 1);
 
     // A late `egress_ended` revives the row. `to_processing` accepts a failed row only within 23
     // hours of its end, so the drain's 24-hour rule and the revival never disagree about a file.
@@ -254,6 +255,74 @@ async fn pending_retry_whose_late_answer_binds_the_job_keeps_its_file() {
         recording_status_and_reason(&db.pool, rec_id).await.0,
         RecordingStatus::Starting
     );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn failed_row_at_23_and_a_half_hours_is_not_revived_and_keeps_its_file() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let rec_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Failed,
+    )
+    .await;
+    // Past the 23-hour revive window, still inside the 24-hour ownership window.
+    sqlx::query(
+        "UPDATE meeting_recordings \
+         SET end_reason = 'start_failed', egress_id = 'EG_first', \
+             ended_at = now() - interval '23 hours 30 minutes' \
+         WHERE id = $1",
+    )
+    .bind(rec_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let key = storage_key_of(&db.pool, rec_id).await;
+    sqlx::query("INSERT INTO meeting_recording_orphan_keys (storage_key) VALUES ($1)")
+        .bind(&key)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let store = FakeRecordingBlobStore::new();
+    let deps = make_deps(db.pool.clone(), store.clone());
+    drain_orphan_recording_keys(&deps).await.unwrap();
+    assert!(store.delete_calls().is_empty());
+    assert_eq!(orphan_entries(&db.pool, &key).await, 1);
+
+    // `to_processing` refuses the revive, so the row stays failed.
+    let mut tx = db.pool.begin().await.unwrap();
+    assert!(lock_recording(&mut tx, rec_id).await.unwrap().is_some());
+    assert!(
+        !to_processing(
+            &mut tx,
+            rec_id,
+            ProcessingInput {
+                size_bytes: 2048,
+                duration_seconds: Some(12),
+                reason_if_unset: RecordingEndReason::EgressInterrupted,
+            },
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await.0,
+        RecordingStatus::Failed
+    );
+
+    // The row still owns the key, so a second drain keeps the file and the entry too.
+    drain_orphan_recording_keys(&deps).await.unwrap();
+    assert!(store.delete_calls().is_empty());
+    assert_eq!(orphan_entries(&db.pool, &key).await, 1);
 
     db.finish().await;
 }
