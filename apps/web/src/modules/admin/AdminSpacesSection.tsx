@@ -154,9 +154,9 @@ export const AdminSpacesList: React.FC<{
             return (
               <div
                 key={space.id}
-                className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-muted/25 transition-colors duration-150"
+                className="px-4 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2.5 hover:bg-muted/25 transition-colors duration-150"
               >
-                <div className="flex items-start gap-3 min-w-0">
+                <div className="flex items-start gap-3 min-w-0 basis-full sm:basis-auto">
                   <div className="h-8 w-8 rounded-md border border-border bg-muted/50 text-foreground flex items-center justify-center shrink-0 mt-0.5">
                     <SpaceIcon
                       icon={space.icon as WorkspaceSpace['icon']}
@@ -190,7 +190,7 @@ export const AdminSpacesList: React.FC<{
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 max-sm:ml-11">
                   {space.access.canManage && (
                     <Button variant="outline" size="sm" onClick={() => onManage(space.id)} aria-label={`Manage ${space.name}`}>
                       <Settings className="h-3.5 w-3.5" />
