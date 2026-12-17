@@ -441,6 +441,23 @@ check_migrations() {
   done
   return "$fail"
 }
+# The merge lane's rule files: a line that is not a valid grep -E pattern makes the lane unable
+# to decide (exit 2), so broken rules must never reach the base branch in the first place.
+check_rules() {
+  local fail=0 f pat rc
+  for f in .agents/risky-paths .agents/protected-paths; do
+    [ -f "$f" ] || { echo "check: rules: $f is missing"; return 1; }
+    while IFS= read -r pat || [ -n "$pat" ]; do
+      case "$pat" in ''|'#'*) continue ;; esac
+      printf '' | grep -Eq -- "$pat"; rc=$?
+      if [ "$rc" -gt 1 ]; then
+        echo "check: rules: a line of $f is not a valid grep -E pattern: $pat"
+        fail=1
+      fi
+    done < "$f"
+  done
+  return "$fail"
+}
 # The whole-repository checks (file size, error codes, hooks, the script tests, the ratchet,
 # migration versions and the target-directory guard). Each step's output and exit status land
 # in $work/repo-<name>.log/.rc and its name in $work/repo.ran, in the order they have always
@@ -478,6 +495,8 @@ run_repo_checks() {
   repo_step script-repo_checks bash tests/scripts/repo_checks_test.sh
   # The merge lane: who must approve a change, judged in temporary repositories (about 7 seconds).
   repo_step script-merge_lane bash tests/scripts/merge_lane_test.sh
+  # The lane's rule files: every pattern must stay a valid grep -E pattern.
+  echo rules >>"$work/repo.ran"; repo_step rules check_rules
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
   if [ "$mode" != staged ]; then
     echo ratchet >>"$work/repo.ran"
