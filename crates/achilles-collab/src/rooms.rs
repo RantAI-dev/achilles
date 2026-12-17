@@ -47,11 +47,25 @@ pub(crate) struct Rooms {
     total_cost: u64,
     org_cost: HashMap<Uuid, u64>,
     next_room_id: u64,
+    /// Set when shutdown begins, under this lock: no new room opens after it.
+    closing: bool,
 }
 
 impl Rooms {
+    /// Begins shutdown: no new room opens from now on. Decided under the rooms lock, so a
+    /// route either opens its room before the shutdown list is taken (and is on it) or is
+    /// refused here.
+    pub(crate) fn begin_shutdown(&mut self) {
+        self.closing = true;
+    }
+
+    /// Whether shutdown has begun.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.closing
+    }
+
     /// The open room of `asset_id`, or a new one when there is none and the room count allows it.
-    /// `None` when the count is at its cap.
+    /// `None` when shutdown has begun or the count is at its cap.
     pub(crate) fn find_or_open(
         &mut self,
         asset_id: Uuid,
@@ -63,7 +77,7 @@ impl Rooms {
                 tx: slot.tx.clone(),
             });
         }
-        if self.slots.len() >= max_rooms {
+        if self.closing || self.slots.len() >= max_rooms {
             return None;
         }
         self.next_room_id += 1;
@@ -163,7 +177,8 @@ impl Rooms {
         }
     }
 
-    /// Every open room's sender with its dirty flag, for the phased shutdown.
+    /// Every open room's sender with its dirty flag, for the shutdown that `begin_shutdown`
+    /// started.
     pub(crate) fn senders_with_dirty(&self) -> Vec<(Uuid, UnboundedSender<RoomMsg>, bool)> {
         self.slots
             .iter()
@@ -250,6 +265,24 @@ mod tests {
         assert!(
             rooms.admit_cost(c, c_id, 296, caps),
             "the other org has its own share"
+        );
+    }
+
+    #[test]
+    #[test]
+    fn after_shutdown_begins_no_new_room_opens_but_the_open_one_is_still_found() {
+        let mut rooms = Rooms::default();
+        let (asset, org) = (Uuid::now_v7(), Uuid::now_v7());
+        assert!(open(&mut rooms, asset, org, 10).is_some());
+        rooms.begin_shutdown();
+        assert!(rooms.is_closing());
+        assert!(
+            matches!(rooms.find_or_open(asset, org, 10), Some(Found::Open { .. })),
+            "the room on shutdown's list is still found"
+        );
+        assert!(
+            rooms.find_or_open(Uuid::now_v7(), org, 10).is_none(),
+            "no room opens after shutdown took its list"
         );
     }
 
