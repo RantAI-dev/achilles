@@ -383,7 +383,7 @@ pub(crate) async fn load_view_as(
 }
 
 /// Builds one asset's view inside the caller's transaction, before commit: the request
-/// context (committed Space listings), the caller's grant role and star on `conn`.
+/// context (Space listings read on `conn`), the caller's grant role and star on `conn`.
 pub(crate) async fn load_view(
     conn: &mut PgConnection,
     ctx: &WorkspaceContext<'_>,

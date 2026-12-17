@@ -33,10 +33,10 @@ use achilles_workspace::caller::{WorkspaceCaller, WorkspaceContext};
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::files::download::{DownloadVariant, ShareLinkRef};
 use achilles_workspace::hooks::AssetCreateRefusal;
+use achilles_workspace::lists::{AssetListQuery, AssetSort, View};
 use achilles_workspace::share_links::{
     CreateShareLink, CreatedShareLink, LinkAudience, link_access,
 };
-use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
 use achilles_workspace::storage::{
     Contributors, PgUploadReservationReleaser, QuotaAssetCreateGuard, prune_expired_committed,
     reconcile_org,
@@ -1827,28 +1827,8 @@ async fn twenty_concurrent_link_resolves_by_another_creator_all_succeed() {
     write_org_tuples(&pool, org, creator, OrgRole::Member).await;
     let svc = service(pool.clone(), 1_000_000, true);
 
-    let space = svc
-        .create_space(
-            &WorkspaceCaller {
-                user_id: owner,
-                org_id: org,
-                role: OrgRole::Owner,
-                request_id: None,
-            },
-            CreateSpace {
-                name: "Shared".to_owned(),
-                description: None,
-                visibility: SpaceVisibility::Company,
-                default_access: Some(DefaultAccess::Edit),
-                team_id: None,
-                icon: None,
-                manager_ids: vec![owner],
-                member_ids: Vec::new(),
-            },
-        )
-        .await
-        .unwrap();
-    let asset = text_asset(&pool, &svc, org, creator, Some(space.id)).await;
+    let space = shared_space(&svc, &owner_caller(owner, org)).await;
+    let asset = text_asset(&pool, &svc, org, creator, Some(space)).await;
     let link = viewer_link(&svc, &caller(owner, org), asset).await;
     let blob_id: Uuid = sqlx::query_scalar(
         "SELECT blob_id FROM workspace_file_versions WHERE org_id = $1 AND asset_id = $2",
@@ -1883,6 +1863,90 @@ async fn twenty_concurrent_link_resolves_by_another_creator_all_succeed() {
                 assert_eq!(resolved.share_link_id, Some(link.link.id));
             }
             Err(err) => panic!("concurrent link resolve failed: {err:?}"),
+        }
+    }
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Twenty listings of one Space at once: the Space check must run on the listing's own
+/// transaction, or the pool runs out of second connections.
+#[tokio::test]
+async fn twenty_concurrent_space_listings_all_succeed() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    write_org_tuples(&pool, org, owner, OrgRole::Member).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+    let space = shared_space(&svc, &owner_caller(owner, org)).await;
+    let asset = text_asset(&pool, &svc, org, owner, Some(space)).await;
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(20));
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let svc = svc.clone();
+        let who = caller(owner, org);
+        let barrier = barrier.clone();
+        handles.push(tokio::spawn(async move {
+            let query = AssetListQuery {
+                view: View::Space,
+                space_id: Some(space),
+                q: None,
+                kinds: Vec::new(),
+                owner_id: None,
+                sort: AssetSort::default(),
+                limit: 50,
+            };
+            barrier.wait().await;
+            svc.list_assets(&who, &query, None).await
+        }));
+    }
+    for handle in handles {
+        match join(handle).await {
+            Ok(page) => {
+                assert_eq!(page.data.len(), 1);
+                assert_eq!(page.data.first().map(|row| row.id), Some(asset));
+            }
+            Err(err) => panic!("concurrent listing failed: {err:?}"),
+        }
+    }
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Twenty files moved from one Space to another at once: the checks on both Spaces must run on
+/// the move's own transaction, which already holds the asset row.
+#[tokio::test]
+async fn twenty_concurrent_moves_between_spaces_all_succeed() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    write_org_tuples(&pool, org, owner, OrgRole::Member).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+    let from = shared_space(&svc, &owner_caller(owner, org)).await;
+    let space = shared_space(&svc, &owner_caller(owner, org)).await;
+    let mut assets = Vec::new();
+    for _ in 0..20 {
+        assets.push(text_asset(&pool, &svc, org, owner, Some(from)).await);
+    }
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(assets.len()));
+    let mut handles = Vec::new();
+    for asset in assets {
+        let svc = svc.clone();
+        let who = caller(owner, org);
+        let barrier = barrier.clone();
+        handles.push(tokio::spawn(async move {
+            barrier.wait().await;
+            svc.move_asset(&who, asset, Some(space)).await
+        }));
+    }
+    for handle in handles {
+        match join(handle).await {
+            Ok(view) => assert_eq!(view.space.map(|s| s.id), Some(space)),
+            Err(err) => panic!("concurrent move failed: {err:?}"),
         }
     }
     pool.close().await;

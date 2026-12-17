@@ -222,7 +222,13 @@ pub(crate) async fn run_list(
         let viewer = Relation::new("viewer")?;
         if !ctx
             .perm
-            .check(caller.org()?, &caller.subject()?, &viewer, &space)
+            .check_on(
+                &mut *conn,
+                caller.org()?,
+                &caller.subject()?,
+                &viewer,
+                &space,
+            )
             .await?
         {
             return Err(WorkspaceError::NotFound);

@@ -58,8 +58,7 @@ pub(super) async fn creator_standing(
         _ => return Ok(None),
     };
     // The owner always qualifies: an owner counts as an editor and may share (decision 5). Answering
-    // that here keeps the permission service off the path of an owner's link. Its calls take a second
-    // pool connection, which a caller holding its own transaction may not have free.
+    // that here keeps the permission listings off the path of an owner's link, which is the common one.
     if asset.owner_id == creator {
         return Ok(Some(Standing {
             role: AssetRole::Editor,
