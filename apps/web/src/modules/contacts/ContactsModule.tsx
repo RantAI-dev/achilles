@@ -17,6 +17,8 @@ import { useMediaQuery } from '../../lib/useMediaQuery';
 import { canViewAgent } from '../../lib/permissions';
 import { AddExternalContact } from './AddExternalContact';
 import { ContactProfilePanel } from './ContactProfilePanel';
+import { ContactsPhoneHeader } from './ContactsPhoneHeader';
+import { useIsPhone } from '../../lib/phone';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
 import { matchesPerson, useScopedPeople, type ContactPerson } from './contactPeople';
@@ -42,6 +44,7 @@ export const ContactsModule: React.FC = () => {
   const showAgents = canAccess('agents');
   const { profileId, setProfileId, chartOpen, setChartOpen } = useContactsStore();
   const [search, setSearch] = useState('');
+  const isPhone = useIsPhone();
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
 
   const { scope, people, loading, failed } = useScopedPeople();
@@ -169,7 +172,8 @@ export const ContactsModule: React.FC = () => {
   return (
     <div className="relative flex h-full overflow-hidden bg-background">
       <div inert={listCovered} className="flex min-w-0 flex-1 flex-col">
-        <PageHeader title={title} count={count} className="border-b border-border">
+        {isPhone ? (
+          <ContactsPhoneHeader title={title} count={count}>
           {!showChart && (
             <ExpandingSearch
               value={search}
@@ -195,13 +199,49 @@ export const ContactsModule: React.FC = () => {
           )}
           {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
           {peopleTab && !isGuest && canAccess('chat') && (
-            <Button variant="default" size="md" onClick={startGroupChat}>
-              <MessageSquarePlus className="h-4 w-4" />
-              New group chat
-            </Button>
+            <Tooltip content="New group chat" side="bottom">
+              <Button variant="default" size="icon" aria-label="New group chat" onClick={startGroupChat}>
+                <MessageSquarePlus className="h-4 w-4" />
+              </Button>
+            </Tooltip>
           )}
           {tab === 'external' && <AddExternalContact />}
-        </PageHeader>
+          </ContactsPhoneHeader>
+        ) : (
+          <PageHeader title={title} count={count} className="border-b border-border">
+            {!showChart && (
+              <ExpandingSearch
+                value={search}
+                onChange={setSearch}
+                label={tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people'}
+              />
+            )}
+            {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
+              <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
+                <button
+                  type="button"
+                  aria-label="Org chart"
+                  aria-pressed={chartOpen}
+                  onClick={() => setChartOpen(!chartOpen)}
+                  className={cn(
+                    'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                    chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
+                  )}
+                >
+                  <Network className="h-4 w-4" />
+                </button>
+              </Tooltip>
+            )}
+            {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
+            {peopleTab && !isGuest && canAccess('chat') && (
+              <Button variant="default" size="md" onClick={startGroupChat}>
+                <MessageSquarePlus className="h-4 w-4" />
+                New group chat
+              </Button>
+            )}
+            {tab === 'external' && <AddExternalContact />}
+          </PageHeader>
+        )}
         {isGuest && tab === 'org' && (
           <p className="mx-auto w-full max-w-[1040px] px-6 pt-3 text-xs text-fg-3">
             Only people who share a channel, project or Space with you.

@@ -10,7 +10,7 @@ import type { ContactPerson } from './contactPeople';
 import { usePersonActions, type PersonAction } from './usePersonActions';
 
 /** Name, department and status share one grid, so the columns line up from row to row. */
-export const LIST_GRID = 'grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,0.9fr)] items-center gap-4 max-md:grid-cols-[minmax(0,1fr)_auto]';
+export const LIST_GRID = 'grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,0.9fr)] items-center gap-4 max-md:grid-cols-[minmax(0,1fr)]';
 
 export const ListShell: React.FC<{ children: React.ReactNode; label: string }> = ({ children, label }) => (
   <div className="mx-auto w-full max-w-[1040px] px-6 pt-3 pb-10" role="list" aria-label={label}>
@@ -61,6 +61,7 @@ const PersonRow: React.FC<PersonRowProps> = ({ person, selected, onOpen }) => {
   const showPresence = canAccess('presence');
   const hasActions = !!(actions.message.run || actions.call.run || actions.email.run);
   const isYou = person.id === currentUser.id;
+  const phoneStatus = showPresence && person.status && person.status !== 'available' ? person.status : null;
 
   return (
     <div
@@ -85,11 +86,17 @@ const PersonRow: React.FC<PersonRowProps> = ({ person, selected, onOpen }) => {
             {person.name}
             {isYou && <span className="font-normal text-fg-3"> (you)</span>}
           </span>
-          {person.title && <span className="block truncate text-[13px] text-fg-2">{person.title}</span>}
+          {(person.title || phoneStatus) && (
+            <span className="block truncate text-[13px] text-fg-2">
+              {person.title}
+              {/* A phone has no presence column, so anything but Available joins the title line. */}
+              {phoneStatus && <span className="md:hidden">{person.title ? ' · ' : ''}{STATUS_LABELS[phoneStatus]}</span>}
+            </span>
+          )}
         </span>
       </button>
       <span className="truncate text-[13px] text-fg-2 max-md:hidden">{person.departmentName}</span>
-      <span className="relative flex h-8 min-w-0 items-center">
+      <span className="relative flex h-8 min-w-0 items-center max-md:hidden">
         {showPresence && (
           <span className={cn('min-w-0 transition-opacity duration-150', hasActions && 'group-hover:opacity-0 group-focus-within:opacity-0')}>
             <StatusText status={person.status} />

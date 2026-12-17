@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Building2, CalendarDays, Copy, Mail, MessageSquare, Phone, Users, X } from 'lucide-react';
+import { Building2, CalendarDays, ChevronLeft, Copy, Mail, MessageSquare, Phone, Users, X } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
 import { PersonAvatar } from '../../components/profile/PersonAvatar';
@@ -147,8 +147,8 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
   };
 
   return (
-    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[-12px_0_32px_-12px_rgb(0_0_0/0.18)] max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 max-md:shadow-none focus:outline-none">
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border pl-5 pr-3">
+    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[-12px_0_32px_-12px_rgb(0_0_0/0.18)] max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 max-md:shadow-none max-md:pt-[max(env(safe-area-inset-top),12px)] focus:outline-none">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border pl-5 pr-3 max-md:hidden">
         <h2 className="text-[15px] font-semibold text-foreground">Profile</h2>
         <Tooltip content="Close" shortcut="Esc" side="bottom">
           <button
@@ -161,8 +161,17 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
           </button>
         </Tooltip>
       </div>
+      {/* On a phone the profile is its own page: a round back button floats at the top left. */}
+      <button
+        type="button"
+        aria-label="Back to the list"
+        onClick={onClose}
+        className="absolute left-4 top-[max(env(safe-area-inset-top),12px)] z-10 grid h-11 w-11 place-items-center rounded-full bg-background/90 text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.06),0_4px_16px_rgba(16,24,40,0.08)] ring-1 ring-border backdrop-blur transition-transform duration-150 active:scale-[0.94] cursor-pointer md:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        <ChevronLeft className="h-5 w-5" />
+      </button>
 
-      <div className="flex-1 overflow-y-auto px-5 pt-6 pb-8 scroll-fade-y">
+      <div className="flex-1 overflow-y-auto px-5 pt-6 pb-8 scroll-fade-y max-md:pt-12">
         <div className="flex flex-col items-center text-center">
           <PersonAvatar userId={person.id} name={person.name} size="lg" showPresence={canAccess('presence')} className={BIG_AVATAR} />
           <p className="mt-3 max-w-full text-lg font-semibold tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">{person.name}</p>
