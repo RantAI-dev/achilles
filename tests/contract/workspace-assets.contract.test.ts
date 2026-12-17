@@ -236,7 +236,7 @@ describeContract("workspace-assets", (target) => {
     expect(fieldsOf(await expectErrorEnvelope(zeroLimit, "invalid_request"))).toContain("/limit");
   });
 
-  test("A16 (assets): create statuses and field pointers, 404 and 403 on Spaces, duplicate with no hook is 409 conflict", async () => {
+  test("A16 (assets): create statuses and field pointers, 404 and 403 on Spaces, duplicate of a kind with no copy hook is 409 conflict", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const readOnly = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
@@ -257,7 +257,33 @@ describeContract("workspace-assets", (target) => {
       "permission_denied",
     );
 
-    const doc = await createAsset(org.owner, { kind: "doc", title: "Plan" });
-    await expectErrorEnvelope(await api(target(), "POST", assetPath(doc.id, "/duplicate"), { cookie: org.owner.cookie, body: {} }), "conflict");
+    for (const kind of ["form", "base"] as const) {
+      const source = await createAsset(org.owner, { kind, title: "Plan" });
+      await expectErrorEnvelope(await api(target(), "POST", assetPath(source.id, "/duplicate"), { cookie: org.owner.cookie, body: {} }), "conflict");
+    }
+  });
+
+  test("A8 (duplicate): a doc, sheet or slide is copied to the caller, in the Space only when the caller can edit there", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const readOnly = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
+    const duplicate = (caller: Person, id: string, body: Record<string, unknown>) =>
+      api(target(), "POST", assetPath(id, "/duplicate"), { cookie: caller.cookie, body });
+
+    for (const kind of ["doc", "sheet", "slide"] as const) {
+      const source = await createAsset(org.owner, { kind, title: "Plan", spaceId: readOnly.id });
+      const own = await json<Asset>(await duplicate(org.owner, source.id, {}), 201);
+      expect(own.id).not.toBe(source.id);
+      expect(own).toMatchObject({ kind, title: "Copy of Plan", space: { id: readOnly.id }, owner: { id: org.owner.userId } });
+      expect(await getAsset(org.owner, own.id)).toEqual(own);
+
+      const viewers = await json<Asset>(await duplicate(org.member, source.id, { title: " Mine " }), 201);
+      expect(viewers).toMatchObject({ kind, title: "Mine", space: null, owner: { id: org.member.userId } });
+      expect((await getAsset(org.owner, source.id)).title).toBe("Plan");
+    }
+
+    const source = await createAsset(org.owner, { kind: "doc", title: "Plan" });
+    expect(fieldsOf(await expectErrorEnvelope(await duplicate(org.owner, source.id, { title: "   " }), "invalid_request"))).toContain("/title");
+    await expectErrorEnvelope(await duplicate(org.member, source.id, {}), "not_found");
   });
 });
