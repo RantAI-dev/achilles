@@ -4,11 +4,10 @@
 // not edit to make them pass. Server target only.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { exec } from "./fixtures.ts";
 import type { ErrorEnvelope } from "./harness.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { api, deactivateInDb, invitedPerson, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
-import { type Asset, syncOrgTuples } from "./workspace-fixtures.ts";
+import { type Asset, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
 
 const ASSETS = "/v1/workspace/assets";
 const GROUPS = "/v1/user-groups";
@@ -70,17 +69,14 @@ describeContract("workspace-sharing", (target) => {
 
   /** Trashes an asset behind the API, the way W4-2d will: the trash pair set by SQL. */
   async function trash(assetId: string): Promise<void> {
-    await exec(
-      "UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' WHERE id = $1",
-      assetId,
-    );
+    await trashAsset(target(), assetId);
   }
 
   test("Behaviour 1: the list is { data, nextCursor }, newest first, camelCase, and a group has a null email", async () => {
     const org = await orgWithRoles(target());
     const mira = await person(target(), "member", org.orgId);
     const gus = await person(target(), "guest", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const crew = await createGroup(org.owner, [mira.userId]);
 
@@ -113,7 +109,7 @@ describeContract("workspace-sharing", (target) => {
     const org = await orgWithRoles(target());
     const viewer = await person(target(), "member", org.orgId);
     const stranger = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     expect((await postGrant(org.owner, doc.id, { email: viewer.email, role: "viewer" })).status).toBe(201);
 
@@ -124,7 +120,7 @@ describeContract("workspace-sharing", (target) => {
   test("Behaviour 2: a new grant is 201, a repeat for the same subject is 200 with the role set, and an email in another case still matches", async () => {
     const org = await orgWithRoles(target());
     const mira = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     const created = await postGrant(org.owner, doc.id, { email: mira.email, role: "viewer" });
@@ -143,7 +139,7 @@ describeContract("workspace-sharing", (target) => {
 
   test("Behaviour 2: exactly one of email or groupId, else 400 invalid_request with a field pointer", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const crew = await createGroup(org.owner, []);
 
@@ -161,7 +157,7 @@ describeContract("workspace-sharing", (target) => {
     await deactivateInDb(target(), org.orgId, gone.userId);
     const foreignOwner = await person(target(), "owner");
     const foreignGroup = await createGroup(foreignOwner, []);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     const bodies = [
@@ -186,7 +182,7 @@ describeContract("workspace-sharing", (target) => {
 
   test("Behaviour 4: a guest email is a guest subject", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     const grant = await json<AssetGrant>(await postGrant(org.owner, doc.id, { email: org.guest.email, role: "viewer" }), 201);
@@ -196,7 +192,7 @@ describeContract("workspace-sharing", (target) => {
 
   test("Behaviour 5: the owner as recipient is 409 conflict", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
 
     await expectErrorEnvelope(await postGrant(org.owner, doc.id, { email: org.owner.email, role: "editor" }), "conflict");
@@ -206,7 +202,7 @@ describeContract("workspace-sharing", (target) => {
     const org = await orgWithRoles(target());
     const mira = await person(target(), "member", org.orgId);
     const ben = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const miraGrant = await json<AssetGrant>(await postGrant(org.owner, doc.id, { email: mira.email, role: "viewer" }), 201);
     const benGrant = await json<AssetGrant>(await postGrant(org.owner, doc.id, { email: ben.email, role: "viewer" }), 201);
@@ -229,7 +225,7 @@ describeContract("workspace-sharing", (target) => {
   test("Behaviour 8: a guest gets 403 permission_denied on every grant write and on the list, even on an asset they own", async () => {
     const org = await orgWithRoles(target());
     const mira = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const guestDoc = await createAsset(org.guest, "Guest notes");
     const doc = await createAsset(org.owner, "Q3 plan");
     const miraGrant = await json<AssetGrant>(await postGrant(org.owner, doc.id, { email: mira.email, role: "viewer" }), 201);
@@ -250,7 +246,7 @@ describeContract("workspace-sharing", (target) => {
 
   test("Behaviour 8: a guest owner's canShare is false in every asset view", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const own = await createAsset(org.guest, "Guest notes");
 
     const view = await getAsset(org.guest, own.id);
@@ -260,7 +256,7 @@ describeContract("workspace-sharing", (target) => {
 
   test("Behaviour 9: a trashed asset refuses a grant with 409 asset_trashed", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Old draft");
     await trash(doc.id);
 
@@ -270,7 +266,7 @@ describeContract("workspace-sharing", (target) => {
   test("Behaviour 11: a group editor sees the role in the asset view and finds the asset in Shared with Me", async () => {
     const org = await orgWithRoles(target());
     const ana = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     const doc = await createAsset(org.owner, "Q3 plan");
     const crew = await createGroup(org.owner, [ana.userId]);
     expect((await postGrant(org.owner, doc.id, { groupId: crew, role: "editor" })).status).toBe(201);
@@ -289,7 +285,7 @@ describeContract("workspace-sharing", (target) => {
   test("Behaviour 12: a grant that names the caller is 409 share_self_grant, on a new grant and on a PATCH of their own grant", async () => {
     const org = await orgWithRoles(target());
     const mira = await person(target(), "member", org.orgId);
-    await syncOrgTuples(org.orgId);
+    await syncOrgTuples(target(), org.orgId);
     // A company Space whose default is edit: a member is an editor there, so may share.
     const space = await json<{ id: string }>(
       await api(target(), "POST", SPACES, {
