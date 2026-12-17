@@ -67,7 +67,11 @@ pub(crate) fn cors_layer(web: &WebConfig) -> Option<CorsLayer> {
                 HeaderName::from_static("idempotency-key"),
                 HeaderName::from_static("x-request-id"),
             ])
-            .expose_headers([HeaderName::from_static("x-request-id"), header::RETRY_AFTER])
+            .expose_headers([
+                HeaderName::from_static("x-request-id"),
+                header::RETRY_AFTER,
+                HeaderName::from_static("achilles-crdt-generation"),
+            ])
             .max_age(CORS_MAX_AGE),
     )
 }

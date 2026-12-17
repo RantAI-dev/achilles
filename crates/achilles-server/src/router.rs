@@ -13,6 +13,7 @@ use crate::blobs;
 use crate::calendar;
 use crate::calls::{self, CallsState};
 use crate::chat::{self, ChatState};
+use crate::crdt::CrdtState;
 use crate::meetings::{self, LiveKitWebhookState, MeetingsState};
 use crate::middleware;
 use crate::notifications::{self, NotificationsState};
@@ -143,7 +144,7 @@ pub fn build_app_for_env(
 ) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let extra = module_routes(org, ws, chat, notifications, None, env, test_jobs);
+    let extra = module_routes(org, ws, chat, notifications, None, env, test_jobs, None);
     layered(state, auth, blobs, extra)
 }
 
@@ -166,10 +167,55 @@ pub fn build_app_with_meetings(
     env: AppEnv,
     test_jobs: Option<TestJobsState>,
 ) -> Router {
+    build_app_with_meetings_and_crdt(
+        state,
+        org,
+        blobs,
+        ws,
+        chat,
+        notifications,
+        meetings,
+        calls,
+        webhook,
+        env,
+        test_jobs,
+        None,
+    )
+}
+
+/// [`build_app_with_meetings`] plus the document sync routes under `/v1/crdt/*` when
+/// `crdt` is `Some`, under the same layers.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builder aggregates per-module states"
+)]
+pub fn build_app_with_meetings_and_crdt(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+    ws: WsState,
+    chat: ChatState,
+    notifications: NotificationsState,
+    meetings: MeetingsState,
+    calls: CallsState,
+    webhook: LiveKitWebhookState,
+    env: AppEnv,
+    test_jobs: Option<TestJobsState>,
+    crdt: Option<CrdtState>,
+) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let extra = module_routes(org, ws, chat, notifications, Some(calls), env, test_jobs)
-        .merge(meetings::router().with_state(meetings));
+    let extra = module_routes(
+        org,
+        ws,
+        chat,
+        notifications,
+        Some(calls),
+        env,
+        test_jobs,
+        crdt,
+    )
+    .merge(meetings::router().with_state(meetings));
     layered_with_webhook(state, auth, blobs, extra, Some(webhook))
 }
 
@@ -188,6 +234,7 @@ fn module_routes(
     calls: Option<CallsState>,
     env: AppEnv,
     test_jobs: Option<TestJobsState>,
+    crdt: Option<CrdtState>,
 ) -> Router {
     let mut routes = Router::new()
         .merge(org::router().with_state(org.clone()))
@@ -198,6 +245,9 @@ fn module_routes(
         .merge(notifications::router().with_state(notifications));
     if let Some(calls_state) = calls {
         routes = routes.merge(calls::router().with_state(calls_state));
+    }
+    if let Some(crdt_state) = crdt {
+        routes = routes.merge(crate::crdt::router().with_state(crdt_state));
     }
     if env == AppEnv::Test
         && let Some(test_jobs_state) = test_jobs
