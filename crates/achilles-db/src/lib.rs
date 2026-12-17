@@ -59,7 +59,11 @@ const MIGRATION_TURN_WAIT: Duration = Duration::from_secs(600);
 /// (`ACHILLES_DB_MAX_CONNECTIONS=1`) must still leave a connection for the migrations.
 async fn take_migration_turn(db: &Db) -> Result<PgConnection, DbError> {
     let options = db.pool().connect_options();
-    let mut conn = PgConnection::connect_with(&options).await?;
+    // Bounded like the pool's first connection, so an unreachable server fails within
+    // acquire_timeout instead of hanging the start.
+    let mut conn = tokio::time::timeout(db.acquire_timeout, PgConnection::connect_with(&options))
+        .await
+        .map_err(|_| DbError::Timeout)??;
     let deadline = tokio::time::Instant::now() + MIGRATION_TURN_WAIT;
     loop {
         let taken: bool = sqlx::query_scalar(TAKE_MIGRATION_TURN)
