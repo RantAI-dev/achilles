@@ -58,7 +58,7 @@ export function useScopedPeople(): ScopedPeople {
   const directory = directoryQuery.data;
   const { data: departments = [] } = useDepartments({ enabled: showDepartments });
   const { subtreeIdsById } = useDepartmentPeopleCounts(departments, directory ?? []);
-  const { data: groups = [] } = useUserGroups({ enabled: tab === 'groups' });
+  const { data: groups = [], isLoading: groupsLoading } = useUserGroups({ enabled: tab === 'groups' });
   const { selectedDepartmentId, selectedTeamId, selectedGroupId } = useContactsStore();
   const groupId = tab === 'groups' ? (selectedGroupId ?? groups[0]?.id ?? null) : null;
   const groupMembers = useUserGroupMembers(groupId);
@@ -101,7 +101,8 @@ export function useScopedPeople(): ScopedPeople {
 
     if (tab === 'groups') {
       const group = groups.find((g) => g.id === groupId);
-      if (!group) return { scope: null, people: [], loading: false, failed: false };
+      // While the groups load there is no scope yet; say so, so the page does not flash "Everyone / No contacts yet.".
+      if (!group) return { scope: null, people: [], loading: groupsLoading, failed: false };
       return {
         scope: { kind: 'group', id: group.id, name: group.name },
         people: (groupMembers.data ?? []).map(fromEntry).sort(byName),
@@ -132,7 +133,7 @@ export function useScopedPeople(): ScopedPeople {
     };
   }, [
     users, departments, directory, directoryQuery.isLoading, directoryQuery.isError, showDepartments, isGuest, tab,
-    teams, selectedTeamId, groups, groupId, groupMembers.data, groupMembers.isLoading, groupMembers.isError,
+    teams, selectedTeamId, groups, groupsLoading, groupId, groupMembers.data, groupMembers.isLoading, groupMembers.isError,
     guestCollaboratorIds, selectedDepartmentId, subtreeIdsById, canAccess,
   ]);
 }
