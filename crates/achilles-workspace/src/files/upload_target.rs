@@ -42,6 +42,12 @@ impl WorkspaceService {
                 if !self.check_asset(caller, asset_id, "viewer").await? {
                     return Err(WorkspaceError::NotFound);
                 }
+                // Editor right after viewer, before the kind and trash answers, as
+                // prepare_thumbnail judges: a viewer learns nothing about the asset's
+                // state here beyond what viewing already showed them.
+                if !self.check_asset(caller, asset_id, "editor").await? {
+                    return Err(WorkspaceError::PermissionDenied);
+                }
                 // One read needs no transaction: the row comes straight from the pool, so
                 // nothing awaits after a commit here.
                 let row = fetch_asset_row(&self.pool, caller.org_id, asset_id, AssetRowLock::None)
@@ -56,9 +62,6 @@ impl WorkspaceService {
                 }
                 if row.trashed_at.is_some() {
                     return Err(WorkspaceError::AssetTrashed);
-                }
-                if !self.check_asset(caller, asset_id, "editor").await? {
-                    return Err(WorkspaceError::PermissionDenied);
                 }
                 Ok(())
             }
