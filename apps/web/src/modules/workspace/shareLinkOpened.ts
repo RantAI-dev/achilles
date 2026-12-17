@@ -144,12 +144,18 @@ export function markOpenedShareLinkUnstarred(assetId: string): void {
 registerStoreReset(resetShareLinkSession);
 
 /** The link-opened file for this session epoch and person, or null for any other session. */
-export function useOpenedShareLink(epoch: number, userId: string): OpenedShareLink | null {
-  const opened = useSyncExternalStore(subscribe, () => state.opened, () => state.opened);
+export function getOpenedShareLink(epoch: number, userId: string): OpenedShareLink | null {
+  const opened = state.opened;
   if (!opened || opened.epoch !== epoch || opened.userId !== userId || isExpired(opened)) {
     return null;
   }
   return opened;
+}
+
+/** The link-opened file for this session epoch and person, or null for any other session. */
+export function useOpenedShareLink(epoch: number, userId: string): OpenedShareLink | null {
+  useSyncExternalStore(subscribe, () => state.opened, () => state.opened);
+  return getOpenedShareLink(epoch, userId);
 }
 
 /** Why this file, opened by a link earlier in this session by this person, is open no longer. */
