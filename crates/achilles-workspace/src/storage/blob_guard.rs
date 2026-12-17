@@ -94,16 +94,7 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
         blob_id: Uuid,
     ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
         Box::pin(async move {
-            let reserved: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM workspace_upload_reservations \
-                 WHERE org_id = $1 AND blob_id = $2)",
-            )
-            .bind(org_id)
-            .bind(blob_id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(internal)?;
-            if !reserved {
+            if !self.has_reservation(&mut *conn, org_id, blob_id).await? {
                 return Ok(());
             }
 

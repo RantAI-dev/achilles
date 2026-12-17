@@ -42,7 +42,7 @@ name = "storage"
 path = "tests/storage/main.rs"
 required-features = ["pg-tests"]
 
-# W4-2c review finding 3: blob.reclaim of a reserved blob takes no org-row lock.
+# blob.reclaim of a reserved blob takes no org-row lock.
 [[test]]
 name = "reclaim_reservation_pg"
 path = "tests/reclaim_reservation_pg.rs"
