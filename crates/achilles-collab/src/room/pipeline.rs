@@ -67,6 +67,10 @@ impl Room {
             return Flow::Continue;
         }
         let inserted = update.insertions(true);
+        if !self.predecessors(&inserted) {
+            self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
+            return Flow::Continue;
+        }
         if !self.owns(user, &inserted) {
             self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
             return Flow::Continue;
@@ -157,6 +161,27 @@ impl Room {
     async fn recover(&mut self, conn: Uuid, close: Close, pre_sv: StateVector) -> Flow {
         self.reject(conn, close);
         self.rebuild(pre_sv).await
+    }
+
+    /// True when no client the update writes has a clock gap against the room: its ranges joined
+    /// with `[0, room clock)` must form one range from 0. yrs fills an internal gap with a Skip
+    /// and integrates the rest, which a real client then shows with everything past the gap
+    /// hidden, so the check runs before anything is applied.
+    fn predecessors(&self, inserted: &IdSet) -> bool {
+        let Some(doc) = self.doc() else {
+            return false;
+        };
+        let known = doc.transact().state_vector();
+        inserted.iter().all(|(client, ranges)| {
+            let mut covered = known.get(client);
+            ranges.iter().all(|range| {
+                if range.start > covered {
+                    return false;
+                }
+                covered = covered.max(range.end);
+                true
+            })
+        })
     }
 
     /// True when every client the update writes past the room's state vector is unbound or bound to

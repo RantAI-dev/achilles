@@ -1,0 +1,87 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+//! Focused tests of the update pipeline's predecessor rule and check order (plan item 11, as
+//! amended by the review fixes). Each test names the defect it reproduced.
+
+mod support;
+
+use achilles_collab::access::DocRole;
+use support::{Client, GENERATION, Harness, Peer};
+
+/// A client that has sent its auth frame and HELLO, and has read its SYNC.
+async fn joined(h: &Harness, session: &achilles_auth::SessionContext) -> Client {
+    let mut client = h.open(session);
+    client.expect_sync().await;
+    client
+}
+
+/// Fix 1: a block inserted at index 0 does not depend on the skipped clocks, so it integrates
+/// cleanly in yrs even though its clocks leave a gap against the room. It must still be refused:
+/// a real Yjs client that later receives the stored update hides everything past the gap.
+#[tokio::test(start_paused = true)]
+async fn a_gap_against_the_room_is_refused_even_when_the_block_integrates_at_the_start() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut ada_client = joined(&h, &ada).await;
+    let mut bob_client = joined(&h, &bob).await;
+    let peer = Peer::new(5);
+    let first = peer.paragraph("a");
+    let _skipped = peer.paragraph("b");
+    let at_start = peer.paragraph_at_start("c");
+    ada_client.update(GENERATION, first);
+    assert_eq!(ada_client.expect_ack().await, 1);
+    bob_client.expect_update().await;
+    let loads_before = h.store.loads();
+    ada_client.update(GENERATION, at_start);
+    ada_client.expect_close(4400).await;
+    assert_eq!(
+        h.store.committed().len(),
+        1,
+        "the gapped update was not stored"
+    );
+    assert_eq!(
+        h.store.loads(),
+        loads_before,
+        "nothing was applied, so no rebuild"
+    );
+    bob_client.update(GENERATION, Peer::new(9).paragraph("fine"));
+    assert_eq!(bob_client.expect_ack().await, 2, "the room keeps serving");
+    // A later joiner sees only what was stored: "a" and Bob's block, never the gapped "c".
+    let grace = h.member(DocRole::Editor, "Grace");
+    let mut grace_client = h.open(&grace);
+    let synced = grace_client.expect_sync().await;
+    let joiner = Peer::new(10);
+    joiner.apply(&synced.diff);
+    assert_eq!(
+        joiner.texts(),
+        vec!["a".to_owned(), "fine".to_owned()],
+        "the gapped block is absent from the room state"
+    );
+}
+
+/// Fix 1: one update whose own clocks skip a range (a Skip block inside it) is refused before
+/// anything is applied, even though its first range starts at 0.
+#[tokio::test(start_paused = true)]
+async fn an_internal_clock_gap_inside_one_update_is_refused_before_applying() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let mut ada_client = joined(&h, &ada).await;
+    let gapped: Vec<u8> =
+        include_bytes!("../../achilles-docs/tests/fixtures/gap-internal-skip.bin").to_vec();
+    let loads_before = h.store.loads();
+    ada_client.update(GENERATION, gapped);
+    ada_client.expect_close(4400).await;
+    assert!(h.store.committed().is_empty(), "nothing was stored");
+    assert_eq!(h.store.append_attempts(), 0);
+    assert_eq!(
+        h.store.loads(),
+        loads_before,
+        "nothing was applied, so no rebuild"
+    );
+}
