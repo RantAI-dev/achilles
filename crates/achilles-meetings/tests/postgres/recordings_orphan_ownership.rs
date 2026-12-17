@@ -4,14 +4,15 @@
 //! while a young one keeps its file and its entry.
 
 use achilles_meetings::recordings_for_test::{
-    ProcessingInput, lock_recording, to_processing, to_recording, to_stopping,
+    ProcessingInput, ReasonRule, lock_recording, to_failed, to_processing, to_ready, to_recording,
+    to_stopping,
 };
 use achilles_meetings::{
     HashOutcome, RecordingEndReason, RecordingStatus, apply_livekit_webhook_event,
     drain_orphan_recording_keys, hash_once,
 };
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::pg::TestDb;
@@ -329,6 +330,26 @@ async fn failed_row_at_23_and_a_half_hours_is_not_revived_and_keeps_its_file() {
     db.finish().await;
 }
 
+/// Reads back the row's status and `ended_at` (epoch microseconds) on `conn`.
+async fn row_status_and_ended_us(
+    conn: &mut PgConnection,
+    rec_id: Uuid,
+) -> (RecordingStatus, Option<i64>) {
+    let row = sqlx::query(
+        "SELECT status, trunc(extract(epoch FROM ended_at) * 1000000)::bigint AS ended_us \
+         FROM meeting_recordings WHERE id = $1",
+    )
+    .bind(rec_id)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let status_raw: String = row.try_get("status").unwrap();
+    (
+        RecordingStatus::parse(&status_raw).unwrap(),
+        row.try_get("ended_us").unwrap(),
+    )
+}
+
 /// A `failed` row that ended 23 hours and 1 minute ago, with a reason that a late file may revive,
 /// stays failed under every transition that moves a recording to a live or processing state.
 /// Only the 23-hour window refuses `to_processing` here, so it is the guard under test.
@@ -355,19 +376,35 @@ async fn failed_row_over_23_hours_stays_failed_on_every_transition() {
     .execute(&db.pool)
     .await
     .unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    let (status_before, ended_before) = row_status_and_ended_us(&mut conn, rec_id).await;
+    drop(conn);
+    assert_eq!(status_before, RecordingStatus::Failed);
+    assert!(ended_before.is_some());
 
-    // Each transition reports the refusal as `Ok(false)`, the result that is not a change.
+    // Each transition reports the refusal as `Ok(false)`, the result that is not a change, and
+    // leaves the status and `ended_at` untouched.
     let mut tx = db.pool.begin().await.unwrap();
     assert!(lock_recording(&mut tx, rec_id).await.unwrap().is_some());
     assert!(
         !to_recording(&mut tx, rec_id).await.unwrap(),
         "to_recording moved a failed row to recording"
     );
+    assert_eq!(
+        row_status_and_ended_us(&mut tx, rec_id).await,
+        (status_before, ended_before),
+        "to_recording changed the row"
+    );
     assert!(
         !to_stopping(&mut tx, rec_id, RecordingEndReason::MeetingEnded)
             .await
             .unwrap(),
         "to_stopping moved a failed row to stopping"
+    );
+    assert_eq!(
+        row_status_and_ended_us(&mut tx, rec_id).await,
+        (status_before, ended_before),
+        "to_stopping changed the row"
     );
     assert!(
         !to_processing(
@@ -383,7 +420,46 @@ async fn failed_row_over_23_hours_stays_failed_on_every_transition() {
         .unwrap(),
         "to_processing revived a row that failed more than 23 hours ago"
     );
+    assert_eq!(
+        row_status_and_ended_us(&mut tx, rec_id).await,
+        (status_before, ended_before),
+        "to_processing changed the row"
+    );
+    assert!(
+        !to_failed(
+            &mut tx,
+            rec_id,
+            RecordingEndReason::ProcessingFailed,
+            ReasonRule::Override,
+        )
+        .await
+        .unwrap(),
+        "to_failed rewrote a failed row"
+    );
+    assert_eq!(
+        row_status_and_ended_us(&mut tx, rec_id).await,
+        (status_before, ended_before),
+        "to_failed changed the row"
+    );
+    assert!(
+        !to_ready(&mut tx, rec_id, Uuid::now_v7(), 2048, 0)
+            .await
+            .unwrap(),
+        "to_ready moved a failed row to ready"
+    );
+    assert_eq!(
+        row_status_and_ended_us(&mut tx, rec_id).await,
+        (status_before, ended_before),
+        "to_ready changed the row"
+    );
     tx.commit().await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    assert_eq!(
+        row_status_and_ended_us(&mut conn, rec_id).await,
+        (status_before, ended_before),
+        "a refused transition changed the row"
+    );
+    drop(conn);
     assert_eq!(
         recording_status_and_reason(&db.pool, rec_id).await,
         (
