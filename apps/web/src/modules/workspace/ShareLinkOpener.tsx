@@ -32,6 +32,25 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
   const openLink = useOpenShareLink();
   const [phase, setPhase] = useState<OpenerPhase>({ kind: 'opening' });
   const startedRef = useRef(false);
+  // An answer landing after its opener left, the session changed person, or a newer attempt
+  // started must do nothing at all: no store write, no address or module change, no phase.
+  const mountedRef = useRef(false);
+  const attemptRef = useRef(0);
+  const liveSessionRef = useRef({ epoch, userId: currentUser.id });
+  liveSessionRef.current = { epoch, userId: currentUser.id };
+  // The mutation object changes identity as it runs; the stable calls are kept here instead, so
+  // an attempt starting never re-runs the mount effect and sends a second request.
+  const mutateRef = useRef(openLink.mutateAsync);
+  const resetRef = useRef(openLink.reset);
+  mutateRef.current = openLink.mutateAsync;
+  resetRef.current = openLink.reset;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const goToWorkspace = useCallback(() => {
     window.history.replaceState(null, '', '/workspace');
@@ -40,27 +59,38 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
   }, [onOpened, setActiveModule]);
 
   const open = useCallback(async () => {
+    const startSession = liveSessionRef.current;
+    const attempt = (attemptRef.current += 1);
+    const isCurrent = () =>
+      mountedRef.current &&
+      attemptRef.current === attempt &&
+      liveSessionRef.current.epoch === startSession.epoch &&
+      liveSessionRef.current.userId === startSession.userId;
     try {
-      const opened = await openLink.mutateAsync({ token });
+      const opened = await mutateRef.current({ token });
+      if (!isCurrent()) return;
       setOpenedShareLink({
         linkId: opened.link.id,
         assetId: opened.asset.id,
         asset: opened.asset,
         linkRole: opened.link.role,
         expiresAt: opened.link.expiresAt ?? null,
-        epoch,
-        userId: currentUser.id,
+        epoch: startSession.epoch,
+        userId: startSession.userId,
       });
       setActiveAssetId(opened.asset.id);
       goToWorkspace();
     } catch (err) {
+      if (!isCurrent()) return;
       if (isApiError(err) && REFUSED_CODES.has(err.code)) {
+        // No retry names this link again; the token leaves the mutation cache at once.
+        resetRef.current();
         setPhase({ kind: 'refused', message: formatMutationError(err) });
       } else {
         setPhase({ kind: 'failed', message: formatUserFacingError(err, 'This link could not be opened. Try again.') });
       }
     }
-  }, [currentUser.id, epoch, goToWorkspace, openLink, setActiveAssetId, token]);
+  }, [goToWorkspace, setActiveAssetId, token]);
 
   // Once per visit, also under a double mount: the guard ref survives the remount's effects.
   useEffect(() => {
@@ -75,25 +105,29 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
 
   return (
     <div className="h-full flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
-      <p role="alert" className="text-sm font-medium text-foreground">
+      <p role="alert" className="max-w-md text-sm font-medium text-foreground">
         {phase.message}
       </p>
-      {phase.kind === 'refused' ? (
+      {phase.kind === 'failed' ? (
+        <>
+          <Button type="button" variant="outline" size="md" onClick={goToWorkspace}>
+            Go to Workspace
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="md"
+            onClick={() => {
+              setPhase({ kind: 'opening' });
+              void open();
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      ) : (
         <Button type="button" variant="outline" size="md" onClick={goToWorkspace}>
           Go to Workspace
-        </Button>
-      ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="md"
-          onClick={() => {
-            setPhase({ kind: 'opening' });
-            startedRef.current = false;
-            void open();
-          }}
-        >
-          Try again
         </Button>
       )}
     </div>
