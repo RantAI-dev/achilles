@@ -243,3 +243,38 @@ describe('GET assets: kind= is no filter, and each comma-separated kind is trimm
   });
 });
 
+describe('a team Space names a team: a non-admin lead is refused 403 before any missing-team error', () => {
+  test('a non-admin team lead who names a team that does not exist is 403 permission_denied', async () => {
+    const fetch = createDemoFetch();
+    const jordan = await login(fetch, 'jordan@rantai.test');
+
+    const res = await call(fetch, jordan, 'POST', '/v1/workspace/spaces', { name: 'Lead team', visibility: 'team', teamId: NO_SUCH_ID });
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('permission_denied');
+  });
+
+  test('an owner who names a team that does not exist is 400 on /teamId', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+
+    const res = await call(fetch, alex, 'POST', '/v1/workspace/spaces', { name: 'Owner team', visibility: 'team', teamId: NO_SUCH_ID });
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field: '/teamId', code: 'invalid' })]);
+  });
+
+  test('PATCH: a non-admin team lead who moves a Space to a team that does not exist is 403', async () => {
+    const fetch = createDemoFetch();
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const created = await call(fetch, jordan, 'POST', '/v1/workspace/spaces', {
+      name: 'Lead team Space',
+      visibility: 'team',
+      teamId: ENGINEERING_TEAM,
+    });
+    expect(created.status).toBe(201);
+    const { id: spaceId } = (await created.json()) as { id: string };
+
+    const res = await call(fetch, jordan, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { teamId: NO_SUCH_ID });
+    expect(res.status).toBe(403);
+  });
+});
+
