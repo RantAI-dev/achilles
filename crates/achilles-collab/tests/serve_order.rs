@@ -70,7 +70,7 @@ async fn a_slow_viewer_with_a_never_empty_queue_still_gets_pings_and_stays() {
 
     let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
     let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel();
-    let mut transport = DelayedTransport {
+    let transport = DelayedTransport {
         inbound: inbound_rx,
         outbound: outbound_tx,
     };
@@ -83,7 +83,7 @@ async fn a_slow_viewer_with_a_never_empty_queue_still_gets_pings_and_stays() {
         async move {
             run_document_socket(
                 manager,
-                &mut transport,
+                transport,
                 registry,
                 admission,
                 tickets,
