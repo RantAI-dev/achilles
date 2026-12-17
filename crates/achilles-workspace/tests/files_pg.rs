@@ -9,7 +9,8 @@
 //! Drive files at the PostgreSQL level, for what HTTP tests cannot show:
 //! twenty concurrent attaches of one blob, attach and duplicate racing the reservation
 //! prune for many rounds, two concurrent thumbnail replaces, the thumbnail compensating
-//! transaction, and the duplicate hook lookup order. Needs `--features pg-tests` and
+//! transaction, the duplicate hook lookup order, and twenty requests at once on the server's
+//! default pool. Needs `--features pg-tests` and
 //! `TEST_DATABASE_URL` (see `scripts/check.sh --part contract`).
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
@@ -36,10 +37,10 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-/// The production pool shape: exactly 10 connections with a 3 s acquire timeout. Twenty
+/// The default pool of the server: exactly 10 connections with a 3 s acquire timeout. Twenty
 /// concurrent requests against the org row lock must make progress on this pool alone,
 /// without any of them asking the permission service for a second connection while locked.
-async fn wide_pool(db: &TestDb) -> PgPool {
+async fn server_pool(db: &TestDb) -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL").unwrap();
     let options = PgConnectOptions::from_str(&url)
         .unwrap()
@@ -229,7 +230,7 @@ async fn join<T>(handle: tokio::task::JoinHandle<T>) -> T {
 #[tokio::test]
 async fn twenty_concurrent_attaches_of_one_blob_exactly_one_wins() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 1_000_000, true);
@@ -274,7 +275,7 @@ async fn twenty_concurrent_attaches_of_one_blob_exactly_one_wins() {
 #[tokio::test]
 async fn attach_and_duplicate_against_prune_never_deadlock_or_drift() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -345,7 +346,7 @@ async fn image_asset(pool: &PgPool, svc: &WorkspaceService, org: Uuid, user: Uui
 #[tokio::test]
 async fn thumbnail_replaced_by_two_callers_at_once_leaves_one_current() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 1_000_000, true);
@@ -423,7 +424,7 @@ async fn thumbnail_replaced_by_two_callers_at_once_leaves_one_current() {
 #[tokio::test]
 async fn thumbnail_commit_compensates_when_the_asset_changes() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 1_000_000, true);
@@ -473,7 +474,7 @@ async fn thumbnail_commit_compensates_when_the_asset_changes() {
 #[tokio::test]
 async fn missing_duplicate_hook_rolls_back_and_quota_refusal_wins() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let who = caller(user, org);
@@ -592,7 +593,7 @@ async fn missing_duplicate_hook_rolls_back_and_quota_refusal_wins() {
 #[tokio::test]
 async fn twenty_concurrent_attaches_of_twenty_blobs_all_succeed_pool10() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -635,7 +636,7 @@ async fn twenty_concurrent_attaches_of_twenty_blobs_all_succeed_pool10() {
 #[tokio::test]
 async fn twenty_concurrent_thumbnail_commits_all_succeed_pool10() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -689,7 +690,7 @@ async fn twenty_concurrent_thumbnail_commits_all_succeed_pool10() {
 #[tokio::test]
 async fn twenty_concurrent_duplicates_of_one_file_pool10() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
@@ -734,7 +735,7 @@ async fn twenty_concurrent_duplicates_of_one_file_pool10() {
 #[tokio::test]
 async fn duplicate_of_a_pinned_version_is_not_pinned() {
     let db = TestDb::new().await;
-    let pool = wide_pool(&db).await;
+    let pool = server_pool(&db).await;
     let org = org(&pool).await;
     let user = member(&pool, org).await;
     let svc = service(pool.clone(), 10_000_000, true);
