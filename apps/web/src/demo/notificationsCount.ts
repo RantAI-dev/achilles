@@ -2,6 +2,7 @@ import { isVisibleToMember } from './chatHistoryVisibility';
 import { NIL_UUID, requireConversationMember } from './handlers/chatShared';
 import type { NotificationRecord } from './notificationsStore';
 import type { DemoStore } from './store';
+import { canViewAsset } from './workspaceAccess';
 
 /**
  * The same visibility question the list asks (docs/notifications.md, W2-14): a chat row counts
@@ -35,6 +36,16 @@ export function isTargetVisible(
     // A calendar row stays readable while the viewer is still on the event (the organizer or an attendee).
     const ev = store.calendar.events.get(row.target.id);
     return ev !== undefined && ev.orgId === orgId && (ev.organizerId === userId || ev.attendees.some((a) => a.userId === userId));
+  }
+  if (row.source === 'workspace' && row.target.type === 'asset') {
+    // A share row stays readable while its asset is live and the viewer may still view it.
+    const asset = store.workspace.assets.get(row.target.id);
+    if (!asset || asset.orgId !== orgId || asset.trashedAt !== null) return false;
+    const user = store.users.get(userId);
+    const membership = store.findMembership(orgId, userId);
+    const org = store.orgs.get(orgId);
+    if (!user || !membership || !org) return false;
+    return canViewAsset(store, asset, { userId, orgId, role: membership.role, user, membership, org });
   }
   return row.source === 'demo';
 }
