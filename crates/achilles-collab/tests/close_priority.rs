@@ -53,9 +53,11 @@ async fn a_bystander_pushed_out_by_a_leave_gets_1013_and_no_strike() {
     let mut ada_client = joined(&h, &ada).await;
     let mut bob_client = joined(&h, &bob).await;
 
-    // Bob never reads: one broadcast fills most of his 300-byte queue behind the stuck send.
+    // Bob never reads: his socket sticks on Ada's awareness frame, and one broadcast fills
+    // most of his 300-byte queue behind it.
     bob_client.stall();
     ada_client.awareness(&json!({ "cursor": 1 }));
+    h.settle().await;
     tokio::time::advance(Duration::from_millis(150)).await;
     h.settle().await;
     ada_client.update(GENERATION, Peer::new(1).paragraph(&"x".repeat(200)));
@@ -63,9 +65,8 @@ async fn a_bystander_pushed_out_by_a_leave_gets_1013_and_no_strike() {
 
     // Ada's garbage update closes her 4400; her leave announcement overflows Bob's queue.
     ada_client.update(GENERATION, vec![9, 9, 9]);
-    ada_client.expect_close(4400).await;
-
     bob_client.resume();
+    ada_client.expect_close(4400).await;
     h.settle().await;
     bob_client.expect_close(1013).await;
 

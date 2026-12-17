@@ -5,9 +5,10 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! Fix 7: the socket writer. Every write has a timeout, and while a write is pending or between
-//! frames a disconnect, a shutdown or a room close takes effect at once: frames still queued
-//! are dropped and the close is the next thing written.
+//! Fix 7: the socket writer. Every write has a timeout. While a write is pending, a
+//! disconnect, a shutdown or a room close gives the send under way a short budget to finish;
+//! frames still queued behind it are dropped, and the close is written once it has finished
+//! (or not at all if it has not).
 
 mod support;
 
@@ -52,7 +53,7 @@ async fn until_close(client: &mut Client) -> Vec<String> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_disconnect_drops_queued_frames_and_the_close_is_next_written() {
+async fn a_disconnect_finishes_the_send_under_way_then_writes_the_close() {
     let h = Harness::new();
     let ada = h.member(DocRole::Editor, "Ada");
     let bob = h.member(DocRole::Editor, "Bob");
@@ -71,13 +72,17 @@ async fn a_disconnect_drops_queued_frames_and_the_close_is_next_written() {
     let kinds = until_close(&mut bob_client).await;
     assert_eq!(
         kinds,
-        vec!["error".to_owned(), "close:4401".to_owned()],
-        "no queued update was written after the disconnect"
+        vec![
+            "update".to_owned(),
+            "error".to_owned(),
+            "close:4401".to_owned()
+        ],
+        "the send under way finished within its budget; the queued rest were dropped"
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_registry_shutdown_drops_queued_frames_and_closes_1001() {
+async fn a_registry_shutdown_finishes_the_send_under_way_then_closes_1001() {
     let h = Harness::new();
     let ada = h.member(DocRole::Editor, "Ada");
     let bob = h.member(DocRole::Editor, "Bob");
@@ -91,7 +96,7 @@ async fn a_registry_shutdown_drops_queued_frames_and_closes_1001() {
     h.settle().await;
     bob_client.resume();
     let kinds = until_close(&mut bob_client).await;
-    assert_eq!(kinds, vec!["close:1001".to_owned()]);
+    assert_eq!(kinds, vec!["update".to_owned(), "close:1001".to_owned()]);
 }
 
 #[tokio::test(start_paused = true)]
