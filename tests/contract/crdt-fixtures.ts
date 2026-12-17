@@ -28,7 +28,7 @@ export type GrantRole = (typeof ROLE_NAMES)[number];
 
 // ---- Yjs varuints and frames
 
-export function concat(...parts: Uint8Array[]): Uint8Array {
+export function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
   for (const part of parts) {
@@ -39,7 +39,7 @@ export function concat(...parts: Uint8Array[]): Uint8Array {
 }
 
 /** A Yjs varuint: seven bits a byte, low bits first; the high bit is set on every byte but the last. */
-export function encodeVaruint(value: number): Uint8Array {
+export function encodeVaruint(value: number): Uint8Array<ArrayBuffer> {
   const out: number[] = [];
   let rest = value;
   while (rest >= 0x80) {
@@ -74,17 +74,17 @@ export function fromUtf8(bytes: Uint8Array): string {
 }
 
 /** `[HELLO][generation][state vector v1]`. */
-export function helloFrame(generation: number, stateVector: Uint8Array): Uint8Array {
+export function helloFrame(generation: number, stateVector: Uint8Array): Uint8Array<ArrayBuffer> {
   return concat(Uint8Array.of(TAG.HELLO), encodeVaruint(generation), stateVector);
 }
 
 /** `[UPDATE][generation][update v1]`. */
-export function updateFrame(generation: number, update: Uint8Array): Uint8Array {
+export function updateFrame(generation: number, update: Uint8Array): Uint8Array<ArrayBuffer> {
   return concat(Uint8Array.of(TAG.UPDATE), encodeVaruint(generation), update);
 }
 
 /** `[AWARENESS][JSON object]`; null sends the empty payload that clears the client's state. */
-export function awarenessFrame(state: Record<string, unknown> | null): Uint8Array {
+export function awarenessFrame(state: Record<string, unknown> | null): Uint8Array<ArrayBuffer> {
   return concat(Uint8Array.of(TAG.AWARENESS), state === null ? new Uint8Array() : utf8(JSON.stringify(state)));
 }
 
@@ -199,7 +199,7 @@ export class DocSocket {
     this.ws.send(JSON.stringify({ type: "auth", ticket }));
   }
 
-  send(bytes: Uint8Array | string): void {
+  send(bytes: Uint8Array<ArrayBuffer> | string): void {
     this.ws.send(bytes);
   }
 
