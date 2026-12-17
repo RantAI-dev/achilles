@@ -251,7 +251,6 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                     &mut disconnect,
                     &mut shutdown,
                     &mut room_closed,
-                    true,
                 )
                 .await;
                 if after_write(outcome, transport, &outbox).await {
@@ -259,18 +258,20 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                 }
             }
             () = wait_queued(&outbox) => {
+                // A close is queued (by the room or by the idle branch): the error frame and
+                // the close share one deadline however they got there, then the socket ends.
+                if outbox.is_closed() {
+                    drain_close(transport, &outbox).await;
+                    break;
+                }
                 if let Some(message) = outbox.pop() {
                     let was_close = matches!(message, DocOutbound::Close { .. });
-                    // A frame popped before its close was queued is abandoned when that close
-                    // lands; a frame of the close itself (popped after) is written through.
-                    let abort_on_room_close = !outbox.is_closed();
                     let outcome = write_raced(
                         transport,
                         message,
                         &mut disconnect,
                         &mut shutdown,
                         &mut room_closed,
-                        abort_on_room_close,
                     )
                     .await;
                     if outcome == WriteOutcome::Written && was_close {
@@ -367,7 +368,6 @@ async fn write_raced<T: DocTransport>(
     disconnect: &mut watch::Receiver<bool>,
     shutdown: &mut watch::Receiver<bool>,
     room_closed: &mut watch::Receiver<bool>,
-    abort_on_room_close: bool,
 ) -> WriteOutcome {
     if *disconnect.borrow() {
         return WriteOutcome::Disconnected;
@@ -375,7 +375,9 @@ async fn write_raced<T: DocTransport>(
     if *shutdown.borrow() {
         return WriteOutcome::Shutdown;
     }
-    if abort_on_room_close && *room_closed.borrow() {
+    // A close already queued: a normal frame is not started ahead of it. The close frame
+    // itself is written through (it is the last thing the socket sends either way).
+    if *room_closed.borrow() && !matches!(frame, DocOutbound::Close { .. }) {
         return WriteOutcome::RoomClosed;
     }
     let send = transport.send(frame);
@@ -388,7 +390,7 @@ async fn write_raced<T: DocTransport>(
         },
         () = wait_true(disconnect) => WriteOutcome::Disconnected,
         () = wait_true(shutdown) => WriteOutcome::Shutdown,
-        () = wait_true(room_closed), if abort_on_room_close => WriteOutcome::RoomClosed,
+        () = wait_true(room_closed) => WriteOutcome::RoomClosed,
         () = tokio::time::sleep(WRITE_TIMEOUT) => return WriteOutcome::TimedOut,
     };
     match tokio::time::timeout(CLOSE_BUDGET, &mut send).await {
