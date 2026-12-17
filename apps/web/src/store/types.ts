@@ -188,8 +188,6 @@ export interface AchillesContextValue {
   selectedWikiSpace: string | null;
   setSelectedWikiSpace: (space: string | null) => void;
   toggleStarAsset: (assetId: string) => void;
-  setAssetProjects: (assetId: string, projectIds: string[]) => void;
-  toggleAssetProject: (assetId: string, projectId: string) => void;
   shareModalAssetId: string | null;
   setShareModalAssetId: (id: string | null) => void;
   updateAssetSharing: (

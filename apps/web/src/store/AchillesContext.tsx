@@ -2432,72 +2432,6 @@ export const AchillesProvider: React.FC<{
     setAssets((prev) => prev.map((a) => (a.id === assetId ? { ...a, starred: !a.starred } : a)));
   }, []);
 
-  const setAssetProjects = useCallback(
-    (assetId: string, projectIds: string[]) => {
-      const target = assets.find((a) => a.id === assetId);
-      if (!target || !canMoveAsset(currentUser, target, spaces, teams)) {
-        showToast('Access denied', 'You do not have permission to link this file to projects.', 'info');
-        return;
-      }
-      const validIds = Array.from(
-        new Set(
-          projectIds.filter((pid) =>
-            projects.some(
-              (p) => p.id === pid && p.status !== 'archived' && canViewProject(currentUser, p, teams)
-            )
-          )
-        )
-      );
-      setAssets((prev) =>
-        prev.map((a) =>
-          a.id === assetId
-            ? { ...a, projectIds: validIds.length > 0 ? validIds : [], updatedAt: 'Just now' }
-            : a
-        )
-      );
-      const names = validIds
-        .map((pid) => projects.find((p) => p.id === pid)?.name)
-        .filter(Boolean);
-      showToast(
-        names.length > 0 ? 'Updated project links' : 'Removed project links',
-        names.length > 0
-          ? `"${target.title}" linked to ${names.join(', ')}.`
-          : `"${target.title}" is no longer linked to any project.`,
-        'success'
-      );
-    },
-    [assets, projects, currentUser, spaces, teams, showToast]
-  );
-
-  const toggleAssetProject = useCallback(
-    (assetId: string, projectId: string) => {
-      const target = assets.find((a) => a.id === assetId);
-      const proj = projects.find((p) => p.id === projectId);
-      if (!target || !proj) return;
-      if (
-        !canMoveAsset(currentUser, target, spaces, teams) ||
-        !canViewProject(currentUser, proj, teams)
-      ) {
-        showToast('Access denied', 'You do not have permission to update project links for this file.', 'info');
-        return;
-      }
-      const existing = target.projectIds ?? [];
-      const hasLink = existing.includes(projectId);
-      const next = hasLink ? existing.filter((id) => id !== projectId) : [...existing, projectId];
-      setAssets((prev) =>
-        prev.map((a) =>
-          a.id === assetId ? { ...a, projectIds: next, updatedAt: 'Just now' } : a
-        )
-      );
-      showToast(
-        hasLink ? `Unlinked from ${proj.name}` : `Linked to ${proj.name}`,
-        `"${target.title}" updated.`,
-        hasLink ? 'info' : 'success'
-      );
-    },
-    [assets, projects, currentUser, spaces, teams, showToast]
-  );
-
   const updateAssetSharing = useCallback(
     (assetId: string, patch: Partial<Pick<WorkspaceAsset, 'linkAccess' | 'disableDownload' | 'linkExpiryDays'>>) => {
       const target = assets.find((a) => a.id === assetId);
@@ -6426,8 +6360,6 @@ export const AchillesProvider: React.FC<{
     selectedWikiSpace,
     setSelectedWikiSpace,
     toggleStarAsset,
-    setAssetProjects,
-    toggleAssetProject,
     shareModalAssetId,
     setShareModalAssetId,
     updateAssetSharing,

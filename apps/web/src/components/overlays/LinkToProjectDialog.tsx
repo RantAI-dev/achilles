@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, FolderKanban, Lock } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { getAssetContent, setAssetContent } from '../../store/assetContent';
 import type { WorkspaceAsset } from '../../types/achilles';
 import { canViewProject } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
@@ -18,7 +19,7 @@ export const LinkToProjectDialog: React.FC<LinkToProjectDialogProps> = ({
   open,
   onOpenChange,
 }) => {
-  const { currentUser, projects, teams, setAssetProjects } = useAchilles();
+  const { currentUser, projects, teams, showToast } = useAchilles();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const visibleProjects = useMemo(
@@ -31,7 +32,7 @@ export const LinkToProjectDialog: React.FC<LinkToProjectDialogProps> = ({
 
   useEffect(() => {
     if (open && asset) {
-      setSelectedIds(asset.projectIds ?? []);
+      setSelectedIds(getAssetContent(asset.id)?.projectIds ?? asset.projectIds ?? []);
     }
   }, [open, asset]);
 
@@ -41,9 +42,24 @@ export const LinkToProjectDialog: React.FC<LinkToProjectDialogProps> = ({
     );
   };
 
+  // The menu already checked the server's canMove right; only valid projects are kept.
+  // Linking writes the content store only, so the file's Modified time does not change.
   const handleSave = () => {
     if (!asset) return;
-    setAssetProjects(asset.id, selectedIds);
+    const validIds = [
+      ...new Set(selectedIds.filter((id) => visibleProjects.some((p) => p.id === id))),
+    ];
+    setAssetContent(asset.id, { projectIds: validIds });
+    const names = validIds
+      .map((id) => projects.find((p) => p.id === id)?.name)
+      .filter(Boolean);
+    showToast(
+      names.length > 0 ? 'Updated project links' : 'Removed project links',
+      names.length > 0
+        ? `"${asset.title}" linked to ${names.join(', ')}.`
+        : `"${asset.title}" is no longer linked to any project.`,
+      'success'
+    );
     onOpenChange(false);
   };
 
