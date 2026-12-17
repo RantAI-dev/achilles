@@ -390,7 +390,7 @@ impl Room {
     fn close_all(&mut self, close: Option<Close>) {
         for member in self.members.drain() {
             if let Some(close) = close {
-                member.outbox.close(close);
+                member.outbox.close_dropping_queued(close);
             }
         }
     }

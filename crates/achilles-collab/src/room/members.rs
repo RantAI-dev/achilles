@@ -265,7 +265,7 @@ impl Room {
             let Some(member) = self.members.get(&conn) else {
                 continue;
             };
-            member.outbox.close(close);
+            member.outbox.close_dropping_queued(close);
             let user = member.user_id;
             if close.code == CLOSE_INVALID_FRAME {
                 self.record_strike(user);
