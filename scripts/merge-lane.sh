@@ -4,30 +4,46 @@
 #   lane: auto    green check + green guard + clean first-pass review is enough to merge
 #   lane: owner   a person approves, by reading the plan and the evidence in the pull request
 #
-#   scripts/merge-lane.sh <base-ref> [--max-lines N]      exit 0 = auto, exit 10 = owner
+#   scripts/merge-lane.sh <base-ref> [--max-lines N]      exit 0 = auto, exit 10 = owner, exit 2 = cannot read the change
 #
 # A change goes to the owner when it touches a path in .agents/risky-paths (auth, money, tenancy,
 # migrations, deletes, deploy), touches a protected path, removes or skips a test, adds a
 # suppression or a dependency, looks like it carries a secret, or is too big to trust in one piece.
+#
+# The change is what the branch adds since its merge base with <base-ref>, so the base's newer
+# commits do not count. The rules and the guard come from this script's own directory. In CI,
+# .github/workflows/lane.yml runs the copy from the base branch, so a pull request cannot change the
+# rules that judge it. Every diff is read with the pinned options of guard-diff.sh.
 set -uo pipefail
-cd "$(git rev-parse --show-toplevel)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$(git rev-parse --show-toplevel)" || exit 2
 base="${1:?usage: scripts/merge-lane.sh <base-ref> [--max-lines N]}"; shift
 max_lines=600
 [ "${1:-}" = --max-lines ] && max_lines="${2:?}"
+rules="$here/../.agents"
+# The same pinned options as guard-diff.sh, which must stay identical to this list.
+pins=(--no-renames --no-color --no-ext-diff --no-textconv -a --src-prefix=a/ --dst-prefix=b/
+      --diff-algorithm=myers --indent-heuristic --ignore-submodules=none)
+
+[ -f "$rules/risky-paths" ] || { echo "lane: $rules/risky-paths is missing" >&2; exit 2; }
+mb="$(git merge-base "$base" HEAD)" || { echo "lane: no merge base between $base and HEAD" >&2; exit 2; }
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+git diff "${pins[@]}" -z --name-only "$mb" HEAD > "$work/names" \
+  || { echo "lane: git cannot list the change since $base" >&2; exit 2; }
 
 reasons=()
-changed="$(git diff --name-only "$base" HEAD)"
-
-if [ -f .agents/risky-paths ]; then
-  while IFS= read -r pat; do
-    case "$pat" in ''|'#'*) continue ;; esac
-    while IFS= read -r f; do [ -n "$f" ] && reasons+=("risky path: $f"); done \
-      < <(printf '%s\n' "$changed" | grep -E "$pat" || true)
-  done < .agents/risky-paths
-fi
+# Names only, NUL-separated: a quoted or non-ASCII name stays one path that the patterns can match.
+while IFS= read -r pat; do
+  case "$pat" in ''|'#'*) continue ;; esac
+  # grep exits 2 on a bad pattern: that stops the lane, instead of reading as "nothing risky".
+  grep -zE -- "$pat" "$work/names" > "$work/hits"; hit=$?
+  [ "$hit" -le 1 ] || { echo "lane: a line of $rules/risky-paths is not a valid regex: $pat" >&2; exit 2; }
+  while IFS= read -r -d '' f; do reasons+=("risky path: $f"); done < "$work/hits"
+done < "$rules/risky-paths"
 
 guard_err=0
-guard_out="$(scripts/guard-diff.sh "$base" --max-lines "$max_lines" 2>&1)" || guard_err=$?
+guard_out="$("$here/guard-diff.sh" "$base" --max-lines "$max_lines" 2>&1)" || guard_err=$?
 while IFS= read -r line; do
   case "$line" in
     "BLOCK "*)                      reasons+=("${line#BLOCK }") ;;

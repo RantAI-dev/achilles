@@ -5,9 +5,21 @@
 #
 #   scripts/guard-diff.sh <base-ref> [--scope '<regex of allowed paths>'] [--max-lines N]
 #
-# BLOCK findings fail the script. WARN findings are for the reviewer to judge.
+# BLOCK findings fail the script (exit 1). WARN findings are for the reviewer to judge. Exit 2 means
+# the change could not be read at all.
+#
+# The change is what the branch adds since its merge base with <base-ref>, so the base's newer
+# commits do not count. The protected paths come from this script's own .agents directory: in CI,
+# .github/workflows/lane.yml runs the copy from the base branch (see merge-lane.sh).
+#
+# Every diff is read with the options in `pins`: no rename or copy detection (a rename is a delete
+# and an add), no colour, no external or textconv driver, text for every file (a -diff or binary
+# attribute in .gitattributes would hide the lines), and one diff algorithm. The answer must not
+# depend on the user's git config or on the pull request's own attributes. merge-lane.sh keeps the
+# same list; change both together.
 set -uo pipefail
-cd "$(git rev-parse --show-toplevel)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$(git rev-parse --show-toplevel)" || exit 2
 
 base="${1:?usage: scripts/guard-diff.sh <base-ref> [--scope '<regex>'] [--max-lines N]}"; shift
 scope=""; max_lines=600
@@ -19,6 +31,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 git rev-parse --verify -q "$base" >/dev/null || { echo "guard: base ref '$base' not found" >&2; exit 2; }
+rules="$here/../.agents"
+[ -f "$rules/protected-paths" ] || { echo "guard: $rules/protected-paths is missing" >&2; exit 2; }
+mb="$(git merge-base "$base" HEAD)" || { echo "guard: no merge base between '$base' and HEAD" >&2; exit 2; }
+pins=(--no-renames --no-color --no-ext-diff --no-textconv -a --src-prefix=a/ --dst-prefix=b/
+      --diff-algorithm=myers --indent-heuristic --ignore-submodules=none)
 
 blocks=0; warns=0
 block() { echo "BLOCK $1"; blocks=$((blocks + 1)); }
@@ -31,56 +48,86 @@ suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|noch
 secret_pat='AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{24,}|\bghp_[A-Za-z0-9]{36}|\bxox[baprs]-[A-Za-z0-9-]{10,}'
 deps_file='(^|/)(package\.json|bun\.lock|pnpm-lock\.yaml|package-lock\.json|Cargo\.toml|Cargo\.lock|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|go\.(mod|sum))$'
 
-changed="$(git diff --name-only "$base" HEAD)"
-[ -z "$changed" ] && { echo "guard: no committed changes since $base"; exit 1; }
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+# lane_read <out> <git diff args...>: the change into a file. A git failure stops here, so it can
+# never read as an empty change.
+lane_read() {
+  local out="$1"; shift
+  git diff "${pins[@]}" "$@" "$mb" HEAD >"$out" 2>"$work/err" || {
+    echo "guard: git diff failed: $(head -n 1 "$work/err")" >&2; exit 2; }
+}
+# test_cases <rev> <path>: the test declarations in the file at <rev>, zero when it is not a file.
+# Counted from the two blobs, so a diff's alignment cannot hide a lost test.
+test_cases() { git cat-file blob "$1:$2" 2>/dev/null | grep -aEc -- "$test_decl" || true; }
+
+lane_read "$work/names" -z --name-only
+changed=()
+while IFS= read -r -d '' f; do changed+=("$f"); done < "$work/names"
+[ "${#changed[@]}" -gt 0 ] || { echo "guard: no committed changes since $base"; exit 1; }
 
 # 1. Scope
 if [ -n "$scope" ]; then
-  while IFS= read -r f; do [ -n "$f" ] && block "scope: $f is outside the brief's scope"; done \
-    < <(printf '%s\n' "$changed" | grep -Ev "$scope" || true)
+  while IFS= read -r -d '' f; do block "scope: $f is outside the brief's scope"; done \
+    < <(grep -zEv -- "$scope" "$work/names" || true)
 fi
 
-# 2. Protected paths (one regex per line in .agents/protected-paths)
-if [ -f .agents/protected-paths ]; then
-  while IFS= read -r pat; do
-    case "$pat" in ''|'#'*) continue ;; esac
-    while IFS= read -r f; do [ -n "$f" ] && block "protected: $f matches '$pat' (needs the owner's sign-off)"; done \
-      < <(printf '%s\n' "$changed" | grep -E "$pat" || true)
-  done < .agents/protected-paths
+# 2. Protected paths (one regex per line in .agents/protected-paths). One grep tells whether any
+# pattern matches a changed name; only then is each pattern tried, to name the one that matched.
+mapfile -t protected < <(grep -Ev '^(#|$)' "$rules/protected-paths" || true)
+if [ "${#protected[@]}" -gt 0 ]; then
+  printf '%s\n' "${protected[@]}" > "$work/protected.re"
+  # grep exits 2 on a bad pattern: that stops the guard, instead of reading as "nothing protected".
+  grep -zqE -f "$work/protected.re" "$work/names"; hit=$?
+  [ "$hit" -le 1 ] || { echo "guard: a line of $rules/protected-paths is not a valid regex" >&2; exit 2; }
+  if [ "$hit" -eq 0 ]; then
+    for pat in "${protected[@]}"; do
+      while IFS= read -r -d '' f; do block "protected: $f matches '$pat' (needs the owner's sign-off)"; done \
+        < <(grep -zE -- "$pat" "$work/names" || true)
+    done
+  fi
 fi
 
-# 3. Tests deleted or thinned
-while IFS= read -r f; do [ -n "$f" ] && block "tests: $f was deleted"; done \
-  < <(git diff --name-only --diff-filter=D "$base" HEAD | grep -E "$test_file" || true)
-while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  removed=$(git diff -U0 "$base" HEAD -- "$f" | grep -E '^-' | grep -Ev '^---' | sed 's/^-//' | grep -Ec "$test_decl" || true)
-  added=$(git diff -U0 "$base" HEAD -- "$f" | grep -E '^\+' | grep -Ev '^\+\+\+' | sed 's/^+//' | grep -Ec "$test_decl" || true)
-  [ "$removed" -gt "$added" ] && block "tests: $f lost $((removed - added)) test case(s)"
-done < <(git diff --name-only --diff-filter=M "$base" HEAD | grep -E "$test_file" || true)
+# 3. Tests deleted or thinned. A rename is a delete and an add, so a test moved out of the tests is
+# deleted here. A type change (a regular file replaced by a symlink) counts as a change to keep its cases.
+lane_read "$work/deleted" -z --name-only --diff-filter=D
+while IFS= read -r -d '' f; do block "tests: $f was deleted"; done \
+  < <(grep -zE -- "$test_file" "$work/deleted" || true)
+lane_read "$work/changed-tests" -z --name-only --diff-filter=MT
+while IFS= read -r -d '' f; do
+  before="$(test_cases "$mb" "$f")"; after="$(test_cases HEAD "$f")"
+  [ "$before" -gt "$after" ] && block "tests: $f lost $((before - after)) test case(s)"
+done < <(grep -zE -- "$test_file" "$work/changed-tests" || true)
 
-# 4-6. Added lines: skips, suppressions, secrets
+# 4-6. Added lines: skips, suppressions, secrets. Inside a hunk a line that starts with "+++ " is
+# content, not a file header, so it is scanned like any other added line.
+lane_read "$work/patch" -U0
+# NUL bytes are dropped first: awk implementations differ on them, and a dropped byte only joins
+# the text on either side, so a pattern split by one is still found.
 while IFS= read -r line; do
   loc="${line%%$'\t'*}"; text="${line#*$'\t'}"
   if   printf '%s' "$text" | grep -Eq "$secret_pat";   then block "secret: $loc looks like a credential"
   elif printf '%s' "$text" | grep -Eq "$skip_pat";     then block "skip: $loc: $(printf '%s' "$text" | cut -c1-100)"
   elif printf '%s' "$text" | grep -Eq "$suppress_pat"; then warn  "suppression: $loc: $(printf '%s' "$text" | cut -c1-100)"
   fi
-done < <(git diff -U0 "$base" HEAD | awk '
-  /^\+\+\+ /        { file = substr($0, 7); next }
-  /^@@ /            { split($3, a, ","); n = substr(a[1], 2) + 0; next }
-  /^\+/             { printf "%s:%d\t%s\n", file, n, substr($0, 2); n++ }')
+done < <(tr -d '\000' < "$work/patch" | awk '
+  /^diff --git /                   { inhunk = 0; next }
+  /^@@ /                           { inhunk = 1; split($3, a, ","); n = substr(a[1], 2) + 0; next }
+  !inhunk && /^\+\+\+ /            { file = substr($0, 7); next }
+  inhunk && /^\+/                  { printf "%s:%d\t%s\n", file, n, substr($0, 2); n++ }
+')
 
 # 7. Dependencies
-while IFS= read -r f; do [ -n "$f" ] && warn "deps: $f changed — a new dependency needs the owner's approval"; done \
-  < <(printf '%s\n' "$changed" | grep -E "$deps_file" || true)
+while IFS= read -r -d '' f; do warn "deps: $f changed — a new dependency needs the owner's approval"; done \
+  < <(grep -zE -- "$deps_file" "$work/names" || true)
 
-# 8. Size
-lines=$(git diff --numstat "$base" HEAD | awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }')
+# 8. Size: added and removed lines, with renames already split into a delete and an add
+lane_read "$work/numstat" --numstat
+lines=$(awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }' "$work/numstat")
 [ "$lines" -gt "$max_lines" ] && warn "size: $lines changed lines (limit $max_lines) — review quality drops on large diffs; split it"
 
 # 9. Uncommitted work
 [ -n "$(git status --porcelain)" ] && warn "dirty: uncommitted changes are not part of what you are reviewing"
 
-echo "guard: $blocks block, $warns warn ($(printf '%s\n' "$changed" | wc -l | tr -d ' ') files, $lines lines)"
+echo "guard: $blocks block, $warns warn (${#changed[@]} files, $lines lines)"
 [ "$blocks" -eq 0 ]
