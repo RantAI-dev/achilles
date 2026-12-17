@@ -71,7 +71,7 @@ impl BlobService {
             },
             self.config.max_size_bytes,
         )?;
-        let detected_type = sniff::detect_file(&bytes);
+        let detected_type = sniff::detect_upload(&bytes);
         // The declared type must be the type the bytes announce, checked before anything is stored.
         if detected_type != Some(validated.content_type.as_str()) {
             return Err(BlobError::Invalid(vec![validation::field_error(
