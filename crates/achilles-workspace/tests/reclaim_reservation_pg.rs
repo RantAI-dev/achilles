@@ -1,7 +1,7 @@
 #![cfg(feature = "pg-tests")]
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! W4-2c review finding 3: a `blob.reclaim` for a blob that still has an upload reservation must
+//! A `blob.reclaim` for a blob that still has an upload reservation must
 //! not take the org's `workspace_org_storage` row lock (and then hold it across the S3 delete).
 //! With `PgBlobQuotaGuard` it returns `Ok` at once, keeping the blob row, its object and its
 //! reservation; once the reservation is gone (what `prune_expired` does), the next reclaim
