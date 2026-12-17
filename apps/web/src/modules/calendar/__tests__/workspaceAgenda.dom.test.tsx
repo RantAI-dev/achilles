@@ -141,8 +141,7 @@ describe('Smart Schedule agenda from the server', () => {
     });
     const docId = await setup.createAsset('doc', 'Fresh Smart Agenda');
     mountCalendar(setup);
-    await waitFor(() => expect(workspaceCalls(setup.recorded).length).toBeGreaterThan(0));
-    await tick(200);
+    expect(workspaceCalls(setup.recorded)).toEqual([]);
     await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
     await waitFor(() => expect(bodies.length).toBe(1));
     expect(bodies[0].agendaDocId).toBe(docId);
@@ -160,13 +159,28 @@ describe('Smart Schedule agenda from the server', () => {
       return base(path, init);
     });
     mountCalendar(setup);
-    await waitFor(() => expect(workspaceCalls(setup.recorded).length).toBeGreaterThan(0));
-    await tick(200);
+    expect(workspaceCalls(setup.recorded)).toEqual([]);
     await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
     await waitFor(() => expect(bodies.length).toBe(1));
     // No agenda in the create request: the reader fell back to none, not to seed data.
     // (The demo door refuses the conference Smart Schedule names, so the create itself
     // is not asserted here.)
+    expect(bodies[0].agendaDocId).toBeNull();
+  });
+
+  it('when the files cannot load it still creates, without an agenda', async () => {
+    const bodies: { agendaDocId?: unknown }[] = [];
+    const setup = readerSetup((path, base, init) => {
+      if (path === '/v1/calendar/events' && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)) as { agendaDocId?: unknown });
+        return base(path, init);
+      }
+      if (path.includes('/v1/workspace/')) return refused(500);
+      return base(path, init);
+    });
+    mountCalendar(setup);
+    await userEvent.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await waitFor(() => expect(bodies.length).toBe(1));
     expect(bodies[0].agendaDocId).toBeNull();
   });
 });
