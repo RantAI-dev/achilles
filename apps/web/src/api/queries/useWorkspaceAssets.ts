@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
-import { isApiError } from '../errors';
+import { isApiError, isRefused } from '../errors';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   createAsset,
@@ -54,9 +54,9 @@ export function useWorkspaceAsset(assetId: string | null | undefined, options?: 
       queryKey: workspaceKeys.asset(epoch, assetId ?? ''),
       queryFn: ({ signal }) => getAsset(transport, assetId!, signal),
       enabled: Boolean(assetId) && (options?.enabled ?? true) && canAccess('workspace'),
-      // A refusal stays a refusal; retrying it only keeps the viewer on the loader for seconds.
+      // A refusal, a bad id or an ended session stays so; a retry only keeps the viewer on the loader.
       retry: (failures, error) =>
-        !(isApiError(error) && [400, 403, 404].includes(error.status)) && failures < 3,
+        !isRefused(error) && !(isApiError(error) && [400, 401].includes(error.status)) && failures < 3,
     },
     queryClient
   );

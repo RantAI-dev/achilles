@@ -38,6 +38,11 @@ export function isApiError(value: unknown, code?: string): value is ApiError {
   return value instanceof ApiError && (code === undefined || value.code === code);
 }
 
+/** The server will not show this: it is gone, or the viewer may not see it. Asking again does not help. */
+export function isRefused(err: unknown): boolean {
+  return isApiError(err) && (err.status === 403 || err.status === 404);
+}
+
 /**
  * A busy answer, not an absent service: the server asked for a retry soon (a short Retry-After),
  * so the same action works a moment later. A Retry-After of 60 or more, or none, is not busy.

@@ -1,12 +1,11 @@
 import React from 'react';
-import { formatUserFacingError } from '../../../api/errors';
+import { formatUserFacingError, isRefused } from '../../../api/errors';
 import { AchillesLoader } from '../../../components/ui/AchillesLoader';
 import { Button } from '../../../components/ui/button';
-import { isMissingOnServer } from './editorAsset';
 
 interface OpenedAssetStatusProps {
   loading: boolean;
-  /** The file query's error, or null. A missing file is not an error here: see `isMissingOnServer`. */
+  /** The file query's error, or null. A refused file is not an error here: see `isRefused`. */
   error: unknown;
   /** The viewer may see the file, but no editor here opens its kind. */
   unsupported: boolean;
@@ -25,7 +24,7 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
   }
   return (
     <div className="h-full flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
-      {error && !isMissingOnServer(error) ? (
+      {error && !isRefused(error) ? (
         <p role="alert" className="text-sm font-medium text-destructive">
           {formatUserFacingError(error, 'This file could not be loaded. Try again.')}
         </p>
