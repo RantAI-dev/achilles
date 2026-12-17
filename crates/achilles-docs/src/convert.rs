@@ -137,7 +137,16 @@ fn convert_child(child: &XmlOut, depth: usize, txn: &impl ReadTxn) -> Result<YNo
     }
     match child {
         XmlOut::Element(element) => convert_element(element, depth, txn),
-        XmlOut::Text(text) => convert_text(text, depth, txn),
+        XmlOut::Text(text) => {
+            // One node only here: a text child of an element expands into several in
+            // `convert_element`; at the top level a multi-node text is unsupported.
+            let mut nodes = convert_text(text, depth, txn)?;
+            if nodes.len() == 1 {
+                Ok(nodes.pop().unwrap_or(YNode::Embed))
+            } else {
+                Err(ConvertError::Unsupported)
+            }
+        }
         // A fragment nested in a fragment is not a Yjs node the schema has.
         XmlOut::Fragment(_) => Err(ConvertError::Unsupported),
     }
@@ -163,10 +172,15 @@ fn convert_element(
     if children.len() != element.len(txn) as usize {
         return Err(ConvertError::Unsupported);
     }
-    let children = children
-        .iter()
-        .map(|child| convert_child(child, depth + 1, txn))
-        .collect::<Result<Vec<YNode>, ConvertError>>()?;
+    let mut converted: Vec<YNode> = Vec::new();
+    for child in &children {
+        match child {
+            // A text expands into its runs and any embedded inline elements.
+            XmlOut::Text(text) => converted.extend(convert_text(text, depth + 1, txn)?),
+            other => converted.push(convert_child(other, depth + 1, txn)?),
+        }
+    }
+    let children = converted;
     Ok(YNode::Element {
         name,
         attrs,
@@ -174,30 +188,30 @@ fn convert_element(
     })
 }
 
-/// A text node: one run per formatted chunk. A non-string value in the text becomes an `Embed`,
-/// which the codec refuses (embeds are not allowed in text); a shared type is refused here.
-/// As a second line of defence behind the grammar, a text with attributes is refused, and
-/// so is a text whose length is not the sum of its runs: the diff view drops trailing
-/// format items and some countable kinds, so a mismatch means a child went unseen. The
-/// length is counted in the document's offset kind; a transaction does not expose that
-/// kind, so either the byte count or the UTF-16 count may match. A dropped chunk makes
-/// both fall short of the stored length.
+/// The nodes of one XmlText: one text node per run of formatted chunks, with an
+/// embedded element (hardBreak, mention) as its own inline element node between them.
+/// A non-string scalar value in the text makes the whole text an `Embed`, which the
+/// codec refuses. As a second line of defence behind the grammar, a text with
+/// attributes is refused, and so is a text whose length is not the sum of its chunks:
+/// the diff view drops trailing format items and some countable kinds, so a mismatch
+/// means a child went unseen. The length is counted in UTF-16 units, the only offset
+/// kind a checked document uses (`room_state` refuses the others), so a dropped chunk
+/// falls short of the stored length.
 fn convert_text(
     text: &XmlTextRef,
     depth: usize,
     txn: &impl ReadTxn,
-) -> Result<YNode, ConvertError> {
+) -> Result<Vec<YNode>, ConvertError> {
     if text.attributes(txn).next().is_some() {
         return Err(ConvertError::Unsupported);
     }
-    let mut runs = Vec::new();
-    let mut embedded = false;
-    let mut bytes = 0_usize;
+    let mut nodes: Vec<YNode> = Vec::new();
+    let mut runs: Vec<YRun> = Vec::new();
+    let mut scalar_embed = false;
     let mut utf16 = 0_usize;
     for chunk in text.diff(txn, |_| ()) {
         match chunk.insert {
             Out::Any(Any::String(value)) => {
-                bytes += value.len();
                 utf16 += value.encode_utf16().count();
                 let format = match chunk.attributes {
                     Some(attributes) => format_of(&attributes, depth)?,
@@ -208,22 +222,33 @@ fn convert_text(
                     format,
                 });
             }
+            Out::YXmlElement(element) => {
+                utf16 += 1;
+                if !runs.is_empty() {
+                    nodes.push(YNode::Text {
+                        runs: std::mem::take(&mut runs),
+                    });
+                }
+                nodes.push(convert_element(&element, depth + 1, txn)?);
+            }
             Out::Any(_) => {
-                embedded = true;
-                bytes += 1;
+                scalar_embed = true;
                 utf16 += 1;
             }
             _ => return Err(ConvertError::Unsupported),
         }
     }
     let len = usize::try_from(text.len(txn)).unwrap_or(usize::MAX);
-    if len != bytes && len != utf16 {
+    if len != utf16 {
         return Err(ConvertError::Unsupported);
     }
-    if embedded {
-        return Ok(YNode::Embed);
+    if scalar_embed {
+        return Ok(vec![YNode::Embed]);
     }
-    Ok(YNode::Text { runs })
+    if !runs.is_empty() {
+        nodes.push(YNode::Text { runs });
+    }
+    Ok(nodes)
 }
 
 fn format_of(attributes: &Attrs, depth: usize) -> Result<BTreeMap<String, YAny>, ConvertError> {
