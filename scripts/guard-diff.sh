@@ -146,6 +146,10 @@ awk '
   !inhunk && /^\+\+\+ /            { file = substr($0, 7); next }
   inhunk && /^\+/                  { printf "%s:%d\t%s\n", file, n, substr($0, 2); n++ }
 ' "$work/text" > "$work/added" || { echo "guard: cannot read the added lines" >&2; exit 2; }
+# One grep over every added line first: the per-line checks below run only on lines that match one
+# of the three patterns, so a large move (24,000 lines) does not fork a grep for every line.
+grep -aE -- "$secret_pat|$skip_pat|$suppress_pat" "$work/added" > "$work/suspects"; rc=$?
+[ "$rc" -le 1 ] || { echo "guard: cannot scan the added lines" >&2; exit 2; }
 while IFS= read -r line; do
   loc="${line%%$'\t'*}"; text="${line#*$'\t'}"
   grep -Eq -- "$secret_pat" <<<"$text"; rc=$?
@@ -163,7 +167,7 @@ while IFS= read -r line; do
       [ "$rc" -eq 0 ] && warn "suppression: $loc: $(printf '%s' "$text" | cut -c1-100)"
     fi
   fi
-done < "$work/added"
+done < "$work/suspects"
 
 # 7. Dependencies
 name_grep "$work/hits" "$work/names" -- "$deps_file"
