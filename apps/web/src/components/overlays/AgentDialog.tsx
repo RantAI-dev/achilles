@@ -95,10 +95,12 @@ export const AgentDialog: React.FC = () => {
   // Reset only on the closed→open transition: a Spaces load or refetch landing while
   // the form is half-typed must not wipe it (the guarded deps only re-run the check).
   const wasOpenRef = useRef(false);
+  const spaceChoiceTouchedRef = useRef(false);
   useEffect(() => {
     const openedNow = agentDialogOpen && !wasOpenRef.current;
     wasOpenRef.current = agentDialogOpen;
     if (!openedNow) return;
+    spaceChoiceTouchedRef.current = false;
     const defaultVis = allowedVisibilities[0] ?? 'personal';
     setName('');
     setHandle('');
@@ -120,6 +122,14 @@ export const AgentDialog: React.FC = () => {
     setStarterPrompt1('Summarize key updates from my bound sources');
     setStarterPrompt2('Identify open follow-ups and blockers');
   }, [agentDialogOpen, allowedVisibilities, eligibleTeams, viewableProjects, viewableSpaces]);
+
+  // Cold open: the first Space lands after the reset already ran. While the choice is
+  // untouched, fill the preselection from the list when it arrives (never reset fields).
+  useEffect(() => {
+    if (!agentDialogOpen || spaceChoiceTouchedRef.current || knowledgeSpaceIds.length > 0) return;
+    const first = viewableSpaces[0];
+    if (first) setKnowledgeSpaceIds([first.id]);
+  }, [agentDialogOpen, viewableSpaces, knowledgeSpaceIds]);
 
   const visibilityOptions = useMemo<SelectOption<AgentVisibility>[]>(
     () =>
@@ -151,6 +161,7 @@ export const AgentDialog: React.FC = () => {
   if (!canAccess('agents')) return null;
 
   const toggleSpace = (spaceId: string) => {
+    spaceChoiceTouchedRef.current = true;
     setKnowledgeSpaceIds((prev) =>
       prev.includes(spaceId) ? prev.filter((id) => id !== spaceId) : [...prev, spaceId]
     );

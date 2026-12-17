@@ -88,10 +88,12 @@ export const ProjectDialog: React.FC = () => {
   // Reset only on the closed→open transition: a Spaces load or refetch landing while
   // the form is being edited must not wipe the name or the chosen default Space.
   const wasOpenRef = useRef(false);
+  const defaultSpaceTouchedRef = useRef(false);
   useEffect(() => {
     const openedNow = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!openedNow) return;
+    defaultSpaceTouchedRef.current = false;
     if (mode === 'edit' && editingProject) {
       setName(editingProject.name);
       setKeyCode(editingProject.key);
@@ -116,6 +118,15 @@ export const ProjectDialog: React.FC = () => {
       setDescription('');
     }
   }, [open, mode, editingProject, eligibleTeams, viewableSpaces, currentUser.id]);
+
+  // Cold open: the first Space lands after the reset already ran. While the choice is
+  // untouched, fill the default from the list when it arrives (never reset fields).
+  useEffect(() => {
+    if (!open || mode !== 'create' || defaultSpaceTouchedRef.current) return;
+    if (defaultSpaceId !== '__none__') return;
+    const first = viewableSpaces[0];
+    if (first) setDefaultSpaceId(first.id);
+  }, [open, mode, viewableSpaces, defaultSpaceId]);
 
   const canManageEditing = editingProject
     ? canManageProject(currentUser, editingProject, teams)
@@ -395,7 +406,10 @@ export const ProjectDialog: React.FC = () => {
               <span className="text-xs font-medium text-foreground block">Default Space</span>
               <Select
                 value={defaultSpaceId}
-                onValueChange={setDefaultSpaceId}
+                onValueChange={(value) => {
+                  defaultSpaceTouchedRef.current = true;
+                  setDefaultSpaceId(value);
+                }}
                 options={spaceOptions}
                 aria-label="Default Space"
                 className="w-full"
