@@ -68,8 +68,10 @@ const created: string[] = [];
 /** A new empty database with every migration applied; returns its URL. */
 export async function freshDatabase(): Promise<string> {
   const name = `achilles_seed_${Bun.randomUUIDv7().replaceAll("-", "")}`;
-  await pool(adminUrl()).unsafe(`CREATE DATABASE "${name}"`);
+  // Recorded before CREATE is sent: a CREATE that fails on the client can still have created the
+  // database, and the DROP is IF EXISTS.
   created.push(name);
+  await pool(adminUrl()).unsafe(`CREATE DATABASE "${name}"`);
   const url = new URL(adminUrl());
   url.pathname = `/${name}`;
   const migrated = run(["migrate"], url.toString());
@@ -77,12 +79,27 @@ export async function freshDatabase(): Promise<string> {
   return url.toString();
 }
 
+/** Drops each named database, trying every name even after a failure. Throws, listing every failure. */
+export async function dropDatabases(names: readonly string[]): Promise<void> {
+  const admin = pool(adminUrl());
+  const failures: string[] = [];
+  for (const name of names) {
+    try {
+      await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    } catch (error) {
+      failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(`could not drop ${failures.length} of ${names.length} databases:\n${failures.join("\n")}`);
+  }
+}
+
 /** Drops every database freshDatabase made in this file; register it with afterAll(..., SLOW). */
 export async function dropCreatedDatabases(): Promise<void> {
   await closePools();
   try {
-    const admin = pool(adminUrl());
-    for (const name of created) await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await dropDatabases(created);
   } finally {
     await closePools();
   }
@@ -113,17 +130,17 @@ export function seed(databaseUrl: string, env = "development"): Run {
 // One pool per URL, so repeated queries reuse one connection. A new client per call opened a socket for
 // every query, and snapshot() queries once per table: one seed-dev calendar run made about 15,000
 // connections to PostgreSQL, which left that many TIME_WAIT sockets on the port.
-// A Bun SQL pool opens up to ten connections per URL by default and keeps them until it closes. Each
-// fresh database a test touched therefore held ten of PostgreSQL's 100 slots, and CI could not start
-// the server's migrate ("too many clients already"). max 1 keeps one connection per database, and the
-// idle timeout (seconds) returns it once that database is no longer used.
-const POOL_IDLE_SECONDS = 2;
+// A Bun SQL pool opens up to ten connections per URL by default. Each fresh database a test touched
+// therefore held ten of PostgreSQL's 100 slots, and CI could not start the server's migrate ("too many
+// clients already"). max 1 keeps one connection per URL. The pool sets no idle or lifetime limit, so
+// a connection stays open until closePools() runs; dropCreatedDatabases and the pool test's afterAll
+// call it. Do not add an idle timeout: Bun applies it to a query that is still running and cuts it.
 const pools = new Map<string, SQL>();
 
 function pool(databaseUrl: string): SQL {
   let db = pools.get(databaseUrl);
   if (!db) {
-    db = new SQL(databaseUrl, { max: 1, idleTimeout: POOL_IDLE_SECONDS });
+    db = new SQL(databaseUrl, { max: 1 });
     pools.set(databaseUrl, db);
   }
   return db;
