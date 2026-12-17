@@ -255,6 +255,10 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                 Some(inbound) => joined.on_inbound(inbound),
                 None => break,
             },
+            // While no permit is free the recv above is disabled, and nothing else in this
+            // select wakes when one comes back: wait for a permit to free, then loop round
+            // and read. The permit taken here is given straight back.
+            () = wait_permit(&inflight), if inflight.available_permits() == 0 => {},
             // The ping runs last: a queued or inbound frame goes first, so a ping never delays
             // a member's own traffic. A peer flooding frames is not idle anyway.
             _ = ping.tick() => {
@@ -385,6 +389,13 @@ async fn write_raced<T: DocTransport>(
         Ok(Ok(())) => reason,
         Ok(Err(_)) => WriteOutcome::Failed,
         Err(_) => WriteOutcome::Dropped,
+    }
+}
+
+/// Resolves once a permit is free, giving it back at once: the loop only needed the wake-up.
+async fn wait_permit(inflight: &Semaphore) {
+    if let Ok(permit) = inflight.acquire().await {
+        drop(permit);
     }
 }
 
