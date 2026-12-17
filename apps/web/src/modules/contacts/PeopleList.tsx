@@ -77,7 +77,9 @@ const PersonRow: React.FC<PersonRowProps> = ({ person, selected, onOpen }) => {
         onClick={() => onOpen(person.id)}
         className="flex min-w-0 items-center gap-3 text-left cursor-pointer focus-visible:outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring/40"
       >
-        <PersonAvatar userId={person.id} name={person.name} size="md" showPresence={showPresence} />
+        <span aria-hidden="true" className="inline-flex shrink-0">
+          <PersonAvatar userId={person.id} name={person.name} size="md" showPresence={showPresence} />
+        </span>
         <span className="min-w-0">
           <span className="block truncate text-sm font-semibold text-foreground">
             {person.name}
