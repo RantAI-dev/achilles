@@ -14,6 +14,8 @@ export const workspaceKeys = {
   settings: (epoch: number) => ['workspace', epoch, 'settings'] as const,
   assets: (epoch: number) => ['workspace', epoch, 'assets'] as const,
   assetList: (epoch: number, query: AssetListQuery) => ['workspace', epoch, 'assets', 'list', query] as const,
+  /** One part of the Recent merge. It caches a single page, so it cannot share the list key above. */
+  recentPart: (epoch: number, query: AssetListQuery) => ['workspace', epoch, 'assets', 'recent', query] as const,
   asset: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'detail', assetId] as const,
   grants: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'grants', assetId] as const,
   grantList: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'grants', assetId, 'list'] as const,
