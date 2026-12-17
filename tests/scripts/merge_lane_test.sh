@@ -191,6 +191,8 @@ expect "a .gitmodules change is owner" owner \
   "printf '[submodule \"x\"]\n\tpath = vendor/x\n' > .gitmodules"
 expect "changing .gitattributes is owner" owner \
   "printf '*.ts diff\n' > .gitattributes"
+expect "emptying both rule files and changing a protected file is owner" owner \
+  ": > .agents/risky-paths && : > .agents/protected-paths && printf 'it(\"contract v2\", () => {});\n' > tests/contract/auth.contract.test.ts"
 expect "a skip at the end of a very long line is owner" owner \
   "head -c 3000000 /dev/zero | tr '\000' 'x' > docs/long.md && printf ' it.skip(\"y\", () => {});\n' >> docs/long.md"
 
