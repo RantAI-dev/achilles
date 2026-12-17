@@ -13,6 +13,7 @@ import {
 } from '../../api/queries/useWorkspaceAssets';
 import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
+import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { Button } from '../../components/ui/button';
 import { BaseView } from './views/BaseView';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
@@ -80,6 +81,7 @@ export const WorkspaceModule: React.FC = () => {
   const [movingAsset, setMovingAsset] = useState<AssetActionTarget | null>(null);
   const [linkingAsset, setLinkingAsset] = useState<LinkAssetTarget | null>(null);
   const [renamingAsset, setRenamingAsset] = useState<{ id: string; title: string } | null>(null);
+  const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
 
   // The search box reaches the server 250 ms after the reader stops typing; trimmed, and an
   // empty box sends no q at all.
@@ -343,6 +345,7 @@ export const WorkspaceModule: React.FC = () => {
           canEditActiveSpace={canEditActiveSpace}
           itemCount={rows.length}
           hasMore={!isRecent && hasNextPage}
+          onOpenSpaceSettings={() => setSpaceSettingsOpen(true)}
         />
 
         <DriveToolbar
@@ -474,6 +477,12 @@ export const WorkspaceModule: React.FC = () => {
         onMoveClose={() => setMovingAsset(null)}
         onLinkClose={() => setLinkingAsset(null)}
         onRenameClose={() => setRenamingAsset(null)}
+      />
+
+      <SpaceSettingsDialog
+        spaceId={selectedSpaceId}
+        open={spaceSettingsOpen}
+        onOpenChange={setSpaceSettingsOpen}
       />
     </div>
   );

@@ -1,9 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Clock, HardDrive, Lock, Star, Users } from 'lucide-react';
-import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
+import {
+  useWorkspaceSettings,
+  useWorkspaceSpaces,
+} from '../../api/queries/useWorkspaceSpaces';
 import { useAchilles } from '../../store/AchillesContext';
 import type { DriveSection, WorkspaceSpace } from '../../types/achilles';
 import { SpaceIcon } from '../ui/SpaceIcon';
+import { SidebarCreateSpaceDialog } from './SidebarCreateSpaceDialog';
+import { SidebarSectionAddButton } from './SidebarSectionAddButton';
 
 /** The Drive entries, in menu order. `all` is Recent: its label and rows changed, the value did not. */
 const DRIVE_ENTRIES: { id: DriveSection; label: string; Icon: React.FC<{ className?: string }> }[] = [
@@ -13,8 +18,12 @@ const DRIVE_ENTRIES: { id: DriveSection; label: string; Icon: React.FC<{ classNa
   { id: 'starred', label: 'Starred', Icon: Star },
 ];
 
-/** The Workspace menu: the Drive sections, then the Spaces the server returns, in its order. */
-export const WorkspaceSidebarSection: React.FC = () => {
+/**
+ * The Workspace menu: the Drive sections, then the Spaces the server returns, in its order.
+ * `onNewSpace` is the phone drawer's: it closes the drawer and shows the dialog on the page.
+ * Without it (the desktop sidebar) this section shows the dialog itself.
+ */
+export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({ onNewSpace }) => {
   const {
     driveSection,
     setDriveSection,
@@ -23,6 +32,10 @@ export const WorkspaceSidebarSection: React.FC = () => {
     setActiveAssetId,
   } = useAchilles();
   const spacesQuery = useWorkspaceSpaces();
+  const settingsQuery = useWorkspaceSettings();
+  // Hidden while the policy read is in flight; shown only when the server says this caller may create.
+  const canCreateSpace = settingsQuery.data?.canCreateSpace === true;
+  const [createOpen, setCreateOpen] = useState(false);
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -55,7 +68,12 @@ export const WorkspaceSidebarSection: React.FC = () => {
 
         <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
           <p className="text-xs font-medium text-muted-foreground">Spaces</p>
-          {/* New Space moves to the API in the next change; the button is not rendered yet. */}
+          {canCreateSpace && (
+            <SidebarSectionAddButton
+              tooltip="New Space"
+              onClick={() => (onNewSpace ? onNewSpace() : setCreateOpen(true))}
+            />
+          )}
         </div>
         <div className="space-y-0.5">
           {spacesQuery.isPending ? null : spacesQuery.isError ? (
@@ -103,6 +121,7 @@ export const WorkspaceSidebarSection: React.FC = () => {
           )}
         </div>
       </div>
+      {!onNewSpace && <SidebarCreateSpaceDialog open={createOpen} onOpenChange={setCreateOpen} />}
     </div>
   );
 };
