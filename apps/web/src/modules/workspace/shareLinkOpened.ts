@@ -51,6 +51,7 @@ const MAX_TIMER_MS = 2_147_483_647;
 let readySeen = false;
 let readySocket: WsTransport | null = null;
 let generation = 0;
+let leaves = 0;
 
 function emit(): void {
   for (const listener of [...listeners]) {
@@ -94,6 +95,20 @@ function endOpenedShareLink(message: string): void {
 export function setOpenedShareLink(opened: OpenedShareLink): void {
   state = { opened, ended: null };
   emit();
+}
+
+/**
+ * The person chose a Drive section. On arrival by a link Recent is selected already, so choosing it
+ * changes no other state: the shell learns from here that the opener must make room.
+ */
+export function leaveShareLinkOpener(): void {
+  leaves += 1;
+  emit();
+}
+
+/** A number that changes with every `leaveShareLinkOpener`. */
+export function useShareLinkLeaves(): number {
+  return useSyncExternalStore(subscribe, () => leaves, () => leaves);
 }
 
 /** Changes with every store reset, so an answer asked for before a sign-out can tell that it came too late. */

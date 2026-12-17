@@ -4,6 +4,7 @@ import {
   useWorkspaceSettings,
   useWorkspaceSpaces,
 } from '../../api/queries/useWorkspaceSpaces';
+import { leaveShareLinkOpener } from '../../modules/workspace/shareLinkOpened';
 import { useAchilles } from '../../store/AchillesContext';
 import type { DriveSection, WorkspaceSpace } from '../../types/achilles';
 import { SpaceIcon } from '../ui/SpaceIcon';
@@ -50,6 +51,7 @@ export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({
               key={id}
               type="button"
               onClick={() => {
+                leaveShareLinkOpener();
                 setDriveSection(id);
                 setSelectedSpaceId(null);
                 setActiveAssetId(null);
