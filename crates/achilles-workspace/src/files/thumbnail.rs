@@ -40,7 +40,7 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let row = fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::None)
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
         let prep = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(
@@ -54,7 +54,7 @@ impl WorkspaceService {
         )
         .bind(caller.org_id)
         .bind(asset_id)
-        .fetch_optional(&mut tx)
+        .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
 
@@ -122,7 +122,7 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
 
-        let row = fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::Update)
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
         let current_version: Option<Uuid> = sqlx::query_scalar(
@@ -131,7 +131,7 @@ impl WorkspaceService {
         )
         .bind(caller.org_id)
         .bind(asset_id)
-        .fetch_optional(&mut tx)
+        .fetch_optional(&mut *tx)
         .await?
         .flatten();
         if row.trashed_at.is_some()
@@ -149,14 +149,14 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
 
-        let storage = lock_org_storage(&mut tx, caller.org_id).await?;
-        let consumed = take_reservation(&mut tx, caller.org_id, thumbnail_blob_id).await?;
-        let ready = lock_ready_blob(&mut tx, caller.org_id, thumbnail_blob_id)
+        let storage = lock_org_storage(&mut *tx, caller.org_id).await?;
+        let consumed = take_reservation(&mut *tx, caller.org_id, thumbnail_blob_id).await?;
+        let ready = lock_ready_blob(&mut *tx, caller.org_id, thumbnail_blob_id)
             .await
             .map_err(from_blob_error)?;
         if consumed.is_none() {
             let used = used_bytes(
-                &mut tx,
+                &mut *tx,
                 caller.org_id,
                 &storage,
                 self.hooks.quota_contributors(),
@@ -175,7 +175,7 @@ impl WorkspaceService {
         .bind(caller.org_id)
         .bind(asset_id)
         .bind(expected_version_id)
-        .fetch_optional(&mut tx)
+        .fetch_optional(&mut *tx)
         .await?
         .flatten();
         let previous_size = match previous {
@@ -183,7 +183,7 @@ impl WorkspaceService {
                 sqlx::query_scalar("SELECT size FROM blobs WHERE org_id = $1 AND id = $2")
                     .bind(caller.org_id)
                     .bind(previous_id)
-                    .fetch_optional(&mut tx)
+                    .fetch_optional(&mut *tx)
                     .await?
                     .unwrap_or(0)
             }
@@ -197,7 +197,7 @@ impl WorkspaceService {
         }
         deltas.sort_by_key(|(blob_id, _, _)| *blob_id);
         for (blob_id, size_bytes, delta) in deltas {
-            apply_ref_delta(&mut tx, caller.org_id, blob_id, size_bytes, delta, 0).await?;
+            apply_ref_delta(&mut *tx, caller.org_id, blob_id, size_bytes, delta, 0).await?;
         }
 
         let updated = sqlx::query(
@@ -208,7 +208,7 @@ impl WorkspaceService {
         .bind(asset_id)
         .bind(expected_version_id)
         .bind(thumbnail_blob_id)
-        .execute(&mut tx)
+        .execute(&mut *tx)
         .await?;
         if updated.rows_affected() != 1 {
             return Err(WorkspaceError::Conflict(
@@ -216,10 +216,10 @@ impl WorkspaceService {
             ));
         }
 
-        let row = fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::None)
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
+        let view = load_view(&mut *tx, &ctx, &row).await?;
         tx.commit().await?;
         Ok(view)
     }
@@ -239,13 +239,13 @@ impl WorkspaceService {
         )
         .bind(org_id)
         .bind(thumbnail_blob_id)
-        .fetch_one(&mut tx)
+        .fetch_one(&mut *tx)
         .await?;
         if reserved {
-            lock_org_storage(&mut tx, org_id).await?;
-            take_reservation(&mut tx, org_id, thumbnail_blob_id).await?;
+            lock_org_storage(&mut *tx, org_id).await?;
+            take_reservation(&mut *tx, org_id, thumbnail_blob_id).await?;
         }
-        schedule_blob_reclaim(&mut tx, org_id, thumbnail_blob_id).await?;
+        schedule_blob_reclaim(&mut *tx, org_id, thumbnail_blob_id).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -44,7 +44,7 @@ impl WorkspaceService {
                 }
                 let mut tx = achilles_db::begin_request(&self.pool).await?;
                 let row =
-                    fetch_asset_row(&mut tx, caller.org_id, asset_id, AssetRowLock::None).await?;
+                    fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None).await?;
                 tx.commit().await?;
                 let Some(row) = row else {
                     return Err(WorkspaceError::NotFound);
