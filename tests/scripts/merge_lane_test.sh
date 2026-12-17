@@ -186,6 +186,8 @@ expect "a change that adds a file named HEAD is auto" auto \
   "printf 'x\n' > HEAD"
 expect "a .gitmodules change is owner" owner \
   "printf '[submodule \"x\"]\n\tpath = vendor/x\n' > .gitmodules"
+expect "a skip at the end of a very long line is owner" owner \
+  "head -c 3000000 /dev/zero | tr '\000' 'x' > docs/long.md && printf ' it.skip(\"y\", () => {});\n' >> docs/long.md"
 
 echo "merge_lane_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
