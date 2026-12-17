@@ -2006,6 +2006,26 @@ export interface paths {
         patch: operations["rename_asset"];
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Downloads a Drive file for a viewer of the asset: a presigned JSON answer, never a
+         *     redirect and never the bytes.
+         */
+        get: operations["download_asset_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/duplicate": {
         parameters: {
             query?: never;
@@ -2190,6 +2210,26 @@ export interface paths {
         head?: never;
         /** Updates the org's Space creation policy. Owner or admin only. */
         patch: operations["patch_workspace_settings"];
+        trace?: never;
+    };
+    "/v1/workspace/share-links/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downloads a Drive file through a share link: the token opens the link (recording its
+         *     use), the link id needs an earlier open. The token is never in the answer or the URL.
+         */
+        post: operations["download_share_link_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/workspace/share-links/open": {
@@ -3084,6 +3124,15 @@ export interface components {
             field: string;
             message: string;
         };
+        /** @description The presigned download answer: the URL, its expiry, and the blob's own metadata. */
+        FileDownloadResponse: {
+            contentType: string;
+            expiresAt: string;
+            filename: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            url: string;
+        };
         FreeBusyRequestBody: {
             fromAt: string;
             toAt: string;
@@ -3845,6 +3894,16 @@ export interface components {
         /** @description Request body to set one Space member's role. */
         SetSpaceMemberRequest: {
             role?: string | null;
+        };
+        /**
+         * @description Request body for `POST /v1/workspace/share-links/download`: exactly one of `token` or
+         *     `linkId`, plus the optional variant and disposition.
+         */
+        ShareLinkDownloadRequest: {
+            disposition?: string | null;
+            linkId?: string | null;
+            token?: string | null;
+            variant?: string | null;
         };
         /** @description A page of links, newest first. */
         ShareLinkPageResponse: {
@@ -13583,6 +13642,83 @@ export interface operations {
             };
         };
     };
+    download_asset_file: {
+        parameters: {
+            query?: {
+                /** @description file (default) or thumbnail */
+                variant?: string;
+                /** @description attachment (default) or inline */
+                disposition?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDownloadResponse"];
+                };
+            };
+            /** @description Invalid asset id, variant or disposition */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found, not viewable, or it has no thumbnail */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is not a live Drive file, is in Trash, or has no content yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     duplicate_asset: {
         parameters: {
             query?: never;
@@ -14642,6 +14778,79 @@ export interface operations {
             /** @description Only org owners or admins update the policy */
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_share_link_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareLinkDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDownloadResponse"];
+                };
+            };
+            /** @description Both or neither of token and linkId, an invalid linkId, variant or disposition */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Link not found, revoked or expired (share_link_revoked and share_link_expired name the last two), or the asset has no thumbnail */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is not a Drive file with content */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
