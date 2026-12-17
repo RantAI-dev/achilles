@@ -1,4 +1,4 @@
-//! The Workspace org storage ledger and quota guard (W4-2c, docs/ARCHITECTURE.md §4.3).
+//! The Workspace org storage ledger and quota guard (docs/ARCHITECTURE.md §4.3).
 //!
 //! Quota of one org: `used = active_blob_bytes + trashed_blob_bytes + reserved_bytes + Σ contributor`.
 //! The ledger row is `workspace_org_storage`; `workspace_blob_refs` holds one row per blob that a
@@ -12,11 +12,11 @@
 //! `INSERT ... ON CONFLICT (org_id) DO NOTHING` and then `SELECT ... FOR UPDATE`, and never across
 //! S3 I/O.
 //!
-//! Decision 13: every writer of `workspace_blob_refs`, `workspace_file_versions` or a file asset's
+//! Every writer of `workspace_blob_refs`, `workspace_file_versions` or a file asset's
 //! `trashed_at` locks the org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger
 //! delta. W4-2d must follow this rule, and the daily reconciliation depends on it.
 //!
-//! Decision 15: Doc and Slide image uploads reserve through the same upload-init route. Compaction
+//! Doc and Slide image uploads reserve through the same upload-init route. Compaction
 //! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
 //! to the `CrdtStore` constructor at boot.
 //!

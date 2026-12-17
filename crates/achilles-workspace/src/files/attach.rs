@@ -1,4 +1,4 @@
-//! Attaching a ready blob as version 1 of a new Drive file asset (Behaviour 16, Decision 9):
+//! Attaching a ready blob as version 1 of a new Drive file asset:
 //! once per blob, consuming its upload reservation when it has one, and judging the org quota
 //! under the org row lock when it does not.
 
