@@ -43,10 +43,8 @@ export const SpaceCreationPolicyCard: React.FC<{
     updateSettings.mutate(
       { spaceCreationPolicy: next },
       {
-        onError: (err) => {
-          setError(formatMutationError(err));
-          if (serverPolicy) setPolicy(serverPolicy);
-        },
+        // The effect above puts the server's policy back once the request has ended.
+        onError: (err) => setError(formatMutationError(err)),
       }
     );
   };
