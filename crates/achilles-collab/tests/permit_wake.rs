@@ -77,22 +77,19 @@ async fn a_socket_out_of_permits_resumes_reading_when_one_frees() {
     h.handler.release_blob_checks();
     turns().await;
 
-    // Her ack (seq 1: Carol's update was never stored) must arrive within a few seconds of
-    // paused time, before the 25 s ping — only a freed permit can have woken her socket.
-    for _ in 0..25 {
-        match ada_client.next_raw(Duration::from_millis(200)).await {
-            Next::Message(DocOutbound::Binary(bytes)) => {
-                match decode_server_frame(&bytes).expect("a valid server frame") {
-                    ServerFrame::Ack { generation, seq } => {
-                        assert_eq!((generation, seq), (GENERATION, 1));
-                        carol_client.expect_close(4400).await;
-                        return;
-                    }
-                    other => panic!("unexpected frame before the ack: {other:?}"),
+    // Her ack (seq 1: Carol's update was never stored) must already be there — only a freed
+    // permit can have woken her socket, and nothing else was ever queued for her.
+    match ada_client.next_raw(Duration::from_secs(5)).await {
+        Next::Message(DocOutbound::Binary(bytes)) => {
+            assert_eq!(
+                decode_server_frame(&bytes).expect("a valid server frame"),
+                ServerFrame::Ack {
+                    generation: GENERATION,
+                    seq: 1,
                 }
-            }
-            other => panic!("expected the ack before any ping, got {other:?}"),
+            );
         }
+        other => panic!("expected the ack before any ping, got {other:?}"),
     }
-    panic!("no ack within 5 s of released permits");
+    carol_client.expect_close(4400).await;
 }
