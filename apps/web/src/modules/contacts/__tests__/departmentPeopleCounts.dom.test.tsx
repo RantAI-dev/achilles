@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { mountDirectory } from './directoryHarness';
+import { chartNode, listedPeople, mountDirectory } from './directoryHarness';
 
 const AT = '2026-11-11T08:30:00.000Z';
 const PARENT = '0193b2c4-0000-7000-8000-0000000000d1';
@@ -36,17 +36,9 @@ const DIRECTORY = [
   person('0193b2c4-0000-7000-8000-0000000000e3', 'Cy Nested', CHILD),
 ];
 
-function nodeButton(name: string): HTMLElement {
-  const found = Array.from(document.querySelectorAll<HTMLElement>('button[aria-pressed]')).find((b) =>
-    b.textContent?.includes(name)
-  );
-  if (!found) throw new Error(`no org chart node named ${name}`);
-  return found;
-}
-
-/** The sidebar department row: a button without aria-pressed whose name span matches. */
+/** The sidebar department row: a button in the Contacts menu whose name span matches. */
 function sidebarCount(name: string): number {
-  const row = Array.from(document.querySelectorAll<HTMLButtonElement>('button:not([aria-pressed])')).find((b) =>
+  const row = Array.from(document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Contacts"] button')).find((b) =>
     Array.from(b.querySelectorAll('span')).some((s) => s.textContent === name)
   );
   if (!row?.lastElementChild) throw new Error(`no sidebar department row named ${name}`);
@@ -54,14 +46,9 @@ function sidebarCount(name: string): number {
 }
 
 function chartCount(name: string): number {
-  const match = /(\d+) (?:people|person)\b/.exec(nodeButton(name).textContent ?? '');
+  const match = /(\d+) (?:people|person)\b/.exec(chartNode(name).textContent ?? '');
   if (!match) throw new Error(`no people count on chart node ${name}`);
   return Number(match[1]);
-}
-
-/** Member cards under the chart: each is a row directly inside the list's divide-y container. */
-function listedCards(): number {
-  return document.querySelectorAll('.divide-y > .px-4').length;
 }
 
 const routes = {
@@ -70,39 +57,35 @@ const routes = {
 };
 
 describe('department people counts in the sidebar and the org chart', () => {
-  it('shows the sidebar count, the chart count and the listed cards as the same number', async () => {
-    mountDirectory({
-      capabilities: ['contacts', 'contacts.departments'],
-      departmentId: PARENT,
-      sidebar: true,
-      routes,
-    });
-    expect(await screen.findByText('Ada Direct')).toBeTruthy();
+  it('shows the sidebar count, the chart count and the listed people as the same number', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments'], departmentId: PARENT, chart: true, sidebar: true, routes });
+    await screen.findByRole('button', { name: /Parent Unit.*people/ });
 
     // Parent Unit has two of its own and one in Child Team, so all three, not the server's larger total.
     expect(sidebarCount('Parent Unit')).toBe(3);
     expect(chartCount('Parent Unit')).toBe(3);
-    expect(listedCards()).toBe(3);
-
     // Child Team has one active member; its two invited members are not counted anywhere.
     expect(sidebarCount('Child Team')).toBe(1);
     expect(chartCount('Child Team')).toBe(1);
-    await userEvent.click(nodeButton('Child Team'));
+
+    // Choosing a card closes the chart and lists that department.
+    await userEvent.click(chartNode('Parent Unit'));
+    expect(await screen.findByText('Ada Direct')).toBeTruthy();
+    expect(listedPeople()).toHaveLength(3);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Org chart' }));
+    await userEvent.click(chartNode('Child Team'));
     expect(await screen.findByText('Cy Nested')).toBeTruthy();
-    expect(listedCards()).toBe(1);
+    expect(listedPeople()).toHaveLength(1);
   });
 
   it('shows 0 in the sidebar, the chart and the list for a department with only invited members', async () => {
-    mountDirectory({
-      capabilities: ['contacts', 'contacts.departments'],
-      departmentId: INVITED_ONLY,
-      sidebar: true,
-      routes,
-    });
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments'], departmentId: INVITED_ONLY, sidebar: true, routes });
     expect(await screen.findByText(/No one is in this department yet/)).toBeTruthy();
-
     expect(sidebarCount('Invited Only')).toBe(0);
+    expect(listedPeople()).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Org chart' }));
     expect(chartCount('Invited Only')).toBe(0);
-    expect(listedCards()).toBe(0);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { mountDirectory } from './directoryHarness';
+import { chartNode as nodeButton, mountDirectory } from './directoryHarness';
 
 const AT = '2026-11-11T08:30:00.000Z';
 const PARENT = '0193b2c4-0000-7000-8000-0000000000d1';
@@ -34,54 +34,49 @@ const DIRECTORY = [
   person('0193b2c4-0000-7000-8000-0000000000e3', 'Cy Nested', CHILD),
 ];
 
-function nodeButton(name: string): HTMLElement {
-  const found = Array.from(document.querySelectorAll<HTMLElement>('button[aria-pressed]')).find((b) =>
-    b.textContent?.includes(name)
-  );
-  if (!found) throw new Error(`no org chart node named ${name}`);
-  return found;
-}
-
 describe('org chart people count', () => {
-  it('shows a parent with no direct members as its sub-team total, with those cards listed', async () => {
+  it('shows a parent with no direct members as its sub-team total, and lists those people', async () => {
     mountDirectory({
       capabilities: ['contacts', 'contacts.departments'],
       departmentId: PARENT,
+      chart: true,
       routes: {
         'GET /v1/departments?limit=200': () => Response.json({ data: DEPARTMENTS, nextCursor: null }),
         'GET /v1/contacts/directory?limit=200': () =>
           Response.json({ data: [DIRECTORY[2], person('0193b2c4-0000-7000-8000-0000000000e4', 'Dee Nested', CHILD)], nextCursor: null }),
       },
     });
-    expect(await screen.findByText('Cy Nested')).toBeTruthy();
+    await screen.findByRole('button', { name: /Parent Unit.*people/ });
 
     // Parent has nobody of its own; both people live in Child Team, and both nodes say so.
     expect(within(nodeButton('Parent Unit')).getByText('2 people')).toBeTruthy();
     expect(within(nodeButton('Child Team')).getByText('2 people')).toBeTruthy();
-    expect(screen.getByText('Dee Nested')).toBeTruthy();
-    expect(screen.queryByText(/No one is in this department yet/)).toBeNull();
 
-    // Selecting the sub-team lists the same two cards.
-    await userEvent.click(nodeButton('Child Team'));
+    // Choosing the parent lists both, not an empty department.
+    await userEvent.click(nodeButton('Parent Unit'));
     expect(await screen.findByText('Cy Nested')).toBeTruthy();
     expect(screen.getByText('Dee Nested')).toBeTruthy();
+    expect(screen.queryByText(/No one is in this department yet/)).toBeNull();
   });
 
-  it('counts the people the cards list, not the sub-team or invited members the card list leaves out', async () => {
+  it('counts the people the list shows, not the invited members it leaves out', async () => {
     mountDirectory({
       capabilities: ['contacts', 'contacts.departments'],
       departmentId: PARENT,
+      chart: true,
       routes: {
         'GET /v1/departments?limit=200': () => Response.json({ data: DEPARTMENTS, nextCursor: null }),
         'GET /v1/contacts/directory?limit=200': () => Response.json({ data: DIRECTORY, nextCursor: null }),
       },
     });
-    expect(await screen.findByText('Ada Direct')).toBeTruthy();
+    await screen.findByRole('button', { name: /Parent Unit.*people/ });
 
-    // The parent node counts its own two plus the child's one, and the card list shows all three.
+    // The parent node counts its own two plus the child's one, and choosing it lists all three.
     expect(within(nodeButton('Parent Unit')).getByText('3 people')).toBeTruthy();
     expect(within(nodeButton('Child Team')).getByText('1 person')).toBeTruthy();
-    expect(screen.getByText('Cy Nested')).toBeTruthy();
+    await userEvent.click(nodeButton('Parent Unit'));
+    expect(await screen.findByText('Cy Nested')).toBeTruthy();
     expect(screen.getByText('Ben Direct')).toBeTruthy();
+    expect(screen.getByText('Ada Direct')).toBeTruthy();
   });
 });

@@ -67,14 +67,14 @@ export function directoryRoutes(): Record<string, Route> {
   return routes;
 }
 
-function ContactsSetup({ tab, departmentId }: { tab?: ContactsTab; departmentId: string | null }) {
+function ContactsSetup({ tab, departmentId, chart }: { tab?: ContactsTab; departmentId: string | null; chart: boolean }) {
   const { setContactsTab } = useAchilles();
   useEffect(() => {
     if (tab) setContactsTab(tab);
   }, [tab, setContactsTab]);
   useEffect(() => {
-    useContactsStore.setState({ selectedDepartmentId: departmentId });
-  }, [departmentId]);
+    useContactsStore.setState({ selectedDepartmentId: departmentId, chartOpen: chart, profileId: null });
+  }, [departmentId, chart]);
   return null;
 }
 
@@ -87,6 +87,8 @@ export function mountDirectory(opts: {
   role?: 'owner' | 'member' | 'guest';
   tab?: ContactsTab;
   departmentId?: string | null;
+  /** Opens the department chart instead of the people list. */
+  chart?: boolean;
   routes?: Record<string, Route>;
   /** Renders the Contacts sidebar beside the module, as the app shell does. */
   sidebar?: boolean;
@@ -109,7 +111,7 @@ export function mountDirectory(opts: {
   const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/contacts', search: '' }}>
-        <ContactsSetup tab={opts.tab} departmentId={opts.departmentId ?? null} />
+        <ContactsSetup tab={opts.tab} departmentId={opts.departmentId ?? null} chart={opts.chart ?? false} />
         {opts.sidebar && <ContactsSidebarSection />}
         <ContactsModule />
       </SessionGate>
@@ -119,4 +121,20 @@ export function mountDirectory(opts: {
 }
 
 export const PRODUCT_DEPARTMENT_ID = 'd1db066f-da69-589d-a6f0-39ab7c42ec51';
+/** The rows of the people list on screen. */
+export function listedPeople(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="list"] > [role="listitem"]')).map(
+    (row) => row.querySelector('button')?.textContent ?? ''
+  );
+}
+
+/** A department card in the org chart, found by its name. */
+export function chartNode(name: string): HTMLElement {
+  const found = Array.from(document.querySelectorAll<HTMLElement>('li > button[aria-pressed]')).find((b) =>
+    b.textContent?.includes(name)
+  );
+  if (!found) throw new Error(`no org chart node named ${name}`);
+  return found;
+}
+
 export const ENGINEERING_DEPARTMENT_ID = '0a894cc9-7dc2-5f6d-bfee-fe4628bf882e';
