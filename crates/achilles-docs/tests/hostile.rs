@@ -1088,3 +1088,63 @@ async fn a_text_element_embedded_in_a_text_is_refused_by_check_update() {
     let mut room = Room::new();
     assert_eq!(room.check_spec(&embedded(vec![(42, vec![(2, 1)])])), Err(S));
 }
+
+#[tokio::test]
+async fn an_unknown_attribute_key_is_refused_by_check_update() {
+    // Only keys the schema defines for the element pass, deleted in the same update
+    // or not; a defined key passes.
+    let attribute = |element: &str, key: &str, deletes: Vec<(u64, Vec<(u32, u32)>)>| {
+        UpdateSpec::one_client(
+            42,
+            0,
+            vec![
+                root_element(element),
+                RawBlock::item(
+                    BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(2)]))
+                        .with_parent_sub(key),
+                ),
+            ],
+        )
+        .with_deletes(deletes)
+    };
+    let mut room = Room::new();
+    assert_eq!(
+        room.check_spec(&attribute("heading", "bogus", Vec::new())),
+        Err(S)
+    );
+    let mut room = Room::new();
+    assert_eq!(
+        room.check_spec(&attribute("paragraph", "level", Vec::new())),
+        Err(S)
+    );
+    let mut room = Room::new();
+    assert_eq!(
+        room.check_spec(&attribute("heading", "bogus", vec![(42, vec![(0, 1)])])),
+        Err(S)
+    );
+    let mut room = Room::new();
+    assert_eq!(
+        room.check_spec(&attribute("heading", "level", Vec::new())),
+        Ok(())
+    );
+}
+
+#[tokio::test]
+async fn a_huge_key_on_a_deleted_paragraph_before_chained_items_is_refused() {
+    // The review sequence: a 300 KB attribute key on a deleted paragraph, then 1,000
+    // items chained by origin. The key-length cap refuses it at the check, before
+    // anything can hash the parent map per item.
+    let mut room = room_with_deleted_paragraph();
+    let mut blocks = vec![RawBlock::item(
+        BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(1)]))
+            .with_parent_sub(&"k".repeat(300_000)),
+    )];
+    for clock in 1..1_000_u32 {
+        blocks.push(RawBlock::item(BlockSpec::inherited(
+            (43, clock - 1),
+            ContentSpec::Text("x".into()),
+        )));
+    }
+    let update = UpdateSpec::one_client(43, 0, blocks);
+    assert_eq!(room.check_spec(&update), Err(S));
+}
