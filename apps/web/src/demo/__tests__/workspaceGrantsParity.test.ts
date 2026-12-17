@@ -638,15 +638,17 @@ describe('other asset routes use the grant access with no second rule set (renam
     expect(renamed.status).toBe(200);
     expect(((await renamed.json()) as AssetBody).title).toBe('Renamed by editor');
     expect((await errorOf(await call(fetch, maya, 'POST', `/v1/workspace/assets/${doc}/move`, { spaceId: COMPANY_SPACE }))).code).toBe('permission_denied');
-    expect((await errorOf(await call(fetch, maya, 'POST', `/v1/workspace/assets/${doc}/duplicate`, {}))).code).toBe('conflict');
+    expect((await call(fetch, maya, 'POST', `/v1/workspace/assets/${doc}/duplicate`, {})).status).toBe(201);
 
     expect((await call(fetch, alex, 'PATCH', grantsPath(doc, `/${grantId}`), { role: 'viewer' })).status).toBe(200);
     expect((await call(fetch, maya, 'PATCH', `/v1/workspace/assets/${doc}`, { title: 'Nope' })).status).toBe(403);
     expect((await call(fetch, maya, 'POST', `/v1/workspace/assets/${doc}/move`, { spaceId: COMPANY_SPACE })).status).toBe(403);
-    // A viewer still passes the duplicate gate the server sets; no hook copies the kind yet.
+    // A viewer may duplicate. The copy is the viewer's own, and the grant does not come along.
     const dup = await call(fetch, maya, 'POST', `/v1/workspace/assets/${doc}/duplicate`, {});
-    expect(dup.status).toBe(409);
-    expect((await errorOf(dup)).code).toBe('conflict');
+    expect(dup.status).toBe(201);
+    const copy = (await dup.json()) as AssetBody;
+    expect((await call(fetch, maya, 'PATCH', `/v1/workspace/assets/${copy.id}`, { title: 'My copy' })).status).toBe(200);
+    expect((await call(fetch, alex, 'GET', `/v1/workspace/assets/${copy.id}`)).status).toBe(404);
   });
 
   test('a direct editor in a Space renames but moves only as a Space editor', async () => {
