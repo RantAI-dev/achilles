@@ -1,0 +1,204 @@
+//! The byte-bounded outbound queue of one document socket (W4-3 PR B, plan item 14). The room pushes
+//! frames and the socket's writer pops them. A broadcast shares one `Arc<[u8]>` across the queues
+//! of its recipients, and each queue counts the bytes against its own cap.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::Notify;
+
+use crate::protocol::{Close, ServerFrame, encode_server_frame};
+use crate::transport::DocOutbound;
+
+/// Why a frame was not queued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PushError {
+    /// The frame does not fit in the bytes the queue has left. The socket is closed 1013.
+    Full,
+    /// The queue is closing or closed, so nothing more is sent.
+    Closed,
+}
+
+struct Queued {
+    message: DocOutbound,
+    /// The bytes this entry counts against the cap. Control frames count none.
+    counted: usize,
+}
+
+struct State {
+    queue: VecDeque<Queued>,
+    bytes: usize,
+    closed: bool,
+}
+
+/// The outbound queue of one socket. The socket's writer waits on `notified` and pops.
+pub(crate) struct Outbox {
+    cap: usize,
+    state: Mutex<State>,
+    wake: Notify,
+}
+
+impl Outbox {
+    pub(crate) fn new(cap: usize) -> Arc<Self> {
+        Arc::new(Self {
+            cap,
+            state: Mutex::new(State {
+                queue: VecDeque::new(),
+                bytes: 0,
+                closed: false,
+            }),
+            wake: Notify::new(),
+        })
+    }
+
+    /// Queues one binary frame, refused when it does not fit under the cap.
+    pub(crate) fn push(&self, frame: Arc<[u8]>) -> Result<(), PushError> {
+        let mut state = self.lock();
+        if state.closed {
+            return Err(PushError::Closed);
+        }
+        let len = frame.len();
+        if state.bytes.saturating_add(len) > self.cap {
+            return Err(PushError::Full);
+        }
+        state.bytes += len;
+        state.queue.push_back(Queued {
+            message: DocOutbound::Binary(frame),
+            counted: len,
+        });
+        drop(state);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Queues the last messages: the `ERROR` frame of a 44xx close, then the close. They are small
+    /// and go past the cap, so a full queue still closes. Nothing is queued after them.
+    pub(crate) fn close(&self, close: Close) {
+        let mut state = self.lock();
+        if state.closed {
+            return;
+        }
+        state.closed = true;
+        if let Some(code) = close.error {
+            let frame: Arc<[u8]> = encode_server_frame(&ServerFrame::Error {
+                code: code.to_owned(),
+            })
+            .into();
+            state.queue.push_back(Queued {
+                message: DocOutbound::Binary(frame),
+                counted: 0,
+            });
+        }
+        state.queue.push_back(Queued {
+            message: DocOutbound::Close {
+                code: close.code,
+                reason: String::new(),
+            },
+            counted: 0,
+        });
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// The next message to send, if any.
+    pub(crate) fn pop(&self) -> Option<DocOutbound> {
+        let mut state = self.lock();
+        let item = state.queue.pop_front()?;
+        state.bytes = state.bytes.saturating_sub(item.counted);
+        Some(item.message)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lock().queue.is_empty()
+    }
+
+    /// Resolves when a message is queued, or the queue closes. A wake that came before the call is
+    /// kept, so the writer never sleeps through one.
+    pub(crate) async fn notified(&self) {
+        self.wake.notified().await;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+    use crate::protocol::CLOSE_TRY_AGAIN_LATER;
+
+    fn frame(len: usize) -> Arc<[u8]> {
+        vec![0_u8; len].into()
+    }
+
+    #[test]
+    fn a_frame_that_does_not_fit_the_cap_is_refused_and_the_rest_still_fit() {
+        let queue = Outbox::new(10);
+        queue.push(frame(6)).expect("6 of 10 bytes fit");
+        assert_eq!(queue.push(frame(5)), Err(PushError::Full));
+        queue.push(frame(4)).expect("exactly the cap fits");
+        assert_eq!(queue.push(frame(1)), Err(PushError::Full));
+    }
+
+    #[test]
+    fn popping_frees_its_bytes_for_later_frames() {
+        let queue = Outbox::new(10);
+        queue.push(frame(10)).expect("fits");
+        assert!(matches!(queue.pop(), Some(DocOutbound::Binary(_))));
+        queue.push(frame(10)).expect("the popped bytes are free");
+    }
+
+    #[test]
+    fn a_close_goes_after_the_queued_frames_and_past_the_cap() {
+        let queue = Outbox::new(4);
+        queue.push(frame(4)).expect("fits");
+        queue.close(Close::plain(CLOSE_TRY_AGAIN_LATER));
+        assert!(matches!(queue.pop(), Some(DocOutbound::Binary(_))));
+        assert_eq!(
+            queue.pop(),
+            Some(DocOutbound::Close {
+                code: CLOSE_TRY_AGAIN_LATER,
+                reason: String::new()
+            })
+        );
+        assert!(queue.pop().is_none());
+    }
+
+    #[test]
+    fn a_44xx_close_queues_its_error_frame_right_before_the_close() {
+        let queue = Outbox::new(4);
+        queue.close(Close::coded(crate::protocol::CLOSE_FORBIDDEN));
+        let error = queue.pop().expect("the error frame");
+        assert!(matches!(error, DocOutbound::Binary(_)));
+        assert!(matches!(
+            queue.pop(),
+            Some(DocOutbound::Close { code: 4403, .. })
+        ));
+    }
+
+    #[test]
+    fn nothing_is_queued_once_the_queue_is_closed() {
+        let queue = Outbox::new(100);
+        queue.close(Close::plain(1001));
+        assert_eq!(queue.push(frame(1)), Err(PushError::Closed));
+        queue.close(Close::plain(1013));
+        let mut codes = Vec::new();
+        while let Some(message) = queue.pop() {
+            if let DocOutbound::Close { code, .. } = message {
+                codes.push(code);
+            }
+        }
+        assert_eq!(codes, vec![1001], "the second close was ignored");
+    }
+
+    #[tokio::test]
+    async fn a_wake_before_the_wait_is_not_lost() {
+        let queue = Outbox::new(100);
+        queue.push(frame(1)).expect("fits");
+        tokio::time::timeout(std::time::Duration::from_secs(1), queue.notified())
+            .await
+            .expect("the earlier push left a wake");
+    }
+}
