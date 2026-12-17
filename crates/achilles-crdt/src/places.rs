@@ -140,9 +140,33 @@ pub struct PlaceIndex {
     runs: BTreeMap<u64, Vec<PlaceRun>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static INTERN_COMPARISONS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
+/// Hash probes intern performed on this thread, for the cost tests: one per lookup, so a
+/// scan in place of the hash map would count every element it compared instead.
+#[cfg(any(test, feature = "test-support"))]
+pub fn intern_comparisons() -> usize {
+    INTERN_COMPARISONS.with(std::cell::Cell::get)
+}
+
+/// Zeroes this thread's intern probe count. Test support only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_intern_comparisons() {
+    INTERN_COMPARISONS.with(|count| count.set(0));
+}
+
+fn count_intern_comparison() {
+    #[cfg(any(test, feature = "test-support"))]
+    INTERN_COMPARISONS.with(|count| count.set(count.get() + 1));
+}
+
 /// Interns `name` by hash, never by scanning: the index lives for the whole room, so a
 /// scan would make every later distinct name pay for all the ones before it.
 fn intern_in(list: &mut Vec<Arc<str>>, ids: &mut HashMap<Arc<str>, u32>, name: &Arc<str>) -> u32 {
+    count_intern_comparison();
     if let Some(index) = ids.get(name.as_ref()) {
         return *index;
     }

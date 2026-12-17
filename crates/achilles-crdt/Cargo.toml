@@ -29,6 +29,7 @@ yrs.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+achilles-crdt = { path = ".", features = ["test-support"] }
 achilles-workspace.workspace = true
 
 [[test]]
