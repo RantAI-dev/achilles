@@ -136,6 +136,17 @@ export async function insertExpiredReservation(orgId: string, blobId: string, si
   );
 }
 
+/** Reservations still held for ready thumbnail blobs (filename `thumbnail.*`) in the org. */
+export async function thumbnailReservationCount(orgId: string): Promise<number> {
+  const [row] = await query(
+    "SELECT count(*)::int AS n FROM workspace_upload_reservations r " +
+      "JOIN blobs b ON b.org_id = r.org_id AND b.id = r.blob_id " +
+      "WHERE r.org_id = $1 AND b.filename LIKE 'thumbnail.%'",
+    orgId,
+  );
+  return number(row?.n);
+}
+
 /** The refs row for one blob, or null when no live or trashed version references it. */
 export async function refsRow(orgId: string, blobId: string): Promise<RefsRow | null> {
   const [row] = await query(

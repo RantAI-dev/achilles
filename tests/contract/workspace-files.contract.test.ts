@@ -44,6 +44,7 @@ import {
   reservationSize,
   setOrgStorage,
   THUMBNAIL_MAX_BYTES,
+  thumbnailReservationCount,
   viewSpace,
   webpBytes,
   type FileAsset,
@@ -807,6 +808,49 @@ describeContract("workspace-files", (target) => {
     } finally {
       await server.stop();
     }
+  });
+
+  test("18: thumbnail requests dropped mid-upload strand no reservation", async () => {
+    if (target().name !== "server") return;
+    const org = await freshOrg(target());
+    const asset = await imageAsset(org.member, "webp");
+
+    // Thirty uploads, each dropped after a growing delay (0 to 87 ms): some land, most are
+    // cut off between the object store and the commit. The spawned task must finish or
+    // compensate every one of them.
+    for (let i = 0; i < 30; i++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), i * 3);
+      try {
+        await target().fetch(`${ASSETS_PATH}/${asset.id}/thumbnail`, {
+          method: "PUT",
+          headers: {
+            cookie: `achilles_session=${org.member.cookie}`,
+            origin: WEB_ORIGIN,
+            "content-type": "image/webp",
+            "x-forwarded-for": freshIp(),
+          },
+          body: webpBytes(320, 240),
+          signal: controller.signal,
+        });
+      } catch {
+        // The dropped request itself: the server-side task still owes a commit or a release.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const deadline = Date.now() + 10_000;
+    let stranded = -1;
+    let reserved = -1;
+    while (Date.now() < deadline) {
+      stranded = await thumbnailReservationCount(org.orgId);
+      reserved = (await orgStorage(org.orgId)).reservedBytes;
+      if (stranded === 0 && reserved === 0) break;
+      await Bun.sleep(100);
+    }
+    expect(stranded).toBe(0);
+    expect(reserved).toBe(0);
   });
 });
 
