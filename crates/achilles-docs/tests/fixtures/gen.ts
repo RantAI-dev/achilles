@@ -545,4 +545,483 @@ function contentAnyCounts(update: Uint8Array): number[] {
   honestGroup("full-state-after-gc", [afterGc, Y.encodeStateAsUpdate(doc, before)]);
 }
 
+// One seeded three-client session (W4-3 PR A2 fix 8): three replicas edit one document
+// in turns, some of them offline, with the full range of editor operations — paste and
+// drag-clone, split and join, marks, attribute writes, image resize, table edits,
+// undo/redo including after remote edits, and reconnects that resend whole states.
+// Every local change reaches the server (and the other online replicas) as one update
+// step, in the order it happened, exactly as the room would receive it.
+async function seededThreeClientSession(): Promise<void> {
+  const clients = [11, 18, 25].map((clientID) => {
+    const doc = new Y.Doc({ clientID });
+    const frag = doc.getXmlFragment("default");
+    const um = new Y.UndoManager(frag, { captureTimeout: 500 });
+    return { doc, frag, um, online: true, inbox: [] as Uint8Array[] };
+  });
+  const server = new Y.Doc();
+  const steps: Uint8Array[] = [];
+  const send = (update: Uint8Array) => steps.push(update);
+  type Client = (typeof clients)[number];
+  const toServer = (from: Client, update: Uint8Array) => {
+    send(update);
+    Y.applyUpdate(server, update, "net");
+    for (const other of clients) {
+      if (other === from) continue;
+      if (other.online) Y.applyUpdate(other.doc, update, "net");
+      else other.inbox.push(update);
+    }
+  };
+  for (const c of clients) {
+    c.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== "net") toServer(c, update);
+    });
+  }
+  let seed = 987654321;
+  const rnd = () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const ri = (n: number) => Math.floor(rnd() * n);
+  const pick = <T,>(arr: T[]): T => arr[ri(arr.length)];
+  const WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "hello world", "café", "naïve", "résumé", "Zürich", "😀", "👨‍👩‍👧", "one", "two", "three"];
+  const word = () => pick(WORDS);
+  const el = (name: string, text?: string, attrs: Record<string, unknown> = {}): Y.XmlElement => {
+    const e = new Y.XmlElement(name);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null) e.setAttribute(k, v);
+    }
+    if (text !== undefined) {
+      e.insert(0, [new Y.XmlText(text)]);
+    }
+    return e;
+  };
+  const push = (parent: Y.XmlFragment | Y.XmlElement, child: Y.XmlElement) =>
+    parent.insert(parent.length, [child]);
+  const makeCell = (text: string): Y.XmlElement => {
+    const cell = el("tableCell", undefined, { colspan: 1, rowspan: 1 });
+    cell.insert(0, [el("paragraph", text)]);
+    return cell;
+  };
+  const cloneEl = (src: Y.XmlElement): Y.XmlElement => {
+    const copy = new Y.XmlElement(src.nodeName);
+    for (const [k, v] of Object.entries(src.getAttributes())) copy.setAttribute(k, v);
+    for (const child of src.toArray()) {
+      if (child instanceof Y.XmlText) {
+        copy.insert(copy.length, [new Y.XmlText(child.toString())]);
+      } else if (child instanceof Y.XmlElement) {
+        copy.insert(copy.length, [cloneEl(child)]);
+      }
+    }
+    return copy;
+  };
+  // A position that does not split a surrogate pair, as an editor would never choose one.
+  const safePos = (text: Y.XmlText, pos: number): number => {
+    let p = Math.max(0, Math.min(pos, text.length));
+    while (p > 0 && p < text.length) {
+      const code = text.toString().charCodeAt(p);
+      if (code >= 0xdc00 && code <= 0xdfff) p -= 1;
+      else break;
+    }
+    return p;
+  };
+  interface TextRef {
+    owner: Y.XmlElement;
+    text: Y.XmlText;
+    ancestors: string[];
+  }
+  const collect = (c: Client): { els: Y.XmlElement[]; texts: TextRef[] } => {
+    const els: Y.XmlElement[] = [];
+    const texts: TextRef[] = [];
+    const walk = (node: Y.XmlElement, ancestors: string[]) => {
+      els.push(node);
+      for (const child of node.toArray()) {
+        if (child instanceof Y.XmlText) texts.push({ owner: node, text: child, ancestors });
+        else if (child instanceof Y.XmlElement) walk(child, [...ancestors, node.nodeName]);
+      }
+    };
+    for (const child of c.frag.toArray()) {
+      if (child instanceof Y.XmlElement) walk(child, []);
+    }
+    return { els, texts };
+  };
+  const attrsFor = (node: Y.XmlElement): string[] => {
+    switch (node.nodeName) {
+      case "heading":
+        return ["level"];
+      case "image":
+        return ["src", "alt", "width", "height"];
+      case "tableCell":
+        return ["colspan", "rowspan", "colwidth"];
+      case "taskItem":
+        return ["checked"];
+      case "mention":
+        return ["label"];
+      case "codeBlock":
+        return ["language"];
+      default:
+        return [];
+    }
+  };
+  const valueFor = (attr: string): unknown => {
+    switch (attr) {
+      case "level":
+        return 1 + ri(3);
+      case "width":
+      case "height":
+        return 10 + ri(90);
+      case "colspan":
+      case "rowspan":
+        return 1 + ri(3);
+      case "colwidth":
+        return pick([40, 80, 120]);
+      case "checked":
+        return rnd() < 0.5;
+      case "language":
+        return pick(["js", "rust", "text"]);
+      case "label":
+      case "alt":
+        return word();
+      case "src":
+        return `/v1/blobs/${BLOB_A}`;
+      default:
+        return word();
+    }
+  };
+  const opsSeen = new Set<string>();
+  const bare = new Set(["undo", "undoTwice", "redo", "undoAfterRemote", "reconnectPlain", "reconnectMerged"]);
+  const runOp = (c: Client, label: string): void => {
+    opsSeen.add(label);
+    const body = () => {
+      const { els, texts } = collect(c);
+      const frag = c.frag;
+      switch (label) {
+        case "seedPara":
+          push(frag, el("paragraph", word()));
+          break;
+        case "seedHead":
+          push(frag, el("heading", word(), { level: 1 + ri(3) }));
+          break;
+        case "seedQuote": {
+          const quote = new Y.XmlElement("blockquote");
+          push(quote, el("paragraph", word()));
+          push(frag, quote);
+          break;
+        }
+        case "seedTable": {
+          const row = new Y.XmlElement("tableRow");
+          push(row, makeCell(word()));
+          const table = new Y.XmlElement("table");
+          push(table, row);
+          push(frag, table);
+          break;
+        }
+        case "seedImage":
+          push(frag, el("image", undefined, { src: `/v1/blobs/${BLOB_A}`, alt: "", width: 10, height: 10 }));
+          break;
+        case "appendText": {
+          if (texts.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(texts).text;
+            t.insert(safePos(t, ri(t.length + 1)), word());
+          }
+          break;
+        }
+        case "deleteText": {
+          const usable = texts.filter((t) => t.text.length > 1);
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(usable).text;
+            const pos = safePos(t, ri(t.length - 1));
+            const end = safePos(t, pos + 1);
+            if (end > pos) t.delete(pos, end - pos);
+          }
+          break;
+        }
+        case "splitPara": {
+          const usable = texts.filter(
+            (t) => (t.owner.nodeName === "paragraph" || t.owner.nodeName === "heading") && t.text.length > 1 && t.ancestors.length === 0,
+          );
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const { owner, text } = pick(usable);
+            const idx = frag.toArray().indexOf(owner);
+            const at = safePos(text, 1 + ri(text.length - 1));
+            const tail = text.toString().slice(at);
+            text.delete(at, text.length - at);
+            frag.insert(idx + 1, [el(owner.nodeName, tail, owner.getAttributes())]);
+          }
+          break;
+        }
+        case "joinParas": {
+          const children = frag.toArray();
+          const pairs: number[] = [];
+          for (let i = 0; i + 1 < children.length; i++) {
+            const a = children[i];
+            const b = children[i + 1];
+            if (
+              a instanceof Y.XmlElement && a.nodeName === "paragraph" && a.firstChild instanceof Y.XmlText &&
+              b instanceof Y.XmlElement && b.nodeName === "paragraph" && b.firstChild instanceof Y.XmlText
+            ) pairs.push(i);
+          }
+          if (pairs.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const idx = pick(pairs);
+            const first = children[idx] as Y.XmlElement;
+            const second = children[idx + 1] as Y.XmlElement;
+            const firstText = first.firstChild as Y.XmlText;
+            const tail = (second.firstChild as Y.XmlText).toString();
+            frag.delete(idx + 1, 1);
+            if (tail) firstText.insert(firstText.length, tail);
+          }
+          break;
+        }
+        case "toggleMark": {
+          // Marks never sit on code-block text in the schema, so editors never write them there.
+          const usable = texts.filter((t) => t.text.length > 0 && t.owner.nodeName !== "codeBlock");
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(usable).text;
+            const pos = safePos(t, ri(t.length));
+            if (rnd() < 0.5) t.format(pos, 1, { bold: {} });
+            else t.format(pos, 1, { bold: null });
+          }
+          break;
+        }
+        case "markAcross": {
+          const usable = texts.filter((t) => t.text.length > 0 && t.owner.nodeName !== "codeBlock");
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(usable).text;
+            const attrs = { bold: {}, link: { href: "https://example.com", title: null } };
+            if (rnd() < 0.5) t.format(0, t.length, attrs);
+            else t.format(0, t.length, { bold: null, link: null });
+          }
+          break;
+        }
+        case "setAttrOnce": {
+          const usable = els.filter((e) => attrsFor(e).length > 0);
+          if (usable.length === 0) push(frag, el("heading", word(), { level: 2 }));
+          else {
+            const e = pick(usable);
+            const attr = pick(attrsFor(e));
+            e.setAttribute(attr, valueFor(attr));
+          }
+          break;
+        }
+        case "setAttrThrice": {
+          const usable = els.filter((e) => attrsFor(e).length > 0);
+          if (usable.length === 0) push(frag, el("heading", word(), { level: 2 }));
+          else {
+            const e = pick(usable);
+            const attr = pick(attrsFor(e));
+            for (let i = 0; i < 3; i++) e.setAttribute(attr, valueFor(attr));
+          }
+          break;
+        }
+        case "attrOff": {
+          // Removing an attribute deletes its newest value, so required attributes
+          // (an image's src, a mention's label) must never be the ones removed: the
+          // resulting document would not be one the schema allows.
+          const removable = (e: Y.XmlElement) => attrsFor(e).filter((a) => a !== "src" && a !== "label");
+          const usable = els.filter((e) => removable(e).length > 0);
+          if (usable.length === 0) push(frag, el("heading", word(), { level: 2 }));
+          else {
+            const e = pick(usable);
+            const attr = pick(removable(e));
+            e.setAttribute(attr, valueFor(attr));
+            e.removeAttribute(attr);
+          }
+          break;
+        }
+        case "removeBlock":
+          if (frag.length > 1) frag.delete(ri(frag.length), 1);
+          else push(frag, el("paragraph", word()));
+          break;
+        case "clonePaste": {
+          if (els.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const idx = ri(frag.length);
+            frag.insert(idx + 1, [cloneEl(frag.toArray()[idx] as Y.XmlElement)]);
+          }
+          break;
+        }
+        case "dragClone": {
+          if (els.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const idx = ri(frag.length);
+            const copy = cloneEl(frag.toArray()[idx] as Y.XmlElement);
+            frag.insert(idx + 1, [copy]);
+            frag.delete(idx, 1);
+          }
+          break;
+        }
+        case "undo":
+          c.um.undo();
+          break;
+        case "undoTwice":
+          c.um.undo();
+          c.um.undo();
+          break;
+        case "redo":
+          c.um.redo();
+          break;
+        case "undoAfterRemote": {
+          const peer = clients[(clients.indexOf(c) + 1) % clients.length];
+          const peerTexts = collect(peer).texts;
+          if (peerTexts.length > 0) {
+            const t = pick(peerTexts).text;
+            peer.doc.transact(() => t.insert(safePos(t, t.length), "!"));
+          }
+          c.um.undo();
+          break;
+        }
+        case "offlineGo":
+          c.online = false;
+          break;
+        case "reconnectPlain": {
+          c.online = true;
+          const missing = Y.encodeStateAsUpdate(c.doc, Y.encodeStateVector(server));
+          for (const u of c.inbox) Y.applyUpdate(c.doc, u, "net");
+          c.inbox = [];
+          toServer(c, missing);
+          break;
+        }
+        case "reconnectMerged": {
+          c.online = true;
+          const merged = Y.mergeUpdates([
+            ...c.inbox,
+            Y.encodeStateAsUpdate(c.doc, Y.encodeStateVector(server)),
+          ]);
+          c.inbox = [];
+          Y.applyUpdate(c.doc, merged, "net");
+          toServer(c, merged);
+          break;
+        }
+        case "insertEmoji": {
+          const usable = texts.filter((t) => t.owner.nodeName === "paragraph");
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(usable).text;
+            t.insert(safePos(t, ri(t.length + 1)), pick(["😀é", "👨‍👩‍👧", "café "]));
+          }
+          break;
+        }
+        case "insertNested": {
+          const usable = texts.filter(
+            (t) =>
+              t.owner.nodeName === "heading" ||
+              t.owner.nodeName === "codeBlock" ||
+              (t.owner.nodeName === "paragraph" && t.ancestors.includes("blockquote")),
+          );
+          if (usable.length === 0) push(frag, el("heading", word(), { level: 2 }));
+          else {
+            const t = pick(usable).text;
+            t.insert(safePos(t, ri(t.length + 1)), word());
+          }
+          break;
+        }
+        case "hardBreak": {
+          const usable = texts.filter((t) => t.owner.nodeName === "paragraph" && t.ancestors.length === 0);
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(usable).text;
+            t.insertEmbed(safePos(t, ri(t.length + 1)), new Y.XmlElement("hardBreak"));
+          }
+          break;
+        }
+        case "taskToggle": {
+          const tasks = els.filter((e) => e.nodeName === "taskItem");
+          if (tasks.length === 0) {
+            const item = el("taskItem", undefined, { checked: false });
+            push(item, el("paragraph", word()));
+            const list = el("taskList");
+            push(list, item);
+            push(frag, list);
+          } else {
+            const e = pick(tasks);
+            e.setAttribute("checked", e.getAttribute("checked") !== true);
+          }
+          break;
+        }
+        case "imageResize": {
+          const images = els.filter((e) => e.nodeName === "image");
+          if (images.length === 0) push(frag, el("image", undefined, { src: `/v1/blobs/${BLOB_A}`, alt: "", width: 10, height: 10 }));
+          else {
+            const e = pick(images);
+            e.setAttribute("width", valueFor("width"));
+            e.setAttribute("height", valueFor("height"));
+          }
+          break;
+        }
+        case "tableCellEdit": {
+          const usable = texts.filter((t) => t.ancestors.includes("tableCell"));
+          if (usable.length === 0) {
+            const row = new Y.XmlElement("tableRow");
+            push(row, makeCell(word()));
+            const table = new Y.XmlElement("table");
+            push(table, row);
+            push(frag, table);
+          } else {
+            const t = pick(usable).text;
+            t.insert(safePos(t, ri(t.length + 1)), word());
+          }
+          break;
+        }
+        case "mentionInsert": {
+          const usable = texts.filter((t) => t.owner.nodeName === "paragraph");
+          if (usable.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const t = pick(usable).text;
+            t.insertEmbed(
+              safePos(t, ri(t.length + 1)),
+              el("mention", undefined, { id: BLOB_A, label: "Ada", mentionSuggestionChar: "@" }),
+            );
+          }
+          break;
+        }
+        case "codeToggle": {
+          const paras = els.filter(
+            (e) => e.nodeName === "paragraph" && e.firstChild instanceof Y.XmlText && frag.toArray().includes(e),
+          );
+          if (paras.length === 0) push(frag, el("paragraph", word()));
+          else {
+            const e = pick(paras);
+            const idx = frag.toArray().indexOf(e);
+            const text = (e.firstChild as Y.XmlText).toString();
+            frag.delete(idx, 1);
+            frag.insert(idx, [el("codeBlock", text, { language: "js" })]);
+          }
+          break;
+        }
+        default:
+          push(frag, el("paragraph", word()));
+      }
+    };
+    if (bare.has(label)) body();
+    else c.doc.transact(body);
+  };
+  const labels = [
+    "seedPara", "seedHead", "seedQuote", "seedTable", "seedImage", "appendText", "deleteText",
+    "splitPara", "joinParas", "toggleMark", "markAcross", "setAttrOnce", "setAttrThrice",
+    "attrOff", "removeBlock", "clonePaste", "dragClone", "undo", "undoTwice", "redo",
+    "undoAfterRemote", "offlineGo", "reconnectPlain", "reconnectMerged", "insertEmoji",
+    "insertNested", "hardBreak", "taskToggle", "imageResize", "tableCellEdit", "mentionInsert",
+    "codeToggle",
+  ];
+  for (let i = 0; i < 215; i++) {
+    runOp(pick(clients), pick(labels));
+  }
+  for (const c of clients) {
+    if (!c.online) runOp(c, rnd() < 0.5 ? "reconnectPlain" : "reconnectMerged");
+  }
+  const missing = labels.filter((label) => !opsSeen.has(label));
+  if (missing.length > 0) throw new Error(`seeded session missed ops: ${missing.join(", ")}`);
+  honestGroup("seeded-three-client-session", steps);
+}
+
+await seededThreeClientSession();
+
 writeFileSync(join(honestDir, "manifest.json"), `${JSON.stringify(honestGroups, null, 2)}\n`);
