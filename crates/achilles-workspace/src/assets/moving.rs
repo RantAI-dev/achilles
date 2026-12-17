@@ -76,7 +76,9 @@ impl WorkspaceService {
                 return Err(WorkspaceError::PermissionDenied);
             }
         } else if let Some(old_space) = row.space_id
-            && !self.check_space(caller, old_space, "editor").await?
+            && !self
+                .check_space_on(&mut tx, caller, old_space, "editor")
+                .await?
         {
             return Err(WorkspaceError::PermissionDenied);
         }
@@ -99,10 +101,16 @@ impl WorkspaceService {
             if locked.is_none() {
                 return Err(WorkspaceError::NotFound);
             }
-            if !self.check_space(caller, dest_space, "viewer").await? {
+            if !self
+                .check_space_on(&mut tx, caller, dest_space, "viewer")
+                .await?
+            {
                 return Err(WorkspaceError::NotFound);
             }
-            if !self.check_space(caller, dest_space, "editor").await? {
+            if !self
+                .check_space_on(&mut tx, caller, dest_space, "editor")
+                .await?
+            {
                 return Err(WorkspaceError::PermissionDenied);
             }
         } else if !is_owner {
