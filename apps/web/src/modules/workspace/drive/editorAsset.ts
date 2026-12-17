@@ -29,6 +29,41 @@ export interface EditorAsset {
 /** The kinds the editors open. The server's `file` kind has no editor, so it is not one of them. */
 const EDITOR_TYPES: readonly WorkspaceAssetType[] = ['doc', 'sheet', 'slide', 'form', 'base'];
 
+const ROLE_RANK: Record<string, number> = { viewer: 0, commenter: 1, editor: 2, owner: 3 };
+
+/**
+ * The rights one open file carries: the normal read's answer, raised only by a share link's own
+ * higher role (never its Share or Move); a trashed file takes nothing from the link. With no
+ * normal read, the link alone gives its role and no Share or Move. No answer at all: null.
+ */
+export function effectiveRights(
+  normal: AssetResponse | null,
+  link: { asset: AssetResponse; linkRole: string } | null
+): AssetRights | null {
+  if (normal) {
+    const base = assetRights(normal.access);
+    const rights = { ...base, canShare: base.canShare && !normal.trashedAt };
+    if (!link || normal.trashedAt) return rights;
+    if ((ROLE_RANK[link.linkRole] ?? 0) > (ROLE_RANK[normal.access.role] ?? 0)) {
+      return {
+        ...assetRights({ ...normal.access, role: link.linkRole }),
+        canShare: rights.canShare,
+        canMove: rights.canMove,
+      };
+    }
+    return rights;
+  }
+  if (link) {
+    return assetRights({
+      ...link.asset.access,
+      role: link.linkRole,
+      canShare: false,
+      canMove: false,
+    });
+  }
+  return null;
+}
+
 export function assetRights(access: AssetAccessResponse): AssetRights {
   const canEdit = access.role === 'owner' || access.role === 'editor';
   return {

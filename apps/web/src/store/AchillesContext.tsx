@@ -13,6 +13,10 @@ import {
   useRooms,
 } from '../api/queries/useCalendar';
 import { chatKeys, useChatQueryClient } from '../api/queries/chatKeys';
+import type { AssetResponse } from '../api/clients/workspace';
+import { useWorkspaceQueryClient, workspaceKeys } from '../api/queries/workspaceKeys';
+import { effectiveRights } from '../modules/workspace/drive/editorAsset';
+import { getOpenedShareLink } from '../modules/workspace/shareLinkOpened';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import { chatNav } from '../modules/chat/state/chatNav';
 import { historyStateFor } from '../modules/chat/state/chatRouteHistory';
@@ -49,7 +53,6 @@ import {
   canAgentRetrieveAssetInContext,
   canAiRetrieveAsset,
   canDecideApproval,
-  canEditAsset,
   canEditInSpace,
   canManageAgent,
   canManageProject,
@@ -234,6 +237,10 @@ export const AchillesProvider: React.FC<{
   }, [primaryIanaTz, currentWeekTodayIso]);
   const { data: currentWeekEvents = [] } = useCalendarEvents(currentWeekWindow);
   const createEventMutation = useCreateEvent();
+  // The Workspace client sits inside the query provider above this one; without a provider the
+  // feature fallback client is read, exactly as the Workspace hooks read it.
+  const workspaceQueryClient = useWorkspaceQueryClient();
+  const workspaceEpoch = useSessionEpoch();
 
   const {
     darkMode, setDarkMode, appMode, setAppMode, docsTab, setDocsTab, docsScrollQuery, setDocsScrollQuery,
@@ -2559,15 +2566,23 @@ export const AchillesProvider: React.FC<{
     [assets, currentUser, spaces, teams, appendAudit, showToast]
   );
 
+  // The server's cached answer for the Base, raised by an opened link's own role, decides:
+  // the rule the open view uses. No cached answer means no edit.
   const assertCanEditBaseAsset = useCallback(
     (baseAssetId: string | undefined, actionLabel: string): boolean => {
       if (!baseAssetId) return false;
-      const targetAsset = assets.find((a) => a.id === baseAssetId);
-      if (!targetAsset || !canEditAsset(currentUser, targetAsset, spaces, teams)) {
+      const cached =
+        workspaceQueryClient.getQueryData<AssetResponse>(
+          workspaceKeys.asset(workspaceEpoch, baseAssetId)
+        ) ?? null;
+      const opened = getOpenedShareLink(workspaceEpoch, currentUser.id);
+      const link = opened && opened.assetId === baseAssetId ? opened : null;
+      const rights = effectiveRights(cached, link);
+      if (!rights?.canEdit) {
         appendAudit(
           'PERMISSION',
           'BASE_EDIT_DENIED',
-          targetAsset?.title ?? baseAssetId,
+          cached?.title ?? baseAssetId,
           `${currentUser.name} attempted to ${actionLabel} without edit permission.`,
           'BLOCKED'
         );
@@ -2580,7 +2595,7 @@ export const AchillesProvider: React.FC<{
       }
       return true;
     },
-    [assets, currentUser, spaces, teams, appendAudit, showToast]
+    [workspaceQueryClient, workspaceEpoch, currentUser, appendAudit, showToast]
   );
 
   const executeAutomationRule = useCallback(

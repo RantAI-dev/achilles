@@ -5,7 +5,7 @@ import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import { useAchilles } from '../../../store/AchillesContext';
 import { useOpenedShareLink } from '../shareLinkOpened';
-import { assetRights, isServerAssetId, toEditorAsset, type EditorAsset } from './editorAsset';
+import { effectiveRights, isServerAssetId, toEditorAsset, type EditorAsset } from './editorAsset';
 
 /**
  * An open file. `remote` is false for a file the Drive created in this session (see the hook).
@@ -16,8 +16,6 @@ export type OpenedFile = EditorAsset & { remote: boolean; canStar: boolean };
 
 /** What an owner may do with a file of this session. The server does not hold it, so it cannot be shared. */
 const OWNER_RIGHTS = { canEdit: true, canComment: true, canShare: false, canMove: true };
-
-const ROLE_RANK: Record<string, number> = { viewer: 0, commenter: 1, editor: 2, owner: 3 };
 
 /**
  * The file one id names, read from the server with its prototype content and rights. A file with
@@ -46,36 +44,17 @@ export function useEditorAsset(assetId: string | null | undefined) {
         ? { asset: own, rights: OWNER_RIGHTS, spaceName, ownerName: currentUser.name, remote: false, canStar: true }
         : null;
     }
-    const normal = !refused && data ? toEditorAsset(data, content) : null;
-    const linkEditor = linkForAsset ? toEditorAsset(linkForAsset.asset, content) : null;
-    if (normal && linkForAsset && data) {
-      // A trashed file takes nothing from the link; the normal read's rights stand as they are.
-      if (data.trashedAt) return { ...normal, remote: true, canStar: true };
-      // The normal read wins; only the link's own higher role is kept, never its answer's role.
-      // Share and Move always come from the normal read.
-      const linkRole = linkForAsset.linkRole;
-      const rights =
-        (ROLE_RANK[linkRole] ?? 0) > (ROLE_RANK[data.access.role] ?? 0)
-          ? {
-              ...assetRights({ ...data.access, role: linkRole }),
-              canShare: normal.rights.canShare,
-              canMove: normal.rights.canMove,
-            }
-          : normal.rights;
-      return { ...normal, rights, remote: true, canStar: true };
-    }
-    if (normal) return { ...normal, remote: true, canStar: true };
-    if (linkEditor && linkForAsset) {
-      // Link alone: rights from the link's own role, with no Move or Share, and when the normal
-      // read refused the file, no Space name from the link's answer either.
+    const normalResponse = !refused && data ? data : null;
+    const normal = normalResponse ? toEditorAsset(normalResponse, content) : null;
+    const rights = effectiveRights(normalResponse, linkForAsset);
+    if (normal && rights) return { ...normal, rights, remote: true, canStar: true };
+    if (linkForAsset && rights) {
+      // Link alone: no Space name from the link's answer when the normal read refused the file.
+      const linkEditor = toEditorAsset(linkForAsset.asset, content);
+      if (!linkEditor) return null;
       return {
         ...linkEditor,
-        rights: assetRights({
-          ...linkForAsset.asset.access,
-          role: linkForAsset.linkRole,
-          canShare: false,
-          canMove: false,
-        }),
+        rights,
         spaceName: refused ? null : linkEditor.spaceName,
         remote: true,
         canStar: linkEditor.asset.starred,
