@@ -28,6 +28,11 @@ export function shareRoleOptions(ceiling: ShareRole): SelectOption<ShareRole>[] 
     .map((role) => ({ value: role, label: ROLE_LABELS[role] }));
 }
 
+/** `role` lowered to the ceiling when it sits above it (a form's unchanged default). */
+export function clampShareRole(role: ShareRole, ceiling: ShareRole): ShareRole {
+  return ROLE_RANK[role] > ROLE_RANK[ceiling] ? ceiling : role;
+}
+
 /** Whether `role` ranks above the sharer's ceiling. */
 export function isAboveCeiling(role: string, ceiling: ShareRole): boolean {
   const rank = ROLE_RANK[role as ShareRole];

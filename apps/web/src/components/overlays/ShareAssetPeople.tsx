@@ -18,6 +18,7 @@ import { UserAvatar } from '../ui/UserAvatar';
 import { InitialsAvatar, RowRequestStatus } from './memberRowParts';
 import { spacePeopleCandidates } from './spacePeople';
 import {
+  clampShareRole,
   isAboveCeiling,
   shareCeiling,
   shareRoleLabel,
@@ -218,7 +219,7 @@ export const ShareAssetPeople: React.FC<ShareAssetPeopleProps> = ({
   const [role, setRole] = useState<ShareRole>('commenter');
   const [notify, setNotify] = useState(true);
   const [localError, setLocalError] = useState<string | null>(null);
-  const effectiveRole = role === 'editor' && ceiling !== 'editor' ? ceiling : role;
+  const effectiveRole = clampShareRole(role, ceiling);
 
   const people = useMemo(
     () => spacePeopleCandidates(directoryQuery.data, users),
