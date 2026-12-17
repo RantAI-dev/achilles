@@ -13,8 +13,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use achilles_core::config::DbConfig;
-use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection as _, PgConnection, PgPool};
 
 /// Boxed future so handler traits stay object-safe without `async-trait`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -37,7 +37,54 @@ pub enum DbError {
 ///
 /// The migration files are embedded at compile time (`sqlx::migrate!`), so the binary cannot drift
 /// from its schema; `build.rs` re-runs the build whenever `migrations/` changes.
+///
+/// Migrators take turns on a lock of their own, polled with `pg_try_advisory_lock`. sqlx's own lock
+/// waits inside a statement, and that statement holds a snapshot. `CREATE INDEX CONCURRENTLY` waits
+/// for every older snapshot, so two migrators racing on a fresh database deadlocked, and the index
+/// build could die and leave `idx_outbox_events_pending_id` behind with no migration row. A poll
+/// holds no snapshot between tries, so the index build never waits on a waiter.
 pub async fn migrate(db: &Db) -> Result<usize, DbError> {
+    let turn = take_migration_turn(db).await?;
+    let outcome = migrate_once(db).await;
+    release_migration_turn(turn).await;
+    outcome
+}
+
+const TAKE_MIGRATION_TURN: &str = "SELECT pg_try_advisory_lock(hashtext('achilles_db_migrate'))";
+
+/// Bounds the wait for another migrator, so a stuck one cannot hang every later start.
+const MIGRATION_TURN_WAIT: Duration = Duration::from_secs(600);
+
+/// The turn is taken on a connection of its own, not one from the pool: a pool of one connection
+/// (`ACHILLES_DB_MAX_CONNECTIONS=1`) must still leave a connection for the migrations.
+async fn take_migration_turn(db: &Db) -> Result<PgConnection, DbError> {
+    let options = db.pool().connect_options();
+    let mut conn = PgConnection::connect_with(&options).await?;
+    let deadline = tokio::time::Instant::now() + MIGRATION_TURN_WAIT;
+    loop {
+        let taken: bool = sqlx::query_scalar(TAKE_MIGRATION_TURN)
+            .fetch_one(&mut conn)
+            .await?;
+        if taken {
+            return Ok(conn);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(DbError::Migrate(
+                "another migrator held the migration lock for ten minutes".to_owned(),
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Closing the session releases the lock as well, so there is no unlock that could fail.
+async fn release_migration_turn(conn: PgConnection) {
+    let _ = conn.close().await;
+}
+
+/// Runs the migrations on the pool. The turn's own connection is not from the pool, so one pooled
+/// connection is enough.
+async fn migrate_once(db: &Db) -> Result<usize, DbError> {
     // `Migrator::run` reports success without a count, so count the journal before and after. A
     // missing journal table means nothing has been applied yet.
     let applied_before = applied_migrations(db).await?;

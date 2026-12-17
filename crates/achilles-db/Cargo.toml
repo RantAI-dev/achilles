@@ -32,5 +32,9 @@ required-features = ["pg-tests"]
 name = "jobs_recovery_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "migrate_concurrent"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
