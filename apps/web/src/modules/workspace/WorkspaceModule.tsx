@@ -63,7 +63,6 @@ export const WorkspaceModule: React.FC = () => {
     selectedSpaceId,
     setSelectedSpaceId,
     openBaseTemplateModal,
-    toggleStarAsset,
     showToast,
   } = useAchilles();
   const { canAccess, route } = useAccess();
@@ -307,13 +306,10 @@ export const WorkspaceModule: React.FC = () => {
 
     const { asset: activeAsset, rights, spaceName, ownerName } = opened;
     const place = spaceName ?? placeLabel(activeAsset.ownerId, currentUser.id);
-    // The header and BaseView each keep their own star control, so both use this one toggle. A file the
-    // server does not hold is starred in this session only.
+    // The header and BaseView each keep their own star control, so both use this one toggle.
     const toggleOpenedStar = () =>
-      opened.remote
-        ? toggleServerStar(activeAsset.id, Boolean(activeAsset.starred))
-        : toggleStarAsset(activeAsset.id);
-    const canShareActiveAsset = opened.remote && rights.canShare;
+      toggleServerStar(activeAsset.id, Boolean(activeAsset.starred));
+    const canShareActiveAsset = rights.canShare;
 
     const activeAssetProjects = showProjects
       ? projectIdsFor(activeAsset.id)
@@ -327,8 +323,7 @@ export const WorkspaceModule: React.FC = () => {
         place={place}
         projects={activeAssetProjects}
         canEdit={rights.canEdit}
-        // Move goes to the server, which does not hold a file made in this session only.
-        canMove={rights.canMove && opened.remote}
+        canMove={rights.canMove}
         canLinkToProject={rights.canMove && showProjects}
         canShare={canShareActiveAsset}
         actions={assetActions}

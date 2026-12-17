@@ -2,13 +2,6 @@ import type { AssetAccessResponse, AssetResponse } from '../../../api/clients/wo
 import type { WorkspaceAsset, WorkspaceAssetType } from '../../../types/achilles';
 import type { WorkspaceAssetContent } from '../../../types/workspaceAssetContent';
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-/** False for a file the Drive made in this session only: its id is not a UUID, so the server has no such file. */
-export function isServerAssetId(assetId: string): boolean {
-  return UUID.test(assetId);
-}
-
 /** What the viewer may do with one open file, as the server's `access` says. */
 export interface AssetRights {
   canEdit: boolean;
