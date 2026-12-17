@@ -2428,10 +2428,6 @@ export const AchillesProvider: React.FC<{
     [baseTemplates, users, currentUserId]
   );
 
-  const toggleStarAsset = useCallback((assetId: string) => {
-    setAssets((prev) => prev.map((a) => (a.id === assetId ? { ...a, starred: !a.starred } : a)));
-  }, []);
-
   const updateAssetSharing = useCallback(
     (assetId: string, patch: Partial<Pick<WorkspaceAsset, 'linkAccess' | 'disableDownload' | 'linkExpiryDays'>>) => {
       const target = assets.find((a) => a.id === assetId);
@@ -6359,7 +6355,6 @@ export const AchillesProvider: React.FC<{
     setDriveSection,
     selectedWikiSpace,
     setSelectedWikiSpace,
-    toggleStarAsset,
     shareModalAssetId,
     setShareModalAssetId,
     updateAssetSharing,

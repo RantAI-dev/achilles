@@ -187,7 +187,6 @@ export interface AchillesContextValue {
   setDriveSection: (s: DriveSection) => void;
   selectedWikiSpace: string | null;
   setSelectedWikiSpace: (space: string | null) => void;
-  toggleStarAsset: (assetId: string) => void;
   shareModalAssetId: string | null;
   setShareModalAssetId: (id: string | null) => void;
   updateAssetSharing: (
