@@ -118,6 +118,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-blobs",
  "achilles-core",
+ "achilles-crdt",
  "achilles-db",
  "achilles-workspace",
  "serde",
