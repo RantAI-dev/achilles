@@ -171,3 +171,10 @@
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
+
+# The verdict of the required CI check: a loosened verdict turns a red gate green.
+^scripts/ci-verdict\.sh$
+# The tests of that verdict: a loosened case lets a loosened verdict through.
+^tests/scripts/ci_verdict_test\.sh$
+# scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
+^scripts/lib/target-dir\.sh$
