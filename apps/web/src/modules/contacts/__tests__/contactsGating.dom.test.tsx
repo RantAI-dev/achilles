@@ -16,6 +16,7 @@ import { useContactsStore } from '../contactsStore';
 import departmentFixtures from '../../../demo/fixtures/departments.json';
 import { directoryRoutes, mountDirectory } from './directoryHarness';
 import { ExternalContactsTab } from '../ExternalContactsTab';
+import { AddExternalContact } from '../AddExternalContact';
 
 const AT = '2026-11-11T08:30:00.000Z';
 const ALL_FEATURES = [
@@ -177,10 +178,16 @@ describe('ExternalContactsTab mutation error alerts', () => {
             message: 'Only a pending incoming contact request can be accepted.',
           }),
       },
-      children: <ExternalContactsTab />,
+      children: (
+        <>
+          <AddExternalContact />
+          <ExternalContactsTab />
+        </>
+      ),
     });
 
-    const row = await screen.findByRole('row', { name: /ina@northwind\.test/ }, { timeout: 4000 });
+    const row = await screen.findByRole('listitem', { name: /ina@northwind\.test/ }, { timeout: 4000 });
+    await userEvent.click(screen.getByRole('button', { name: 'Add contact' }));
     await userEvent.type(screen.getByLabelText('Email address'), 'bad-email');
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
 

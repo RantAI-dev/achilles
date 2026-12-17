@@ -1,20 +1,21 @@
-import React, { useId, useMemo, useState } from 'react';
-import { Globe, UserPlus } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, Mail, MoreHorizontal, X } from 'lucide-react';
 import type { ExternalContact } from '../../api/clients/contacts';
 import {
   useAcceptExternalContact,
   useBlockExternalContact,
   useExternalContacts,
   useRemoveExternalContact,
-  useRequestExternalContact,
 } from '../../api/queries/useContacts';
-import { Button } from '../../components/ui/button';
 import { formatMutationError } from '../../api/errors';
+import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
+import { Tooltip } from '../../components/ui/tooltip';
+import { cn } from '../../lib/cn';
+import { getInitials } from '../../lib/initials';
+import { toneClass, toneForColor } from '../../lib/calendarTone';
+import { ListEmpty, ListShell } from './PeopleList';
 
-export function filterExternalContacts(
-  contacts: readonly ExternalContact[],
-  search: string
-): ExternalContact[] {
+export function filterExternalContacts(contacts: readonly ExternalContact[], search: string): ExternalContact[] {
   const q = search.trim().toLowerCase();
   if (!q) return [...contacts];
   return contacts.filter((c) => {
@@ -30,56 +31,62 @@ export function filterExternalContacts(
   });
 }
 
-function statusLabel(contact: ExternalContact): string {
-  if (contact.status === 'pending') {
-    return contact.direction === 'incoming' ? 'Incoming request' : 'Pending';
-  }
-  if (contact.status === 'accepted') return 'Accepted';
-  return 'Blocked';
+type Bucket = 'incoming' | 'connected' | 'invited' | 'blocked';
+
+const BUCKETS: { id: Bucket; title: string }[] = [
+  { id: 'incoming', title: 'Wants to connect' },
+  { id: 'connected', title: 'Connected' },
+  { id: 'invited', title: 'Invited' },
+  { id: 'blocked', title: 'Blocked' },
+];
+
+function bucketOf(c: ExternalContact): Bucket {
+  if (c.status === 'blocked') return 'blocked';
+  if (c.status === 'accepted') return 'connected';
+  return c.direction === 'incoming' ? 'incoming' : 'invited';
 }
 
-function statusBadgeClass(status: ExternalContact['status']): string {
-  if (status === 'accepted') {
-    return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  }
-  if (status === 'blocked') {
-    return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-  }
-  return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-}
+const STATUS_TEXT: Record<Bucket, string> = {
+  incoming: 'Wants to connect',
+  connected: 'Connected',
+  invited: 'Invited',
+  blocked: 'Blocked',
+};
 
+const ROUND = 'relative z-10 grid h-8 w-8 place-items-center rounded-full transition-colors duration-150 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
+
+const ExternalAvatar: React.FC<{ contact: ExternalContact }> = ({ contact }) =>
+  contact.contact ? (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-semibold text-[var(--ce-text)] bg-[var(--ce-bg)]',
+        toneClass(toneForColor(contact.id, contact.id))
+      )}
+    >
+      {getInitials(contact.contact.displayName)}
+    </span>
+  ) : (
+    <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted text-fg-3">
+      <Mail className="h-4 w-4" />
+    </span>
+  );
+
+/**
+ * People outside the organization, grouped by where the connection stands: requests waiting for you
+ * (accept or decline right in the row), connected, invited and blocked. Adding one lives in the header.
+ */
 export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
-  const emailInputId = useId();
-  const [email, setEmail] = useState('');
-  const [requestError, setRequestError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [pendingRowId, setPendingRowId] = useState<string | null>(null);
-
   const { data: contacts = [], isLoading, error: loadError } = useExternalContacts();
-  const requestMutation = useRequestExternalContact();
   const acceptMutation = useAcceptExternalContact();
   const blockMutation = useBlockExternalContact();
   const removeMutation = useRemoveExternalContact();
 
-  const visibleContacts = useMemo(
-    () => filterExternalContacts(contacts, search),
-    [contacts, search]
-  );
+  const visible = useMemo(() => filterExternalContacts(contacts, search), [contacts, search]);
 
-  const handleRequestSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = email.trim();
-    if (!trimmed) return;
-    setRequestError(null);
-    try {
-      await requestMutation.mutateAsync({ email: trimmed });
-      setEmail('');
-    } catch (err) {
-      setRequestError(formatMutationError(err));
-    }
-  };
-
-  const runRowAction = async (id: string, action: () => Promise<unknown>) => {
+  const run = async (id: string, action: () => Promise<unknown>) => {
     setRowErrors((prev) => {
       if (!(id in prev)) return prev;
       const next = { ...prev };
@@ -96,167 +103,103 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
     }
   };
 
+  if (isLoading) return <ListEmpty>Loading external contacts…</ListEmpty>;
+  if (loadError) return <ListEmpty role="alert">{formatMutationError(loadError)}</ListEmpty>;
+  if (visible.length === 0) {
+    return <ListEmpty>{search.trim() ? `No external contacts match “${search}”.` : 'No external contacts yet. Add one by email.'}</ListEmpty>;
+  }
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Globe className="h-4 w-4 text-primary" />
-          <h2 className="text-base font-semibold text-foreground">
-            External Contacts (Workspace Guests &amp; Vendors)
-          </h2>
-        </div>
-        <span className="text-xs font-mono text-muted-foreground tabular-nums">
-          {visibleContacts.length} external
-        </span>
-      </div>
-
-      <form
-        noValidate
-        onSubmit={handleRequestSubmit}
-        className="rounded-lg border border-border bg-card p-4 space-y-2"
-      >
-        <label
-          htmlFor={emailInputId}
-          className="block text-xs font-medium text-muted-foreground"
-        >
-          Email address
-        </label>
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <input
-            id={emailInputId}
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              if (requestError) setRequestError(null);
-            }}
-            placeholder="name@partner.test"
-            className="flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-          />
-          <Button
-            type="submit"
-            variant="default"
-            size="md"
-            disabled={requestMutation.isPending || !email.trim()}
-          >
-            <UserPlus className="h-4 w-4" />
-            <span>Send request</span>
-          </Button>
-        </div>
-        {requestError && (
-          <p role="alert" className="text-xs text-destructive">
-            {requestError}
-          </p>
-        )}
-      </form>
-
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b border-border bg-muted/30 text-xs font-medium text-muted-foreground">
-              <th className="px-4 py-2.5">Contact</th>
-              <th className="px-4 py-2.5">Status</th>
-              <th className="px-4 py-2.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {isLoading ? (
-              <tr>
-                <td colSpan={3} className="py-10 text-center text-sm text-muted-foreground">
-                  Loading external contacts...
-                </td>
-              </tr>
-            ) : loadError ? (
-              <tr role="alert">
-                <td colSpan={3} className="py-10 text-center text-sm text-destructive">
-                  {formatMutationError(loadError)}
-                </td>
-              </tr>
-            ) : visibleContacts.length === 0 ? (
-              <tr>
-                <td colSpan={3} className="py-10 text-center text-sm text-muted-foreground">
-                  {search.trim()
-                    ? `No external contacts match “${search}”.`
-                    : 'No external contacts yet.'}
-                </td>
-              </tr>
-            ) : (
-              visibleContacts.map((c) => {
-                const isRowPending = pendingRowId === c.id;
-                const showAccept = c.direction === 'incoming' && c.status === 'pending';
-                const showBlock =
-                  (c.direction === 'incoming' && c.status === 'pending') ||
-                  c.status === 'accepted';
-                const rowError = rowErrors[c.id];
-
-                return (
-                  <tr key={c.id} className="hover:bg-muted/25 transition-colors">
-                    <td className="px-4 py-3.5 align-top">
-                      <div className="space-y-0.5">
-                        {c.contact && (
-                          <>
-                            <p className="text-sm font-semibold text-foreground">
-                              {c.contact.displayName}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {c.contact.organizationName}
-                            </p>
-                          </>
-                        )}
-                        <p className="text-xs font-mono text-muted-foreground">{c.email}</p>
-                        {rowError && (
-                          <p role="alert" className="pt-1 text-xs text-destructive">
-                            {rowError}
-                          </p>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 align-middle">
-                      <span
-                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${statusBadgeClass(c.status)}`}
-                      >
-                        {statusLabel(c)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 align-middle">
-                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                        {showAccept && (
-                          <Button
-                            variant="default"
-                            size="sm"
-                            disabled={isRowPending}
-                            onClick={() => runRowAction(c.id, () => acceptMutation.mutateAsync(c.id))}
+    <ListShell label="External contacts">
+      {BUCKETS.map(({ id: bucket, title }) => {
+        const rows = visible.filter((c) => bucketOf(c) === bucket);
+        if (rows.length === 0) return null;
+        return (
+          <div key={bucket} role="group" aria-label={title} className="mb-5">
+            <p className="mb-1 pt-2 text-xs font-medium text-fg-3">{title}</p>
+            {rows.map((c) => {
+              const busy = pendingRowId === c.id;
+              const name = c.contact?.displayName || c.email;
+              const error = rowErrors[c.id];
+              return (
+                <div
+                  key={c.id}
+                  role="listitem"
+                  aria-label={`${name} ${c.email}`}
+                  className="group -mx-3 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,0.9fr)] items-center gap-4 max-md:grid-cols-[minmax(0,1fr)_auto] rounded-xl px-3 py-2.5 transition-colors duration-150 hover:bg-hover/70 focus-within:bg-hover/70 has-[[data-popup-open]]:bg-hover/70"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <ExternalAvatar contact={c} />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">{name}</p>
+                      <p className="truncate text-[13px] text-fg-2">
+                        {c.contact ? c.contact.organizationName : bucket === 'invited' ? 'Waiting for a reply' : ''}
+                      </p>
+                      {error && (
+                        <p role="alert" className="mt-0.5 text-xs text-destructive">
+                          {error}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="truncate text-[13px] text-fg-2 max-md:hidden">{c.contact ? c.email : ''}</span>
+                  <div className="flex h-8 items-center gap-1.5">
+                    {bucket === 'incoming' ? (
+                      <>
+                        <Tooltip content="Accept" side="top">
+                          <button
+                            type="button"
+                            aria-label="Accept"
+                            disabled={busy}
+                            onClick={() => void run(c.id, () => acceptMutation.mutateAsync(c.id))}
+                            className={cn(ROUND, 'cal-tone-green bg-[var(--ce-bg)] text-[var(--ce-text)] hover:bg-[var(--ce-bg-hover)]')}
                           >
-                            Accept
-                          </Button>
-                        )}
-                        {showBlock && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={isRowPending}
-                            onClick={() => runRowAction(c.id, () => blockMutation.mutateAsync(c.id))}
+                            <Check className="h-4 w-4" />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content="Decline" side="top">
+                          <button
+                            type="button"
+                            aria-label="Decline"
+                            disabled={busy}
+                            onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id))}
+                            className={cn(ROUND, 'cal-tone-red bg-muted text-fg-2 hover:bg-[var(--ce-bg)] hover:text-[var(--ce-text)]')}
                           >
-                            Block
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={isRowPending}
-                          onClick={() => runRowAction(c.id, () => removeMutation.mutateAsync(c.id))}
-                        >
-                          Remove
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+                            <X className="h-4 w-4" />
+                          </button>
+                        </Tooltip>
+                      </>
+                    ) : (
+                      <>
+                        <span className="truncate text-[13px] text-fg-2">{STATUS_TEXT[bucket]}</span>
+                        <MenuRoot>
+                          <Tooltip content="More" side="top">
+                            <MenuTrigger
+                              aria-label={`More for ${name}`}
+                              disabled={busy}
+                              className={cn(ROUND, 'transition-[opacity,background-color,color] ml-auto shrink-0 text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 data-[popup-open]:opacity-100 data-[popup-open]:bg-background')}
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </MenuTrigger>
+                          </Tooltip>
+                          <MenuContent side="bottom" align="start" sideOffset={4}>
+                            {bucket === 'connected' && (
+                              <MenuItem onClick={() => void run(c.id, () => blockMutation.mutateAsync(c.id))}>Block</MenuItem>
+                            )}
+                            <MenuItem onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id))}>
+                              {bucket === 'invited' ? 'Cancel invite' : 'Remove'}
+                            </MenuItem>
+                          </MenuContent>
+                        </MenuRoot>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </ListShell>
   );
 }
