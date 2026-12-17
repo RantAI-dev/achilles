@@ -18,6 +18,8 @@ import { AppRail } from './AppRail';
 import { ContextSidebar } from './ContextSidebar';
 import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
+import { parseAppRoute } from '../../lib/routing';
+import { ShareLinkOpener } from '../../modules/workspace/ShareLinkOpener';
 import { useIsPhone } from '../../lib/phone';
 import { PhoneDrawer } from './phone/PhoneDrawer';
 import { PHONE_LIST_MODULES, usePhoneModuleMenu } from './phone/phoneModuleMenu';
@@ -123,6 +125,12 @@ export const AchillesShell: React.FC = () => {
     }
   }, [effectiveAppMode, activeModuleAccessible, shellModules, setActiveModule]);
 
+  // A share link in the address on arrival: the opener consumes it once, then the Workspace
+  // module shows the file it opened. Later navigations never bring the token back.
+  const [shareLinkToken, setShareLinkToken] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseAppRoute(window.location.pathname).shareLinkToken : null
+  );
+
   const canCopilot = canAccess('copilot');
   const canSearch = canAccess('search');
   const canWorkspace = canAccess('workspace');
@@ -191,7 +199,9 @@ export const AchillesShell: React.FC = () => {
                       {menuInRow && <ContextSidebar className={panes.sidebar} />}
                       {!isPhone && <SidebarEdgeToggle />}
                       <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
-                        {effectiveModule === null ? (
+                        {shareLinkToken ? (
+                          <ShareLinkOpener token={shareLinkToken} onOpened={() => setShareLinkToken(null)} />
+                        ) : effectiveModule === null ? (
                           <EmptyWorkspaceState />
                         ) : (
                           <PageEnter pageKey={effectiveModule}>
