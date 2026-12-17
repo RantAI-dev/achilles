@@ -115,6 +115,11 @@ impl Outbox {
         self.closed_tx.subscribe()
     }
 
+    /// Whether a message is queued for the writer.
+    pub(crate) fn has_queued(&self) -> bool {
+        !self.lock().queue.is_empty()
+    }
+
     /// The next message to send, if any.
     pub(crate) fn pop(&self) -> Option<DocOutbound> {
         let mut state = self.lock();
