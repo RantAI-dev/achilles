@@ -119,7 +119,6 @@ impl Room {
             return false;
         }
         self.round_dones = dones;
-        self.round_conns = members.iter().map(|(conn, _)| *conn).collect();
         let access = Arc::clone(&self.shared.access);
         let limit = self.shared.config.store_timeout;
         let asset_id = self.asset_id;
@@ -145,19 +144,10 @@ impl Room {
     }
 
     /// The round in flight ended without putting answers on the channel (its task panicked):
-    /// every member it covered counts as unavailable and keeps its access, its waiters fire,
-    /// and the next round can start. Answers a task sent just before it ended still win.
+    /// applying no answers counts every member as unavailable, which keeps its access; the
+    /// waiters fire and the next round can start.
     pub(crate) async fn on_round_lost(&mut self) {
-        if let Ok(results) = self.check_rx.try_recv() {
-            self.on_checks(results).await;
-            return;
-        }
-        let results = self
-            .round_conns
-            .iter()
-            .map(|conn| (*conn, Err(AccessError::Unavailable)))
-            .collect();
-        self.on_checks(results).await;
+        self.on_checks(Vec::new()).await;
     }
 
     /// Applies one round's answers, fires its dones, and starts the merged next round if a
