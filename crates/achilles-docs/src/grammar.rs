@@ -47,7 +47,7 @@ pub(crate) enum CheckMode {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static CODEC_RUNS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static CODEC_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Format verdicts this thread has run through the codec, for the cost tests: the
