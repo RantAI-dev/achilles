@@ -291,6 +291,7 @@ async fn join_all(checks: Vec<BoxFuture<'static, Checked>>) -> Vec<Checked> {
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::unimplemented,
     clippy::indexing_slicing,
     reason = "tests"
 )]
