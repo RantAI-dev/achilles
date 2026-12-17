@@ -32,6 +32,8 @@ use ready::{Joined, wait_true};
 const AUTH_FRAME_MAX_BYTES: usize = 4096;
 /// How many times a join is retried when its room ends before it answers.
 const MAX_JOIN_ATTEMPTS: u32 = 3;
+/// How many times a stale-epoch join checks access again before the socket closes 1013.
+const MAX_EPOCH_RETRIES: u32 = 5;
 
 /// Runs one document socket on `transport` for `asset_id` until it closes. `admission` is the slot
 /// the server's upgrade took; `origin` is the request's Origin header. Returns once the socket has
@@ -110,13 +112,25 @@ async fn handshake<T: DocTransport>(
             ClaimError::ShuttingDown => Close::plain(CLOSE_GOING_AWAY),
         })?;
     admission.release_waiting();
+    // The epoch is read before the check: a recheck that runs after the read makes the join
+    // stale, and the room refuses it until the access is checked again under the new epoch.
+    let epoch = ctx.manager.access_epoch();
     let access = match ctx.manager.check_access(&session, ctx.asset_id).await {
         Ok(Some(access)) => access,
         Ok(None) => return Err(Close::coded(CLOSE_FORBIDDEN)),
         Err(AccessError::Unavailable) => return Err(Close::plain(CLOSE_TRY_AGAIN_LATER)),
     };
     let (generation, state_vector) = receive_hello(transport, ctx, &lease, &session).await?;
-    let room = join(ctx, &lease, &session, &access, generation, state_vector).await?;
+    let room = join(
+        ctx,
+        &lease,
+        &session,
+        &access,
+        epoch,
+        generation,
+        state_vector,
+    )
+    .await?;
     Ok(Joined::new(ready::Parts {
         conn: ctx.conn,
         asset_id: ctx.asset_id,
@@ -206,16 +220,22 @@ fn invalid(ctx: &Context, session: &SessionContext) -> Close {
     Close::coded(CLOSE_INVALID_FRAME)
 }
 
-/// Joins the room of the asset. A room that ends before it answers is retried on a new room.
+/// Joins the room of the asset. A room that ends before it answers is retried on a new room. A
+/// join the room refuses as stale (a recheck ran since the check) checks access again under the
+/// new epoch, at most [`MAX_EPOCH_RETRIES`] times.
 async fn join(
     ctx: &Context,
     lease: &SocketLease,
     session: &SessionContext,
     access: &DocumentAccess,
+    epoch: u64,
     generation: i64,
     state_vector: StateVector,
 ) -> Result<UnboundedSender<RoomMsg>, Close> {
+    let mut access = access.clone();
+    let mut epoch = epoch;
     let mut attempts = 0_u32;
+    let mut stale_retries = 0_u32;
     loop {
         attempts += 1;
         let room = ctx
@@ -225,6 +245,7 @@ async fn join(
         let join = Join {
             conn: ctx.conn,
             user_id: session.user_id,
+            epoch,
             generation,
             state_vector: state_vector.clone(),
             access: access.clone(),
@@ -232,12 +253,29 @@ async fn join(
             outbox: Arc::clone(&ctx.outbox),
             reply,
         };
+        let mut stale = false;
         if room.send(RoomMsg::Join(Box::new(join))).is_ok() {
             match answer.await {
                 Ok(JoinReply::Admitted) => return Ok(room),
                 Ok(JoinReply::Refused(close)) => return Err(close),
+                Ok(JoinReply::StaleEpoch) => stale = true,
                 Err(_) => {}
             }
+        }
+        if stale {
+            if stale_retries >= MAX_EPOCH_RETRIES {
+                return Err(Close::plain(CLOSE_TRY_AGAIN_LATER));
+            }
+            stale_retries += 1;
+            epoch = ctx.manager.access_epoch();
+            access = match ctx.manager.check_access(session, ctx.asset_id).await {
+                Ok(Some(access)) => access,
+                Ok(None) => return Err(Close::coded(CLOSE_FORBIDDEN)),
+                Err(AccessError::Unavailable) => {
+                    return Err(Close::plain(CLOSE_TRY_AGAIN_LATER));
+                }
+            };
+            continue;
         }
         if attempts >= MAX_JOIN_ATTEMPTS {
             return Err(Close::plain(CLOSE_TRY_AGAIN_LATER));
