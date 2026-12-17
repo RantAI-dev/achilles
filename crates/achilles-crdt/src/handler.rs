@@ -1,12 +1,6 @@
 //! The per-kind handler contract (W4-3 PR A). A handler checks each update of a live room before
 //! the room stores and broadcasts it, and bounds the document the room builds. achilles-docs
-//! implements it for Docs. The `todo!()` bodies here are contract stubs: the build replaces them,
-//! and the tests in `tests/handler.rs` and in `achilles-docs/tests/` fail until it does.
-#![allow(
-    clippy::todo,
-    unused_variables,
-    reason = "contract stubs: each todo!() body is replaced by the build"
-)]
+//! implements it for Docs. The change recorder lives in `handler/recorder.rs`.
 
 use std::any::Any;
 use std::collections::BTreeSet;
@@ -14,9 +8,13 @@ use std::future::Future;
 use std::pin::Pin;
 
 use uuid::Uuid;
-use yrs::{Doc, Update};
+use yrs::Doc;
 
 use crate::extract::CompactionExtractor;
+
+mod recorder;
+
+pub use recorder::ChangeRecorder;
 
 /// A boxed future that borrows from `'a`. Local, so the crate needs no `futures` dependency.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -94,7 +92,7 @@ pub struct Changes {
 }
 
 /// One changed position: an event target, or an inserted child position of a list-like target.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChangedPath {
     /// The declared root the position sits under.
     pub root: String,
@@ -105,7 +103,7 @@ pub struct ChangedPath {
 }
 
 /// One step of a [`ChangedPath`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PathSeg {
     Index(u32),
     Key(String),
@@ -139,30 +137,4 @@ pub trait CrdtAssetHandler: CompactionExtractor {
         org_id: Uuid,
         ids: &'a BTreeSet<Uuid>,
     ) -> BoxFuture<'a, Result<(), BlobCheckError>>;
-}
-
-/// Records what an apply changes. `start` observes the declared roots and notes which roots exist.
-/// `apply` applies one update in one transaction, commits it, and reads the changed branches while
-/// the transaction is still open: yrs fills that list only at commit. `finish` returns the changes
-/// and releases the observers.
-pub struct ChangeRecorder {
-    _state: (),
-}
-
-impl ChangeRecorder {
-    /// Creates each declared root with its kind, observes it, and notes the roots that exist.
-    pub fn start(doc: &Doc, roots: &[(&'static str, RootKind)]) -> Self {
-        todo!()
-    }
-
-    /// Applies `update` in one transaction and commits it. `Pending` when the update leaves blocks
-    /// or deletes waiting on predecessors that are not in the document.
-    pub fn apply(&mut self, doc: &Doc, update: Update) -> Result<(), ApplyError> {
-        todo!()
-    }
-
-    /// The changes of the applied update.
-    pub fn finish(self) -> Changes {
-        todo!()
-    }
 }
