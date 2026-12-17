@@ -6,7 +6,9 @@ import userEvent from '@testing-library/user-event';
 import { useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { AgentsModule } from '../AgentsModule';
+import { AgentSourceRow } from '../AgentSourceRow';
 import {
+  ROADMAP_ID,
   readerSetup,
   refused,
   renderOnDemo,
@@ -62,5 +64,27 @@ describe('agent scope Spaces from the server', () => {
       expect(document.body.textContent).toContain('Grounded in Q4 Launch, Website Redesign')
     );
     expect(document.body.textContent).not.toContain('Grounded in Engineering,');
+  });
+});
+
+describe('audit source rows from the server', () => {
+  it('a file created on the server labels the row and opens', async () => {
+    const setup = readerSetup();
+    const assetId = await setup.createAsset('doc', 'Server Source Doc');
+    let opened: string | null = null;
+    renderOnDemo(setup, <AgentSourceRow assetId={assetId} onOpen={(id) => { opened = id; }} />);
+    expect(await screen.findByText('Server Source Doc')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(opened).toBe(assetId);
+  });
+
+  it('a refused file shows Restricted source, no sample title, no Open button', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(404) : null
+    );
+    renderOnDemo(setup, <AgentSourceRow assetId={ROADMAP_ID} onOpen={() => {}} />);
+    expect(await screen.findByText('Restricted source')).toBeTruthy();
+    expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Open' })).toHaveLength(0);
   });
 });
