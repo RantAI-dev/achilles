@@ -1,5 +1,5 @@
 //! The org row of `workspace_org_storage`, the used-bytes sum, and the per-blob reference ledger
-//! `workspace_blob_refs`. The caller of every function that writes a counter holds the org row
+//! `workspace_blob_refs`. The caller of every function that writes a counter holds the org row;
 //! see the module doc for the lock order.
 
 use std::sync::Arc;
