@@ -1,4 +1,4 @@
-import { type AttachmentResponse, type MessageRecord } from '../chatStore';
+import { type MessageRecord } from '../chatStore';
 import { findMessageInConversation } from '../chatStoreMessages';
 import {
   findVisibleMessage,
@@ -52,15 +52,20 @@ import {
 } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
 import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
+import {
+  attachmentMediaSignature,
+  parseSendAttachments,
+  resolveSendAttachments,
+} from './chatAttachmentMedia';
 
 const MAX_MESSAGE_LIMIT = 100;
 const MAX_MESSAGE_BODY_LEN = 4000;
-const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 const MESSAGE_KEYS = new Set([
   'body',
   'attachmentIds',
+  'attachments',
   'threadRootId',
   'replyToMessageId',
   'mentionUserIds',
@@ -306,50 +311,14 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     errors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
   }
 
-  const rawAttIds = (parsed.value.attachmentIds as string[] | null | undefined) ?? [];
-  const parsedAttachments: Array<{ idx: number; blobId: string | null }> = [];
-  if (rawAttIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
-    errors.push(fieldError('/attachmentIds', 'too_many', 'Attach at most 10 files per message.'));
-  } else {
-    const seen = new Set<string>();
-    for (let idx = 0; idx < rawAttIds.length; idx += 1) {
-      const id = parseUuid(rawAttIds[idx]);
-      if (!id || id === NIL_UUID) {
-        errors.push(fieldError(`/attachmentIds/${idx}`, 'invalid', 'Use a valid attachment id.'));
-        parsedAttachments.push({ idx, blobId: null });
-      } else if (seen.has(id)) {
-        errors.push(fieldError(`/attachmentIds/${idx}`, 'duplicate', 'Duplicate attachment id.'));
-        parsedAttachments.push({ idx, blobId: null });
-      } else {
-        seen.add(id);
-        parsedAttachments.push({ idx, blobId: id });
-      }
-    }
-  }
-
-  const storedBody = validateMessageBodyField(parsed.value.body as string, rawAttIds.length > 0, errors);
-
-  const attachments: AttachmentResponse[] = [];
-  for (const { idx, blobId } of parsedAttachments) {
-    if (!blobId) continue;
-    const blob = ctx.store.chat.blobs.get(blobId);
-    if (!blob || blob.orgId !== caller.orgId || blob.status !== 'ready') {
-      errors.push(
-        fieldError(`/attachmentIds/${idx}`, 'invalid', 'Attachment must be a ready blob in your organization.')
-      );
-      continue;
-    }
-    if (blob.ownerUserId !== caller.userId) {
-      errors.push(fieldError(`/attachmentIds/${idx}`, 'invalid', 'Caller lacks viewer permission on this blob.'));
-      continue;
-    }
-    attachments.push({
-      blobId: blob.id,
-      filename: blob.filename,
-      contentType: blob.contentType,
-      sizeBytes: blob.sizeBytes,
-    });
-  }
+  const attachmentInputs = parseSendAttachments(parsed.value, errors);
+  const storedBody = validateMessageBodyField(parsed.value.body as string, attachmentInputs.length > 0, errors);
+  const attachments = resolveSendAttachments(
+    attachmentInputs,
+    caller,
+    (blobId) => ctx.store.chat.blobs.get(blobId),
+    errors
+  );
 
   let threadRootId: string | null = null;
   let rootMsg: MessageRecord | undefined;
@@ -407,6 +376,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     parsedMentions.rawGroupIds
   );
   const attachmentIds = attachments.map((a) => a.blobId);
+  const attachmentMedia = attachmentMediaSignature(attachments);
   const senderRow = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
   const existing = ctx.store.chat.getIdempotency(convId, caller.userId, idempotencyKey);
   if (existing) {
@@ -415,6 +385,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
       existing.cardHash !== null ||
       existing.storedBody !== storedBody ||
       !sameStringArray(existing.attachmentIds, attachmentIds) ||
+      (existing.attachmentMedia ?? null) !== attachmentMedia ||
       existing.threadRootId !== threadRootId ||
       existing.quotedMessageId !== replyToId ||
       !sameMentionsHash(existing.mentionsHash, mentionsHash)
@@ -494,6 +465,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   ctx.store.chat.setIdempotency(convId, caller.userId, idempotencyKey, {
     storedBody,
     attachmentIds,
+    attachmentMedia,
     threadRootId,
     quotedMessageId: quotedRecord?.id ?? null,
     mentionsHash,
