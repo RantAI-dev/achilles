@@ -32,13 +32,13 @@ import type {
 import {
   canManageAgent,
   canViewAgent,
-  canViewAsset,
   canViewProject,
   getAllowedAgentVisibilities,
   isOrgAdmin,
   isTeamLead,
 } from '../../lib/permissions';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
+import { AgentSourceRow } from './AgentSourceRow';
 import { CopilotCard } from './CopilotCard';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
@@ -138,7 +138,6 @@ const hoverActionBtnClass =
 export const AgentsModule: React.FC = () => {
   const {
     agents,
-    assets,
     activeAgentId,
     activeAgentsView,
     activeAgentDetailTab,
@@ -157,7 +156,6 @@ export const AgentsModule: React.FC = () => {
     navigateToEntity,
     currentUser,
     teams,
-    spaces,
     projects,
     getUserById,
   } = useAchilles();
@@ -415,16 +413,6 @@ export const AgentsModule: React.FC = () => {
     }
   };
 
-  const resolveAssetLabel = (assetId: string) => {
-    const asset = assets.find((a) => a.id === assetId);
-    if (!asset) return { title: assetId, accessible: false };
-    const accessible = canViewAsset(currentUser, asset, spaces, teams);
-    return {
-      title: accessible ? asset.title : 'Restricted source',
-      accessible,
-    };
-  };
-
   const renderAuditTable = (entries: AgentAuditEntry[]) => (
     <div className="rounded-lg border border-border bg-card overflow-hidden">
       <div className="overflow-x-auto">
@@ -580,31 +568,16 @@ export const AgentsModule: React.FC = () => {
                       <p className="text-xs text-muted-foreground">No sources retrieved.</p>
                     ) : (
                       <div className="space-y-1.5">
-                        {selectedAuditEntry.retrievedAssetIds.map((id) => {
-                          const info = resolveAssetLabel(id);
-                          return (
-                            <div
-                              key={id}
-                              className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
-                            >
-                              <span className="truncate font-medium text-foreground">
-                                {info.title}
-                              </span>
-                              {info.accessible && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedAuditEntry(null);
-                                    navigateToEntity('workspace', id);
-                                  }}
-                                  className="text-xs font-medium text-primary hover:underline shrink-0 cursor-pointer"
-                                >
-                                  Open
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
+                        {selectedAuditEntry.retrievedAssetIds.map((id) => (
+                          <AgentSourceRow
+                            key={id}
+                            assetId={id}
+                            onOpen={(assetId) => {
+                              setSelectedAuditEntry(null);
+                              navigateToEntity('workspace', assetId);
+                            }}
+                          />
+                        ))}
                       </div>
                     )}
                   </div>
