@@ -6,7 +6,8 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { SQL } from "bun";
 
 import { describeContract, expectErrorEnvelope, type ContractTarget } from "./harness.ts";
-import { api, json, person, type Person } from "./org-fixtures.ts";
+import { signInOn, spawnServer } from "./calendar-rsvp-fixtures.ts";
+import { api, deactivateInDb, json, person, type Person } from "./org-fixtures.ts";
 import { setShareLinkExpiresAt, trashAsset } from "./workspace-fixtures.ts";
 import {
   ASSETS_PATH,
@@ -44,15 +45,26 @@ async function query(text: string, ...params: unknown[]): Promise<Record<string,
   return (await sql().unsafe(text, params)) as Record<string, unknown>[];
 }
 
-/** The shareLinkId of every blob.download_issued audit row for one blob, oldest first. */
-async function downloadIssuedShareLinkIds(orgId: string, blobId: string): Promise<(string | null)[]> {
+/** Every blob.download_issued audit row for one blob: its actor and shareLinkId, oldest first. */
+async function downloadIssuedRows(
+  orgId: string,
+  blobId: string,
+): Promise<{ actorId: string | null; shareLinkId: string | null }[]> {
   const rows = await query(
-    "SELECT metadata->>'shareLinkId' AS share_link_id FROM audit_logs " +
+    "SELECT actor_id::text AS actor_id, metadata->>'shareLinkId' AS share_link_id FROM audit_logs " +
       "WHERE org_id = $1 AND action = 'blob.download_issued' AND object_id = $2 ORDER BY created_at, id",
     orgId,
     blobId,
   );
-  return rows.map((row) => (row.share_link_id as string | null) ?? null);
+  return rows.map((row) => ({
+    actorId: (row.actor_id as string | null) ?? null,
+    shareLinkId: (row.share_link_id as string | null) ?? null,
+  }));
+}
+
+/** The shareLinkId of every blob.download_issued audit row for one blob, oldest first. */
+async function downloadIssuedShareLinkIds(orgId: string, blobId: string): Promise<(string | null)[]> {
+  return (await downloadIssuedRows(orgId, blobId)).map((row) => row.shareLinkId);
 }
 
 /** How many use rows a share link holds for one caller. */
@@ -140,10 +152,17 @@ interface CreatedLink {
   token: string;
 }
 
-/** Creates one share link on an asset as `caller`. */
-async function makeLink(target: ContractTarget, caller: Person, assetId: string): Promise<CreatedLink> {
+/** Creates one share link on an asset as `caller`, members-only unless `audience` says otherwise. */
+async function makeLink(
+  target: ContractTarget,
+  caller: Person,
+  assetId: string,
+  audience?: "members" | "members_and_guests",
+): Promise<CreatedLink> {
+  const body: Record<string, unknown> = { role: "viewer" };
+  if (audience !== undefined) body.audience = audience;
   return json<CreatedLink>(
-    await api(target, "POST", `${ASSETS_PATH}/${assetId}/share-links`, { cookie: caller.cookie, body: { role: "viewer" } }),
+    await api(target, "POST", `${ASSETS_PATH}/${assetId}/share-links`, { cookie: caller.cookie, body }),
     201,
   );
 }
@@ -346,6 +365,58 @@ describeContract("workspace-downloads", (target) => {
     );
     await expectErrorEnvelope(
       await api(target(), "GET", `${ASSETS_PATH}/${Bun.randomUUIDv7()}/download`, { cookie: org.owner.cookie }),
+      "not_found",
+    );
+  });
+
+  test("a guest asking for a file in an open Space they have no access to is 404 not_found", async () => {
+    const org = await freshOrg(target());
+    const space = await viewSpace(target(), org.owner);
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "open.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("in an open space"),
+      spaceId: space.id,
+    });
+
+    await expectErrorEnvelope(
+      await api(target(), "GET", `${ASSETS_PATH}/${asset.id}/download`, { cookie: org.guest.cookie }),
+      "not_found",
+    );
+  });
+
+  test("a thumbnail variant for a person who cannot view the file is 404 not_found", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "photo.jpg",
+      contentType: "image/jpeg",
+      bytes: jpegBytes(800, 600),
+    });
+    await json(await putThumbnail(target(), org.owner, asset.id, webpBytes(100, 80), "image/webp"), 200);
+
+    await expectErrorEnvelope(
+      await api(target(), "GET", `${ASSETS_PATH}/${asset.id}/download?variant=thumbnail`, { cookie: org.member.cookie }),
+      "not_found",
+    );
+  });
+
+  test("a thumbnail variant on a trashed file with a thumbnail is 409 asset_trashed directly and 404 not_found through a link", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "photo.jpg",
+      contentType: "image/jpeg",
+      bytes: jpegBytes(800, 600),
+    });
+    await json(await putThumbnail(target(), org.owner, asset.id, webpBytes(100, 80), "image/webp"), 200);
+    const link = await makeLink(target(), org.owner, asset.id);
+    await trashAsset(target(), asset.id);
+
+    await expectErrorEnvelope(
+      await api(target(), "GET", `${ASSETS_PATH}/${asset.id}/download?variant=thumbnail`, { cookie: org.owner.cookie }),
+      "asset_trashed",
+    );
+    await expectErrorEnvelope(
+      await linkDownload(target(), org.member, { token: link.token, variant: "thumbnail" }),
       "not_found",
     );
   });
@@ -566,6 +637,194 @@ describeContract("workspace-downloads", (target) => {
       "invalid_request",
     );
     expect((envelope.error.errors ?? []).map((error) => error.field)).toContain("/token");
+  });
+
+  test("a linkId download adds exactly one issued row carrying the shareLinkId", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("count the issued rows"),
+    });
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const blobId = version?.blobId as string;
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const opened = await linkDownload(target(), org.member, { token: link.token });
+    expect(opened.status).toBe(200);
+    await opened.text();
+    const beforeRows = await downloadIssuedRows(org.orgId, blobId);
+    expect(beforeRows.filter((row) => row.shareLinkId === link.id)).toHaveLength(1);
+    expect(beforeRows).toHaveLength(1);
+
+    const byId = await linkDownload(target(), org.member, { linkId: link.id });
+    expect(byId.status).toBe(200);
+    await byId.text();
+    const afterRows = await downloadIssuedRows(org.orgId, blobId);
+    expect(afterRows.filter((row) => row.shareLinkId === link.id)).toHaveLength(2);
+    expect(afterRows).toHaveLength(2);
+  });
+
+  test("a thumbnail variant with inline disposition through a link serves the thumbnail and audits the thumbnail blob", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "photo.jpg",
+      contentType: "image/jpeg",
+      bytes: jpegBytes(800, 600),
+    });
+    const thumb = webpBytes(200, 150);
+    await json(await putThumbnail(target(), org.owner, asset.id, thumb, "image/webp"), 200);
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const before = Date.now();
+    const res = await linkDownload(target(), org.member, { token: link.token, variant: "thumbnail", disposition: "inline" });
+    const after = Date.now();
+    const body = await expectIssuedDownload(res, before, after);
+    expect(body.filename).toBe("thumbnail.webp");
+    expect(body.sizeBytes).toBe(thumb.length);
+    expect(signedParams(body.url).get("response-content-type")).toBe("image/webp");
+    expect((signedParams(body.url).get("response-content-disposition") ?? "").startsWith("inline")).toBe(true);
+    expect(await fetchedBytes(body.url)).toEqual(thumb);
+
+    expect(await downloadIssuedShareLinkIds(org.orgId, version?.thumbnailBlobId as string)).toEqual([link.id]);
+    expect(await downloadIssuedShareLinkIds(org.orgId, version?.blobId as string)).toEqual([]);
+  });
+
+  test("the signed query of a link download carries the response headers and a 300 second expiry", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("linked"),
+    });
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const before = Date.now();
+    const res = await linkDownload(target(), org.member, { token: link.token });
+    const after = Date.now();
+    const body = await expectIssuedDownload(res, before, after);
+    const params = signedParams(body.url);
+    expect(params.get("response-content-type")).toBe("application/octet-stream");
+    expect((params.get("response-content-disposition") ?? "").startsWith("attachment")).toBe(true);
+    expect(params.get("response-cache-control")).toBe("private, no-store");
+    expect(params.get("X-Amz-Expires")).toBe("300");
+  });
+
+  test("a link whose creator was deactivated is 404 share_link_revoked with no use or audit row", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("creator deactivated"),
+    });
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    await deactivateInDb(target(), org.orgId, org.owner.userId);
+
+    await expectErrorEnvelope(await linkDownload(target(), org.member, { token: link.token }), "share_link_revoked");
+    expect(await shareLinkUseCount(link.id, org.member.userId)).toBe(0);
+    expect(await downloadIssuedShareLinkIds(org.orgId, version?.blobId as string)).toEqual([]);
+  });
+
+  test("after an earlier open, linkId is 404 share_link_expired once expired and 404 not_found once trashed, with no new audit rows", async () => {
+    const org = await freshOrg(target());
+
+    const expiredAsset = await attachedFile(target(), org.owner, {
+      filename: "expiring.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("expiring link"),
+    });
+    const [expiredVersion] = await fileVersionsOf(org.orgId, expiredAsset.id);
+    const expiredBlob = expiredVersion?.blobId as string;
+    const expiredLink = await makeLink(target(), org.owner, expiredAsset.id);
+    const openedExpired = await linkDownload(target(), org.member, { token: expiredLink.token });
+    expect(openedExpired.status).toBe(200);
+    await openedExpired.text();
+    await setShareLinkExpiresAt(target(), expiredLink.id, -3600);
+    await expectErrorEnvelope(
+      await linkDownload(target(), org.member, { linkId: expiredLink.id }),
+      "share_link_expired",
+    );
+    expect((await downloadIssuedShareLinkIds(org.orgId, expiredBlob)).filter((id) => id === expiredLink.id)).toHaveLength(1);
+
+    const trashedAsset = await attachedFile(target(), org.owner, {
+      filename: "trashing.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("trashing link"),
+    });
+    const [trashedVersion] = await fileVersionsOf(org.orgId, trashedAsset.id);
+    const trashedBlob = trashedVersion?.blobId as string;
+    const trashedLink = await makeLink(target(), org.owner, trashedAsset.id);
+    const openedTrashed = await linkDownload(target(), org.member, { token: trashedLink.token });
+    expect(openedTrashed.status).toBe(200);
+    await openedTrashed.text();
+    await trashAsset(target(), trashedAsset.id);
+    await expectErrorEnvelope(await linkDownload(target(), org.member, { linkId: trashedLink.id }), "not_found");
+    expect((await downloadIssuedShareLinkIds(org.orgId, trashedBlob)).filter((id) => id === trashedLink.id)).toHaveLength(1);
+  });
+
+  test("a guest downloads through a members-and-guests link with the audit row on the guest, and is refused on a members link", async () => {
+    const org = await freshOrg(target());
+    const bytes = bytesOf("for members and guests");
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes,
+    });
+    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const blobId = version?.blobId as string;
+
+    const guestLink = await makeLink(target(), org.owner, asset.id, "members_and_guests");
+    const before = Date.now();
+    const res = await linkDownload(target(), org.guest, { token: guestLink.token });
+    const after = Date.now();
+    const body = await expectIssuedDownload(res, before, after);
+    expect(await fetchedBytes(body.url)).toEqual(bytes);
+    const rows = await downloadIssuedRows(org.orgId, blobId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.actorId).toBe(org.guest.userId);
+    expect(rows[0]?.shareLinkId).toBe(guestLink.id);
+
+    const membersLink = await makeLink(target(), org.owner, asset.id);
+    await expectErrorEnvelope(await linkDownload(target(), org.guest, { token: membersLink.token }), "not_found");
+    expect(await shareLinkUseCount(membersLink.id, org.guest.userId)).toBe(0);
+  });
+
+  test("without object storage both download routes answer 503 unavailable with Retry-After, after the session check", async () => {
+    if (target().name !== "server") return;
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "linked.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("linked"),
+    });
+    const link = await makeLink(target(), org.owner, asset.id);
+    const server = await spawnServer(target());
+    try {
+      const owner = await signInOn(server, org.owner);
+      const member = await signInOn(server, org.member);
+
+      await expectErrorEnvelope(await api(server.target, "GET", `${ASSETS_PATH}/${asset.id}/download`), "unauthenticated");
+      await expectErrorEnvelope(
+        await api(server.target, "POST", SHARE_LINK_DOWNLOAD, { body: { token: link.token } }),
+        "unauthenticated",
+      );
+
+      const direct = await api(server.target, "GET", `${ASSETS_PATH}/${asset.id}/download`, { cookie: owner.cookie });
+      await expectErrorEnvelope(direct, "unavailable");
+      expect(direct.headers.get("retry-after")).not.toBeNull();
+
+      const viaLink = await api(server.target, "POST", SHARE_LINK_DOWNLOAD, {
+        cookie: member.cookie,
+        body: { token: link.token },
+      });
+      await expectErrorEnvelope(viaLink, "unavailable");
+      expect(viaLink.headers.get("retry-after")).not.toBeNull();
+    } finally {
+      await server.stop();
+    }
   });
 
   test("an unknown variant or disposition through a link is 400 invalid_request", async () => {
