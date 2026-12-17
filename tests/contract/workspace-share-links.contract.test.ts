@@ -158,7 +158,7 @@ describeContract("workspace-share-links", (target) => {
     const live = await makeLink(org.owner, doc.id);
     const expired = await makeLink(org.owner, doc.id);
     const revoked = await makeLink(org.owner, doc.id);
-    await setShareLinkExpiresAt(target(), expired.id, new Date(Date.now() - 60 * 60 * 1000).toISOString());
+    await setShareLinkExpiresAt(target(), expired.id, -3600);
     expect((await api(target(), "DELETE", linksPath(doc.id, `/${revoked.id}`), { cookie: org.owner.cookie })).status).toBe(204);
 
     const list = await json<LinkList>(await api(target(), "GET", linksPath(doc.id), { cookie: org.owner.cookie }), 200);
@@ -269,7 +269,7 @@ describeContract("workspace-share-links", (target) => {
     await expectErrorEnvelope(await openLink(revoked.token, org.member), "share_link_revoked");
 
     const expired = await makeLink(org.owner, doc.id);
-    await setShareLinkExpiresAt(target(), expired.id, new Date().toISOString());
+    await setShareLinkExpiresAt(target(), expired.id, 0);
     await expectErrorEnvelope(await openLink(expired.token, org.member), "share_link_expired");
 
     const trashedDoc = await createAsset(org.owner, "Old draft");
