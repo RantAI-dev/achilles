@@ -34,8 +34,8 @@ type AssetResponse = components['schemas']['AssetResponse'];
 const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space'];
 const KINDS = ['file', 'doc', 'sheet', 'slide', 'form', 'base'];
 const CREATE_KINDS = ['doc', 'sheet', 'slide', 'form', 'base'];
-// The kinds the server's CRDT duplicate hook copies; every other kind has no copy hook yet.
-const DUPLICABLE_KINDS = ['doc', 'sheet', 'slide'];
+// The kinds the server's two duplicate hooks copy; a form or a base has no copy hook yet.
+const DUPLICABLE_KINDS = ['doc', 'sheet', 'slide', 'file'];
 const SORT_KEYS = ['updatedAt', 'title', 'owner', 'kind', 'space'];
 const DEFAULT_SORT = '-updatedAt';
 const CREATE_KEYS = new Set(['kind', 'spaceId', 'title']);

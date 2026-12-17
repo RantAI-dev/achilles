@@ -1,6 +1,6 @@
-// Duplicate on the demo door, like WorkspaceService::duplicate_asset on the server: doc, sheet and
-// slide are copied to the caller (in the source Space only when the caller can edit there), the
-// other kinds answer 409 conflict, and the checks run not found, trashed, permission, kind, title.
+// Duplicate on the demo door, like WorkspaceService::duplicate_asset on the server: doc, sheet,
+// slide and file are copied to the caller (in the source Space only when the caller can edit there),
+// the other kinds answer 409 conflict, and the checks run not found, trashed, permission, kind, title.
 import { describe, expect, test } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
@@ -83,18 +83,13 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
     }
   });
 
-  test('file, form and base still answer 409 conflict', async () => {
-    const { store, fetch } = demo();
+  test('form and base still answer 409 conflict', async () => {
+    const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const sources: string[] = [];
     for (const kind of ['form', 'base']) {
       sources.push((await createAsset(fetch, alex, { kind, title: 'Plan' })).id);
     }
-    // No file can be created through the API, so the file record is the doc record with its kind changed.
-    const doc = await createAsset(fetch, alex, { kind: 'doc', title: 'Scan source' });
-    const fileId = crypto.randomUUID();
-    store.workspace.assets.set(fileId, { ...store.workspace.assets.get(doc.id)!, id: fileId, kind: 'file' });
-    sources.push(fileId);
 
     for (const id of sources) {
       const res = await duplicate(fetch, alex, id, {});
@@ -103,6 +98,22 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
       expect(error.code).toBe('conflict');
       expect(error.message).toBe('This type of file cannot be copied yet.');
     }
+  });
+
+  test('a file is copied, as the server does since it has a copy hook for files', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    // The demo has no route that creates a file, so the record is a doc record with its kind changed.
+    const doc = await createAsset(fetch, alex, { kind: 'doc', title: 'Scan source' });
+    const fileId = crypto.randomUUID();
+    store.workspace.assets.set(fileId, { ...store.workspace.assets.get(doc.id)!, id: fileId, kind: 'file' });
+
+    const res = await duplicate(fetch, alex, fileId, {});
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as AssetLike;
+    expect(copy.id).not.toBe(fileId);
+    expect(copy.kind).toBe('file');
+    expect(copy.title).toBe('Copy of Scan source');
   });
 
   test('the default title is cut to 255 characters, counted as code points', async () => {
