@@ -4,7 +4,8 @@ use achilles_blobs::schedule_blob_reclaim;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::ledger::lock_row;
+use super::failure::invariant;
+use super::ledger::{lock_row, subtract_reserved};
 use crate::error::WorkspaceError;
 
 /// What one prune freed.
@@ -45,17 +46,12 @@ pub async fn prune_expired(
         .fetch_all(&mut *conn)
         .await?;
 
-    let released_bytes: i64 = rows.iter().map(|(_, size, _)| *size).sum();
+    let released_bytes = rows
+        .iter()
+        .try_fold(0_i64, |sum, (_, size, _)| sum.checked_add(*size))
+        .ok_or_else(|| invariant("the released reservations overflow"))?;
     if released_bytes > 0 {
-        sqlx::query(
-            "UPDATE workspace_org_storage \
-             SET reserved_bytes = reserved_bytes - $2, updated_at = now() \
-             WHERE org_id = $1",
-        )
-        .bind(org_id)
-        .bind(released_bytes)
-        .execute(&mut *conn)
-        .await?;
+        subtract_reserved(conn, org_id, released_bytes).await?;
     }
 
     let mut blob_ids = Vec::new();
