@@ -14,7 +14,7 @@ import {
   UsersRound,
   Video,
 } from 'lucide-react';
-import type { FeatureKey } from '../../api/access';
+import { workspaceKindKey, type FeatureKey } from '../../api/access';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import { setCreateDialogOpen as setMeetingCreateDialogOpen } from '../../modules/meetings/state/meetingsNav';
 import type { ModuleId, WorkspaceAssetType } from '../../types/achilles';
@@ -144,14 +144,16 @@ export function buildQuickActions({
           },
         ]
       : []),
-    ...(canAccess('workspace')
+    ...WORKSPACE_CREATES.filter(({ type }) => canAccess(workspaceKindKey(type))).map(
+      ({ type, ...rest }) => ({
+        id: `new-${type}`,
+        hint: 'Workspace',
+        ...rest,
+        run: () => createWorkspaceAsset(type),
+      })
+    ),
+    ...(canAccess('workspace.base')
       ? [
-          ...WORKSPACE_CREATES.map(({ type, ...rest }) => ({
-            id: `new-${type}`,
-            hint: 'Workspace',
-            ...rest,
-            run: () => createWorkspaceAsset(type),
-          })),
           {
             id: 'new-base',
             label: 'New Base',

@@ -86,7 +86,7 @@ export function driveRuntime(
 
 interface MountOptions {
   /** An api-mode door with these capabilities: the branch way to lose the tasks door. */
-  access?: { capabilities: string[]; migrated: string[] };
+  access?: { capabilities: string[]; migrated: string[]; hybrid?: boolean };
   /** A test-only probe rendered inside the providers, beside the shell. */
   extra?: ReactNode;
   /** The app's own client retries; without one the hooks use a fallback that does not. */
@@ -106,7 +106,7 @@ export function mountDrive(runtime?: RuntimeHandle, options: MountOptions = {}) 
   );
   const placed = options.access ? (
     <AccessProvider
-      config={{ mode: 'api', hybrid: false }}
+      config={{ mode: 'api', hybrid: options.access.hybrid ?? false }}
       capabilities={options.access.capabilities}
       migrated={options.access.migrated}
     >

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { workspaceKindKey } from '../../api/access';
 import {
   flattenNotificationPages,
   newestLoadedOccurredAt,
@@ -465,7 +466,20 @@ export const HomeModule: React.FC = () => {
     />
   );
 
-  const renderNewMenu = () => (
+  const renderNewMenu = () => {
+    const kindEntries = (
+      [
+        { type: 'doc', label: 'New Document' },
+        { type: 'sheet', label: 'New Spreadsheet' },
+        { type: 'slide', label: 'New Presentation' },
+        { type: 'form', label: 'New Form' },
+      ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
+    ).filter(({ type }) => canAccess(workspaceKindKey(type)));
+    const showBase = canAccess('workspace.base');
+    const showGroupChat = currentUser.orgRole !== 'guest';
+    if (kindEntries.length === 0 && !showBase && !showGroupChat) return null;
+    const showWorkspaceEntries = kindEntries.length > 0 || showBase;
+    return (
     <Menu.Root>
       <Menu.Trigger
         className={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'h-8 px-3 text-[13px] max-md:h-10 max-md:w-10 max-md:px-0')}
@@ -476,14 +490,7 @@ export const HomeModule: React.FC = () => {
       <Menu.Portal>
         <Menu.Positioner sideOffset={6} align="end" className="z-50">
           <Menu.Popup className="w-52 rounded-xl border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-            {(
-              [
-                { type: 'doc', label: 'New Document' },
-                { type: 'sheet', label: 'New Spreadsheet' },
-                { type: 'slide', label: 'New Presentation' },
-                { type: 'form', label: 'New Form' },
-              ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
-            ).map(({ type, label }) => {
+            {kindEntries.map(({ type, label }) => {
               const meta = ASSET_META[type];
               return (
                 <Menu.Item
@@ -496,16 +503,18 @@ export const HomeModule: React.FC = () => {
                 </Menu.Item>
               );
             })}
-            <Menu.Item
-              onClick={() => openBaseTemplateModal()}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
-              <Database className="h-4 w-4 text-foreground/75" />
-              <span>New Base</span>
-            </Menu.Item>
-            {currentUser.orgRole !== 'guest' && (
+            {showBase && (
+              <Menu.Item
+                onClick={() => openBaseTemplateModal()}
+                className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+              >
+                <Database className="h-4 w-4 text-foreground/75" />
+                <span>New Base</span>
+              </Menu.Item>
+            )}
+            {showGroupChat && (
               <>
-                <div className="my-1 border-t border-border" />
+                {showWorkspaceEntries && <div className="my-1 border-t border-border" />}
                 <Menu.Item
                   onClick={() => { setActiveModule('chat'); chatNav.openGroupDialog([]); }}
                   className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
@@ -519,7 +528,8 @@ export const HomeModule: React.FC = () => {
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
-  );
+    );
+  };
 
   const renderSummaryLine = (centered = false) => (
     <div

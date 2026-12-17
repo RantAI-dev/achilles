@@ -57,7 +57,7 @@ export const BaseTemplateModal: React.FC = () => {
     }
   }, [baseTemplateModalOpen]);
 
-  if (!canAccess('workspace')) return null;
+  if (!canAccess('workspace.base')) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

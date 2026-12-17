@@ -1,5 +1,5 @@
 import type { AdminTab } from '../store/types';
-import type { ModuleId } from '../types/achilles';
+import type { ModuleId, WorkspaceAssetType } from '../types/achilles';
 import type { ApiMode } from './config';
 
 /**
@@ -33,7 +33,19 @@ export type FeatureKey =
   | 'calendar.notifications'
   // Spaces, settings and asset routes (W4-2w); no view mounts on it yet, so no module key is listed.
   | 'workspace'
+  // One file kind's editor (W4-2w). Not in MIGRATED_MODULES and not a server capability yet, so the
+  // demo door and a hybrid door show them, and a server door without hybrid hides them.
+  | 'workspace.doc'
+  | 'workspace.sheet'
+  | 'workspace.slide'
+  | 'workspace.form'
+  | 'workspace.base'
   | `admin.${AdminTab}`;
+
+/** The feature key of one file kind's editor. */
+export function workspaceKindKey(type: WorkspaceAssetType): FeatureKey {
+  return `workspace.${type}`;
+}
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */
 export const ADMIN_TABS: readonly AdminTab[] = [

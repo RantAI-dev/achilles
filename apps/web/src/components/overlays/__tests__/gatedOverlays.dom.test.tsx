@@ -111,7 +111,7 @@ describe('overlay feature gates', () => {
     expect(screen.queryByText(/Guest Sharing/)).toBeNull();
     hiddenView.unmount();
 
-    mountWithAccess(['workspace'], <OpenWorkspaceModals />);
+    mountWithAccess(['workspace', 'workspace.base'], <OpenWorkspaceModals />);
     expect(screen.getByText('Create Base')).toBeTruthy();
     expect(screen.getByText(/Guest Sharing/)).toBeTruthy();
   });

@@ -463,7 +463,7 @@ export const ContextSidebar: React.FC<{
       {activeModule === 'meetings' && <MeetingsSidebarSection />}
 
       {/* WORKSPACE SIDEBAR */}
-      {activeModule === 'workspace' && openedBase && (() => {
+      {activeModule === 'workspace' && openedBase && canAccess('workspace.base') && (() => {
         const baseId = openedBase.asset.id;
         const initCount = baseRecords.filter((r) => r.tableId === baseId).length;
         const accCount = baseAccounts.filter((a) => a.baseAssetId === baseId).length;
@@ -633,7 +633,7 @@ export const ContextSidebar: React.FC<{
         );
       })()}
 
-      {activeModule === 'workspace' && !openedBase && (
+      {activeModule === 'workspace' && !(openedBase && canAccess('workspace.base')) && (
         <WorkspaceSidebarSection onNewSpace={onNewSpace} />
       )}
 
