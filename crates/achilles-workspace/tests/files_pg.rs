@@ -20,15 +20,23 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use achilles_audit::{Actor, AuditContext};
 use achilles_auth::OrgRole;
+use achilles_auth::org_tuples::org_role_tuples;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{CrdtDuplicateHook, CrdtStore, INITIAL_GENERATION};
-use achilles_perm::{PermissionService, PgPermissionService};
+use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::CreateAssetInput;
-use achilles_workspace::caller::WorkspaceCaller;
+use achilles_workspace::assets::grants::AssetRole;
+use achilles_workspace::caller::{WorkspaceCaller, WorkspaceContext};
 use achilles_workspace::files::DriveDuplicateHook;
+use achilles_workspace::files::download::{DownloadVariant, ShareLinkRef};
 use achilles_workspace::hooks::AssetCreateRefusal;
+use achilles_workspace::share_links::{
+    CreateShareLink, CreatedShareLink, LinkAudience, link_access,
+};
+use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
 use achilles_workspace::storage::{
     Contributors, PgUploadReservationReleaser, QuotaAssetCreateGuard, prune_expired_committed,
     reconcile_org,
@@ -1651,6 +1659,221 @@ async fn my_drive_attach_races_organization_delete_and_is_not_found() {
         matches!(attached, Err(WorkspaceError::NotFound)),
         "the organization is gone: {attached:?}"
     );
+    pool.close().await;
+    db.finish().await;
+}
+
+/// The service over `pool` with its permission service and hooks kept, for tests that open
+/// a share link inside a transaction of their own.
+fn service_with_perm(
+    pool: PgPool,
+) -> (WorkspaceService, Arc<dyn PermissionService>, WorkspaceHooks) {
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    let hooks = WorkspaceHooks::builder()
+        .with_storage_quota_bytes(1_000_000)
+        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .with_duplicate_hook(Arc::new(DriveDuplicateHook))
+        .build()
+        .unwrap();
+    let svc = WorkspaceService::new(pool, perm.clone(), hooks.clone());
+    (svc, perm, hooks)
+}
+
+/// Writes the org tuples `role` gives `user`, as the member backfill would.
+async fn write_org_tuples(pool: &PgPool, org: Uuid, user: Uuid, role: OrgRole) {
+    let tuples = org_role_tuples(org, user, role).unwrap();
+    if tuples.is_empty() {
+        return;
+    }
+    let ctx = AuditContext {
+        actor: Actor::system(),
+        request_id: None,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    PgTupleWriter::write(&mut tx, OrgId::new(org).unwrap(), &ctx, &tuples)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A text file asset attached by `user`, in My Drive or in `space_id`.
+async fn text_asset(
+    pool: &PgPool,
+    svc: &WorkspaceService,
+    org: Uuid,
+    user: Uuid,
+    space_id: Option<Uuid>,
+) -> Uuid {
+    let blob = ready_blob(pool, org, user, 100, "text/plain", None).await;
+    reservation(pool, org, blob, 100, 3600.0).await;
+    svc.attach_file(&caller(user, org), blob, None, space_id)
+        .await
+        .unwrap()
+        .id
+}
+
+/// One viewer share link on `asset` created by `who`.
+async fn viewer_link(
+    svc: &WorkspaceService,
+    who: &WorkspaceCaller,
+    asset: Uuid,
+) -> CreatedShareLink {
+    svc.create_share_link(
+        who,
+        asset,
+        CreateShareLink {
+            role: AssetRole::Viewer,
+            audience: LinkAudience::Members,
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// Transaction B begins before transaction A opens the link and commits, so B's `now()` is
+/// the earlier instant: recording B's use must still satisfy the uses order check.
+#[tokio::test]
+async fn a_link_open_started_before_the_first_open_commits_still_records_use() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    let opener = member(&pool, org).await;
+    let (svc, perm, hooks) = service_with_perm(pool.clone());
+    let asset = text_asset(&pool, &svc, org, owner, None).await;
+    let link = viewer_link(&svc, &caller(owner, org), asset).await;
+
+    let mut tx_b = pool.begin().await.unwrap();
+    let _: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&mut *tx_b)
+        .await
+        .unwrap();
+
+    let opened = svc
+        .open_share_link(&caller(opener, org), &link.token)
+        .await
+        .unwrap();
+    assert_eq!(opened.asset.id, asset);
+
+    let b_caller = caller(opener, org);
+    let ctx = WorkspaceContext::new(&b_caller, perm.as_ref(), &hooks);
+    link_access(&mut tx_b, &ctx, &link.token)
+        .await
+        .expect("the earlier-started open records its use");
+    tx_b.commit().await.unwrap();
+
+    let (uses, ordered): (i64, Option<bool>) = sqlx::query_as(
+        "SELECT count(*)::bigint, bool_and(last_used_at >= first_used_at) \
+         FROM workspace_share_link_uses WHERE org_id = $1 AND link_id = $2 AND user_id = $3",
+    )
+    .bind(org)
+    .bind(link.link.id)
+    .bind(opener)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(uses, 1, "one use row for the concurrent opens");
+    assert_eq!(
+        ordered,
+        Some(true),
+        "last_used_at is never before first_used_at"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Twenty opens of one link at once by one person: all succeed on the server's pool.
+#[tokio::test]
+async fn twenty_concurrent_opens_of_one_link_all_succeed() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    let opener = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+    let asset = text_asset(&pool, &svc, org, owner, None).await;
+    let link = viewer_link(&svc, &caller(owner, org), asset).await;
+
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let svc = svc.clone();
+        let who = caller(opener, org);
+        let token = link.token.clone();
+        handles.push(tokio::spawn(async move {
+            svc.open_share_link(&who, &token).await
+        }));
+    }
+    for handle in handles {
+        match join(handle).await {
+            Ok(opened) => assert_eq!(opened.asset.id, asset),
+            Err(err) => panic!("concurrent open failed: {err:?}"),
+        }
+    }
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Twenty link downloads at once on a link whose creator only edits the file's Space:
+/// judging the creator's standing must not need a second pool connection.
+#[tokio::test]
+async fn twenty_concurrent_link_resolves_by_another_creator_all_succeed() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    let creator = member(&pool, org).await;
+    write_org_tuples(&pool, org, owner, OrgRole::Member).await;
+    write_org_tuples(&pool, org, creator, OrgRole::Member).await;
+    let svc = service(pool.clone(), 1_000_000, true);
+
+    let space = svc
+        .create_space(
+            &caller(owner, org),
+            CreateSpace {
+                name: "Shared".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: Some(DefaultAccess::Edit),
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner],
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let asset = text_asset(&pool, &svc, org, creator, Some(space.id)).await;
+    let link = viewer_link(&svc, &caller(owner, org), asset).await;
+    let blob_id: Uuid = sqlx::query_scalar(
+        "SELECT blob_id FROM workspace_file_versions WHERE org_id = $1 AND asset_id = $2",
+    )
+    .bind(org)
+    .bind(asset)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let opener = member(&pool, org).await;
+        let svc = svc.clone();
+        let who = caller(opener, org);
+        let reference = ShareLinkRef::Token(link.token.clone());
+        handles.push(tokio::spawn(async move {
+            svc.resolve_link_download(&who, &reference, DownloadVariant::File)
+                .await
+        }));
+    }
+    for handle in handles {
+        match join(handle).await {
+            Ok(resolved) => {
+                assert_eq!(resolved.blob_id, blob_id);
+                assert_eq!(resolved.share_link_id, Some(link.link.id));
+            }
+            Err(err) => panic!("concurrent link resolve failed: {err:?}"),
+        }
+    }
     pool.close().await;
     db.finish().await;
 }
