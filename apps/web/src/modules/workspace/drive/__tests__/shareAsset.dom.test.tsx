@@ -271,7 +271,7 @@ describe('the share dialog', () => {
     expect(await within(dialog).findByRole('button', { name: `Leave ${LAUNCH_PLAN}` })).toBeTruthy();
     expect(within(dialog).queryAllByRole('button', { name: 'Remove Jordan Lee' })).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: `Leave ${LAUNCH_PLAN}` }));
-    expect(await within(dialog).findByText('Leave this file? You will lose access to it.')).toBeTruthy();
+    expect(await within(dialog).findByText(/^Leave this file\?/)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Yes, leave' }));
 
     await waitFor(() => expect(dialog.isConnected).toBe(false));
@@ -285,11 +285,11 @@ describe('the share dialog', () => {
     expect(await within(dialog).findByText('No share links yet.')).toBeTruthy();
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create link' }));
-    expect(await within(dialog).findByText('People in RantAI · No expiry · Created by Alex Morgan')).toBeTruthy();
+    expect(await within(dialog).findByText(/^People in RantAI · No expiry · Created by Alex Morgan, /)).toBeTruthy();
     expect(within(dialog).getByText('Active')).toBeTruthy();
 
     // Change the role of the live link.
-    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Role for link by Alex Morgan' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /^Role for link by Alex Morgan, / }));
     await userEvent.click(await screen.findByRole('option', { name: 'Editor' }));
     const patched = await waitForRequest(
       recorded,
@@ -298,7 +298,7 @@ describe('the share dialog', () => {
     expect(patched.body).toEqual({ role: 'editor' });
 
     // Change its expiry to 7 days out.
-    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Expiry for link by Alex Morgan' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /^Expiry for link by Alex Morgan, / }));
     await userEvent.click(await screen.findByRole('option', { name: '7 days' }));
     const repatched = await waitForRequest(
       recorded,
@@ -311,14 +311,14 @@ describe('the share dialog', () => {
     const days = (Date.parse(expiresAt) - Date.now()) / 86_400_000;
     expect(days).toBeGreaterThan(6);
     expect(days).toBeLessThan(8);
-    expect(await within(dialog).findByText(/Expires \d{4}-\d{2}-\d{2}/)).toBeTruthy();
+    expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
 
     // Revoke, confirmed; a revoked link offers no controls.
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke link by Alex Morgan' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Revoke link by Alex Morgan, / }));
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Yes, revoke' }));
     expect(await within(dialog).findByText('Revoked')).toBeTruthy();
     expect(
-      within(dialog).queryAllByRole('combobox', { name: 'Role for link by Alex Morgan' })
+      within(dialog).queryAllByRole('combobox', { name: /^Role for link by Alex Morgan, / })
     ).toHaveLength(0);
     await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/share-links/'));
   });
@@ -370,6 +370,37 @@ describe('the share dialog', () => {
         configurable: true,
       });
     }
+  });
+
+  it('7: a new link stays on screen when a later read fails, and no cache keeps its address', async () => {
+    let url = '';
+    let failing = false;
+    const rewrite: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path.endsWith('/share-links')) {
+        url = (body as CreatedShareLinkResponse).url;
+      }
+      if (failing && req.method === 'GET' && req.path.includes('/grants')) {
+        throw new ApiError({ status: 500, code: 'internal_error', message: 'Boom.' });
+      }
+      return body;
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 10 } } });
+    mountDrive(driveRuntime([], rewrite), { client });
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Create link' }));
+    await within(dialog).findByLabelText('Your new link');
+
+    failing = true;
+    act(() => void client.invalidateQueries());
+    expect(await within(dialog).findByText('These lists may be out of date or incomplete.')).toBeTruthy();
+    expect((within(dialog).getByLabelText('Your new link') as HTMLInputElement).value).toContain(url);
+
+    await closeDialog(dialog);
+    const kept = () => {
+      const states = [...client.getMutationCache().getAll(), ...client.getQueryCache().getAll()].map((c) => c.state.data);
+      return JSON.stringify(states).includes(url.split('/share/')[1]!);
+    };
+    await waitFor(() => expect(kept()).toBe(false));
   });
 
   it('8: the old access choices are gone, and the Space line names the Space', async () => {

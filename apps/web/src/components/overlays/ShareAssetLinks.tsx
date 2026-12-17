@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { useAccess } from '../../api/AccessProvider';
 import type { ShareLinkResponse } from '../../api/clients/workspace';
 import { formatMutationError } from '../../api/errors';
+import { useDirectory } from '../../api/queries/useContacts';
 import {
   useCreateShareLink,
   useRevokeShareLink,
@@ -10,6 +12,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../ui/button';
 import { Select } from '../ui/select';
 import { RowRequestStatus } from './memberRowParts';
+import { spacePeopleCandidates } from './spacePeople';
 import {
   clampShareRole,
   isAboveCeiling,
@@ -38,32 +41,41 @@ function audienceLabel(audience: string, orgName: string): string {
     : `People in ${orgName}`;
 }
 
+function dateLabel(instant: string, withTime = false): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: withTime ? 'short' : undefined,
+  }).format(new Date(instant));
+}
+
 function expiryLabel(expiresAt: string | null | undefined): string {
-  return expiresAt ? `Expires ${expiresAt.slice(0, 10)}` : 'No expiry';
+  return expiresAt ? `Expires ${dateLabel(expiresAt)}` : 'No expiry';
 }
 
 function presetInstant(days: number): string {
   return new Date(Date.now() + days * DAY_MS).toISOString();
 }
 
-/** The instant a picked date names (at midday, so the day itself is in the future), or why not. */
+/** The end of the picked day, so the link still opens on it, within the server's 365 days; or why not. */
 function customInstant(
   date: string
 ): { instant: string } | { error: string } {
   if (!date) return { error: 'Pick a date for the expiry.' };
-  const picked = new Date(`${date}T12:00:00`);
+  const picked = new Date(`${date}T23:59:59`);
   const now = Date.now();
   if (Number.isNaN(picked.getTime()) || picked.getTime() <= now) {
     return { error: 'Pick a date in the future.' };
   }
-  if (picked.getTime() > now + 365 * DAY_MS) {
+  if (date > dateOnly(now + 365 * DAY_MS)) {
     return { error: 'Pick a date at most 365 days ahead.' };
   }
-  return { instant: picked.toISOString() };
+  return { instant: new Date(Math.min(picked.getTime(), now + 365 * DAY_MS - 60_000)).toISOString() };
 }
 
-function dateOnly(from: Date): string {
-  return from.toISOString().slice(0, 10);
+/** The local calendar day of an instant, as a date field holds it. */
+function dateOnly(instant: number): string {
+  const day = new Date(instant);
+  return new Date(instant - day.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
 interface LinkRowProps {
@@ -83,11 +95,12 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
   const updateLink = useUpdateShareLink();
   const revokeLink = useRevokeShareLink();
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
-  const [expiryPick, setExpiryPick] = useState('7');
+  const [expiryPick, setExpiryPick] = useState('');
   const [customDate, setCustomDate] = useState('');
   const [dateError, setDateError] = useState<string | null>(null);
 
   const live = link.status === 'live';
+  const linkName = `link by ${creatorName}, ${dateLabel(link.createdAt, true)}`;
   const pending = updateLink.isPending || revokeLink.isPending;
   const error = dateError ?? updateLink.error ?? revokeLink.error;
 
@@ -104,6 +117,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
       return;
     }
     patch({ expiresAt: result.instant });
+    setExpiryPick('');
   };
 
   return (
@@ -116,7 +130,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
       </div>
       <p className="text-[11px] text-muted-foreground">
         {audienceLabel(link.audience, orgName)} · {expiryLabel(link.expiresAt)} · Created by{' '}
-        {creatorName}
+        {creatorName}, {dateLabel(link.createdAt, true)}
       </p>
       {live && (
         <div className="flex flex-wrap items-center gap-2">
@@ -130,7 +144,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               disabled={pending}
               onValueChange={(role) => patch({ role })}
               options={shareRoleOptions(ceiling)}
-              aria-label={`Role for link by ${creatorName}`}
+              aria-label={`Role for ${linkName}`}
               className="w-28 shrink-0"
               size="sm"
             />
@@ -139,7 +153,8 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
             value={expiryPick}
             disabled={pending}
             onValueChange={(value) => {
-              setExpiryPick(value);
+              // Back to the placeholder after a pick: the row's text says when the link expires.
+              setExpiryPick(value === 'custom' ? value : '');
               if (value !== 'custom') patch({ expiresAt: presetInstant(Number(value)) });
             }}
             options={[
@@ -148,8 +163,9 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               { value: '90', label: '90 days' },
               { value: 'custom', label: 'Pick a date' },
             ]}
-            aria-label={`Expiry for link by ${creatorName}`}
-            className="w-32 shrink-0"
+            placeholder="Change expiry"
+            aria-label={`Expiry for ${linkName}`}
+            className="w-36 shrink-0"
             size="sm"
           />
           {expiryPick === 'custom' && (
@@ -157,10 +173,10 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               <input
                 type="date"
                 value={customDate}
-                min={dateOnly(new Date())}
-                max={dateOnly(new Date(Date.now() + 365 * DAY_MS))}
+                min={dateOnly(Date.now())}
+                max={dateOnly(Date.now() + 365 * DAY_MS)}
                 onChange={(e) => setCustomDate(e.target.value)}
-                aria-label={`Expiry date for link by ${creatorName}`}
+                aria-label={`Expiry date for ${linkName}`}
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs text-muted-foreground focus:outline-none focus:border-primary"
               />
               <Button
@@ -169,7 +185,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
                 size="sm"
                 disabled={pending}
                 onClick={setCustomExpiry}
-                aria-label={`Set expiry for link by ${creatorName}`}
+                aria-label={`Set expiry for ${linkName}`}
               >
                 Set expiry
               </Button>
@@ -181,7 +197,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
             size="sm"
             disabled={pending}
             onClick={() => setConfirmingRevoke(true)}
-            aria-label={`Revoke link by ${creatorName}`}
+            aria-label={`Revoke ${linkName}`}
           >
             Revoke
           </Button>
@@ -242,6 +258,8 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
   orgName,
 }) => {
   const { users } = useAchilles();
+  const { canAccess } = useAccess();
+  const directoryQuery = useDirectory({ enabled: canAccess('contacts') });
   const createLink = useCreateShareLink();
   const ceiling = shareCeiling(accessRole);
 
@@ -255,7 +273,10 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const linkFieldRef = useRef<HTMLInputElement>(null);
 
-  const namesById = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
+  const namesById = useMemo(
+    () => new Map(spacePeopleCandidates(directoryQuery.data, users).map((u) => [u.id, u.name])),
+    [directoryQuery.data, users]
+  );
   const nameOf = (userId: string) => namesById.get(userId) ?? 'Unknown person';
 
   const create = async () => {
@@ -367,8 +388,8 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
             <input
               type="date"
               value={customDate}
-              min={dateOnly(new Date())}
-              max={dateOnly(new Date(Date.now() + 365 * DAY_MS))}
+              min={dateOnly(Date.now())}
+              max={dateOnly(Date.now() + 365 * DAY_MS)}
               onChange={(e) => setCustomDate(e.target.value)}
               aria-label="Expiry date for new link"
               className="h-9 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground focus:outline-none focus:border-primary"

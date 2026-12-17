@@ -154,7 +154,7 @@ const GrantRow: React.FC<GrantRowProps> = ({
       {isOwn && confirmingLeave && (
         <div className="pl-9 space-y-1.5">
           <p className="text-xs text-foreground">
-            Leave this file? You will lose access to it.
+            Leave this file? You can open it again only if its Space or a group you are in lets you.
           </p>
           <div className="flex gap-2">
             <Button

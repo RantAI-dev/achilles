@@ -1,5 +1,5 @@
 import React from 'react';
-import { FolderInput, FolderKanban, Globe, Lock, Share2, Star } from 'lucide-react';
+import { FolderInput, FolderKanban, Lock, Share2, Star } from 'lucide-react';
 import { formatRelative } from '../../../lib/notifications/relativeTime';
 import { AssetIcon } from '../../../components/ui/AssetBadge';
 import { Button } from '../../../components/ui/button';
@@ -137,7 +137,6 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
         >
           <Share2 className="h-4 w-4" />
           Share
-          {asset.linkAccess === 'guest' && <Globe className="h-3.5 w-3.5 opacity-85" />}
         </Button>
       )}
     </div>

@@ -58,6 +58,8 @@ export function useCreateShareLink() {
     {
       mutationFn: ({ assetId, body }: { assetId: string; body: CreateShareLinkRequest }) =>
         createShareLink(transport, assetId, body),
+      // The answer holds the address, which nothing may keep once its screen is gone.
+      gcTime: 0,
       onSuccess: (_data, { assetId }) => invalidateShareLinkReads(queryClient, epoch, assetId),
     },
     queryClient
@@ -103,7 +105,7 @@ export function useOpenShareLink() {
   const queryClient = useWorkspaceQueryClient();
 
   return useMutation(
-    { mutationFn: ({ token }: { token: string }) => openShareLink(transport, { token }) },
+    { mutationFn: ({ token }: { token: string }) => openShareLink(transport, { token }), gcTime: 0 },
     queryClient
   );
 }
