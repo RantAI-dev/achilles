@@ -151,3 +151,33 @@ fn an_attribute_that_is_not_a_plain_any_is_unsupported() {
     let txn = doc.transact();
     assert_eq!(block_at(&fragment, 0, &txn), Err(ConvertError::Unsupported));
 }
+
+/// A paragraph whose text embeds a hardBreak whose text embeds another, `levels` deep:
+/// each level crosses two converter edges (text, element), so the bound is hit at
+/// level 32 (the 32nd element sits at depth 65) while 31 still converts.
+fn nested_hardbreaks(levels: usize) -> Doc {
+    let doc = achilles_crdt::new_document();
+    let fragment = doc.get_or_insert_xml_fragment(ROOT);
+    let mut txn = doc.transact_mut();
+    let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+    let mut text = paragraph.push_back(&mut txn, XmlTextPrelim::new(""));
+    for _ in 0..levels {
+        let element = text.insert_embed(&mut txn, 0, XmlElementPrelim::empty("hardBreak"));
+        text = element.push_back(&mut txn, XmlTextPrelim::new(""));
+    }
+    drop(txn);
+    doc
+}
+
+#[test]
+fn alternating_text_and_embed_nesting_past_the_depth_bound_is_too_deep() {
+    let at_bound = nested_hardbreaks(31);
+    let fragment = at_bound.get_or_insert_xml_fragment(ROOT);
+    let txn = at_bound.transact();
+    assert!(block_at(&fragment, 0, &txn).unwrap().is_some());
+
+    let past_bound = nested_hardbreaks(32);
+    let fragment = past_bound.get_or_insert_xml_fragment(ROOT);
+    let txn = past_bound.transact();
+    assert_eq!(block_at(&fragment, 0, &txn), Err(ConvertError::TooDeep));
+}
