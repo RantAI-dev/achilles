@@ -192,12 +192,12 @@ export const AdminSpacesList: React.FC<{
 
                 <div className="flex items-center gap-2 shrink-0">
                   {space.access.canManage && (
-                    <Button variant="outline" size="sm" onClick={() => onManage(space.id)}>
+                    <Button variant="outline" size="sm" onClick={() => onManage(space.id)} aria-label={`Manage ${space.name}`}>
                       <Settings className="h-3.5 w-3.5" />
                       Manage
                     </Button>
                   )}
-                  <Button variant="outline" size="sm" onClick={() => onOpen(space.id)}>
+                  <Button variant="outline" size="sm" onClick={() => onOpen(space.id)} aria-label={`Open ${space.name}`}>
                     Open
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </Button>

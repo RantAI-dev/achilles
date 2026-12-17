@@ -332,6 +332,7 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
                         key={u.id}
                         type="button"
                         disabled={isCreator || pending}
+                        aria-pressed={selected}
                         onClick={() => toggleMember(u.id)}
                         className={`w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors duration-150 ${
                           isCreator

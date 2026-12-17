@@ -66,8 +66,8 @@ describe('Admin Spaces list', () => {
     mountAdminAs(CHRIS_ID, recorded);
 
     const row = await spaceRow('Engineering');
-    expect(within(row).getByRole('button', { name: 'Manage' })).toBeTruthy();
-    expect(within(row).getByRole('button', { name: /Open/ })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: /^Manage/ })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: /^Open/ })).toBeTruthy();
     expect(screen.getByText('Spaces you can see')).toBeTruthy();
     expect(screen.queryAllByText(/^\d+ files?$/)).toHaveLength(0);
   });
@@ -88,10 +88,10 @@ describe('Admin Spaces list', () => {
     };
     mountAdminAs(CHRIS_ID, recorded, rewrite);
     const refused = await spaceRow('Engineering');
-    expect(within(refused).queryAllByRole('button', { name: 'Manage' })).toHaveLength(0);
-    expect(within(refused).getByRole('button', { name: /Open/ })).toBeTruthy();
+    expect(within(refused).queryAllByRole('button', { name: /^Manage/ })).toHaveLength(0);
+    expect(within(refused).getByRole('button', { name: /^Open/ })).toBeTruthy();
     const managed = await spaceRow('Finance & Ops');
-    expect(within(managed).getByRole('button', { name: 'Manage' })).toBeTruthy();
+    expect(within(managed).getByRole('button', { name: /^Manage/ })).toBeTruthy();
   });
 });
 
@@ -161,5 +161,27 @@ describe('Create Team', () => {
     expect(
       recorded.some((r) => r.method === 'POST' && r.path === '/v1/workspace/spaces')
     ).toBe(false);
+  });
+
+  it('cannot be closed while the create runs, and then shows the refusal', async () => {
+    let refuse = () => {};
+    const held: DemoRewrite = (req, body) =>
+      req.method === 'POST' && req.path === '/v1/teams'
+        ? new Promise((_, reject) => {
+            refuse = () => reject(new ApiError({ status: 409, code: 'conflict', message: 'This handle is taken.' }));
+          })
+        : body;
+    const recorded: RecordedRequest[] = [];
+    mountAdminAs(CHRIS_ID, recorded, held);
+    await userEvent.click(await screen.findByRole('button', { name: 'New Team' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New Team' });
+    await userEvent.click(within(dialog).getByLabelText('Team Name'));
+    await userEvent.paste('Naval Ops');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Team' }));
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/teams');
+    await userEvent.keyboard('{Escape}');
+    expect(dialog.isConnected).toBe(true);
+    refuse();
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('This handle is taken.');
   });
 });

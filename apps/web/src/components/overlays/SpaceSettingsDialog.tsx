@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Globe, Lock, Users } from 'lucide-react';
 import type { PatchSpaceRequest, SpaceResponse } from '../../api/clients/workspace';
 import { formatMutationError, isApiError } from '../../api/errors';
@@ -56,6 +56,29 @@ function fieldForPointer(pointer: string): SettingsField | null {
   return null;
 }
 
+/** Who gains or loses access when this choice is saved, as the server applies it; null when nobody does. */
+function accessChangeText(base: SpaceResponse, visibility: SpaceVisibility, teamId: string): string | null {
+  if (visibility === base.visibility) {
+    return visibility === 'team' && base.teamId && teamId && teamId !== base.teamId
+      ? 'Members of the new team get access. People who are only in the old team lose it.'
+      : null;
+  }
+  if (visibility === 'private') {
+    return 'Only people with a member row below will see this Space. Everyone else loses access.';
+  }
+  const viewers =
+    visibility === 'company'
+      ? 'Everyone in the organization will see this Space.'
+      : 'Only members of the team will see this Space.';
+  if (base.visibility === 'private') {
+    const managers = visibility === 'team' ? 'the team lead, organization owners and admins' : 'organization owners and admins';
+    return `${viewers} Saving removes every member listed below, managers too: only ${managers} can manage it then.`;
+  }
+  return visibility === 'team'
+    ? `${viewers} Everyone else loses access, except organization owners and admins and the managers listed below.`
+    : viewers;
+}
+
 export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
   spaceId,
   open,
@@ -68,6 +91,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
   const spaceQuery = useWorkspaceSpace(spaceId, { enabled: open && Boolean(spaceId) });
   const space = spaceQuery.data ?? null;
 
+  const formId = useId();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState<WorkspaceSpace['icon']>('layers');
@@ -138,8 +162,11 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
   const VisibilityIcon =
     visibility === 'company' ? Globe : visibility === 'private' ? Lock : Users;
 
-  const leavingPrivate = space?.visibility === 'private' && visibility !== 'private';
-  const enteringPrivate = space?.visibility !== 'private' && visibility === 'private';
+  const accessChange = base && accessChangeText(base, visibility, teamId);
+  // Team is no choice for someone who has no team to name: the server would refuse it.
+  const visibilityOptions = VISIBILITY_OPTIONS.filter(
+    (opt) => opt.value !== 'team' || teamOptions.length > 0 || base?.visibility === 'team'
+  );
 
   const clearField = (field: SettingsField) =>
     setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
@@ -235,8 +262,9 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
               </Button>
             </div>
           ) : (
-            <form onSubmit={handleSave} className="flex flex-col min-h-0 flex-1">
+            <>
               <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                <form id={formId} onSubmit={handleSave} className="space-y-4">
                 {topError && (
                   <p role="alert" className="text-xs text-destructive font-medium">
                     {topError}
@@ -324,7 +352,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                         setTeamId(teamOptions[0].value);
                       }
                     }}
-                    options={VISIBILITY_OPTIONS}
+                    options={visibilityOptions}
                     aria-label="Space visibility"
                     className="w-full"
                     renderValue={(opt) => (
@@ -335,16 +363,9 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                     )}
                   />
                   {fieldErrorText('visibility')}
-                  {leavingPrivate && (
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      Leaving Private removes every member listed below. Access then follows the
-                      new visibility, so a removed manager keeps rights only if it gives them.
-                    </p>
-                  )}
-                  {enteringPrivate && (
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      Only people with a member row below will see this Space. Everyone else
-                      loses access.
+                  {accessChange && (
+                    <p role="status" className="text-xs text-muted-foreground leading-relaxed">
+                      {accessChange}
                     </p>
                   )}
                 </div>
@@ -381,16 +402,19 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                           aria-label="Owner Team"
                           className="w-full"
                         />
-                        {fieldErrorText('team')}
                       </>
                     ) : (
                       <p className="rounded-md border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-                        No Teams available yet. Create a Team in Admin → Teams &amp; Spaces.
+                        The team of this Space is not in your list.
                       </p>
                     )}
+                    {fieldErrorText('team')}
                   </div>
                 )}
 
+                </form>
+
+                {/* Outside the form: Enter in the people filter must not save the settings. */}
                 <SpaceMembersList spaceId={space.id} />
               </div>
 
@@ -404,11 +428,17 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                 >
                   Cancel
                 </Button>
-                <Button type="submit" variant="default" size="sm" disabled={!name.trim() || pending}>
+                <Button
+                  type="submit"
+                  form={formId}
+                  variant="default"
+                  size="sm"
+                  disabled={!name.trim() || pending}
+                >
                   Save Changes
                 </Button>
               </div>
-            </form>
+            </>
           )}
         </div>
       </DialogContent>
