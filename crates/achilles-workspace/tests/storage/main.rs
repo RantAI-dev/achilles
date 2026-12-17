@@ -17,5 +17,6 @@ mod asset_guard;
 mod blob_guard;
 mod ledger;
 mod prune;
+mod reconcile;
 mod retry;
 mod support;
