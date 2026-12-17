@@ -56,19 +56,21 @@ function row(email: string): Promise<HTMLElement> {
 
 /** The group a row sits in: Wants to connect, Connected, Invited or Blocked. */
 async function groupOf(email: string): Promise<string | null> {
-  return (await row(email)).closest('[role="group"]')?.getAttribute('aria-label') ?? null;
+  const list = (await row(email)).closest('[role="list"]');
+  const heading = list?.getAttribute('aria-labelledby');
+  return heading ? (document.getElementById(heading)?.textContent ?? null) : null;
 }
 
-/** What a row offers: its round buttons, or the items of its ⋯ menu. */
+/** What a row offers: its round buttons plus the items of its ⋯ menu. */
 async function actions(email: string): Promise<string[]> {
   const r = await row(email);
-  const more = within(r).queryByRole('button', { name: /^More for / });
-  if (!more) return within(r).queryAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '').sort();
-  await userEvent.click(more);
-  const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent?.trim() ?? '').sort();
+  const buttons = within(r).queryAllByRole('button').filter((b) => !/^More for /.test(b.getAttribute('aria-label') ?? ''));
+  const named = buttons.map((b) => b.getAttribute('aria-label') ?? '');
+  await userEvent.click(within(r).getByRole('button', { name: /^More for / }));
+  const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent?.trim() ?? '');
   await userEvent.keyboard('{Escape}');
   await tick(20);
-  return items;
+  return [...named, ...items].sort();
 }
 
 async function choose(email: string, item: string) {
@@ -87,7 +89,7 @@ describe('External contacts tab', () => {
     expect(await groupOf(ACCEPTED.email)).toBe('Connected');
     expect(await groupOf(OUTGOING.email)).toBe('Invited');
     expect(await groupOf(BLOCKED.email)).toBe('Blocked');
-    expect(await actions(INCOMING.email)).toEqual(['Accept', 'Decline']);
+    expect(await actions(INCOMING.email)).toEqual(['Accept', 'Block', 'Decline']);
     expect(await actions(OUTGOING.email)).toEqual(['Cancel invite']);
     expect(await actions(ACCEPTED.email)).toEqual(['Block', 'Remove']);
     expect(await actions(BLOCKED.email)).toEqual(['Remove']);
@@ -140,5 +142,33 @@ describe('External contacts tab', () => {
     expect(calls.map((c) => c.key)).toEqual(
       expect.arrayContaining(['POST /v1/contacts/external/c-in/accept', 'POST /v1/contacts/external/c-acc/block', 'DELETE /v1/contacts/external/c-out'])
     );
+  });
+
+  it('blocks an incoming request from its ⋯ menu and keeps focus in the list', async () => {
+    const { calls } = setup((rows) => ({
+      'POST /v1/contacts/external/c-in/block': () => {
+        rows[0].status = 'blocked';
+        return Response.json(rows[0]);
+      },
+    }));
+    await choose(INCOMING.email, 'Block');
+    await tick(80);
+    expect(calls.map((c) => c.key)).toContain('POST /v1/contacts/external/c-in/block');
+    expect(await groupOf(INCOMING.email)).toBe('Blocked');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.closest('[data-bucket], [tabindex="-1"]')).not.toBeNull();
+  });
+
+  it('moves focus on after cancelling an invite', async () => {
+    setup((rows) => ({
+      'DELETE /v1/contacts/external/c-out': () => {
+        rows.splice(1, 1);
+        return new Response(null, { status: 204 });
+      },
+    }));
+    await choose(OUTGOING.email, 'Cancel invite');
+    await tick(80);
+    expect(screen.queryByRole('listitem', { name: /otto@northwind\.test/ })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

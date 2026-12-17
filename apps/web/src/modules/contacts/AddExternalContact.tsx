@@ -42,7 +42,7 @@ export const AddExternalContact: React.FC = () => {
         <Plus className="h-4 w-4" />
         Add contact
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="end" sideOffset={6} className="w-80 p-3" aria-label="Add an external contact">
+      <PopoverContent side="bottom" align="end" sideOffset={6} className="w-80 max-w-[calc(100vw-1rem)] p-3" aria-label="Add an external contact">
         <form noValidate onSubmit={(e) => void submit(e)} className="space-y-2">
           <label htmlFor={inputId} className="block text-xs font-medium text-fg-2">
             Email address
