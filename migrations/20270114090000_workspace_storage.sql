@@ -11,6 +11,7 @@
 LOCK TABLE organizations IN SHARE ROW EXCLUSIVE MODE;
 LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE;
 LOCK TABLE blobs IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE;
 
 -- One row per Drive file version. W4-2c writes version_number = 1 only; W4-2e adds more.
 CREATE TABLE workspace_file_versions (
