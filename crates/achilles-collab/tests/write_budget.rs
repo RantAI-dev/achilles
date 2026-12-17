@@ -288,3 +288,38 @@ async fn a_send_that_finishes_within_the_budget_is_followed_by_the_close() {
     let log = socket.log.lock().unwrap();
     assert!(!log.violated && !log.dropped, "{events:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_room_close_gives_the_send_its_budget_and_drops_the_transport_after_it() {
+    let h = Harness::new();
+    let (socket, _bob) = stalled_update(&h).await;
+
+    // The room closes Ada (4409) while her send is stuck; the gate stays shut past the budget.
+    h.manager.close_asset(h.asset).await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    wait_finished(&socket.task).await;
+
+    let log = socket.log.lock().unwrap();
+    assert!(
+        log.events.iter().any(|event| event == "dropped"),
+        "{:?}",
+        log.events
+    );
+    assert!(
+        !log.violated,
+        "a send started after one was dropped: {:?}",
+        log.events
+    );
+    let dropped_at = log
+        .events
+        .iter()
+        .position(|event| event == "dropped")
+        .unwrap();
+    assert!(
+        log.events[dropped_at..]
+            .iter()
+            .all(|event| !event.starts_with("start")),
+        "no send starts after the dropped one: {:?}",
+        log.events
+    );
+}

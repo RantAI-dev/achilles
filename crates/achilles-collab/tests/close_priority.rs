@@ -141,8 +141,8 @@ async fn a_revoked_member_with_queued_updates_reads_only_the_error_and_close() {
     bob_client.resume();
     assert_eq!(
         kinds_until_close(&mut bob_client).await,
-        ["Error", "Close(4403)"],
-        "the queued updates were dropped ahead of the close"
+        ["Update", "Error", "Close(4403)"],
+        "the update under way finished within its budget; the queued rest were dropped"
     );
 }
 
@@ -169,8 +169,8 @@ async fn close_asset_drops_a_stalled_members_queued_updates() {
     bob_client.resume();
     assert_eq!(
         kinds_until_close(&mut bob_client).await,
-        ["Error", "Close(4409)"],
-        "the queued updates were dropped ahead of the close"
+        ["Update", "Error", "Close(4409)"],
+        "the update under way finished within its budget; the queued rest were dropped"
     );
     ada_client.expect_close(4409).await;
 }
