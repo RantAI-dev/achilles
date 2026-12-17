@@ -42,7 +42,13 @@ impl WorkspaceService {
                 .collect::<String>(),
         };
         let dest_space = match source.space_id {
-            Some(space_id) if self.check_space(caller, space_id, "editor").await? => Some(space_id),
+            Some(space_id)
+                if self
+                    .check_space_on(&mut tx, caller, space_id, "editor")
+                    .await? =>
+            {
+                Some(space_id)
+            }
             _ => None,
         };
         let copy = create_asset(

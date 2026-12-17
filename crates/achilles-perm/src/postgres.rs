@@ -1,4 +1,4 @@
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::error::PermError;
@@ -260,6 +260,73 @@ impl PgPermissionService {
     }
 }
 
+/// The one check body, over whatever executor the caller lends: the pool for `check`, the
+/// caller's transaction connection for `check_on`. One body and one set of SQL constants, so
+/// the two can never answer differently; `check_on` only also sees the caller's own
+/// uncommitted tuples, as any read on that connection would.
+async fn run_check<'e, E>(
+    executor: E,
+    org: OrgId,
+    subject: &Subject,
+    relation: &Relation,
+    object: &ObjectRef,
+) -> Result<bool, PermError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    // The guest rules are decided by the shared policy layer, before any lookup.
+    let path = policy::read_path(subject, object.object_type());
+    if path == ReadPath::Deny {
+        return Ok(false);
+    }
+
+    let direct: bool = sqlx::query_scalar(CHECK_DIRECT_SQL)
+        .bind(org.as_uuid())
+        .bind(object.object_type().as_str())
+        .bind(object.id())
+        .bind(relation.as_str())
+        .bind(subject.kind().as_str())
+        .bind(subject.id())
+        .fetch_one(executor)
+        .await
+        .map_err(|err| PermError::Storage(err.to_string()))?;
+    if direct {
+        return Ok(true);
+    }
+
+    match path {
+        ReadPath::Deny => Ok(false),
+        ReadPath::DirectAndParent => {
+            if !policy::is_inherited(relation) {
+                return Ok(false);
+            }
+            sqlx::query_scalar(CHECK_GUEST_PARENT_SQL)
+                .bind(org.as_uuid())
+                .bind(object.object_type().as_str())
+                .bind(object.id())
+                .bind(relation.as_str())
+                .bind(subject.kind().as_str())
+                .bind(subject.id())
+                .bind(policy::MAX_DEPTH_I32)
+                .fetch_one(executor)
+                .await
+                .map_err(|err| PermError::Storage(err.to_string()))
+        }
+        ReadPath::Recursive => sqlx::query_scalar(CHECK_RECURSIVE_SQL)
+            .bind(org.as_uuid())
+            .bind(object.object_type().as_str())
+            .bind(object.id())
+            .bind(relation.as_str())
+            .bind(subject.kind().as_str())
+            .bind(subject.id())
+            .bind(policy::INHERITED_RELATIONS)
+            .bind(policy::MAX_DEPTH_I32)
+            .fetch_one(executor)
+            .await
+            .map_err(|err| PermError::Storage(err.to_string())),
+    }
+}
+
 impl PermissionService for PgPermissionService {
     fn check<'a>(
         &'a self,
@@ -268,59 +335,18 @@ impl PermissionService for PgPermissionService {
         relation: &'a Relation,
         object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, PermError>> {
-        Box::pin(async move {
-            // The guest rules are decided by the shared policy layer, before any lookup.
-            let path = policy::read_path(subject, object.object_type());
-            if path == ReadPath::Deny {
-                return Ok(false);
-            }
+        Box::pin(async move { run_check(&self.pool, org, subject, relation, object).await })
+    }
 
-            let direct: bool = sqlx::query_scalar(CHECK_DIRECT_SQL)
-                .bind(org.as_uuid())
-                .bind(object.object_type().as_str())
-                .bind(object.id())
-                .bind(relation.as_str())
-                .bind(subject.kind().as_str())
-                .bind(subject.id())
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
-            if direct {
-                return Ok(true);
-            }
-
-            match path {
-                ReadPath::Deny => Ok(false),
-                ReadPath::DirectAndParent => {
-                    if !policy::is_inherited(relation) {
-                        return Ok(false);
-                    }
-                    sqlx::query_scalar(CHECK_GUEST_PARENT_SQL)
-                        .bind(org.as_uuid())
-                        .bind(object.object_type().as_str())
-                        .bind(object.id())
-                        .bind(relation.as_str())
-                        .bind(subject.kind().as_str())
-                        .bind(subject.id())
-                        .bind(policy::MAX_DEPTH_I32)
-                        .fetch_one(&self.pool)
-                        .await
-                        .map_err(|err| PermError::Storage(err.to_string()))
-                }
-                ReadPath::Recursive => sqlx::query_scalar(CHECK_RECURSIVE_SQL)
-                    .bind(org.as_uuid())
-                    .bind(object.object_type().as_str())
-                    .bind(object.id())
-                    .bind(relation.as_str())
-                    .bind(subject.kind().as_str())
-                    .bind(subject.id())
-                    .bind(policy::INHERITED_RELATIONS)
-                    .bind(policy::MAX_DEPTH_I32)
-                    .fetch_one(&self.pool)
-                    .await
-                    .map_err(|err| PermError::Storage(err.to_string())),
-            }
-        })
+    fn check_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, PermError>> {
+        Box::pin(async move { run_check(conn, org, subject, relation, object).await })
     }
 
     fn list_objects<'a>(

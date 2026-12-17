@@ -37,10 +37,12 @@ pub async fn create_asset(
             return Err(WorkspaceError::NotFound);
         }
         let space = ObjectRef::new(ObjectType::new("space")?, space_id)?;
+        // Asked on this transaction's connection: the caller already holds one pool
+        // connection, and the permission service must not wait for a second one here.
         let viewer = Relation::new("viewer")?;
         if !ctx
             .perm
-            .check(caller.org()?, &caller.subject()?, &viewer, &space)
+            .check_on(conn, caller.org()?, &caller.subject()?, &viewer, &space)
             .await?
         {
             return Err(WorkspaceError::NotFound);
@@ -48,7 +50,7 @@ pub async fn create_asset(
         let editor = Relation::new("editor")?;
         if !ctx
             .perm
-            .check(caller.org()?, &caller.subject()?, &editor, &space)
+            .check_on(conn, caller.org()?, &caller.subject()?, &editor, &space)
             .await?
         {
             return Err(WorkspaceError::PermissionDenied);
