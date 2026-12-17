@@ -1,0 +1,277 @@
+import type { components } from '../../api/schema.gen';
+import { randomUuid } from '../../lib/randomUuid';
+import {
+  charLength,
+  collectUnknownFields,
+  errorResponse,
+  fieldError,
+  type FieldError,
+  hasControlChars,
+  jsonResponse,
+  parseRawQuery,
+  parseUuid,
+  readJsonObject,
+  trimWhitespace,
+} from '../http';
+import {
+  assetAccess,
+  assetRelation,
+  canViewAsset,
+  canViewSpace,
+  spaceOf,
+  spaceRelation,
+  toAssetResponse,
+} from '../workspaceAccess';
+import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
+import { starKey, type AssetRecord } from '../workspaceStore';
+import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { orgSpace, viewedSpace } from './workspaceSpaces';
+
+type AssetResponse = components['schemas']['AssetResponse'];
+
+const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space'];
+const KINDS = ['file', 'doc', 'sheet', 'slide', 'form', 'base'];
+const CREATE_KINDS = ['doc', 'sheet', 'slide', 'form', 'base'];
+const SORT_KEYS = ['updatedAt', 'title', 'owner', 'kind', 'space'];
+const DEFAULT_SORT = '-updatedAt';
+const CREATE_KEYS = new Set(['kind', 'spaceId', 'title']);
+const RENAME_KEYS = new Set(['title']);
+const DUPLICATE_KEYS = new Set(['title']);
+const MOVE_KEYS = new Set(['spaceId']);
+
+function invalid(requestId: string, errors: FieldError[]): Response {
+  return errorResponse('invalid_request', requestId, { errors });
+}
+
+function trashed(requestId: string): Response {
+  return errorResponse('asset_trashed', requestId);
+}
+
+/** A title is 1 to 255 characters after trimming, with no control characters. */
+function titleError(raw: string): FieldError | null {
+  const title = trimWhitespace(raw);
+  return charLength(title) < 1 || charLength(title) > 255 || hasControlChars(title)
+    ? fieldError('/title', 'invalid', 'Use 1 to 255 characters, with no control characters.')
+    : null;
+}
+
+/** The asset the path names, when the caller can view it (trashed or not). */
+function viewedAsset(ctx: RequestContext, caller: CallerContext, assetId: string): AssetRecord | undefined {
+  const asset = ctx.store.workspace.assets.get(assetId);
+  return asset && asset.orgId === caller.orgId && canViewAsset(ctx.store, asset, caller) ? asset : undefined;
+}
+
+function sortKeys(ctx: RequestContext, sort: string, asset: AssetRecord, caller: CallerContext): string[] {
+  const base = sort.replace(/^-/, '');
+  if (base === 'updatedAt') return [asset.updatedAt];
+  if (base === 'title') return [asset.title];
+  if (base === 'owner') return [ctx.store.users.get(asset.ownerId)?.displayName ?? ''];
+  if (base === 'kind') return [asset.kind, asset.title];
+  const space = spaceOf(ctx.store, caller.orgId, asset.spaceId);
+  return [space && canViewSpace(ctx.store, space.id, caller) ? space.name : ''];
+}
+
+export function handleListAssets(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const query = parseRawQuery(ctx.rawQuery);
+  const get = (key: string) => query.values.get(key);
+  const errors: FieldError[] = [];
+
+  const view = get('view');
+  if (view === undefined || !VIEWS.includes(view)) errors.push(fieldError('/view', 'invalid', 'Use my_drive, shared_with_me, starred or space.'));
+  const spaceId = get('spaceId');
+  if (spaceId !== undefined && parseUuid(spaceId) === null) errors.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID.'));
+  const q = get('q');
+  if (q !== undefined && (charLength(q) > 200 || hasControlChars(q))) {
+    errors.push(fieldError('/q', 'invalid', 'Use at most 200 characters, with no control characters.'));
+  }
+  const kind = get('kind');
+  const kinds = kind === undefined ? null : kind.split(',');
+  if (kinds !== null && kinds.some((k) => !KINDS.includes(k))) errors.push(fieldError('/kind', 'invalid', 'Use listed kinds only.'));
+  const ownerId = get('ownerId');
+  if (ownerId !== undefined && parseUuid(ownerId) === null) errors.push(fieldError('/ownerId', 'invalid', 'Use a valid UUID.'));
+  const sort = get('sort') ?? DEFAULT_SORT;
+  if (!SORT_KEYS.includes(sort.replace(/^-/, ''))) errors.push(fieldError('/sort', 'invalid', 'Use updatedAt, title, owner, kind or space, optionally with a leading -.'));
+  const limit = parseWorkspaceLimit(get('limit'));
+  if (!limit.ok) errors.push(limit.error);
+
+  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kind ?? null, ownerId: ownerId ?? null, sort });
+  let after = null;
+  if (query.values.has('cursor')) {
+    after = decodeWorkspaceCursor(get('cursor') ?? '', scope);
+    if (after === null) errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+  }
+  if (errors.length > 0 || !limit.ok || view === undefined) return invalid(ctx.requestId, errors);
+
+  // The Space pointer is judged before the view's rules: a My Drive list never names one.
+  if (view === 'my_drive' && spaceId !== undefined) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'My Drive has no Space.')]);
+  if (view === 'space' && spaceId === undefined) return invalid(ctx.requestId, [fieldError('/spaceId', 'required', 'A Space view names a spaceId.')]);
+  if (spaceId !== undefined && !viewedSpace(ctx, caller, spaceId)) return errorResponse('not_found', ctx.requestId);
+
+  const rows: KeyedRow<AssetResponse>[] = [];
+  for (const asset of ctx.store.workspace.assets.values()) {
+    if (asset.orgId !== caller.orgId || asset.trashedAt !== null) continue;
+    if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
+    if (view === 'space' && asset.spaceId !== spaceId) continue;
+    if (view === 'starred' && !ctx.store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id))) continue;
+    if (view === 'shared_with_me') continue;
+    if (view !== 'my_drive' && !canViewAsset(ctx.store, asset, caller)) continue;
+    if (view === 'starred' && spaceId !== undefined && asset.spaceId !== spaceId) continue;
+    if (q !== undefined && !asset.title.toLowerCase().includes(q.toLowerCase())) continue;
+    if (kinds !== null && !kinds.includes(asset.kind)) continue;
+    if (ownerId !== undefined && asset.ownerId !== ownerId) continue;
+    rows.push({ id: asset.id, k: sortKeys(ctx, sort, asset, caller), item: toAssetResponse(ctx.store, asset, caller) });
+  }
+  const page = keysetPage(rows, sort.startsWith('-'), after, limit.limit);
+  const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
+  return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
+}
+
+export async function handleCreateAsset(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const errors = collectUnknownFields(obj, CREATE_KEYS);
+  if (obj.kind === undefined || obj.kind === null || typeof obj.kind !== 'string' || !CREATE_KINDS.includes(obj.kind)) {
+    errors.push(fieldError('/kind', 'invalid', 'Use doc, sheet, slide, form or base.'));
+  }
+  if (obj.spaceId !== undefined && obj.spaceId !== null && (typeof obj.spaceId !== 'string' || parseUuid(obj.spaceId) === null)) {
+    errors.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID.'));
+  }
+  const title = typeof obj.title === 'string' ? obj.title : '';
+  const titleProblem = obj.title === undefined || obj.title === null ? fieldError('/title', 'required', 'title is required.') : titleError(title);
+  if (titleProblem) errors.push(titleProblem);
+  if (errors.length > 0) return invalid(ctx.requestId, errors);
+
+  const caller = auth.caller;
+  const spaceId = typeof obj.spaceId === 'string' ? obj.spaceId : null;
+  if (spaceId !== null) {
+    const seen = viewedSpace(ctx, caller, spaceId);
+    if (!seen) return errorResponse('not_found', ctx.requestId);
+    if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
+  }
+  const now = ctx.store.nowIso();
+  const asset: AssetRecord = {
+    id: randomUuid(),
+    orgId: caller.orgId,
+    kind: obj.kind as string,
+    title: trimWhitespace(title),
+    ownerId: caller.userId,
+    spaceId,
+    trashedAt: null,
+    purgeAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  ctx.store.workspace.assets.set(asset.id, asset);
+  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller), 201, ctx.requestId);
+}
+
+export function handleGetAsset(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const asset = viewedAsset(ctx, auth.caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  return jsonResponse(toAssetResponse(ctx.store, asset, auth.caller), 200, ctx.requestId);
+}
+
+/** The JSON object of a write whose fields are all optional strings: a null field is a 400 that names it. */
+function patchFieldErrors(obj: Record<string, unknown>, allowed: Set<string>, field: string): FieldError[] {
+  const errors = collectUnknownFields(obj, allowed);
+  if (field in obj && obj[field] === null) errors.push(fieldError(`/${field}`, 'invalid', 'This field must not be null.'));
+  else if (field in obj && typeof obj[field] !== 'string') errors.push(fieldError(`/${field}`, 'invalid_type', `${field} must be a string.`));
+  return errors;
+}
+
+export async function handleRenameAsset(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const shape = patchFieldErrors(obj, RENAME_KEYS, 'title');
+  if (shape.length > 0) return invalid(ctx.requestId, shape);
+
+  const caller = auth.caller;
+  const asset = viewedAsset(ctx, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (!assetAccess(ctx.store, asset, caller).canRename) return errorResponse('permission_denied', ctx.requestId);
+  const title = typeof obj.title === 'string' ? obj.title : '';
+  const problem = titleError(title);
+  if (problem) return invalid(ctx.requestId, [problem]);
+  if (asset.trashedAt !== null) return trashed(ctx.requestId);
+
+  asset.title = trimWhitespace(title);
+  asset.updatedAt = ctx.store.nowIso();
+  ctx.store.audit(caller.orgId, 'workspace.asset_renamed', 'asset', asset.id);
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
+}
+
+export async function handleDuplicateAsset(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const shape = patchFieldErrors(obj, DUPLICATE_KEYS, 'title');
+  if (shape.length > 0) return invalid(ctx.requestId, shape);
+
+  const caller = auth.caller;
+  const asset = viewedAsset(ctx, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (asset.trashedAt !== null) return trashed(ctx.requestId);
+  if (!assetAccess(ctx.store, asset, caller).canDuplicate) return errorResponse('permission_denied', ctx.requestId);
+  // No copy hook exists for any kind yet, so the server answers every duplicate with a conflict.
+  return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
+}
+
+export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const shape = collectUnknownFields(obj, MOVE_KEYS);
+  if (!('spaceId' in obj) || obj.spaceId === undefined) {
+    shape.push(fieldError('/spaceId', 'required', 'spaceId is required; use null for My Drive.'));
+  } else if (obj.spaceId !== null && (typeof obj.spaceId !== 'string' || parseUuid(obj.spaceId) === null)) {
+    shape.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID or null.'));
+  }
+  if (shape.length > 0) return invalid(ctx.requestId, shape);
+
+  const caller = auth.caller;
+  const asset = viewedAsset(ctx, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (asset.trashedAt !== null) return trashed(ctx.requestId);
+
+  // The source: a guest's asset and a My Drive asset move by their owner; a Space asset needs editor there.
+  const rel = assetRelation(ctx.store, asset, caller);
+  const fromOk = caller.role === 'guest' || asset.spaceId === null ? rel.owner : rel.spaceRel?.editor === true;
+  if (!fromOk) return errorResponse('permission_denied', ctx.requestId);
+
+  const toSpaceId = obj.spaceId as string | null;
+  if (toSpaceId === asset.spaceId) return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
+
+  if (toSpaceId === null) {
+    if (!rel.owner) return errorResponse('permission_denied', ctx.requestId);
+  } else {
+    const destination = orgSpace(ctx, caller, toSpaceId);
+    if (!destination || !spaceRelation(ctx.store, destination, caller).viewer) return errorResponse('not_found', ctx.requestId);
+    if (!spaceRelation(ctx.store, destination, caller).editor) return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const fromSpaceId = asset.spaceId;
+  asset.spaceId = toSpaceId;
+  asset.updatedAt = ctx.store.nowIso();
+  ctx.store.audit(caller.orgId, 'workspace.asset_moved', 'asset', asset.id, { fromSpaceId, toSpaceId });
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
+}
