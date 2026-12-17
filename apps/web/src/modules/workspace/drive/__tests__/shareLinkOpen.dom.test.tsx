@@ -26,6 +26,7 @@ import {
 import {
   LINK_DOC,
   NOT_AVAILABLE,
+  UNKNOWN_LINK,
   cacheText,
   createLinkedDoc,
   fakeWsTransport,
@@ -187,7 +188,7 @@ describe('opening a share link', () => {
     cleanup();
 
     mountShareLink(JORDAN_ID, 'no-such-link', []);
-    expect(await screen.findByText('Not found.')).toBeTruthy();
+    expect(await screen.findByText(UNKNOWN_LINK)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Go to Workspace' })).toBeTruthy();
   });
 
@@ -235,7 +236,7 @@ describe('opening a share link', () => {
   it('6/8: a guest is refused a members link and opens a members-and-guests link read-only', async () => {
     const members = await createLinkedDoc('viewer', 'members');
     mountShareLink(TAYLOR_ID, members.token, []);
-    expect(await screen.findByText('Not found.')).toBeTruthy();
+    expect(await screen.findByText(UNKNOWN_LINK)).toBeTruthy();
     cleanup();
 
     const guests = await createLinkedDoc('viewer', 'members_and_guests');
