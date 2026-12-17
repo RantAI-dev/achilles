@@ -276,6 +276,7 @@ describe('access: the strongest of owner, Space and grants wins (asset_view)', (
       role: 'editor',
       grantedBy: ALEX,
       createdAt: store.nowIso(),
+      seq: store.nextSeq(),
     });
     expect((await call(fetch, maya, 'GET', `/v1/workspace/assets/${doc}`)).status).toBe(404);
     expect(await listIds(fetch, maya, 'view=shared_with_me')).not.toContain(doc);
