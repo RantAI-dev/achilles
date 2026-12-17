@@ -260,11 +260,11 @@ pub(super) async fn subtract_reserved(
 ) -> Result<(), StorageHookError> {
     let before: Option<i64> = sqlx::query_scalar(
         "UPDATE workspace_org_storage s \
-         SET reserved_bytes = GREATEST(old.before - $2, 0), updated_at = now() \
+         SET reserved_bytes = GREATEST(prior.before - $2, 0), updated_at = now() \
          FROM (SELECT org_id, reserved_bytes AS before FROM workspace_org_storage \
-               WHERE org_id = $1) old \
-         WHERE s.org_id = old.org_id \
-         RETURNING old.before",
+               WHERE org_id = $1) prior \
+         WHERE s.org_id = prior.org_id \
+         RETURNING prior.before",
     )
     .bind(org_id)
     .bind(size)
