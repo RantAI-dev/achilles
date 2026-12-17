@@ -9,6 +9,7 @@ use achilles_core::workspace_hooks::{AssetPurgeHook, StorageHookError, StorageQu
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::error::CrdtError;
 use crate::lock_order::lock_organization;
 
 const HOOK: &str = "crdt";
@@ -124,5 +125,53 @@ pub(crate) fn hook_failure(err: sqlx::Error) -> StorageHookError {
         hook: HOOK,
         message: err.to_string(),
         is_retryable,
+    }
+}
+
+/// Maps a CRDT error of a hook step to the hook's error. A database error keeps its retry class
+/// (see `hook_failure`). Any other error is final, because a retry fails the same way.
+pub(crate) fn hook_error(err: CrdtError) -> StorageHookError {
+    match err {
+        CrdtError::Db(err) => hook_failure(err),
+        CrdtError::Hook(err) => err,
+        other => StorageHookError {
+            hook: HOOK,
+            message: other.to_string(),
+            is_retryable: false,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crdt_error_is_final_and_names_the_hook() {
+        assert_eq!(
+            hook_error(CrdtError::SnapshotUnavailable),
+            StorageHookError {
+                hook: "crdt",
+                message: "snapshot payload is not available".to_owned(),
+                is_retryable: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_hook_error_passes_through_unchanged() {
+        let inner = StorageHookError {
+            hook: "blobs",
+            message: "reclaim refused".to_owned(),
+            is_retryable: true,
+        };
+        assert_eq!(hook_error(CrdtError::Hook(inner.clone())), inner);
+    }
+
+    #[test]
+    fn a_database_error_without_a_sql_state_is_final() {
+        let err = hook_error(CrdtError::Db(sqlx::Error::PoolTimedOut));
+        assert_eq!(err.hook, "crdt");
+        assert!(!err.is_retryable);
     }
 }
