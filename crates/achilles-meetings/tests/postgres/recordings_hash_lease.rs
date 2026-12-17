@@ -831,7 +831,10 @@ async fn egress_blob_registers_only_for_a_processing_row() {
         set_status_keeping_lease(&db.pool, fix.org_id, rec_id, other).await;
 
         gate.release.notify_one();
-        assert_eq!(worker.await.unwrap(), HashOutcome::LeaseLost, "{other:?}");
+        let outcome = tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("timed out waiting for the hash worker to finish after the gate released");
+        assert_eq!(outcome.unwrap(), HashOutcome::LeaseLost, "{other:?}");
         assert!(
             store.insert_calls().is_empty(),
             "a blob registration was attempted for a {other:?} row"
@@ -848,6 +851,69 @@ async fn egress_blob_registers_only_for_a_processing_row() {
             other,
             "{other:?}"
         );
+
+        db.finish().await;
+    }
+}
+
+/// `hash_once` claims nothing when the only due row is not `processing`: a `failed` or `ready`
+/// row whose `processing_next_at` is due stays untouched, and the store is never called.
+#[tokio::test]
+async fn hash_once_does_not_claim_a_due_row_that_is_not_processing() {
+    for status in [RecordingStatus::Failed, RecordingStatus::Ready] {
+        let db = TestDb::new().await;
+        let fix = setup_live_meeting(&db.pool, false).await;
+        let rec_id = create_recording_in_status(
+            &db.pool,
+            fix.org_id,
+            fix.meeting_id,
+            fix.session_number,
+            &fix.room_name,
+            Some(fix.host_id),
+            status,
+        )
+        .await;
+        // Due, but not `processing`: the claim must skip it anyway.
+        sqlx::query(
+            "UPDATE meeting_recordings SET processing_next_at = now() - interval '1 minute' \
+             WHERE id = $1",
+        )
+        .bind(rec_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+        let store = FakeRecordingBlobStore::new();
+        let deps = make_deps(db.pool.clone(), store.clone());
+        assert_eq!(
+            hash_once(&deps).await.unwrap(),
+            HashOutcome::Idle,
+            "{status:?}"
+        );
+        assert!(
+            store.verify_calls().is_empty(),
+            "the store was read for a {status:?} row"
+        );
+        assert!(
+            store.insert_calls().is_empty(),
+            "a blob was registered for a {status:?} row"
+        );
+        let row = sqlx::query(
+            "SELECT status, processing_attempts, processing_lease_until IS NULL AS lease_unset \
+             FROM meeting_recordings WHERE id = $1",
+        )
+        .bind(rec_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        let status_raw: String = row.try_get("status").unwrap();
+        assert_eq!(status_raw, status.as_str(), "{status:?}");
+        assert_eq!(
+            row.try_get::<i32, _>("processing_attempts").unwrap(),
+            0,
+            "{status:?}"
+        );
+        assert!(row.try_get::<bool, _>("lease_unset").unwrap(), "{status:?}");
 
         db.finish().await;
     }
