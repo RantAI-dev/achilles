@@ -110,15 +110,20 @@ export function seed(databaseUrl: string, env = "development"): Run {
   return run(["seed-dev", FIXTURES], databaseUrl, { ACHILLES_ENV: env });
 }
 
-// One pool per URL for the life of the test process. A new client per call opened a socket for every
-// query, and snapshot() queries once per table: one seed-dev calendar run made about 15,000 connections
-// to PostgreSQL, which left that many TIME_WAIT sockets on the port.
+// One pool per URL, so repeated queries reuse one connection. A new client per call opened a socket for
+// every query, and snapshot() queries once per table: one seed-dev calendar run made about 15,000
+// connections to PostgreSQL, which left that many TIME_WAIT sockets on the port.
+// A Bun SQL pool opens up to ten connections per URL by default and keeps them until it closes. Each
+// fresh database a test touched therefore held ten of PostgreSQL's 100 slots, and CI could not start
+// the server's migrate ("too many clients already"). max 1 keeps one connection per database, and the
+// idle timeout (seconds) returns it once that database is no longer used.
+const POOL_IDLE_SECONDS = 2;
 const pools = new Map<string, SQL>();
 
 function pool(databaseUrl: string): SQL {
   let db = pools.get(databaseUrl);
   if (!db) {
-    db = new SQL(databaseUrl);
+    db = new SQL(databaseUrl, { max: 1, idleTimeout: POOL_IDLE_SECONDS });
     pools.set(databaseUrl, db);
   }
   return db;
