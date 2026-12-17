@@ -31,7 +31,7 @@ export type FeatureKey =
   // (W3-4w), on the same door as `calendar`.
   | 'calendar.rsvp'
   | 'calendar.notifications'
-  // Spaces, settings and asset routes (W4-2w); no view mounts on it yet, so no module key is listed.
+  // The Workspace module: Drive, Spaces, settings, sharing and share links (W4-2w).
   | 'workspace'
   // One file kind's editor (W4-2w). Not in MIGRATED_MODULES and not a server capability yet, so the
   // demo door and a hybrid door show them, and a server door without hybrid hides them.
