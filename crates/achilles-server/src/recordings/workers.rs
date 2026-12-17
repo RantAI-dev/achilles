@@ -1,4 +1,5 @@
-//! Spawning and joining background workers for meeting recordings.
+//! Spawning and joining background workers for meeting recordings, and the Workspace storage
+//! reconcile that runs beside them.
 
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use achilles_meetings::{
     EgressPlane, RecordingHashDeps, RecordingReconcileDeps, RecordingWakes,
     run_recording_hash_worker, run_recording_reconcile,
 };
+use achilles_workspace::storage::{STORAGE_RECONCILE_INTERVAL, run_storage_reconcile_loop};
 use sqlx::PgPool;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -22,6 +24,7 @@ pub(crate) struct RecordingWorkers {
     hash_worker: Option<JoinHandle<()>>,
     egress_gc: Option<JoinHandle<()>>,
     export_gc: Option<JoinHandle<()>>,
+    storage_reconcile: JoinHandle<()>,
 }
 
 impl RecordingWorkers {
@@ -29,6 +32,7 @@ impl RecordingWorkers {
     /// - `run_recording_reconcile` whenever a media/egress plane is configured (even with the flag off);
     /// - `run_recording_hash_worker`, `run_egress_gc_loop` and `run_export_gc_loop` whenever
     ///   S3 is configured.
+    /// - `run_storage_reconcile_loop` always: the Workspace storage ledger needs no object storage.
     pub(crate) fn spawn(
         pool: &PgPool,
         egress: Option<Arc<dyn EgressPlane>>,
@@ -80,11 +84,18 @@ impl RecordingWorkers {
             ))
         });
 
+        let storage_reconcile = tokio::spawn(run_storage_reconcile_loop(
+            pool.clone(),
+            STORAGE_RECONCILE_INTERVAL,
+            shutdown_tx.subscribe(),
+        ));
+
         Self {
             reconcile,
             hash_worker,
             egress_gc,
             export_gc,
+            storage_reconcile,
         }
     }
 
@@ -95,6 +106,7 @@ impl RecordingWorkers {
             join_opt("recording hash worker", self.hash_worker),
             join_opt("egress gc", self.egress_gc),
             join_opt("export gc", self.export_gc),
+            join_opt("storage reconcile", Some(self.storage_reconcile)),
         );
     }
 }
