@@ -35,5 +35,10 @@ required-features = ["pg-tests"]
 name = "list_objects_shallow"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "check_on_pg"
+path = "tests/check_on_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

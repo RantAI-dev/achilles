@@ -772,3 +772,191 @@ async fn duplicate_of_a_pinned_version_is_not_pinned() {
     pool.close().await;
     db.finish().await;
 }
+
+/// An org owner with the org tuples `org_role_tuples` gives them, as the invite path writes.
+async fn owner(pool: &PgPool, org: Uuid) -> Uuid {
+    let user = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO users (id, display_name, password_hash, status) \
+         VALUES ($1, 'Files Owner', 'test-hash', 'active')",
+    )
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, 'owner')")
+        .bind(Uuid::now_v7())
+        .bind(org)
+        .bind(user)
+        .execute(pool)
+        .await
+        .unwrap();
+    let tuples = achilles_auth::org_tuples::org_role_tuples(org, user, OrgRole::Owner).unwrap();
+    let ctx = achilles_audit::AuditContext {
+        actor: achilles_audit::Actor::system(),
+        request_id: None,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    achilles_perm::PgTupleWriter::write(
+        &mut tx,
+        achilles_perm::OrgId::new(org).unwrap(),
+        &ctx,
+        &tuples,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    user
+}
+
+fn owner_caller(user: Uuid, org: Uuid) -> WorkspaceCaller {
+    WorkspaceCaller {
+        user_id: user,
+        org_id: org,
+        role: OrgRole::Owner,
+        request_id: None,
+    }
+}
+
+async fn shared_space(svc: &WorkspaceService, who: &WorkspaceCaller) -> Uuid {
+    svc.create_space(
+        who,
+        achilles_workspace::spaces::CreateSpace {
+            name: "Shared".to_owned(),
+            description: None,
+            visibility: achilles_workspace::spaces::SpaceVisibility::Company,
+            default_access: Some(achilles_workspace::spaces::DefaultAccess::Edit),
+            team_id: None,
+            icon: None,
+            manager_ids: Vec::new(),
+            member_ids: Vec::new(),
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+#[tokio::test]
+async fn twenty_concurrent_attaches_into_one_space_pool10() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = owner(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = owner_caller(user, org);
+    let space_id = shared_space(&svc, &who).await;
+
+    let mut blobs = Vec::new();
+    for i in 0..20_i64 {
+        let blob = ready_blob(&pool, org, user, 100 + i, "text/plain", None).await;
+        reservation(&pool, org, blob, 100 + i, 3600.0).await;
+        blobs.push(blob);
+    }
+    let mut handles = Vec::new();
+    for blob in blobs {
+        let svc = svc.clone();
+        let who = who.clone();
+        handles.push(tokio::spawn(async move {
+            svc.attach_file(&who, blob, None, Some(space_id)).await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent space attach");
+    }
+    let in_space: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_assets WHERE org_id = $1 AND space_id = $2 AND kind = 'file'",
+    )
+    .bind(org)
+    .bind(space_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(in_space, 20);
+    let outcome = reconcile_org(&pool, org).await.unwrap();
+    assert!(
+        !outcome.has_drift(),
+        "drift after space attaches: {outcome:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn twenty_concurrent_new_docs_in_one_space_pool10() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = owner(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = owner_caller(user, org);
+    let space_id = shared_space(&svc, &who).await;
+
+    let mut handles = Vec::new();
+    for i in 0..20 {
+        let svc = svc.clone();
+        let who = who.clone();
+        handles.push(tokio::spawn(async move {
+            svc.create_asset(
+                &who,
+                CreateAssetInput {
+                    kind: achilles_core::asset_kind::AssetKind::Doc,
+                    title: format!("Doc {i}"),
+                    space_id: Some(space_id),
+                },
+            )
+            .await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent doc create");
+    }
+    let in_space: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_assets WHERE org_id = $1 AND space_id = $2 AND kind = 'doc'",
+    )
+    .bind(org)
+    .bind(space_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(in_space, 20);
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn twenty_concurrent_duplicates_of_one_space_file_pool10() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = owner(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = owner_caller(user, org);
+    let space_id = shared_space(&svc, &who).await;
+    let blob = ready_blob(&pool, org, user, 100, "text/plain", None).await;
+    reservation(&pool, org, blob, 100, 3600.0).await;
+    let source = svc
+        .attach_file(&who, blob, None, Some(space_id))
+        .await
+        .unwrap();
+
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let svc = svc.clone();
+        let who = who.clone();
+        handles.push(tokio::spawn(async move {
+            svc.duplicate_asset(&who, source.id, None).await
+        }));
+    }
+    for handle in handles {
+        join(handle).await.expect("concurrent space duplicate");
+    }
+    assert_eq!(refs(&pool, org, blob).await, Some((100, 21, 0)));
+    let outcome = reconcile_org(&pool, org).await.unwrap();
+    assert!(
+        !outcome.has_drift(),
+        "drift after space duplicates: {outcome:?}"
+    );
+    pool.close().await;
+    db.finish().await;
+}

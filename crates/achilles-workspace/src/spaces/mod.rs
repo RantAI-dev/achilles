@@ -595,6 +595,25 @@ impl WorkspaceService {
             .await?)
     }
 
+    /// Whether `caller` holds `relation` on one Space, asked on the caller's own transaction
+    /// connection: choose this inside a transaction that already holds a pool connection, so
+    /// the check never waits for a second one. Committed tuples and the caller's own
+    /// uncommitted writes alike are visible, exactly as a read on that connection sees them.
+    pub(crate) async fn check_space_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        space_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object = self.space_object(space_id)?;
+        Ok(self
+            .perm
+            .check_on(conn, caller.org()?, &caller.subject()?, &relation, &object)
+            .await?)
+    }
+
     /// Whether `caller` is the lead (or a member) of `team_id`, through committed tuples.
     pub(crate) async fn check_team(
         &self,

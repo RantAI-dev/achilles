@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::PermError;
@@ -21,6 +22,22 @@ pub trait PermissionService: Send + Sync {
         relation: &'a Relation,
         object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, PermError>>;
+
+    /// Like [`PermissionService::check`], but reading through `conn` instead of the service's
+    /// own pool: a caller already holding a transaction connection asks on that connection, so
+    /// it never waits for a second pool connection while holding the first. The default calls
+    /// `check`, which is right where there is no pool to spare (the in-memory service); the
+    /// PostgreSQL service overrides it and shares one body with `check`, on the same SQL.
+    fn check_on<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, PermError>> {
+        self.check(org, subject, relation, object)
+    }
 
     /// The ids of every `object_type` object on which `check` is true, sorted ascending, without
     /// duplicates.
