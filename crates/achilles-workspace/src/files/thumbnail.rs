@@ -183,7 +183,18 @@ impl WorkspaceService {
         let ready = lock_ready_blob(&mut tx, caller.org_id, thumbnail_blob_id)
             .await
             .map_err(from_blob_error)?;
-        if consumed.is_none() {
+        let previous: Option<Uuid> = sqlx::query_scalar(
+            "SELECT thumbnail_blob_id FROM workspace_file_versions \
+             WHERE org_id = $1 AND asset_id = $2 AND id = $3",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .bind(expected_version_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+        // The thumbnail that is already set is already counted.
+        if consumed.is_none() && previous != Some(thumbnail_blob_id) {
             let used = used_bytes(
                 &mut tx,
                 caller.org_id,
@@ -196,17 +207,6 @@ impl WorkspaceService {
                 return Err(storage_limit_reached());
             }
         }
-
-        let previous: Option<Uuid> = sqlx::query_scalar(
-            "SELECT thumbnail_blob_id FROM workspace_file_versions \
-             WHERE org_id = $1 AND asset_id = $2 AND id = $3",
-        )
-        .bind(caller.org_id)
-        .bind(asset_id)
-        .bind(expected_version_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten();
         let previous_size = match previous {
             Some(previous_id) => {
                 sqlx::query_scalar("SELECT size FROM blobs WHERE org_id = $1 AND id = $2")
