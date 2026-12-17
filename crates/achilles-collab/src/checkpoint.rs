@@ -58,7 +58,6 @@ impl Checkpoints {
         pending.push(handle);
     }
 
-    /// Waits for the checkpoints spawned so far, for at most `wait`.
     /// Waits for the checkpoints spawned so far, at most until `deadline`. Handles taken here
     /// are awaited here; a checkpoint spawned after the take is the caller's next drain.
     pub(crate) async fn drain_until(&self, deadline: tokio::time::Instant) {
