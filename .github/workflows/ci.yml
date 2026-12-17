@@ -1,6 +1,8 @@
 name: ci
 
-# The one required gate check, ci-required. The lane (who must approve) is its own workflow,
+# The one required gate check, ci-required, is the last job: it passes only when the plan succeeded
+# and every job the plan selected succeeded (scripts/ci-verdict.sh). Each part of scripts/check.sh runs
+# in its own job, so the parts run side by side. The lane (who must approve) is its own workflow,
 # lane.yml, so adding or removing a label never restarts this one.
 on:
   pull_request:
@@ -20,17 +22,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One job, so a run waits in the shared runner queue once. Branch protection requires this check
-  # and lane. A part that was not selected does not run; any selected part that fails fails it.
-  ci-required:
+  # The guards and the plan. When this job fails, no part runs and ci-required fails.
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      TEST_DATABASE_URL: postgres://achilles:achilles@127.0.0.1:5432/achilles_test
-      TEST_S3_ENDPOINT: http://127.0.0.1:8333
-      TEST_S3_BUCKET: achilles-test
-      TEST_S3_ACCESS_KEY_ID: contract-test
-      TEST_S3_SECRET_ACCESS_KEY: contract-test-secret
+    timeout-minutes: 10
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+      mode: ${{ steps.plan.outputs.mode }}
+      base: ${{ steps.plan.outputs.base }}
+      web: ${{ steps.plan.outputs.web }}
+      rust: ${{ steps.plan.outputs.rust }}
+      contract: ${{ steps.plan.outputs.contract }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      wasm: ${{ steps.plan.outputs.wasm }}
+      repo: ${{ steps.plan.outputs.repo }}
     steps:
       # A manual run on another branch would turn this check green on that branch's head without the
       # pull request guards below or the lane.
@@ -103,15 +108,113 @@ jobs:
             echo "web=$(has web)"
             echo "rust=$(has rust)"
             echo "contract=$(has contract)"
+            echo "deploy=$(has deploy)"
             echo "wasm=$(has wasm)"
-            # The repo checks always run the scripts tests, whose fake servers need bun.
-            echo "scripts=$(has repo)"
+            echo "repo=$(has repo)"
           } >> "$GITHUB_OUTPUT"
+
+  # Each part runs in its own job, with only the setup it needs, and calls scripts/check.sh --part.
+  # A job runs only when the plan selected its part. The run first checks that the setup followed the
+  # same plan.
+  web:
+    needs: plan
+    if: success() && needs.plan.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CHECK_BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        # The bun the web lockfile and the local gate run on. bun 1.4.5 once failed on an ICU-dependent
+        # test that 1.3.12 passes, so bump this only together with a green local gate on the new version.
+        with:
+          bun-version: "1.3.12"
+      - name: Install web dependencies
+        run: (cd apps/web && bun install --frozen-lockfile)
+      - name: Run the web part
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLANNED: ${{ needs.plan.outputs.parts }}
+        run: |
+          set -uo pipefail
+          # The setup above follows the plan, so the run must select the same parts. An untracked
+          # file in the checkout would select every part.
+          now="$(scripts/check.sh --plan ${MODE:+"$MODE"})"
+          [ "$now" = "$PLANNED" ] || { echo "The parts changed after setup: planned $PLANNED, now $now."; git status --short; exit 1; }
+          CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part web
+      - name: Upload part logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs-web
+          path: ${{ runner.temp }}/check-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  rust:
+    needs: plan
+    if: success() && needs.plan.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CHECK_BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup Rust
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      # The contract job restores this cache too, and only this job saves it, on main. The target
+      # directory is the one both parts compile into.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: gate
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Fetch Rust dependencies
+        run: cargo fetch --locked
+      - name: Run the rust part
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLANNED: ${{ needs.plan.outputs.parts }}
+        run: |
+          set -uo pipefail
+          now="$(scripts/check.sh --plan ${MODE:+"$MODE"})"
+          [ "$now" = "$PLANNED" ] || { echo "The parts changed after setup: planned $PLANNED, now $now."; git status --short; exit 1; }
+          CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part rust
+      - name: Upload part logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs-rust
+          path: ${{ runner.temp }}/check-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  contract:
+    needs: plan
+    if: success() && needs.plan.outputs.contract == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CHECK_BASE: ${{ needs.plan.outputs.base }}
+      TEST_DATABASE_URL: postgres://achilles:achilles@127.0.0.1:5432/achilles_test
+      TEST_S3_ENDPOINT: http://127.0.0.1:8333
+      TEST_S3_BUCKET: achilles-test
+      TEST_S3_ACCESS_KEY_ID: contract-test
+      TEST_S3_SECRET_ACCESS_KEY: contract-test-secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # PostgreSQL and S3 (SeaweedFS: ADR-008, no MinIO) for the contract part. They start in the
       # background, so the image pulls overlap the Bun and Rust setup; "Wait for PostgreSQL and S3"
       # below fails the job if either did not come up.
       - name: Start PostgreSQL and S3
-        if: steps.plan.outputs.contract == 'true'
         run: |
           set -euo pipefail
           svc="$RUNNER_TEMP/services"; mkdir -p "$svc"
@@ -130,44 +233,25 @@ jobs:
               chrislusf/seaweedfs:3.97 server -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \
               >"$0/s3.out" 2>&1; echo $? >"$0/s3.rc"' "$svc" >/dev/null 2>&1 &
       - name: Setup Bun
-        if: steps.plan.outputs.web == 'true' || steps.plan.outputs.contract == 'true' || steps.plan.outputs.scripts == 'true'
         uses: oven-sh/setup-bun@v2
         # The bun the web lockfile and the local gate run on. bun 1.4.5 once failed on an ICU-dependent
         # test that 1.3.12 passes, so bump this only together with a green local gate on the new version.
         with:
           bun-version: "1.3.12"
       - name: Install web dependencies
-        if: steps.plan.outputs.web == 'true' || steps.plan.outputs.contract == 'true'
         run: (cd apps/web && bun install --frozen-lockfile)
       - name: Setup Rust
-        if: steps.plan.outputs.rust == 'true' || steps.plan.outputs.contract == 'true' || steps.plan.outputs.wasm == 'true'
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      # One target directory for the rust and contract parts, so nothing is compiled twice. Only
-      # full runs on main save it; pull requests restore it.
+      # Restores the cache the rust job saves on main. This job never saves: two jobs saving one key
+      # would fight over it.
       - name: Cache Rust dependencies
-        if: steps.plan.outputs.rust == 'true' || steps.plan.outputs.contract == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: gate
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Cache Rust dependencies for wasm
-        if: steps.plan.outputs.wasm == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "wasm -> target"
-          shared-key: wasm
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Cache wasm-bindgen CLI
-        if: steps.plan.outputs.wasm == 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/achilles-wasm-bindgen
-          key: wasm-bindgen-${{ hashFiles('wasm/Cargo.lock') }}
+          save-if: "false"
       - name: Fetch Rust dependencies
-        if: steps.plan.outputs.rust == 'true' || steps.plan.outputs.contract == 'true'
         run: cargo fetch --locked
       - name: Wait for PostgreSQL and S3
-        if: steps.plan.outputs.contract == 'true'
         run: |
           set -euo pipefail
           svc="$RUNNER_TEMP/services"
@@ -195,28 +279,113 @@ jobs:
       # The same script people and agents run. If CI needs a step that is not in check.sh, put it in
       # check.sh, or "green locally" stops meaning "green in CI". CI=true makes scripts/contract.sh
       # fail instead of skipping when a TEST_* variable is missing.
-      - name: Run gate
+      - name: Run the contract part
         env:
-          CHECK_BASE: ${{ steps.plan.outputs.base }}
-          MODE: ${{ steps.plan.outputs.mode }}
-          PLANNED: ${{ steps.plan.outputs.parts }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLANNED: ${{ needs.plan.outputs.parts }}
         run: |
           set -uo pipefail
-          # The setup above follows the plan, so the run must select the same parts. An untracked
-          # file in the checkout would select every part.
           now="$(scripts/check.sh --plan ${MODE:+"$MODE"})"
           [ "$now" = "$PLANNED" ] || { echo "The parts changed after setup: planned $PLANNED, now $now."; git status --short; exit 1; }
-          CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"}
+          CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part contract
       - name: Upload part logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: check-logs
+          name: check-logs-contract
           path: ${{ runner.temp }}/check-logs/
           if-no-files-found: ignore
           retention-days: 7
       - name: PostgreSQL and S3 logs
-        if: failure() && steps.plan.outputs.contract == 'true'
+        if: failure()
         run: |
           docker logs --tail 100 achilles-pg || true
           docker logs --tail 50 seaweedfs || true
+
+  # The deploy and wasm parts and the repository checks. The repository checks always run, so this job
+  # always runs. Each step is skipped when its part was not planned; a failed part does not stop the
+  # ones after it.
+  deploy-wasm-repo:
+    needs: plan
+    if: success() && (needs.plan.outputs.deploy == 'true' || needs.plan.outputs.wasm == 'true' || needs.plan.outputs.repo == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CHECK_BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The repository checks run the scripts tests, whose fake servers need bun.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.12"
+      - name: Setup Rust
+        if: needs.plan.outputs.wasm == 'true'
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Cache Rust dependencies for wasm
+        if: needs.plan.outputs.wasm == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "wasm -> target"
+          shared-key: wasm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache wasm-bindgen CLI
+        if: needs.plan.outputs.wasm == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/achilles-wasm-bindgen
+          key: wasm-bindgen-${{ hashFiles('wasm/Cargo.lock') }}
+      - name: Check the plan
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLANNED: ${{ needs.plan.outputs.parts }}
+        run: |
+          set -uo pipefail
+          now="$(scripts/check.sh --plan ${MODE:+"$MODE"})"
+          [ "$now" = "$PLANNED" ] || { echo "The parts changed after setup: planned $PLANNED, now $now."; git status --short; exit 1; }
+      - name: Run the deploy part
+        if: ${{ !cancelled() && needs.plan.outputs.deploy == 'true' }}
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part deploy
+      - name: Run the wasm part
+        if: ${{ !cancelled() && needs.plan.outputs.wasm == 'true' }}
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part wasm
+      - name: Run the repository checks
+        if: ${{ !cancelled() }}
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part repo
+      - name: Upload part logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs-deploy-wasm-repo
+          path: ${{ runner.temp }}/check-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one required check. It fails unless the plan succeeded and every job the plan selected
+  # succeeded. It runs when a job failed or was skipped, so a missing job cannot pass it.
+  ci-required:
+    needs: [plan, web, rust, contract, deploy-wasm-repo]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the verdict
+        run: bash tests/scripts/ci_verdict_test.sh
+      - name: Verdict
+        env:
+          PLAN: ${{ needs.plan.result }}
+          PLANNED: ${{ needs.plan.outputs.parts }}
+          WEB: ${{ needs.web.result }}
+          RUST: ${{ needs.rust.result }}
+          CONTRACT: ${{ needs.contract.result }}
+          DEPLOY_WASM_REPO: ${{ needs.deploy-wasm-repo.result }}
+        run: scripts/ci-verdict.sh "$PLAN" "$PLANNED" web="$WEB" rust="$RUST" contract="$CONTRACT" deploy-wasm-repo="$DEPLOY_WASM_REPO"
