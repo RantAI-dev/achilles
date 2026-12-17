@@ -37,6 +37,8 @@ pub use places::{
     ExactPlace, LivenessCache, NominalPlace, PlaceIndex, Resolution, ResolvedBlock, StagedPlaces,
     StagedRange, resolve_build, resolve_update,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use places::{intern_comparisons, reset_intern_comparisons};
 pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
