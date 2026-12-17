@@ -49,7 +49,13 @@ function dateLabel(instant: string, withTime = false): string {
 
 function expiryLabel({ expiresAt, status }: ShareLinkResponse): string {
   if (!expiresAt) return 'No expiry';
-  return `${status === 'expired' ? 'Expired' : 'Expires'} ${dateLabel(expiresAt)}`;
+  const past = status === 'expired' || Date.parse(expiresAt) <= Date.now();
+  return `${past ? 'Expired' : 'Expires'} ${dateLabel(expiresAt)}`;
+}
+
+/** A link whose creator lost access opens again once they have it back, so it can be ended too. */
+function canRevoke(link: ShareLinkResponse): boolean {
+  return link.status === 'live' || link.status === 'creator_inactive';
 }
 
 interface LinkRowProps {
@@ -62,8 +68,8 @@ interface LinkRowProps {
 
 /**
  * One share link. The row owns its requests: a role or expiry change and a revoke run here
- * alone, and a refusal shows under this row. Controls appear on a live link only — a revoked
- * link cannot be changed, and an expired one has nothing left to change.
+ * alone, and a refusal shows under this row. Role and expiry change on a live link only: in place
+ * of one that opens nothing, a new link is made.
  */
 const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, creatorName }) => {
   const updateLink = useUpdateShareLink();
@@ -107,9 +113,9 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
         {audienceLabel(link.audience, orgName)} · {expiryLabel(link)} · Created by{' '}
         {creatorName}, {dateLabel(link.createdAt, true)}
       </p>
-      {live && (
+      {canRevoke(link) && (
         <div className="flex flex-wrap items-center gap-2">
-          {!isAboveCeiling(link.role, ceiling) && (
+          {live && !isAboveCeiling(link.role, ceiling) && (
             <Select
               value={link.role as ShareRole}
               disabled={pending}
@@ -120,26 +126,28 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               size="sm"
             />
           )}
-          <Select
-            value={expiryPick}
-            disabled={pending}
-            onValueChange={(value) => {
-              // Back to the placeholder after a pick: the row's text says when the link expires.
-              setExpiryPick(value === 'custom' ? value : '');
-              if (value !== 'custom') patch({ expiresAt: presetExpiry(Number(value)) });
-            }}
-            options={[
-              { value: '7', label: '7 days' },
-              { value: '30', label: '30 days' },
-              { value: '90', label: '90 days' },
-              { value: 'custom', label: 'Pick a date' },
-            ]}
-            placeholder="Change expiry"
-            aria-label={`Expiry for ${linkName}`}
-            className="w-36 shrink-0"
-            size="sm"
-          />
-          {expiryPick === 'custom' && (
+          {live && (
+            <Select
+              value={expiryPick}
+              disabled={pending}
+              onValueChange={(value) => {
+                // Back to the placeholder after a pick: the row's text says when the link expires.
+                setExpiryPick(value === 'custom' ? value : '');
+                if (value !== 'custom') patch({ expiresAt: presetExpiry(Number(value)) });
+              }}
+              options={[
+                { value: '7', label: '7 days' },
+                { value: '30', label: '30 days' },
+                { value: '90', label: '90 days' },
+                { value: 'custom', label: 'Pick a date' },
+              ]}
+              placeholder="Change expiry"
+              aria-label={`Expiry for ${linkName}`}
+              className="w-36 shrink-0"
+              size="sm"
+            />
+          )}
+          {live && expiryPick === 'custom' && (
             <>
               <input
                 type="date"
@@ -174,7 +182,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
           </Button>
         </div>
       )}
-      {live && confirmingRevoke && (
+      {canRevoke(link) && confirmingRevoke && (
         <div className="space-y-1.5">
           <p className="text-xs text-foreground">
             Revoke this link? Anyone who has access only through it will lose access.
@@ -256,13 +264,13 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
 
   // A revoked link takes its buttons with it; focus returns to the heading, as for people.
   const heading = useRef<HTMLSpanElement>(null);
-  const liveCount = links.filter((link) => link.status === 'live').length;
-  const shownLive = useRef(liveCount);
+  const revocable = links.filter(canRevoke).length;
+  const shownRevocable = useRef(revocable);
   useEffect(() => {
-    const fewer = liveCount < shownLive.current;
-    shownLive.current = liveCount;
+    const fewer = revocable < shownRevocable.current;
+    shownRevocable.current = revocable;
     if (fewer && document.activeElement === document.body) heading.current?.focus();
-  }, [liveCount]);
+  }, [revocable]);
 
   const create = async () => {
     if (createLink.isPending) return;

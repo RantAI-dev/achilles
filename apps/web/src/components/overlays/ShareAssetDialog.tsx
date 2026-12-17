@@ -42,14 +42,16 @@ export const ShareAssetDialog: React.FC<ShareAssetDialogProps> = ({
   const grantsQuery = useWorkspaceGrants(assetId, { enabled: open });
   const linksQuery = useWorkspaceShareLinks(assetId, { enabled: open });
 
-  // Both lists are read in full: keep asking for the next page until none is left.
+  // Both lists are read in full: keep asking for the next page until none is left. Never during
+  // another read of the list, which asking would cut off, and never after a failed one: Try again does.
+  const readOn = open && !assetQuery.data?.trashedAt;
   const loadAllGrants =
-    open && grantsQuery.hasNextPage && !grantsQuery.isFetchingNextPage && !grantsQuery.isFetchNextPageError;
+    readOn && grantsQuery.hasNextPage && !grantsQuery.isFetching && !grantsQuery.isError;
   useEffect(() => {
     if (loadAllGrants) void grantsQuery.fetchNextPage();
   }, [loadAllGrants, grantsQuery.data]);
   const loadAllLinks =
-    open && linksQuery.hasNextPage && !linksQuery.isFetchingNextPage && !linksQuery.isFetchNextPageError;
+    readOn && linksQuery.hasNextPage && !linksQuery.isFetching && !linksQuery.isError;
   useEffect(() => {
     if (loadAllLinks) void linksQuery.fetchNextPage();
   }, [loadAllLinks, linksQuery.data]);

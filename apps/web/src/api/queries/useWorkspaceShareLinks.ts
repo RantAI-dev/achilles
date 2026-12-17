@@ -1,6 +1,5 @@
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
-import { isApiError } from '../errors';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   createShareLink,
@@ -15,19 +14,11 @@ import {
   invalidateShareLinkReads,
   useWorkspaceQueryClient,
   workspaceKeys,
+  workspaceReadRetry,
 } from './workspaceKeys';
 
 /** Rows per share-link list page; the server's default page size, under its cap of 200. */
 export const SHARE_LINK_PAGE_SIZE = 50;
-
-/**
- * A 403 or 404 on the link list (the caller may not share, or cannot view the asset) is
- * final: retrying would only repeat the refusal. Other failures keep React Query's retries.
- */
-function retryShareLinkList(failureCount: number, error: unknown): boolean {
-  if (isApiError(error) && (error.status === 403 || error.status === 404)) return false;
-  return failureCount < 3;
-}
 
 /** Pages of one asset's share links, newest first. `fetchNextPage` loads the next cursor. */
 export function useWorkspaceShareLinks(assetId: string | null | undefined, options?: { enabled?: boolean }) {
@@ -42,7 +33,7 @@ export function useWorkspaceShareLinks(assetId: string | null | undefined, optio
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) => listShareLinksPage(transport, assetId!, pageParam, SHARE_LINK_PAGE_SIZE, signal),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
-      retry: retryShareLinkList,
+      retry: workspaceReadRetry(queryClient),
       enabled: Boolean(assetId) && (options?.enabled ?? true) && canAccess('workspace'),
     },
     queryClient
