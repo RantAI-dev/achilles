@@ -1,12 +1,15 @@
 //! The org row of `workspace_org_storage`, the used-bytes sum, and the per-blob reference ledger
-//! `workspace_blob_refs`. W4-2c slice A stub.
+//! `workspace_blob_refs`. The caller of every function that writes a counter holds the org row
+//! (Decision 13); see the module doc for the lock order.
 
 use std::sync::Arc;
 
-use achilles_core::workspace_hooks::StorageQuotaContributor;
+use achilles_blobs::schedule_blob_reclaim;
+use achilles_core::workspace_hooks::{StorageHookError, StorageQuotaContributor};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::failure::invariant;
 use crate::error::WorkspaceError;
 
 /// The three byte counters of one org's `workspace_org_storage` row.
@@ -17,23 +20,125 @@ pub struct OrgStorage {
     pub reserved_bytes: i64,
 }
 
+impl OrgStorage {
+    /// The counters of an org with no row: every counter is zero.
+    const ZERO: Self = Self {
+        active_blob_bytes: 0,
+        trashed_blob_bytes: 0,
+        reserved_bytes: 0,
+    };
+}
+
 /// Creates the org's row when absent (`INSERT ... ON CONFLICT (org_id) DO NOTHING`), then locks it
-/// `FOR UPDATE` and returns its counters.
+/// `FOR UPDATE` and returns its counters. A database error is returned as it is, for the callers
+/// that map it themselves.
+pub(crate) async fn lock_row(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<OrgStorage, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO workspace_org_storage (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING",
+    )
+    .bind(org_id)
+    .execute(&mut *conn)
+    .await?;
+    let (active_blob_bytes, trashed_blob_bytes, reserved_bytes): (i64, i64, i64) = sqlx::query_as(
+        "SELECT active_blob_bytes, trashed_blob_bytes, reserved_bytes \
+         FROM workspace_org_storage WHERE org_id = $1 FOR UPDATE",
+    )
+    .bind(org_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(OrgStorage {
+        active_blob_bytes,
+        trashed_blob_bytes,
+        reserved_bytes,
+    })
+}
+
+/// The counters without a lock: zeros when the org has no row yet. For a read that must not wait,
+/// such as the upload guard's refusal check.
+pub(crate) async fn read_row(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<OrgStorage, sqlx::Error> {
+    let row: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT active_blob_bytes, trashed_blob_bytes, reserved_bytes \
+         FROM workspace_org_storage WHERE org_id = $1",
+    )
+    .bind(org_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(match row {
+        Some((active_blob_bytes, trashed_blob_bytes, reserved_bytes)) => OrgStorage {
+            active_blob_bytes,
+            trashed_blob_bytes,
+            reserved_bytes,
+        },
+        None => OrgStorage::ZERO,
+    })
+}
+
+/// Creates the org's row when absent, then locks it `FOR UPDATE` and returns its counters.
 pub async fn lock_org_storage(
-    _conn: &mut PgConnection,
-    _org_id: Uuid,
+    conn: &mut PgConnection,
+    org_id: Uuid,
 ) -> Result<OrgStorage, WorkspaceError> {
-    unimplemented!("W4-2c slice A")
+    Ok(lock_row(conn, org_id).await?)
 }
 
 /// `active + trashed + reserved` plus each contributor's bytes. Takes no row lock.
 pub async fn used_bytes(
-    _conn: &mut PgConnection,
-    _org_id: Uuid,
-    _storage: &OrgStorage,
-    _contributors: &[Arc<dyn StorageQuotaContributor<PgConnection>>],
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    storage: &OrgStorage,
+    contributors: &[Arc<dyn StorageQuotaContributor<PgConnection>>],
 ) -> Result<u64, WorkspaceError> {
-    unimplemented!("W4-2c slice A")
+    Ok(used_total(conn, org_id, storage, contributors).await?)
+}
+
+/// [`used_bytes`] with the hook error type, for the guards that return one.
+pub(crate) async fn used_total(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    storage: &OrgStorage,
+    contributors: &[Arc<dyn StorageQuotaContributor<PgConnection>>],
+) -> Result<u64, StorageHookError> {
+    let mut used = ledger_bytes(storage)?;
+    for contributor in contributors {
+        let bytes = contributor.used_bytes(&mut *conn, org_id).await?;
+        used = used
+            .checked_add(bytes)
+            .ok_or_else(|| invariant("the used bytes overflow"))?;
+    }
+    Ok(used)
+}
+
+/// The ledger's own share of the used bytes.
+fn ledger_bytes(storage: &OrgStorage) -> Result<u64, StorageHookError> {
+    [
+        storage.active_blob_bytes,
+        storage.trashed_blob_bytes,
+        storage.reserved_bytes,
+    ]
+    .into_iter()
+    .try_fold(0_u64, |total, bytes| {
+        let bytes = u64::try_from(bytes).map_err(|_| invariant("a ledger counter is negative"))?;
+        total
+            .checked_add(bytes)
+            .ok_or_else(|| invariant("the used bytes overflow"))
+    })
+}
+
+/// The bytes a blob adds to `active_blob_bytes`: all of them when it has a live reference.
+fn active_part(size: i64, live: i32) -> i64 {
+    if live > 0 { size } else { 0 }
+}
+
+/// The bytes a blob adds to `trashed_blob_bytes`: all of them when it has no live reference but a
+/// trashed one.
+fn trashed_part(size: i64, live: i32, trashed: i32) -> i64 {
+    if live == 0 && trashed > 0 { size } else { 0 }
 }
 
 /// Moves one blob's references by `live_delta` and `trashed_delta` and keeps the partition: a blob
@@ -41,12 +146,105 @@ pub async fn used_bytes(
 /// `trashed_blob_bytes`; a blob with none is deleted from the ledger and gets `blob.reclaim`. The
 /// caller holds the org row `FOR UPDATE`. Returns the bytes newly added to `active_blob_bytes`.
 pub async fn apply_ref_delta(
-    _conn: &mut PgConnection,
-    _org_id: Uuid,
-    _blob_id: Uuid,
-    _size_bytes: i64,
-    _live_delta: i32,
-    _trashed_delta: i32,
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+    size_bytes: i64,
+    live_delta: i32,
+    trashed_delta: i32,
 ) -> Result<i64, WorkspaceError> {
-    unimplemented!("W4-2c slice A")
+    let current: Option<(i64, i32, i32)> = sqlx::query_as(
+        "SELECT size_bytes, live_ref_count, trashed_ref_count FROM workspace_blob_refs \
+         WHERE org_id = $1 AND blob_id = $2 FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (size, old_live, old_trashed) = current.unwrap_or((size_bytes, 0, 0));
+    let new_live = old_live.checked_add(live_delta);
+    let new_trashed = old_trashed.checked_add(trashed_delta);
+    let (Some(new_live), Some(new_trashed)) = (new_live, new_trashed) else {
+        return Err(WorkspaceError::Hook(invariant(
+            "a reference count overflows",
+        )));
+    };
+    if new_live < 0 || new_trashed < 0 {
+        return Err(WorkspaceError::Hook(invariant(
+            "a reference count would go below zero",
+        )));
+    }
+
+    let old_active = active_part(size, old_live);
+    let old_trashed_bytes = trashed_part(size, old_live, old_trashed);
+    if new_live == 0 && new_trashed == 0 {
+        if current.is_none() {
+            return Ok(0);
+        }
+        sqlx::query("DELETE FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = $2")
+            .bind(org_id)
+            .bind(blob_id)
+            .execute(&mut *conn)
+            .await?;
+        adjust_ledger(conn, org_id, -old_active, -old_trashed_bytes).await?;
+        schedule_blob_reclaim(conn, org_id, blob_id).await?;
+        return Ok(0);
+    }
+
+    sqlx::query(
+        "INSERT INTO workspace_blob_refs \
+         (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (org_id, blob_id) DO UPDATE \
+         SET live_ref_count = EXCLUDED.live_ref_count, \
+             trashed_ref_count = EXCLUDED.trashed_ref_count, \
+             updated_at = now()",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .bind(size)
+    .bind(new_live)
+    .bind(new_trashed)
+    .execute(&mut *conn)
+    .await?;
+    let new_active = active_part(size, new_live);
+    let new_trashed_bytes = trashed_part(size, new_live, new_trashed);
+    adjust_ledger(
+        conn,
+        org_id,
+        new_active - old_active,
+        new_trashed_bytes - old_trashed_bytes,
+    )
+    .await?;
+    Ok((new_active - old_active).max(0))
+}
+
+/// Adds the given deltas to the org's byte counters. The caller holds the row, so it exists.
+async fn adjust_ledger(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    active_delta: i64,
+    trashed_delta: i64,
+) -> Result<(), WorkspaceError> {
+    if active_delta == 0 && trashed_delta == 0 {
+        return Ok(());
+    }
+    let result = sqlx::query(
+        "UPDATE workspace_org_storage \
+         SET active_blob_bytes = active_blob_bytes + $2, \
+             trashed_blob_bytes = trashed_blob_bytes + $3, \
+             updated_at = now() \
+         WHERE org_id = $1",
+    )
+    .bind(org_id)
+    .bind(active_delta)
+    .bind(trashed_delta)
+    .execute(&mut *conn)
+    .await?;
+    if result.rows_affected() != 1 {
+        return Err(WorkspaceError::Hook(invariant(
+            "the org storage row is missing under the ledger lock",
+        )));
+    }
+    Ok(())
 }

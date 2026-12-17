@@ -1,18 +1,29 @@
 //! The Workspace org storage ledger and quota guard (W4-2c, docs/ARCHITECTURE.md §4.3).
 //!
-//! W4-2c slice A stub: the public surface below is the plan's, and every body is
-//! `unimplemented!("W4-2c slice A")`. The acceptance tests in `tests/storage/` and
-//! `achilles-crdt`'s `tests/acceptance/` fail at run time until slice A fills the bodies.
+//! Quota of one org: `used = active_blob_bytes + trashed_blob_bytes + reserved_bytes + Σ contributor`.
+//! The ledger row is `workspace_org_storage`; `workspace_blob_refs` holds one row per blob that a
+//! Drive file version or thumbnail references, and `workspace_upload_reservations` holds the
+//! uploads not attached yet.
 //!
-//! Lock order: `workspace_assets -> blob_multipart_uploads -> workspace_org_storage ->
-//! workspace_upload_reservations -> blobs -> workspace_blob_refs`. Every writer of
-//! `workspace_blob_refs`, `workspace_file_versions` or a file asset's `trashed_at` locks the
-//! org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger delta.
-
-#![allow(
-    clippy::unimplemented,
-    reason = "W4-2c slice A stub; every body is written by slice A"
-)]
+//! Lock order, in every transaction that takes more than one of these:
+//! `workspace_assets -> blob_multipart_uploads -> workspace_org_storage ->
+//! workspace_upload_reservations -> blobs -> workspace_blob_refs`
+//! (`achilles_core::workspace_hooks`). The org row is always taken with
+//! `INSERT ... ON CONFLICT (org_id) DO NOTHING` and then `SELECT ... FOR UPDATE`, and never across
+//! S3 I/O.
+//!
+//! Decision 13: every writer of `workspace_blob_refs`, `workspace_file_versions` or a file asset's
+//! `trashed_at` locks the org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger
+//! delta. W4-2d must follow this rule, and the daily reconciliation depends on it.
+//!
+//! Decision 15: Doc and Slide image uploads reserve through the same upload-init route. Compaction
+//! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
+//! to the `CrdtStore` constructor at boot.
+//!
+//! Every function here runs on the caller's connection, inside the caller's transaction, and never
+//! begins or commits one, except [`prune_expired_committed`] and [`retry_after_prune`], which use
+//! the pool on purpose. Every reclaim goes through `achilles_blobs::schedule_blob_reclaim`, which
+//! waits the 24 hour grace period.
 
 use std::sync::Arc;
 
@@ -21,6 +32,7 @@ use sqlx::PgConnection;
 
 mod asset_guard;
 mod blob_guard;
+mod failure;
 mod ledger;
 mod prune;
 mod retry;
