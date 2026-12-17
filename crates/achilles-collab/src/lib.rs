@@ -1,7 +1,13 @@
 //! Real-time document rooms (W4-3 PR B): the Yjs binary wire codec, the room manager and the
-//! document socket loop. This is the contract: every type and signature the acceptance tests use.
-//! Bodies that carry behaviour are `todo!()` until the build lands. No HTTP route and no PostgreSQL
-//! code here: the store and the permission check are traits, so the room tests need no database.
+//! document socket loop. No HTTP route and no PostgreSQL code here: the store and the permission
+//! check are traits, so the room tests need no database.
+
+mod budget;
+mod checkpoint;
+mod outbox;
+mod room;
+mod rooms;
+mod strikes;
 
 pub mod access;
 pub mod config;
