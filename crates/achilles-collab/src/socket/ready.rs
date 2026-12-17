@@ -87,7 +87,14 @@ impl Joined {
     fn on_inbound(&mut self, inbound: DocInbound) {
         self.deadline = Instant::now() + self.config.idle_timeout;
         match inbound {
-            DocInbound::Ping | DocInbound::Pong => {}
+            // A ping or pong is a frame like any other: it counts against the frame budget
+            // (at length zero), so a peer flooding control frames is closed like any other
+            // over-budget socket.
+            DocInbound::Ping | DocInbound::Pong => {
+                if !self.budget.admit(0, Instant::now()) {
+                    self.outbox.close(Close::coded(CLOSE_RATE_LIMITED));
+                }
+            }
             DocInbound::Text(_) => self.invalid(),
             DocInbound::Binary(bytes) => self.on_frame(bytes),
         }
