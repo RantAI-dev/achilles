@@ -228,7 +228,7 @@ describe('ContactsModule feature gating and tab fallbacks', () => {
 
     // Inline AI Agents search stays hidden without agents capability.
     await userEvent.type(screen.getByPlaceholderText('Search contacts...'), 'Policy');
-    expect(screen.queryByRole('heading', { name: 'AI Agents' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Matching AI agents' })).toBeNull();
   });
 
   it('shows gated controls when capabilities are enabled', async () => {
@@ -251,7 +251,7 @@ describe('ContactsModule feature gating and tab fallbacks', () => {
     });
 
     await userEvent.type(screen.getByPlaceholderText('Search contacts & AI agents...'), 'Policy');
-    expect(screen.getByRole('heading', { name: 'AI Agents' })).toBeTruthy();
+    expect(screen.getByRole('list', { name: 'Matching AI agents' })).toBeTruthy();
   });
 
   it('hides linked-space button on Teams tab when workspace capability is absent', async () => {
