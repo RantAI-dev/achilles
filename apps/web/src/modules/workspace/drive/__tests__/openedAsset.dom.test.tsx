@@ -84,7 +84,7 @@ describe('opened file on the demo door', () => {
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     expect(await screen.findByText('Read-only preview')).toBeTruthy();
     expect(screen.getByText('Read-only', { exact: true })).toBeTruthy();
-    expect(screen.queryAllByText('Document editor')).toHaveLength(0);
+    expect(screen.queryAllByText(/editors online|Live Sync/)).toHaveLength(0);
   });
 
   it('a file the server does not show opens the not-available state, and Back to Drive returns to the list', async () => {

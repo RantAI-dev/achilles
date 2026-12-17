@@ -160,6 +160,38 @@ describe('file kinds without an editor', () => {
     expect(screen.getByText(/^Shared with Me · Updated/)).toBeTruthy();
   });
 
+  it('the header places an own file without a Space in My Drive', async () => {
+    const own: DemoRewrite = (req, body) =>
+      req.method === 'GET' && req.path === `/v1/workspace/assets/${LAUNCH_PLAN_ID}`
+        ? { ...(body as AssetResponse), space: null }
+        : body;
+    mountDrive(driveRuntime([], own));
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByText(/^My Drive · Updated/)).toBeTruthy();
+  });
+
+  it('the header places a file made in this session in My Drive', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByText('Q4 Product Launch Plan');
+    await userEvent.keyboard('{Meta>}k{/Meta}');
+    await userEvent.click(await screen.findByText('New Document'));
+    expect(await screen.findByText(/^My Drive · Updated/)).toBeTruthy();
+    expect(screen.getAllByText('Untitled Document').length).toBeGreaterThan(0);
+  });
+
+  it('a comment on a document can be posted, resolved and reopened', async () => {
+    mountDrive(driveRuntime([]));
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    await userEvent.click(await screen.findByPlaceholderText('Add a comment...'));
+    await userEvent.paste('Check the dates');
+    await userEvent.click(screen.getByRole('button', { name: 'Post comment' }));
+    expect(screen.getByText('Comments (1)')).toBeTruthy();
+    expect(screen.getByText('Check the dates')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    expect(screen.getByRole('button', { name: 'Resolve' })).toBeTruthy();
+  });
+
   it('an editor on the prototype while the Drive is on the server carries one quiet note, and the demo door carries none', async () => {
     const hybrid = mountDrive(driveRuntime([]), {
       access: { ...WORKSPACE_ONLY, hybrid: true },

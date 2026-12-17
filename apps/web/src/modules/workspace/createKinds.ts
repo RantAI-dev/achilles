@@ -2,7 +2,9 @@ import { workspaceKindKey, type FeatureKey } from '../../api/access';
 import type { WorkspaceAssetType } from '../../types/achilles';
 
 /** The kinds a New menu creates directly; a Base has its own template dialog. */
-const CREATE_KINDS: readonly { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[] = [
+export type CreatableKind = Exclude<WorkspaceAssetType, 'base'>;
+
+const CREATE_KINDS: readonly { type: CreatableKind; label: string }[] = [
   { type: 'doc', label: 'Document' },
   { type: 'sheet', label: 'Spreadsheet' },
   { type: 'slide', label: 'Presentation' },

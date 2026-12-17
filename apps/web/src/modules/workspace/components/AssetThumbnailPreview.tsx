@@ -38,12 +38,12 @@ const KindFallback: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   );
 };
 
-/** The first rows and columns a sheet actually holds, or null when it holds no cells. */
+/** The first rows and columns a sheet actually holds of those its editor shows (A to E), or null when it holds no cells. */
 function sheetPreviewRows(cells: Record<string, string> | undefined): string[][] | null {
   if (!cells) return null;
   const byRow = new Map<number, Map<string, string>>();
   for (const [ref, value] of Object.entries(cells)) {
-    const match = /^([A-Z]+)(\d+)$/.exec(ref);
+    const match = /^([A-E])(\d+)$/.exec(ref);
     if (!match) continue;
     const row = Number(match[2]);
     if (!byRow.has(row)) byRow.set(row, new Map());
@@ -54,7 +54,7 @@ function sheetPreviewRows(cells: Record<string, string> | undefined): string[][]
     .filter((row) => [...byRow.get(row)!.values()].some((value) => value.trim() !== ''));
   if (rows.length === 0) return null;
   const cols = [...new Set(rows.flatMap((row) => [...byRow.get(row)!.keys()]))]
-    .sort((a, b) => a.length - b.length || a.localeCompare(b))
+    .sort()
     .slice(0, 4);
   return rows.slice(0, 4).map((row) => cols.map((col) => evaluateCell(`${col}${row}`, cells)));
 }

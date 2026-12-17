@@ -1,12 +1,21 @@
-/** What a sheet cell shows: its text, or the result of its formula. */
-export function evaluateCell(ref: string, cells: Record<string, string>, depth = 0): string {
-  if (depth > 8) return '#CYCLE';
+const CELL_ERRORS = ['#CYCLE', '#ERR', '#FORMULA'];
+
+/**
+ * What a sheet cell shows: its text, or the result of its formula. `path` holds the cells being
+ * computed, so a formula that comes back to one of them is a cycle.
+ */
+export function evaluateCell(ref: string, cells: Record<string, string>, path: string[] = []): string {
+  if (path.includes(ref)) return '#CYCLE';
   const raw = cells[ref] ?? '';
   if (!raw.startsWith('=')) return raw;
   const expr = raw.slice(1).trim().toUpperCase();
 
+  // An error in a cell this formula reads is this cell's error too, not a zero.
+  let failed: string | null = null;
   const numOf = (cellRef: string): number => {
-    const val = evaluateCell(cellRef, cells, depth + 1);
+    if (failed) return 0;
+    const val = evaluateCell(cellRef, cells, [...path, ref]);
+    if (CELL_ERRORS.includes(val)) failed = val;
     const parsed = parseFloat(val);
     return Number.isFinite(parsed) ? parsed : 0;
   };
@@ -20,7 +29,7 @@ export function evaluateCell(ref: string, cells: Record<string, string>, depth =
       for (let r = Number(r1); r <= Number(r2); r++) {
         total += numOf(`${col1}${r}`);
       }
-      return String(Math.round(total * 100) / 100);
+      return failed ?? String(Math.round(total * 100) / 100);
     }
   }
 
@@ -35,6 +44,7 @@ export function evaluateCell(ref: string, cells: Record<string, string>, depth =
         total += numOf(`${col1}${r}`);
         count++;
       }
+      if (failed) return failed;
       return count ? String(Math.round((total / count) * 100) / 100) : '0';
     }
   }
@@ -42,6 +52,7 @@ export function evaluateCell(ref: string, cells: Record<string, string>, depth =
   // Replace cell refs and evaluate safe arithmetic
   try {
     const substituted = expr.replace(/([A-E]\d+)/g, (match) => String(numOf(match)));
+    if (failed) return failed;
     if (/^[0-9+\-*/().\s]+$/.test(substituted)) {
       const fn = new Function(`return (${substituted});`);
       const res = Number(fn());
