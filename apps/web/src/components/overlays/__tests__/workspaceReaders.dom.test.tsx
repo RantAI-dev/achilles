@@ -2,8 +2,11 @@
 // lists (only while the drawer is open on Workspace), and the agent/project dialogs list
 // Spaces from the server (only while open).
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import { useSessionEpoch } from '../../../api/RuntimeProvider';
+import { workspaceKeys } from '../../../api/queries/workspaceKeys';
 import { useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { AgentDialog } from '../AgentDialog';
@@ -155,5 +158,100 @@ describe('dialog Spaces from the server', () => {
     expect((await screen.findAllByText('None (My Drive)')).length).toBeGreaterThan(0);
     await tick(150);
     expect(screen.queryAllByText('Server Only Space')).toHaveLength(0);
+  });
+});
+
+function RefetchSpaces({
+  client,
+  capture,
+}: {
+  client: QueryClient;
+  capture: (fn: () => void) => void;
+}) {
+  const epoch = useSessionEpoch();
+  capture(() => void client.invalidateQueries({ queryKey: workspaceKeys.spaces(epoch) }));
+  return null;
+}
+
+describe('dialog forms survive Spaces landing late', () => {
+  it('agent dialog: a late Spaces list does not wipe the typed name', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const setup = readerSetup(async (path, base) => {
+      if (path.includes('/v1/workspace/spaces')) await held;
+      return base(path);
+    });
+    await setup.createSpace({ name: 'Late Space', visibility: 'company', description: 'Made on server' });
+    renderOnDemo(setup, <OpenDialogs />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open agent dialog' }));
+    const input = await screen.findByPlaceholderText('e.g., Release Notes Helper');
+    await user.type(input, 'Half Typed');
+    release();
+    expect(await screen.findByText('Late Space')).toBeTruthy();
+    expect((input as HTMLInputElement).value).toBe('Half Typed');
+  });
+
+  it('project dialog: a refetch with a new Space keeps the name and the chosen default', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let refetchSpaces: () => void = () => {};
+    const setup = readerSetup();
+    await setup.createSpace({ name: 'First Space', visibility: 'company', description: 'Made on server' });
+    window.localStorage.removeItem('achilles:workspace:v1');
+    renderOnDemo(
+      setup,
+      (
+        <>
+          <OpenDialogs />
+          <RefetchSpaces client={client} capture={(fn) => { refetchSpaces = fn; }} />
+        </>
+      ),
+      { client }
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open project dialog' }));
+    const input = await screen.findByPlaceholderText('e.g., Q4 Launch');
+    await user.type(input, 'Half Typed Project');
+    await user.click(await screen.findByLabelText('Default Space'));
+    await user.click(await screen.findByText('First Space'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Default Space').textContent).toContain('First Space')
+    );
+    await setup.createSpace({ name: 'Newest Space', visibility: 'company', description: 'Made on server' });
+    const before = setup.recorded.filter((p) => p.includes('/v1/workspace/spaces')).length;
+    refetchSpaces();
+    await waitFor(() =>
+      expect(setup.recorded.filter((p) => p.includes('/v1/workspace/spaces')).length).toBeGreaterThan(before)
+    );
+    await tick(200);
+    expect((input as HTMLInputElement).value).toBe('Half Typed Project');
+    expect(screen.getByLabelText('Default Space').textContent).toContain('First Space');
+  });
+
+  it('copilot open on Calendar sends no Workspace request', async () => {
+    const setup = readerSetup();
+    function OpenOnCalendar() {
+      const { setActiveModule, setCopilotOpen } = useAchilles();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModule('calendar');
+              setCopilotOpen(true);
+            }}
+          >
+            Open copilot on calendar
+          </button>
+          <CopilotDrawer />
+        </>
+      );
+    }
+    renderOnDemo(setup, <OpenOnCalendar />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open copilot on calendar' }));
+    await tick(300);
+    expect(workspaceCalls(setup.recorded)).toEqual([]);
   });
 });

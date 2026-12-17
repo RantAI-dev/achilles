@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Check, FolderKanban, Globe, Lock, RotateCcw, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
@@ -85,8 +85,13 @@ export const ProjectDialog: React.FC = () => {
   const [defaultSpaceId, setDefaultSpaceId] = useState<string>('__none__');
   const [description, setDescription] = useState('');
 
+  // Reset only on the closed→open transition: a Spaces load or refetch landing while
+  // the form is being edited must not wipe the name or the chosen default Space.
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const openedNow = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!openedNow) return;
     if (mode === 'edit' && editingProject) {
       setName(editingProject.name);
       setKeyCode(editingProject.key);

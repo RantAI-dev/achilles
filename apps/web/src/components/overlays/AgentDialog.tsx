@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Lock } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
@@ -92,8 +92,13 @@ export const AgentDialog: React.FC = () => {
   const [starterPrompt1, setStarterPrompt1] = useState('');
   const [starterPrompt2, setStarterPrompt2] = useState('');
 
+  // Reset only on the closed→open transition: a Spaces load or refetch landing while
+  // the form is half-typed must not wipe it (the guarded deps only re-run the check).
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!agentDialogOpen) return;
+    const openedNow = agentDialogOpen && !wasOpenRef.current;
+    wasOpenRef.current = agentDialogOpen;
+    if (!openedNow) return;
     const defaultVis = allowedVisibilities[0] ?? 'personal';
     setName('');
     setHandle('');
