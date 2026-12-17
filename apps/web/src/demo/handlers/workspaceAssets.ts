@@ -88,7 +88,8 @@ export function handleListAssets(ctx: RequestContext): Response {
     errors.push(fieldError('/q', 'invalid', 'Use at most 200 characters, with no control characters.'));
   }
   const kind = get('kind');
-  const kinds = kind === undefined ? null : kind.split(',');
+  // An empty kind is no filter, and each comma-separated part is trimmed, as the server's parse_list_query does.
+  const kinds = kind === undefined || kind === '' ? null : kind.split(',').map((part) => part.trim());
   if (kinds !== null && kinds.some((k) => !KINDS.includes(k))) errors.push(fieldError('/kind', 'invalid', 'Use listed kinds only.'));
   const ownerId = get('ownerId');
   if (ownerId !== undefined && parseUuid(ownerId) === null) errors.push(fieldError('/ownerId', 'invalid', 'Use a valid UUID.'));
@@ -97,7 +98,9 @@ export function handleListAssets(ctx: RequestContext): Response {
   const limit = parseWorkspaceLimit(get('limit'));
   if (!limit.ok) errors.push(limit.error);
 
-  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kind ?? null, ownerId: ownerId ?? null, sort });
+  // The cursor binds the kinds sorted and without repeats, as the server's canonical filter does.
+  const kindScope = kinds === null ? null : [...new Set(kinds)].sort().join(',');
+  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kindScope, ownerId: ownerId ?? null, sort });
   let after = null;
   if (query.values.has('cursor')) {
     after = decodeWorkspaceCursor(get('cursor') ?? '', scope);

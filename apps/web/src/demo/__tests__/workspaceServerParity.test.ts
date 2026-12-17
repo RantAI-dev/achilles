@@ -219,3 +219,27 @@ describe('PATCH a team Space: teamId null clears the team', () => {
   });
 });
 
+describe('GET assets: kind= is no filter, and each comma-separated kind is trimmed', () => {
+  test('an empty kind lists everything, and a kind with a leading space still filters', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    for (const body of [
+      { kind: 'doc', title: 'Kind check doc' },
+      { kind: 'sheet', title: 'Kind check sheet' },
+    ]) {
+      expect((await call(fetch, alex, 'POST', '/v1/workspace/assets', body)).status).toBe(201);
+    }
+    const titles = async (query: string): Promise<string[]> => {
+      const res = await call(fetch, alex, 'GET', `/v1/workspace/assets?view=my_drive&limit=100&${query}`);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { title: string }[] }).data.map((a) => a.title);
+    };
+
+    expect(await titles('kind=')).toEqual(expect.arrayContaining(['Kind check doc', 'Kind check sheet']));
+    expect(await titles('kind=doc,%20sheet')).toEqual(expect.arrayContaining(['Kind check doc', 'Kind check sheet']));
+    const sheetOnly = await titles('kind=%20sheet');
+    expect(sheetOnly).toContain('Kind check sheet');
+    expect(sheetOnly).not.toContain('Kind check doc');
+  });
+});
+
