@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/randomUuid';
 import orgFixture from './fixtures/org.json';
 import workspaceFixture from './fixtures/workspace.json';
 import type { DemoStore } from './store';
@@ -52,16 +53,35 @@ export interface AssetRecord {
   updatedAt: string;
 }
 
+/** The role one direct grant gives on an asset, weakest first. */
+export type GrantRole = 'viewer' | 'commenter' | 'editor';
+
+/** Who a grant may name: a person (`user` or `guest`) or a user group. */
+export type GrantSubjectType = 'user' | 'guest' | 'group';
+
+/** One direct, non-owner grant on an asset (the server's `workspace_asset_grants` row). */
+export interface AssetGrantRecord {
+  id: string;
+  orgId: string;
+  assetId: string;
+  subjectType: GrantSubjectType;
+  subjectId: string;
+  role: GrantRole;
+  grantedBy: string | null;
+  createdAt: string;
+}
+
 /** The star key of one (org, user, asset) row. */
 export function starKey(orgId: string, userId: string, assetId: string): string {
   return `${orgId}\u0000${userId}\u0000${assetId}`;
 }
 
-/** Spaces, their explicit rows, assets, stars and the creation policy of the demo org (door 1 data). */
+/** Spaces, their explicit rows, assets, grants, stars and the creation policy of the demo org (door 1 data). */
 export class WorkspaceStore {
   spaces = new Map<string, SpaceRecord>();
   spaceMembers: SpaceMemberRecord[] = [];
   assets = new Map<string, AssetRecord>();
+  grants: AssetGrantRecord[] = [];
   stars = new Set<string>();
   policies = new Map<string, SpaceCreationPolicy>();
 
@@ -71,6 +91,7 @@ export class WorkspaceStore {
     this.spaces.clear();
     this.spaceMembers = [];
     this.assets.clear();
+    this.grants = [];
     this.stars.clear();
     this.policies.clear();
 
@@ -106,6 +127,25 @@ export class WorkspaceStore {
         updatedAt: now,
       });
       for (const userId of a.starredBy) this.stars.add(starKey(orgId, userId, a.id));
+    }
+
+    // The fixture grant names a person; seed-dev seeds no grant, so only the demo holds this one.
+    // The subject is a guest when the person's org membership is a guest's, and the asset's
+    // owner granted it. The fixture carries no grant id, so the row takes a fresh one per reset.
+    for (const g of workspaceFixture.grants) {
+      const asset = this.assets.get(g.assetId);
+      if (!asset) continue;
+      const membership = store.findMembership(orgId, g.userId);
+      this.grants.push({
+        id: randomUuid(),
+        orgId,
+        assetId: g.assetId,
+        subjectType: membership?.role === 'guest' ? 'guest' : 'user',
+        subjectId: g.userId,
+        role: g.role as GrantRole,
+        grantedBy: asset.ownerId,
+        createdAt: now,
+      });
     }
   }
 }
