@@ -28,7 +28,11 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = 
       ? embeddedQuery.data
       : null;
   const canViewRoadmapBase = Boolean(embeddedBaseAsset);
-  const roadmapLoading = Boolean(asset.embeddedBaseId) && embeddedQuery.isPending;
+  // A disabled read (no workspace door) is idle-pending forever; it is not loading.
+  const roadmapLoading =
+    Boolean(asset.embeddedBaseId) &&
+    embeddedQuery.isPending &&
+    embeddedQuery.fetchStatus !== 'idle';
   const roadmap =
     embeddedBaseAsset && canViewRoadmapBase
       ? baseRecords.filter((r) => r.tableId === embeddedBaseAsset.id)

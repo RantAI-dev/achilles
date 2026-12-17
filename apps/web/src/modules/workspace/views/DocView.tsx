@@ -42,6 +42,8 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
   // Base, never under a sample title. useWorkspaceAsset, not the editor hook, because the
   // embed needs only the answered row (title, kind), not share-link rights or editor content.
   const embeddedQuery = useWorkspaceAsset(asset.embeddedBaseId ?? null);
+  // A disabled read (no workspace door) is idle-pending forever; it is not loading.
+  const embeddedLoading = embeddedQuery.isPending && embeddedQuery.fetchStatus !== 'idle';
   const embeddedBase =
     embeddedQuery.data && !isRefused(embeddedQuery.error) && embeddedQuery.data.kind === 'base'
       ? embeddedQuery.data
@@ -120,7 +122,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
           </div>
 
           {/* Live Embedded Base Widget: shown only after the server answers for the linked Base */}
-          {asset.embeddedBaseId && embeddedQuery.isPending && (
+          {asset.embeddedBaseId && embeddedLoading && (
             <div
               role="status"
               aria-label="Loading embedded Base"
@@ -129,7 +131,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
               Loading embedded Base…
             </div>
           )}
-          {asset.embeddedBaseId && !embeddedQuery.isPending && !embeddedBase && (
+          {asset.embeddedBaseId && !embeddedLoading && !embeddedBase && (
             <p className="rounded-lg border border-border bg-background px-4 py-3 text-xs text-muted-foreground">
               Embedded Base unavailable.
             </p>
