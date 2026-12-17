@@ -6,8 +6,8 @@ use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{
-    ClientID, Doc, GetString, Options, ReadTxn, StateVector, Transact, TransactionMut, Update, Xml,
-    XmlElementPrelim, XmlFragment, XmlFragmentRef, XmlOut, XmlTextPrelim,
+    ClientID, Doc, GetString, Options, ReadTxn, StateVector, Text, Transact, TransactionMut,
+    Update, Xml, XmlElementPrelim, XmlFragment, XmlFragmentRef, XmlOut, XmlTextPrelim,
 };
 
 use super::handler::ROOT;
@@ -76,6 +76,25 @@ impl Peer {
     pub fn bad_element(&self) -> Vec<u8> {
         self.edit(|txn, fragment| {
             fragment.push_back(txn, XmlElementPrelim::empty("bad"));
+        })
+    }
+
+    /// Deletes `len` characters from index `index` in the first paragraph's text. The update
+    /// carries only a delete set: no new item, so the state vector does not move.
+    pub fn delete_in_first_paragraph(&self, index: u32, len: u32) -> Vec<u8> {
+        self.edit(|txn, fragment| {
+            let block = fragment
+                .children(txn)
+                .next()
+                .expect("the peer has a paragraph");
+            if let XmlOut::Element(element) = block {
+                for child in element.children(txn) {
+                    if let XmlOut::Text(text) = child {
+                        text.remove_range(txn, index, len);
+                        break;
+                    }
+                }
+            }
         })
     }
 
