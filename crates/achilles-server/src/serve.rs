@@ -219,12 +219,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let job_wake = Arc::new(Notify::new());
     // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
     // checked at attach. Compaction releases the reservations of the blobs it pins.
+    // Docs, Sheets and Slides duplicate their CRDT content; no hook copies a Drive file yet.
     let workspace_hooks = achilles_workspace::WorkspaceHooks::builder()
         .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(
             quota_limit,
             Arc::clone(&contributors),
         )))
         .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .with_duplicate_hook(Arc::new(achilles_crdt::CrdtDuplicateHook::default()))
         .build()?;
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_workspace_hooks(workspace_hooks)
