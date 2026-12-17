@@ -10,6 +10,9 @@ import { setOpenedShareLink, shareLinkGeneration } from './shareLinkOpened';
 /** The open refusals that name the link itself: the server's message is the page's text. */
 const REFUSED_CODES = new Set(['share_link_expired', 'share_link_revoked', 'not_found', 'permission_denied']);
 
+/** The server's text for this code is a bare "Not found.", which does not help who followed a link. */
+const UNKNOWN_LINK = 'This share link does not work. Ask the person who sent it for a new link.';
+
 type OpenerPhase =
   | { kind: 'opening' }
   | { kind: 'refused'; message: string }
@@ -87,7 +90,7 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
       if (isApiError(err) && REFUSED_CODES.has(err.code)) {
         // No retry names this link again; the token leaves the mutation cache at once.
         resetRef.current();
-        setPhase({ kind: 'refused', message: formatMutationError(err) });
+        setPhase({ kind: 'refused', message: err.code === 'not_found' ? UNKNOWN_LINK : formatMutationError(err) });
       } else {
         setPhase({ kind: 'failed', message: formatUserFacingError(err, 'This link could not be opened. Try again.') });
       }

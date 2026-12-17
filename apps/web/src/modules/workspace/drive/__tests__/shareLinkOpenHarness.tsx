@@ -22,6 +22,7 @@ import {
 
 export const LINK_DOC = 'Shared link document';
 export const NOT_AVAILABLE = 'This file is not available. It may have been moved, or your access changed.';
+export const UNKNOWN_LINK = 'This share link does not work. Ask the person who sent it for a new link.';
 /** The title as a level-1 heading; the header and the editor each render one. */
 export const findDocHeadings = () => screen.findAllByRole('heading', { level: 1, name: LINK_DOC });
 

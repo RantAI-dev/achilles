@@ -15,6 +15,7 @@ import { ALEX_ID, JORDAN_ID, switchToUser, resetDemo, type DemoRewrite, type Rec
 import {
   LINK_DOC,
   NOT_AVAILABLE,
+  UNKNOWN_LINK,
   cacheText,
   createLinkedDoc,
   fakeWsTransport,
@@ -335,10 +336,10 @@ describe('opening a share link: the review fixes', () => {
     cleanup();
 
     mountShareLink(JORDAN_ID, 'no-such-link');
-    await screen.findByText('Not found.');
+    await screen.findByText(UNKNOWN_LINK);
     await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
-    expect(screen.queryAllByText('Not found.')).toHaveLength(0);
+    expect(screen.queryAllByText(UNKNOWN_LINK)).toHaveLength(0);
   });
 
   it('a file asked for by a notification takes the place of the opener; refused later, it says so', async () => {
@@ -352,7 +353,7 @@ describe('opening a share link: the review fixes', () => {
     };
     const client = new QueryClient();
     mountShareLink(JORDAN_ID, 'no-such-link', [], rewrite, { client });
-    await screen.findByText('Not found.');
+    await screen.findByText(UNKNOWN_LINK);
     act(() => setWorkspaceAssetRequest(assetId));
     expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
     refuse = true;
@@ -422,7 +423,7 @@ describe('opening a share link: the review fixes', () => {
   it('11: on refusal the token leaves the mutation cache at once', async () => {
     const client = new QueryClient();
     mountShareLink(JORDAN_ID, 'no-such-link', [], undefined, { client });
-    const message = await screen.findByText('Not found.');
+    const message = await screen.findByText(UNKNOWN_LINK);
     expect(message.className).toContain('max-w-md');
     await waitFor(() => expect(cacheText(client)).not.toContain('no-such-link'));
     expect(screen.getByRole('button', { name: 'Go to Workspace' })).toBeTruthy();
