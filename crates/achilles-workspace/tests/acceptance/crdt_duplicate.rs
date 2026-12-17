@@ -16,9 +16,9 @@ use achilles_workspace::assets::{AssetView, CreateAssetInput};
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
 use achilles_workspace::{WorkspaceCaller, WorkspaceError, WorkspaceHooks, WorkspaceService};
 use sqlx::{AssertSqlSafe, PgPool};
-use tokio::sync::Barrier;
+use tokio::sync::{Barrier, Notify};
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, GetString, Map, Text, Transact, Update};
@@ -375,6 +375,33 @@ async fn duplicate_and_compaction_never_deadlock() {
         let copied = replay(&store.load_state(env.org, copy.id).await.unwrap());
         assert_eq!(body(&copied), body(&original), "race {race}");
     }
+    env.finish().await;
+}
+
+/// A duplicate wakes the outbox dispatcher after its commit. The wake is bound only for the
+/// duplicate, so the notified permit can only come from its `wake_outbox` call.
+#[tokio::test]
+async fn a_duplicate_wakes_the_outbox_after_it_commits() {
+    let env = Env::with_hooks(duplicate_hooks()).await;
+    let owner = env.person(OrgRole::Member).await;
+    let caller = env.caller(&owner);
+    let source = create_asset(&env.ws, &caller, AssetKind::Doc, None).await;
+    let store = crdt_store(env.pool());
+    append(
+        &store,
+        env.org,
+        source.id,
+        &[Writer::default().text("body")],
+    )
+    .await;
+
+    let wake = Arc::new(Notify::new());
+    let ws = env.ws.clone().with_outbox_wake(wake.clone());
+    let copy = ws.duplicate_asset(&caller, source.id, None).await.unwrap();
+    assert_ne!(copy.id, source.id);
+    timeout(Duration::from_secs(5), wake.notified())
+        .await
+        .expect("the duplicate wakes the outbox after its commit");
     env.finish().await;
 }
 
