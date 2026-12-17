@@ -1,0 +1,289 @@
+// Row, card and menu actions on the API hooks: rename, duplicate, move, star, and New. Rights
+// come from the server's `access`; refusals keep their dialog open with the server's error.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AssetResponse } from '../../../../api/clients/workspace';
+import { ApiError } from '../../../../api/errors';
+import {
+  driveRuntime,
+  mountDrive,
+  resetDemo,
+  waitForRequest,
+  ENGINEERING_SPACE_ID,
+  PERSONAL_SCRATCHPAD_ID,
+  type DemoRewrite,
+  type RecordedRequest,
+} from './demoDriveHarness';
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+});
+
+/** The body rows of the list table. */
+async function listRows(): Promise<HTMLElement[]> {
+  const table = await screen.findByRole('table');
+  return within(table).getAllByRole('row').slice(1);
+}
+
+/** Opens My Drive and waits for its one seeded row. */
+async function openMyDrive(): Promise<HTMLElement> {
+  await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+  await screen.findByRole('heading', { level: 1, name: 'My Drive' });
+  await screen.findByText('Personal Q1 Leadership Scratchpad');
+  const rows = await listRows();
+  return rows[0];
+}
+
+/** Opens the More actions menu of the (single) My Drive row. */
+async function openRowMenu(): Promise<void> {
+  const row = await openMyDrive();
+  await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
+}
+
+describe('Drive row actions on the API hooks', () => {
+  it('renames a file from its menu: trimmed, saved on the server, and the list follows', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    const input = await screen.findByLabelText('New name');
+    await userEvent.clear(input);
+    await userEvent.type(input, '  Renamed Scratchpad  ');
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+
+    expect(await screen.findByText('Renamed Scratchpad')).toBeTruthy();
+    const patch = await waitForRequest(
+      recorded,
+      (r) => r.method === 'PATCH' && r.path.includes(PERSONAL_SCRATCHPAD_ID)
+    );
+    expect((patch.body as { title?: string }).title).toBe('Renamed Scratchpad');
+  });
+
+  it('refuses an empty rename without asking the server', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    const input = await screen.findByLabelText('New name');
+    await userEvent.clear(input);
+    expect(screen.getByRole('button', { name: 'Rename' }).hasAttribute('disabled')).toBe(true);
+    expect(recorded.some((r) => r.method === 'PATCH')).toBe(false);
+    expect(screen.getByLabelText('New name')).toBeTruthy();
+  });
+
+  it('a refused rename stays open with the server error', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'PATCH') {
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: 'Renaming is not allowed here.',
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    const input = await screen.findByLabelText('New name');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Forbidden Name');
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Renaming is not allowed here.');
+    expect(screen.getByLabelText('New name')).toBeTruthy();
+  });
+
+  it('duplicate asks the server and shows its refusal as a toast', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
+    // The demo door holds no copy hook yet, so the server answers conflict; the toast says so.
+    expect(await screen.findByText(/cannot be copied/)).toBeTruthy();
+    await waitForRequest(
+      recorded,
+      (r) => r.method === 'POST' && r.path.includes('/duplicate')
+    );
+  });
+
+  it('moves a file to a Space from its menu, and the Space list gains it', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to Space...' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Move to Space' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Engineering/ }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Move to Space' })).toBeNull()
+    );
+    const move = await waitForRequest(
+      recorded,
+      (r) => r.method === 'POST' && r.path.includes('/move')
+    );
+    expect((move.body as { spaceId?: string }).spaceId).toBe(ENGINEERING_SPACE_ID);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Engineering' }));
+    expect(
+      await screen.findByText('Personal Q1 Leadership Scratchpad')
+    ).toBeTruthy();
+  });
+
+  it('a refused move stays open with the server error', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path.includes('/move')) {
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: 'You cannot move this file there.',
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to Space...' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Move to Space' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Engineering/ }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('You cannot move this file there.');
+    expect(screen.getByRole('dialog', { name: 'Move to Space' })).toBeTruthy();
+  });
+
+  it('star and unstar go to the server and the Starred section follows', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    const row = await openMyDrive();
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Star file' }));
+    await waitForRequest(recorded, (r) => r.method === 'PUT' && r.path.includes('/star'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Starred' }));
+    expect(await screen.findByText('Personal Q1 Leadership Scratchpad')).toBeTruthy();
+
+    const starredRow = (await listRows()).find((r) =>
+      (r.textContent ?? '').includes('Personal Q1')
+    )!;
+    await userEvent.click(within(starredRow).getByRole('button', { name: 'Unstar file' }));
+    await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/star'));
+    await waitFor(() =>
+      expect(screen.queryByText('Personal Q1 Leadership Scratchpad')).toBeNull()
+    );
+  });
+
+  it('a viewer row offers Open and Star only: no Rename, Duplicate or Move', async () => {
+    const asViewer: DemoRewrite = (req, body) => {
+      if (req.method === 'GET' && req.path.startsWith('/v1/workspace/assets?')) {
+        const page = body as { data: AssetResponse[]; nextCursor: string | null };
+        return {
+          ...page,
+          data: page.data.map((a) =>
+            a.id === PERSONAL_SCRATCHPAD_ID
+              ? {
+                  ...a,
+                  access: {
+                    ...a.access,
+                    role: 'viewer',
+                    canRename: false,
+                    canMove: false,
+                    canDuplicate: false,
+                  },
+                }
+              : a
+          ),
+        };
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], asViewer));
+    await listRows();
+    await openRowMenu();
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent?.trim());
+    expect(items).toContain('Open');
+    expect(items).toContain('Star');
+    expect(items).not.toContain('Rename');
+    expect(items).not.toContain('Duplicate');
+    expect(items.some((t) => t?.startsWith('Move to Space'))).toBe(false);
+  });
+
+  it('New creates a Document in My Drive on the server and opens it by the returned id', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Untitled Document' })
+    ).toBeTruthy();
+    const create = await waitForRequest(
+      recorded,
+      (r) => r.method === 'POST' && r.path === '/v1/workspace/assets'
+    );
+    expect(create.body).toMatchObject({
+      kind: 'doc',
+      title: 'Untitled Document',
+      spaceId: null,
+    });
+  });
+
+  it('New creates a Spreadsheet inside the selected Space', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await listRows();
+    await userEvent.click(await screen.findByRole('button', { name: 'Engineering' }));
+    await screen.findByRole('heading', { level: 1, name: 'Engineering' });
+    await listRows();
+
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Spreadsheet' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Untitled Spreadsheet' })
+    ).toBeTruthy();
+    const create = await waitForRequest(
+      recorded,
+      (r) => r.method === 'POST' && r.path === '/v1/workspace/assets'
+    );
+    expect(create.body).toMatchObject({
+      kind: 'sheet',
+      title: 'Untitled Spreadsheet',
+      spaceId: ENGINEERING_SPACE_ID,
+    });
+  });
+
+  it('a failed New shows the error toast and opens nothing', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/assets') {
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: 'Creating files here is not allowed.',
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await listRows();
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
+
+    expect(await screen.findByText('Creating files here is not allowed.')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Untitled Document' })).toBeNull();
+  });
+});

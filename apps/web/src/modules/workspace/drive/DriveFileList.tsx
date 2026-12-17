@@ -1,48 +1,120 @@
 import React from 'react';
-import { Folder, Share2, Star } from 'lucide-react';
-import { AssetIcon } from '../../../components/ui/AssetBadge';
-import { SpaceIcon } from '../../../components/ui/SpaceIcon';
+import { ArrowDown, ArrowUp, Folder, Star } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
-import { canShareAsset } from '../../../lib/permissions';
-import type {
-  Team,
-  TaskProject,
-  UserProfile,
-  WorkspaceAsset,
-  WorkspaceSpace,
-} from '../../../types/achilles';
+import type { AssetResponse } from '../../../api/clients/workspace';
+import type { TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetMoreMenu } from './AssetMoreMenu';
-import type { DriveAssetActions } from './driveTypes';
+import { AssetKindIcon, ModifiedLabel } from './driveCells';
+import type { DriveAssetActions, DriveSortDir, DriveSortKey } from './driveTypes';
 
 interface DriveFileListProps {
-  assets: WorkspaceAsset[];
-  currentUser: UserProfile;
-  spaces: WorkspaceSpace[];
-  teams: Team[];
-  projectMap: Map<string, TaskProject>;
-  getUserById: (id: string) => UserProfile;
+  assets: AssetResponse[];
   actions: DriveAssetActions;
+  /** Whether project UI may render (the tasks door). */
+  showProjects: boolean;
+  projectMap: Map<string, TaskProject>;
+  projectIdsFor: (assetId: string) => string[];
+  /** The directory, by user id, for owner avatars. */
+  usersById: Map<string, UserProfile>;
+  /** The place chip for a file outside every Space, in this view's words. */
+  fallbackLocation: string;
+  /** Whether the Name, Owner and Modified headers sort. Recent never sorts. */
+  sortable: boolean;
+  sortKey: DriveSortKey;
+  sortDir: DriveSortDir;
+  onSort: (key: DriveSortKey) => void;
 }
 
-/** The list layout of the Drive browser: one table row per file. */
+/** One sortable column header: a button that sorts by it and flips direction when pressed again. */
+const SortHeader: React.FC<{
+  label: string;
+  sortKey: DriveSortKey;
+  activeKey: DriveSortKey;
+  dir: DriveSortDir;
+  onSort: (key: DriveSortKey) => void;
+  className?: string;
+}> = ({ label, sortKey, activeKey, dir, onSort, className }) => {
+  const active = activeKey === sortKey;
+  return (
+    <th
+      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
+      className={className}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className="inline-flex items-center gap-1 font-medium hover:text-foreground transition-colors cursor-pointer"
+      >
+        <span>{label}</span>
+        {active &&
+          (dir === 'asc' ? (
+            <ArrowUp className="h-3 w-3" aria-hidden="true" />
+          ) : (
+            <ArrowDown className="h-3 w-3" aria-hidden="true" />
+          ))}
+      </button>
+    </th>
+  );
+};
+
+/** The list layout of the Drive browser: one table row per file, straight from the server. */
 export const DriveFileList: React.FC<DriveFileListProps> = ({
   assets,
-  currentUser,
-  spaces,
-  teams,
-  projectMap,
-  getUserById,
   actions,
+  showProjects,
+  projectMap,
+  projectIdsFor,
+  usersById,
+  fallbackLocation,
+  sortable,
+  sortKey,
+  sortDir,
+  onSort,
 }) => (
   <div className="w-full rounded-lg border border-border bg-card overflow-hidden">
     <table className="w-full text-left border-collapse">
       <thead>
         <tr className="bg-muted/40 border-b border-border text-xs font-medium text-muted-foreground">
-          <th className="py-2.5 pl-4 pr-4 font-medium">Name</th>
-          <th className="py-2.5 px-4 font-medium w-44 hidden lg:table-cell">Project</th>
-          <th className="py-2.5 px-4 font-medium w-48 hidden sm:table-cell">Owner</th>
-          <th className="py-2.5 px-4 font-medium w-36 hidden md:table-cell">Modified</th>
+          {sortable ? (
+            <SortHeader
+              label="Name"
+              sortKey="title"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={onSort}
+              className="py-2.5 pl-4 pr-4 font-medium"
+            />
+          ) : (
+            <th className="py-2.5 pl-4 pr-4 font-medium">Name</th>
+          )}
+          {showProjects && (
+            <th className="py-2.5 px-4 font-medium w-44 hidden lg:table-cell">Project</th>
+          )}
+          {sortable ? (
+            <SortHeader
+              label="Owner"
+              sortKey="owner"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={onSort}
+              className="py-2.5 px-4 font-medium w-48 hidden sm:table-cell"
+            />
+          ) : (
+            <th className="py-2.5 px-4 font-medium w-48 hidden sm:table-cell">Owner</th>
+          )}
+          {sortable ? (
+            <SortHeader
+              label="Modified"
+              sortKey="updatedAt"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={onSort}
+              className="py-2.5 px-4 font-medium w-36 hidden md:table-cell"
+            />
+          ) : (
+            <th className="py-2.5 px-4 font-medium w-36 hidden md:table-cell">Modified</th>
+          )}
           <th className="py-2.5 pl-4 pr-4 font-medium w-28 text-right">
             <span className="sr-only">Actions</span>
           </th>
@@ -50,19 +122,12 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
       </thead>
       <tbody className="divide-y divide-border/70">
         {assets.map((a) => {
-          const owner = getUserById(a.ownerId);
-          const assetSpace = a.spaceId
-            ? spaces.find((s) => s.id === a.spaceId)
-            : undefined;
-          const assetProjects = (a.projectIds ?? [])
-            .map((pid) => projectMap.get(pid))
-            .filter((p): p is TaskProject => Boolean(p));
-          const fallbackLocation =
-            a.driveSection === 'my-drive'
-              ? 'My Drive'
-              : a.driveSection === 'shared-with-me'
-                ? 'Shared with Me'
-                : a.folder || 'Shared Drives';
+          const owner = usersById.get(a.owner.id);
+          const assetProjects = showProjects
+            ? projectIdsFor(a.id)
+                .map((pid) => projectMap.get(pid))
+                .filter((p): p is TaskProject => Boolean(p))
+            : [];
           return (
             <tr
               key={a.id}
@@ -71,17 +136,16 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
             >
               <td className="py-3 pl-4 pr-4">
                 <div className="flex items-center gap-3 min-w-0">
-                  <AssetIcon type={a.type} size="sm" />
+                  <AssetKindIcon kind={a.kind} />
                   <span className="text-sm font-medium text-foreground truncate group-hover:text-primary transition-colors">
                     {a.title}
                   </span>
-                  {a.starred && (
+                  {a.isStarred && (
                     <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400 shrink-0" />
                   )}
-                  {assetSpace ? (
+                  {a.space ? (
                     <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0 max-w-[160px]">
-                      <SpaceIcon icon={assetSpace.icon} className="h-3 w-3 shrink-0 opacity-75" />
-                      <span className="truncate">{assetSpace.name}</span>
+                      <span className="truncate">{a.space.name}</span>
                     </span>
                   ) : (
                     <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border/80 bg-muted/35 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/85 shrink-0 max-w-[160px]">
@@ -91,79 +155,73 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
                   )}
                 </div>
               </td>
-              <td className="py-3 px-4 hidden lg:table-cell">
-                {assetProjects.length > 0 ? (
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {assetProjects.slice(0, 2).map((proj) => (
-                      <Tooltip key={proj.id} content={proj.name} side="top">
-                        <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-foreground shrink-0">
-                          <span
-                            className="h-1.5 w-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: proj.color }}
-                          />
-                          <span>{proj.key}</span>
+              {showProjects && (
+                <td className="py-3 px-4 hidden lg:table-cell">
+                  {assetProjects.length > 0 ? (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {assetProjects.slice(0, 2).map((proj) => (
+                        <Tooltip key={proj.id} content={proj.name} side="top">
+                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-foreground shrink-0">
+                            <span
+                              className="h-1.5 w-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: proj.color }}
+                            />
+                            <span>{proj.key}</span>
+                          </span>
+                        </Tooltip>
+                      ))}
+                      {assetProjects.length > 2 && (
+                        <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                          +{assetProjects.length - 2}
                         </span>
-                      </Tooltip>
-                    ))}
-                    {assetProjects.length > 2 && (
-                      <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
-                        +{assetProjects.length - 2}
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <span className="text-xs text-muted-foreground/50">—</span>
-                )}
-              </td>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-muted-foreground/50">—</span>
+                  )}
+                </td>
+              )}
               <td className="py-3 px-4 hidden sm:table-cell">
                 <div className="flex items-center gap-2 min-w-0">
-                  <UserAvatar user={owner} size="xs" />
+                  {owner ? (
+                    <UserAvatar user={owner} size="xs" />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="h-5 w-5 rounded-full bg-muted inline-flex items-center justify-center text-[9px] font-semibold text-muted-foreground shrink-0"
+                    >
+                      {a.owner.displayName.slice(0, 1)}
+                    </span>
+                  )}
                   <span className="text-sm text-muted-foreground truncate">
-                    {owner.name}
+                    {a.owner.displayName}
                   </span>
                 </div>
               </td>
               <td className="py-3 px-4 text-xs text-muted-foreground tabular-nums hidden md:table-cell">
-                {a.updatedAt}
+                <ModifiedLabel updatedAt={a.updatedAt} />
               </td>
               <td
                 className="py-3 pl-4 pr-4 text-right"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="inline-flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
-                  <Tooltip content={a.starred ? 'Unstar' : 'Star'}>
+                  <Tooltip content={a.isStarred ? 'Unstar' : 'Star'}>
                     <button
                       type="button"
-                      onClick={() => actions.toggleStar(a.id)}
-                      aria-label={a.starred ? 'Unstar file' : 'Star file'}
+                      onClick={() => actions.toggleStar(a)}
+                      aria-label={a.isStarred ? 'Unstar file' : 'Star file'}
                       className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
                     >
                       <Star
                         className={`h-4 w-4 ${
-                          a.starred ? 'text-amber-400 fill-amber-400' : ''
+                          a.isStarred ? 'text-amber-400 fill-amber-400' : ''
                         }`}
                       />
                     </button>
                   </Tooltip>
-                  {canShareAsset(currentUser, a, spaces, teams) && (
-                    <Tooltip content="Share">
-                      <button
-                        type="button"
-                        onClick={() => actions.share(a.id)}
-                        aria-label="Share file"
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-                      >
-                        <Share2 className="h-4 w-4" />
-                      </button>
-                    </Tooltip>
-                  )}
-                  <AssetMoreMenu
-                    asset={a}
-                    currentUser={currentUser}
-                    spaces={spaces}
-                    teams={teams}
-                    actions={actions}
-                  />
+                  {/* Share returns under SHARE_OPENED_FILE; see driveTypes. */}
+                  <AssetMoreMenu asset={a} showProjects={showProjects} actions={actions} />
                 </div>
               </td>
             </tr>

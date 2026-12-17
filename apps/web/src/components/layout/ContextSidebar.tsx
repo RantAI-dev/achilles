@@ -10,8 +10,6 @@ import {
   Database,
   FileEdit,
   Flag,
-  FolderClosed,
-  HardDrive,
   Inbox,
   Lock,
   Send,
@@ -21,13 +19,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { MeetingsSidebarSection } from './MeetingsSidebarSection';
+import { WorkspaceSidebarSection } from './WorkspaceSidebarSection';
 import { useAccess } from '../../api/AccessProvider';
 import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCalendarTodayIso } from '../../modules/calendar/useCalendarTodayIso';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
-import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
-import { SidebarCreateSpaceDialog } from './SidebarCreateSpaceDialog';
+import type { CalendarLayer, CompanyHoliday, MailFolder } from '../../types/achilles';
 import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
 import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSection';
 import { AdminSidebarSection } from './AdminSidebarSection';
@@ -38,18 +36,15 @@ import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { Calendar } from '../ui/calendar';
 import { SearchInput } from '../ui/SearchInput';
-import { SpaceIcon } from '../ui/SpaceIcon';
 import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
 import { useSidebarWidth } from './sidebarWidth';
 import {
-  canCreateSpace,
   canEditAsset,
   canViewAgent,
   canViewApproval,
   canViewAsset,
   canViewEmail,
-  canViewSpace,
   getAllowedAgentVisibilities,
   isApprovalPendingForUser,
   isOrgAdmin,
@@ -74,7 +69,7 @@ export const ContextSidebar: React.FC<{
   sheet?: boolean;
   /** The phone's drawer closes on this tap and unmounts the sidebar, so it shows the dialog itself. */
   onNewSpace?: () => void;
-}> = ({ className, sheet = false, onNewSpace }) => {
+}> = ({ className, sheet = false }) => {
   const {
     activeModule: liveModule,
     sidebarOpen,
@@ -87,13 +82,7 @@ export const ContextSidebar: React.FC<{
     // Workspace & Spaces
     assets,
     spaces,
-    spaceCreationPolicy,
-    selectedSpaceId,
-    setSelectedSpaceId,
     activeAssetId,
-    driveSection,
-    setDriveSection,
-    setActiveAssetId,
     // Base contextual tables
     baseRecords,
     baseAccounts,
@@ -109,7 +98,6 @@ export const ContextSidebar: React.FC<{
     currentUser,
     teams,
     projects,
-    activeProjectScope,
     // Approvals
     approvalsFilter,
     setApprovalsFilter,
@@ -152,7 +140,6 @@ export const ContextSidebar: React.FC<{
   const zoneTodayIso = useCalendarTodayIso(primaryIanaTz);
   const calendarSelectedDate = pickedCalendarDate || zoneTodayIso;
 
-  const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
   const [addingBaseTable, setAddingBaseTable] = useState(false);
   const [newBaseTableName, setNewBaseTableName] = useState('');
@@ -220,16 +207,6 @@ export const ContextSidebar: React.FC<{
     });
     return dates;
   }, [calEvents, calendarLayers, primaryIanaTz]);
-
-  const visibleSpaces = useMemo(
-    () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
-    [spaces, currentUser, teams]
-  );
-
-  const canCreateSpaceHere = useMemo(
-    () => canCreateSpace(currentUser, teams, spaceCreationPolicy),
-    [currentUser, teams, spaceCreationPolicy]
-  );
 
   const activeBaseAsset = useMemo(
     () =>
@@ -660,100 +637,7 @@ export const ContextSidebar: React.FC<{
         );
       })()}
 
-      {activeModule === 'workspace' && !activeBaseAsset && (
-        <div className="flex flex-col h-full overflow-hidden">
-          {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
-          <h2 className="sr-only">Workspace</h2>
-
-          <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
-            <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
-              Drive
-            </p>
-            <div className="space-y-0.5 mb-5">
-              {(
-                [
-                  { id: 'all', label: 'All Files', Icon: FolderClosed },
-                  { id: 'my-drive', label: 'My Drive', Icon: HardDrive },
-                  { id: 'shared-with-me', label: 'Shared with Me', Icon: Users },
-                  { id: 'starred', label: 'Starred', Icon: Star },
-                ] as { id: DriveSection; label: string; Icon: React.FC<{ className?: string }> }[]
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setDriveSection(id);
-                    setSelectedSpaceId(null);
-                    setActiveAssetId(null);
-                  }}
-                  className={`w-full h-8 flex items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    driveSection === id && !selectedSpaceId
-                      ? 'bg-brand-soft text-brand-text font-medium'
-                      : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 opacity-75" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">
-                Spaces
-              </p>
-              {canCreateSpaceHere && (
-                <SidebarSectionAddButton
-                  tooltip="New Space"
-                  onClick={onNewSpace ?? (() => setCreateSpaceOpen(true))}
-                />
-              )}
-            </div>
-            <div className="space-y-0.5">
-              {visibleSpaces.map((space) => {
-                const active = selectedSpaceId === space.id;
-                const assetCount = assets.filter(
-                  (a) =>
-                    a.spaceId === space.id &&
-                    canViewAsset(currentUser, a, spaces, teams) &&
-                    (!activeProjectScope || Boolean(a.projectIds?.includes(activeProjectScope)))
-                ).length;
-                const dimmed = Boolean(activeProjectScope) && assetCount === 0 && !active;
-                return (
-                  <button
-                    key={space.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSpaceId(space.id);
-                      setDriveSection('wiki');
-                      setActiveAssetId(null);
-                    }}
-                    className={`w-full h-8 flex items-center justify-between gap-2 rounded-lg px-2 text-[13.5px] transition-[background-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                      active
-                        ? 'bg-brand-soft text-brand-text font-medium'
-                        : dimmed
-                          ? 'text-fg-2 font-medium opacity-55 hover:opacity-100 hover:bg-sidebar-accent hover:text-foreground'
-                          : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <SpaceIcon icon={space.icon} className="h-4 w-4 opacity-75 shrink-0" />
-                      <span className="truncate">{space.name}</span>
-                      {space.visibility === 'private' && (
-                        <Lock className="h-3 w-3 opacity-60 shrink-0" />
-                      )}
-                    </span>
-                    <span className="text-xs text-fg-3 tabular-nums shrink-0">
-                      {assetCount}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <SidebarCreateSpaceDialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} />
-        </div>
-      )}
+      {activeModule === 'workspace' && !activeBaseAsset && <WorkspaceSidebarSection />}
 
       {/* TASKS SIDEBAR */}
       {activeModule === 'tasks' && <TasksSidebarSection />}

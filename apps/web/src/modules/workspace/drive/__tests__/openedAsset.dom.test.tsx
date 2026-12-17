@@ -20,6 +20,7 @@ const PRODUCT_LAUNCH_PLAN = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 const CUSTOMER_FEEDBACK_SURVEY = '304a6457-9782-59e2-8e4d-d324f4109199';
 const PRODUCT_ROADMAP = 'b62e0f49-9497-5dc1-b67e-ab41b5e8633d';
 const NOT_AVAILABLE = 'This file is not available. It may have been moved, or your access changed.';
+const EMPLOYEE_HANDBOOK = '7a1e0000-0000-4000-8000-000000000003';
 
 // Starring writes the demo store, which outlives one test, so each test starts from the fixtures.
 afterEach(() => {
@@ -87,13 +88,18 @@ describe('opened file on the demo door', () => {
   });
 
   it('a file the server does not show opens the not-available state, and Back to Drive returns to the list', async () => {
-    mountDrive();
-    await userEvent.click(await screen.findByText('Customer Feedback Survey'));
+    // Recent lists only files the viewer can open, so the missing record is served for this one.
+    mountDrive(
+      servedWith(EMPLOYEE_HANDBOOK, () => {
+        throw new ApiError({ status: 404, code: 'not_found', message: 'Not found' });
+      })
+    );
+    await userEvent.click(await screen.findByText('Employee handbook'));
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('row').length).toBeGreaterThan(1);
-    expect(headingTexts()).toEqual(['All Files']);
+    expect(headingTexts()).toEqual(['Recent']);
   });
 
   it('a file the New menu creates opens in its editor', async () => {
@@ -105,13 +111,15 @@ describe('opened file on the demo door', () => {
     expect(headingTexts()).toContain('Untitled Document');
   });
 
-  it('a file the New menu creates opens at once with the app\'s retrying client, and the server is not asked', async () => {
+  it('a Base from a template, still kept in this session only, opens at once, can be starred, and the server is not asked', async () => {
     const asked: string[] = [];
     mountDrive(servedWith('', (record) => record, (path) => asked.push(path)), new QueryClient());
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
-    await userEvent.click(items.find((item) => item.textContent?.trim() === 'Document')!);
-    expect(screen.getByText('Live Sync · 3 editors online')).toBeTruthy();
+    await userEvent.click(items.find((item) => item.textContent?.trim() === 'Base')!);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create Base' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Star Base' }));
+    expect(screen.getByRole('button', { name: 'Unstar Base' })).toBeTruthy();
     expect(asked.filter((path) => path.startsWith('/v1/workspace/assets/'))).toEqual([]);
   });
 

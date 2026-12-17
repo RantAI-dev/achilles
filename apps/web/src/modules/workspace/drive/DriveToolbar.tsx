@@ -5,41 +5,61 @@ import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../../components/ui/select';
 import type { WorkspaceAssetType } from '../../../types/achilles';
 import { DriveNewMenu } from './DriveNewMenu';
+import type { DriveSortKey, DriveTypeFilter } from './driveTypes';
 
-const TYPE_FILTER_OPTIONS: SelectOption<WorkspaceAssetType | 'all'>[] = [
+const TYPE_FILTER_OPTIONS: SelectOption<DriveTypeFilter>[] = [
   { value: 'all', label: 'All Types' },
   { value: 'doc', label: 'Docs' },
   { value: 'sheet', label: 'Sheets' },
   { value: 'slide', label: 'Slides' },
   { value: 'form', label: 'Forms' },
   { value: 'base', label: 'Base' },
+  { value: 'file', label: 'Files' },
+];
+
+const SORT_OPTIONS: SelectOption<DriveSortKey>[] = [
+  { value: 'updatedAt', label: 'Last modified' },
+  { value: 'title', label: 'Name' },
+  { value: 'owner', label: 'Owner' },
+  { value: 'kind', label: 'Type' },
+  { value: 'space', label: 'Space' },
 ];
 
 interface DriveToolbarProps {
   searchQuery: string;
   setSearchQuery: (value: string) => void;
-  workspaceTypeFilter: WorkspaceAssetType | 'all';
-  setWorkspaceTypeFilter: (value: WorkspaceAssetType | 'all') => void;
+  typeFilter: DriveTypeFilter;
+  setTypeFilter: (value: DriveTypeFilter) => void;
   layout: 'grid' | 'list';
   setLayout: (value: 'grid' | 'list') => void;
   canEditActiveSpace: boolean;
   onCreateAsset: (type: WorkspaceAssetType) => void;
   onOpenBaseTemplate: () => void;
+  /** Whether the Sort by select shows. Recent is always newest first, so it never does. */
+  showSort: boolean;
+  /** Inside a Space every row shares it, so sorting by Space is left out. */
+  inSpace: boolean;
+  sortKey: DriveSortKey;
+  onSortKeyChange: (key: DriveSortKey) => void;
 }
 
-/** Right half of the Drive header: search, the type filter, the layout toggle, and New. */
+/** Right half of the Drive header: search, the type filter, the sort, the layout toggle, and New. */
 export const DriveToolbar: React.FC<DriveToolbarProps> = ({
   searchQuery,
   setSearchQuery,
-  workspaceTypeFilter,
-  setWorkspaceTypeFilter,
+  typeFilter,
+  setTypeFilter,
   layout,
   setLayout,
   canEditActiveSpace,
   onCreateAsset,
   onOpenBaseTemplate,
+  showSort,
+  inSpace,
+  sortKey,
+  onSortKeyChange,
 }) => (
-  <div className="flex items-center gap-2.5 shrink-0">
+  <div className="flex flex-wrap items-center gap-2.5">
     <SearchInput
       value={searchQuery}
       onChange={setSearchQuery}
@@ -48,12 +68,22 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
     />
 
     <Select
-      value={workspaceTypeFilter}
-      onValueChange={setWorkspaceTypeFilter}
+      value={typeFilter}
+      onValueChange={setTypeFilter}
       options={TYPE_FILTER_OPTIONS}
       aria-label="Filter by file type"
       className="w-32 sm:w-36"
     />
+
+    {showSort && (
+      <Select
+        value={sortKey}
+        onValueChange={onSortKeyChange}
+        options={SORT_OPTIONS.filter((option) => option.value !== 'space' || !inSpace)}
+        aria-label="Sort by"
+        className="w-36 sm:w-40"
+      />
+    )}
 
     <SegmentedControl<'list' | 'grid'>
       size="md"

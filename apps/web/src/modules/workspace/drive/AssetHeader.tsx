@@ -78,7 +78,15 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
           <Button
             variant="outline"
             size="icon"
-            onClick={() => actions.linkToProject(asset.id)}
+            onClick={() =>
+              actions.linkToProject({
+                id: asset.id,
+                title: asset.title,
+                kind: asset.type,
+                spaceId: asset.spaceId ?? null,
+                ownerId: asset.ownerId,
+              })
+            }
             aria-label="Link to Project"
           >
             <FolderKanban className="h-4 w-4 text-muted-foreground" />
@@ -90,7 +98,14 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
           <Button
             variant="outline"
             size="icon"
-            onClick={() => actions.moveToSpace(asset.id)}
+            onClick={() =>
+              actions.moveToSpace({
+                id: asset.id,
+                title: asset.title,
+                kind: asset.type,
+                spaceId: asset.spaceId ?? null,
+              })
+            }
             aria-label="Move to Space"
           >
             <FolderInput className="h-4 w-4 text-muted-foreground" />
