@@ -278,3 +278,23 @@ describe('a team Space names a team: a non-admin lead is refused 403 before any 
   });
 });
 
+describe('POST a Space: the body is parsed before the guest is refused', () => {
+  test('a guest naming no visibility is 400 on /visibility', async () => {
+    const fetch = createDemoFetch();
+    const taylor = await login(fetch, 'taylor@northstar.test');
+
+    const res = await call(fetch, taylor, 'POST', '/v1/workspace/spaces', { name: 'G' });
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).errors).toEqual([expect.objectContaining({ field: '/visibility' })]);
+  });
+
+  test('a guest naming a visibility is 403 permission_denied', async () => {
+    const fetch = createDemoFetch();
+    const taylor = await login(fetch, 'taylor@northstar.test');
+
+    const res = await call(fetch, taylor, 'POST', '/v1/workspace/spaces', { name: 'G', visibility: 'company' });
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('permission_denied');
+  });
+});
+
