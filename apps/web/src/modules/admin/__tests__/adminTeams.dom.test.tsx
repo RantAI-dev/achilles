@@ -236,6 +236,42 @@ describe('AdminModule Teams tab and CreateTeamDialog', () => {
     );
   });
 
+  it('shows the auto-created Space in the Spaces list after creating a team, without a reload', async () => {
+    const spaces: Array<Record<string, unknown>> = [];
+    const { calls } = setupWithMigrated(['admin', 'admin.teams', 'contacts', 'workspace'], {
+      'GET /v1/workspace/spaces?limit=100': () => Response.json({ data: spaces, nextCursor: null }),
+      'POST /v1/teams': (body) => {
+        const b = body as { name: string; handle: string; leadId: string };
+        const space = {
+          id: '0193b2c4-0000-7000-8000-000000000104',
+          name: b.name,
+          description: '',
+          visibility: 'team',
+          defaultAccess: 'edit',
+          teamId: '0193b2c4-0000-7000-8000-000000000104',
+          icon: 'users',
+          access: { role: 'manager' },
+          createdAt: AT,
+          updatedAt: AT,
+        };
+        spaces.push(space);
+        return Response.json(
+          { id: space.id, handle: b.handle, name: b.name, description: '', leadId: b.leadId, autoSpace: true, defaultSpaceId: space.id, memberCount: 1, createdAt: AT, updatedAt: AT },
+          { status: 201 }
+        );
+      },
+    });
+
+    await screen.findByRole('heading', { name: 'Teams & Spaces' });
+    await userEvent.click(screen.getByRole('button', { name: 'New Team' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New Team' });
+    expect(within(dialog).getByLabelText('Auto-create linked Space in Workspace')).toBeTruthy();
+    await userEvent.type(within(dialog).getByLabelText('Team Name'), 'Naval Ops');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Team' }));
+    expect((calls.find((c) => c.key === 'POST /v1/teams')?.body as { autoSpace: boolean }).autoSpace).toBe(true);
+    expect(await screen.findByText('Naval Ops')).toBeTruthy();
+  });
+
   it('navigates from AdminSidebarSection Users button to UsersTab', async () => {
     setup({ capabilities: ['admin', 'contacts'], includeSidebar: true });
     const usersBtn = await screen.findByRole('button', { name: 'Users' });
