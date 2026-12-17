@@ -75,7 +75,8 @@ mod tests {
         drop(permit);
         tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
-            .expect("the wait ends once the permit is back");
+            .expect("the wait ends once the permit is back")
+            .unwrap();
     }
 
     #[tokio::test]
