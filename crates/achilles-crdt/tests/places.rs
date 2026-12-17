@@ -13,8 +13,8 @@
 mod encoder;
 
 use achilles_crdt::{
-    ExactPlace, HandlerViolation, NominalPlace, PlaceIndex, Wid, WireUpdate, resolve_build,
-    resolve_update,
+    ExactPlace, HandlerViolation, NominalPlace, PlaceIndex, Wid, WireUpdate, intern_comparisons,
+    reset_intern_comparisons, resolve_build, resolve_update,
 };
 use encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec, nested_via_origins};
 use std::sync::Arc;
@@ -664,7 +664,7 @@ fn equal_huge_root_names_are_interned_to_one_arc() {
         deletes: Vec::new(),
     };
     let doc = Doc::new();
-    let resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
+    let mut resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
     let root_arc = |index: usize| match &resolution.blocks()[index].exact {
         NominalPlace::Root(shared) => shared.clone(),
         other => panic!("root place at {index}: {other:?}"),
@@ -672,6 +672,20 @@ fn equal_huge_root_names_are_interned_to_one_arc() {
     let first_root = root_arc(0);
     assert!(Arc::ptr_eq(&first_root, &root_arc(1)));
     assert!(Arc::ptr_eq(&first_root, &root_arc(50_000)));
+    // Committing keeps the one shared allocation: both clients' stored root places are it.
+    let mut index = PlaceIndex::empty();
+    index.commit(resolution.take_staged());
+    assert_eq!(index.known_clock(2), 50_000);
+    for clock in [0, 49_999] {
+        match index.nominal_at(Wid::new(2, clock)) {
+            Some(NominalPlace::Root(shared)) => assert!(Arc::ptr_eq(&first_root, &shared)),
+            other => panic!("stored place of (2, {clock}): {other:?}"),
+        }
+    }
+    match index.nominal_at(Wid::new(3, 0)) {
+        Some(NominalPlace::Root(shared)) => assert!(Arc::ptr_eq(&first_root, &shared)),
+        other => panic!("stored place of (3, 0): {other:?}"),
+    }
 }
 
 #[test]
@@ -725,8 +739,10 @@ fn a_resent_deleted_block_over_alternating_runs_resolves_by_its_tail() {
 #[test]
 fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     // One map parent, 20,000 items each under its own distinct key, committed into the
-    // index: interning by hash keeps this linear. Restoring the linear scan over the
-    // keys list makes the commit quadratic (measured at verification, not asserted).
+    // index: interning by hash keeps this linear. The probe counter proves it without
+    // wall time: one hash probe per interned name (20,001 names), where restoring the
+    // linear scan over the keys list would count about 200 million comparisons here.
+    reset_intern_comparisons();
     let mut blocks = vec![RawBlock::item(BlockSpec::root(
         ContentSpec::TypeXmlElement("paragraph".into()),
         "default",
@@ -744,6 +760,7 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     let mut index = PlaceIndex::empty();
     index.commit(resolution.take_staged());
     assert_eq!(index.known_clock(42), 20_001);
+    assert_eq!(intern_comparisons(), 20_001);
     // A resent item under the last key still finds its stored place.
     let resent = UpdateSpec::one_client(
         42,
