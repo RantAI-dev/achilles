@@ -35,13 +35,24 @@ async fn a_join_whose_reply_fails_still_ends_the_room_after_the_grace() {
     let mut client = h.connect();
     client.auth(&h.ticket_for(&session, h.asset));
     client.hello(GENERATION, EMPTY_STATE_VECTOR.to_vec());
-    // The socket is gone before the room can answer its join.
-    h.settle().await;
+    // The socket is gone before the room can answer its join: wait until its join reached the
+    // room (the load is entered) so the abort lands while the reply is outstanding.
+    for _ in 0..100_000 {
+        if h.store.loads() >= 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
     client.abort_task();
     h.store.release_loads();
-    h.settle().await;
-    tokio::time::advance(Duration::from_secs(2)).await;
-    h.settle().await;
+    // Advance in steps, letting the room work between them, until the grace has run out.
+    for _ in 0..30 {
+        h.settle().await;
+        if h.store.checkpoints() == 1 {
+            break;
+        }
+        tokio::time::advance(Duration::from_millis(200)).await;
+    }
     assert_eq!(
         h.store.checkpoints(),
         1,
@@ -58,9 +69,13 @@ async fn an_aborted_socket_leaves_its_room_and_the_room_ends_after_the_grace() {
     client.update(GENERATION, Peer::new(1).paragraph("kept"));
     assert_eq!(client.expect_ack().await, 1);
     client.abort_task();
-    h.settle().await;
-    tokio::time::advance(Duration::from_secs(2)).await;
-    h.settle().await;
+    for _ in 0..30 {
+        h.settle().await;
+        if h.store.checkpoints() == 1 {
+            break;
+        }
+        tokio::time::advance(Duration::from_millis(200)).await;
+    }
     assert_eq!(
         h.store.checkpoints(),
         1,
