@@ -18,7 +18,7 @@ use crate::storage::{apply_ref_delta, lock_org_storage};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DriveDuplicateHook;
 
-type SourceVersionRow = (Uuid, Option<Uuid>, bool, i64, Option<i64>);
+type SourceVersionRow = (Uuid, Option<Uuid>, i64, Option<i64>);
 
 fn hook_error(message: impl Into<String>) -> StorageHookError {
     StorageHookError {
@@ -64,7 +64,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
                 .map_err(|err| hook_error(err.to_string()))?;
 
             let source: Option<SourceVersionRow> = sqlx::query_as(
-                "SELECT v.blob_id, v.thumbnail_blob_id, v.is_pinned, b.size, tb.size \
+                "SELECT v.blob_id, v.thumbnail_blob_id, b.size, tb.size \
                      FROM workspace_assets a \
                      JOIN workspace_file_versions v \
                        ON v.org_id = a.org_id AND v.asset_id = a.id \
@@ -79,24 +79,24 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             .fetch_optional(&mut *conn)
             .await
             .map_err(|err| hook_error(err.to_string()))?;
-            let Some((blob_id, thumbnail_blob_id, is_pinned, size_bytes, thumbnail_size)) = source
-            else {
+            let Some((blob_id, thumbnail_blob_id, size_bytes, thumbnail_size)) = source else {
                 return Err(hook_error("the source file has no current version"));
             };
 
             let version_id = Uuid::now_v7();
+            // is_pinned stays false on the copy: a pin belongs to the version a person
+            // pinned, and the new version has not been pinned by anyone.
             sqlx::query(
                 "INSERT INTO workspace_file_versions \
                  (id, org_id, asset_id, version_number, blob_id, thumbnail_blob_id, \
                   is_pinned, created_by) \
-                 VALUES ($1, $2, $3, 1, $4, $5, $6, $7)",
+                 VALUES ($1, $2, $3, 1, $4, $5, false, $6)",
             )
             .bind(version_id)
             .bind(dup.org_id)
             .bind(dup.new_asset_id)
             .bind(blob_id)
             .bind(thumbnail_blob_id)
-            .bind(is_pinned)
             .bind(dup.actor.user_id)
             .execute(&mut *conn)
             .await
