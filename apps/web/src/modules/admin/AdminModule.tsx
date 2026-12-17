@@ -25,6 +25,7 @@ import {
 } from '../../api/queries/useWorkspaceSpaces';
 import { useShellModules } from '../../components/layout/useShellModules';
 import { useAchilles } from '../../store/AchillesContext';
+import { useOpenSpace } from '../../store/useOpenSpace';
 import { canAccessAdminConsole, isOrgAdmin } from '../../lib/permissions';
 import { CreateSpaceDialog } from '../../components/overlays/CreateSpaceDialog';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
@@ -68,9 +69,6 @@ export const AdminModule: React.FC = () => {
     openAgentsDirectory,
     openAgent,
     setActiveModule,
-    setDriveSection,
-    setSelectedSpaceId,
-    setActiveAssetId,
     adminTab,
     setAdminTab,
     watermarkEnabled,
@@ -139,12 +137,7 @@ export const AdminModule: React.FC = () => {
   const excludedCount = aiExcludedFolders.filter((f) => f.excluded).length;
   const teamOwnedProjectsCount = projects.filter((p) => Boolean(p.ownerTeamId)).length;
 
-  const jumpToSpace = (spaceId: string) => {
-    setSelectedSpaceId(spaceId);
-    setDriveSection('wiki');
-    setActiveAssetId(null);
-    setActiveModule('workspace');
-  };
+  const jumpToSpace = useOpenSpace();
 
   if (!canAccessAdminConsole(currentUser) || !canAccess('admin')) {
     const fallbackModule = shellModules.includes('home') ? 'home' : (shellModules[0] ?? null);
