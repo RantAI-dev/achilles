@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::storage::{
     ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, reconcile_org, run_storage_reconcile_loop,
-    run_storage_reconcile_loop_with_page_size,
+    run_storage_reconcile_loop_with_page_size, run_storage_reconcile_once,
 };
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::watch;
@@ -603,5 +603,41 @@ async fn the_loop_changes_nothing_while_it_waits_out_its_first_delay() {
     stop.send(true).unwrap();
     join_within(task).await;
 
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_pass_skips_while_another_connection_holds_the_advisory_lock() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = drifted_org(pool).await;
+    // The pass's own lock name, held on a separate session as another server would hold it.
+    let mut holder = pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 0))")
+        .bind("achilles_storage_reconcile")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let ran = run_storage_reconcile_once(pool).await.unwrap();
+
+    assert!(!ran, "the pass is skipped while the lock is held");
+    assert!(
+        !support::ledger_row_exists(pool, org).await,
+        "nothing changed while the lock was held"
+    );
+    assert_eq!(support::ledger(pool, org).await, (0, 0, 0));
+
+    sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
+        .bind("achilles_storage_reconcile")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+
+    let ran = run_storage_reconcile_once(pool).await.unwrap();
+
+    assert!(ran, "the pass runs once the lock is released");
+    assert_eq!(support::ledger(pool, org).await, (40, 0, 0));
     db.finish().await;
 }

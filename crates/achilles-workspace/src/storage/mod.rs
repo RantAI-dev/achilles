@@ -45,6 +45,7 @@ pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
 pub use reconcile::{
     LedgerCorrection, ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_INTERVAL,
     reconcile_org, run_storage_reconcile_loop, run_storage_reconcile_loop_with_page_size,
+    run_storage_reconcile_once,
 };
 pub use retry::{IsStorageLimit, retry_after_prune};
 
