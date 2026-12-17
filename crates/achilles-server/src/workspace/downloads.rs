@@ -224,11 +224,6 @@ pub(crate) async fn download_share_link_file(
         Err(err) => return err.into_response(),
     };
     let link = match (request.token, request.link_id) {
-        (Some(token), None) => ShareLinkRef::Token(token),
-        (None, Some(raw)) => match parse_uuid("/linkId", &raw) {
-            Ok(link_id) => ShareLinkRef::LinkId(link_id),
-            Err(err) => return err.into_response(),
-        },
         (Some(_), Some(_)) => {
             return ApiError::from(field_error(
                 "/linkId",
@@ -236,6 +231,15 @@ pub(crate) async fn download_share_link_file(
             ))
             .into_response();
         }
+        (Some(token), None) if token.is_empty() => {
+            return ApiError::from(field_error("/token", "Give the share link token."))
+                .into_response();
+        }
+        (Some(token), None) => ShareLinkRef::Token(token),
+        (None, Some(raw)) => match parse_uuid("/linkId", &raw) {
+            Ok(link_id) => ShareLinkRef::LinkId(link_id),
+            Err(err) => return err.into_response(),
+        },
         (None, None) => {
             return ApiError::from(field_error(
                 "/token",
