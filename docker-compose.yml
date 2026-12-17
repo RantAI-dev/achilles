@@ -153,6 +153,9 @@ services:
       # server refuses to start. An empty quota value means the default.
       ACHILLES_LIVEKIT_EGRESS_ENABLED: ${ACHILLES_LIVEKIT_EGRESS_ENABLED:-false}
       ACHILLES_RECORDING_ORG_QUOTA_BYTES: ${ACHILLES_RECORDING_ORG_QUOTA_BYTES:-}
+      # Each organization's Workspace storage quota (Drive files, thumbnails, Doc and Slide images).
+      # An empty value means the default, 50 GiB.
+      ACHILLES_WORKSPACE_ORG_QUOTA_BYTES: ${ACHILLES_WORKSPACE_ORG_QUOTA_BYTES:-}
       # The page Egress loads for a recording. Empty means unset, which warns at startup; the
       # local recipe in docs/cutover.md sets it.
       ACHILLES_RECORDING_TEMPLATE_URL: ${ACHILLES_RECORDING_TEMPLATE_URL:-}
