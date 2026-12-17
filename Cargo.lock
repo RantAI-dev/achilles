@@ -300,6 +300,7 @@ dependencies = [
  "achilles-blobs",
  "achilles-contacts",
  "achilles-core",
+ "achilles-crdt",
  "achilles-db",
  "achilles-perm",
  "base64ct",
@@ -311,6 +312,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "yrs",
 ]
 
 [[package]]

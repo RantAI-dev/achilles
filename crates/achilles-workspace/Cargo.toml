@@ -29,7 +29,9 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+achilles-crdt = { workspace = true, features = ["test-support"] }
 tracing-subscriber.workspace = true
+yrs.workspace = true
 
 [[test]]
 name = "acceptance"
