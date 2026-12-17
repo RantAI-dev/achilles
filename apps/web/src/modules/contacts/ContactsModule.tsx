@@ -3,19 +3,18 @@ import { Plus, Search, Settings2, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
 import { useUserGroups } from '../../api/queries/useUserGroups';
+import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { chatNav } from '../chat/state/chatNav';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
+import { useOpenSpace } from '../../store/useOpenSpace';
+import type { WorkspaceSpace } from '../../types/achilles';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { Button } from '../../components/ui/button';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import {
-  canManageTeam,
-  canViewAgent,
-  canViewSpace,
-} from '../../lib/permissions';
+import { canManageTeam, canViewAgent } from '../../lib/permissions';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
 import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsTab';
@@ -33,14 +32,10 @@ export const ContactsModule: React.FC = () => {
     users,
     projects,
     teams,
-    spaces,
     agents,
     getUserById,
     setAppMode,
     setActiveModule,
-    setSelectedSpaceId,
-    setDriveSection,
-    setActiveAssetId,
   } = useAchilles();
   const { canAccess } = useAccess();
 
@@ -52,7 +47,6 @@ export const ContactsModule: React.FC = () => {
   const effectiveTab = effectiveContactsTab(contactsTab, isGuest, canAccess);
   const showDepartments = canAccess('contacts.departments');
   const showPresence = canAccess('presence');
-  const showWorkspace = canAccess('workspace');
   const showAgents = canAccess('agents');
   const showChat = canAccess('chat');
 
@@ -62,6 +56,9 @@ export const ContactsModule: React.FC = () => {
   const { data: directory = [] } = useDirectory({ enabled: canAccess('contacts') && !isGuest });
   const { data: groups = [] } = useUserGroups({ enabled: effectiveTab === 'groups' });
   const people = useContactsPeople();
+  const openSpace = useOpenSpace();
+  const spacesQuery = useWorkspaceSpaces({ enabled: effectiveTab === 'teams' });
+  const visibleSpaces = spacesQuery.data ?? [];
   const openPeopleSearch = useCallback(() => setPeopleOpen(true), []);
   useContactsSearchShortcut(openPeopleSearch, !isGuest && canAccess('contacts'));
 
@@ -227,14 +224,9 @@ export const ContactsModule: React.FC = () => {
                   {filteredTeams.map((team) => {
                     const lead = getUserById(team.leadId);
                     const defaultSpace = team.defaultSpaceId
-                      ? spaces.find((s) => s.id === team.defaultSpaceId) ?? null
+                      ? visibleSpaces.find((s) => s.id === team.defaultSpaceId) ?? null
                       : null;
-                    const canViewLinkedSpace = defaultSpace
-                      ? canViewSpace(currentUser, defaultSpace, teams)
-                      : false;
-                    const showSpaceButton = Boolean(
-                      showWorkspace && defaultSpace && canViewLinkedSpace
-                    );
+                    const showSpaceButton = Boolean(defaultSpace);
                     const canManage = canManageTeam(currentUser, team);
                     const isMember =
                       team.leadId === currentUser.id || team.memberIds.includes(currentUser.id);
@@ -303,15 +295,10 @@ export const ContactsModule: React.FC = () => {
                                 variant="outline"
                                 size="sm"
                                 className="flex-1 min-w-0"
-                                onClick={() => {
-                                  setSelectedSpaceId(defaultSpace.id);
-                                  setDriveSection('wiki');
-                                  setActiveAssetId(null);
-                                  setActiveModule('workspace');
-                                }}
+                                onClick={() => openSpace(defaultSpace.id)}
                               >
                                 <SpaceIcon
-                                  icon={defaultSpace.icon}
+                                  icon={defaultSpace.icon as WorkspaceSpace['icon']}
                                   className="h-3.5 w-3.5 shrink-0"
                                 />
                                 <span className="truncate">{defaultSpace.name}</span>
