@@ -47,7 +47,7 @@ function rotr32(value: number, bits: number): number {
 
 /**
  * The SHA-256 hex of `text`, computed synchronously: the demo also runs on plain http in a
- * browser, where `crypto.subtle` is missing, so the token hash cannot wait for Web Crypto.
+ * browser, where Web Crypto's digest is missing, so the token hash cannot use it.
  * Only the hash is ever stored (the server stores the same digest's bytes).
  */
 export function hashShareLinkToken(text: string): string {
