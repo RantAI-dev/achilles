@@ -9,7 +9,7 @@
  */
 export const TOASTER_PLACEMENT = {
   position: 'top-right',
-  offset: { top: 6, right: 8 },
+  offset: { top: 5, right: 8 },
   mobileOffset: { top: 60, left: 12, right: 12 },
 } as const;
 
