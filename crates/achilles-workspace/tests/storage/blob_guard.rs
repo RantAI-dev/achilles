@@ -200,6 +200,7 @@ async fn release_twice_subtracts_the_reservation_once() {
         support::reservations(pool, org).await,
         vec![(kept_blob, 200)]
     );
+    drop(conn); // sqlx pool.close() in finish() waits for every checked-out connection
     db.finish().await;
 }
 
@@ -233,6 +234,7 @@ async fn extend_sets_expires_at_to_at_least_one_hour_from_now() {
         (0, 0, 100),
         "extend changes no byte counter"
     );
+    drop(conn); // sqlx pool.close() in finish() waits for every checked-out connection
     db.finish().await;
 }
 
@@ -254,6 +256,7 @@ async fn extend_never_lowers_expires_at() {
         before,
         "extend lowered expires_at"
     );
+    drop(conn); // sqlx pool.close() in finish() waits for every checked-out connection
     db.finish().await;
 }
 
@@ -320,6 +323,7 @@ async fn release_pinned_releases_the_reserved_ids_and_returns_their_sum() {
         .await
         .unwrap();
     assert_eq!(again, 0, "a second release finds nothing to release");
+    drop(conn); // sqlx pool.close() in finish() waits for every checked-out connection
     db.finish().await;
 }
 
