@@ -9,6 +9,9 @@ const idOf = (email: string): string => usersFixture.find((u) => u.email === ema
 const ALEX = idOf('alex@rantai.test');
 const MAYA = idOf('maya@rantai.test');
 
+const ENTERPRISE_PILOT = '4140ff2f-b509-52b5-ace3-81d443f38abd';
+const NORTHSTAR_BRIEF = '0db64d98-e0dd-50f0-9ef7-1ca6b4477998';
+const NO_SUCH_ID = '00000000-0000-4000-8000-000000000000';
 
 type Fetch = ReturnType<typeof createDemoFetch>;
 interface FieldErr { field: string; code: string }
@@ -141,6 +144,33 @@ describe('GET settings: canCreateSpace is the rule POST /spaces applies', () => 
     const settings = await call(fetch, maya, 'GET', '/v1/workspace/settings');
     expect(await settings.json()).toMatchObject({ canCreateSpace: false });
     expect((await call(fetch, maya, 'POST', '/v1/workspace/spaces', { name: 'Maya company', visibility: 'company' })).status).toBe(403);
+  });
+});
+
+describe('DELETE a star: the caller removes their own row, whether or not the asset is still viewable', () => {
+  test('a member removed from a private Space can still unstar, and the starred list drops the asset', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const maya = await login(fetch, 'maya@rantai.test');
+    expect((await call(fetch, alex, 'PUT', `/v1/workspace/spaces/${ENTERPRISE_PILOT}/members/${MAYA}`, { role: 'member' })).status).toBe(200);
+    expect((await call(fetch, maya, 'PUT', `/v1/workspace/assets/${NORTHSTAR_BRIEF}/star`)).status).toBe(204);
+    expect((await call(fetch, alex, 'DELETE', `/v1/workspace/spaces/${ENTERPRISE_PILOT}/members/${MAYA}`)).status).toBe(204);
+    expect((await call(fetch, maya, 'GET', `/v1/workspace/assets/${NORTHSTAR_BRIEF}`)).status).toBe(404);
+
+    expect((await call(fetch, maya, 'DELETE', `/v1/workspace/assets/${NORTHSTAR_BRIEF}/star`)).status).toBe(204);
+    const starred = (await (await call(fetch, maya, 'GET', '/v1/workspace/assets?view=starred&limit=100')).json()) as {
+      data: { id: string }[];
+    };
+    expect(starred.data.map((a) => a.id)).not.toContain(NORTHSTAR_BRIEF);
+  });
+
+  test('unstarring an asset that does not exist is 404 not_found, as the server answers', async () => {
+    const fetch = createDemoFetch();
+    const maya = await login(fetch, 'maya@rantai.test');
+
+    const res = await call(fetch, maya, 'DELETE', `/v1/workspace/assets/${NO_SUCH_ID}/star`);
+    expect(res.status).toBe(404);
+    expect((await errorOf(res)).code).toBe('not_found');
   });
 });
 
