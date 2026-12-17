@@ -12,9 +12,10 @@ use std::sync::{Mutex, PoisonError};
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{
     BlobCheckError, BoxFuture, Changes, CompactionExtractor, CrdtAssetHandler, ExtractError,
-    ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+    ExtractedContent, HandlerLimits, HandlerViolation, RootKind, WireUpdate,
 };
 use uuid::Uuid;
+use yrs::updates::encoder::Encode;
 use yrs::{Any as YAny, Doc, Out, ReadTxn, Transact, Xml, XmlFragment, XmlOut};
 
 /// The one root every test update writes to.
@@ -26,6 +27,8 @@ pub struct TestHandler {
     blob_checks: AtomicUsize,
     panic_next: AtomicBool,
     panic_next_blob_check: AtomicBool,
+    refuse_next_check: AtomicBool,
+    check_svs: Mutex<Vec<Vec<u8>>>,
     blob_gate: tokio::sync::watch::Sender<bool>,
 }
 
@@ -46,6 +49,8 @@ impl TestHandler {
             blob_checks: AtomicUsize::new(0),
             panic_next: AtomicBool::new(false),
             panic_next_blob_check: AtomicBool::new(false),
+            refuse_next_check: AtomicBool::new(false),
+            check_svs: Mutex::new(Vec::new()),
             blob_gate: tokio::sync::watch::channel(true).0,
         }
     }
@@ -71,6 +76,19 @@ impl TestHandler {
     /// The next blob check panics instead of answering. Only that one call panics.
     pub fn panic_next_blob_check(&self) {
         self.panic_next_blob_check.store(true, Ordering::SeqCst);
+    }
+
+    /// The next `check_update` refuses. Only that one call refuses.
+    pub fn refuse_next_check_update(&self) {
+        self.refuse_next_check.store(true, Ordering::SeqCst);
+    }
+
+    /// The encoded document state vectors `check_update` saw, in call order.
+    pub fn check_update_svs(&self) -> Vec<Vec<u8>> {
+        self.check_svs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Holds every blob check open until `release_blob_checks`.
@@ -111,6 +129,23 @@ impl CrdtAssetHandler for TestHandler {
 
     fn room_state(&self, _doc: &Doc) -> Box<dyn Any + Send> {
         Box::new(())
+    }
+
+    fn check_update(
+        &self,
+        doc: &Doc,
+        _update: &WireUpdate,
+        _state: &mut (dyn Any + Send),
+    ) -> Result<(), HandlerViolation> {
+        let sv = doc.transact().state_vector().encode_v1();
+        self.check_svs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sv);
+        if self.refuse_next_check.swap(false, Ordering::SeqCst) {
+            return Err(HandlerViolation::Structural);
+        }
+        Ok(())
     }
 
     fn validate_changes(
