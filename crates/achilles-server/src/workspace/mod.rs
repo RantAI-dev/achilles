@@ -5,6 +5,7 @@
 //! parsed into the domain enums so a bad value answers with a field pointer.
 
 mod assets;
+mod files;
 mod settings;
 mod share_links;
 mod sharing;
@@ -13,7 +14,7 @@ mod spaces;
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceCaller;
-use achilles_workspace::assets::view::{AssetAccess, AssetSpace, AssetView};
+use achilles_workspace::assets::view::{AssetAccess, AssetSpace, AssetView, CurrentVersionView};
 use achilles_workspace::spaces::{Space, SpaceAccess, SpaceMember};
 use axum::Router;
 use axum::body::Body;
@@ -34,6 +35,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(assets::router())
         .merge(sharing::router())
         .merge(share_links::router())
+        .merge(files::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -45,6 +47,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(assets::AssetsDoc::openapi());
     doc.merge(sharing::SharingDoc::openapi());
     doc.merge(share_links::ShareLinksDoc::openapi());
+    doc.merge(files::FilesDoc::openapi());
     doc
 }
 
@@ -231,6 +234,32 @@ impl From<AssetAccess> for AssetAccessResponse {
     }
 }
 
+/// The current file version of a Drive file, carried on attach, thumbnail and duplicate
+/// answers (and single-asset reads). `hasThumbnail` lives here, not on the asset.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CurrentVersionResponse {
+    pub id: String,
+    pub version_number: i32,
+    pub size_bytes: i64,
+    pub content_type: String,
+    pub filename: String,
+    pub has_thumbnail: bool,
+}
+
+impl From<CurrentVersionView> for CurrentVersionResponse {
+    fn from(version: CurrentVersionView) -> Self {
+        Self {
+            id: version.id.to_string(),
+            version_number: version.version_number,
+            size_bytes: version.size_bytes,
+            content_type: version.content_type,
+            filename: version.filename,
+            has_thumbnail: version.has_thumbnail,
+        }
+    }
+}
+
 /// One asset as the API returns it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +275,8 @@ pub(crate) struct AssetResponse {
     pub trashed_at: Option<String>,
     pub purge_at: Option<String>,
     pub access: AssetAccessResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<CurrentVersionResponse>,
 }
 
 impl From<AssetView> for AssetResponse {
@@ -265,6 +296,7 @@ impl From<AssetView> for AssetResponse {
             trashed_at: asset.trashed_at,
             purge_at: asset.purge_at,
             access: AssetAccessResponse::from(asset.access),
+            current_version: asset.current_version.map(CurrentVersionResponse::from),
         }
     }
 }
