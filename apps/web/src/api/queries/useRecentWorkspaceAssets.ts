@@ -6,7 +6,7 @@ import {
   type AssetListQuery,
   type AssetResponse,
 } from '../clients/workspace';
-import { retryWorkspaceRead, useWorkspaceQueryClient, workspaceKeys } from './workspaceKeys';
+import { useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from './workspaceKeys';
 import { useWorkspaceSpaces } from './useWorkspaceSpaces';
 
 /** Rows taken from each part of the Recent merge: My Drive, Shared with Me, and each Space. */
@@ -61,7 +61,7 @@ export function useRecentWorkspaceAssets(
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           listAssetsPage(transport, part, null, RECENT_PER_PART, signal),
         enabled: active,
-        retry: retryWorkspaceRead,
+        retry: workspaceReadRetry(queryClient),
       })),
     },
     queryClient

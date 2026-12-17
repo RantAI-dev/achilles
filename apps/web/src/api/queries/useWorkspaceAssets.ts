@@ -17,7 +17,7 @@ import {
   type MoveAssetRequest,
   type PatchAssetRequest,
 } from '../clients/workspace';
-import { invalidateAssetReads, retryWorkspaceRead, useWorkspaceQueryClient, workspaceKeys } from './workspaceKeys';
+import { invalidateAssetReads, useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from './workspaceKeys';
 
 /** Rows per asset list page; the server's default page size, under its cap of 100. */
 export const ASSET_PAGE_SIZE = 50;
@@ -37,7 +37,7 @@ export function useWorkspaceAssets(query: AssetListQuery, options?: { enabled?: 
         listAssetsPage(transport, query, pageParam, ASSET_PAGE_SIZE, signal),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
       enabled: (options?.enabled ?? true) && canAccess('workspace'),
-      retry: retryWorkspaceRead,
+      retry: workspaceReadRetry(queryClient),
     },
     queryClient
   );
@@ -54,7 +54,7 @@ export function useWorkspaceAsset(assetId: string | null | undefined, options?: 
       queryKey: workspaceKeys.asset(epoch, assetId ?? ''),
       queryFn: ({ signal }) => getAsset(transport, assetId!, signal),
       enabled: Boolean(assetId) && (options?.enabled ?? true) && canAccess('workspace'),
-      retry: retryWorkspaceRead,
+      retry: workspaceReadRetry(queryClient),
     },
     queryClient
   );

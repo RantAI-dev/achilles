@@ -28,9 +28,14 @@ export function useWorkspaceQueryClient(): QueryClient {
   return useFeatureQueryClient(workspaceQueryClient);
 }
 
-/** The retry of every read. A refusal, a bad request or an ended session stays so; a retry only keeps the loader up. */
-export function retryWorkspaceRead(failures: number, error: unknown): boolean {
+/** A refusal, a bad request or an ended session stays so; a retry only keeps the loader up. */
+function retryUnlessRefused(failures: number, error: unknown): boolean {
   return !isRefused(error) && !(isApiError(error) && [400, 401].includes(error.status)) && failures < 3;
+}
+
+/** The retry of every Workspace read. A client with its own rule, such as the fallback's "never", keeps it. */
+export function workspaceReadRetry(queryClient: QueryClient) {
+  return queryClient.getDefaultOptions().queries?.retry ?? retryUnlessRefused;
 }
 
 /**
