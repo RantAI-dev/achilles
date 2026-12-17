@@ -3,6 +3,7 @@
 // shown once, what was removed, the refused dialog, and opening a shared file by notification.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import type {
   AssetPageResponse,
@@ -187,21 +188,23 @@ describe('the share dialog', () => {
 
   });
 
-  it('3: a suggested person and a suggested group can be added', async () => {
+  it('3: a suggested person can be added', async () => {
     mountDrive(driveRuntime([]));
     const dialog = await openShareFromRow(LAUNCH_PLAN);
-    await within(dialog).findByText('People with access');
     const field = within(dialog).getByLabelText('Add people');
     await userEvent.click(field);
-    // A suggested person fills the field and can be added.
-    await userEvent.clear(field);
     await userEvent.paste('David');
     await userEvent.click(await within(dialog).findByRole('button', { name: /David Kim/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add person or group' }));
     expect(await within(dialog).findByRole('button', { name: 'Remove David Kim' })).toBeTruthy();
     expect((field as HTMLInputElement).value).toBe('');
+  });
 
-    // A suggested group can be added the same way.
+  it('3: a suggested group can be added', async () => {
+    mountDrive(driveRuntime([]));
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    const field = within(dialog).getByLabelText('Add people');
+    await userEvent.click(field);
     await userEvent.paste('Q4 Launch');
     await userEvent.click(await within(dialog).findByRole('button', { name: /Q4 Launch Team/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add person or group' }));
@@ -419,7 +422,10 @@ describe('the share dialog', () => {
       }
       return body;
     };
-    mountDrive(driveRuntime([], rewrite));
+    // Retries exhaust at once, so Try again shows inside the test's time budget.
+    mountDrive(driveRuntime([], rewrite), {
+      client: new QueryClient({ defaultOptions: { queries: { retryDelay: 10 } } }),
+    });
     const failedDialog = await openShareFromRow(LAUNCH_PLAN);
     const retry = await within(failedDialog).findByRole('button', { name: 'Try again' });
     mode = 'off';
