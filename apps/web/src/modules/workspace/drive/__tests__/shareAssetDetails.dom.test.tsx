@@ -10,13 +10,13 @@ import {
   ALEX_ID,
   JORDAN_ID,
   TAYLOR_ID,
+  navigateToEntity,
   resetDemo,
   switchToUser,
   waitForRequest,
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
-import { setWorkspaceAssetRequest } from '../workspaceNav';
 import {
   LAUNCH_PLAN,
   LAUNCH_PLAN_ID,
@@ -320,7 +320,7 @@ describe('the share dialog in detail', () => {
     await screen.findByRole('heading', { level: 2, name: ROADMAP });
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     await screen.findByRole('dialog');
-    act(() => setWorkspaceAssetRequest(LAUNCH_PLAN_ID));
+    act(() => navigateToEntity!('workspace', LAUNCH_PLAN_ID));
     expect((await screen.findAllByText(LAUNCH_PLAN)).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
     expect(screen.getAllByRole('heading', { level: 1, name: LAUNCH_PLAN }).length).toBeGreaterThan(0);

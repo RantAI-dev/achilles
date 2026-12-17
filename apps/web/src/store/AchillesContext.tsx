@@ -2400,23 +2400,12 @@ export const AchillesProvider: React.FC<{
     );
   }, []);
 
-  const openWorkspaceAsset = useCallback(
-    (assetId: string) => {
-      const asset = assets.find((a) => a.id === assetId);
-      if (!asset || !canViewAsset(currentUser, asset, spaces, teams)) {
-        showToast(
-          'Access restricted',
-          'You do not have permission to open this file or Space.',
-          'info'
-        );
-        return;
-      }
-      setAppMode('prototype');
-      setActiveModuleState('workspace');
-      setActiveAssetId(assetId);
-    },
-    [assets, currentUser, spaces, teams, showToast]
-  );
+  // Any id opens the Workspace on that file; the server answers whether it may be seen.
+  const openWorkspaceAsset = useCallback((assetId: string) => {
+    setAppMode('prototype');
+    setActiveModuleState('workspace');
+    setActiveAssetId(assetId);
+  }, []);
 
   const openBaseTemplateModal = useCallback(() => {
     setBaseTemplateModalOpen(true);
@@ -3611,29 +3600,9 @@ export const AchillesProvider: React.FC<{
       }
 
       if (module === 'workspace') {
-        if (entityId) {
-          const targetAsset = assets.find((a) => a.id === entityId);
-          if (!targetAsset || !canViewAsset(currentUser, targetAsset, spaces, teams)) {
-            appendAudit(
-              'PERMISSION',
-              'ASSET_DEEP_LINK_DENIED',
-              entityId,
-              `${currentUser.name} attempted deep-link navigation to restricted workspace file "${entityId}".`,
-              'BLOCKED'
-            );
-            showToast(
-              'Access restricted',
-              "You don't have access to this workspace file.",
-              'info'
-            );
-            return;
-          }
-          setActiveModuleState('workspace');
-          setActiveAssetId(targetAsset.id);
-        } else {
-          setActiveModuleState('workspace');
-          setActiveAssetId(null);
-        }
+        // Any id opens the Workspace on that file; the server answers whether it may be seen.
+        setActiveModuleState('workspace');
+        setActiveAssetId(entityId ?? null);
         return;
       }
 
