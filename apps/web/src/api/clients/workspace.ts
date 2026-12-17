@@ -17,6 +17,11 @@ export type CreateAssetRequest = components['schemas']['CreateAssetRequest'];
 export type PatchAssetRequest = components['schemas']['PatchAssetRequest'];
 export type DuplicateAssetRequest = components['schemas']['DuplicateAssetRequest'];
 export type MoveAssetRequest = components['schemas']['MoveAssetRequest'];
+export type AssetGrantResponse = components['schemas']['AssetGrantResponse'];
+export type GrantSubjectResponse = components['schemas']['GrantSubjectResponse'];
+export type AssetGrantPageResponse = components['schemas']['AssetGrantPageResponse'];
+export type CreateGrantRequest = components['schemas']['CreateGrantRequest'];
+export type PatchGrantRequest = components['schemas']['PatchGrantRequest'];
 
 export type AssetView = 'my_drive' | 'shared_with_me' | 'starred' | 'space';
 
@@ -142,4 +147,46 @@ export function starAsset(t: Transport, assetId: string): Promise<void> {
 
 export function unstarAsset(t: Transport, assetId: string): Promise<void> {
   return t.request<void>({ method: 'DELETE', path: `${assetPath(assetId)}/star` });
+}
+
+function grantsPath(assetId: string): string {
+  return `${assetPath(assetId)}/grants`;
+}
+
+function grantPath(assetId: string, grantId: string): string {
+  return `${grantsPath(assetId)}/${encodeURIComponent(grantId)}`;
+}
+
+/** The query string of one grant list page: the page size and the cursor. */
+export function grantListPath(assetId: string, limit: number, cursor: string | null): string {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== null) params.set('cursor', cursor);
+  return `${grantsPath(assetId)}?${params.toString()}`;
+}
+
+export function listGrantsPage(
+  t: Transport,
+  assetId: string,
+  cursor: string | null,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<AssetGrantPageResponse> {
+  return t.request<AssetGrantPageResponse>({ method: 'GET', path: grantListPath(assetId, limit, cursor), signal });
+}
+
+export function createGrant(t: Transport, assetId: string, body: CreateGrantRequest): Promise<AssetGrantResponse> {
+  return t.request<AssetGrantResponse>({ method: 'POST', path: grantsPath(assetId), body });
+}
+
+export function updateGrant(
+  t: Transport,
+  assetId: string,
+  grantId: string,
+  body: PatchGrantRequest,
+): Promise<AssetGrantResponse> {
+  return t.request<AssetGrantResponse>({ method: 'PATCH', path: grantPath(assetId, grantId), body });
+}
+
+export function removeGrant(t: Transport, assetId: string, grantId: string): Promise<void> {
+  return t.request<void>({ method: 'DELETE', path: grantPath(assetId, grantId) });
 }
