@@ -19,7 +19,9 @@
 # same list; change both together.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$(git rev-parse --show-toplevel)" || exit 2
+top="$(git rev-parse --show-toplevel)" || exit 2
+[ -n "$top" ] || { echo "guard: git cannot find the repository root" >&2; exit 2; }
+cd "$top" || exit 2
 
 base="${1:?usage: scripts/guard-diff.sh <base-ref> [--scope '<regex>'] [--max-lines N]}"; shift
 scope=""; max_lines=600
@@ -49,7 +51,7 @@ test_decl='^\s*((test|it|describe)(\.each)?\(|#\[(tokio::)?test|def test_|func T
 skip_pat='\.(skip|only|todo)\(|\b(xit|xdescribe|xtest)\(|#\[ignore|@pytest\.mark\.(skip|xfail)|\bt\.Skip\('
 suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|nocheck)|#!?\[allow\(|# *type: *ignore|# *noqa|\bas any\b|--no-verify'
 secret_pat='AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{24,}|\bghp_[A-Za-z0-9]{36}|\bxox[baprs]-[A-Za-z0-9-]{10,}'
-deps_file='(^|/)(package\.json|bun\.lock|pnpm-lock\.yaml|package-lock\.json|Cargo\.toml|Cargo\.lock|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|go\.(mod|sum))$'
+deps_file='(^|/)(package\.json|bun\.lock|pnpm-lock\.yaml|package-lock\.json|Cargo\.toml|Cargo\.lock|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|go\.(mod|sum)|\.gitmodules)$'
 
 work="$(mktemp -d)" || exit 2
 trap 'rm -rf "$work"' EXIT
@@ -60,9 +62,29 @@ lane_read() {
   git --attr-source="$attr_tree" diff "${pins[@]}" "$@" "$mb" HEAD -- >"$out" 2>"$work/err" || {
     echo "guard: git diff failed: $(head -n 1 "$work/err")" >&2; exit 2; }
 }
-# test_cases <rev> <path>: the test declarations in the file at <rev>, zero when it is not a file.
-# Counted from the two blobs, so a diff's alignment cannot hide a lost test.
-test_cases() { git cat-file blob "$1:$2" 2>/dev/null | grep -aEc -- "$test_decl" || true; }
+# test_cases <rev> <path>: the test declarations in the file at <rev>, zero when the path is
+# missing or not a regular file. Counted from the two blobs, so a diff's alignment cannot hide a
+# lost test. A regular file that cannot be read fails (the caller stops with exit 2).
+test_cases() {
+  local entry mode shown rc
+  git ls-tree -z "$1" -- "$2" > "$work/tree" || return 1
+  [ -s "$work/tree" ] || { echo 0; return 0; }
+  IFS= read -r -d '' entry < "$work/tree" || return 1
+  mode="${entry%% *}"; shown="${entry#*$'\t'}"
+  [ "$shown" = "$2" ] || { echo 0; return 0; }
+  case "$mode" in 100644|100755) ;; *) echo 0; return 0 ;; esac
+  git cat-file blob "$1:$2" > "$work/blob" || return 1
+  grep -acE -- "$test_decl" "$work/blob" > "$work/count"; rc=$?
+  [ "$rc" -le 1 ] || return 1
+  cat "$work/count"
+}
+# name_grep <out> <in> <grep args...>: filters a NUL-separated name list into <out>. A grep
+# failure past "no match" stops the guard, instead of reading as "nothing matched".
+name_grep() {
+  local out="$1" in="$2"; shift 2
+  grep -azE "$@" "$in" > "$out"; local rc=$?
+  [ "$rc" -le 1 ] || { echo "guard: cannot match the changed names" >&2; exit 2; }
+}
 
 lane_read "$work/names" -z --name-only
 changed=()
@@ -71,13 +93,15 @@ while IFS= read -r -d '' f; do changed+=("$f"); done < "$work/names"
 
 # 1. Scope
 if [ -n "$scope" ]; then
-  while IFS= read -r -d '' f; do block "scope: $f is outside the brief's scope"; done \
-    < <(grep -azEv -- "$scope" "$work/names" || true)
+  name_grep "$work/outside" "$work/names" -v -- "$scope"
+  while IFS= read -r -d '' f; do block "scope: $f is outside the brief's scope"; done < "$work/outside"
 fi
 
 # 2. Protected paths (one regex per line in .agents/protected-paths). One grep tells whether any
 # pattern matches a changed name; only then is each pattern tried, to name the one that matched.
-mapfile -t protected < <(grep -Ev '^(#|$)' "$rules/protected-paths" || true)
+grep -Ev '^(#|$)' "$rules/protected-paths" > "$work/protected.txt"; rc=$?
+[ "$rc" -le 1 ] || { echo "guard: cannot read $rules/protected-paths" >&2; exit 2; }
+mapfile -t protected < "$work/protected.txt"
 if [ "${#protected[@]}" -gt 0 ]; then
   printf '%s\n' "${protected[@]}" > "$work/protected.re"
   # grep exits 2 on a bad pattern: that stops the guard, instead of reading as "nothing protected".
@@ -87,8 +111,9 @@ if [ "${#protected[@]}" -gt 0 ]; then
   if [ "$hit" -eq 0 ]; then
     before_blocks=$blocks
     for pat in "${protected[@]}"; do
+      name_grep "$work/hits" "$work/names" -- "$pat"
       while IFS= read -r -d '' f; do block "protected: $f matches '$pat' (needs the owner's sign-off)"; done \
-        < <(grep -azE -- "$pat" "$work/names" || true)
+        < "$work/hits"
     done
     [ "$blocks" -gt "$before_blocks" ] \
       || { echo "guard: protected-paths matched a changed name but no name could be read" >&2; exit 2; }
@@ -98,43 +123,62 @@ fi
 # 3. Tests deleted or thinned. A rename is a delete and an add, so a test moved out of the tests is
 # deleted here. A type change (a regular file replaced by a symlink) counts as a change to keep its cases.
 lane_read "$work/deleted" -z --name-only --diff-filter=D
-while IFS= read -r -d '' f; do block "tests: $f was deleted"; done \
-  < <(grep -azE -- "$test_file" "$work/deleted" || true)
+name_grep "$work/hits" "$work/deleted" -- "$test_file"
+while IFS= read -r -d '' f; do block "tests: $f was deleted"; done < "$work/hits"
 lane_read "$work/changed-tests" -z --name-only --diff-filter=MT
+name_grep "$work/hits" "$work/changed-tests" -- "$test_file"
 while IFS= read -r -d '' f; do
-  before="$(test_cases "$mb" "$f")"; after="$(test_cases HEAD "$f")"
+  before="$(test_cases "$mb" "$f")" || { echo "guard: cannot count the test cases in $f at the base" >&2; exit 2; }
+  after="$(test_cases HEAD "$f")" || { echo "guard: cannot count the test cases in $f at the head" >&2; exit 2; }
   [ "$before" -gt "$after" ] && block "tests: $f lost $((before - after)) test case(s)"
-done < <(grep -azE -- "$test_file" "$work/changed-tests" || true)
+done < "$work/hits"
 
 # 4-6. Added lines: skips, suppressions, secrets. Inside a hunk a line that starts with "+++ " is
 # content, not a file header, so it is scanned like any other added line.
 lane_read "$work/patch" -U0
 # NUL bytes are dropped first: awk implementations differ on them, and a dropped byte only joins
-# the text on either side, so a pattern split by one is still found.
-while IFS= read -r line; do
-  loc="${line%%$'\t'*}"; text="${line#*$'\t'}"
-  if   printf '%s' "$text" | grep -Eq "$secret_pat";   then block "secret: $loc looks like a credential"
-  elif printf '%s' "$text" | grep -Eq "$skip_pat";     then block "skip: $loc: $(printf '%s' "$text" | cut -c1-100)"
-  elif printf '%s' "$text" | grep -Eq "$suppress_pat"; then warn  "suppression: $loc: $(printf '%s' "$text" | cut -c1-100)"
-  fi
-done < <(tr -d '\000' < "$work/patch" | awk '
+# the text on either side, so a pattern split by one is still found. Both steps write files, so a
+# failure stops here instead of reading as "no added lines".
+tr -d '\000' < "$work/patch" > "$work/text" || { echo "guard: cannot read the patch" >&2; exit 2; }
+awk '
   /^diff --git /                   { inhunk = 0; next }
   /^@@ /                           { inhunk = 1; split($3, a, ","); n = substr(a[1], 2) + 0; next }
   !inhunk && /^\+\+\+ /            { file = substr($0, 7); next }
   inhunk && /^\+/                  { printf "%s:%d\t%s\n", file, n, substr($0, 2); n++ }
-')
+' "$work/text" > "$work/added" || { echo "guard: cannot read the added lines" >&2; exit 2; }
+while IFS= read -r line; do
+  loc="${line%%$'\t'*}"; text="${line#*$'\t'}"
+  grep -Eq -- "$secret_pat" <<<"$text"; rc=$?
+  [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
+  if [ "$rc" -eq 0 ]; then
+    block "secret: $loc looks like a credential"
+  else
+    grep -Eq -- "$skip_pat" <<<"$text"; rc=$?
+    [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
+    if [ "$rc" -eq 0 ]; then
+      block "skip: $loc: $(printf '%s' "$text" | cut -c1-100)"
+    else
+      grep -Eq -- "$suppress_pat" <<<"$text"; rc=$?
+      [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
+      [ "$rc" -eq 0 ] && warn "suppression: $loc: $(printf '%s' "$text" | cut -c1-100)"
+    fi
+  fi
+done < "$work/added"
 
 # 7. Dependencies
+name_grep "$work/hits" "$work/names" -- "$deps_file"
 while IFS= read -r -d '' f; do warn "deps: $f changed — a new dependency needs the owner's approval"; done \
-  < <(grep -azE -- "$deps_file" "$work/names" || true)
+  < "$work/hits"
 
 # 8. Size: added and removed lines, with renames already split into a delete and an add
 lane_read "$work/numstat" --numstat
-lines=$(awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }' "$work/numstat")
+lines=$(awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }' "$work/numstat") \
+  || { echo "guard: cannot count the changed lines" >&2; exit 2; }
 [ "$lines" -gt "$max_lines" ] && warn "size: $lines changed lines (limit $max_lines) — review quality drops on large diffs; split it"
 
 # 9. Uncommitted work
-[ -n "$(git status --porcelain)" ] && warn "dirty: uncommitted changes are not part of what you are reviewing"
+dirty="$(git status --porcelain)" || { echo "guard: cannot read the working tree status" >&2; exit 2; }
+[ -n "$dirty" ] && warn "dirty: uncommitted changes are not part of what you are reviewing"
 
 echo "guard: $blocks block, $warns warn (${#changed[@]} files, $lines lines)"
 [ "$blocks" -eq 0 ]

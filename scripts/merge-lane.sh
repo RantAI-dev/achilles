@@ -16,7 +16,9 @@
 # rules that judge it. Every diff is read with the pinned options of guard-diff.sh.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$(git rev-parse --show-toplevel)" || exit 2
+top="$(git rev-parse --show-toplevel)" || exit 2
+[ -n "$top" ] || { echo "lane: git cannot find the repository root" >&2; exit 2; }
+cd "$top" || exit 2
 base="${1:?usage: scripts/merge-lane.sh <base-ref> [--max-lines N]}"; shift
 max_lines=600
 [ "${1:-}" = --max-lines ] && max_lines="${2:?}"
@@ -37,7 +39,7 @@ git --attr-source="$attr_tree" diff "${pins[@]}" -z --name-only "$mb" HEAD -- > 
 
 reasons=()
 # Names only, NUL-separated: a quoted or non-ASCII name stays one path that the patterns can match.
-while IFS= read -r pat; do
+while IFS= read -r pat || [ -n "$pat" ]; do
   case "$pat" in ''|'#'*) continue ;; esac
   # grep exits 2 on a bad pattern: that stops the lane, instead of reading as "nothing risky".
   # -a: a name that is not valid UTF-8 makes grep treat the list as binary and hide the match.
@@ -51,7 +53,8 @@ while IFS= read -r pat; do
 done < "$rules/risky-paths"
 
 guard_err=0
-guard_out="$("$here/guard-diff.sh" "$base" --max-lines "$max_lines" 2>&1)" || guard_err=$?
+# bash, not the file itself: lane.yml writes the guard out with cat-file, which keeps no exec bit.
+guard_out="$(bash "$here/guard-diff.sh" "$base" --max-lines "$max_lines" 2>&1)" || guard_err=$?
 while IFS= read -r line; do
   case "$line" in
     "BLOCK "*)                      reasons+=("${line#BLOCK }") ;;
