@@ -302,7 +302,7 @@ pub(crate) struct ThumbnailBody(Vec<u8>);
         (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
         (status = 409, description = "Asset is not a live image file, it changed, or the org quota is full", body = ErrorEnvelope),
         (status = 413, description = "Thumbnail body exceeds 262144 bytes", body = ErrorEnvelope),
-        (status = 503, description = "Blob storage is not configured", body = ErrorEnvelope,
+        (status = 503, description = "Blob storage is not configured, or too many thumbnail uploads are running", body = ErrorEnvelope,
             headers(("Retry-After" = String, description = "Seconds to wait before retrying"))),
     )
 )]
@@ -366,7 +366,12 @@ pub(crate) async fn set_asset_thumbnail(
     // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
     // detaches the task, which still commits or compensates.
     // Graceful shutdown waits for every task counted here.
-    let running = state.thumbnail_tasks().start();
+    let Some(running) = state.thumbnail_tasks().start() else {
+        return ApiError::new(ErrorCode::Unavailable)
+            .with_retry_after(5)
+            .with_cause("too many thumbnail uploads are running")
+            .into_response();
+    };
     let span = tracing::Span::current();
     let task = tokio::spawn(
         async move {

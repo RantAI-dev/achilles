@@ -2,12 +2,16 @@
 //! store-and-commit tasks): a client disconnect drops the handler, but the spawned work
 //! still owes a commit or a compensation, and graceful shutdown waits for it here.
 //!
-//! This only counts. It never makes a request wait, so a slow object store cannot hold up
-//! other organizations' requests or start queued work during a shutdown.
+//! It never makes a request wait, so a slow object store cannot queue up other
+//! organizations' requests or start queued work during a shutdown. Past the limit a request
+//! is refused at once: a disconnected client frees its connection but not the task's memory.
 
 use std::sync::Arc;
 
 use tokio::sync::watch;
+
+/// How many tasks may run at once. Each holds up to 256 KiB of thumbnail, so 16 MiB in all.
+const MAX_RUNNING: usize = 64;
 
 /// The number of detached tasks still running, shared by the handlers and the shutdown.
 #[derive(Clone, Default)]
@@ -25,10 +29,14 @@ impl Drop for PendingTask {
 }
 
 impl PendingTasks {
-    /// Counts one task, until the returned value is dropped.
-    pub fn start(&self) -> PendingTask {
-        self.running.send_modify(|n| *n = n.saturating_add(1));
-        PendingTask(Arc::clone(&self.running))
+    /// Counts one task, until the returned value is dropped; `None` when too many run already.
+    pub fn start(&self) -> Option<PendingTask> {
+        let started = self.running.send_if_modified(|n| {
+            let free = *n < MAX_RUNNING;
+            *n = n.saturating_add(usize::from(free));
+            free
+        });
+        started.then(|| PendingTask(Arc::clone(&self.running)))
     }
 
     /// Waits until no detached task is running.
@@ -48,13 +56,13 @@ impl PendingTasks {
 mod tests {
     use std::time::Duration;
 
-    use super::PendingTasks;
+    use super::{MAX_RUNNING, PendingTasks};
 
     #[tokio::test]
     async fn wait_ends_only_when_the_last_task_ends() {
         let tasks = PendingTasks::default();
-        let first = tasks.start();
-        let second = tasks.start();
+        let first = tasks.start().unwrap();
+        let second = tasks.start().unwrap();
         drop(first);
         let waiting = {
             let tasks = tasks.clone();
@@ -69,13 +77,22 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn start_refuses_past_the_limit_until_a_task_ends() {
+        let tasks = PendingTasks::default();
+        let mut running: Vec<_> = (0..MAX_RUNNING).map(|_| tasks.start().unwrap()).collect();
+        assert!(tasks.start().is_none());
+        running.pop();
+        assert!(tasks.start().is_some());
+    }
+
     #[tokio::test]
     async fn wait_ends_when_the_holder_panics() {
         let tasks = PendingTasks::default();
         let holder = {
             let tasks = tasks.clone();
             tokio::spawn(async move {
-                let _running = tasks.start();
+                let _running = tasks.start().unwrap();
                 panic!("holder exploded");
             })
         };

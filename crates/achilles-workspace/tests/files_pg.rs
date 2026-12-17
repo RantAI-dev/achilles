@@ -1493,6 +1493,13 @@ async fn recommitting_the_same_thumbnail_applies_no_delta() {
     assert_eq!(refs(&pool, org, thumb).await, Some((30, 1, 0)));
     assert_eq!(ledger(&pool, org).await, settled);
     assert_eq!(reclaim_count(&pool, org, thumb).await, 0);
+
+    // And once more without a reservation, in an organization with no room at all.
+    let full = service(pool.clone(), 230, true);
+    full.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await
+        .unwrap();
+    assert_eq!(ledger(&pool, org).await, settled);
     let current: Option<Uuid> = sqlx::query_scalar(
         "SELECT thumbnail_blob_id FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
     )
