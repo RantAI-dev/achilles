@@ -115,3 +115,26 @@ async fn a_write_that_never_completes_ends_the_socket_after_the_write_timeout() 
         started.elapsed().as_secs()
     );
 }
+
+/// Fix 8: the server pings every 25 s, and any inbound message (a pong included) resets the
+/// 90 s idle timer. A viewer that only reads and answers pings stays connected well past 90 s.
+#[tokio::test(start_paused = true)]
+async fn a_viewer_that_only_reads_and_answers_pings_stays_connected_past_the_idle_timeout() {
+    let h = Harness::new();
+    let vic = h.member(DocRole::Viewer, "Vic");
+    let mut vic_client = joined(&h, &vic).await;
+    for _ in 0..5 {
+        tokio::time::advance(Duration::from_secs(26)).await;
+        h.settle().await;
+        match vic_client.next_raw(WAIT).await {
+            Next::Message(DocOutbound::Ping) => vic_client.pong(),
+            other => panic!("expected a ping at each 25 s tick, got {other:?}"),
+        }
+    }
+    // Ada joins only now, so her own idle timer is fresh when she writes.
+    let ada = h.member(DocRole::Editor, "Ada");
+    let mut ada_client = joined(&h, &ada).await;
+    ada_client.update(GENERATION, Peer::new(1).paragraph("still here"));
+    assert_eq!(ada_client.expect_ack().await, 1);
+    vic_client.expect_update().await;
+}
