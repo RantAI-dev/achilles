@@ -36,6 +36,9 @@ rules="$here/../.agents"
 mb="$(git merge-base "$base" HEAD)" || { echo "guard: no merge base between '$base' and HEAD" >&2; exit 2; }
 pins=(--no-renames --no-color --no-ext-diff --no-textconv -a --src-prefix=a/ --dst-prefix=b/
       --diff-algorithm=myers --indent-heuristic --ignore-submodules=none)
+# Attributes come from the empty tree, never from the change: a .gitattributes in the change
+# (-diff) would otherwise hide lines, and --numstat ignores -a. Needs git 2.41 or newer.
+attr_tree="$(git hash-object -t tree /dev/null)" || { echo "guard: cannot read an empty attribute tree" >&2; exit 2; }
 
 blocks=0; warns=0
 block() { echo "BLOCK $1"; blocks=$((blocks + 1)); }
@@ -54,7 +57,7 @@ trap 'rm -rf "$work"' EXIT
 # never read as an empty change.
 lane_read() {
   local out="$1"; shift
-  git diff "${pins[@]}" "$@" "$mb" HEAD >"$out" 2>"$work/err" || {
+  git --attr-source="$attr_tree" diff "${pins[@]}" "$@" "$mb" HEAD -- >"$out" 2>"$work/err" || {
     echo "guard: git diff failed: $(head -n 1 "$work/err")" >&2; exit 2; }
 }
 # test_cases <rev> <path>: the test declarations in the file at <rev>, zero when it is not a file.
@@ -69,7 +72,7 @@ while IFS= read -r -d '' f; do changed+=("$f"); done < "$work/names"
 # 1. Scope
 if [ -n "$scope" ]; then
   while IFS= read -r -d '' f; do block "scope: $f is outside the brief's scope"; done \
-    < <(grep -zEv -- "$scope" "$work/names" || true)
+    < <(grep -azEv -- "$scope" "$work/names" || true)
 fi
 
 # 2. Protected paths (one regex per line in .agents/protected-paths). One grep tells whether any
@@ -78,13 +81,17 @@ mapfile -t protected < <(grep -Ev '^(#|$)' "$rules/protected-paths" || true)
 if [ "${#protected[@]}" -gt 0 ]; then
   printf '%s\n' "${protected[@]}" > "$work/protected.re"
   # grep exits 2 on a bad pattern: that stops the guard, instead of reading as "nothing protected".
-  grep -zqE -f "$work/protected.re" "$work/names"; hit=$?
+  # -a: a name that is not valid UTF-8 makes grep treat the list as binary and hide the match.
+  grep -azqE -f "$work/protected.re" "$work/names"; hit=$?
   [ "$hit" -le 1 ] || { echo "guard: a line of $rules/protected-paths is not a valid regex" >&2; exit 2; }
   if [ "$hit" -eq 0 ]; then
+    before_blocks=$blocks
     for pat in "${protected[@]}"; do
       while IFS= read -r -d '' f; do block "protected: $f matches '$pat' (needs the owner's sign-off)"; done \
-        < <(grep -zE -- "$pat" "$work/names" || true)
+        < <(grep -azE -- "$pat" "$work/names" || true)
     done
+    [ "$blocks" -gt "$before_blocks" ] \
+      || { echo "guard: protected-paths matched a changed name but no name could be read" >&2; exit 2; }
   fi
 fi
 
@@ -92,12 +99,12 @@ fi
 # deleted here. A type change (a regular file replaced by a symlink) counts as a change to keep its cases.
 lane_read "$work/deleted" -z --name-only --diff-filter=D
 while IFS= read -r -d '' f; do block "tests: $f was deleted"; done \
-  < <(grep -zE -- "$test_file" "$work/deleted" || true)
+  < <(grep -azE -- "$test_file" "$work/deleted" || true)
 lane_read "$work/changed-tests" -z --name-only --diff-filter=MT
 while IFS= read -r -d '' f; do
   before="$(test_cases "$mb" "$f")"; after="$(test_cases HEAD "$f")"
   [ "$before" -gt "$after" ] && block "tests: $f lost $((before - after)) test case(s)"
-done < <(grep -zE -- "$test_file" "$work/changed-tests" || true)
+done < <(grep -azE -- "$test_file" "$work/changed-tests" || true)
 
 # 4-6. Added lines: skips, suppressions, secrets. Inside a hunk a line that starts with "+++ " is
 # content, not a file header, so it is scanned like any other added line.
@@ -119,7 +126,7 @@ done < <(tr -d '\000' < "$work/patch" | awk '
 
 # 7. Dependencies
 while IFS= read -r -d '' f; do warn "deps: $f changed — a new dependency needs the owner's approval"; done \
-  < <(grep -zE -- "$deps_file" "$work/names" || true)
+  < <(grep -azE -- "$deps_file" "$work/names" || true)
 
 # 8. Size: added and removed lines, with renames already split into a delete and an add
 lane_read "$work/numstat" --numstat
