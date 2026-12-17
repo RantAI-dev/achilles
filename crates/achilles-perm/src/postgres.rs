@@ -260,20 +260,17 @@ impl PgPermissionService {
     }
 }
 
-/// The one check body, over whatever executor the caller lends: the pool for `check`, the
-/// caller's transaction connection for `check_on`. One body and one set of SQL constants, so
-/// the two can never answer differently; `check_on` only also sees the caller's own
-/// uncommitted tuples, as any read on that connection would.
-async fn run_check<'e, E>(
-    executor: E,
+/// The one check body, on one connection: a pooled connection for `check`, the caller's
+/// transaction connection for `check_on`. One body and one set of SQL constants, so the two
+/// can never answer differently; `check_on` only also sees the caller's own uncommitted
+/// tuples, as any read on that connection would.
+async fn run_check(
+    conn: &mut PgConnection,
     org: OrgId,
     subject: &Subject,
     relation: &Relation,
     object: &ObjectRef,
-) -> Result<bool, PermError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-{
+) -> Result<bool, PermError> {
     // The guest rules are decided by the shared policy layer, before any lookup.
     let path = policy::read_path(subject, object.object_type());
     if path == ReadPath::Deny {
@@ -287,7 +284,7 @@ where
         .bind(relation.as_str())
         .bind(subject.kind().as_str())
         .bind(subject.id())
-        .fetch_one(executor)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|err| PermError::Storage(err.to_string()))?;
     if direct {
@@ -308,7 +305,7 @@ where
                 .bind(subject.kind().as_str())
                 .bind(subject.id())
                 .bind(policy::MAX_DEPTH_I32)
-                .fetch_one(executor)
+                .fetch_one(&mut *conn)
                 .await
                 .map_err(|err| PermError::Storage(err.to_string()))
         }
@@ -321,7 +318,7 @@ where
             .bind(subject.id())
             .bind(policy::INHERITED_RELATIONS)
             .bind(policy::MAX_DEPTH_I32)
-            .fetch_one(executor)
+            .fetch_one(&mut *conn)
             .await
             .map_err(|err| PermError::Storage(err.to_string())),
     }
@@ -335,7 +332,15 @@ impl PermissionService for PgPermissionService {
         relation: &'a Relation,
         object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, PermError>> {
-        Box::pin(async move { run_check(&self.pool, org, subject, relation, object).await })
+        Box::pin(async move {
+            // One pooled connection for the whole check, released when it returns.
+            let mut conn = self
+                .pool
+                .acquire()
+                .await
+                .map_err(|err| PermError::Storage(err.to_string()))?;
+            run_check(&mut conn, org, subject, relation, object).await
+        })
     }
 
     fn check_on<'a>(
