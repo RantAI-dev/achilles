@@ -33,6 +33,12 @@ impl WorkspaceService {
         title: Option<String>,
         space_id: Option<Uuid>,
     ) -> Result<AssetView, WorkspaceError> {
+        // My Drive is members only, exactly as at upload-init: without this, a guest could
+        // upload through the plain blob route and land the file here instead. A Space attach
+        // is still judged by the Space editor check in create_asset.
+        if space_id.is_none() {
+            caller.require_not_guest()?;
+        }
         let title = match title {
             Some(raw) => valid_title(&raw)?,
             None => match self.blob_filename(caller, blob_id).await? {
