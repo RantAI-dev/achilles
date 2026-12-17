@@ -1,0 +1,208 @@
+//! The ready loop of a joined document socket (W4-3 PR B, plan items 10, 14 and 17). It writes what
+//! the room queues, reads the member's frames into the room, and ends the socket when a close is
+//! queued, the peer goes, or the room is gone. Its last act is to leave the room.
+
+use std::sync::Arc;
+
+use achilles_realtime::registry::SocketLease;
+use serde_json::Value;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc::UnboundedSender, watch};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use crate::budget::SocketBudget;
+use crate::config::CollabConfig;
+use crate::manager::RoomManager;
+use crate::outbox::Outbox;
+use crate::protocol::{
+    CLOSE_GOING_AWAY, CLOSE_INVALID_FRAME, CLOSE_MESSAGE_TOO_BIG, CLOSE_RATE_LIMITED,
+    CLOSE_TIMEOUT, CLOSE_TRY_AGAIN_LATER, CLOSE_UNAUTHORIZED, ClientFrame, Close,
+    decode_client_frame,
+};
+use crate::room::RoomMsg;
+use crate::transport::{DocInbound, DocOutbound, DocTransport};
+
+/// What the handshake hands the ready loop.
+pub(super) struct Parts {
+    pub(super) conn: Uuid,
+    pub(super) asset_id: Uuid,
+    pub(super) user_id: Uuid,
+    pub(super) room: UnboundedSender<RoomMsg>,
+    pub(super) outbox: Arc<Outbox>,
+    pub(super) lease: SocketLease,
+    pub(super) manager: Arc<RoomManager>,
+    pub(super) config: CollabConfig,
+}
+
+/// A joined socket: the room it is in, its outbound queue and its inbound limits.
+pub(super) struct Joined {
+    conn: Uuid,
+    asset_id: Uuid,
+    user_id: Uuid,
+    room: UnboundedSender<RoomMsg>,
+    outbox: Arc<Outbox>,
+    /// Kept alive for the socket's life: its drop frees the registry slot.
+    lease: SocketLease,
+    manager: Arc<RoomManager>,
+    config: CollabConfig,
+    budget: SocketBudget,
+    /// One permit per frame the room has not finished with (plan item 14).
+    inflight: Arc<Semaphore>,
+    deadline: Instant,
+}
+
+impl Joined {
+    pub(super) fn new(parts: Parts) -> Self {
+        let now = Instant::now();
+        let config = parts.config;
+        Self {
+            conn: parts.conn,
+            asset_id: parts.asset_id,
+            user_id: parts.user_id,
+            room: parts.room,
+            outbox: parts.outbox,
+            lease: parts.lease,
+            manager: parts.manager,
+            budget: SocketBudget::new(
+                config.frame_rate_per_sec,
+                config.frame_rate_burst,
+                config.byte_rate_per_sec,
+                config.byte_rate_burst,
+                now,
+            ),
+            inflight: Arc::new(Semaphore::new(config.inbound_frames)),
+            deadline: now + config.idle_timeout,
+            config,
+        }
+    }
+
+    fn on_inbound(&mut self, inbound: DocInbound) {
+        self.deadline = Instant::now() + self.config.idle_timeout;
+        match inbound {
+            DocInbound::Ping | DocInbound::Pong => {}
+            DocInbound::Text(_) => self.invalid(),
+            DocInbound::Binary(bytes) => self.on_frame(bytes),
+        }
+    }
+
+    fn on_frame(&mut self, bytes: Vec<u8>) {
+        if bytes.len() > self.config.max_frame_bytes {
+            self.outbox.close(Close::plain(CLOSE_MESSAGE_TOO_BIG));
+            return;
+        }
+        if !self.budget.admit(bytes.len(), Instant::now()) {
+            self.outbox.close(Close::coded(CLOSE_RATE_LIMITED));
+            return;
+        }
+        let Ok(frame) = decode_client_frame(&bytes) else {
+            self.invalid();
+            return;
+        };
+        match frame {
+            ClientFrame::Hello { .. } => self.invalid(),
+            ClientFrame::Update { generation, update } => {
+                if let Some(permit) = self.permit() {
+                    let _ = self.room.send(RoomMsg::Update {
+                        conn: self.conn,
+                        generation,
+                        update,
+                        _permit: permit,
+                    });
+                }
+            }
+            ClientFrame::Awareness { json } => {
+                let Some(state) = awareness_state(&json, self.config.awareness_max_bytes) else {
+                    self.invalid();
+                    return;
+                };
+                if let Some(permit) = self.permit() {
+                    let _ = self.room.send(RoomMsg::Awareness {
+                        conn: self.conn,
+                        state,
+                        _permit: permit,
+                    });
+                }
+            }
+        }
+    }
+
+    /// A frame the protocol does not allow: the socket is closed 4400, and the user gets a strike.
+    fn invalid(&self) {
+        self.manager.record_strike(self.asset_id, self.user_id);
+        self.outbox.close(Close::coded(CLOSE_INVALID_FRAME));
+    }
+
+    /// A permit for one frame. The loop only reads while one is free, so this fails only if the
+    /// count was taken in between, which closes the socket rather than queue past the bound.
+    fn permit(&self) -> Option<OwnedSemaphorePermit> {
+        if let Ok(permit) = Arc::clone(&self.inflight).try_acquire_owned() {
+            Some(permit)
+        } else {
+            self.outbox.close(Close::coded(CLOSE_RATE_LIMITED));
+            None
+        }
+    }
+}
+
+/// The awareness state a client sent: empty clears it, otherwise it must be a JSON object within
+/// the size bound. `None` for anything else.
+fn awareness_state(json: &[u8], max_bytes: usize) -> Option<Value> {
+    if json.is_empty() {
+        return Some(Value::Null);
+    }
+    if json.len() > max_bytes {
+        return None;
+    }
+    match serde_json::from_slice::<Value>(json) {
+        Ok(value @ Value::Object(_)) => Some(value),
+        _ => None,
+    }
+}
+
+/// Runs the ready loop until the socket closes, then tells the room the member has left.
+pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined) {
+    let outbox = Arc::clone(&joined.outbox);
+    let room = joined.room.clone();
+    let inflight = Arc::clone(&joined.inflight);
+    let mut disconnect = joined.lease.disconnect_rx();
+    let mut shutdown = joined.lease.shutdown_rx();
+    loop {
+        if !flush(transport, &outbox).await {
+            break;
+        }
+        let deadline = joined.deadline;
+        tokio::select! {
+            biased;
+            () = outbox.notified() => {}
+            () = wait_true(&mut disconnect) => outbox.close(Close::coded(CLOSE_UNAUTHORIZED)),
+            () = wait_true(&mut shutdown) => outbox.close(Close::plain(CLOSE_GOING_AWAY)),
+            () = room.closed(), if outbox.is_empty() => {
+                outbox.close(Close::plain(CLOSE_TRY_AGAIN_LATER));
+            }
+            () = tokio::time::sleep_until(deadline) => outbox.close(Close::coded(CLOSE_TIMEOUT)),
+            inbound = transport.recv(), if inflight.available_permits() > 0 => match inbound {
+                Some(inbound) => joined.on_inbound(inbound),
+                None => break,
+            },
+        }
+    }
+    let _ = joined.room.send(RoomMsg::Leave { conn: joined.conn });
+}
+
+/// Writes every queued message. False once the socket is closed: a close was sent, or the peer went.
+pub(super) async fn flush<T: DocTransport>(transport: &mut T, outbox: &Outbox) -> bool {
+    while let Some(message) = outbox.pop() {
+        let last = matches!(message, DocOutbound::Close { .. });
+        if transport.send(message).await.is_err() || last {
+            return false;
+        }
+    }
+    true
+}
+
+/// Resolves once `signal` is set. A signal whose sender is gone never fires.
+pub(super) async fn wait_true(signal: &mut watch::Receiver<bool>) {
+    if signal.wait_for(|set| *set).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}

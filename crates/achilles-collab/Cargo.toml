@@ -23,7 +23,9 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-yrs.workspace = true
+# The room actor owns its Doc across awaits and moves it to the blocking pool, so the Doc must be
+# Send: yrs gates that behind its sync feature.
+yrs = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 # The PostgreSQL test builds the real Docs handler; the other tests use a test handler.
