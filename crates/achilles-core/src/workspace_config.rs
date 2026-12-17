@@ -1,12 +1,13 @@
 //! Workspace settings (`ACHILLES_WORKSPACE_ORG_QUOTA_BYTES`), part of [`crate::config::Config`].
-//! W4-2c slice A stub: every body is `unimplemented!`, so the acceptance tests fail at run time.
 
-#![allow(
-    clippy::unimplemented,
-    reason = "W4-2c slice A stub; the body is written by slice A"
-)]
+use crate::config::{ConfigError, parse_u64_range};
 
-use crate::config::ConfigError;
+const VAR_ORG_QUOTA_BYTES: &str = "ACHILLES_WORKSPACE_ORG_QUOTA_BYTES";
+
+/// The same bounds and default as the meeting recording quota: 1 byte to 10 TiB, 50 GiB by default.
+const ORG_QUOTA_BYTES_MIN: u64 = 1;
+const ORG_QUOTA_BYTES_MAX: u64 = 10_995_116_277_760;
+const DEFAULT_ORG_QUOTA_BYTES: u64 = 53_687_091_200;
 
 /// Validated Workspace settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,15 @@ pub struct WorkspaceConfig {
 }
 
 /// Parses `ACHILLES_WORKSPACE_ORG_QUOTA_BYTES`, the org Workspace storage quota.
-pub fn parse(_non_empty: &impl Fn(&str) -> Option<String>) -> Result<WorkspaceConfig, ConfigError> {
-    unimplemented!("W4-2c slice A")
+pub fn parse(non_empty: &impl Fn(&str) -> Option<String>) -> Result<WorkspaceConfig, ConfigError> {
+    let org_quota_bytes = match non_empty(VAR_ORG_QUOTA_BYTES) {
+        Some(raw) => parse_u64_range(
+            &raw,
+            ORG_QUOTA_BYTES_MIN,
+            ORG_QUOTA_BYTES_MAX,
+            VAR_ORG_QUOTA_BYTES,
+        )?,
+        None => DEFAULT_ORG_QUOTA_BYTES,
+    };
+    Ok(WorkspaceConfig { org_quota_bytes })
 }
