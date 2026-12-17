@@ -19,6 +19,7 @@ use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
@@ -146,6 +147,14 @@ fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<(), ()> {
     txn.apply_update(update).map_err(|_| ())
 }
 
+/// Takes one merge slot without queueing: with none free the caller answers the
+/// documented 503 at once, before any state is loaded.
+fn try_merge_permit(permits: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
+    permits.try_acquire_owned().map_err(|_| {
+        ApiError::new(ErrorCode::Unavailable).with_retry_after(RETRY_AFTER_SECONDS)
+    })
+}
+
 /// Reads the whole committed state of one document as one Yjs v1 update, under the same
 /// 404 rule as the ticket route. PostgreSQL is the source: a room's live document is
 /// never read here.
@@ -190,6 +199,10 @@ pub(crate) async fn document_state(
     if let Err(err) = require_document_access(&state, &session.ctx, asset_id).await {
         return err.into_response();
     }
+    let permit = match try_merge_permit(&state.merge_permits) {
+        Ok(permit) => permit,
+        Err(err) => return err.into_response(),
+    };
     let loaded = match state.store.load_state(session.ctx.org_id, asset_id).await {
         Ok(loaded) => loaded,
         Err(CrdtError::AssetNotFound) => {
@@ -202,16 +215,13 @@ pub(crate) async fn document_state(
         }
     };
     let generation = loaded.generation;
-    let permit = match Arc::clone(&state.merge_permits).acquire_owned().await {
-        Ok(permit) => permit,
-        Err(_) => {
-            return ApiError::new(ErrorCode::Unavailable)
-                .with_retry_after(RETRY_AFTER_SECONDS)
-                .into_response();
-        }
-    };
-    let merged = tokio::task::spawn_blocking(move || merge_doc_state(&loaded)).await;
-    drop(permit);
+    // The permit rides inside the blocking closure, so a dropped request keeps its
+    // slot until the merge actually ends.
+    let merged = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        merge_doc_state(&loaded)
+    })
+    .await;
     match merged {
         Ok(Ok(bytes)) => {
             let generation_header = HeaderValue::try_from(generation.to_string())
@@ -295,4 +305,36 @@ pub(crate) async fn document_socket(
             )
             .instrument(span)
         })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_merge_permit_answers_503_when_every_slot_is_held() {
+        let permits = Arc::new(Semaphore::new(1));
+        let held = Arc::clone(&permits).try_acquire_owned().unwrap();
+
+        let err = try_merge_permit(&permits).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Unavailable);
+        assert_eq!(err.status(), 503, "the documented state-route 503");
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .map(|value| value.to_str().unwrap_or_default()),
+            Some(RETRY_AFTER_SECONDS.to_string().as_str()),
+            "the 503 carries Retry-After"
+        );
+
+        drop(held);
+        assert!(
+            try_merge_permit(&permits).is_ok(),
+            "a free slot is taken without queueing"
+        );
+    }
 }
