@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use achilles_auth::SessionContext;
 use achilles_collab::access::DocRole;
+use achilles_collab::protocol::{ServerFrame, decode_server_frame};
+use achilles_collab::transport::DocOutbound;
 use serde_json::json;
-use support::{Client, GENERATION, Harness, Peer};
+use support::{Client, GENERATION, Harness, Next, Peer};
 use uuid::Uuid;
 
 /// A client that has sent its auth frame and HELLO, and has read its SYNC.
@@ -59,8 +61,20 @@ async fn a_socket_out_of_permits_resumes_reading_when_one_frees() {
     h.settle().await;
 
     h.handler.release_blob_checks();
-    // Carol's update is seq 1; Ada's ack (seq 2) must come well before the 25 s ping.
+    // Carol's update is seq 1; Ada's ack (seq 2) must come well before the 25 s ping: the
+    // very next raw frame after a 4 s advance is that ack, no ping ahead of it.
     tokio::time::advance(Duration::from_secs(4)).await;
     h.settle().await;
-    assert_eq!(ada_client.expect_ack().await, 2);
+    match ada_client.next_raw(Duration::from_millis(200)).await {
+        Next::Message(DocOutbound::Binary(bytes)) => {
+            assert_eq!(
+                decode_server_frame(&bytes).expect("a valid server frame"),
+                ServerFrame::Ack {
+                    generation: GENERATION,
+                    seq: 2,
+                }
+            );
+        }
+        other => panic!("expected the ack before any ping, got {other:?}"),
+    }
 }
