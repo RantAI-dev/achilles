@@ -171,6 +171,9 @@ impl UploadReservationReleaser<PgConnection> for PgUploadReservationReleaser {
         blob_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<u64, StorageHookError>> {
         Box::pin(async move {
+            if blob_ids.is_empty() {
+                return Ok(0);
+            }
             let reserved: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM workspace_upload_reservations \
                  WHERE org_id = $1 AND blob_id = ANY($2))",
