@@ -347,6 +347,12 @@ pub(crate) struct AttachmentResponse {
     pub filename: String,
     pub content_type: String,
     pub size_bytes: i64,
+    /// A voice message's length in milliseconds. Absent unless the sender set it (W4-24).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i32>,
+    /// One integer from 0 to 255 per waveform bar. Absent unless the sender set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<Vec<u8>>,
 }
 
 impl From<Attachment> for AttachmentResponse {
@@ -356,6 +362,8 @@ impl From<Attachment> for AttachmentResponse {
             filename: att.filename,
             content_type: att.content_type,
             size_bytes: att.size_bytes,
+            duration_ms: att.duration_ms,
+            waveform: att.waveform,
         }
     }
 }
@@ -744,13 +752,32 @@ impl From<GroupMentionNotice> for GroupMentionNoticeResponse {
     }
 }
 
+/// One attachment of a send (W4-24). `durationMs` and `waveform` are for a voice message, and the
+/// blob must be audio.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code, reason = "used for OpenAPI schema generation")]
+pub(crate) struct SendAttachmentRequest {
+    pub blob_id: String,
+    /// The length in milliseconds, an integer from 1 to 86400000.
+    #[schema(minimum = 1, maximum = 86400000)]
+    pub duration_ms: Option<i32>,
+    /// One integer from 0 to 255 per bar: 1 to 256 bars.
+    #[schema(min_items = 1, max_items = 256)]
+    pub waveform: Option<Vec<u8>>,
+}
+
 /// Request body for `POST /v1/conversations/{id}/messages`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[allow(dead_code, reason = "used for OpenAPI schema generation")]
 pub(crate) struct SendMessageRequest {
     pub body: String,
+    /// Up to 10 ready blob ids. Not sent together with `attachments`.
     pub attachment_ids: Option<Vec<String>>,
+    /// Up to 10 ready blobs, each with optional voice-message media (W4-24). Not sent together with
+    /// `attachmentIds`.
+    pub attachments: Option<Vec<SendAttachmentRequest>>,
     pub thread_root_id: Option<String>,
     pub mention_user_ids: Option<Vec<String>>,
     /// Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text.

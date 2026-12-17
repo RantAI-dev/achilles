@@ -4,8 +4,9 @@ use achilles_blobs::Caller as BlobCaller;
 use achilles_contacts::ContactsError;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_message::{
-    Caller as MessageCaller, MAX_MENTIONS_PER_MESSAGE, MessageError, MessageListParams,
-    ResolvedMentionGroup, SendMessageInput,
+    AttachmentInput, Caller as MessageCaller, MAX_MENTIONS_PER_MESSAGE, MessageError,
+    MessageListParams, ResolvedMentionGroup, SendMessageInput, parse_attachment_ids,
+    parse_attachment_objects,
 };
 use axum::Json;
 use axum::Router;
@@ -21,7 +22,8 @@ use uuid::Uuid;
 
 use super::types::{
     AttachmentResponse, GroupMentionNoticeResponse, MarkReadRequest, MarkReadResponse, MessageKind,
-    MessagePageResponse, MessageResponse, ReactionResponse, SendMessageRequest,
+    MessagePageResponse, MessageResponse, ReactionResponse, SendAttachmentRequest,
+    SendMessageRequest,
 };
 use super::{
     ChatCaller, ChatState, ReadyChatBlobService, deserialize_value, parse_json_value,
@@ -35,6 +37,7 @@ use crate::middleware::ErrorEnvelope;
     paths(send_message, list_messages, mark_read, download_attachment),
     components(schemas(
         AttachmentResponse,
+        SendAttachmentRequest,
         MessageKind,
         ReactionResponse,
         MessageResponse,
@@ -52,6 +55,7 @@ pub(super) struct MessagesDoc;
 struct RawSendMessageRequest {
     body: String,
     attachment_ids: Option<Vec<String>>,
+    attachments: Option<Value>,
     thread_root_id: Option<Value>,
     mention_user_ids: Option<Value>,
     mention_group_ids: Option<Value>,
@@ -83,7 +87,7 @@ pub(super) fn router() -> Router<ChatState> {
     request_body = SendMessageRequest,
     responses(
         (status = 201, description = "Message created or replayed", body = MessageResponse),
-        (status = 400, description = "Invalid body, attachmentIds, or Idempotency-Key", body = ErrorEnvelope),
+        (status = 400, description = "Invalid body, attachments, attachmentIds, or Idempotency-Key", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "ext_dm contact no longer active or origin disallowed", body = ErrorEnvelope),
         (status = 404, description = "Conversation not found", body = ErrorEnvelope),
@@ -130,6 +134,7 @@ pub(crate) async fn send_message(
     };
 
     let mut pre_errors = Vec::new();
+    let attachments = parse_send_attachments(req.attachment_ids, req.attachments, &mut pre_errors);
     // `replyToMessageId` (W2-17): a string is parsed with the other field errors; `null` is absent.
     let reply_to_message_id = match req.reply_to_message_id {
         None | Some(Value::Null) => None,
@@ -181,7 +186,7 @@ pub(crate) async fn send_message(
 
     let input = SendMessageInput {
         body: req.body,
-        attachment_ids: req.attachment_ids.unwrap_or_default(),
+        attachments,
         idempotency_key,
         thread_root_id,
         mention_user_ids,
@@ -203,6 +208,28 @@ pub(crate) async fn send_message(
             (StatusCode::CREATED, Json(response)).into_response()
         }
         Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// The `attachmentIds` or the `attachments` of a send as one list. Both at once is `/attachments`
+/// `invalid`.
+fn parse_send_attachments(
+    ids: Option<Vec<String>>,
+    objects: Option<Value>,
+    errors: &mut Vec<FieldError>,
+) -> Vec<AttachmentInput> {
+    match (ids, objects) {
+        (None, None) => Vec::new(),
+        (Some(ids), None) => parse_attachment_ids(&ids, errors),
+        (None, Some(objects)) => parse_attachment_objects(&objects, errors),
+        (Some(_), Some(_)) => {
+            errors.push(FieldError {
+                field: "/attachments".to_owned(),
+                code: "invalid".to_owned(),
+                message: "Send attachments or attachmentIds, not both.".to_owned(),
+            });
+            Vec::new()
+        }
     }
 }
 

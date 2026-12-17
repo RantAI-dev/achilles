@@ -9,8 +9,8 @@ use std::time::SystemTime;
 use achilles_auth::OrgRole;
 use achilles_core::request_id::RequestId;
 use achilles_message::{
-    Caller as ChatCaller, ConversationOutcome, CreateChannelInput, Message, MessageService,
-    SendMessageInput,
+    AttachmentField, AttachmentInput, Caller as ChatCaller, ConversationOutcome,
+    CreateChannelInput, Message, MessageService, SendMessageInput,
 };
 use achilles_notify::{Draft, NotificationSource, Recipient, SourceAction, SourceEvent, TargetRef};
 use achilles_perm::PgPermissionService;
@@ -156,7 +156,16 @@ impl Fixture {
                 conversation,
                 SendMessageInput {
                     body: body.to_owned(),
-                    attachment_ids: attachment_ids.iter().map(Uuid::to_string).collect(),
+                    attachments: attachment_ids
+                        .iter()
+                        .enumerate()
+                        .map(|(index, id)| AttachmentInput {
+                            field: AttachmentField::Id(index),
+                            blob_id: Some(*id),
+                            duration_ms: None,
+                            waveform: None,
+                        })
+                        .collect(),
                     idempotency_key: Some(Uuid::now_v7().to_string()),
                     thread_root_id: thread_root_id.map(|id| id.to_string()),
                     mention_user_ids: mention_user_ids.iter().map(Uuid::to_string).collect(),

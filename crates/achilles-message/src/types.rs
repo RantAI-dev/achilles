@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
+use crate::attachment_input::AttachmentInput;
 use crate::roles::GroupRole;
 
 /// Kind of conversation.
@@ -173,6 +174,12 @@ pub struct Attachment {
     pub filename: String,
     pub content_type: String,
     pub size_bytes: i64,
+    /// The length of a voice message in milliseconds. Absent unless the sender set it (W4-24).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i32>,
+    /// One byte (0 to 255) per bar of a voice message's waveform. Absent unless the sender set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<Vec<u8>>,
 }
 
 /// Hydrated reaction summary for a single emoji on a message.
@@ -440,7 +447,9 @@ pub struct CreateChannelInput {
 #[derive(Clone, Debug, Default)]
 pub struct SendMessageInput {
     pub body: String,
-    pub attachment_ids: Vec<String>,
+    /// The attachments in request order, from `attachmentIds` or `attachments`. Parsed by the
+    /// caller; an item that failed its own check has `blob_id: None` and an error already reported.
+    pub attachments: Vec<AttachmentInput>,
     pub idempotency_key: Option<String>,
     pub thread_root_id: Option<String>,
     pub mention_user_ids: Vec<String>,

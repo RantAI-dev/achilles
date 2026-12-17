@@ -622,8 +622,20 @@ where
         return Ok(map);
     }
 
-    let rows = sqlx::query_as::<_, (Uuid, Uuid, String, String, i64)>(
-        "SELECT ma.message_id, ma.blob_id, b.filename, b.content_type, b.size \
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            Uuid,
+            String,
+            String,
+            i64,
+            Option<i32>,
+            Option<Vec<u8>>,
+        ),
+    >(
+        "SELECT ma.message_id, ma.blob_id, b.filename, b.content_type, b.size, \
+                ma.duration_ms, ma.waveform \
          FROM message_attachments ma \
          JOIN blobs b ON b.id = ma.blob_id \
          WHERE ma.message_id = ANY($1) \
@@ -633,12 +645,14 @@ where
     .fetch_all(executor)
     .await?;
 
-    for (message_id, blob_id, filename, content_type, size_bytes) in rows {
+    for (message_id, blob_id, filename, content_type, size_bytes, duration_ms, waveform) in rows {
         map.entry(message_id).or_default().push(Attachment {
             blob_id,
             filename,
             content_type,
             size_bytes,
+            duration_ms,
+            waveform,
         });
     }
     Ok(map)

@@ -3,6 +3,7 @@
 
 mod admin_query;
 mod archive;
+mod attachment_input;
 mod buzz_queries;
 mod call_messages;
 mod caller;
@@ -28,6 +29,10 @@ mod types;
 mod validation;
 
 pub use admin_query::{AdminChatPageRequest, AdminChatRow, AdminChatState, parse_admin_chat_query};
+pub use attachment_input::{
+    AttachmentField, AttachmentInput, MAX_DURATION_MS, MAX_WAVEFORM_BARS, parse_attachment_ids,
+    parse_attachment_objects,
+};
 pub use call_messages::{
     CALL_CARD_TYPE, CallOutcome, CallSystemMessage, insert_call_system_message,
     mark_call_card_ended,

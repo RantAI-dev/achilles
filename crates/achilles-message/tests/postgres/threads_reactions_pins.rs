@@ -40,7 +40,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
             room.id,
             SendMessageInput {
                 body: "root post".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("root-1".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -56,7 +56,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
             room.id,
             SendMessageInput {
                 body: "early reply".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("r-early".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
                 ..Default::default()
@@ -85,7 +85,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
             room.id,
             SendMessageInput {
                 body: reply_body,
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("r-key".to_owned()),
                 thread_root_id: Some(root.id.to_string().to_ascii_uppercase()),
                 ..Default::default()
@@ -137,7 +137,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
             room.id,
             SendMessageInput {
                 body: "z".repeat(150),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("r-key".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
                 ..Default::default()
@@ -158,7 +158,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
             room.id,
             SendMessageInput {
                 body: "z".repeat(150),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("r-key".to_owned()),
                 thread_root_id: Some(Uuid::now_v7().to_string()),
                 ..Default::default()
@@ -223,7 +223,7 @@ async fn reaction_cap_50_user_ids_and_racing_leave_behaviour() {
             room.id,
             SendMessageInput {
                 body: "react here".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("m1".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -311,7 +311,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
             room.id,
             SendMessageInput {
                 body: "root".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("root".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
@@ -340,7 +340,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
             room.id,
             SendMessageInput {
                 body: "r1".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("cr1".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
                 ..Default::default()
@@ -353,7 +353,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
             room.id,
             SendMessageInput {
                 body: "r2".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("cr2".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
                 ..Default::default()
@@ -405,7 +405,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
             ext.id,
             SendMessageInput {
                 body: "hi".to_owned(),
-                attachment_ids: Vec::new(),
+                attachments: Vec::new(),
                 idempotency_key: Some("ext-1".to_owned()),
                 thread_root_id: None,
                 ..Default::default()
