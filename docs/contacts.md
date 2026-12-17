@@ -41,3 +41,17 @@ the same list on the right, with the same row: avatar, name and title, departmen
   request to one email.
 - AI agents use the same rows: click to open one, the gear at the end of the row to configure it.
   A people search also lists the agents that match, under the people.
+
+## On a phone
+
+- The list is the page title as a pill (name and count) with the page's actions beside it. The pill
+  opens a bottom sheet with every way to narrow the list (the same menu as the sidebar). The sheet
+  takes focus, and browser Back (or Android's back gesture) closes it. At 380 px and below the pill
+  drops the count so the name stays whole.
+- Rows show no hover actions and no presence column: anything but Available joins the title line.
+  Message, Call and Email are on the profile.
+- The profile covers the list as its own page, with a round back button at the top left. Browser Back
+  closes it, so it never leaves Contacts. The list behind is `inert`, focus moves into the page when it
+  opens and back to the row on close. Choosing a team on the profile leaves the profile and shows that
+  team's list. The copy-email button is always visible, since there is no hover.
+- The ⋯ menu on external rows and the Configure gear on agents are always visible below 768 px.

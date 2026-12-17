@@ -6,6 +6,7 @@ import { PersonAvatar } from '../../components/profile/PersonAvatar';
 import { ProfileHoursStrip } from '../../components/profile/ProfileHoursStrip';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
+import { useIsPhone } from '../../lib/phone';
 import { formatWorkingHours, localTimeIn, workingState } from '../../lib/workingHours';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ContactPerson } from './contactPeople';
@@ -42,11 +43,13 @@ const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title
 
 const TeamLink: React.FC<{ id: string; name: string; lead: boolean }> = ({ id, name, lead }) => {
   const { setContactsTab } = useAchilles();
+  const isPhone = useIsPhone();
   return (
     <button
       type="button"
       onClick={() => {
-        useContactsStore.setState({ selectedTeamId: id, chartOpen: false });
+        // On a phone the profile covers the list, so the team's list is shown by leaving the profile.
+        useContactsStore.setState({ selectedTeamId: id, chartOpen: false, ...(isPhone ? { profileId: null } : {}) });
         setContactsTab('teams');
       }}
       className="-mx-2 flex h-9 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 text-left text-sm text-foreground transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -75,6 +78,11 @@ const PersonLink: React.FC<{ id: string; name: string; aside?: string }> = ({ id
 
 /** The control that opened the profile, so closing it hands focus back there (also across person switches). */
 let profileOpener: HTMLElement | null = null;
+
+/** Called by the list when a row is chosen: on a phone the list goes inert right away, and focus with it. */
+export function rememberProfileOpener(el: HTMLElement | null): void {
+  profileOpener = el;
+}
 
 function useProfileFocus(panel: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
