@@ -231,6 +231,7 @@ expect "a submodule commit without .gitmodules is owner" owner \
 
 # Test files whose names look like pathspec magic. The base holds each with two cases.
 magic_base() {
+  local f
   { [ -d "$tmp/template" ] || template; } && cp -a "$tmp/template" "$1" && cd "$1" && guard_repo || return 1
   for f in ':(top)x.test.ts' ':(glob)x.test.ts' ':!x.test.ts'; do
     printf 'it("a", () => {});\nit("b", () => {});\n' > "$f" || return 1
