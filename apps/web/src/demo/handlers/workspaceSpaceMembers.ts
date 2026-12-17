@@ -72,17 +72,17 @@ export async function handleSetSpaceMember(ctx: RequestContext): Promise<Respons
   const shape = collectUnknownFields(obj, SET_MEMBER_KEYS);
   if (obj.role !== undefined && obj.role !== null && typeof obj.role !== 'string') {
     shape.push(fieldError('/role', 'invalid_type', 'role must be a string.'));
+  } else if (obj.role !== 'manager' && obj.role !== 'member') {
+    // The server reads the role before any check on the Space, so a missing role is a 400 for every caller.
+    shape.push(fieldError('/role', 'invalid', 'Use manager or member.'));
   }
   if (shape.length > 0) return invalid(ctx.requestId, shape);
+  const role = obj.role as SpaceMemberRole;
 
   const caller = auth.caller;
   const seen = viewedSpace(ctx, caller, spaceId);
   if (!seen) return errorResponse('not_found', ctx.requestId);
   if (!seen.rel.manager) return errorResponse('permission_denied', ctx.requestId);
-  const role = (typeof obj.role === 'string' ? obj.role : 'member') as SpaceMemberRole;
-  if (role !== 'manager' && role !== 'member') {
-    return invalid(ctx.requestId, [fieldError('/role', 'invalid', 'Use manager or member.')]);
-  }
   if (role === 'member' && seen.space.visibility !== 'private') {
     return invalid(ctx.requestId, [fieldError('/role', 'invalid', 'Only a private Space lists members.')]);
   }

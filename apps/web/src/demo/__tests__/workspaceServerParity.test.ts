@@ -174,3 +174,16 @@ describe('DELETE a star: the caller removes their own row, whether or not the as
   });
 });
 
+describe('PUT a member: the role is read before the Space is checked', () => {
+  test('an empty body is 400 on /role', async () => {
+    const fetch = createDemoFetch();
+    const alex = await login(fetch, 'alex@rantai.test');
+
+    const res = await call(fetch, alex, 'PUT', `/v1/workspace/spaces/${ENTERPRISE_PILOT}/members/${MAYA}`, {});
+    expect(res.status).toBe(400);
+    const error = await errorOf(res);
+    expect(error.code).toBe('invalid_request');
+    expect(error.errors).toEqual([expect.objectContaining({ field: '/role', code: 'invalid' })]);
+  });
+});
+
