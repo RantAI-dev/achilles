@@ -169,7 +169,13 @@ describe('Palette quick actions gating', () => {
     expect(await quickActionLabels()).toEqual(['New Issue', 'Compose Email']);
     view.unmount();
 
-    const view2 = mountShell({ config: API_ONLY, features: ['search', 'workspace'] });
+    // The Drive without an editor for a kind offers no new file of that kind.
+    const drive = mountShell({ config: API_ONLY, features: ['search', 'workspace', 'workspace.sheet'] });
+    expect(await quickActionLabels()).toEqual(['New Spreadsheet']);
+    drive.unmount();
+
+    const kinds = ['workspace.doc', 'workspace.sheet', 'workspace.slide', 'workspace.form', 'workspace.base'];
+    const view2 = mountShell({ config: API_ONLY, features: ['search', 'workspace', ...kinds] });
     expect(await quickActionLabels()).toEqual([
       'New Document',
       'New Spreadsheet',
@@ -185,7 +191,7 @@ describe('Palette quick actions gating', () => {
       dataSource: asUser(GUEST.id),
     });
     expect(await quickActionLabels()).toEqual(['New Issue', 'New Direct Message']);
-  }, 15000); // Three shell mounts and three palette opens in one test; see the hybrid test above.
+  }, 20000); // Four shell mounts and four palette opens in one test; see the hybrid test above.
 });
 
 describe('TopBar, AdminModule and docs fallback gating', () => {
