@@ -6,6 +6,7 @@ mod append;
 mod codec;
 mod compact;
 mod config;
+mod duplicate;
 mod error;
 mod extract;
 mod hooks;
@@ -21,6 +22,7 @@ mod worker;
 
 pub use compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan, RepinPlan};
 pub use config::{CompactionPolicy, CrdtConfig};
+pub use duplicate::CrdtDuplicateHook;
 pub use error::CrdtError;
 pub use extract::{CompactionExtractor, ExtractError, ExtractedContent};
 pub use hooks::{CrdtPurgeHook, CrdtQuotaContributor};
