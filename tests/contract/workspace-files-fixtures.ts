@@ -200,7 +200,7 @@ export async function fileVersionCreatedAudit(orgId: string): Promise<{ blobId: 
 /** A fresh org with owner, admin, member and guest signed in, and its org tuples backfilled. */
 export async function freshOrg(target: ContractTarget) {
   const org = await orgWithRoles(target);
-  await syncOrgTuples(org.orgId);
+  await syncOrgTuples(target, org.orgId);
   return org;
 }
 
