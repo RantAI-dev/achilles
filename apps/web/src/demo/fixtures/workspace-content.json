@@ -1,0 +1,135 @@
+{
+  "5006adc9-ab6f-58c6-9997-b44aacfa4ef0": {
+    "folder": "Product",
+    "description": "Launch checklist, rollout timeline, and embedded Product Roadmap table for Q4.",
+    "embeddedBaseId": "b62e0f49-9497-5dc1-b67e-ab41b5e8633d",
+    "projectIds": [
+      "cd2950df-214e-5dc4-9888-99cb2f27d926"
+    ]
+  },
+  "59cd5757-90e0-5c1d-b6c4-0d478fabfd8c": {
+    "folder": "Company Wiki",
+    "description": "First-week checklist, team contacts, and workspace setup instructions for new hires."
+  },
+  "461c34b1-cc61-5594-941f-bcff5bc1d770": {
+    "folder": "Finance",
+    "description": "Quarterly campaign allocations, actual spend, and variance formulas.",
+    "sheetCells": {
+      "A1": "Budget Category",
+      "B1": "Planned ($)",
+      "C1": "Actual Spent ($)",
+      "D1": "Remaining ($)",
+      "E1": "Spent %",
+      "A2": "Social Media Campaigns",
+      "B2": "4500",
+      "C2": "3200",
+      "D2": "=B2-C2",
+      "E2": "=C2/B2",
+      "A3": "Event Sponsorships",
+      "B3": "6000",
+      "C3": "4800",
+      "D3": "=B3-C3",
+      "E3": "=C3/B3",
+      "A4": "Content & Design Production",
+      "B4": "3500",
+      "C4": "2400",
+      "D4": "=B4-C4",
+      "E4": "=C4/B4",
+      "A5": "Email & Lifecycle Tools",
+      "B5": "1800",
+      "C5": "1450",
+      "D5": "=B5-C5",
+      "E5": "=C5/B5",
+      "A6": "Partner Co-Marketing",
+      "B6": "3200",
+      "C6": "2100",
+      "D6": "=B6-C6",
+      "E6": "=C6/B6",
+      "A7": "TOTAL Q4 BUDGET",
+      "B7": "=SUM(B2:B6)",
+      "C7": "=SUM(C2:C6)",
+      "D7": "=SUM(D2:D6)",
+      "E7": "=C7/B7"
+    },
+    "templateKind": "budget",
+    "projectIds": [
+      "cd2950df-214e-5dc4-9888-99cb2f27d926"
+    ]
+  },
+  "9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af": {
+    "folder": "Product",
+    "description": "Team goals presentation with live KPI charts linked from Product Roadmap and Budget.",
+    "embeddedBaseId": "b62e0f49-9497-5dc1-b67e-ab41b5e8633d",
+    "projectIds": [
+      "cd2950df-214e-5dc4-9888-99cb2f27d926",
+      "65ef2363-8c21-50e8-915d-a24e02fc13d6"
+    ]
+  },
+  "304a6457-9782-59e2-8e4d-d324f4109199": {
+    "folder": "Operations",
+    "description": "Public intake form that writes responses directly into the Customer Feedback Tracker.",
+    "backingBaseId": "d1b5191e-b674-5945-8df3-7201b71abf72",
+    "projectIds": [
+      "65ef2363-8c21-50e8-915d-a24e02fc13d6"
+    ]
+  },
+  "b62e0f49-9497-5dc1-b67e-ab41b5e8633d": {
+    "folder": "Product",
+    "description": "Track upcoming initiatives across Grid, Kanban, Dashboard, and Automation views.",
+    "templateKind": "roadmap",
+    "projectIds": [
+      "cd2950df-214e-5dc4-9888-99cb2f27d926",
+      "a8252a65-a120-57f2-9f87-d3aded8f7506"
+    ]
+  },
+  "d1b5191e-b674-5945-8df3-7201b71abf72": {
+    "folder": "Operations",
+    "description": "Central Base table receiving live Customer Feedback Survey submissions.",
+    "templateKind": "feedback",
+    "projectIds": [
+      "65ef2363-8c21-50e8-915d-a24e02fc13d6"
+    ]
+  },
+  "8c8ec940-719b-5212-a287-45babe110307": {
+    "folder": "People & HR",
+    "description": "Restricted compensation bands and review policies excluded from AI search.",
+    "aiExcluded": true
+  },
+  "74b6c39d-7e5d-5f30-a470-fd8b8fdb2448": {
+    "folder": "Executive",
+    "description": "Board packet summary, strategic partnerships, and confidential Q4 M&A briefing.",
+    "projectIds": [
+      "cd2950df-214e-5dc4-9888-99cb2f27d926"
+    ]
+  },
+  "0db64d98-e0dd-50f0-9ef7-1ca6b4477998": {
+    "folder": "Enterprise Pilot",
+    "description": "Shared deployment checklist, SAML IdP endpoints, and pilot success milestones for Northstar Studio.",
+    "projectIds": [
+      "a8252a65-a120-57f2-9f87-d3aded8f7506"
+    ]
+  },
+  "15718811-c6cc-56b4-b98e-0a813df1cda0": {
+    "folder": "My Drive",
+    "description": "Private draft notes on Q1 product priorities and leadership coaching topics."
+  },
+  "f7c3a427-03b3-5af7-8221-3949d5c07d39": {
+    "folder": "My Drive",
+    "description": "Private engineering 1:1 notes, promotion rubrics, and sprint retrospective thoughts."
+  },
+  "b76f3363-9a24-5a8e-9a64-0485a25d667a": {
+    "folder": "My Drive",
+    "description": "Private Finance working checklist before external vendor contract review."
+  },
+  "9617ed6d-6b73-5c9e-8d0b-10693a824fd8": {
+    "folder": "My Drive",
+    "description": "Personal benchmarks and bundle profiling notes for mobile checkout breakpoints."
+  },
+  "8aa4b3c4-4728-558a-b316-300a5b57a47a": {
+    "folder": "My Drive",
+    "description": "Private guest scratchpad tracking Northstar Studio SAML metadata verification steps.",
+    "projectIds": [
+      "a8252a65-a120-57f2-9f87-d3aded8f7506"
+    ]
+  }
+}
