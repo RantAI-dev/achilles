@@ -118,6 +118,18 @@ else
   failures=$((failures + 1)); echo "FAIL [a bad line in the base's protected-paths] the change could not be made"
 fi
 
+# A base whose risky-paths ends without a newline: the last pattern is still a pattern.
+dir="$tmp/nonewline"
+if { [ -d "$tmp/template" ] || template; } && cp -a "$tmp/template" "$dir" && cd "$dir" && guard_repo \
+    && (printf '^docs/secret\\.md$' >> .agents/risky-paths && git add -A \
+    && git commit -qm "test main" && git switch -q -c pr && printf 'secret\n' > docs/secret.md \
+    && git add -A && git commit -qm "test pr"); then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "a risky-paths line without a trailing newline is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [a risky-paths line without a trailing newline] the change could not be made"
+fi
+
 expect "a harmless change is auto" auto \
   "printf '# Notes\nMore.\n' >> docs/notes.md && printf 'export const app = 2;\n' > apps/web/src/app.ts"
 expect "a non-ASCII name outside the protected paths is auto" auto \
@@ -159,6 +171,8 @@ expect "a large file hidden by a -diff attribute is owner" owner \
   "printf '*.ts -diff\n' > .gitattributes && seq 1 700 | xargs -n 1 printf 'export const v%s = 1;\n' > apps/web/src/big.ts"
 expect "a change that adds a file named HEAD is auto" auto \
   "printf 'x\n' > HEAD"
+expect "a .gitmodules change is owner" owner \
+  "printf '[submodule \"x\"]\n\tpath = vendor/x\n' > .gitmodules"
 
 echo "merge_lane_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
