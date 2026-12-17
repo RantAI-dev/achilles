@@ -114,6 +114,13 @@ impl Client {
         self.inbound = None;
     }
 
+    /// Aborts the socket's task outright, as a cancelled or panicking socket task would end.
+    pub fn abort_task(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+
     /// Makes the socket's writes wait: a peer that never reads.
     pub fn stall(&self) {
         self.gate.send_replace(false);
@@ -124,8 +131,35 @@ impl Client {
         self.gate.send_replace(true);
     }
 
-    /// The next message the socket sends, waiting at most `within`.
+    /// Sends a pong, as a peer's transport answers a ping.
+    pub fn pong(&self) {
+        self.push(DocInbound::Pong);
+    }
+
+    /// Sends a ping.
+    pub fn ping(&self) {
+        self.push(DocInbound::Ping);
+    }
+
+    /// The next message the socket sends, waiting at most `within`. A server ping is answered
+    /// with a pong and skipped, as a browser transport does: only binary frames, closes and
+    /// silence surface here. Use `next_raw` to observe the pings themselves.
     pub async fn next(&mut self, within: Duration) -> Next {
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Next::Silent;
+            }
+            match self.next_raw(remaining).await {
+                Next::Message(DocOutbound::Ping) => self.pong(),
+                other => return other,
+            }
+        }
+    }
+
+    /// The next message exactly as sent, pings included, waiting at most `within`.
+    pub async fn next_raw(&mut self, within: Duration) -> Next {
         match tokio::time::timeout(within, self.outbound.recv()).await {
             Ok(Some(message)) => Next::Message(message),
             Ok(None) => {
