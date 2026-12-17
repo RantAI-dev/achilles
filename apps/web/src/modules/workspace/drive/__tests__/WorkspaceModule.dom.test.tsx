@@ -2,16 +2,16 @@
 // the landing section is Recent, merged on the server, and search and the type filter are
 // server queries (debounced), not browser filters.
 import { describe, expect, it } from 'bun:test';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 
-// The demo door's Recent merge for the default user: the one My Drive file, plus every file in
-// the Spaces the server lists for them (Company handbook, Engineering, Enterprise Pilot — the
-// Finance & Ops Space is not theirs, and Shared with Me answers empty on the demo door today).
+// The demo door's Recent merge for the default user (the org owner, who views every Space):
+// the one My Drive file, plus every file in the listed Spaces. Shared with Me answers empty
+// on the demo door today.
 const RECENT_TITLES = [
   'Personal Q1 Leadership Scratchpad',
   'Employee handbook',
@@ -25,6 +25,7 @@ const RECENT_TITLES = [
   'Q4 Product Launch Plan',
   'Q4 Team Kickoff Deck',
   'Product Roadmap',
+  'Q4 Marketing Budget',
   'Northstar Enterprise Pilot Scope & SAML Guide',
 ];
 
@@ -61,9 +62,10 @@ describe('Drive page on the demo door', () => {
     mountDrive();
     await listRows();
     await userEvent.type(screen.getByRole('textbox', { name: 'Search files...' }), 'Kickoff');
-    const rows = await listRows();
     await screen.findByText('Q4 Team Kickoff Deck');
-    expect(rows.length).toBe(1);
+    await waitFor(async () => {
+      expect((await listRows()).length).toBe(1);
+    });
   });
 
   it('shows the no-match message with Clear filters when nothing matches', async () => {
@@ -81,9 +83,13 @@ describe('Drive page on the demo door', () => {
     await listRows();
     await userEvent.click(screen.getByRole('combobox', { name: 'Filter by file type' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Sheets' }));
+    await waitFor(async () => {
+      expect((await listRows()).length).toBe(2);
+    });
     const rows = await listRows();
-    expect(rows.length).toBe(1);
-    expect((rows[0].textContent ?? '').includes('2026 budget assumptions')).toBe(true);
+    const text = rows.map((r) => r.textContent ?? '').join('\n');
+    expect(text).toContain('2026 budget assumptions');
+    expect(text).toContain('Q4 Marketing Budget');
   });
 
   it('switches between the list and the grid with the layout toggle', async () => {
