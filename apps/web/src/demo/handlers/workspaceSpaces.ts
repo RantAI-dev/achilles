@@ -61,6 +61,24 @@ function createDomainErrors(fields: SpaceWriteFields): FieldError[] {
   return errors;
 }
 
+/**
+ * The member rows a new Space starts with: named managers, then named members, each person once (a manager
+ * wins). A private Space's creator manages it unless already named a manager, and is then listed last.
+ */
+function initialRows(fields: SpaceWriteFields, visibility: SpaceVisibility, creatorId: string): { userId: string; role: 'manager' | 'member' }[] {
+  const seen = new Set<string>();
+  const rows: { userId: string; role: 'manager' | 'member' }[] = [];
+  for (const [userIds, role] of [[fields.managerIds ?? [], 'manager'], [fields.memberIds ?? [], 'member']] as const) {
+    for (const userId of userIds) {
+      if (seen.has(userId)) continue;
+      seen.add(userId);
+      rows.push({ userId, role });
+    }
+  }
+  if (visibility !== 'private' || rows.some((row) => row.userId === creatorId && row.role === 'manager')) return rows;
+  return [...rows.filter((row) => row.userId !== creatorId), { userId: creatorId, role: 'manager' }];
+}
+
 export function handleListSpaces(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
@@ -134,17 +152,10 @@ export async function handleCreateSpace(ctx: RequestContext): Promise<Response> 
   };
   ctx.store.workspace.spaces.set(space.id, space);
 
-  // Managers are read first, so a person named twice is a manager; the private creator is a manager too.
-  const seen = new Set<string>();
-  const addRow = (userId: string, role: 'manager' | 'member') => {
-    if (seen.has(userId)) return;
-    seen.add(userId);
-    const orgAdmin = isOrgAdmin(ctx.store.findMembership(caller.orgId, userId)?.role ?? 'member');
-    ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId: space.id, userId, role, orgAdmin });
-  };
-  for (const userId of fields.managerIds ?? []) addRow(userId, 'manager');
-  for (const userId of fields.memberIds ?? []) addRow(userId, 'member');
-  if (visibility === 'private') addRow(caller.userId, 'manager');
+  for (const row of initialRows(fields, visibility, caller.userId)) {
+    const orgAdmin = isOrgAdmin(ctx.store.findMembership(caller.orgId, row.userId)?.role ?? 'member');
+    ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId: space.id, userId: row.userId, role: row.role, orgAdmin });
+  }
   ctx.store.audit(caller.orgId, 'workspace.space_created', 'space', space.id);
 
   return jsonResponse(toSpaceResponse(ctx.store, space, caller), 201, ctx.requestId);
@@ -227,10 +238,13 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
     teamChanged;
   if (!changed) return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
 
-  // Entering private adds the caller as its manager; leaving private drops the explicit rows.
+  // Entering private adds the caller as its manager only when no manager is left; leaving private drops the rows.
   if (visibility === 'private' && space.visibility !== 'private') {
-    const orgAdmin = isOrgAdmin(caller.role);
-    ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId: space.id, userId: caller.userId, role: 'manager', orgAdmin });
+    const managed = ctx.store.workspace.spaceMembers.some((m) => m.spaceId === space.id && m.role === 'manager');
+    if (!managed) {
+      const orgAdmin = isOrgAdmin(caller.role);
+      ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId: space.id, userId: caller.userId, role: 'manager', orgAdmin });
+    }
   }
   if (visibility !== 'private' && space.visibility === 'private') {
     ctx.store.workspace.spaceMembers = ctx.store.workspace.spaceMembers.filter((m) => m.spaceId !== space.id);
