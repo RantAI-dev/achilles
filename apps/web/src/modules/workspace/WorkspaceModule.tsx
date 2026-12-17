@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskProject, WorkspaceAssetType } from '../../types/achilles';
 import { useAccess } from '../../api/AccessProvider';
+import { workspaceKindKey } from '../../api/access';
 import { formatMutationError, formatUserFacingError } from '../../api/errors';
 import type { AssetListQuery } from '../../api/clients/workspace';
 import {
@@ -24,6 +25,7 @@ import { DriveFileGrid } from './drive/DriveFileGrid';
 import { DriveFileList } from './drive/DriveFileList';
 import { DriveTitleBar } from './drive/DriveTitleBar';
 import { DriveToolbar } from './drive/DriveToolbar';
+import { HiddenKindCard } from './drive/HiddenKindCard';
 import {
   SHARE_OPENED_FILE,
   SORT_DEFAULT_DIR,
@@ -70,7 +72,7 @@ export const WorkspaceModule: React.FC = () => {
     toggleStarAsset,
     showToast,
   } = useAchilles();
-  const { canAccess } = useAccess();
+  const { canAccess, route } = useAccess();
 
   const [layout, setLayout] = useState<'grid' | 'list'>('list');
   const [searchQuery, setSearchQuery] = useState('');
@@ -286,9 +288,61 @@ export const WorkspaceModule: React.FC = () => {
         : toggleStarAsset(activeAsset.id);
     const canShareActiveAsset = SHARE_OPENED_FILE && rights.canShare;
 
+    const activeAssetProjects = showProjects
+      ? projectIdsFor(activeAsset.id)
+          .map((pid) => projectMap.get(pid))
+          .filter((p): p is TaskProject => Boolean(p))
+      : [];
+
+    const assetHeader = (
+      <AssetHeader
+        asset={activeAsset}
+        spaceName={spaceName}
+        projects={activeAssetProjects}
+        canEdit={rights.canEdit}
+        // Move goes to the server, which does not hold a file made in this session only.
+        canMove={rights.canMove && opened.remote}
+        canLinkToProject={rights.canMove && showProjects}
+        canShare={canShareActiveAsset}
+        actions={assetActions}
+        onToggleStar={toggleOpenedStar}
+      />
+    );
+    const kindRoute = route(workspaceKindKey(activeAsset.type));
+    const prototypeNote =
+      route('workspace') === 'api' && kindRoute === 'demo' ? (
+        <p
+          role="note"
+          className="border-b border-border bg-muted/30 px-6 py-2 text-xs text-muted-foreground"
+        >
+          This editor is a prototype. Changes stay in this browser and are not saved.
+        </p>
+      ) : null;
+
+    if (kindRoute === 'hidden') {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          {assetHeader}
+          <HiddenKindCard
+            asset={activeAsset}
+            ownerName={usersById.get(activeAsset.ownerId)?.name ?? null}
+            spaceName={spaceName}
+            currentUserId={currentUser.id}
+          />
+          <MoveAndLinkDialogs
+            movingAsset={movingAsset}
+            linkingAsset={linkingAsset}
+            onMoveClose={() => setMovingAsset(null)}
+            onLinkClose={() => setLinkingAsset(null)}
+          />
+        </div>
+      );
+    }
+
     if (activeAsset.type === 'base') {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
+          {prototypeNote}
           <BaseView
             key={activeAsset.id}
             asset={activeAsset}
@@ -300,26 +354,10 @@ export const WorkspaceModule: React.FC = () => {
       );
     }
 
-    const activeAssetProjects = showProjects
-      ? projectIdsFor(activeAsset.id)
-          .map((pid) => projectMap.get(pid))
-          .filter((p): p is TaskProject => Boolean(p))
-      : [];
-
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
-        <AssetHeader
-          asset={activeAsset}
-          spaceName={spaceName}
-          projects={activeAssetProjects}
-          canEdit={rights.canEdit}
-          // Move goes to the server, which does not hold a file made in this session only.
-          canMove={rights.canMove && opened.remote}
-          canLinkToProject={rights.canMove && showProjects}
-          canShare={canShareActiveAsset}
-          actions={assetActions}
-          onToggleStar={toggleOpenedStar}
-        />
+        {assetHeader}
+        {prototypeNote}
 
         {/* Route to appropriate asset engine */}
         <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} />

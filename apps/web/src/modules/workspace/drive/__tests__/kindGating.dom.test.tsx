@@ -1,0 +1,200 @@
+// One file kind at a time (W4-2w): each editor has its own key, so a door that does not back a kind
+// hides its create entries, shows a card instead of its editor, and says when an editor is a prototype.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { useEffect } from 'react';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import type { AssetResponse } from '../../../../api/clients/workspace';
+import { RuntimeProvider } from '../../../../api/RuntimeProvider';
+import { TooltipProvider } from '../../../../components/ui/tooltip';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+import { HomeModule } from '../../../home/HomeModule';
+import { driveRuntime, mountDrive, resetDemo, type DemoRewrite } from './demoDriveHarness';
+
+const LAUNCH_PLAN_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
+const DECK_ID = '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af';
+const CANT_OPEN = "This file can't be opened here yet.";
+
+/** The server door with only the Workspace module itself backed: every file kind is hidden. */
+const WORKSPACE_ONLY = { capabilities: ['workspace'], migrated: ['workspace'] };
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+});
+
+/** Asks for the Base template dialog inside the providers; the shell's own palette opens by keyboard. */
+function OpenBaseModal() {
+  const { setBaseTemplateModalOpen } = useAchilles();
+  useEffect(() => {
+    setBaseTemplateModalOpen(true);
+  }, [setBaseTemplateModalOpen]);
+  return null;
+}
+
+/** Hands the test a way to open one file by id, for files the Recent list may not show. */
+let openAsset: ((id: string) => void) | null = null;
+function AssetOpener() {
+  openAsset = useAchilles().setActiveAssetId;
+  return null;
+}
+
+describe('file kinds without an editor', () => {
+  it('the Drive New menu lists only the kinds the viewer may use, and is not rendered when none remain', async () => {
+    const hidden = mountDrive(driveRuntime([]), { access: WORKSPACE_ONLY });
+    await screen.findByText('Q4 Product Launch Plan');
+    expect(screen.queryAllByRole('button', { name: /^New$/ })).toHaveLength(0);
+    hidden.unmount();
+
+    mountDrive(driveRuntime([]), {
+      access: {
+        capabilities: ['workspace', 'workspace.doc'],
+        migrated: ['workspace', 'workspace.doc'],
+      },
+    });
+    await screen.findByText('Q4 Product Launch Plan');
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Document']);
+  });
+
+  it('Home, the palette and the Base dialog gate their create entries by kind', async () => {
+    const palette = mountDrive(driveRuntime([]), {
+      access: {
+        capabilities: ['search', 'workspace', 'workspace.doc', 'workspace.base'],
+        migrated: ['search', 'workspace', 'workspace.doc', 'workspace.base'],
+      },
+      extra: <OpenBaseModal />,
+    });
+    await userEvent.keyboard('{Meta>}k{/Meta}');
+    expect(await screen.findByPlaceholderText(/Search Agents, Docs/)).toBeTruthy();
+    expect(screen.getByText('New Document')).toBeTruthy();
+    expect(screen.getAllByText('New Base').length).toBeGreaterThan(0);
+    expect(screen.getByText('Create Base')).toBeTruthy();
+    expect(screen.queryAllByText('New Spreadsheet')).toHaveLength(0);
+    expect(screen.queryAllByText('New Presentation')).toHaveLength(0);
+    expect(screen.queryAllByText('New Form')).toHaveLength(0);
+    palette.unmount();
+    cleanup();
+
+    render(
+      <AccessProvider
+        config={{ mode: 'api', hybrid: false }}
+        capabilities={['workspace.doc']}
+        migrated={['workspace.doc']}
+      >
+        <RuntimeProvider runtime={driveRuntime([])}>
+          <AchillesProvider dataSource={seedWorkspaceDataSource}>
+            <TooltipProvider>
+              <HomeModule />
+            </TooltipProvider>
+          </AchillesProvider>
+        </RuntimeProvider>
+      </AccessProvider>
+    );
+    await screen.findByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening), / });
+    await userEvent.click(screen.getAllByRole('button', { name: /^New$/ })[0]);
+    const items = await screen.findAllByRole('menuitem');
+    const labels = items.map((item) => item.textContent?.trim());
+    expect(labels).toContain('New Document');
+    expect(labels).not.toContain('New Spreadsheet');
+    expect(labels).not.toContain('New Base');
+  });
+
+  it('without workspace.base the palette drops New Base and the Base dialog does not open', async () => {
+    mountDrive(driveRuntime([]), {
+      access: {
+        capabilities: ['search', 'workspace', 'workspace.doc'],
+        migrated: ['search', 'workspace', 'workspace.doc'],
+      },
+      extra: <OpenBaseModal />,
+    });
+    await userEvent.keyboard('{Meta>}k{/Meta}');
+    expect(await screen.findByPlaceholderText(/Search Agents, Docs/)).toBeTruthy();
+    expect(screen.getByText('New Document')).toBeTruthy();
+    expect(screen.queryAllByText('New Base')).toHaveLength(0);
+    expect(screen.queryAllByText('Create Base')).toHaveLength(0);
+  });
+
+  it('a file of a hidden kind keeps its header and shows when it cannot be opened here, Base included', async () => {
+    mountDrive(driveRuntime([]), { access: WORKSPACE_ONLY });
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findAllByRole('heading', { level: 1, name: 'Q4 Product Launch Plan' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^(Un)?star file$/ })).toBeTruthy();
+    expect(screen.getByText(CANT_OPEN)).toBeTruthy();
+    expect(screen.getByText('Alex Morgan')).toBeTruthy();
+    expect(screen.getByText(/Engineering · Last changed/)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    await userEvent.click(await screen.findByText('Product Roadmap'));
+    expect(await screen.findAllByRole('heading', { level: 1, name: 'Product Roadmap' })).toBeTruthy();
+    expect(screen.getByText(CANT_OPEN)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^(Un)?star file$/ })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /^(Un)?star Base$/ })).toHaveLength(0);
+  });
+
+  it('an editor on the prototype while the Drive is on the server carries one quiet note, and the demo door carries none', async () => {
+    const hybrid = mountDrive(driveRuntime([]), {
+      access: { ...WORKSPACE_ONLY, hybrid: true },
+    });
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    const note = await screen.findByRole('note');
+    expect(note.textContent?.trim()).toBe(
+      'This editor is a prototype. Changes stay in this browser and are not saved.'
+    );
+    hybrid.unmount();
+
+    mountDrive(driveRuntime([]));
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    expect(screen.queryAllByRole('note')).toHaveLength(0);
+  });
+
+  it('the side panel of an open Base shows only when Base is accessible, otherwise the Workspace menu', async () => {
+    const hidden = mountDrive(driveRuntime([]), { access: WORKSPACE_ONLY });
+    await userEvent.click(await screen.findByText('Product Roadmap'));
+    expect(await screen.findByText(CANT_OPEN)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Workspace' })).toBeTruthy();
+    expect(screen.queryAllByText('Initiatives')).toHaveLength(0);
+    hidden.unmount();
+
+    mountDrive(driveRuntime([]));
+    await userEvent.click(await screen.findByText('Product Roadmap'));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Product Roadmap' })).toBeTruthy();
+    expect(screen.getByText('Initiatives')).toBeTruthy();
+  });
+
+  it('no editor claims people online, a suggestion mode, or live data it does not refresh', async () => {
+    const viewer: DemoRewrite = (req, body) =>
+      req.method === 'GET' && req.path === `/v1/workspace/assets/${LAUNCH_PLAN_ID}`
+        ? {
+            ...(body as AssetResponse),
+            access: {
+              ...(body as AssetResponse).access,
+              role: 'viewer',
+              canRename: false,
+              canMove: false,
+              canShare: false,
+            },
+          }
+        : body;
+    const demo = mountDrive(driveRuntime([]), { extra: <AssetOpener /> });
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    expect(screen.queryAllByText(/3 editors online/)).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: /Suggestion Mode/ })).toHaveLength(0);
+    expect(screen.queryAllByText(/Tracked Suggestion/)).toHaveLength(0);
+
+    act(() => openAsset!(DECK_ID));
+    expect(await screen.findByRole('button', { name: 'Presenter Mode' })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Refresh Live Data' })).toHaveLength(0);
+    demo.unmount();
+
+    mountDrive(driveRuntime([], viewer));
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByText('Read-only preview')).toBeTruthy();
+  });
+});
