@@ -24,6 +24,13 @@ yrs.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 
+# Renamed from the inferred `acceptance`: scripts/contract.sh selects every package with a pg-tests
+# target by test name, so a plain `acceptance` here would also build the PostgreSQL acceptance
+# targets of achilles-crdt and achilles-workspace.
+[[test]]
+name = "docs_acceptance"
+path = "tests/acceptance.rs"
+
 [[test]]
 name = "blobs_pg"
 path = "tests/blobs_pg.rs"
