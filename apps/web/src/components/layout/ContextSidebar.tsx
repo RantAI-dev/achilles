@@ -69,7 +69,7 @@ export const ContextSidebar: React.FC<{
   sheet?: boolean;
   /** The phone's drawer closes on this tap and unmounts the sidebar, so it shows the dialog itself. */
   onNewSpace?: () => void;
-}> = ({ className, sheet = false }) => {
+}> = ({ className, sheet = false, onNewSpace }) => {
   const {
     activeModule: liveModule,
     sidebarOpen,
@@ -633,7 +633,9 @@ export const ContextSidebar: React.FC<{
         );
       })()}
 
-      {activeModule === 'workspace' && !openedBase && <WorkspaceSidebarSection />}
+      {activeModule === 'workspace' && !openedBase && (
+        <WorkspaceSidebarSection onNewSpace={onNewSpace} />
+      )}
 
       {/* TASKS SIDEBAR */}
       {activeModule === 'tasks' && <TasksSidebarSection />}

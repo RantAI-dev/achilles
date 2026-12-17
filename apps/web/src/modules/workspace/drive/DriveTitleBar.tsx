@@ -1,8 +1,9 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import NumberFlow from '@number-flow/react';
-import { Globe, Info, Lock, Users } from 'lucide-react';
+import { Globe, Info, Lock, Settings, Users } from 'lucide-react';
 import { SpaceIcon } from '../../../components/ui/SpaceIcon';
+import { Tooltip } from '../../../components/ui/tooltip';
 import type { SpaceResponse } from '../../../api/clients/workspace';
 import type { DriveSection, Team, WorkspaceSpace } from '../../../types/achilles';
 
@@ -16,6 +17,7 @@ interface DriveTitleBarProps {
   /** Rows loaded so far; `hasMore` adds the `+` while further pages exist. */
   itemCount: number;
   hasMore: boolean;
+  onOpenSpaceSettings: () => void;
 }
 
 /** Left half of the Drive header: the section or space name, its count, and the space badges. */
@@ -27,6 +29,7 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
   canEditActiveSpace,
   itemCount,
   hasMore,
+  onOpenSpaceSettings,
 }) => {
   const sectionTitle = activeSpace
     ? activeSpace.name
@@ -136,7 +139,18 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
               </Popover.Positioner>
             </Popover.Portal>
           </Popover.Root>
-          {/* Space settings moves to the API in the next change; the button is not rendered yet. */}
+          {activeSpace.access.canManage && (
+            <Tooltip content="Space settings">
+              <button
+                type="button"
+                onClick={onOpenSpaceSettings}
+                aria-label="Space settings"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted/80 hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
+              >
+                <Settings className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          )}
         </>
       )}
     </div>
