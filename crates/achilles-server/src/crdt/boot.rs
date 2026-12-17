@@ -187,7 +187,11 @@ mod tests {
         let handlers: HashMap<AssetKind, Arc<dyn CrdtAssetHandler>> =
             HashMap::from([(AssetKind::Doc, handler)]);
         assert_eq!(
-            handlers[&AssetKind::Doc].limits().max_update_bytes,
+            handlers
+                .get(&AssetKind::Doc)
+                .expect("the docs handler")
+                .limits()
+                .max_update_bytes,
             1_048_576
         );
 

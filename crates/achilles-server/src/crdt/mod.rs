@@ -46,6 +46,10 @@ pub struct CrdtState {
 
 impl CrdtState {
     #[must_use]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "state gathers one dependency per existing service"
+    )]
     pub fn new(
         auth: AuthState,
         workspace: WorkspaceService,
