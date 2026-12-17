@@ -103,9 +103,9 @@ impl Grammar<'_> {
                 Ok(Slot::Root)
             }
             ExactPlace::Collected => Ok(Slot::Gone),
-            ExactPlace::Child { parent, keyed } => {
+            ExactPlace::Child { parent, key, .. } => {
                 let parent = *parent;
-                let keyed = *keyed;
+                let keyed = key.is_some();
                 let kind = self.parent_kind(parent);
                 if keyed {
                     return match kind {
