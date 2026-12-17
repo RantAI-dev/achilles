@@ -125,14 +125,18 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   );
 
   const spaceOptions = useMemo<SelectOption<string>[]>(() => {
-    const visible = spacesQuery.data ?? [];
+    const visible = spacesQuery.data;
+    if (!visible) {
+      const label = spacesQuery.isError ? 'Spaces could not be loaded' : 'Loading Spaces…';
+      return [{ value: team?.defaultSpaceId ?? '__none__', label }];
+    }
     const options = visible.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
     const currentId = team?.defaultSpaceId ?? null;
     if (currentId && !visible.some((s) => s.id === currentId)) {
       return [{ value: currentId, label: 'A Space you cannot see' }, ...options];
     }
     return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
-  }, [spacesQuery.data, team?.defaultSpaceId]);
+  }, [spacesQuery.data, spacesQuery.isError, team?.defaultSpaceId]);
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -395,12 +399,13 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       value={defaultSpaceId}
                       onValueChange={setDefaultSpaceId}
                       options={spaceOptions}
-                      disabled={spaceLocked}
+                      disabled={spaceLocked || !spacesQuery.data}
                       aria-label="Linked Default Space"
+                      aria-describedby={spaceLocked ? 'team-space-locked' : undefined}
                       className="w-full"
                     />
                     {spaceLocked && (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p id="team-space-locked" className="text-[11px] text-muted-foreground">
                         The team's Space cannot be changed here yet.
                       </p>
                     )}
