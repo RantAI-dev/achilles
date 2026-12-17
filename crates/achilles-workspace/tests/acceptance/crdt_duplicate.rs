@@ -263,7 +263,10 @@ async fn organization_delete_and_duplicate_never_deadlock_when_the_duplicate_wai
     )
     .await;
     expect_delete(0, delete);
-    expect_duplicate(0, duplicate);
+    assert!(
+        expect_duplicate(0, duplicate),
+        "the duplicate holds the organization, so it must copy"
+    );
     assert_eq!(rows(&pool, "workspace_assets", env.org).await, 0);
     assert_eq!(rows(&pool, "crdt_heads", env.org).await, 0);
     env.finish().await;
