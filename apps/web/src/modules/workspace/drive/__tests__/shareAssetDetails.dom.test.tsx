@@ -143,6 +143,39 @@ describe('the share dialog in detail', () => {
     expect(within(dialog).queryAllByText('Try again')).toHaveLength(0);
   });
 
+  it('says that more is coming while a later page is on its way', async () => {
+    await revokedLinksViaApi(LAUNCH_PLAN_ID, 51, LINK);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    mountAs(ALEX_ID, [], async (req, body) => {
+      if (req.path.includes('cursor=')) await held;
+      return body;
+    });
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    expect(await within(dialog).findByText('Loading more…')).toBeTruthy();
+    expect(within(dialog).getAllByText('Revoked')).toHaveLength(50);
+    release();
+    await waitFor(() => expect(within(dialog).getAllByText('Revoked')).toHaveLength(51));
+    expect(within(dialog).queryAllByText('Loading more…')).toHaveLength(0);
+  });
+
+  it('a write refused because the right to share went takes the controls away', async () => {
+    await grantViaApi(LAUNCH_PLAN_ID, { email: 'maya@rantai.test', role: 'viewer', notify: false });
+    let lost = false;
+    mountAs(ALEX_ID, [], (req, body) => {
+      if (lost && /\/(grants|share-links)/.test(req.path)) {
+        throw new ApiError({ status: 403, code: 'forbidden', message: 'Refused for this test.' });
+      }
+      return body;
+    });
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    const remove = await within(dialog).findByRole('button', { name: 'Remove Maya Patel' });
+    lost = true;
+    await userEvent.click(remove);
+    expect(await within(dialog).findByText('You no longer have permission to share this file.')).toBeTruthy();
+    expect(within(dialog).queryAllByRole('button', { name: /^Remove |Create link/ })).toHaveLength(0);
+  });
+
   it('closes when another person takes over the session, and nothing is asked as them', async () => {
     const recorded: RecordedRequest[] = [];
     mountAs(ALEX_ID, recorded);
@@ -156,17 +189,22 @@ describe('the share dialog in detail', () => {
   });
 
   it('a file in the trash offers no Share in its header and no controls in the dialog', async () => {
-    const trashed: DemoRewrite = (req, body) =>
-      req.method === 'GET' && req.path === LAUNCH_PLAN_PATH
-        ? { ...(body as AssetResponse), trashedAt: '2026-12-01T08:00:00.000Z' }
-        : body;
-    const mounted = mountAs(ALEX_ID, [], trashed);
+    await revokedLinksViaApi(LAUNCH_PLAN_ID, 51, LINK);
+    const trashed: DemoRewrite = async (req, body) => {
+      if (req.method !== 'GET' || req.path !== LAUNCH_PLAN_PATH) return body;
+      // Later than the first page of links, which must not ask for a second one meanwhile.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return { ...(body as AssetResponse), trashedAt: '2026-12-01T08:00:00.000Z' };
+    };
+    const recorded: RecordedRequest[] = [];
+    const mounted = mountAs(ALEX_ID, recorded, trashed);
     const dialog = await openShareFromRow(LAUNCH_PLAN);
     expect(
       await within(dialog).findByText('This file is in the trash, so its sharing cannot be changed.')
     ).toBeTruthy();
     expect(within(dialog).queryAllByLabelText('Add people')).toHaveLength(0);
     expect(within(dialog).queryAllByRole('button', { name: 'Create link' })).toHaveLength(0);
+    expect(recorded.filter((r) => r.path.includes('cursor='))).toEqual([]);
     mounted.unmount();
 
     mountAs(ALEX_ID, [], trashed);

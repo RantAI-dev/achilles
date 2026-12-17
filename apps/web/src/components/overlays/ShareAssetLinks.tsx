@@ -185,7 +185,9 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
       {canRevoke(link) && confirmingRevoke && (
         <div className="space-y-1.5">
           <p className="text-xs text-foreground">
-            Revoke this link? Anyone who has access only through it will lose access.
+            {link.status === 'creator_inactive'
+              ? 'Revoke this link? It stays off, also if its creator gets access back.'
+              : 'Revoke this link? Anyone who has access only through it will lose access.'}
           </p>
           <div className="flex gap-2">
             <Button
