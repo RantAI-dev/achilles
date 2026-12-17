@@ -1,4 +1,5 @@
 import type { WorkspaceDataSource } from '../data/dataSource';
+import type { WorkspaceAssetContent } from '../types/workspaceAssetContent';
 import type { MediaSessionAdapter } from './media/mediaSession';
 import type { components } from './schema.gen';
 import type { WsTransport } from './ws';
@@ -45,4 +46,9 @@ export interface DemoRuntime {
   ws: WsTransport;
   notify?: (draft: DemoNotifyDraft) => void;
   mediaAdapter?: MediaSessionAdapter;
+  /**
+   * The prototype content of each workspace asset, keyed by asset id. demoRuntime.ts sets it from the
+   * fixture; `createDemoRuntime` alone does not, so the field is optional on the type.
+   */
+  workspaceContent?: Record<string, WorkspaceAssetContent>;
 }
