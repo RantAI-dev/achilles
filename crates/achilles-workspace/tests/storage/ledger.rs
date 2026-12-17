@@ -120,6 +120,7 @@ async fn used_bytes_sums_the_ledger_and_every_contributor() {
         .unwrap();
 
     assert_eq!(used, 3_060);
+    drop(conn); // sqlx pool.close() in finish() waits for every checked-out connection
     db.finish().await;
 }
 
