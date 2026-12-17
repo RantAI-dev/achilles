@@ -87,4 +87,24 @@ describe('audit source rows from the server', () => {
     expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: 'Open' })).toHaveLength(0);
   });
+
+  it('a 500 read says it could not load, not restricted', async () => {
+    const setup = readerSetup((path) =>
+      path === `/v1/workspace/assets/${ROADMAP_ID}` ? refused(500) : null
+    );
+    renderOnDemo(setup, <AgentSourceRow assetId={ROADMAP_ID} onOpen={() => {}} />);
+    expect(await screen.findByText('Couldn’t load this file.')).toBeTruthy();
+    expect(screen.queryAllByText('Restricted source')).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Open' })).toHaveLength(0);
+  });
+
+  it('without the workspace door the row is restricted, not loading', async () => {
+    const setup = readerSetup();
+    renderOnDemo(setup, <AgentSourceRow assetId={ROADMAP_ID} onOpen={() => {}} />, {
+      config: { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' },
+      capabilities: [],
+    });
+    expect(await screen.findByText('Restricted source')).toBeTruthy();
+    expect(screen.queryAllByText('Loading source…')).toHaveLength(0);
+  });
 });

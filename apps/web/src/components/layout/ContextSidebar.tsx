@@ -102,6 +102,7 @@ export const ContextSidebar: React.FC<{
     approvalsFilter,
     setApprovalsFilter,
     approvals,
+    selectedApprovalId,
     // Admin
     setAdminTab,
     // Agents
@@ -212,11 +213,15 @@ export const ContextSidebar: React.FC<{
   const { opened } = useEditorAsset(activeModule === 'workspace' ? activeAssetId : null);
   const openedBase = opened?.asset.type === 'base' ? opened : null;
 
-  // The Approvals sidebar's archive Base, read from the server: the first approval's named
-  // Base by id, else the first Base the server lists. The sidebar is always mounted, so
-  // the reads run only while its Approvals section is on screen.
+  // The Approvals sidebar's archive Base, picked the way ApprovalsModule picks it: the
+  // active (selected, else first viewable) approval's named Base by id, else the first
+  // Base the server lists. The sidebar is always mounted, so the reads run only while
+  // its Approvals section is on screen.
+  const viewableForArchive = approvals.filter((a) => canViewApproval(currentUser, a));
   const archiveCandidateId =
-    approvals.map((a) => a.archiveBaseId).find((id): id is string => Boolean(id)) ?? null;
+    (
+      viewableForArchive.find((a) => a.id === selectedApprovalId) ?? viewableForArchive[0]
+    )?.archiveBaseId ?? null;
   const approvalsOnScreen = open && liveModule === 'approvals';
   const archiveQuery = useWorkspaceAsset(archiveCandidateId, {
     enabled: approvalsOnScreen && Boolean(archiveCandidateId),
@@ -236,6 +241,9 @@ export const ContextSidebar: React.FC<{
   const archivePending = archiveCandidateId
     ? archiveQuery.isPending && archiveQuery.fetchStatus !== 'idle'
     : firstBaseQuery.isPending;
+  const archiveError = archiveCandidateId
+    ? Boolean(archiveQuery.error && !isRefused(archiveQuery.error))
+    : Boolean(firstBaseQuery.error && !isRefused(firstBaseQuery.error));
 
   const viewableAgents = useMemo(
     () => agents.filter((a) => canViewAgent(currentUser, a, teams, projects)),
@@ -751,6 +759,10 @@ export const ContextSidebar: React.FC<{
                       >
                         Open Archive in Base →
                       </button>
+                    ) : archiveError ? (
+                      <p className="mt-2 text-[11px] text-muted-foreground/80">
+                        Couldn’t load the archive.
+                      </p>
                     ) : (
                       <p className="mt-2 text-[11px] text-muted-foreground/80">
                         Archive access is restricted.
