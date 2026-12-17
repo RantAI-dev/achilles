@@ -271,15 +271,14 @@ describe('phone shell', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Busy' }) === null).toBe(true));
   });
 
-  it('New Space closes the drawer and leaves its dialog on the page', async () => {
+  it('the workspace drawer lists the Drive sections and no New Space button yet', async () => {
+    // New Space moves to the API in a later change; the drawer section renders no button today.
     setPhone(true);
     mountShell('/workspace', [...MODULES, 'workspace']);
     fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'New Space' }));
-    const opener = () => screen.getByRole('button', { name: /^Open menu/, hidden: true });
-    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
-    const dialog = await screen.findByRole('dialog', { name: 'Create Space' });
-    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true), { timeout: 3000 });
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Recent' })).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'New Space' })).toBeNull();
   });
 
   it('holds the chat list open on a phone, since the list is the page', () => {

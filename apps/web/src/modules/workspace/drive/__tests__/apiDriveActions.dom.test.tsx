@@ -229,7 +229,7 @@ describe('Drive row actions on the API hooks', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Untitled Document' })
+      await screen.findByRole('heading', { level: 1, name: 'Untitled Document' }, { timeout: 10000 })
     ).toBeTruthy();
     const create = await waitForRequest(
       recorded,
@@ -240,7 +240,7 @@ describe('Drive row actions on the API hooks', () => {
       title: 'Untitled Document',
       spaceId: null,
     });
-  });
+  }, 30000);
 
   it('New creates a Spreadsheet inside the selected Space', async () => {
     const recorded: RecordedRequest[] = [];

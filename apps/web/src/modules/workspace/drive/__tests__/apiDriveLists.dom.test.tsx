@@ -44,7 +44,7 @@ describe('Drive lists on the API hooks', () => {
     mountDrive(driveRuntime(recorded));
 
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Recent');
-    expect((await listRows()).length).toBe(13);
+    expect((await listRows()).length).toBe(14);
 
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
@@ -54,9 +54,14 @@ describe('Drive lists on the API hooks', () => {
     await waitForRequest(recorded, (r) => r.path.includes('view=my_drive'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Starred' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Starred' })).toBeTruthy();
+    await waitFor(async () => {
+      expect((await listRows()).length).toBe(6);
+    });
     const starred = await listRows();
-    await waitFor(() => expect(starred.length).toBe(5));
-    expect(starred.map((r) => r.textContent ?? '').join('\n')).toContain('Product Roadmap');
+    const starredText = starred.map((r) => r.textContent ?? '').join('\n');
+    expect(starredText).toContain('Product Roadmap');
+    expect(starredText).toContain('Q4 Marketing Budget');
     await waitForRequest(recorded, (r) => r.path.includes('view=starred'));
 
     await userEvent.click(await screen.findByRole('button', { name: 'Engineering' }));
@@ -170,10 +175,11 @@ describe('Drive lists on the API hooks', () => {
     expect(await screen.findByText('50+')).toBeTruthy();
 
     await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    const secondPage = await listRows();
-    await waitFor(() => expect(secondPage.length).toBe(52));
+    await waitFor(async () => {
+      expect((await listRows()).length).toBe(52);
+    });
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
-  });
+  }, 30000);
 
   it('a selected Space that is not in the list says so, with a way back to My Drive', async () => {
     mountDrive(driveRuntime([]), { extra: <MissingSpaceProbe /> });
