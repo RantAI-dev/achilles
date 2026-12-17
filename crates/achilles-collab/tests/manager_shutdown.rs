@@ -85,13 +85,14 @@ async fn shutdown_drains_a_checkpoint_spawned_by_a_room_that_just_ended() {
     // by the time shutdown starts.
     h.store.hold_checkpoints();
     ada_client.hang_up();
+    h.settle().await;
     tokio::time::advance(CollabConfig::default().join_grace + Duration::from_secs(1)).await;
     h.settle().await;
-    assert_eq!(
-        h.store.checkpoints(),
-        1,
-        "the ended room's checkpoint is held"
-    );
+    wait_until(
+        || h.store.checkpoints() == 1,
+        "the ended room's held checkpoint",
+    )
+    .await;
 
     let manager = Arc::clone(&h.manager);
     let shutdown = tokio::spawn(async move { manager.shutdown().await });
