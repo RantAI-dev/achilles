@@ -1071,3 +1071,87 @@ async fn duplicate_races_organization_delete_without_deadlock() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn guest_cannot_attach_in_my_drive_but_can_where_editor() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let owner_id = owner(&pool, org).await;
+    let guest_id = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let guest = WorkspaceCaller {
+        user_id: guest_id,
+        org_id: org,
+        role: OrgRole::Guest,
+        request_id: None,
+    };
+
+    // A plain ready blob of the guest's own, as POST /v1/blobs leaves it.
+    let blob = ready_blob(&pool, org, guest_id, 100, "text/plain", None).await;
+    let refused = svc.attach_file(&guest, blob, None, None).await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::PermissionDenied)),
+        "a guest attach in My Drive is refused: {refused:?}"
+    );
+    assert_eq!(refs(&pool, org, blob).await, None);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM workspace_assets WHERE org_id = $1 AND kind = 'file'",
+            org
+        )
+        .await,
+        0
+    );
+
+    // Where the guest holds editor on a Space (direct tuples on the Space), the same
+    // attach succeeds: only My Drive is closed to guests.
+    let space_id = shared_space(&svc, &owner_caller(owner_id, org)).await;
+    let guest_tuples = [
+        achilles_perm::Tuple {
+            object: achilles_perm::ObjectRef::new(
+                achilles_perm::ObjectType::new("space").unwrap(),
+                space_id,
+            )
+            .unwrap(),
+            relation: achilles_perm::Relation::new("viewer").unwrap(),
+            subject: achilles_perm::TupleSubject::Subject(
+                achilles_perm::Subject::new(achilles_perm::SubjectType::Guest, guest_id).unwrap(),
+            ),
+        },
+        achilles_perm::Tuple {
+            object: achilles_perm::ObjectRef::new(
+                achilles_perm::ObjectType::new("space").unwrap(),
+                space_id,
+            )
+            .unwrap(),
+            relation: achilles_perm::Relation::new("editor").unwrap(),
+            subject: achilles_perm::TupleSubject::Subject(
+                achilles_perm::Subject::new(achilles_perm::SubjectType::Guest, guest_id).unwrap(),
+            ),
+        },
+    ];
+    let ctx = achilles_audit::AuditContext {
+        actor: achilles_audit::Actor::system(),
+        request_id: None,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    achilles_perm::PgTupleWriter::write(
+        &mut tx,
+        achilles_perm::OrgId::new(org).unwrap(),
+        &ctx,
+        &guest_tuples,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let attached = svc
+        .attach_file(&guest, blob, None, Some(space_id))
+        .await
+        .expect("a guest editor attaches into the Space");
+    assert_eq!(attached.space.map(|space| space.id), Some(space_id));
+    assert_eq!(refs(&pool, org, blob).await, Some((100, 1, 0)));
+    pool.close().await;
+    db.finish().await;
+}
