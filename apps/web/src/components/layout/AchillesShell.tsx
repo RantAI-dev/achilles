@@ -182,22 +182,24 @@ export const AchillesShell: React.FC = () => {
   const requestedAssetId = useWorkspaceAssetRequest();
   const leaves = useShareLinkLeaves();
   const inWorkspace = effectiveModule === 'workspace';
-  const prevNavRef = useRef({ sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves });
-  useEffect(() => {
-    const prev = prevNavRef.current;
-    prevNavRef.current = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves };
-    const navigatedAway =
-      prev.sessionEpoch !== sessionEpoch ||
-      prev.userId !== currentUser.id ||
-      prev.driveSection !== driveSection ||
-      prev.selectedSpaceId !== selectedSpaceId ||
-      prev.activeAssetId !== activeAssetId ||
-      prev.leaves !== leaves ||
-      (prev.inWorkspace && !inWorkspace) ||
-      (!prev.inDocs && inDocs);
-    // A notification asks for a file through the Workspace module, which the opener stands in for.
-    if (navigatedAway || requestedAssetId) setShareLinkToken(null);
-  }, [sessionEpoch, currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves, requestedAssetId]);
+  const nav = { sessionEpoch, userId: currentUser.id, driveSection, selectedSpaceId, activeAssetId, inWorkspace, inDocs, leaves };
+  const [prevNav, setPrevNav] = useState(nav);
+  // While rendering, not in an effect: an answer arriving in between would open the link the person just left.
+  if (shareLinkToken && (Object.keys(nav) as (keyof typeof nav)[]).some((key) => nav[key] !== prevNav[key])) {
+    setPrevNav(nav);
+    const stayed =
+      nav.sessionEpoch === prevNav.sessionEpoch &&
+      nav.userId === prevNav.userId &&
+      nav.driveSection === prevNav.driveSection &&
+      nav.selectedSpaceId === prevNav.selectedSpaceId &&
+      nav.activeAssetId === prevNav.activeAssetId &&
+      nav.leaves === prevNav.leaves &&
+      (inWorkspace || !prevNav.inWorkspace) &&
+      (!inDocs || prevNav.inDocs);
+    if (!stayed) setShareLinkToken(null);
+  }
+  // A notification asks for a file through the Workspace module, which the opener stands in for.
+  if (shareLinkToken && requestedAssetId) setShareLinkToken(null);
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
