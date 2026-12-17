@@ -58,6 +58,21 @@ async function removeGroupMember(t: ContractTarget, caller: Person, groupId: str
   expect(res.status).toBe(204);
 }
 
+/**
+ * Joins one more viewer and returns a step that deletes its grant and waits for its 4403. Revocations are
+ * handled in order, so after that step the server has also handled every revocation made before it: a
+ * member that is still connected then was kept on purpose, not only not reached yet.
+ */
+async function witness(t: ContractTarget, owner: Person, assetId: string): Promise<() => Promise<void>> {
+  const who = await person(t, "member", owner.orgId);
+  const grantId = await grantWithId(t, owner, assetId, who, "viewer");
+  const joined = await join(t, who, assetId);
+  return async () => {
+    await deleteGrant(t, owner, assetId, grantId);
+    await joined.socket.expectClose(4403, 3000);
+  };
+}
+
 describeContract("crdt-revocation", (target) => {
   test("1: deleting an editor's grant closes that editor 4403 within 3 s; the other editor stays and is ACKed", async () => {
     const t = target();
@@ -117,8 +132,10 @@ describeContract("crdt-revocation", (target) => {
     const editor = await join(t, editorWho, asset.id);
     const joined = await join(t, commenter, asset.id);
     expect(joined.sync.role).toBe("commenter");
+    const revocationsHandled = await witness(t, owner, asset.id);
 
     await deleteGrant(t, owner, asset.id, commenterGrant);
+    await revocationsHandled();
     // Still connected is proved by the editor's next update reaching it, not by a wait.
     await relay(editor, joined, "after the downgrade");
     editor.socket.close();
@@ -207,8 +224,10 @@ describeContract("crdt-revocation", (target) => {
     const editor = await join(t, editorWho, asset.id);
     const joined = await join(t, who, asset.id);
     expect(joined.sync.role).toBe("viewer");
+    const revocationsHandled = await witness(t, owner, asset.id);
 
     await setGrantRole(t, owner, asset.id, grantId, "editor");
+    await revocationsHandled();
     // Still connected is proved by the editor's next update reaching it, not by a wait.
     await relay(editor, joined, "promoted and present");
     editor.socket.close();
