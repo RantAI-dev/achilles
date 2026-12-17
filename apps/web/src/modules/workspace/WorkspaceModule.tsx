@@ -3,7 +3,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { TaskProject, WorkspaceAssetType } from '../../types/achilles';
 import { useAccess } from '../../api/AccessProvider';
 import { workspaceKindKey } from '../../api/access';
-import { formatMutationError, formatUserFacingError } from '../../api/errors';
+import { formatMutationError, formatUserFacingError, isRefused } from '../../api/errors';
 import type { AssetListQuery } from '../../api/clients/workspace';
 import {
   useCreateAsset,
@@ -46,7 +46,7 @@ import {
 } from './drive/workspaceNav';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
-import { useShareLinkEnd } from './shareLinkOpened';
+import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
 
 /** The titles the New menu creates each kind with, as the Drive has always named them. */
 const NEW_TITLES: Record<Exclude<WorkspaceAssetType, 'base'>, string> = {
@@ -224,6 +224,13 @@ export const WorkspaceModule: React.FC = () => {
   const { query: openedQuery, opened, loading: openedLoading, linkUnsupported } = useEditorAsset(activeAssetId);
   const sessionEpoch = useSessionEpoch();
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
+  // Normal access keeping the file open forgets why its link ended: losing that access later
+  // shows the plain not-available text, not a stale share-link message.
+  useEffect(() => {
+    if (shareLinkEnd && activeAssetId && openedQuery.data && !isRefused(openedQuery.error)) {
+      clearShareLinkEnd(activeAssetId);
+    }
+  }, [shareLinkEnd, activeAssetId, openedQuery.data, openedQuery.error]);
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
@@ -239,6 +246,10 @@ export const WorkspaceModule: React.FC = () => {
     starring.current.add(assetId);
     void (starred ? unstarAsset : starAsset)
       .mutateAsync(assetId)
+      .then(() => {
+        // A link-only file's copy comes from the link's answer, which no read refreshes.
+        if (starred) markOpenedShareLinkUnstarred(assetId);
+      })
       .catch((err) => failToast('Could not update star', err))
       .finally(() => starring.current.delete(assetId));
   };
@@ -313,7 +324,10 @@ export const WorkspaceModule: React.FC = () => {
             linkEnd={shareLinkEnd}
             error={openedQuery.error}
             unsupported={openedQuery.data?.kind === 'file' || linkUnsupported}
-            onBack={() => setActiveAssetId(null)}
+            onBack={() => {
+              clearShareLinkEnd(activeAssetId);
+              setActiveAssetId(null);
+            }}
           />
         </div>
       );

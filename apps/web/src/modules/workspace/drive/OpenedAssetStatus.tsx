@@ -28,16 +28,16 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
   return (
     <div className="h-full flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
       {linkEnd ? (
-        <p role="alert" className="text-sm font-medium text-foreground">
+        <p role="alert" className="max-w-md text-sm font-medium text-foreground">
           {linkEnd}
         </p>
       ) : error && !isRefused(error) ? (
-        <p role="alert" className="text-sm font-medium text-destructive">
+        <p role="alert" className="max-w-md text-sm font-medium text-destructive">
           {formatUserFacingError(error, 'This file could not be loaded. Try again.')}
         </p>
       ) : (
-        <p className="text-sm font-medium text-foreground">
-          {unsupported && !error
+        <p className="max-w-md text-sm font-medium text-foreground">
+          {unsupported && (!error || isRefused(error))
             ? 'This type of file cannot be opened here yet.'
             : 'This file is not available. It may have been moved, or your access changed.'}
         </p>

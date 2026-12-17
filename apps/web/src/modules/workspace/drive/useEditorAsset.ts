@@ -49,19 +49,34 @@ export function useEditorAsset(assetId: string | null | undefined) {
     const normal = !refused && data ? toEditorAsset(data, content) : null;
     const linkEditor = linkForAsset ? toEditorAsset(linkForAsset.asset, content) : null;
     if (normal && linkForAsset && data) {
-      // The normal read wins; only a higher role from the link is kept.
-      const linkRole = linkForAsset.asset.access.role;
+      // A trashed file takes nothing from the link; the normal read's rights stand as they are.
+      if (data.trashedAt) return { ...normal, remote: true, canStar: true };
+      // The normal read wins; only the link's own higher role is kept, never its answer's role.
+      // Share and Move always come from the normal read.
+      const linkRole = linkForAsset.linkRole;
       const rights =
         (ROLE_RANK[linkRole] ?? 0) > (ROLE_RANK[data.access.role] ?? 0)
-          ? assetRights({ ...data.access, role: linkRole })
+          ? {
+              ...assetRights({ ...data.access, role: linkRole }),
+              canShare: normal.rights.canShare,
+              canMove: normal.rights.canMove,
+            }
           : normal.rights;
       return { ...normal, rights, remote: true, canStar: true };
     }
     if (normal) return { ...normal, remote: true, canStar: true };
-    if (linkEditor) {
+    if (linkEditor && linkForAsset) {
+      // Link alone: rights from the link's own role, with no Move or Share, and when the normal
+      // read refused the file, no Space name from the link's answer either.
       return {
         ...linkEditor,
-        rights: { ...linkEditor.rights, canMove: false, canShare: false },
+        rights: assetRights({
+          ...linkForAsset.asset.access,
+          role: linkForAsset.linkRole,
+          canShare: false,
+          canMove: false,
+        }),
+        spaceName: refused ? null : linkEditor.spaceName,
         remote: true,
         canStar: linkEditor.asset.starred,
       };
@@ -70,8 +85,9 @@ export function useEditorAsset(assetId: string | null | undefined) {
   }, [assetId, onServer, data, refused, assets, spaces, currentUser, linkForAsset]);
 
   // A link-only file whose kind has no editor: the open view says so rather than "not available".
+  // A refused refetch keeps the old `data`, so the refusal counts here too.
   const linkUnsupported = Boolean(
-    linkForAsset && !data && toEditorAsset(linkForAsset.asset) === null
+    linkForAsset && (!data || refused) && toEditorAsset(linkForAsset.asset) === null
   );
 
   return { query, opened, loading: onServer && query.isPending, linkUnsupported };
