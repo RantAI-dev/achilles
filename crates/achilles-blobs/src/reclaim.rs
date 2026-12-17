@@ -272,18 +272,19 @@ impl ScheduledJobHandler for BlobReclaimHandler {
             .map_err(audit_error)?;
 
             // Last, so a failure before here rolls the row back and the object is still there.
-            // A failure after it leaves the row, and the retry finds the object missing: harmless.
-            if let Some(key) = storage_key {
-                match tokio::time::timeout(OBJECT_DELETE_TIMEOUT, self.store.delete(&key)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => {
-                        return Err(JobError::Retry(format!(
-                            "deleting the object failed: {err}"
-                        )));
-                    }
-                    Err(_elapsed) => {
-                        return Err(JobError::Retry("deleting the object timed out".to_owned()));
-                    }
+            // A failure after it leaves the row, and the retry finds the object missing: harmless,
+            // because the store answers a missing key with success. A pending blob has no
+            // `storage_key`, but its bytes may sit under the staging key from its upload PUT.
+            let key = storage_key.unwrap_or_else(|| crate::staging_key(org_id, blob_id));
+            match tokio::time::timeout(OBJECT_DELETE_TIMEOUT, self.store.delete(&key)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    return Err(JobError::Retry(format!(
+                        "deleting the object failed: {err}"
+                    )));
+                }
+                Err(_elapsed) => {
+                    return Err(JobError::Retry("deleting the object timed out".to_owned()));
                 }
             }
             Ok(())
