@@ -66,11 +66,6 @@ export function invalidateShareLinkReads(queryClient: QueryClient, epoch: number
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.shareLinks(epoch, assetId) });
 }
 
-/** Every share-link list of the session: an open names no asset the list keys could key on. */
-export function invalidateAllShareLinkReads(queryClient: QueryClient, epoch: number): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: ['workspace', epoch, 'assets', 'share-links'] });
-}
-
 export function invalidateSettingsReads(queryClient: QueryClient, epoch: number): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.settings(epoch) });
 }

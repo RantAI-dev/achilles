@@ -229,8 +229,8 @@ describe('share-link writes', () => {
     expect(post?.body).toEqual({ token: TOKEN });
     expect(calls.some((c) => c.key.includes(TOKEN))).toBe(false);
     expect(allQueryKeys(queryClient)).not.toContain(TOKEN);
-    // The open refreshed the link list like every other write.
-    await waitFor(() => expect(listCalls(calls)).toHaveLength(2));
-    expect(allQueryKeys(queryClient)).not.toContain(TOKEN);
+    // An open changes no list, so none is read again.
+    expect(queryClient.isFetching()).toBe(0);
+    expect(listCalls(calls)).toHaveLength(1);
   });
 });

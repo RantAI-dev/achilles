@@ -498,13 +498,28 @@ describe('open: audience, order and use recording', () => {
     expect((await openLink(fetch, jordan, 'A'.repeat(43))).status).toBe(404);
     expect(store.workspace.shareLinkUses).toEqual([]);
     expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
+    const earlier = '2026-01-01T00:00:00.000Z';
+    Object.assign(store.workspace.shareLinkUses[0], { firstUsedAt: earlier, lastUsedAt: earlier });
     expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
     expect(store.workspace.shareLinkUses).toHaveLength(1);
     const use = store.workspace.shareLinkUses[0];
     expect(use.linkId).toBe(link.id);
     expect(use.userId).toBe(JORDAN);
-    expect(use.firstUsedAt).not.toBeNull();
-    expect(use.lastUsedAt).not.toBeNull();
+    expect(use.firstUsedAt).toBe(earlier);
+    expect(use.lastUsedAt > earlier).toBe(true);
+  });
+
+  test('a change is audited with the expiry as sent, null when left out', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Audit draft');
+    const link = await makeLink(fetch, alex, doc);
+    const sent = new Date(Date.now() + 86_400_000).toISOString().replace('Z', '+00:00');
+    for (const body of [{ expiresAt: sent }, { role: 'viewer' }]) {
+      expect((await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), body)).status).toBe(200);
+    }
+    const changes = store.auditLogs.filter((row) => row.action === 'workspace.share_link_changed');
+    expect(changes.map((row) => (row.metadata as { expiresAt: unknown }).expiresAt)).toEqual([sent, null]);
   });
 
   test('a member of another org gets a plain 404 for this org\u2019s token', async () => {
