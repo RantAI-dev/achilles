@@ -1,9 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { freeBusy, listEvents, listRoomTimeline } from '../../api/clients/calendar';
-import { listSpaces } from '../../api/clients/workspace';
-import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
-import { useWorkspaceQueryClient, workspaceKeys } from '../../api/queries/workspaceKeys';
 import { calKeys, useCalendarQueryClient } from '../../api/queries/calendarKeys';
 import { useFeatureTransport, useSessionEpoch } from '../../api/RuntimeProvider';
 import {
@@ -18,7 +15,7 @@ import { useDirectory } from '../../api/queries/useContacts';
 import { useTeamMembers, useTeams } from '../../api/queries/useTeams';
 import type { SegmentedControlOption } from '../../components/ui/SegmentedControl';
 import { canViewMeeting } from '../../lib/permissions';
-import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
+import { useSmartScheduleAgenda } from './useSmartScheduleAgenda';
 import {
   TIMEZONE_UTC_OFFSETS,
   addDays,
@@ -163,15 +160,7 @@ export const CalendarModule: React.FC = () => {
   const calendarQueryClient = useCalendarQueryClient();
   const calendarTransport = useFeatureTransport('calendar');
   const sessionEpoch = useSessionEpoch();
-  const { canAccess } = useAccess();
-  const workspaceQueryClient = useWorkspaceQueryClient();
-  const workspaceTransport = useFeatureTransport('workspace');
-  // Smart Schedule asks for its agenda only on the click: the read stays disabled (no
-  // per-visit Workspace requests) until handleSmartSchedule enables and waits for it.
-  const [agendaRequested, setAgendaRequested] = useState(false);
-  const agendaDocs = useRecentWorkspaceAssets({ kind: ['doc'] }, { enabled: agendaRequested });
-  const agendaDocsRef = useRef(agendaDocs);
-  agendaDocsRef.current = agendaDocs;
+  const loadAgenda = useSmartScheduleAgenda();
 
   const rooms = useMemo(() => roomsQuery.data ?? [], [roomsQuery.data]);
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
@@ -313,35 +302,8 @@ export const CalendarModule: React.FC = () => {
 
   const handleSmartSchedule = async () => {
     const viewableMeeting = meetings.find((m) => canViewMeeting(currentUser, m));
-    // The agenda is the first doc the server lists (newest first), asked for only now:
-    // warm the Spaces list so every Recent part exists, enable the read, wait it settled.
-    let viewableAgenda: (typeof agendaDocs.assets)[number] | undefined =
-      agendaDocsRef.current.assets[0];
-    let agendaError = false;
-    if (canAccess('workspace')) {
-      try {
-        await workspaceQueryClient.fetchQuery({
-          queryKey: workspaceKeys.spaces(sessionEpoch),
-          queryFn: ({ signal }) => listSpaces(workspaceTransport, signal),
-        });
-        const before = agendaDocsRef.current;
-        setAgendaRequested(true);
-        agendaDocsRef.current.refetch();
-        // The pre-click snapshot is settled-empty by construction (the read was off), so
-        // wait for the enabled render first, then for its pending parts to finish.
-        for (let i = 0; i < 200; i += 1) {
-          const current = agendaDocsRef.current;
-          if (current !== before && !current.isPending) break;
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        const settled = agendaDocsRef.current;
-        viewableAgenda = settled.assets[0];
-        agendaError = !viewableAgenda && (settled.error !== null || settled.hasPartialError);
-      } catch {
-        agendaError = true;
-        viewableAgenda = undefined;
-      }
-    }
+    const agenda = await loadAgenda();
+    const viewableAgendaId = agenda.status === 'ok' ? agenda.agendaDocId : null;
 
     const attendeeIds = isGuest
       ? []
@@ -439,20 +401,20 @@ export const CalendarModule: React.FC = () => {
         roomId: chosenSlot.room?.id ?? null,
         location: chosenSlot.room ? `${chosenSlot.room.name} (${chosenSlot.room.floor})` : 'Video Meeting',
         conference: viewableMeeting ? { provider: 'achilles', meetingId: viewableMeeting.id } : null,
-        agendaDocId: viewableAgenda?.id ?? null,
+        agendaDocId: viewableAgendaId,
         attendeeIds,
         color: 'sky',
       });
       setSelectedDate(chosenSlot.date);
       const label = `${formatShortDate(chosenSlot.date)} · ${formatHour(chosenSlot.startHour)}`;
       setSmartSlotByUser((prev) => ({ ...prev, [callerId]: label }));
-      if (agendaError) {
+      if (agenda.status === 'error') {
         showToast(
           'Couldn’t load your files.',
           'Smart Schedule created the event without an agenda doc.',
           'info'
         );
-      } else if (!viewableAgenda && canAccess('workspace')) {
+      } else if (agenda.status === 'empty') {
         showToast(
           'No agenda doc available',
           'The smart slot was created without an agenda doc.',
