@@ -85,7 +85,8 @@ export const BaseView: React.FC<{
   canShare: boolean;
   /** Opens the share dialog for this Base; the Workspace module owns that state. */
   onShare?: () => void;
-  onToggleStar: () => void;
+  /** Stars or unstars the Base; omitted hides the star. */
+  onToggleStar?: () => void;
 }> = ({ asset, canEdit, canShare, onShare, onToggleStar }) => {
   const {
     baseRecords,
@@ -467,20 +468,13 @@ export const BaseView: React.FC<{
             </Menu.Portal>
           </Menu.Root>
 
-          <Tooltip content={asset.starred ? 'Unstar Base' : 'Star Base'}>
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={onToggleStar}
-              aria-label={asset.starred ? 'Unstar Base' : 'Star Base'}
-            >
-              <Star
-                className={`h-4 w-4 ${
-                  asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
-                }`}
-              />
-            </Button>
-          </Tooltip>
+          {onToggleStar && (
+            <Tooltip content={asset.starred ? 'Unstar Base' : 'Star Base'}>
+              <Button variant="outline" size="icon" onClick={onToggleStar} aria-label={asset.starred ? 'Unstar Base' : 'Star Base'}>
+                <Star className={`h-4 w-4 ${asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'}`} />
+              </Button>
+            </Tooltip>
+          )}
 
           {canShare && (
             <Button

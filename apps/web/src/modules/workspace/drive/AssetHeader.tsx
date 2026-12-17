@@ -17,8 +17,8 @@ interface AssetHeaderProps {
   canLinkToProject: boolean;
   canShare: boolean;
   actions: DriveAssetActions;
-  /** Stars or unstars the open file; the caller owns the server call. */
-  onToggleStar: () => void;
+  /** Stars or unstars the open file; the caller owns the server call. Omitted hides the star. */
+  onToggleStar?: () => void;
 }
 
 /** The server's ISO time as the Drive shows times ("12m", "3d"); a label that does not parse stays as it is. */
@@ -115,20 +115,22 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
           </Button>
         </Tooltip>
       )}
-      <Tooltip content={asset.starred ? 'Unstar file' : 'Star file'}>
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={onToggleStar}
-          aria-label={asset.starred ? 'Unstar file' : 'Star file'}
-        >
-          <Star
-            className={`h-4 w-4 ${
-              asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
-            }`}
-          />
-        </Button>
-      </Tooltip>
+      {onToggleStar && (
+        <Tooltip content={asset.starred ? 'Unstar file' : 'Star file'}>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={onToggleStar}
+            aria-label={asset.starred ? 'Unstar file' : 'Star file'}
+          >
+            <Star
+              className={`h-4 w-4 ${
+                asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
+              }`}
+            />
+          </Button>
+        </Tooltip>
+      )}
       {canShare && (
         <Button
           variant="default"
