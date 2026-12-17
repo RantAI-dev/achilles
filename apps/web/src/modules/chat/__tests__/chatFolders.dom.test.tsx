@@ -71,7 +71,9 @@ describe('chat folders', () => {
       </TooltipProvider>
     );
     const create = screen.getByRole('button', { name: 'Create folder' }) as HTMLButtonElement;
+    expect(screen.getByText('0/20')).toBeTruthy();
     await user.type(screen.getByLabelText('Name'), 'Launch');
+    expect(screen.getByText('6/20')).toBeTruthy();
     expect(create.disabled).toBe(true);
     await user.click(screen.getByRole('checkbox', { name: /Design/ }));
     await user.click(create);
