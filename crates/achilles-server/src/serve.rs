@@ -39,7 +39,7 @@ use crate::notifications::{
 use crate::org::OrgState;
 use crate::ready::AppState;
 use crate::recordings::RecordingWorkers;
-use crate::router::build_app_with_meetings;
+use crate::router::build_app_with_meetings_and_crdt;
 use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
@@ -74,6 +74,14 @@ pub enum ServerError {
     Serve(std::io::Error),
     #[error("failed to initialize logger: {0}")]
     Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
+    #[error(
+        "document handler for {kind:?} allows updates up to {handler_bytes} bytes, above the store limit {store_bytes}"
+    )]
+    CrdtHandlerLimit {
+        kind: achilles_core::asset_kind::AssetKind,
+        handler_bytes: usize,
+        store_bytes: usize,
+    },
 }
 
 /// Creates the lazy database pool, the auth and blob services, binds `config.host:config.port`,
@@ -301,6 +309,17 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         tickets,
         config.ws.allowed_origins.clone(),
     );
+    let crdt_boot = crate::crdt::boot::build(
+        db.pool().clone(),
+        org.workspace_service(),
+        Arc::clone(&notify),
+        Arc::clone(&ws.tickets),
+        Arc::clone(&gateway),
+        ws.auth.clone(),
+        config.ws.allowed_origins.clone(),
+        config.crdt.max_frame_bytes,
+        config.shutdown_timeout,
+    )?;
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
@@ -332,7 +351,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     });
     let leftover_finder = meetings.leftover_meeting_finder();
     let calendar_notice_reader = meetings.calendar_notice_reader();
-    let router = build_app_with_meetings(
+    let router = build_app_with_meetings_and_crdt(
         state,
         org,
         blobs.clone(),
@@ -344,6 +363,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         webhook,
         config.env,
         test_jobs,
+        Some(crdt_boot.state.clone()),
     );
 
     let addr = SocketAddr::from((config.host, config.port));
@@ -431,6 +451,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
+            gateway.shutdown(config.shutdown_timeout).await;
+            crdt_boot.drain_after_gateway().await;
             let _ = tokio::join!(
                 dispatcher_handle,
                 notify_consumer_handle,
@@ -449,7 +471,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             let shutdown = async {
                 let (server_res, (), _, _, _, _, _, _, _, ()) = tokio::join!(
                     &mut server,
-                    gateway.shutdown(config.shutdown_timeout),
+                    async {
+                        gateway.shutdown(config.shutdown_timeout).await;
+                        crdt_boot.drain_after_gateway().await;
+                    },
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,

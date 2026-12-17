@@ -29,6 +29,8 @@ use crate::ws::handlers::WsTicketResponse;
         crate::blobs::handlers::complete_blob,
         crate::blobs::handlers::download_blob,
         crate::ws::handlers::issue_ticket,
+        crate::crdt::handlers::issue_document_ticket,
+        crate::crdt::handlers::document_state,
     ),
     components(schemas(
         HealthBody,
