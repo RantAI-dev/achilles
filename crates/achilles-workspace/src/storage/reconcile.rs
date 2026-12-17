@@ -92,9 +92,9 @@ async fn reconcile_in(
     org_id: Uuid,
 ) -> Result<ReconcileOutcome, WorkspaceError> {
     let locked = lock_row(conn, org_id).await?;
-    // prune_expired subtracts the expired reservations from reserved_bytes. A counter drifted below
-    // that sum would go negative and break its CHECK, so the pass first sets the counter to the sum
-    // of every reservation.
+    // prune_expired subtracts the expired reservations from reserved_bytes and logs a clamp when the
+    // counter cannot cover them. The pass reports drift itself, once, so it first sets the counter to
+    // the sum of every reservation.
     sqlx::query(
         "UPDATE workspace_org_storage SET reserved_bytes = \
          (SELECT COALESCE(SUM(size_bytes), 0) FROM workspace_upload_reservations WHERE org_id = $1) \
