@@ -8,17 +8,17 @@ afterEach(() => {
   cleanup();
 });
 
-// Toasts sit top left, inside the content panel. Top right covered the page header's actions
-// (Home's "Do not disturb" and "New"), and bottom right floated above the composer.
+// Toasts sit top right, level with the top bar, over its app-wide icons only. Inside the content
+// panel they covered Chat's search and chips (top left) or the page header's actions (top right).
 describe('toast placement', () => {
-  it('the app Toaster places toasts top left', async () => {
+  it('the app Toaster places toasts top right, level with the top bar', async () => {
     render(<Toaster {...TOASTER_PLACEMENT} />);
     act(() => {
       toast.success('Group archived');
     });
     await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
     const region = document.querySelector('[data-sonner-toaster]');
-    expect(region?.getAttribute('data-x-position')).toBe('left');
+    expect(region?.getAttribute('data-x-position')).toBe('right');
     expect(region?.getAttribute('data-y-position')).toBe('top');
   });
 
@@ -31,6 +31,6 @@ describe('toast placement', () => {
     expect(phone).toContain("[data-sonner-toaster][data-y-position='top'][data-x-position]");
     expect(phone).toContain('top: calc(env(safe-area-inset-top) + 60px)');
     expect(css).not.toContain('--y: translateY(100%)');
-    expect(TOASTER_PLACEMENT.position).toBe('top-left');
+    expect(TOASTER_PLACEMENT.position).toBe('top-right');
   });
 });
