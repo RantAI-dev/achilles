@@ -142,6 +142,20 @@ where
     Ok(Subject::new(kind, owner_id)?)
 }
 
+/// Locks the organization `FOR KEY SHARE`. `NotFound` when it is gone. A duplicate takes it before
+/// the source row: an organization delete locks the organization, then cascades into the assets.
+pub async fn lock_organization_shared(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(), WorkspaceError> {
+    let locked: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
+            .bind(org_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    locked.map(|_| ()).ok_or(WorkspaceError::NotFound)
+}
+
 /// Locks the asset row `FOR UPDATE` and returns it: `NotFound` when absent,
 /// `AssetTrashed` when `trashed_at` is set. Every asset mutation calls this first.
 pub async fn lock_live_asset(
@@ -156,20 +170,6 @@ pub async fn lock_live_asset(
         return Err(WorkspaceError::AssetTrashed);
     }
     Ok(row)
-}
-
-/// Locks the organization `FOR KEY SHARE`. `NotFound` when it is gone. A duplicate takes it before
-/// the source row: an organization delete locks the organization, then cascades into the assets.
-pub async fn lock_organization_shared(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-) -> Result<(), WorkspaceError> {
-    let locked: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
-            .bind(org_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    locked.map(|_| ()).ok_or(WorkspaceError::NotFound)
 }
 
 /// The same with `FOR SHARE`, for readers that then write beside the row: duplicate
