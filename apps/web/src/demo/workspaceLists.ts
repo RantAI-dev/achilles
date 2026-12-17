@@ -24,6 +24,11 @@ export function parseGrantLimit(raw: string | undefined): { ok: true; limit: num
   return parseLimitUpTo(raw, MAX_GRANT_LIMIT);
 }
 
+/** The limit of a share-link list page (the server caps it at 200), or the field error for `/limit`. */
+export function parseShareLinkLimit(raw: string | undefined): { ok: true; limit: number } | { ok: false; error: FieldError } {
+  return parseLimitUpTo(raw, MAX_GRANT_LIMIT);
+}
+
 /** The position of the last row of a page: its sort keys and its id. */
 export interface Keyset {
   k: string[];

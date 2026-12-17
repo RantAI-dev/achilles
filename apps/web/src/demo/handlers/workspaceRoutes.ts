@@ -9,6 +9,13 @@ import {
 } from './workspaceAssets';
 import { handleStarAsset, handleUnstarAsset } from './workspaceAssetStars';
 import { handleCreateGrant, handleDeleteGrant, handleListGrants, handleUpdateGrant } from './workspaceGrants';
+import {
+  handleCreateShareLink,
+  handleListShareLinks,
+  handleOpenShareLink,
+  handleRevokeShareLink,
+  handleUpdateShareLink,
+} from './workspaceShareLinks';
 import { handleGetWorkspaceSettings, handlePatchWorkspaceSettings } from './workspaceSettings';
 import {
   handleListSpaceMembers,
@@ -41,4 +48,11 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
     true,
     { PATCH: handleUpdateGrant, DELETE: handleDeleteGrant },
   ],
+  ['/v1/workspace/assets/:assetId/share-links', true, { GET: handleListShareLinks, POST: handleCreateShareLink }],
+  [
+    '/v1/workspace/assets/:assetId/share-links/:linkId',
+    true,
+    { PATCH: handleUpdateShareLink, DELETE: handleRevokeShareLink },
+  ],
+  ['/v1/workspace/share-links/open', true, { POST: handleOpenShareLink }],
 ];

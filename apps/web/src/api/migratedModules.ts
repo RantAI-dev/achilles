@@ -43,6 +43,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   // W4-2w contract suites: Spaces and settings, and assets. The `workspace` module key comes with the views.
   'workspace-spaces',
   'workspace-assets',
-  // W4-2w: direct asset grants (sharing). Share links are a separate suite.
+  // W4-2w: direct asset grants (sharing).
   'workspace-sharing',
+  // W4-2w: share links on the demo transport; the Share dialog and /share/{token} page come later.
+  'workspace-share-links',
 ];
