@@ -151,7 +151,8 @@ impl<C: Send> UploadReservationReleaser<C> for NoopUploadReservationReleaser {
 }
 
 /// One asset duplicate. The new `workspace_assets` row already exists (same
-/// kind, new owner, new id) and the caller holds the source row `FOR SHARE`.
+/// kind, new owner, new id). The caller holds the organization `FOR KEY SHARE`,
+/// then the source row `FOR SHARE`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetDuplicate {
     pub org_id: Uuid,
