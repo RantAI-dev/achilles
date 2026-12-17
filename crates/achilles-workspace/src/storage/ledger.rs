@@ -32,16 +32,29 @@ impl OrgStorage {
 /// Creates the org's row when absent (`INSERT ... ON CONFLICT (org_id) DO NOTHING`), then locks it
 /// `FOR UPDATE` and returns its counters. A database error is returned as it is, for the callers
 /// that map it themselves.
+/// Locks the organization row `FOR KEY SHARE`, the same first lock `lock_row` takes; `false`
+/// when the organization is already gone. A write that will lock asset rows or insert rows
+/// under this organization takes it as its transaction's first statement: an organization
+/// delete locks the organization row and then cascades to those rows, so locking an asset
+/// first would wait on the delete while the delete waited on the asset (40P01).
+pub async fn lock_organization_share(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let locked: Option<Uuid> =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
+            .bind(org_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(locked.is_some())
+}
+
 pub(crate) async fn lock_row(
     conn: &mut PgConnection,
     org_id: Uuid,
 ) -> Result<OrgStorage, sqlx::Error> {
     // Lock the organization first, in the order an organization delete takes it, before the storage row.
-    let _organization: Option<Uuid> =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
-            .bind(org_id)
-            .fetch_optional(&mut *conn)
-            .await?;
+    lock_organization_share(conn, org_id).await?;
     sqlx::query(
         "INSERT INTO workspace_org_storage (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING",
     )
