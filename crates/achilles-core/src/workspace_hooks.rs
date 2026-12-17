@@ -3,7 +3,7 @@
 //! and holders store `Arc<dyn X<PgConnection>>`.
 //!
 //! The canonical lock order is
-//! `teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
+//! `organizations -> teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
 //! Every transaction touching more than one of these takes them in that order.
 //!
 //! Any `Err` from a hook leaves the caller's transaction unusable for further
@@ -151,7 +151,8 @@ impl<C: Send> UploadReservationReleaser<C> for NoopUploadReservationReleaser {
 }
 
 /// One asset duplicate. The new `workspace_assets` row already exists (same
-/// kind, new owner, new id) and the caller holds the source row `FOR SHARE`.
+/// kind, new owner, new id). The caller holds the organization `FOR KEY SHARE`,
+/// then the source row `FOR SHARE`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetDuplicate {
     pub org_id: Uuid,
