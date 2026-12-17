@@ -17,8 +17,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use achilles_crdt::{CrdtAssetHandler, CrdtError};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 use yrs::{ClientID, Doc};
@@ -101,6 +102,16 @@ pub(crate) struct Room {
     pub(crate) consecutive_failures: u32,
     /// When an empty room ends, if it is empty.
     pub(crate) grace_due: Option<Instant>,
+    /// Where the spawned check task sends a finished round's answers.
+    pub(crate) check_tx: UnboundedSender<Vec<Checked>>,
+    /// The answers of the round in flight, applied before the next queued frame.
+    pub(crate) check_rx: UnboundedReceiver<Vec<Checked>>,
+    /// The spawned task of the round in flight, if any.
+    pub(crate) check_handle: Option<JoinHandle<()>>,
+    /// Who waits for the round in flight to be applied.
+    pub(crate) round_dones: Vec<oneshot::Sender<()>>,
+    /// The rechecks merged while a round is in flight: one next round.
+    pub(crate) pending_recheck: Option<revalidate::PendingRecheck>,
 }
 
 /// Runs one room to its end. Joins still queued when it ends are refused with its join close, or
@@ -217,6 +228,7 @@ impl Room {
             return Err(refuse(Close::plain(CLOSE_TRY_AGAIN_LATER), true));
         }
         let grace_due = Some(Instant::now() + shared.config.join_grace);
+        let (check_tx, check_rx) = tokio::sync::mpsc::unbounded_channel();
         Ok(Self {
             shared,
             asset_id,
@@ -236,12 +248,22 @@ impl Room {
             },
             consecutive_failures: 0,
             grace_due,
+            check_tx,
+            check_rx,
+            check_handle: None,
+            round_dones: Vec::new(),
+            pending_recheck: None,
         })
     }
 
-    /// Runs the room until it ends, then closes its members with the end's close.
+    /// Runs the room until it ends, then closes its members with the end's close. A check round
+    /// still in flight ends with the room, and everyone waiting on it is answered.
     async fn serve(mut self, rx: &mut UnboundedReceiver<RoomMsg>) -> End {
         let end = self.run_loop(rx).await;
+        if let Some(handle) = self.check_handle.take() {
+            handle.abort();
+        }
+        self.fire_checks_done();
         self.close_all(end.members);
         end
     }
@@ -261,11 +283,23 @@ impl Room {
                     self.flush_awareness();
                     Flow::Continue
                 }
-                () = wait_until(grace_due), if grace_due.is_some() => Flow::End(End::idle()),
+                // The grace ends an empty room only when nobody is joining: a queued join is
+                // read first however due the grace is (a zero grace must not refuse the join
+                // that opened the room).
+                () = wait_until(grace_due), if grace_due.is_some() && rx.is_empty() => Flow::End(End::idle()),
                 _ = revalidate.tick() => {
-                    self.start_revalidation().await;
+                    self.start_revalidation();
                     Flow::Continue
                 }
+                // A finished round is applied before the next queued frame, so a frame handled
+                // after it obeys the new access.
+                checked = self.check_rx.recv(), if self.check_handle.is_some() => match checked {
+                    Some(results) => {
+                        self.on_checks(results);
+                        Flow::Continue
+                    }
+                    None => Flow::Continue,
+                },
                 message = rx.recv() => match message {
                     Some(message) => self.handle(message).await,
                     None => Flow::End(End::idle()),
@@ -302,7 +336,7 @@ impl Room {
                 Flow::Continue
             }
             RoomMsg::Recheck { user, done } => {
-                self.start_checks(user, done).await;
+                self.start_checks(user, done);
                 Flow::Continue
             }
             RoomMsg::CloseAsset { done } => Flow::End(End {

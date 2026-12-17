@@ -1,8 +1,11 @@
 //! Revalidation (W4-3 PR B, plan items 17 and 18). Each member's access is checked again on an
-//! interval, and on a recheck. The checks run inline on the room's task, so a round is applied
-//! before the next frame is read: a frame never passes a member whose access has just gone. Each
-//! check is bounded by the store timeout, so a slow access service cannot hold the room for long.
+//! interval, and on a recheck. The checks run in a spawned task, at most eight at a time, and
+//! only their results come back to the actor: updates keep flowing while a check hangs. At most
+//! one round is in flight per room; a recheck asked for meanwhile merges into one next round,
+//! and its `done` fires only after that next round has been applied. Each check is bounded by
+//! the store timeout, so a slow access service cannot hold the room for long.
 
+use std::collections::BTreeSet;
 use std::future::poll_fn;
 use std::sync::Arc;
 use std::task::Poll;
@@ -17,36 +20,150 @@ use crate::access::{AccessCheck, AccessError, DocRole};
 use crate::protocol::{CLOSE_FORBIDDEN, Close};
 use crate::transport::BoxFuture;
 
+/// Checks of one room in flight at once.
+const CONCURRENT_CHECKS: usize = 8;
+
+/// Which members a round covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Targets {
+    All,
+    One(Uuid),
+    Many(BTreeSet<Uuid>),
+}
+
+impl Targets {
+    fn merge(self, other: Targets) -> Targets {
+        match (self, other) {
+            (Targets::All, _) | (_, Targets::All) => Targets::All,
+            (Targets::One(left), Targets::One(right)) if left == right => Targets::One(left),
+            (Targets::One(user), Targets::Many(mut set))
+            | (Targets::Many(mut set), Targets::One(user)) => {
+                set.insert(user);
+                Targets::Many(set)
+            }
+            (Targets::Many(mut left), Targets::Many(right)) => {
+                left.extend(right);
+                Targets::Many(left)
+            }
+            (Targets::One(left), Targets::One(right)) => {
+                Targets::Many(BTreeSet::from([left, right]))
+            }
+        }
+    }
+}
+
+/// A recheck that arrived while a round was in flight: one next round, started when the
+/// current one is applied. Its dones fire after that next round, never after the current one.
+pub(crate) struct PendingRecheck {
+    targets: Targets,
+    dones: Vec<oneshot::Sender<()>>,
+}
+
 impl Room {
-    /// Checks every member once, on the interval.
-    pub(crate) async fn start_revalidation(&mut self) {
+    /// Starts a round for a tick of the interval. A round already in flight keeps running; the
+    /// tick merges into the next round instead of queueing a second one.
+    pub(crate) fn start_revalidation(&mut self) {
         if self.members.is_empty() {
             return;
         }
-        let targets = self.members.sessions(None);
-        self.check_and_apply(targets).await;
+        if self.check_handle.is_some() {
+            self.merge_pending(Targets::All, None);
+        } else {
+            self.start_round(Targets::All, Vec::new());
+        }
     }
 
-    /// Checks the members of `user` (every member for `None`), then replies on `done`.
-    pub(crate) async fn start_checks(&mut self, user: Option<Uuid>, done: oneshot::Sender<()>) {
-        let targets = self.members.sessions(user);
-        self.check_and_apply(targets).await;
-        let _ = done.send(());
+    /// Asks for a round covering `user` (every member for `None`). `done` fires after a round
+    /// that started at or after this call has been applied, or when the room ends.
+    pub(crate) fn start_checks(&mut self, user: Option<Uuid>, done: oneshot::Sender<()>) {
+        let targets = match user {
+            Some(user) => Targets::One(user),
+            None => Targets::All,
+        };
+        if self.check_handle.is_some() {
+            self.merge_pending(targets, Some(done));
+        } else {
+            self.start_round(targets, vec![done]);
+        }
     }
 
-    async fn check_and_apply(&mut self, targets: Vec<(Uuid, SessionContext)>) {
-        if targets.is_empty() {
+    fn merge_pending(&mut self, targets: Targets, done: Option<oneshot::Sender<()>>) {
+        match &mut self.pending_recheck {
+            Some(pending) => {
+                pending.targets =
+                    std::mem::replace(&mut pending.targets, Targets::All).merge(targets);
+                if let Some(done) = done {
+                    pending.dones.push(done);
+                }
+            }
+            None => {
+                self.pending_recheck = Some(PendingRecheck {
+                    targets,
+                    dones: done.into_iter().collect(),
+                });
+            }
+        }
+    }
+
+    /// Spawns the checks for one round. An empty round completes at once: its dones fire now.
+    fn start_round(&mut self, targets: Targets, dones: Vec<oneshot::Sender<()>>) {
+        let members = self.round_targets(&targets);
+        if members.is_empty() {
+            for done in dones {
+                let _ = done.send(());
+            }
             return;
         }
+        self.round_dones = dones;
+        let access = Arc::clone(&self.shared.access);
         let limit = self.shared.config.store_timeout;
         let asset_id = self.asset_id;
-        let access = Arc::clone(&self.shared.access);
-        let checks: Vec<BoxFuture<'static, Checked>> = targets
-            .into_iter()
-            .map(|(conn, session)| check_one(Arc::clone(&access), conn, session, asset_id, limit))
-            .collect();
-        let results = join_all(checks).await;
+        let tx = self.check_tx.clone();
+        self.check_handle = Some(tokio::spawn(async move {
+            let results = run_checks(access, asset_id, limit, members).await;
+            let _ = tx.send(results);
+        }));
+    }
+
+    fn round_targets(&self, targets: &Targets) -> Vec<(Uuid, SessionContext)> {
+        match targets {
+            Targets::All => self.members.sessions(None),
+            Targets::One(user) => self.members.sessions(Some(*user)),
+            Targets::Many(users) => self
+                .members
+                .sessions(None)
+                .into_iter()
+                .filter(|(_, session)| users.contains(&session.user_id))
+                .collect(),
+        }
+    }
+
+    /// Applies one round's answers, fires its dones, and starts the merged next round if a
+    /// recheck arrived meanwhile.
+    pub(crate) fn on_checks(&mut self, results: Vec<Checked>) {
         self.apply_checks(results);
+        self.check_handle.take();
+        self.fire_round_done();
+        if let Some(pending) = self.pending_recheck.take() {
+            self.start_round(pending.targets, pending.dones);
+        }
+    }
+
+    /// Fires the dones of the round in flight and of the merged next round. Called when the
+    /// room ends, so a waiting recheck never waits forever.
+    pub(crate) fn fire_checks_done(&mut self) {
+        self.fire_round_done();
+        if let Some(pending) = self.pending_recheck.take() {
+            for done in pending.dones {
+                let _ = done.send(());
+            }
+        }
+    }
+
+    fn fire_round_done(&mut self) {
+        for done in self.round_dones.drain(..) {
+            let _ = done.send(());
+        }
     }
 
     /// Applies a round's answers. A member whose access is gone, moved to another org, or dropped
@@ -75,6 +192,26 @@ impl Room {
         }
         self.close_conns(forbidden, Close::coded(CLOSE_FORBIDDEN));
     }
+}
+
+/// Runs one round's checks, at most [`CONCURRENT_CHECKS`] in flight, and collects the answers.
+async fn run_checks(
+    access: Arc<dyn AccessCheck>,
+    asset_id: Uuid,
+    limit: Duration,
+    targets: Vec<(Uuid, SessionContext)>,
+) -> Vec<Checked> {
+    let mut results = Vec::with_capacity(targets.len());
+    for chunk in targets.chunks(CONCURRENT_CHECKS) {
+        let checks: Vec<BoxFuture<'static, Checked>> = chunk
+            .iter()
+            .map(|(conn, session)| {
+                check_one(Arc::clone(&access), *conn, session.clone(), asset_id, limit)
+            })
+            .collect();
+        results.extend(join_all(checks).await);
+    }
+    results
 }
 
 /// One member's access check. A check that does not answer within `limit` is unavailable, which
