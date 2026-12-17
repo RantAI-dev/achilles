@@ -273,7 +273,8 @@ fn owns(
 /// The size rules of plan item 11, as amended: the estimate is refreshed by a full encode only
 /// when it is suspect — past twice the real size, a megabyte of updates applied, or a delete
 /// applied since the last encode (an edited-down document must not keep refusing inserts on
-/// its stale estimate). False when the update would add content past the document's cap.
+/// its stale estimate). False when the update would add content past the document's cap. An
+/// update that adds no content never needs the size at all, so it never causes an encode.
 fn fits(
     sizes: &mut Sizes,
     len: usize,
@@ -281,6 +282,9 @@ fn fits(
     max: usize,
     measure: impl Fn() -> usize,
 ) -> bool {
+    if !adds_content {
+        return true;
+    }
     if sizes.estimate > sizes.real.saturating_mul(2) {
         let real = measure();
         *sizes = Sizes {
@@ -321,7 +325,14 @@ fn apply_update(
         .map_err(|_| Failure::Apply)?;
     let changes = recorder.finish();
     let after = live.doc.transact().state_vector();
-    if before == after && changes.changed_roots.is_empty() && changes.new_roots.is_empty() {
+    // A no-op only when nothing at all changed: a delete inside a paragraph leaves the state
+    // vector and the roots untouched while the nested branch and the delete set change.
+    if before == after
+        && changes.changed_roots.is_empty()
+        && changes.new_roots.is_empty()
+        && changes.changed.is_empty()
+        && changes.deleted.is_empty()
+    {
         return Ok(Applied {
             noop: true,
             blobs: BTreeSet::new(),
@@ -400,6 +411,20 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert!(!sizes.deleted_since, "the encode clears the suspicion");
         assert_eq!(sizes.estimate, 100);
+    }
+
+    #[test]
+    fn an_update_that_adds_no_content_never_reencodes() {
+        let calls = Cell::new(0_usize);
+        // Past twice the real size and a megabyte applied: both would re-encode for an insert.
+        let mut sizes = sizes(20_000, 5_000, 1 << 20, true);
+        let accepted = fits(&mut sizes, 200, false, 10_000, || {
+            calls.set(calls.get() + 1);
+            100
+        });
+        assert!(accepted);
+        assert_eq!(calls.get(), 0, "no encode happens for a non-adding update");
+        assert_eq!(sizes.estimate, 20_000, "the estimate is untouched");
     }
 
     #[test]
