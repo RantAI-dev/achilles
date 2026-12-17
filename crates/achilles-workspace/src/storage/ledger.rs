@@ -36,6 +36,12 @@ pub(crate) async fn lock_row(
     conn: &mut PgConnection,
     org_id: Uuid,
 ) -> Result<OrgStorage, sqlx::Error> {
+    // Lock the organization first, in the order an organization delete takes it, before the storage row.
+    let _organization: Option<Uuid> =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
+            .bind(org_id)
+            .fetch_optional(&mut *conn)
+            .await?;
     sqlx::query(
         "INSERT INTO workspace_org_storage (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING",
     )

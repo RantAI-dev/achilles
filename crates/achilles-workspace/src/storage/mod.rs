@@ -6,7 +6,7 @@
 //! uploads not attached yet.
 //!
 //! Lock order, in every transaction that takes more than one of these:
-//! `workspace_assets -> blob_multipart_uploads -> workspace_org_storage ->
+//! `organizations -> workspace_assets -> blob_multipart_uploads -> workspace_org_storage ->
 //! workspace_upload_reservations -> blobs -> workspace_blob_refs`
 //! (`achilles_core::workspace_hooks`). The org row is always taken with
 //! `INSERT ... ON CONFLICT (org_id) DO NOTHING` and then `SELECT ... FOR UPDATE`, and never across
