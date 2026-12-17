@@ -12,10 +12,10 @@ import {
   useMuteParticipant,
   usePatchMeeting,
 } from '../../api/queries/useMeetings';
-import { formatUserFacingError } from '../../api/errors';
+import { formatUserFacingError, isRefused } from '../../api/errors';
+import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
 import { Button } from '../../components/ui/button';
 import { PortalContainerContext } from '../../components/ui/portalContainer';
-import { canViewAsset } from '../../lib/permissions';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingControlBar } from './MeetingControlBar';
@@ -54,9 +54,6 @@ import { useStageViewState } from './stage/useStageViewState';
 export const MeetingsModule: React.FC = () => {
   const {
     currentUser,
-    assets,
-    spaces,
-    teams,
     getUserById,
     openWorkspaceAsset,
     showToast,
@@ -117,6 +114,16 @@ export const MeetingsModule: React.FC = () => {
   const chat = useMeetingChat(meeting, currentUser.id);
   const eventAgendaId = useMeetingAgendaDocId(meeting);
   const visibleEvent = useVisibleMeetingEvent(meeting);
+  // The linked file is read from the server by id: the stage shows it only after it answers.
+  const linkedAssetId = eventAgendaId ?? notes?.linkedAssetId;
+  const linkedAssetQuery = useWorkspaceAsset(linkedAssetId ?? null, {
+    enabled: Boolean(linkedAssetId),
+  });
+  const linkedAsset =
+    linkedAssetQuery.data && !isRefused(linkedAssetQuery.error)
+      ? { id: linkedAssetQuery.data.id, title: linkedAssetQuery.data.title }
+      : undefined;
+  const canViewLinkedAsset = Boolean(linkedAsset);
 
   const patchMeeting = usePatchMeeting();
   const admitParticipant = useAdmitParticipant();
@@ -251,12 +258,6 @@ export const MeetingsModule: React.FC = () => {
     useCalendarUiStore.getState().focusCalendarEvent(meeting.calendarEventId, null);
     navigateToEntity('calendar');
   };
-
-  const linkedAssetId = eventAgendaId ?? notes?.linkedAssetId;
-  const linkedAsset = linkedAssetId ? assets.find((a) => a.id === linkedAssetId) : undefined;
-  const canViewLinkedAsset = Boolean(
-    linkedAsset && canViewAsset(currentUser, linkedAsset, spaces, teams)
-  );
 
   const isHostBusy =
     patchMeeting.isPending ||
