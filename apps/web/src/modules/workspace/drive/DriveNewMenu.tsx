@@ -4,6 +4,8 @@ import { ChevronDown, Database, Lock, Plus } from 'lucide-react';
 import { Button, buttonVariants } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { ASSET_META } from '../../../components/ui/AssetBadge';
+import { useAccess } from '../../../api/AccessProvider';
+import { workspaceKindKey } from '../../../api/access';
 import { cn } from '../../../lib/cn';
 import type { WorkspaceAssetType } from '../../../types/achilles';
 
@@ -15,6 +17,16 @@ interface DriveNewMenuProps {
 
 /** The "New" menu of the Drive header, or a read-only stand-in where the space forbids creating. */
 export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({ canEdit, onCreateAsset, onOpenBaseTemplate }) => {
+  const { canAccess } = useAccess();
+  const kinds = (
+    [
+      { type: 'doc', label: 'Document' },
+      { type: 'sheet', label: 'Spreadsheet' },
+      { type: 'slide', label: 'Presentation' },
+      { type: 'form', label: 'Form' },
+    ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
+  ).filter(({ type }) => canAccess(workspaceKindKey(type)));
+  const showBase = canAccess('workspace.base');
   if (!canEdit) {
     return (
       <Tooltip content="Read-only Space — contact a Space Manager or Admin to create files here">
@@ -27,6 +39,7 @@ export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({ canEdit, onCreateAss
       </Tooltip>
     );
   }
+  if (kinds.length === 0 && !showBase) return null;
   return (
     <Menu.Root>
       <Menu.Trigger
@@ -42,14 +55,7 @@ export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({ canEdit, onCreateAss
       <Menu.Portal>
         <Menu.Positioner sideOffset={6} align="end" className="z-50">
           <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-            {(
-              [
-                { type: 'doc', label: 'Document' },
-                { type: 'sheet', label: 'Spreadsheet' },
-                { type: 'slide', label: 'Presentation' },
-                { type: 'form', label: 'Form' },
-              ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
-            ).map(({ type, label }) => {
+            {kinds.map(({ type, label }) => {
               const meta = ASSET_META[type];
               return (
                 <Menu.Item
@@ -62,14 +68,16 @@ export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({ canEdit, onCreateAss
                 </Menu.Item>
               );
             })}
-            <div className="my-1 border-t border-border" />
-            <Menu.Item
-              onClick={() => onOpenBaseTemplate()}
-              className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
-              <Database className="h-4 w-4 text-foreground/75" />
-              <span>Base</span>
-            </Menu.Item>
+            {kinds.length > 0 && showBase && <div className="my-1 border-t border-border" />}
+            {showBase && (
+              <Menu.Item
+                onClick={() => onOpenBaseTemplate()}
+                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+              >
+                <Database className="h-4 w-4 text-foreground/75" />
+                <span>Base</span>
+              </Menu.Item>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
