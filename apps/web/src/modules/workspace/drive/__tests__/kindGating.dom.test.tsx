@@ -11,7 +11,13 @@ import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import { HomeModule } from '../../../home/HomeModule';
-import { driveRuntime, mountDrive, resetDemo, type DemoRewrite } from './demoDriveHarness';
+import {
+  createBulkDocs,
+  driveRuntime,
+  mountDrive,
+  resetDemo,
+  type DemoRewrite,
+} from './demoDriveHarness';
 
 const LAUNCH_PLAN_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 const DECK_ID = '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af';
@@ -196,5 +202,31 @@ describe('file kinds without an editor', () => {
     mountDrive(driveRuntime([], viewer));
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     expect(await screen.findByText('Read-only preview')).toBeTruthy();
+  });
+
+  it('grid previews draw only what each file holds, and a file without content keeps its kind icon', async () => {
+    await createBulkDocs(1);
+    mountDrive(driveRuntime([]));
+    await screen.findByText('Q4 Product Launch Plan');
+    await userEvent.click(screen.getByRole('button', { name: 'Grid' }));
+
+    // The sheet shows its first real cells, not made-up amounts.
+    expect(await screen.findByText('Social Media Campaigns')).toBeTruthy();
+    expect(screen.getByText('Budget Category')).toBeTruthy();
+    // The document shows its own description.
+    expect(
+      screen.getByText(
+        'Launch checklist, rollout timeline, and embedded Product Roadmap table for Q4.'
+      )
+    ).toBeTruthy();
+    // Nothing invented remains: no fake totals, percentages, or stock sentences.
+    expect(screen.queryAllByText('$4,500')).toHaveLength(0);
+    expect(screen.queryAllByText('$19,000')).toHaveLength(0);
+    expect(screen.queryAllByText('94%')).toHaveLength(0);
+    expect(
+      screen.queryAllByText('Collaborative team document with live editing and comments.')
+    ).toHaveLength(0);
+    // The bulk document was made on the server with no content: its card is still there.
+    expect(screen.getByText('Bulk 1')).toBeTruthy();
   });
 });
