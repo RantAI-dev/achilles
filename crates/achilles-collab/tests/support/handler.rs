@@ -25,6 +25,8 @@ pub struct TestHandler {
     blob_result: Mutex<Result<(), BlobCheckError>>,
     blob_checks: AtomicUsize,
     panic_next: AtomicBool,
+    panic_next_blob_check: AtomicBool,
+    blob_gate: tokio::sync::watch::Sender<bool>,
 }
 
 impl TestHandler {
@@ -43,6 +45,8 @@ impl TestHandler {
             blob_result: Mutex::new(Ok(())),
             blob_checks: AtomicUsize::new(0),
             panic_next: AtomicBool::new(false),
+            panic_next_blob_check: AtomicBool::new(false),
+            blob_gate: tokio::sync::watch::channel(true).0,
         }
     }
 
@@ -62,6 +66,21 @@ impl TestHandler {
     /// The next `validate_changes` panics. Only that one call panics.
     pub fn panic_next_validation(&self) {
         self.panic_next.store(true, Ordering::SeqCst);
+    }
+
+    /// The next blob check panics instead of answering. Only that one call panics.
+    pub fn panic_next_blob_check(&self) {
+        self.panic_next_blob_check.store(true, Ordering::SeqCst);
+    }
+
+    /// Holds every blob check open until `release_blob_checks`.
+    pub fn hold_blob_checks(&self) {
+        self.blob_gate.send_replace(false);
+    }
+
+    /// Lets held blob checks and every later check through.
+    pub fn release_blob_checks(&self) {
+        self.blob_gate.send_replace(true);
     }
 }
 
@@ -143,6 +162,11 @@ impl CrdtAssetHandler for TestHandler {
     ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
         Box::pin(async move {
             self.blob_checks.fetch_add(1, Ordering::SeqCst);
+            if self.panic_next_blob_check.swap(false, Ordering::SeqCst) {
+                panic!("the test handler's blob check panics on purpose");
+            }
+            let mut gate = self.blob_gate.subscribe();
+            let _ = gate.wait_for(|open| *open).await;
             *self
                 .blob_result
                 .lock()
