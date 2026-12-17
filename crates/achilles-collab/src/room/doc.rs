@@ -13,7 +13,7 @@ pub(crate) fn build_live(
     state: &DocState,
     handler: &dyn CrdtAssetHandler,
 ) -> Option<(Live, usize)> {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     {
         let mut txn = doc.transact_mut();
         if let Some(snapshot) = state.snapshot.as_deref() {
