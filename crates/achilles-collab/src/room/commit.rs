@@ -39,6 +39,10 @@ impl Room {
         .await;
         match answer {
             Ok(Ok(ack)) => {
+                // A first sequence past the next unused one means another writer stored
+                // something this room does not have (an append that timed out here committed
+                // late there). The update is acknowledged below, then the room rebuilds.
+                let jumped = ack.first_seq != self.last_seq.saturating_add(1);
                 let len = bytes.len();
                 self.consecutive_failures = 0;
                 self.last_seq = ack.last_seq;
@@ -62,6 +66,9 @@ impl Room {
                 let overflow = self.fan_out(&frame, Some(conn), |_| true);
                 self.close_conns(overflow, Close::plain(CLOSE_TRY_AGAIN_LATER));
                 self.ack(conn);
+                if jumped {
+                    return self.rebuild(pre_sv).await;
+                }
                 Flow::Continue
             }
             Ok(Err(CrdtError::StaleGeneration { .. })) => Flow::End(End {

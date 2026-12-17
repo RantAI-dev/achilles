@@ -175,6 +175,22 @@ impl Harness {
     /// The harness with `config` and `handler`.
     pub fn with_parts(config: CollabConfig, handler: TestHandler) -> Self {
         let store = Arc::new(FakeStore::new());
+        Self::with_parts_and_store(
+            config,
+            handler,
+            Arc::clone(&store),
+            Arc::clone(&store) as Arc<dyn RoomStore>,
+        )
+    }
+
+    /// The harness with `config`, `handler`, the recording `fake` store and the `appender` the
+    /// manager appends through (often a wrapper around `fake`).
+    pub fn with_parts_and_store(
+        config: CollabConfig,
+        handler: TestHandler,
+        store: Arc<FakeStore>,
+        appender: Arc<dyn RoomStore>,
+    ) -> Self {
         let handler = Arc::new(handler);
         let access = Arc::new(FakeAccess::default());
         let sessions = Arc::new(FakeSessions::default());
@@ -184,7 +200,7 @@ impl Harness {
         )]);
         let manager = RoomManager::new(
             config.clone(),
-            Arc::clone(&store) as Arc<dyn RoomStore>,
+            appender,
             Arc::clone(&access) as Arc<dyn AccessCheck>,
             handlers,
         );
