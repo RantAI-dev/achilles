@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { ChevronLeft } from 'lucide-react';
 import { Drawer } from 'vaul';
 import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
@@ -17,6 +18,8 @@ interface SheetDialogContentProps {
   error?: string | null;
   /** Where focus goes on close when the opener may be gone; a function's element wins on a phone too. */
   finalFocus?: DialogContentProps['finalFocus'];
+  /** Replaces the phone header's Cancel with a Back that returns to the sheet this one came from. */
+  backLabel?: string;
   children: React.ReactNode;
 }
 
@@ -85,7 +88,7 @@ export const SheetDialog: React.FC<{ open: boolean; onOpenChange: (open: boolean
   );
 };
 
-export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, error, finalFocus, children }) => {
+export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, error, finalFocus, backLabel, children }) => {
   const rootMode = useContext(SheetMode);
   const ownMode = useIsPhone();
   if (!(rootMode ?? ownMode)) {
@@ -96,7 +99,7 @@ export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, d
       </DialogContent>
     );
   }
-  return <PhoneSheet title={title} description={description} action={action} error={error} finalFocus={finalFocus}>{children}</PhoneSheet>;
+  return <PhoneSheet title={title} description={description} action={action} error={error} finalFocus={finalFocus} backLabel={backLabel}>{children}</PhoneSheet>;
 };
 
 /** The open sheets, oldest first, each with the control focus returns to when it closes. */
@@ -111,7 +114,7 @@ function dropSheet(entry: OpenSheet | null): void {
   if (at >= 0) openSheets.splice(at, 1);
 }
 
-const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, error, finalFocus, children }) => {
+const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, error, finalFocus, backLabel, children }) => {
   const keyboard = useKeyboardInset();
   const opener = useRef<Element | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -152,7 +155,14 @@ const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, act
       >
         <Drawer.Handle className="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-border" />
         <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3 pb-1">
-          <Drawer.Close className={cn(HEADER_BUTTON, 'justify-self-start text-muted-foreground')}>Cancel</Drawer.Close>
+          {backLabel ? (
+            <Drawer.Close className={cn(HEADER_BUTTON, 'inline-flex items-center justify-self-start pl-0.5 text-link')}>
+              <ChevronLeft className="h-[22px] w-[22px]" />
+              {backLabel}
+            </Drawer.Close>
+          ) : (
+            <Drawer.Close className={cn(HEADER_BUTTON, 'justify-self-start text-muted-foreground')}>Cancel</Drawer.Close>
+          )}
           <Drawer.Title className="truncate text-[17px] font-semibold">{title}</Drawer.Title>
           {action && (
             <button
