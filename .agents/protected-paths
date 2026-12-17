@@ -178,3 +178,8 @@
 ^tests/scripts/ci_verdict_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
+
+# W4-2c slice A acceptance tests, written before the build.
+^crates/achilles-core/tests/workspace_config\.rs$
+^crates/achilles-workspace/tests/storage/
+^crates/achilles-server/tests/workspace_storage_pg\.rs$

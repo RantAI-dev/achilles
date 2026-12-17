@@ -119,6 +119,7 @@ dependencies = [
  "achilles-blobs",
  "achilles-core",
  "achilles-db",
+ "achilles-workspace",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -296,6 +297,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-audit",
  "achilles-auth",
+ "achilles-blobs",
  "achilles-contacts",
  "achilles-core",
  "achilles-db",
@@ -306,6 +308,8 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
