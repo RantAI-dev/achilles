@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { driveRuntime, mountDrive, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 
 const LAUNCH_PLAN_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
+const ROADMAP_ID = 'b62e0f49-9497-5dc1-b67e-ab41b5e8633d';
 const HANDBOOK_ID = '7a1e0000-0000-4000-8000-000000000003';
 const LAUNCH_PLAN_PATH = `/v1/workspace/assets/${LAUNCH_PLAN_ID}`;
 
@@ -74,6 +76,56 @@ describe('the opened file follows the server', () => {
     expect(recorded.filter((r) => r.path.endsWith('/star')).map((r) => r.method)).toEqual(['DELETE']);
   });
 
+  it('a star set in the header is set in the list, and can be changed back', async () => {
+    mountDrive(driveRuntime([]));
+    await openLaunchPlan();
+    await userEvent.click(screen.getByRole('button', { name: 'Unstar file' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Star file' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unstar file' }));
+    await screen.findByRole('button', { name: 'Star file' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    const row = (await screen.findByText('Q4 Product Launch Plan')).closest('tr')!;
+    expect(await within(row).findByRole('button', { name: 'Star file' })).toBeTruthy();
+  });
+
+  it('a refused read while the file is open closes it', async () => {
+    let lost = false;
+    const refuseLater: DemoRewrite = (req, body) => {
+      if (!lost || req.method !== 'GET' || req.path !== LAUNCH_PLAN_PATH) return body;
+      throw new ApiError({ status: 403, code: 'permission_denied', message: 'No access.' });
+    };
+    mountDrive(driveRuntime([], refuseLater));
+    await openLaunchPlan();
+    lost = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Unstar file' }));
+    expect(await screen.findByText(/^This file is not available\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Star file' })).toHaveLength(0);
+  });
+
+  it('a project linked from the open file shows in its header', async () => {
+    mountDrive(driveRuntime([]));
+    await openLaunchPlan();
+    expect(screen.queryAllByText('WEB')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Link to Project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link to Project' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /^WEB/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(screen.queryAllByText('WEB')).toHaveLength(1);
+  });
+
+  it('the panel beside an open Base shows the title the server has', async () => {
+    const renamed: DemoRewrite = (req, body) =>
+      req.method === 'GET' && req.path === `/v1/workspace/assets/${ROADMAP_ID}`
+        ? { ...(body as AssetResponse), title: 'Roadmap 2027' }
+        : body;
+    mountDrive(driveRuntime([], renamed));
+    await userEvent.click(await screen.findByText('Product Roadmap'));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Roadmap 2027' })).toBeTruthy();
+    expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0);
+  });
+
   it('a comment typed on one file is not on the next one, already read', async () => {
     let open: (id: string) => void = () => {};
     const Probe = () => {
@@ -117,4 +169,17 @@ describe('a file the server refuses, with the app\'s retrying client', () => {
       expect(recorded.filter((r) => r.path === LAUNCH_PLAN_PATH)).toHaveLength(1);
     });
   }
+
+  it('a refused list is asked for once too', async () => {
+    const recorded: RecordedRequest[] = [];
+    const isMyDrive = (path: string) => path.includes('view=my_drive') && path.includes('limit=50');
+    const refuse: DemoRewrite = (req, body) => {
+      if (!isMyDrive(req.path)) return body;
+      throw new ApiError({ status: 403, code: 'permission_denied', message: 'No access.' });
+    };
+    mountDrive(driveRuntime(recorded, refuse), { client: new QueryClient() });
+    await userEvent.click(await screen.findByRole('button', { name: 'My Drive' }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(recorded.filter((r) => isMyDrive(r.path))).toHaveLength(1);
+  });
 });

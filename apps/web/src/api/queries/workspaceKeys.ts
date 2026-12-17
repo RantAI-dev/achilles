@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { AssetListQuery } from '../clients/workspace';
+import { isApiError, isRefused } from '../errors';
 import { createFallbackQueryClient, useFeatureQueryClient } from './queryClients';
 
 /**
@@ -23,6 +24,11 @@ export const workspaceQueryClient = createFallbackQueryClient('workspace');
 
 export function useWorkspaceQueryClient(): QueryClient {
   return useFeatureQueryClient(workspaceQueryClient);
+}
+
+/** The retry of every read. A refusal, a bad request or an ended session stays so; a retry only keeps the loader up. */
+export function retryWorkspaceRead(failures: number, error: unknown): boolean {
+  return !isRefused(error) && !(isApiError(error) && [400, 401].includes(error.status)) && failures < 3;
 }
 
 /**

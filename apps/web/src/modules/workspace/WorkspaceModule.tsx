@@ -297,7 +297,7 @@ export const WorkspaceModule: React.FC = () => {
     }
 
     const activeAssetProjects = showProjects
-      ? (activeAsset.projectIds ?? [])
+      ? projectIdsFor(activeAsset.id)
           .map((pid) => projectMap.get(pid))
           .filter((p): p is TaskProject => Boolean(p))
       : [];

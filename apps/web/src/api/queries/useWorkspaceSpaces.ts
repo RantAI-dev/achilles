@@ -22,6 +22,7 @@ import {
 import {
   invalidateSettingsReads,
   invalidateSpaceReads,
+  retryWorkspaceRead,
   useWorkspaceQueryClient,
   workspaceKeys,
 } from './workspaceKeys';
@@ -37,6 +38,7 @@ export function useWorkspaceSpaces(options?: { enabled?: boolean }) {
       queryKey: workspaceKeys.spaces(epoch),
       queryFn: ({ signal }) => listSpaces(transport, signal),
       enabled: (options?.enabled ?? true) && canAccess('workspace'),
+      retry: retryWorkspaceRead,
     },
     queryClient
   );
@@ -53,6 +55,7 @@ export function useWorkspaceSpace(spaceId: string | null | undefined, options?: 
       queryKey: workspaceKeys.space(epoch, spaceId ?? ''),
       queryFn: ({ signal }) => getSpace(transport, spaceId!, signal),
       enabled: Boolean(spaceId) && (options?.enabled ?? true) && canAccess('workspace'),
+      retry: retryWorkspaceRead,
     },
     queryClient
   );
@@ -69,6 +72,7 @@ export function useSpaceMembers(spaceId: string | null | undefined, options?: { 
       queryKey: workspaceKeys.members(epoch, spaceId ?? ''),
       queryFn: ({ signal }) => listSpaceMembers(transport, spaceId!, signal),
       enabled: Boolean(spaceId) && (options?.enabled ?? true) && canAccess('workspace'),
+      retry: retryWorkspaceRead,
     },
     queryClient
   );
@@ -85,6 +89,7 @@ export function useWorkspaceSettings(options?: { enabled?: boolean }) {
       queryKey: workspaceKeys.settings(epoch),
       queryFn: ({ signal }) => getWorkspaceSettings(transport, signal),
       enabled: (options?.enabled ?? true) && canAccess('workspace'),
+      retry: retryWorkspaceRead,
     },
     queryClient
   );
