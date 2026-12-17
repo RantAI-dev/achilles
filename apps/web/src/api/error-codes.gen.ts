@@ -43,6 +43,7 @@ export const ERROR_CODES = {
   share_recipient_not_found: { status: 404, message: "No active person or group in this organization matches that. Check the email address or group and try again." },
   share_link_expired: { status: 404, message: "This share link has expired. Ask the person who sent it for a new link." },
   share_link_revoked: { status: 404, message: "This share link was revoked. Ask the person who sent it for a new link." },
+  share_self_grant: { status: 409, message: "You already have access to this asset. Ask someone else who can share it to add you directly." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

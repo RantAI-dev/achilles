@@ -45,6 +45,7 @@ pub enum ErrorCode {
     ShareRecipientNotFound,
     ShareLinkExpired,
     ShareLinkRevoked,
+    ShareSelfGrant,
 }
 
 #[rustfmt::skip]
@@ -91,6 +92,7 @@ impl ErrorCode {
         ErrorCode::ShareRecipientNotFound,
         ErrorCode::ShareLinkExpired,
         ErrorCode::ShareLinkRevoked,
+        ErrorCode::ShareSelfGrant,
     ];
 
     /// The string sent to clients.
@@ -137,6 +139,7 @@ impl ErrorCode {
             Self::ShareRecipientNotFound => "share_recipient_not_found",
             Self::ShareLinkExpired => "share_link_expired",
             Self::ShareLinkRevoked => "share_link_revoked",
+            Self::ShareSelfGrant => "share_self_grant",
         }
     }
 
@@ -185,6 +188,7 @@ impl ErrorCode {
             Self::ShareRecipientNotFound => 404,
             Self::ShareLinkExpired => 404,
             Self::ShareLinkRevoked => 404,
+            Self::ShareSelfGrant => 409,
         }
     }
 
@@ -233,6 +237,7 @@ impl ErrorCode {
             Self::ShareRecipientNotFound => "No active person or group in this organization matches that. Check the email address or group and try again.",
             Self::ShareLinkExpired => "This share link has expired. Ask the person who sent it for a new link.",
             Self::ShareLinkRevoked => "This share link was revoked. Ask the person who sent it for a new link.",
+            Self::ShareSelfGrant => "You already have access to this asset. Ask someone else who can share it to add you directly.",
         }
     }
 }
