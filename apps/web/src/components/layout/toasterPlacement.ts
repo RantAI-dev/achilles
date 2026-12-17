@@ -1,14 +1,14 @@
 /**
- * Where app toasts appear: top left, just inside the content panel (below the 48px top bar and
- * right of the 60px rail). On a phone they stay at the top, under the floating round buttons
- * (index.css adds the safe area), clear of the tab bar, composer and New chat button below.
+ * Where app toasts appear: top right, level with the 48px top bar, over its search, bell and
+ * Copilot for the few seconds a toast lasts. On a phone they stay at the top, under the floating
+ * round buttons (index.css adds the safe area), clear of the tab bar, composer and New chat below.
  *
- * Top right sat on the page header's actions (Home's "Do not disturb" and "New"); bottom right
- * floated above the composer and read as neither here nor there. The top-left corner of the panel
- * holds only the page title, which a short-lived toast can cover without hiding an action.
+ * Inside the content panel a toast covered something people use right after an action: top left sat
+ * on Chat's search and filter chips, top right below the bar on the page header's New and Share.
+ * The bar's right end holds only app-wide icons. Bottom right read as neither here nor there.
  */
 export const TOASTER_PLACEMENT = {
-  position: 'top-left',
-  offset: { top: 60, left: 72 },
+  position: 'top-right',
+  offset: { top: 6, right: 8 },
   mobileOffset: { top: 60, left: 12, right: 12 },
 } as const;
