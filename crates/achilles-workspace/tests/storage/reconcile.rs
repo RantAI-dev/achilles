@@ -267,11 +267,30 @@ async fn reconcile_changes_nothing_and_logs_nothing_when_the_ledger_is_correct()
     write_correct_refs_and_ledger(pool, &f).await;
     let events = Events::default();
     let _guard = events.install();
+    // The preset UPDATE leaves `updated_at` alone, so its `xmin` is what shows the row was rewritten.
+    let row_before: (String, String) = sqlx::query_as(
+        "SELECT updated_at::text, xmin::text FROM workspace_org_storage WHERE org_id = $1",
+    )
+    .bind(f.org)
+    .fetch_one(pool)
+    .await
+    .unwrap();
 
     let outcome = reconcile_org(pool, f.org).await.unwrap();
 
     assert_eq!(outcome, ReconcileOutcome::default(), "no drift to repair");
     assert_correct_state(pool, &f).await;
+    let row_after: (String, String) = sqlx::query_as(
+        "SELECT updated_at::text, xmin::text FROM workspace_org_storage WHERE org_id = $1",
+    )
+    .bind(f.org)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row_after, row_before,
+        "a clean pass leaves the org row's updated_at (and the row itself) untouched"
+    );
     assert!(
         events.drift_events().is_empty(),
         "no drift event without drift"
