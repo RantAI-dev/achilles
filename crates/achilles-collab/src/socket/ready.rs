@@ -8,12 +8,15 @@ use std::time::Duration;
 use achilles_realtime::registry::SocketLease;
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc::UnboundedSender, watch};
-use tokio::time::Instant;
+use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
 /// How long one write may take before the socket ends. A peer that stops reading must not hold
 /// its socket (or outlive its logout) forever.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the server pings a joined socket. Any inbound message is activity; a peer that
+/// only reads is kept alive by answering these, well inside its 90 s idle timeout.
+const PING_INTERVAL: Duration = Duration::from_secs(25);
 
 use crate::budget::SocketBudget;
 use crate::config::CollabConfig;
@@ -173,26 +176,19 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let inflight = Arc::clone(&joined.inflight);
     let mut disconnect = joined.lease.disconnect_rx();
     let mut shutdown = joined.lease.shutdown_rx();
+    let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         if let Some(message) = outbox.pop() {
             let was_close = matches!(message, DocOutbound::Close { .. });
-            match write_raced(transport, message, &mut disconnect, &mut shutdown).await {
-                WriteOutcome::Written => {
-                    if was_close {
-                        break;
-                    }
-                    continue;
-                }
-                WriteOutcome::Failed | WriteOutcome::TimedOut => break,
-                WriteOutcome::Disconnected => {
-                    finish_urgent(transport, &outbox, Close::coded(CLOSE_UNAUTHORIZED)).await;
-                    break;
-                }
-                WriteOutcome::Shutdown => {
-                    finish_urgent(transport, &outbox, Close::plain(CLOSE_GOING_AWAY)).await;
-                    break;
-                }
+            let outcome = write_raced(transport, message, &mut disconnect, &mut shutdown).await;
+            if outcome == WriteOutcome::Written && was_close {
+                break;
             }
+            if after_write(outcome, transport, &outbox).await {
+                break;
+            }
+            continue;
         }
         let deadline = joined.deadline;
         tokio::select! {
@@ -218,6 +214,16 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                 Some(inbound) => joined.on_inbound(inbound),
                 None => break,
             },
+            // The ping runs last: a queued or inbound frame goes first, so a ping never delays
+            // a member's own traffic. A peer flooding frames is not idle anyway.
+            _ = ping.tick() => {
+                let outcome =
+                    write_raced(transport, DocOutbound::Ping, &mut disconnect, &mut shutdown)
+                        .await;
+                if after_write(outcome, transport, &outbox).await {
+                    break;
+                }
+            }
         }
     }
     let _ = joined.room.send(RoomMsg::Leave { conn: joined.conn });
@@ -236,7 +242,29 @@ async fn finish_urgent<T: DocTransport>(transport: &mut T, outbox: &Outbox, clos
     }
 }
 
+/// Follows up a raced write. True when the socket ends now: the transport failed or timed out,
+/// or a disconnect or shutdown takes effect at once (its urgent close is written first).
+async fn after_write<T: DocTransport>(
+    outcome: WriteOutcome,
+    transport: &mut T,
+    outbox: &Outbox,
+) -> bool {
+    match outcome {
+        WriteOutcome::Written => false,
+        WriteOutcome::Failed | WriteOutcome::TimedOut => true,
+        WriteOutcome::Disconnected => {
+            finish_urgent(transport, outbox, Close::coded(CLOSE_UNAUTHORIZED)).await;
+            true
+        }
+        WriteOutcome::Shutdown => {
+            finish_urgent(transport, outbox, Close::plain(CLOSE_GOING_AWAY)).await;
+            true
+        }
+    }
+}
+
 /// How a raced write went.
+#[derive(PartialEq, Eq)]
 enum WriteOutcome {
     Written,
     /// The transport failed: the peer has gone.

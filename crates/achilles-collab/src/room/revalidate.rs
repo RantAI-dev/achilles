@@ -62,20 +62,23 @@ pub(crate) struct PendingRecheck {
 impl Room {
     /// Starts a round for a tick of the interval. A round already in flight keeps running; the
     /// tick merges into the next round instead of queueing a second one.
-    pub(crate) fn start_revalidation(&mut self) {
+    pub(crate) async fn start_revalidation(&mut self) {
         if self.members.is_empty() {
             return;
         }
         if self.check_handle.is_some() {
             self.merge_pending(Targets::All, None);
-        } else {
-            self.start_round(Targets::All, Vec::new());
+        } else if self.start_round(Targets::All, Vec::new()) {
+            // One scheduling turn so a round that answers at once is applied before the next
+            // queued frame: the interval is due, so its result belongs ahead of that frame. A
+            // hanging check parks its own task and frames flow on without waiting.
+            tokio::task::yield_now().await;
         }
     }
 
     /// Asks for a round covering `user` (every member for `None`). `done` fires after a round
     /// that started at or after this call has been applied, or when the room ends.
-    pub(crate) fn start_checks(&mut self, user: Option<Uuid>, done: oneshot::Sender<()>) {
+    pub(crate) async fn start_checks(&mut self, user: Option<Uuid>, done: oneshot::Sender<()>) {
         let targets = match user {
             Some(user) => Targets::One(user),
             None => Targets::All,
@@ -105,14 +108,15 @@ impl Room {
         }
     }
 
-    /// Spawns the checks for one round. An empty round completes at once: its dones fire now.
-    fn start_round(&mut self, targets: Targets, dones: Vec<oneshot::Sender<()>>) {
+    /// Spawns the checks for one round; true when a task was spawned. An empty round completes
+    /// at once: its dones fire now.
+    fn start_round(&mut self, targets: Targets, dones: Vec<oneshot::Sender<()>>) -> bool {
         let members = self.round_targets(&targets);
         if members.is_empty() {
             for done in dones {
                 let _ = done.send(());
             }
-            return;
+            return false;
         }
         self.round_dones = dones;
         let access = Arc::clone(&self.shared.access);
@@ -123,6 +127,7 @@ impl Room {
             let results = run_checks(access, asset_id, limit, members).await;
             let _ = tx.send(results);
         }));
+        true
     }
 
     fn round_targets(&self, targets: &Targets) -> Vec<(Uuid, SessionContext)> {
@@ -140,7 +145,7 @@ impl Room {
 
     /// Applies one round's answers, fires its dones, and starts the merged next round if a
     /// recheck arrived meanwhile.
-    pub(crate) fn on_checks(&mut self, results: Vec<Checked>) {
+    pub(crate) async fn on_checks(&mut self, results: Vec<Checked>) {
         self.apply_checks(results);
         self.check_handle.take();
         self.fire_round_done();
