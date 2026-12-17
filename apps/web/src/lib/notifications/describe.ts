@@ -59,6 +59,9 @@ export function describeNotification(
     case 'calendar_reminder':
       title = 'Upcoming event';
       break;
+    case 'workspace_share':
+      title = `${name} shared a file with you`;
+      break;
     default:
       title = `${name} sent you a notification`;
       break;

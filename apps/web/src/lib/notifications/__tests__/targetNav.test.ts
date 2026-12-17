@@ -3,6 +3,10 @@ import type { NotificationView } from '../../../components/notifications/types';
 import { chatNav } from '../../../modules/chat/state/chatNav';
 import { getMeetingsNavSnapshot, setActiveMeetingId } from '../../../modules/meetings/state/meetingsNav';
 import { openNotificationTarget, shouldToastNotification } from '../targetNav';
+import {
+  clearWorkspaceAssetRequest,
+  getWorkspaceAssetRequest,
+} from '../../../modules/workspace/drive/workspaceNav';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
   return {
@@ -114,6 +118,41 @@ describe('openNotificationTarget', () => {
     expect(navigate).toHaveBeenCalledWith('chat', 'conv-7');
 
     chatNav.setOpenThread(null);
+  });
+});
+
+describe('openNotificationTarget for a workspace share', () => {
+  it('asks the workspace nav for the file, then opens the module without an entity id', () => {
+    clearWorkspaceAssetRequest();
+    const calls: unknown[][] = [];
+    const navigate = (module: string, entityId?: string) => {
+      calls.push([module, entityId, getWorkspaceAssetRequest()]);
+    };
+
+    const share = makeNotification({
+      kind: 'workspace_share',
+      source: 'workspace',
+      target: { type: 'asset', id: 'asset-42', parentId: null },
+    });
+    expect(openNotificationTarget(share, navigate)).toBe(true);
+    // The server id never goes through navigateToEntity: the module is opened bare.
+    expect(calls).toEqual([['workspace', undefined, 'asset-42']]);
+    expect(getWorkspaceAssetRequest()).toBe('asset-42');
+    clearWorkspaceAssetRequest();
+  });
+
+  it('opens nothing for a restricted share and asks for no file', () => {
+    clearWorkspaceAssetRequest();
+    const navigate = mock(() => {});
+    const restricted = makeNotification({
+      kind: 'workspace_share',
+      source: 'workspace',
+      isRestricted: true,
+      target: { type: 'asset', id: 'asset-42', parentId: null },
+    });
+    expect(openNotificationTarget(restricted, navigate)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(getWorkspaceAssetRequest()).toBeNull();
   });
 });
 
