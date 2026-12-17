@@ -132,5 +132,10 @@ required-features = ["pg-tests"]
 name = "workspace_storage_prune_pg"
 required-features = ["pg-tests"]
 
+# W4-2c slice A: a duplicated doc at the org storage limit, against an in-process router.
+[[test]]
+name = "workspace_storage_duplicate_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
