@@ -34,7 +34,7 @@ impl OrgStorage {
 /// under this organization takes it as its transaction's first statement: an organization
 /// delete locks the organization row and then cascades to those rows, so locking an asset
 /// first would wait on the delete while the delete waited on the asset (40P01).
-pub async fn lock_organization_share(
+pub(crate) async fn lock_organization_row(
     conn: &mut PgConnection,
     org_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
@@ -54,7 +54,7 @@ pub(crate) async fn lock_row(
     org_id: Uuid,
 ) -> Result<OrgStorage, sqlx::Error> {
     // Lock the organization first, in the order an organization delete takes it, before the storage row.
-    lock_organization_share(conn, org_id).await?;
+    lock_organization_row(conn, org_id).await?;
     sqlx::query(
         "INSERT INTO workspace_org_storage (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING",
     )

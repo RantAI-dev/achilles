@@ -11,13 +11,11 @@ use uuid::Uuid;
 
 use super::{from_blob_error, storage_limit_reached, within_limit};
 use crate::WorkspaceService;
-use crate::assets::row::{AssetRowLock, fetch_asset_row};
+use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::view::{AccessContext, AssetView, load_view_with_access};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
-use crate::storage::{
-    apply_ref_delta, lock_org_storage, lock_organization_share, take_reservation, used_bytes,
-};
+use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
 
 /// What the caller may thumbnail, read before the thumbnail bytes are uploaded: the current
 /// version the commit must still find current.
@@ -144,7 +142,7 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The organization row first, before the asset row below: an organization delete
         // takes it before cascading to the asset, so this order cannot deadlock with it.
-        lock_organization_share(&mut tx, caller.org_id).await?;
+        lock_organization_shared(&mut tx, caller.org_id).await?;
 
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update)
             .await?
