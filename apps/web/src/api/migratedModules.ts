@@ -40,7 +40,9 @@ export const MIGRATED_MODULES: readonly string[] = [
   'calendar.recurrence',
   'calendar.rsvp',
   'calendar.notifications',
-  // W4-2w contract suites: Spaces and settings, and assets. The `workspace` module key comes with the views.
+  // W4-2w: the Workspace module (Drive, Spaces, sharing, share links) and its contract suites: Spaces
+  // and settings, and assets.
+  'workspace',
   'workspace-spaces',
   'workspace-assets',
   // W4-2w: direct asset grants (sharing).
