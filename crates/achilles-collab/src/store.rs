@@ -1,9 +1,3 @@
-#![allow(
-    clippy::todo,
-    unused_variables,
-    dead_code,
-    reason = "contract stubs: the bodies are todo!() until the build lands"
-)]
 //! The store a room reads and writes (W4-3 PR B, plan items 11 to 13 and 16). The three methods
 //! mirror `achilles_crdt::CrdtStore`, so a room never names PostgreSQL and its tests need no
 //! database.
@@ -41,7 +35,7 @@ impl RoomStore for CrdtStore {
         org_id: Uuid,
         asset_id: Uuid,
     ) -> BoxFuture<'_, Result<DocState, CrdtError>> {
-        todo!()
+        Box::pin(async move { CrdtStore::load_state(self, org_id, asset_id).await })
     }
 
     fn append_updates<'a>(
@@ -51,10 +45,12 @@ impl RoomStore for CrdtStore {
         expected_generation: i64,
         updates: &'a [&'a [u8]],
     ) -> BoxFuture<'a, Result<UpdateAck, CrdtError>> {
-        todo!()
+        Box::pin(async move {
+            CrdtStore::append_updates(self, org_id, asset_id, expected_generation, updates).await
+        })
     }
 
     fn checkpoint(&self, asset_id: Uuid) -> BoxFuture<'_, Result<CompactOutcome, CrdtError>> {
-        todo!()
+        Box::pin(async move { CrdtStore::checkpoint(self, asset_id).await })
     }
 }
