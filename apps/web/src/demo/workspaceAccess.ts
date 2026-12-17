@@ -109,13 +109,23 @@ export function leadsAnyTeam(store: DemoStore, orgId: string, userId: string): b
 }
 
 /**
+ * Whether the caller may create a Space under the org's creation policy: the rule POST /spaces and GET /settings
+ * both answer with. Guests never may; a team lead counts under admins_and_leads only.
+ */
+export function canCreateSpaceUnderPolicy(store: DemoStore, caller: CallerContext): boolean {
+  if (caller.role === 'guest') return false;
+  return policyAllows(policyOf(store, caller.orgId), caller.role, leadsAnyTeam(store, caller.orgId, caller.userId));
+}
+
+/**
  * Whether the caller may create (or move a Space into) this visibility and team: the org's creation policy
  * first, then a team Space needs its team's lead unless the caller is an owner or admin.
  */
 export function mayCreateIn(store: DemoStore, caller: CallerContext, visibility: SpaceVisibility, teamId: string | null): boolean {
-  if (!policyAllows(policyOf(store, caller.orgId), caller.role, leadsAnyTeam(store, caller.orgId, caller.userId))) return false;
+  if (!canCreateSpaceUnderPolicy(store, caller)) return false;
   if (visibility !== 'team' || isOrgAdmin(caller.role)) return true;
-  return teamId !== null && store.teams.get(teamId)?.leadId === caller.userId;
+  const team = teamId === null ? undefined : store.teams.get(teamId);
+  return team !== undefined && team.orgId === caller.orgId && team.leadId === caller.userId;
 }
 
 /** The owner, the editor, the viewer and the manager facts of one asset for one caller. */
