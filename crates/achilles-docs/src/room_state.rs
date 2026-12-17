@@ -74,7 +74,7 @@ pub(crate) fn build(doc: &Doc) -> DocsRoomState {
     let Ok((index, resolution)) = resolve_build(doc, &wire) else {
         return DocsRoomState::poisoned();
     };
-    if grammar::check_wire(doc, &index, &wire, &resolution).is_err() {
+    if grammar::check_wire(doc, &index, &wire, &resolution, grammar::CheckMode::Build).is_err() {
         return DocsRoomState::poisoned();
     }
     let mut state = DocsRoomState {
