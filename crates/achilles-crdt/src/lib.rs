@@ -49,3 +49,11 @@ pub use worker::run_compaction_worker;
 
 /// The generation of a new head. Only a restore (W4-3b) bumps it.
 pub const INITIAL_GENERATION: i64 = 1;
+
+/// A document counting offsets in UTF-16 units like Yjs; yrs' byte counting splits surrogate pairs on delete and panics at the next encode.
+pub fn new_document() -> yrs::Doc {
+    yrs::Doc::with_options(yrs::Options {
+        offset_kind: yrs::OffsetKind::Utf16,
+        ..Default::default()
+    })
+}
