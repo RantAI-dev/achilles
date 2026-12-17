@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Bug, Database, FolderKanban, Table2, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { formatMutationError } from '../../api/errors';
+import { useCreateFile } from '../../modules/workspace/useCreateFile';
 import { useAchilles } from '../../store/AchillesContext';
 import type { BaseTemplateId } from '../../types/achilles';
 import { Button } from '../ui/button';
@@ -45,27 +47,41 @@ const TEMPLATES: {
 ];
 
 export const BaseTemplateModal: React.FC = () => {
-  const { baseTemplateModalOpen, setBaseTemplateModalOpen, createBaseFromTemplate } = useAchilles();
+  const { baseTemplateModalOpen, setBaseTemplateModalOpen } = useAchilles();
   const { canAccess } = useAccess();
+  const { createFile, pending } = useCreateFile();
   const [selectedTemplate, setSelectedTemplate] = useState<BaseTemplateId>('project');
   const [name, setName] = useState('');
+  const [submitError, setSubmitError] = useState<unknown>(null);
 
   useEffect(() => {
     if (baseTemplateModalOpen) {
       setSelectedTemplate('project');
       setName('');
+      setSubmitError(null);
     }
   }, [baseTemplateModalOpen]);
 
   if (!canAccess('workspace.base')) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    createBaseFromTemplate(selectedTemplate, name);
+    setSubmitError(null);
+    const result = await createFile('base', { title: name, template: selectedTemplate });
+    if (result.ok) {
+      setBaseTemplateModalOpen(false);
+    } else if (!('busy' in result) && result.error) {
+      setSubmitError(result.error);
+    }
   };
 
   return (
-    <Dialog open={baseTemplateModalOpen} onOpenChange={setBaseTemplateModalOpen}>
+    <Dialog
+      open={baseTemplateModalOpen}
+      onOpenChange={(open) => {
+        if (!pending) setBaseTemplateModalOpen(open);
+      }}
+    >
       <DialogContent className="max-w-lg p-0 overflow-hidden" showCloseButton={false}>
         <form onSubmit={handleSubmit}>
           <div className="px-5 py-4 border-b border-border flex items-start gap-3">
@@ -90,6 +106,7 @@ export const BaseTemplateModal: React.FC = () => {
                 id="new-base-name"
                 type="text"
                 autoFocus
+                disabled={pending}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g., Q4 Project Tracker"
@@ -106,6 +123,7 @@ export const BaseTemplateModal: React.FC = () => {
                     <button
                       key={tpl.id}
                       type="button"
+                      disabled={pending}
                       onClick={() => setSelectedTemplate(tpl.id)}
                       className={`text-left rounded-lg border p-3.5 transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                         selected
@@ -129,6 +147,12 @@ export const BaseTemplateModal: React.FC = () => {
                 })}
               </div>
             </div>
+
+            {submitError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {formatMutationError(submitError)}
+              </p>
+            ) : null}
           </div>
 
           <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2">
@@ -136,12 +160,13 @@ export const BaseTemplateModal: React.FC = () => {
               type="button"
               variant="ghost"
               size="sm"
+              disabled={pending}
               onClick={() => setBaseTemplateModalOpen(false)}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="default" size="sm">
-              Create Base
+            <Button type="submit" variant="default" size="sm" disabled={pending}>
+              {pending ? 'Creating…' : 'Create Base'}
             </Button>
           </div>
         </form>

@@ -17,6 +17,7 @@ import type {
   BaseMilestone,
   BaseRecord,
   BaseStage,
+  BaseTemplateDefinition,
   BaseTemplateId,
   BaseViewMode,
   CopilotMessage,
@@ -262,6 +263,7 @@ export interface AchillesContextValue {
   ) => BaseAutomationRule | null;
   toggleBaseAutomation: (ruleId: string, enabled?: boolean) => void;
   runBaseAutomation: (ruleId: string, triggerRecord?: BaseRecord) => void;
+  baseTemplates: BaseTemplateDefinition[];
   baseTemplateModalOpen: boolean;
   setBaseTemplateModalOpen: (open: boolean) => void;
   openBaseTemplateModal: () => void;
@@ -270,6 +272,8 @@ export interface AchillesContextValue {
     customTitle?: string,
     options?: { spaceId?: string }
   ) => void;
+  /** Seeds the template rows of a Base the server just created, under its server id. */
+  seedBaseRecords: (template: BaseTemplateId, assetId: string) => void;
   updateBaseRecordStage: (recordId: string, stage: BaseStage) => void;
   runAiFillOnBase: (tableId: string) => void;
   addBaseRecord: (

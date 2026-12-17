@@ -2422,6 +2422,16 @@ export const AchillesProvider: React.FC<{
     setBaseTemplateModalOpen(true);
   }, []);
 
+  const seedBaseRecords = useCallback(
+    (template: BaseTemplateId, assetId: string) => {
+      const templateDef = baseTemplates.find((t) => t.id === template);
+      const validUserIds = new Set(users.map((u) => u.id));
+      const seededRows = buildTemplateRecords(templateDef, assetId, currentUserId, validUserIds);
+      setBaseRecords((prev) => [...seededRows, ...prev]);
+    },
+    [baseTemplates, users, currentUserId]
+  );
+
   const createBaseFromTemplate = useCallback(
     (template: BaseTemplateId, customTitle?: string, options?: { spaceId?: string }) => {
       const templateDef = baseTemplates.find((t) => t.id === template);
@@ -6667,10 +6677,12 @@ export const AchillesProvider: React.FC<{
     addBaseAutomation,
     toggleBaseAutomation,
     runBaseAutomation,
+    baseTemplates,
     baseTemplateModalOpen,
     setBaseTemplateModalOpen,
     openBaseTemplateModal,
     createBaseFromTemplate,
+    seedBaseRecords,
     updateBaseRecordStage,
     runAiFillOnBase,
     addBaseRecord,

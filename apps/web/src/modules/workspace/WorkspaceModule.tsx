@@ -6,12 +6,12 @@ import { workspaceKindKey } from '../../api/access';
 import { formatMutationError, formatUserFacingError, isRefused } from '../../api/errors';
 import type { AssetListQuery } from '../../api/clients/workspace';
 import {
-  useCreateAsset,
   useDuplicateAsset,
   useStarAsset,
   useUnstarAsset,
   useWorkspaceAssets,
 } from '../../api/queries/useWorkspaceAssets';
+import { useCreateFile } from './useCreateFile';
 import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { ShareAssetDialog } from '../../components/overlays/ShareAssetDialog';
@@ -47,14 +47,6 @@ import {
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
-
-/** The titles the New menu creates each kind with, as the Drive has always named them. */
-const NEW_TITLES: Record<Exclude<WorkspaceAssetType, 'base'>, string> = {
-  doc: 'Untitled Document',
-  sheet: 'Untitled Spreadsheet',
-  slide: 'Untitled Presentation',
-  form: 'Untitled Form',
-};
 
 /** The rows of skeleton shown while the first page loads. */
 const SKELETON_ROWS = [0, 1, 2, 3, 4];
@@ -234,7 +226,7 @@ export const WorkspaceModule: React.FC = () => {
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
-  const createAsset = useCreateAsset();
+  const { createFile } = useCreateFile();
 
   const failToast = (title: string, err: unknown) =>
     showToast(title, formatMutationError(err), 'info');
@@ -293,18 +285,11 @@ export const WorkspaceModule: React.FC = () => {
     }
   };
 
-  // Document, Spreadsheet, Presentation and Form are created on the server and opened by the id
-  // it returns. Base keeps the template dialog for now (see DriveNewMenu).
+  // Every kind goes through the one create hook, which chooses the place as this screen's
+  // selected Space. Base keeps the template dialog (see DriveNewMenu).
   const handleCreateAsset = (type: WorkspaceAssetType) => {
     if (type === 'base') return;
-    void createAsset
-      .mutateAsync({
-        kind: type,
-        title: NEW_TITLES[type],
-        spaceId: selectedSpaceId ?? null,
-      })
-      .then((created) => setActiveAssetId(created.id))
-      .catch((err) => failToast('Could not create file', err));
+    void createFile(type, { fromWorkspace: true });
   };
 
   const clearFilters = () => {

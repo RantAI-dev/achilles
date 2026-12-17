@@ -40,7 +40,7 @@ interface BuildQuickActionsArgs {
   setCreateApprovalModalOpen: (open: boolean) => void;
   setAgentDialogOpen: (open: boolean) => void;
   openComposeMail: () => void;
-  createWorkspaceAsset: (type: WorkspaceAssetType) => void;
+  createFile: (type: WorkspaceAssetType) => void;
   openBaseTemplateModal: () => void;
 }
 
@@ -61,7 +61,7 @@ export function buildQuickActions({
   setCreateApprovalModalOpen,
   setAgentDialogOpen,
   openComposeMail,
-  createWorkspaceAsset,
+  createFile,
   openBaseTemplateModal,
 }: BuildQuickActionsArgs): QuickAction[] {
   return [
@@ -150,7 +150,7 @@ export function buildQuickActions({
       label: `New ${label}`,
       hint: 'Workspace',
       ...CREATE_LOOK[type],
-      run: () => createWorkspaceAsset(type),
+      run: () => createFile(type),
     })),
     ...(canAccess('workspace.base')
       ? [

@@ -44,6 +44,7 @@ import { UserAvatar } from '../ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
 import { PeopleCommandItems, type PersonItem } from '../profile/PeopleCommandItems';
 import { buildQuickActions } from './buildQuickActions';
+import { useCreateFile } from '../../modules/workspace/useCreateFile';
 
 export const CommandPalette: React.FC = () => {
   const {
@@ -72,9 +73,9 @@ export const CommandPalette: React.FC = () => {
     setCreateIssueModalOpen,
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
-    createWorkspaceAsset,
     openBaseTemplateModal,
   } = useAchilles();
+  const { createFile } = useCreateFile();
   const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
@@ -180,7 +181,7 @@ export const CommandPalette: React.FC = () => {
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
     openComposeMail,
-    createWorkspaceAsset,
+    createFile: (type) => void createFile(type),
     openBaseTemplateModal,
   });
 
