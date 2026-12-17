@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::storage::{
-    ReconcileOutcome, reconcile_org, run_storage_reconcile_loop,
+    ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, reconcile_org, run_storage_reconcile_loop,
     run_storage_reconcile_loop_with_page_size,
 };
 use sqlx::{AssertSqlSafe, PgPool};
@@ -494,6 +494,7 @@ async fn the_loop_reconciles_every_org_in_id_order_across_keyset_pages() {
     // Page size 2 makes five orgs take three pages.
     let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
         pool.clone(),
+        Duration::ZERO,
         HOUR,
         2,
         shutdown,
@@ -543,6 +544,7 @@ async fn the_loop_keeps_going_after_one_org_fails() {
     let (stop, shutdown) = watch::channel(false);
     let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
         pool.clone(),
+        Duration::ZERO,
         HOUR,
         2,
         shutdown,
@@ -565,8 +567,39 @@ async fn the_loop_returns_when_shutdown_is_signalled() {
     let db = TestDb::new().await;
     let pool = db.pool.clone();
     let (stop, shutdown) = watch::channel(false);
-    let task = tokio::spawn(run_storage_reconcile_loop(pool.clone(), HOUR, shutdown));
+    let task = tokio::spawn(run_storage_reconcile_loop(
+        pool.clone(),
+        Duration::ZERO,
+        HOUR,
+        shutdown,
+    ));
 
+    stop.send(true).unwrap();
+    join_within(task).await;
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_loop_changes_nothing_while_it_waits_out_its_first_delay() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = drifted_org(&pool).await;
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(run_storage_reconcile_loop(
+        pool.clone(),
+        STORAGE_RECONCILE_FIRST_DELAY,
+        HOUR,
+        shutdown,
+    ));
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert!(
+        !support::ledger_row_exists(&pool, org).await,
+        "no pass ran during the first delay"
+    );
+    assert_eq!(support::ledger(&pool, org).await, (0, 0, 0));
     stop.send(true).unwrap();
     join_within(task).await;
 

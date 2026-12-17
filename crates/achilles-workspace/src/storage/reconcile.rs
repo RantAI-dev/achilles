@@ -3,8 +3,10 @@
 //! `workspace_org_storage` and `workspace_blob_refs` are derived from `workspace_file_versions`,
 //! `workspace_assets` and `workspace_upload_reservations`. The writers keep them in step under the
 //! org row lock (Decision 13). This pass rebuilds them from those rows, so a missed write or a hand
-//! edit lasts at most one day. Each org is one request transaction, so the request `lock_timeout`
-//! applies. Every reclaim goes through `achilles_blobs::schedule_blob_reclaim` (Decision 10).
+//! edit lasts at most one day. The loop waits an hour after boot before its first pass, so a restart
+//! stays quiet beside the boot traffic. Each org is one request transaction, so the request
+//! `lock_timeout` applies. Every reclaim goes through `achilles_blobs::schedule_blob_reclaim`
+//! (Decision 10).
 //!
 //! The loop needs no object storage, so the server runs it whether or not S3 is configured.
 
@@ -23,6 +25,10 @@ use crate::error::WorkspaceError;
 
 /// How often the server reconciles every organization: once a day.
 pub const STORAGE_RECONCILE_INTERVAL: Duration = Duration::from_secs(86_400);
+
+/// How long the loop waits after boot before its first pass: one hour, so a restart stays quiet
+/// beside the boot traffic, and a deployment that restarts daily still reconciles.
+pub const STORAGE_RECONCILE_FIRST_DELAY: Duration = Duration::from_secs(3_600);
 
 /// Organizations read per keyset page by [`run_storage_reconcile_loop`].
 const RECONCILE_PAGE_SIZE: usize = 100;
@@ -331,24 +337,39 @@ fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Runs [`reconcile_org`] for every organization on a timer until `shutdown` signals. A pass starts
-/// at once and then every `interval`. A failing organization is logged and left for the next pass.
+/// Runs [`reconcile_org`] for every organization on a timer until `shutdown` signals. The first
+/// pass waits `first_delay`, then a pass runs every `interval`. A failing organization is logged
+/// and left for the next pass.
 pub async fn run_storage_reconcile_loop(
     pool: PgPool,
+    first_delay: Duration,
     interval: Duration,
     shutdown: watch::Receiver<bool>,
 ) {
-    run_storage_reconcile_loop_with_page_size(pool, interval, RECONCILE_PAGE_SIZE, shutdown).await;
+    run_storage_reconcile_loop_with_page_size(
+        pool,
+        first_delay,
+        interval,
+        RECONCILE_PAGE_SIZE,
+        shutdown,
+    )
+    .await;
 }
 
 /// [`run_storage_reconcile_loop`] with the keyset page size given, so a test can cross a page
 /// boundary with a few organizations.
 pub async fn run_storage_reconcile_loop_with_page_size(
     pool: PgPool,
+    first_delay: Duration,
     interval: Duration,
     page_size: usize,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    tokio::select! {
+        biased;
+        () = wait_for_shutdown(&mut shutdown) => return,
+        () = tokio::time::sleep(first_delay) => {}
+    }
     loop {
         tokio::select! {
             biased;
