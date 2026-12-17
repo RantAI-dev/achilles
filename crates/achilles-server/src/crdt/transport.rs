@@ -116,7 +116,8 @@ mod tests {
         }) {
             Message::Close(Some(frame)) => {
                 assert_eq!(frame.code, 4409);
-                assert_eq!(frame.reason.as_ref(), "stale generation");
+                let reason: &str = &frame.reason;
+                assert_eq!(reason, "stale generation");
             }
             other => panic!("expected close, got {other:?}"),
         }
