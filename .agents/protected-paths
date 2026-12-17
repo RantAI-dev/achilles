@@ -169,6 +169,11 @@
 ^crates/achilles-crdt/tests/acceptance/
 ^crates/achilles-crdt/tests/policy\.rs$
 
+# W4-3 acceptance tests, written before the build.
+^crates/achilles-crdt/tests/handler\.rs$
+^crates/achilles-docs/tests/(acceptance|blobs_pg)\.rs$
+^crates/achilles-docs/tests/fixtures/
+
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
 
@@ -178,8 +183,3 @@
 ^tests/scripts/ci_verdict_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
-
-# W4-3 acceptance tests, written before the build.
-^crates/achilles-crdt/tests/handler\.rs$
-^crates/achilles-docs/tests/(acceptance|blobs_pg)\.rs$
-^crates/achilles-docs/tests/fixtures/
