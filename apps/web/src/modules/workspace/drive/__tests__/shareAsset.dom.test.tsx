@@ -98,14 +98,14 @@ describe('the share dialog', () => {
     expect(screen.queryAllByRole('button', { name: /^Share / })).toHaveLength(0);
   });
 
-  it('1: a Base made in this session only offers no Share', async () => {
+  it('1: a Base made on the server offers Share to its owner', async () => {
     mountDrive(driveRuntime([]));
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
     await userEvent.click(items.find((item) => item.textContent?.trim() === 'Base')!);
     await userEvent.click(await screen.findByRole('button', { name: 'Create Base' }));
     await screen.findByRole('button', { name: 'Star Base' });
-    expect(screen.queryAllByRole('button', { name: 'Share' })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Share' }).length).toBeGreaterThan(0);
   });
 
   it('2: the owner first, then grants newest first, with Guest and Group marks', async () => {

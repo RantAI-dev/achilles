@@ -119,16 +119,17 @@ describe('opened file on the demo door', () => {
     expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
   });
 
-  it('a Base from a template, still kept in this session only, opens at once, can be starred, and the server is not asked', async () => {
+  it('a Base from a template is created on the server, opens, and is starred there', async () => {
     const asked: string[] = [];
     mountDrive(servedWith('', (record) => record, (path) => asked.push(path)), new QueryClient());
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
     await userEvent.click(items.find((item) => item.textContent?.trim() === 'Base')!);
     await userEvent.click(await screen.findByRole('button', { name: 'Create Base' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Star Base' }));
-    expect(screen.getByRole('button', { name: 'Unstar Base' })).toBeTruthy();
-    expect(asked.filter((path) => path.startsWith('/v1/workspace/assets/'))).toEqual([]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Star Base' }));
+    expect(await screen.findByRole('button', { name: 'Unstar Base' })).toBeTruthy();
+    expect(asked).toContain('/v1/workspace/assets');
+    expect(asked.some((path) => path.endsWith('/star'))).toBe(true);
   });
 
   it('closes the file when a later read is refused, although the first one is cached', async () => {
