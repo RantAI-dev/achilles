@@ -5,3 +5,7 @@
 
 /// The largest request body accepted by the server's default routes.
 pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
+
+/// The largest thumbnail body accepted by `PUT /v1/workspace/assets/{assetId}/thumbnail`
+/// (256 KiB, W4-2c). The route enforces it while the body is read.
+pub(crate) const THUMBNAIL_MAX_BYTES: usize = 262_144;
