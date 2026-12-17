@@ -234,7 +234,12 @@ pub async fn drain_orphan_recording_keys_with(
     timings: HashWorkerTimings,
     mut shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<usize, MeetingError> {
-    // No per-key lock here: failed_row_over_23_hours_stays_failed_on_every_transition and egress_blob_registers_only_for_a_processing_row guard its invariants.
+    // No per-key lock here, unlike `egress_gc`: that lock is held across an S3 delete with a 5 s
+    // limit, but this drain's delete limit is 30 s, and holding a transaction across it would
+    // stall a one-connection pool (`orphan_table_skips_used_keys_moves_failed_to_back_and_takes_two_turns_for_25`).
+    // failed_row_over_23_hours_stays_failed_on_every_transition and
+    // egress_blob_registers_only_for_a_processing_row guard the invariants instead. Remaining
+    // risk: a clock jump, a transaction that hangs for more than an hour, or manual SQL.
     let sql = format!(
         "SELECT storage_key \
          FROM meeting_recording_orphan_keys \
