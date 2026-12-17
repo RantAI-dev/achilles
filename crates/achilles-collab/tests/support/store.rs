@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use achilles_collab::store::RoomStore;
 use achilles_collab::transport::BoxFuture;
 use achilles_crdt::{CompactOutcome, CrdtError, DocState, StoredUpdate, UpdateAck};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 /// One call the room made to the store, in the order it made them.
@@ -42,9 +43,12 @@ struct State {
     load_faults: VecDeque<CrdtError>,
 }
 
-/// An in-memory `RoomStore` for one asset. Generation 1, like a new head.
+/// An in-memory `RoomStore` for one asset. Generation 1, like a new head. Loads and checkpoints
+/// record their call on entry, then wait at their gate while it is held.
 pub struct FakeStore {
     state: Mutex<State>,
+    load_gate: watch::Sender<bool>,
+    checkpoint_gate: watch::Sender<bool>,
 }
 
 impl FakeStore {
@@ -57,7 +61,29 @@ impl FakeStore {
                 append_faults: VecDeque::new(),
                 load_faults: VecDeque::new(),
             }),
+            load_gate: watch::channel(true).0,
+            checkpoint_gate: watch::channel(true).0,
         }
+    }
+
+    /// Makes every load wait until `release_loads`.
+    pub fn hold_loads(&self) {
+        self.load_gate.send_replace(false);
+    }
+
+    /// Lets the held loads and every later load through.
+    pub fn release_loads(&self) {
+        self.load_gate.send_replace(true);
+    }
+
+    /// Makes every checkpoint wait until `release_checkpoints`.
+    pub fn hold_checkpoints(&self) {
+        self.checkpoint_gate.send_replace(false);
+    }
+
+    /// Lets the held checkpoints and every later checkpoint through.
+    pub fn release_checkpoints(&self) {
+        self.checkpoint_gate.send_replace(true);
     }
 
     /// Every call so far, in order.
@@ -135,8 +161,10 @@ impl RoomStore for FakeStore {
         asset_id: Uuid,
     ) -> BoxFuture<'_, Result<DocState, CrdtError>> {
         Box::pin(async move {
+            self.lock().calls.push(Call::Load { asset_id });
+            let mut gate = self.load_gate.subscribe();
+            let _ = gate.wait_for(|open| *open).await;
             let mut state = self.lock();
-            state.calls.push(Call::Load { asset_id });
             if let Some(error) = state.load_faults.pop_front() {
                 return Err(error);
             }
@@ -208,6 +236,8 @@ impl RoomStore for FakeStore {
     fn checkpoint(&self, asset_id: Uuid) -> BoxFuture<'_, Result<CompactOutcome, CrdtError>> {
         Box::pin(async move {
             self.lock().calls.push(Call::Checkpoint { asset_id });
+            let mut gate = self.checkpoint_gate.subscribe();
+            let _ = gate.wait_for(|open| *open).await;
             Ok(CompactOutcome::NothingToDo)
         })
     }
