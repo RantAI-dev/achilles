@@ -175,8 +175,9 @@ async fn a_socket_close_drops_the_broadcasts_queued_in_front_of_it() {
 
     // A disconnect after that close writes no document frame after it.
     h.registry.disconnect_user(ada.user_id, None);
-    match tokio::time::timeout(Duration::from_secs(1), ada_socket.outbound.recv()).await {
-        Ok(Some(frame)) => panic!("a frame was written after the close: {frame:?}"),
-        Ok(None) | Err(_) => {}
+    if let Ok(Some(frame)) =
+        tokio::time::timeout(Duration::from_secs(1), ada_socket.outbound.recv()).await
+    {
+        panic!("a frame was written after the close: {frame:?}");
     }
 }
