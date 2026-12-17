@@ -16,7 +16,9 @@ use achilles_crdt::{
     ExactPlace, HandlerViolation, NominalPlace, PlaceIndex, Wid, WireUpdate, resolve_build,
     resolve_update,
 };
-use encoder::{BlockSpec, ContentSpec, RawBlock, UpdateSpec, nested_via_origins};
+use encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec, nested_via_origins};
+use std::sync::Arc;
+
 use yrs::branch::{Branch, BranchID};
 use yrs::updates::decoder::Decode;
 use yrs::{
@@ -75,7 +77,8 @@ fn a_valid_update_resolves_and_stages_without_committing() {
         resolution.blocks()[2].nominal,
         NominalPlace::Child {
             parent: achilles_crdt::Wid::new(42, 1),
-            keyed: false
+            keyed: false,
+            key: None
         }
     );
     // Nothing committed yet.
@@ -305,7 +308,8 @@ fn a_resent_block_at_the_tail_of_a_large_index_resolves() {
         resolution.blocks()[0].nominal,
         NominalPlace::Child {
             parent: Wid::new(42, 59_998),
-            keyed: false
+            keyed: false,
+            key: None
         }
     );
 }
@@ -520,4 +524,200 @@ fn a_shallow_type_chain_through_origins_resolves() {
     // Element, text, element, text, element, text.
     assert_eq!(resolution.blocks().len(), 6);
     assert_eq!(resolution.blocks()[4].depth, 3);
+}
+
+/// Resolves, applies and commits one update the way a room would after a good check.
+fn apply_resolved(doc: &Doc, index: &mut PlaceIndex, update: &UpdateSpec) {
+    let mut resolution = resolve_update(doc, index, &wire(update)).unwrap();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&update.encode()).unwrap())
+        .unwrap();
+    index.commit(resolution.take_staged());
+}
+
+/// An image element (client 1, clock 0) with a `src` attribute (1:1), applied and indexed.
+fn doc_with_image_src() -> (Doc, PlaceIndex) {
+    let base = UpdateSpec::one_client(
+        1,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::TypeXmlElement("image".into()),
+                "default",
+            )),
+            RawBlock::item(
+                BlockSpec::child((1, 0), ContentSpec::Any(vec![AnySpec::Text("blob".into())]))
+                    .with_parent_sub("src"),
+            ),
+        ],
+    );
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&base.encode()).unwrap())
+        .unwrap();
+    let (index, _) = resolve_build(&doc, &wire(&base)).unwrap();
+    (doc, index)
+}
+
+#[test]
+fn an_attribute_resent_under_another_key_is_refused() {
+    // Client 6 sets `title` on the image (6:0). Its next update sends clock 0 again as a
+    // two-value `Any` under `src`, deletes 6:1 and adds a hostile value with origin 6:1:
+    // yrs seats the inherited item under `src` from its left neighbour, but the stored
+    // clock 0 sits under `title`, so the claims disagree on the key.
+    let (doc, mut index) = doc_with_image_src();
+    let title = UpdateSpec::one_client(
+        6,
+        0,
+        vec![RawBlock::item(
+            BlockSpec::child((1, 0), ContentSpec::Any(vec![AnySpec::Text("t".into())]))
+                .with_parent_sub("title"),
+        )],
+    );
+    apply_resolved(&doc, &mut index, &title);
+    for resent in [
+        ContentSpec::Any(vec![AnySpec::Text("t".into()), AnySpec::Text("u".into())]),
+        ContentSpec::Deleted(2),
+    ] {
+        let hostile = UpdateSpec::one_client(
+            6,
+            0,
+            vec![
+                RawBlock::item(BlockSpec::child((1, 0), resent).with_parent_sub("src")),
+                RawBlock::item(BlockSpec::inherited(
+                    (6, 1),
+                    ContentSpec::Any(vec![AnySpec::Text("evil".into())]),
+                )),
+            ],
+        )
+        .with_deletes(vec![(6, vec![(1, 1)])]);
+        assert_eq!(
+            resolve_update(&doc, &index, &wire(&hostile)).err(),
+            Some(HandlerViolation::Structural)
+        );
+    }
+}
+
+#[test]
+fn a_right_origin_on_a_keyed_item_is_refused_and_plain_competing_writes_pass() {
+    // On the image's `src` (1:1 in the base): client 1 writes `src` again (clock 2) with
+    // origin the old value and no right origin, as Yjs does. Client 7 then sends a keyed
+    // item with only a right origin pointing at client 1's item: yrs and Yjs seat those
+    // under different keys, so it is refused. Client 9's plain competing write with
+    // origin the old value passes.
+    let (doc, mut index) = doc_with_image_src();
+    let blob = || ContentSpec::Any(vec![AnySpec::Text("blob".into())]);
+    let first = UpdateSpec::one_client(
+        1,
+        2,
+        vec![RawBlock::item(BlockSpec::inherited((1, 1), blob()))],
+    );
+    apply_resolved(&doc, &mut index, &first);
+    let mut spec = BlockSpec::inherited((1, 1), blob());
+    spec.origin = None;
+    spec.right_origin = Some((1, 2));
+    spec.parent = encoder::ParentSpec::Inherited;
+    let right_only = UpdateSpec::one_client(7, 0, vec![RawBlock::item(spec)]);
+    assert_eq!(
+        resolve_update(&doc, &index, &wire(&right_only)).err(),
+        Some(HandlerViolation::Structural)
+    );
+    let competing = UpdateSpec::one_client(
+        9,
+        0,
+        vec![RawBlock::item(BlockSpec::inherited((1, 1), blob()))],
+    );
+    assert!(resolve_update(&doc, &index, &wire(&competing)).is_ok());
+}
+
+#[test]
+fn equal_huge_root_names_are_interned_to_one_arc() {
+    // Two clients, one 300 KB root name each, then 49,998 items chained by origin across
+    // both clients with the other client's root item as right origin: every claim names
+    // the same root, and interning makes them all the same `Arc` allocation.
+    let name = "r".repeat(300_000);
+    let mut first_blocks = vec![RawBlock::item(BlockSpec::root(
+        ContentSpec::Deleted(1),
+        &name,
+    ))];
+    for clock in 1..50_000_u32 {
+        let mut spec = BlockSpec::inherited((2, clock - 1), ContentSpec::Deleted(1));
+        spec.right_origin = Some((3, 0));
+        first_blocks.push(RawBlock::item(spec));
+    }
+    let update = UpdateSpec {
+        clients: vec![
+            encoder::ClientSpec {
+                client: 2,
+                start_clock: 0,
+                blocks: first_blocks,
+            },
+            encoder::ClientSpec {
+                client: 3,
+                start_clock: 0,
+                blocks: vec![RawBlock::item(BlockSpec::root(
+                    ContentSpec::Deleted(1),
+                    &name,
+                ))],
+            },
+        ],
+        deletes: Vec::new(),
+    };
+    let doc = Doc::new();
+    let resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
+    let root_arc = |index: usize| match &resolution.blocks()[index].exact {
+        NominalPlace::Root(shared) => shared.clone(),
+        other => panic!("root place at {index}: {other:?}"),
+    };
+    let first_root = root_arc(0);
+    assert!(Arc::ptr_eq(&first_root, &root_arc(1)));
+    assert!(Arc::ptr_eq(&first_root, &root_arc(50_000)));
+}
+
+#[test]
+fn a_resent_deleted_block_over_alternating_runs_resolves_by_its_tail() {
+    // 20,000 element children alternating between two blockquote parents (clocks 2..),
+    // so the stored runs alternate between the two parents and never merge. One resent
+    // Deleted block over all of them, claiming the last child's parent, resolves by its
+    // tail alone; claiming the other parent is refused at the tail.
+    let mut blocks = vec![
+        RawBlock::item(BlockSpec::root(
+            ContentSpec::TypeXmlElement("blockquote".into()),
+            "default",
+        )),
+        RawBlock::item(BlockSpec::root(
+            ContentSpec::TypeXmlElement("blockquote".into()),
+            "default",
+        )),
+    ];
+    for i in 0..20_000_u32 {
+        let parent = if i % 2 == 0 { (42, 0) } else { (42, 1) };
+        blocks.push(RawBlock::item(BlockSpec::child(
+            parent,
+            ContentSpec::TypeXmlElement("paragraph".into()),
+        )));
+    }
+    let base = UpdateSpec::one_client(42, 0, blocks);
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&base.encode()).unwrap())
+        .unwrap();
+    let (index, _) = resolve_build(&doc, &wire(&base)).unwrap();
+    assert_eq!(index.known_clock(42), 20_002);
+    // The last child (i = 19,999) sits under blockquote (42, 1).
+    let resent = |parent: (u64, u32)| {
+        UpdateSpec::one_client(
+            42,
+            2,
+            vec![RawBlock::item(BlockSpec::child(
+                parent,
+                ContentSpec::Deleted(20_000),
+            ))],
+        )
+    };
+    assert!(resolve_update(&doc, &index, &wire(&resent((42, 1)))).is_ok());
+    assert_eq!(
+        resolve_update(&doc, &index, &wire(&resent((42, 0)))).err(),
+        Some(HandlerViolation::Structural)
+    );
 }
