@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SheetDialog, SheetDialogContent } from '../../../components/ui/sheet-dialog';
 import { asPhone } from './asPhone';
+import { PHONE_QUERY } from '../../../lib/phone';
 
 // happy-dom never ends a CSS animation, and a closing sheet waits for its own before it goes, so
 // focus would only come back when an earlier test file happened to leave motion off.
@@ -140,5 +141,40 @@ describe('a sheet on a phone', () => {
     await waitFor(() => expect(show).toBeNull());
     expect(window.location.pathname).toBe('/chat');
     await waitFor(() => expect(document.activeElement === newChat).toBe(true), { timeout: 3000 });
+  });
+});
+
+describe('a sheet when the window crosses the phone width', () => {
+  it('keeps the page up when the content hears the change before the root', () => {
+    restore();
+    const original = window.matchMedia;
+    let phone = false;
+    const heard: Array<() => void> = [];
+    window.matchMedia = ((query: string) =>
+      ({
+        get matches() {
+          return query === PHONE_QUERY && phone;
+        },
+        media: query,
+        addEventListener: (_: string, fn: () => void) => heard.push(fn),
+        removeEventListener: (_: string, fn: () => void) => heard.splice(heard.indexOf(fn), 1),
+      }) as unknown as MediaQueryList);
+    try {
+      render(
+        <SheetDialog open={false} onOpenChange={() => {}}>
+          <SheetDialogContent title="New folder" description="Name it">
+            <p>Body</p>
+          </SheetDialogContent>
+        </SheetDialog>
+      );
+      phone = true;
+      // The content subscribed first, so it hears the change first, and each query's event is its own task.
+      for (const fn of [...heard]) act(() => fn());
+      expect(document.body.textContent).not.toContain('must be used within');
+    } finally {
+      cleanup();
+      window.matchMedia = original;
+      restore = asPhone();
+    }
   });
 });

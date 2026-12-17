@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Drawer } from 'vaul';
 import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
@@ -56,6 +56,10 @@ function useKeyboardInset(): number {
  * A dialog on a desktop, a tall sheet on a phone: Cancel, the title and the action stay above the
  * keyboard, and the sheet closes by dragging its handle down. Hide the desktop footer with `max-md:hidden`.
  */
+// The root picks the mode and the content reads it: two separate media-query reads can disagree for one render
+// while the window crosses the phone width, and a vaul sheet under a Base UI root throws and blanks the page.
+const SheetMode = createContext<boolean | null>(null);
+
 export const SheetDialog: React.FC<{ open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode }> = ({
   open,
   onOpenChange,
@@ -64,18 +68,27 @@ export const SheetDialog: React.FC<{ open: boolean; onOpenChange: (open: boolean
   const isPhone = useIsPhone();
   // These sheets look like pages, so Back closes the sheet and not the page behind it.
   usePhoneBack(isPhone && open, () => onOpenChange(false));
-  if (!isPhone) return <Dialog open={open} onOpenChange={onOpenChange}>{children}</Dialog>;
+  if (!isPhone)
+    return (
+      <SheetMode.Provider value={false}>
+        <Dialog open={open} onOpenChange={onOpenChange}>{children}</Dialog>
+      </SheetMode.Provider>
+    );
+  // The sheet already reaches the top, so vaul has no need to move it when the keyboard opens. Only the
+  // handle drags it shut: a drag that starts in the form would lose what was typed.
   return (
-    // The sheet already reaches the top, so vaul has no need to move it when the keyboard opens. Only the
-    // handle drags it shut: a drag that starts in the form would lose what was typed.
-    <Drawer.Root open={open} onOpenChange={onOpenChange} direction="bottom" repositionInputs={false} handleOnly autoFocus>
-      {children}
-    </Drawer.Root>
+    <SheetMode.Provider value={true}>
+      <Drawer.Root open={open} onOpenChange={onOpenChange} direction="bottom" repositionInputs={false} handleOnly autoFocus>
+        {children}
+      </Drawer.Root>
+    </SheetMode.Provider>
   );
 };
 
 export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, error, finalFocus, children }) => {
-  if (!useIsPhone()) {
+  const rootMode = useContext(SheetMode);
+  const ownMode = useIsPhone();
+  if (!(rootMode ?? ownMode)) {
     return (
       <DialogContent title={title} description={description} className={className} finalFocus={finalFocus}>
         <FormError message={error} className="mx-5 mt-5 -mb-2" />
