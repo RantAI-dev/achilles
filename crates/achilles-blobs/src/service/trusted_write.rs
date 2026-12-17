@@ -110,7 +110,7 @@ impl BlobService {
             Err(_elapsed) => return Err(BlobError::Timeout),
         }
 
-        let mut tx = match self.pool.begin().await {
+        let mut tx = match achilles_db::begin_request(&self.pool).await {
             Ok(tx) => tx,
             Err(err) => {
                 self.best_effort_delete(&key).await;
