@@ -1464,3 +1464,44 @@ async fn thumbnail_commit_without_reservation_in_a_full_org_compensates() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn recommitting_the_same_thumbnail_applies_no_delta() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+    svc.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await
+        .unwrap();
+    let settled = ledger(&pool, org).await;
+    assert_eq!(refs(&pool, org, thumb).await, Some((30, 1, 0)));
+
+    // The same blob again, with a fresh reservation as a retried upload would hold.
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    svc.commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await
+        .unwrap();
+
+    assert_eq!(refs(&pool, org, thumb).await, Some((30, 1, 0)));
+    assert_eq!(ledger(&pool, org).await, settled);
+    assert_eq!(reclaim_count(&pool, org, thumb).await, 0);
+    let current: Option<Uuid> = sqlx::query_scalar(
+        "SELECT thumbnail_blob_id FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(current, Some(thumb));
+    pool.close().await;
+    db.finish().await;
+}

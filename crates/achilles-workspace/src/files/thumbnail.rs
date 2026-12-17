@@ -219,10 +219,14 @@ impl WorkspaceService {
             None => 0,
         };
 
-        // Two blobs in one transaction are locked in id order, by their refs rows here.
-        let mut deltas: Vec<(Uuid, i64, i32)> = vec![(thumbnail_blob_id, ready.size_bytes, 1)];
-        if let Some(previous_id) = previous.filter(|id| *id != thumbnail_blob_id) {
-            deltas.push((previous_id, previous_size, -1));
+        // Two blobs in one transaction are locked in id order, by their refs rows here. When
+        // the new thumbnail is the one already set, neither blob moves: no delta at all.
+        let mut deltas: Vec<(Uuid, i64, i32)> = Vec::new();
+        if previous != Some(thumbnail_blob_id) {
+            deltas.push((thumbnail_blob_id, ready.size_bytes, 1));
+            if let Some(previous_id) = previous {
+                deltas.push((previous_id, previous_size, -1));
+            }
         }
         deltas.sort_by_key(|(blob_id, _, _)| *blob_id);
         for (blob_id, size_bytes, delta) in deltas {
