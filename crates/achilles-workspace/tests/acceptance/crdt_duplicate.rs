@@ -13,6 +13,7 @@ use achilles_crdt::{
     CompactKind, CompactOutcome, CrdtDuplicateHook, CrdtStore, DocState, INITIAL_GENERATION,
 };
 use achilles_workspace::assets::{AssetView, CreateAssetInput};
+use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
 use achilles_workspace::{WorkspaceCaller, WorkspaceError, WorkspaceHooks, WorkspaceService};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -96,6 +97,7 @@ pub(crate) async fn append(store: &CrdtStore, org: Uuid, asset: Uuid, updates: &
 fn duplicate_hooks() -> WorkspaceHooks {
     WorkspaceHooks::builder()
         .with_duplicate_hook(Arc::new(CrdtDuplicateHook::default()))
+        .with_duplicate_hook(Arc::new(DriveDuplicateHook))
         .build()
         .unwrap()
 }
